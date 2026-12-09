@@ -108,3 +108,88 @@ describe("sessionReplayPolicy", () => {
     }
   });
 });
+
+describe("replay input masking", () => {
+  const originalUrl = window.location.href;
+  const typed = "user@example.com";
+  const hidden = "*".repeat(typed.length);
+  let policy;
+
+  beforeEach(async () => {
+    policy = await loadPolicy(undefined, undefined);
+  });
+  afterEach(() => {
+    window.history.replaceState(null, "", originalUrl);
+  });
+
+  const at = (pathname) => window.history.replaceState(null, "", pathname);
+  const field = (type, attributes = {}) => {
+    const element = document.createElement(
+      type === "textarea" ? "textarea" : "input",
+    );
+    if (type !== "textarea") element.type = type;
+    for (const [name, value] of Object.entries(attributes)) {
+      element.setAttribute(name, value);
+    }
+    return element;
+  };
+  const TYPED_FIELDS = ["email", "text", "tel", "search", "number", "textarea"];
+
+  it.each([
+    "/auth/jwt/login",
+    "/auth/jwt/register",
+    "/auth/jwt/forget-password",
+    "/auth/jwt/verify/id/example",
+    "/auth/jwt/invitation/accept/id/example",
+    "/auth/jwt/invitation/set-password/id/example",
+    "/AUTH/jwt/login",
+    "/%61uth/jwt/login",
+  ])("masks every typed value on %s", (pathname) => {
+    at(pathname);
+    for (const type of TYPED_FIELDS) {
+      expect(policy.maskReplayInput(typed, field(type))).toBe(hidden);
+    }
+  });
+
+  it.each(["/dashboard/develop", "/dashboard/user-settings", "/authoring"])(
+    "records typed values on %s unchanged",
+    (pathname) => {
+      at(pathname);
+      for (const type of TYPED_FIELDS) {
+        expect(policy.maskReplayInput(typed, field(type))).toBe(typed);
+      }
+    },
+  );
+
+  it.each(["/dashboard/develop", "/auth/jwt/login"])(
+    "always masks passwords on %s",
+    (pathname) => {
+      at(pathname);
+      expect(policy.maskReplayInput("secret", field("password"))).toBe("******");
+      // A password field switched to text, as the recorder marks it.
+      expect(
+        policy.maskReplayInput(
+          "secret",
+          field("text", { "data-rr-is-password": "true" }),
+        ),
+      ).toBe("******");
+    },
+  );
+
+  it("masks inside an authentication page root after the path has changed", () => {
+    at("/dashboard/develop");
+    const root = document.createElement("main");
+    root.className = policy.AUTH_REPLAY_MASK_CLASS;
+    const input = field("email");
+    root.append(input);
+    expect(policy.maskReplayInput(typed, input)).toBe(hidden);
+    expect(policy.maskReplayInput(typed, field("email"))).toBe(typed);
+  });
+
+  it("hands every typed input type to the mask function, but not select", () => {
+    for (const type of [...TYPED_FIELDS, "password", "url"]) {
+      expect(policy.REPLAY_MASK_INPUT_TYPES[type]).toBe(true);
+    }
+    expect(policy.REPLAY_MASK_INPUT_TYPES).not.toHaveProperty("select");
+  });
+});

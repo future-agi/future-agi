@@ -65,6 +65,9 @@ type RequestContext struct {
 	Timings       map[string]time.Duration
 	Errors        []error
 
+	// RequestedModel retains the original routing key across access-group alias resolution.
+	RequestedModel string `json:"-"`
+
 	// TranslationDrops holds only the translator's own notes, separate from
 	// caller metadata and provider-attempt notes. Retries rebuild the combined
 	// notes from this baseline rather than accumulating stale provider drops.
@@ -163,6 +166,15 @@ type RequestContext struct {
 	OCRResponse       *OCRResponse
 	DecisionRequest   *DecisionRequest
 	DecisionResponse  *DecisionResponse
+
+	// EmbeddingServedModel is the exact model the embedding adapter sent
+	// upstream, which can differ from EmbeddingRequest.Model (Cohere's drops a
+	// "provider/" prefix). Set by the handler when the call succeeds; "" when
+	// not recorded. It labels a stated-free target only, never prices one.
+	EmbeddingServedModel string
+	// EmbeddingPriceTable qualifies the wire model for provenance only. It
+	// does not change the price table used to charge the requested alias.
+	EmbeddingPriceTable string
 
 	// Per-org model map: model name → provider ID override.
 	OrgModelMap map[string]string
@@ -265,6 +277,7 @@ func (rc *RequestContext) Release() {
 	rc.StartTime = time.Time{}
 	rc.Model = ""
 	rc.ResolvedModel = ""
+	rc.RequestedModel = ""
 	rc.Provider = ""
 	rc.ServedBy = nil
 	rc.Request = nil
@@ -285,6 +298,8 @@ func (rc *RequestContext) Release() {
 	rc.ServedPriceTable = nil
 	rc.EmbeddingRequest = nil
 	rc.EmbeddingResponse = nil
+	rc.EmbeddingServedModel = ""
+	rc.EmbeddingPriceTable = ""
 	rc.ImageRequest = nil
 	rc.ImageResponse = nil
 	rc.SpeechRequest = nil
