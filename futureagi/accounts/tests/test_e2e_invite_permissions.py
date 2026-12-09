@@ -1025,3 +1025,145 @@ class TestRemovedMemberInvite:
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         result = resp.json().get("result", resp.json())
         assert "outsider@example.com" in result["invited"]
+
+    def test_ws_admin_resend_answers_the_same_for_someone_active_elsewhere(
+        self, organization, workspace, user
+    ):
+        other_org = Organization.objects.create(name="Elsewhere Org")
+        set_workspace_context(organization=other_org)
+        User.objects.create_user(
+            email="active-elsewhere@example.com",
+            password="pass123",
+            name="Elsewhere User",
+            organization=other_org,
+            organization_role="Member",
+        )
+        set_workspace_context(workspace=workspace, organization=organization, user=user)
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-resend@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        addresses = ["active-elsewhere@example.com", "brand-new@example.com"]
+        client = _make_client(ws_admin, workspace)
+        try:
+            with patch("accounts.views.rbac_views.send_invite_email"):
+                answers = {}
+                for address in addresses:
+                    payload = _invite_payload(address, Level.VIEWER, workspace)
+                    first = client.post(INVITE_URL, payload, format="json")
+                    resent = client.post(INVITE_URL, payload, format="json")
+                    answers[address] = (first, resent)
+        finally:
+            client.stop_workspace_injection()
+
+        for address, (first, resent) in answers.items():
+            assert first.status_code == status.HTTP_200_OK, first.json()
+            assert resent.status_code == status.HTTP_200_OK, resent.json()
+            result = resent.json().get("result", resent.json())
+            assert address in result["invited"]
+
+    def test_a_removal_between_the_read_and_the_write_is_not_undone(
+        self, organization, workspace
+    ):
+        member = _make_user_with_role(
+            organization, "member-race@futureagi.com", "Member", Level.MEMBER
+        )
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-race@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+
+        def removed_meanwhile(*args, **kwargs):
+            # An org Admin's removal commits after the view read the member as
+            # active and before it writes.
+            OrganizationMembership.all_objects.filter(
+                user=member, organization=organization
+            ).update(is_active=False, deleted=True)
+            return True
+
+        client = _make_client(ws_admin, workspace)
+        try:
+            with (
+                patch(
+                    "accounts.views.rbac_views.existing_member_access_will_change",
+                    side_effect=removed_meanwhile,
+                ),
+                patch("accounts.views.rbac_views.send_invite_email") as send,
+            ):
+                resp = client.post(
+                    INVITE_URL,
+                    _invite_payload(
+                        "member-race@futureagi.com", Level.VIEWER, workspace
+                    ),
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        result = resp.json().get("result", resp.json())
+        listed = result.get("alreadyMembers", result.get("already_members", []))
+        assert "member-race@futureagi.com" not in listed
+        assert "member-race@futureagi.com" not in result["invited"]
+        send.assert_not_called()
+        membership = OrganizationMembership.all_objects.get(
+            user=member, organization=organization
+        )
+        assert membership.is_active is False
+        assert membership.deleted is True
+        assert not WorkspaceMembership._base_manager.filter(
+            user=member, workspace=workspace, is_active=True
+        ).exists()
+
+    def test_a_removal_after_the_first_check_is_seen_under_the_lock(
+        self, organization, workspace
+    ):
+        from accounts.views import rbac_views
+
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-locked@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        payload = _invite_payload("joining-later@example.com", Level.VIEWER, workspace)
+        client = _make_client(ws_admin, workspace)
+        real_revocable = rbac_views._revocable_workspace_ids
+
+        def removed_after_the_check(*args, **kwargs):
+            # Runs after the request-wide check and before the address's write.
+            OrganizationMembership.all_objects.filter(
+                user__email="joining-later@example.com", organization=organization
+            ).update(is_active=False, deleted=True)
+            return real_revocable(*args, **kwargs)
+
+        try:
+            with patch("accounts.views.rbac_views.send_invite_email"):
+                first = client.post(INVITE_URL, payload, format="json")
+                with patch(
+                    "accounts.views.rbac_views._revocable_workspace_ids",
+                    side_effect=removed_after_the_check,
+                ):
+                    resent = client.post(INVITE_URL, payload, format="json")
+        finally:
+            client.stop_workspace_injection()
+
+        assert first.status_code == status.HTTP_200_OK, first.json()
+        assert resent.status_code == status.HTTP_200_OK, resent.json()
+        result = resent.json().get("result", resent.json())
+        assert "joining-later@example.com" not in result["invited"]
+        membership = OrganizationMembership.all_objects.get(
+            user__email="joining-later@example.com", organization=organization
+        )
+        assert membership.deleted is True
+        assert membership.is_active is False

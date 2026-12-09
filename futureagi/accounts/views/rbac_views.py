@@ -172,13 +172,35 @@ def _membership_removed(account, organization, email):
     """Whether ``account``'s membership in ``organization`` was removed or
     turned off, so that only Reactivate or an organization Admin brings it back.
 
-    An account that has never been active and was only invited, its invite
-    pending or expired, is not a removed member.
+    Only this organization's rows decide. An inactive membership here that
+    still waits on an invite this organization sent, one that can still be
+    accepted, is a pending invite, whatever the account does elsewhere. An
+    account that has never been active and was only invited, its invite
+    pending or expired, is not a removed member either.
     """
-    return (
+    if (
         removed_membership_refusal(account, organization, email)
-        == "INVITE_MEMBERSHIP_REMOVED"
+        != "INVITE_MEMBERSHIP_REMOVED"
+    ):
+        return False
+    waiting_row = OrganizationMembership.all_objects.filter(
+        user=account, organization=organization, deleted=False, is_active=False
+    ).exists()
+    if not waiting_row:
+        return True
+    pending_invites = OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=email,
+        status=InviteStatus.PENDING,
     )
+    return not any(not invite.is_expired for invite in pending_invites)
+
+
+def _still_a_member(organization, account):
+    """Whether ``account`` is still an active member of ``organization``, read
+    under the account lock (the account row, then its membership row)."""
+    membership = lock_account_and_membership(organization, account)
+    return membership is not None and membership.is_active and not membership.deleted
 
 
 class InviteCreateAPIView(APIView):
@@ -333,6 +355,16 @@ class InviteCreateAPIView(APIView):
                             workspace_access,
                         )
                         with transaction.atomic():
+                            if actor_level < Level.ADMIN and not _still_a_member(
+                                organization, existing_user
+                            ):
+                                # Removed since the read above: below org
+                                # Admin, nothing brings the membership back.
+                                logger.info(
+                                    "invite_skipped_removed_membership",
+                                    user_id=str(existing_user.id),
+                                )
+                                continue
                             self._dual_write_legacy(
                                 email,
                                 organization,
