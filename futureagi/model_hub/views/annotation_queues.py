@@ -171,6 +171,7 @@ from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
+from tracer.models.trace import Trace
 from tracer.services.clickhouse.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
@@ -1870,16 +1871,25 @@ def _eval_metrics_for_queue_items(items):
 
     metrics_by_item = {item.id: {} for item in items}
 
-    span_item_ids = defaultdict(list)
-    trace_item_ids = defaultdict(list)
+    # Span and trace items are grouped by owner (project, organization). A
+    # result is attached only to an item of the owner that holds it, so each
+    # owner is one query and a span or trace id shared across owners never
+    # crosses them. An item with no project has no owner evidence.
+    span_item_ids_by_owner = defaultdict(lambda: defaultdict(list))
+    trace_item_ids_by_owner = defaultdict(lambda: defaultdict(list))
     for item in items:
+        owner = (item.project_id, item.organization_id)
         if (
             item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value
             and item.observation_span_id
         ):
-            span_item_ids[str(item.observation_span_id)].append(item.id)
+            if item.project_id:
+                span_item_ids_by_owner[owner][str(item.observation_span_id)].append(
+                    item.id
+                )
         elif item.source_type == QueueItemSourceType.TRACE.value and item.trace_id:
-            trace_item_ids[str(item.trace_id)].append(item.id)
+            if item.project_id:
+                trace_item_ids_by_owner[owner][str(item.trace_id)].append(item.id)
         elif (
             item.source_type == QueueItemSourceType.CALL_EXECUTION.value
             and item.call_execution_id
@@ -1889,35 +1899,57 @@ def _eval_metrics_for_queue_items(items):
                 item.call_execution
             )
 
-    eval_filter = Q()
-    if span_item_ids:
-        eval_filter |= Q(observation_span_id__in=list(span_item_ids))
-    if trace_item_ids:
-        eval_filter |= Q(trace_id__in=list(trace_item_ids))
-    if not eval_filter:
-        return metrics_by_item
-
     seen_by_item = {item.id: set() for item in items}
-    eval_logs = (
-        EvalLogger.objects.filter(eval_filter, deleted=False)
-        .select_related("custom_eval_config")
-        .order_by("created_at")
-    )
-    for log in eval_logs:
-        matched_item_ids = []
-        if log.observation_span_id:
-            matched_item_ids.extend(span_item_ids.get(str(log.observation_span_id), []))
-        if log.trace_id:
-            matched_item_ids.extend(trace_item_ids.get(str(log.trace_id), []))
+    owners = set(span_item_ids_by_owner) | set(trace_item_ids_by_owner)
+    for owner in owners:
+        project_id, org_id = owner
+        span_item_ids = span_item_ids_by_owner.get(owner, {})
+        trace_item_ids = trace_item_ids_by_owner.get(owner, {})
+        eval_filter = Q()
+        if span_item_ids:
+            eval_filter |= Q(observation_span_id__in=list(span_item_ids))
+        if trace_item_ids:
+            eval_filter |= Q(trace_id__in=list(trace_item_ids))
 
-        for item_id in matched_item_ids:
-            if log.id in seen_by_item[item_id]:
-                continue
-            seen_by_item[item_id].add(log.id)
-            key = _eval_metric_key(log)
-            metrics_by_item[item_id].setdefault(key, []).append(
-                _serialize_eval_log(log)
-            )
+        # A result is owned by the item's project and organization through its
+        # eval config or, with no eval config, through the live Trace row its
+        # own trace id names. That is a subquery on the result's trace id, not
+        # a join through the trace relation, which would drop a config-backed
+        # result whose trace has no Trace row.
+        owned_trace_ids = Trace.no_workspace_objects.using("default").filter(
+            project_id=project_id,
+            project__organization_id=org_id,
+        )
+        owned_by = Q(
+            custom_eval_config__project_id=project_id,
+            custom_eval_config__project__organization_id=org_id,
+        ) | Q(
+            custom_eval_config__isnull=True,
+            trace_id__in=owned_trace_ids.values("id"),
+        )
+        eval_logs = (
+            EvalLogger.objects.using("default")
+            .filter(owned_by, eval_filter, deleted=False)
+            .select_related("custom_eval_config")
+            .order_by("created_at")
+        )
+        for log in eval_logs:
+            matched_item_ids = []
+            if log.observation_span_id:
+                matched_item_ids.extend(
+                    span_item_ids.get(str(log.observation_span_id), [])
+                )
+            if log.trace_id:
+                matched_item_ids.extend(trace_item_ids.get(str(log.trace_id), []))
+
+            for item_id in matched_item_ids:
+                if log.id in seen_by_item[item_id]:
+                    continue
+                seen_by_item[item_id].add(log.id)
+                key = _eval_metric_key(log)
+                metrics_by_item[item_id].setdefault(key, []).append(
+                    _serialize_eval_log(log)
+                )
 
     return metrics_by_item
 
