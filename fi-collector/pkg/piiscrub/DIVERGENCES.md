@@ -38,6 +38,12 @@ Each listed id allows **one additional phone token**, not an arbitrary different
 | --- | --- |
 | `attr-messages-input-01`, `value-tool-args-01` | The phone-shaped matcher also masks the nine-digit sample rejected by Python. |
 
+### Python replacements kept as sent in the values and attributes corpus
+
+| Input ids | Reason |
+| --- | --- |
+| `attr-noncontent-01` | The backend scrubs a model name attribute as a whole value. |
+
 ## Other recognition and anonymization details
 
 - **Offsets and boundaries.** Findings use UTF-8 byte offsets rather than Python code-point offsets. Wrapped patterns consume one rune of context for lookaround and word boundaries, preserving leftmost-first alternatives and backtracking at the trailing boundary. Non-word initial or terminal characters (email symbols, IPv6 colons) carry the appropriate opposite context. The card pattern’s excluded 13-digit prefix is checked in code. IBAN checks capture groups 3, 2, 1, resumes after the whole match, and uses the 70-country prefix table plus mod-97, trying the original case before uppercase. Crypto keeps the greedy unbounded-by-word match, Base58Check and Bech32/Bech32m checks. Failed validation does not retry a shorter regex match.

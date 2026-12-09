@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -561,12 +562,19 @@ func spanToRow(
 			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
 			"gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning.output_tokens",
 		} {
-			if _, exists := attrsNum[key]; exists {
+			// A sender may report the count as a string; Split keeps it in
+			// attrsStr, so check both maps or it would be priced as uncached.
+			_, inNum := attrsNum[key]
+			if inNum || strings.TrimSpace(attrsStr[key]) != "" {
 				unknownDetailedCost = true
 				break
 			}
 		}
 	}
+	// estimated is earned by this conversion's own pricer result, never taken
+	// from an incoming fi.cost.kind: a span the pricer skipped (detailed usage)
+	// or could not price stays unknown whatever label the sender sent.
+	priced := false
 	if !nonAdditive && !hot.CostUserSet && !unknownDetailedCost && pricer != nil {
 		// A project with PII redaction on had its model and provider values
 		// scrubbed before conversion. Price its spans from the names saved
@@ -585,18 +593,26 @@ func spanToRow(
 		} else {
 			c, ok = pricer.TokenCost(ctx, orgID, model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		}
-		if ok {
+		// Only a finite, nonnegative amount is a price: a finite rate times
+		// many tokens can overflow, and such a row could not be encoded.
+		if ok && !math.IsNaN(c) && !math.IsInf(c, 0) && c >= 0 {
 			cost = c
-			if trackCost {
-				attrsStr["fi.cost.kind"] = "estimated"
-			}
+			priced = true
 		}
 	}
 	if trackCost {
-		if nonAdditive || (!hot.CostUserSet && attrsStr["fi.cost.kind"] != "estimated") {
-			attrsStr["fi.cost.kind"] = "unknown"
-		} else if hot.CostUserSet && attrsStr["fi.cost.kind"] == "" {
+		// The derived label is the only one: a sender's non-string
+		// fi.cost.kind would otherwise override it when the maps are merged.
+		delete(attrsNum, "fi.cost.kind")
+		delete(attrsBool, "fi.cost.kind")
+		delete(overflow, "fi.cost.kind")
+		switch {
+		case !nonAdditive && hot.CostUserSet:
 			attrsStr["fi.cost.kind"] = "provider_reported"
+		case priced:
+			attrsStr["fi.cost.kind"] = "estimated"
+		default:
+			attrsStr["fi.cost.kind"] = "unknown"
 		}
 	}
 

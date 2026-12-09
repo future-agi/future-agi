@@ -177,7 +177,12 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Fast path: provider natively speaks GenAI.
 	if gp, ok := provider.(providers.GenAINativeProvider); ok {
-		rc.GuardrailRequest = guardrailRequest("google", body)
+		rc.GuardrailRequest, err = geminitrans.NativeInspectionRequest(body)
+		if err != nil {
+			// Never dispatch the original body with a partial inspection view.
+			genaifmt.WriteError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Cannot inspect GenAI request")
+			return
+		}
 		switch action {
 		case "generateContent":
 			h.handleGenAINonStream(ctx, w, rc, gp, model, body, googleHeaders)
@@ -435,7 +440,7 @@ func genaiStreamError(raw []byte) *models.APIError {
 // applyGenAIUsage lifts usageMetadata onto rc. rc.Response is populated because
 // that is what the cost plugin prices from; it carries usage only.
 func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
-	promptTokens, completionTokens, _ := genaifmt.ExtractUsageMetadata(respBody)
+	promptTokens, completionTokens, _, cached := genaifmt.ExtractUsageMetadata(respBody)
 	if model := genaifmt.ExtractModelVersion(respBody); model != "" {
 		rc.ResolvedModel = model
 	}
@@ -449,6 +454,7 @@ func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
 		return
 	}
 	setUsageResponse(rc, promptTokens, completionTokens)
+	rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(cached)
 }
 
 // applyGenAIStreamUsage moves collected counts onto rc. Left nil when the
@@ -457,7 +463,7 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
-	promptTokens, completionTokens, ok := usage.Usage()
+	promptTokens, completionTokens, cached, ok := usage.Usage()
 	if !ok {
 		return
 	}
@@ -468,6 +474,7 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 		rc.Metadata["output_tokens"] = strconv.Itoa(completionTokens)
 	}
 	setUsageResponse(rc, promptTokens, completionTokens)
+	rc.Response.Usage.PromptTokensDetails = models.CachedTokensDetails(cached)
 }
 
 // writeGenAIShortCircuit renders a plugin-produced response in GenAI format.
