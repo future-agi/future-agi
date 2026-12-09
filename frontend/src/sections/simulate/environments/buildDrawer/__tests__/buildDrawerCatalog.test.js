@@ -85,10 +85,10 @@ describe("build drawer catalog", () => {
       expect(it.next).toBeUndefined();
   });
 
-  it("lists all 19 SDK frameworks with unique fw-* ids and no em dashes", () => {
-    expect(FRAMEWORK_ITEMS).toHaveLength(19);
+  it("lists all 23 SDK frameworks with unique fw-* ids and no em dashes", () => {
+    expect(FRAMEWORK_ITEMS).toHaveLength(23);
     const ids = FRAMEWORK_ITEMS.map((it) => it.id);
-    expect(new Set(ids).size).toBe(19);
+    expect(new Set(ids).size).toBe(23);
     for (const id of ids) expect(id.startsWith("fw-")).toBe(true);
     expect(ids).toContain("fw-langchain");
     expect(ids).toContain("fw-deepagents");
