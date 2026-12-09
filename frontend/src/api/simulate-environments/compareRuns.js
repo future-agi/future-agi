@@ -88,6 +88,7 @@ export function mapCompareRun(raw) {
   return {
     id: ex.id,
     ordinal: ex.ordinal ?? null,
+    checkLabel: ex.fix_run ? ex.fix_run.label || "check" : null,
     isBaseline: !!raw?.is_baseline,
     agentType: ex.agent_type ?? null,
     agentLabel: ex.pinned_agent_version?.label ?? ex.agent_version ?? null,

@@ -8,6 +8,10 @@ from django.conf import settings
 from drf_yasg import openapi
 from rest_framework import serializers
 
+from simulate.credential_validation import (
+    check_credential_values,
+    check_variable_values,
+)
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
     MAX_SCENARIOS_PER_JOB,
@@ -50,63 +54,6 @@ _LOOPBACK_ENDPOINT_RE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):\d+")
 _RELATIVE_PATH = r"(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
 SUBFOLDER_PATTERN = rf"^{_RELATIVE_PATH}$"
 BLANK_OR_SUBFOLDER_PATTERN = rf"^(?:{_RELATIVE_PATH})?$"
-
-RUNNER_RESERVED_ENVIRONMENT = {
-    "DOCKER_HOST",
-    "FI_API_KEY",
-    "FI_BASE_URL",
-    "FI_SECRET_KEY",
-    "HARNESS_PLATFORM_API_KEY",
-    "HARNESS_PLATFORM_SECRET_KEY",
-    "HARNESS_PLATFORM_URL",
-    "HOME",
-    "PATH",
-    "PYTHONPATH",
-}
-
-
-def _check_variable_values(values: Mapping[str, Any]) -> list[str]:
-    """What is wrong with a map of variable values, by name; never a value."""
-    if len(values) > 100:
-        return ["at most 100 values may be stored at once"]
-    invalid = [
-        name
-        for name in values
-        if not name
-        or not name.replace("_", "").isalnum()
-        or name[0].isdigit()
-        or name in RUNNER_RESERVED_ENVIRONMENT
-    ]
-    if invalid:
-        return [
-            "invalid or runner-reserved environment names: "
-            f"{', '.join(sorted(invalid))}"
-        ]
-    secret_bytes = sum(
-        len(value.encode("utf-8"))
-        for value in values.values()
-        if isinstance(value, str)
-    )
-    if secret_bytes > 1_048_576:
-        return ["environment values may not exceed 1 MiB"]
-    return []
-
-
-def check_credential_values(values: Mapping[str, Any]) -> list[str]:
-    problems = _check_variable_values(values)
-    reserved = sorted(name for name in values if str(name).startswith("SIMULATOR_"))
-    if reserved:
-        problems.append(
-            "SIMULATOR_ names are reserved for platform-managed credentials: "
-            f"{', '.join(reserved)}"
-        )
-    not_text = sorted(
-        name for name, value in values.items() if not isinstance(value, str)
-    )
-    if not_text:
-        problems.append(f"values must be strings: {', '.join(not_text)}")
-    return problems
-
 
 # An agent's own chat reply deadline in the harness job's agent config, as `voice_call_timeout_seconds` is for voice.
 CHAT_CALL_TIMEOUT_KEY = "chat_call_timeout_seconds"
@@ -165,7 +112,9 @@ class SecretReferenceSerializer(serializers.Serializer):
 
 
 class HarnessSourceSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=("github", "archive", "remote", "provider"))
+    kind = serializers.ChoiceField(
+        choices=("github", "archive", "bundle", "remote", "provider")
+    )
     repository = serializers.RegexField(
         r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", required=False, allow_null=True
     )
@@ -187,6 +136,7 @@ class HarnessSourceSerializer(serializers.Serializer):
         allow_blank=True,
     )
     archive_artifact_id = serializers.UUIDField(required=False, allow_null=True)
+    bundle_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     endpoint = serializers.URLField(required=False, allow_null=True)
     visibility = serializers.ChoiceField(
         choices=("public", "private"), default="public"
@@ -220,6 +170,14 @@ class HarnessSourceSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {"installation_id": "required for private github sources"}
                 )
+        elif kind == "bundle":
+            missing = {
+                field: "required for bundle sources"
+                for field in ("bundle_artifact_id", "archive_artifact_id")
+                if not attrs.get(field)
+            }
+            if missing:
+                raise serializers.ValidationError(missing)
         elif kind == "archive" and not attrs.get("archive_artifact_id"):
             raise serializers.ValidationError(
                 {"archive_artifact_id": "required for archive sources"}
@@ -730,6 +688,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         reserved = {
+            "simulation_only",
+            "provided_bundle",
             "admitted_agent_version_id",
             "agent_definition_owner",
             "agent_source_explicit_commit",
@@ -1444,7 +1404,7 @@ class HarnessSourceUploadResponseSerializer(serializers.Serializer):
 class HarnessSecretFileUploadResponseSerializer(serializers.Serializer):
     environment_name = serializers.RegexField(r"^[A-Za-z_][A-Za-z0-9_]*$")
     secret_ref = SecretReferenceSerializer()
-    size = serializers.IntegerField(min_value=1)
+    size = serializers.IntegerField(min_value=0)
 
 
 class HarnessSecretValuesSerializer(serializers.Serializer):
@@ -1476,7 +1436,7 @@ class HarnessSecretValuesSerializer(serializers.Serializer):
         return attrs
 
     def validate_environment_values(self, values):
-        problems = _check_variable_values(values)
+        problems = check_variable_values(values)
         if problems:
             raise serializers.ValidationError(problems[0])
         return values
@@ -1819,4 +1779,25 @@ class RunStopSerializer(serializers.Serializer):
     )
     cleanup_grace_minutes = serializers.IntegerField(
         help_text="How long a stop stays unverified before it reads cleanup_failed."
+    )
+
+
+class HarnessBundleUploadResponseSerializer(serializers.Serializer):
+    bundle_artifact_id = serializers.UUIDField()
+    digest = serializers.CharField()
+    source_digest = serializers.CharField()
+    generator_version = serializers.CharField()
+
+
+class HarnessBundleUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(help_text="Environment authoring archive.")
+
+
+class HarnessSecretFileUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(
+        allow_empty_file=True,
+        help_text="Credential file; transferred without entering job JSON.",
+    )
+    environment_name = serializers.CharField(
+        help_text="Environment variable that will point to the mounted file.",
     )

@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0162_live_view_event_ingestion"),
+        ("simulate", "0163_live_view_event_ingestion"),
     ]
 
     operations = [

@@ -168,10 +168,10 @@
   {
     "files": {
       "simulate/tests/test_connected_source_lifecycle.py": 7,
-      "simulate/tests/test_design_source_lifecycle.py": 9
+      "simulate/tests/test_design_source_lifecycle.py": 13
     },
     "reason": "^Skipped: Set TEST_ALK_PYTHON to run the platform and ALK integration\\.$",
-    "why": "Opt-in by design: these drive the platform and the agent-learning-kit source processor together, which needs an ALK interpreter no backend CI job provides; they run locally with TEST_ALK_PYTHON set. 16 tests.",
+    "why": "Opt-in by design: these drive the platform and the agent-learning-kit source processor together, which needs an ALK interpreter no backend CI job provides; they run locally with TEST_ALK_PYTHON set. 20 tests, including four TH-14217 ready-copy cases verified locally with ALK. Design lifecycle count re-measured in Backend CI 48301901040, artifact 16284863969.",
     "issue": "TH-10410",
     "owner": "simulate",
     "expires": "2027-01-06"

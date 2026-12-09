@@ -327,6 +327,54 @@ def test_workspace_batch_takes_revision_writer_before_account_locks(
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("revisions_enabled", [True, False])
+@pytest.mark.parametrize(
+    ("url", "fields"),
+    [
+        ("/accounts/user/deactivate/", {}),
+        ("/accounts/user/role/update/", {"new_role": OrganizationRoles.ADMIN}),
+    ],
+)
+def test_member_changes_take_revision_writer_before_account_or_membership_locks(
+    auth_client, member_user, settings, revisions_enabled, url, fields
+):
+    settings.FI_SESSIONS_PG_REVISIONS_ENABLED = revisions_enabled
+    payload = {"user_id": str(member_user.id), **fields}
+    with CaptureQueriesContext(connection) as queries:
+        response = auth_client.post(url, payload, format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    member_user.refresh_from_db()
+    if url == "/accounts/user/deactivate/":
+        assert not member_user.is_active
+    else:
+        assert member_user.organization_role == OrganizationRoles.ADMIN
+
+    row_sources = [
+        f'FROM "{model._meta.db_table}"'
+        for model in (User, OrganizationMembership, WorkspaceMembership)
+    ]
+    locks = []
+    for query in queries:
+        sql = query["sql"]
+        if "pg_advisory_xact_lock(" in sql and all(
+            str(key) in sql for key in PG_RESPONSE_WRITER_LOCK
+        ):
+            locks.append("writer")
+        if ("FOR NO KEY UPDATE" in sql or "FOR UPDATE" in sql) and any(
+            source in sql for source in row_sources
+        ):
+            locks.append("row")
+    assert "row" in locks
+    if revisions_enabled:
+        assert "writer" in locks[: locks.index("row")]
+    else:
+        assert "writer" not in locks
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestWorkspaceCreateAPI:
     """Tests for POST /accounts/workspaces/ endpoint."""
 

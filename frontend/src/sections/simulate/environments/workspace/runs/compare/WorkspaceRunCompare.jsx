@@ -57,6 +57,7 @@ import CompareGrid, { CompareGridSkeleton } from "./CompareGrid";
 import CompareTableBar from "./CompareTableBar";
 import MustPassBanner from "./MustPassBanner";
 import CompareRowDrawer from "./CompareRowDrawer";
+import { compareRunName } from "./compareCells";
 import {
   FIGURE_COLUMNS,
   MIN_COMPARE_RUNS,
@@ -194,7 +195,7 @@ export function RunCompare({ env, envState }) {
   // The runs whose results against the baseline don't mean better or worse.
   const notComparable = (loadedRuns ?? [])
     .filter((run) => run.comparable === false)
-    .map((run) => run.ordinal);
+    .map((run) => (run.ordinal != null ? run.ordinal : compareRunName(run)));
   // The run the server refused, as a refused comparison names it.
   const refused = failed
     ? runs.find((r) => r.id === error?.execution_id) ?? null

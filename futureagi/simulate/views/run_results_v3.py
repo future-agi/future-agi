@@ -381,6 +381,7 @@ class RunFixRunSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     # The engine's name for the run ("baseline", "c2-target").
     label = serializers.CharField(allow_blank=True)
+    source_execution_id = serializers.UUIDField(allow_null=True, required=False)
 
 
 class RunRegradeEvalChangeSerializer(serializers.Serializer):
@@ -406,7 +407,7 @@ class RunExecutionSerializer(serializers.Serializer):
     status = serializers.CharField()
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
-    ordinal = serializers.IntegerField()
+    ordinal = serializers.IntegerField(allow_null=True)
     agent_version = serializers.CharField(allow_null=True)
     environment_version = RunVersionLabelSerializer(allow_null=True, required=False)
     suite_version = RunVersionLabelSerializer(allow_null=True, required=False)
@@ -1078,6 +1079,7 @@ def _execution_for_request(request, execution_id) -> TestExecution:
             "agent_version",
             "run_test__agent_version",
             "hosted_harness_job",
+            "hosted_harness_job__fix_run__source_run",
         ),
         run_test_workspace_filter(request, "run_test"),
         id=execution_id,
@@ -1114,19 +1116,35 @@ def _execution_payload(
             run_version_labels([execution.id], readiness=True).get(str(execution.id))
             or {}
         )
-    if ordinal is None:
+    # A check run is not counted among the user's runs, so it has no run number and names its fix instead.
+    job = getattr(execution, "hosted_harness_job", None)
+    check_job = job if job is not None and job.fix_run_id else None
+    if check_job is not None:
+        ordinal = None
+    elif ordinal is None:
         ordinal = (
             user_executions()
             .filter(run_test=execution.run_test, created_at__lte=execution.created_at)
             .count()
         )
-    # A check run is not counted among the user's runs, so it names its fix instead.
-    job = getattr(execution, "hosted_harness_job", None)
-    fix_run = (
-        {"id": str(job.fix_run_id), "label": job.fix_label}
-        if job is not None and job.fix_run_id
-        else None
-    )
+    fix_run: dict[str, Any] | None = None
+    if check_job is not None:
+        source_run = (
+            check_job.fix_run.source_run
+            if check_job.fix_run is not None
+            and check_job.fix_run.source_run_id is not None
+            else None
+        )
+        source_execution_id = (
+            str(source_run.test_execution_id)
+            if source_run is not None and source_run.test_execution_id is not None
+            else None
+        )
+        fix_run = {
+            "id": str(check_job.fix_run_id),
+            "label": check_job.fix_label,
+            "source_execution_id": source_execution_id,
+        }
     return {
         "id": str(execution.id),
         "run_test_id": str(execution.run_test_id),
