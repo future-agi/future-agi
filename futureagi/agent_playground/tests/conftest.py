@@ -3,6 +3,8 @@ Conftest for agent_playground app tests.
 Provides fixtures specific to agent_playground models and test data.
 """
 
+from typing import Any
+
 import pytest
 from django.conf import settings as django_settings
 from rest_framework.test import APIClient
@@ -31,6 +33,8 @@ from agent_playground.models.node_execution import NodeExecution
 from agent_playground.models.node_template import NodeTemplate
 from agent_playground.models.port import Port
 from agent_playground.models.prompt_template_node import PromptTemplateNode
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
 # Override root conftest fixtures to avoid setting CURRENT_WORKSPACE,
 # which causes FieldError on models without a workspace field (GraphVersion,
@@ -1072,3 +1076,126 @@ def _make_ref_port(graph_version, direction, display_name="port"):
     )
     port.save(skip_validation=True)
     return port
+
+
+# =============================================================================
+# Eval node fixtures
+# =============================================================================
+
+_EVAL_CHECK_CONFIG = {
+    "eval_type_id": "CustomPromptEvaluator",
+    "required_keys": ["input", "output"],
+    "optional_keys": ["context"],
+    "output": "Pass/Fail",
+}
+
+
+def _make_eval_check_template(
+    organization: Any, name: str, workspace: Any = None
+) -> EvalTemplate:
+    """Org-owned Pass/Fail eval declaring input, output and context."""
+    return EvalTemplate.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=dict(_EVAL_CHECK_CONFIG),
+        output_type_normalized="pass_fail",
+    )
+
+
+@pytest.fixture
+def eval_node_template(db):
+    """The eval NodeTemplate, built from the registered definition."""
+    from agent_playground.templates.eval_node import EVAL_TEMPLATE
+
+    return NodeTemplate.no_workspace_objects.create(**EVAL_TEMPLATE)
+
+
+@pytest.fixture
+def user_eval_template(db, organization):
+    """Org-owned Pass/Fail eval; versions 1 and 2, 2 is the default."""
+    template = _make_eval_check_template(organization, "ap-node-answer-check")
+    EvalTemplateVersion.objects.create_version(template, organization=organization)
+    EvalTemplateVersion.objects.create_version(template, organization=organization)
+    return template
+
+
+@pytest.fixture
+def system_eval_template(db):
+    """System score eval needing only 'output'; pass_threshold 0.7; no versions."""
+    return EvalTemplate.no_workspace_objects.create(
+        name="ap_node_system_relevance",
+        organization=None,
+        owner=OwnerChoices.SYSTEM.value,
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "required_keys": ["output"],
+            "output": "score",
+        },
+        output_type_normalized="percentage",
+        pass_threshold=0.7,
+    )
+
+
+@pytest.fixture
+def foreign_eval_template(db):
+    """Pass/Fail eval owned by another organisation."""
+    other_org = Organization.objects.create(name="Eval Foreign Org")
+    return _make_eval_check_template(other_org, "ap-node-foreign-check")
+
+
+@pytest.fixture
+def other_workspace_eval_template(db, organization, user):
+    """Same-organisation eval scoped to a workspace the graph is not in."""
+    other_workspace = Workspace.objects.create(
+        name="Other Eval Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    return _make_eval_check_template(
+        organization, "ap-node-other-ws-check", other_workspace
+    )
+
+
+@pytest.fixture
+def params_eval_template(db, organization):
+    """Org-owned score eval with a function params schema ({"k": integer >= 1})."""
+    return EvalTemplate.no_workspace_objects.create(
+        name="ap-node-params-check",
+        organization=organization,
+        owner=OwnerChoices.USER.value,
+        config={
+            "eval_type_id": "NdcgAtK",
+            "required_keys": ["output"],
+            "output": "score",
+            "function_params_schema": {
+                "k": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "nullable": True,
+                    "default": None,
+                }
+            },
+        },
+    )
+
+
+def _spec(
+    template: Any,
+    key: str = "quality",
+    mapping: dict[str, Any] | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    return {
+        "key": key,
+        "eval_template_id": str(template.id),
+        "mapping": (
+            mapping
+            if mapping is not None
+            else {"input": "question", "output": "LLM.response"}
+        ),
+        **extra,
+    }
