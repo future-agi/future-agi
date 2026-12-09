@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -46,8 +47,9 @@ func knownJSONFields(t reflect.Type) map[string]bool {
 	return known
 }
 
-// captureExtra records the keys of data that t does not name.
-func captureExtra(data []byte, t reflect.Type) (map[string]json.RawMessage, error) {
+// captureExtra records keys t does not name. For optional accounting fields,
+// keepEmpty also retains a reported zero or null that omitempty would erase.
+func captureExtra(data []byte, t reflect.Type, keepEmpty ...string) (map[string]json.RawMessage, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, err
@@ -55,7 +57,7 @@ func captureExtra(data []byte, t reflect.Type) (map[string]json.RawMessage, erro
 	known := knownJSONFields(t)
 	var extra map[string]json.RawMessage
 	for k, v := range raw {
-		if known[k] {
+		if known[k] && !(slices.Contains(keepEmpty, k) && (string(v) == "0" || string(v) == "-0" || string(v) == "null")) {
 			continue
 		}
 		if extra == nil {

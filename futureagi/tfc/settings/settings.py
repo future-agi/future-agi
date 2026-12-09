@@ -296,6 +296,7 @@ from tfc.ee_loader import (  # noqa: E402
     ee_feature_enabled,
     has_ee,
     is_cloud_env,
+    topics_explore_setting,
 )
 
 if ee_feature_enabled("ee.falcon_ai"):
@@ -817,6 +818,12 @@ API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
+# The Topics explore reads on a self-hosted install: their APIs answer 404
+# unless this is on. A hosted deployment (CLOUD_DEPLOYMENT names a region)
+# ignores this and reads the topicsExplore PostHog flag for the organization
+# instead.
+TOPICS_EXPLORE = topics_explore_setting()
+
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
 # them (tfc.utils.client_ip); when empty, the first forwarded entry is used.
@@ -866,6 +873,23 @@ CELERY_IMPORTS = [
 # When enabled, test executions use Temporal workflows instead of Celery tasks
 TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
     "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# Seconds a .delay()/.apply_async() made inside an activity waits to start its
+# workflow when the caller sets no dispatch_timeout_seconds (0 = no limit).
+TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS = _admission_env_int(
+    "TEMPORAL_IN_ACTIVITY_DISPATCH_TIMEOUT_SECONDS", 60
+)
+
+# Start the run summary and Fix My Agent jobs under MarksFailedTaskWorkflow,
+# which marks a job's row failed when the job dies. Off: they start under the
+# shared TaskRunnerWorkflow, as before. Read only where a job is started (web).
+# Turn it on only once every worker of tasks_l runs a release that has the
+# class (workers register it whatever this says). Before rolling those workers
+# back past that release: turn it off, then wait out the longest of the two
+# jobs (the Fix My Agent job, OPTIMISER_RUN_TIME_LIMIT_SECONDS plus its queue
+# wait) so no run started under the class is left on a worker without it.
+TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED = os.getenv(
+    "TEMPORAL_MARKS_FAILED_WORKFLOW_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 
 # Let the eval-task recovery sweep restart FAILED tasks as well as pending and
@@ -1012,9 +1036,93 @@ VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+
+
+def _voice_switch(name: str, raw: str) -> bool:
+    """A voice worker switch, on unless switched off. Anything unreadable
+    refuses to start rather than guessing which way a typo was meant."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = raw.strip().lower()
+    if value in {"", "1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+def _not_the_shared_secret(name: str, value: str, shared: str) -> str:
+    """A voice worker secret or key, which must not be the shared secret, also
+    when the two differ only in surrounding whitespace."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if value.strip() and value.strip() == shared.strip():
+        raise ImproperlyConfigured(f"{name} must differ from INTERNAL_API_SECRET")
+    return value
+
+
+# Signing key for per-call voice worker tokens; empty turns the tokens off.
+VOICE_CALL_TOKEN_KEY = _not_the_shared_secret(
+    "VOICE_CALL_TOKEN_KEY",
+    os.getenv("VOICE_CALL_TOKEN_KEY", ""),
+    INTERNAL_API_SECRET,
+)
+# Earlier VOICE_CALL_TOKEN_KEY values (comma-separated) that still verify.
+VOICE_CALL_TOKEN_KEY_FALLBACKS = [
+    _not_the_shared_secret("VOICE_CALL_TOKEN_KEY_FALLBACKS", key, INTERNAL_API_SECRET)
+    for key in _split_env("VOICE_CALL_TOKEN_KEY_FALLBACKS")
+]
+# Accepted by the LiveKit phone-resolution route only; empty disables it.
+VOICE_PHONE_RESOLUTION_SECRET = _not_the_shared_secret(
+    "VOICE_PHONE_RESOLUTION_SECRET",
+    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", ""),
+    INTERNAL_API_SECRET,
+)
+
+
+def _voice_worker_credential(legacy_on: bool, token_key: str) -> bool:
+    """The legacy switch, which may be off only while per-call tokens are on:
+    otherwise the worker's call routes would accept no credential at all."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if not legacy_on and not token_key.strip():
+        raise ImproperlyConfigured(
+            "VOICE_INTERNAL_LEGACY_SECRET can be false only while "
+            "VOICE_CALL_TOKEN_KEY is set"
+        )
+    return legacy_on
+
+
+# Whether the LiveKit worker's call routes still accept INTERNAL_API_SECRET.
+VOICE_INTERNAL_LEGACY_SECRET = _voice_worker_credential(
+    _voice_switch(
+        "VOICE_INTERNAL_LEGACY_SECRET",
+        os.getenv("VOICE_INTERNAL_LEGACY_SECRET", "true"),
+    ),
+    VOICE_CALL_TOKEN_KEY,
+)
+# Whether LiveKit phone resolution still accepts INTERNAL_API_SECRET.
+VOICE_PHONE_RESOLUTION_LEGACY_SECRET = _voice_switch(
+    "VOICE_PHONE_RESOLUTION_LEGACY_SECRET",
+    os.getenv("VOICE_PHONE_RESOLUTION_LEGACY_SECRET", "true"),
+)
 # Calculate in shadow mode until replay and managed source flows qualify writes.
 ERROR_FEED_ESCALATION_MODE = (
     os.getenv("ERROR_FEED_ESCALATION_MODE", "shadow").strip().lower()
+)
+# Per-transaction PostgreSQL limits on the escalation evaluator and sweep, in
+# milliseconds (0 = none). A bad value falls back to the default.
+ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_STATEMENT_TIMEOUT_MS", 10_000
+)
+ERROR_FEED_ESCALATION_READ_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_READ_TIMEOUT_MS", 60_000
+)
+ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS = _admission_env_int(
+    "ERROR_FEED_ESCALATION_LOCK_TIMEOUT_MS", 3_000
 )
 ERROR_FEED_ESCALATION_WORKSPACE_IDS = tuple(
     value.strip()
@@ -1181,6 +1289,27 @@ DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
 DAYTONA_API_URL = os.getenv("DAYTONA_API_URL") or None
 DAYTONA_TARGET = os.getenv("DAYTONA_TARGET") or None
 DAYTONA_ORGANIZATION_ID = os.getenv("DAYTONA_ORGANIZATION_ID") or None
+# Bound compressed uploads and their inflated contents independently.
+HARNESS_BUNDLE_UPLOAD_MAX_BYTES = int(
+    os.getenv("HARNESS_BUNDLE_UPLOAD_MAX_BYTES", str(200 * 1024 * 1024))
+)
+HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES = min(
+    HARNESS_BUNDLE_UPLOAD_MAX_BYTES,
+    int(
+        os.getenv(
+            "HARNESS_BUNDLE_UPLOAD_MAX_INFLATED_BYTES",
+            str(HARNESS_BUNDLE_UPLOAD_MAX_BYTES),
+        )
+    ),
+)
+# Bundle generator versions supported by the sandbox, not its ALK package version.
+# Comma-separated to allow overlapping compatibility during sandbox rollouts.
+HARNESS_BUNDLE_GENERATOR_VERSIONS = tuple(
+    version.strip()
+    for version in os.getenv("HARNESS_BUNDLE_GENERATOR_VERSIONS", "2").split(",")
+    if version.strip()
+)
+
 ALK_DAYTONA_SNAPSHOT = os.getenv("ALK_DAYTONA_SNAPSHOT", "")
 ALK_DAYTONA_SNAPSHOT_DIGEST = os.getenv("ALK_DAYTONA_SNAPSHOT_DIGEST", "")
 # Local certification escape hatch: Daytona builds an ephemeral sandbox directly from the
@@ -1293,6 +1422,134 @@ HARNESS_VERSIONING_ENABLED = os.getenv("HARNESS_VERSIONING_ENABLED", "").lower()
     "true",
     "yes",
 )
+
+
+def _rl_admissions_open() -> bool:
+    """RL front door kill switch: off refuses new trainer sessions, first episodes and runs,
+    while sessions already running finish (a drain). On unless explicitly switched off;
+    anything unreadable refuses to start rather than guessing which way a typo was meant."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("RL_ADMISSIONS_OPEN", "").strip().lower()
+    if value in {"", "1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured("RL_ADMISSIONS_OPEN must be true or false")
+
+
+RL_ADMISSIONS_OPEN = _rl_admissions_open()
+
+
+def _rl_max_live_sandboxes() -> int:
+    """Sandboxes one organization's trainers may hold at once: a positive whole number, 20
+    when unset. Zero, a negative number or a typo refuses to start, as 0 would refuse every
+    session with a message that the places are in use."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("RL_MAX_LIVE_SANDBOXES", "").strip()
+    if not value:
+        return 20
+    try:
+        cap = int(value)
+    except ValueError:
+        cap = 0
+    if cap < 1:
+        raise ImproperlyConfigured(
+            f"RL_MAX_LIVE_SANDBOXES must be a positive whole number, not {value!r}"
+        )
+    return cap
+
+
+RL_MAX_LIVE_SANDBOXES = _rl_max_live_sandboxes()
+
+
+def _rl_positive_int(name: str, default: int) -> int:
+    """A positive whole number from the environment, ``default`` when unset. Zero, a negative
+    number or a typo refuses to start, as ``RL_MAX_LIVE_SANDBOXES`` does."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise ImproperlyConfigured(
+            f"{name} must be a positive whole number, not {value!r}"
+        )
+    return number
+
+
+def _rl_flag(name: str, default: bool) -> bool:
+    """A true/false switch from the environment, ``default`` when unset; anything else refuses
+    to start, as ``RL_ADMISSIONS_OPEN`` does."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# Blind test evaluation of a trainer's checkpoint. Caps bound how often one
+# organization scores a test split; the rest bound one evaluation's time and sandboxes.
+RL_TEST_EVALUATIONS_PER_DAY = _rl_positive_int("RL_TEST_EVALUATIONS_PER_DAY", 10)
+RL_TEST_EVALUATIONS_PER_TARGET = _rl_positive_int("RL_TEST_EVALUATIONS_PER_TARGET", 50)
+RL_TEST_EVALUATION_PARALLELISM = _rl_positive_int("RL_TEST_EVALUATION_PARALLELISM", 4)
+# Test trials an organization runs at once across all its evaluations. They use the same
+# RL_MAX_LIVE_SANDBOXES places as training, so evaluations take at most this many and training
+# keeps the rest (20 - 8 = 12 by default); further trials wait their turn.
+RL_TEST_EVALUATION_ORG_SANDBOXES = _rl_positive_int(
+    "RL_TEST_EVALUATION_ORG_SANDBOXES", 8
+)
+RL_TEST_EVALUATION_MAX_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_MAX_SECONDS", 3 * 60 * 60
+)
+RL_TEST_EVALUATION_EPISODE_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_EPISODE_SECONDS", 15 * 60
+)
+RL_TEST_EVALUATION_MAX_TURNS = _rl_positive_int("RL_TEST_EVALUATION_MAX_TURNS", 50)
+RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS = _rl_positive_int(
+    "RL_TEST_EVALUATION_CHECKPOINT_TIMEOUT_SECONDS", 120
+)
+RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT = _rl_positive_int(
+    "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT", 90
+)
+if RL_TEST_EVALUATION_ORG_SANDBOXES > RL_MAX_LIVE_SANDBOXES:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "RL_TEST_EVALUATION_ORG_SANDBOXES must not exceed RL_MAX_LIVE_SANDBOXES"
+    )
+if RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT > 100:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT must not exceed 100"
+    )
+# Off until the isolation probes pass: P1 for hosted_agent, P2 for policy_only on an
+# organization's own environment. policy_only on a ready release is never gated.
+RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", False)
+RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
+    "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False
+)
+# When False, /health still refuses missing or "unavailable" isolation while allowing
+# "fixed_user" on templates that report it; True requires "per_user" isolation.
+RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+RL_READY_WITHHELD = [
+    w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
+]
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -1378,6 +1635,15 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Container-image world inspection/proof/sealing ("World from your image"). Off by
+# default until execution moves from in-process web workers to hosted sandbox jobs
+# (`python -m fi.alk.harness.container_image`).
+HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
+    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
+    os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
+)
 # Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
 # creation, page and API runs, reruns and resumes are refused before anything is reset,
 # and every launch is refused, so runs started another way end failed with no call.
@@ -1400,7 +1666,7 @@ def _reading_call_limit() -> int:
 ALK_HOSTED_READING_MAX_MODEL_CALLS = _reading_call_limit()
 # Most scenarios × trials one simulation Run may submit.
 HARNESS_MAX_EXECUTIONS_PER_RUN = int(
-    os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "1000")
+    os.getenv("HARNESS_MAX_EXECUTIONS_PER_RUN", "4000")
 )
 # Each profile is an operator-certified size/connector/snapshot combination.
 HARNESS_RESOURCE_PROFILES = json.loads(os.getenv("HARNESS_RESOURCE_PROFILES", "[]"))
@@ -1499,6 +1765,18 @@ BASE_URL = os.getenv(
         else "http://localhost:8000"
     ),
 )
+
+
+def _is_https_url(url: str | None) -> bool:
+    return urlsplit(url or "").scheme.lower() == "https"
+
+
+# The session and CSRF cookies (the admin site's sign-in) are sent only over
+# https when the API is served over https, the scheme its sign-in callbacks
+# use. An install served over plain http keeps them usable there.
+SESSION_COOKIE_SECURE = _is_https_url(BASE_URL)
+CSRF_COOKIE_SECURE = _is_https_url(BASE_URL)
+SESSION_COOKIE_HTTPONLY = True
 WEBSOCKET_ENDPOINT = os.getenv("WEBSOCKET_ENDPOINT", f"{BASE_URL}/call-websocket/")
 
 
@@ -1602,6 +1880,8 @@ FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstr
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
 get_started_url = f"{APP_BASE_URL}/dashboard/get-started"
 default_error_next_url = f"{APP_BASE_URL}/auth/jwt/login?denied=true"
+# A refused Google Cloud Marketplace sign-up goes back to its sign-up page.
+marketplace_signup_next_url = f"{APP_BASE_URL}/auth/jwt/register"
 get_entity_id = f"{_ssl}{APP_URL}"
 SLACK_CLIENT_ID = os.getenv("SLACK_CLIENT_ID", "")
 SLACK_CLIENT_SECRET = os.getenv("SLACK_CLIENT_SECRET", "")
@@ -1736,6 +2016,9 @@ RECAPTCHA_HOSTNAMES = tuple(
 SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
 SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
     os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
+)
+SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY", "500") or "500"
 )
 
 # Lets an organization turn back on an account turned off before deactivation

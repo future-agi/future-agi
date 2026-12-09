@@ -520,6 +520,7 @@ class TestAgentDefinitionResponseSerializer:
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "epoch_constraints",
         }
         assert set(data.keys()) == expected_fields
 
@@ -605,6 +606,7 @@ class TestAgentVersionResponseSerializer:
             "configuration_snapshot",
             "is_active",
             "is_latest",
+            "library_skills",
             "agent_kind",
             "source",
             "origin",

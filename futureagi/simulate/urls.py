@@ -1,4 +1,4 @@
-from django.urls import include, path
+from django.urls import include, path, re_path
 from rest_framework.routers import DefaultRouter
 
 from simulate.views.agent_fix import (
@@ -36,6 +36,26 @@ from simulate.views.prompt_simulation import (
     PromptSimulationDetailView,
     PromptSimulationListCreateView,
     PromptSimulationScenariosView,
+)
+from simulate.views.rl_front_door import (
+    CheckKeyView,
+    CreateSessionView,
+    CreateView,
+    DeleteSessionView,
+    DeleteView,
+    EpisodeRelayView,
+    ListEnvironmentsView,
+    PingView,
+    ReadyRlAccessView,
+    RlAccessView,
+    RlEvaluationsView,
+    RlEvaluationView,
+    RunEpisodesView,
+    RunsView,
+    SessionsView,
+    SessionView,
+    SplitsView,
+    TasksView,
 )
 from simulate.views.run_test import (
     AddEvalConfigView,
@@ -144,6 +164,7 @@ from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
 from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
+from .views.harness_image_world import HarnessImageWorldViewSet
 from .views.harness_job import HarnessJobViewSet
 from .views.harness_release import (
     HarnessAdaptationViewSet,
@@ -171,6 +192,7 @@ from .views.persona import PersonaDuplicateView, PersonaViewSet
 from .views.run_asks import (
     RunAskCheckView,
     RunAskDetailView,
+    RunAskEvaluationsView,
     RunAskStopView,
     RunAsksView,
 )
@@ -194,6 +216,11 @@ from .views.sandbox_logs import (
 from .views.scenarios import EditScenarioPromptsView
 
 app_name = "simulate"
+
+# The Open Reward Standard routes. A stock client calls environment routes bare or under the
+# environment's name, with or without a trailing slash.
+_RL = r"^api/rl/v1/"
+_RL_ENV = r"(?:(?P<env_name>[^/]+)/)?"
 
 # Set up router for API endpoints
 router = DefaultRouter()
@@ -245,6 +272,11 @@ router.register(
     r"harness-source-reviews",
     HarnessSourceReviewViewSet,
     basename="harness-source-review",
+)
+router.register(
+    r"harness-image-worlds",
+    HarnessImageWorldViewSet,
+    basename="harness-image-world",
 )
 router.register(
     r"harness/attempts",
@@ -345,6 +377,11 @@ urlpatterns = [
         name="v3-test-execution-ask-check",
     ),
     path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/evaluations/",
+        RunAskEvaluationsView.as_view(),
+        name="v3-test-execution-ask-evaluations",
+    ),
+    path(
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
         RunAskDetailView.as_view(),
         name="v3-test-execution-ask-detail",
@@ -363,6 +400,62 @@ urlpatterns = [
         "api/harness/ingress/<str:token>/<path:target_path>",
         HostedHarnessIngressProxyView.as_view(),
         name="hosted-harness-ingress-proxy-path",
+    ),
+    re_path(
+        _RL + r"list_environments/?$",
+        ListEnvironmentsView.as_view(),
+        name="rl-list-environments",
+    ),
+    re_path(
+        _RL + r"create_session/?$",
+        CreateSessionView.as_view(),
+        name="rl-create-session",
+    ),
+    re_path(_RL + r"ping/?$", PingView.as_view(), name="rl-ping"),
+    re_path(_RL + r"check_key/?$", CheckKeyView.as_view(), name="rl-check-key"),
+    re_path(_RL + r"runs/?$", RunsView.as_view(), name="rl-runs"),
+    re_path(
+        _RL + r"evaluations/?$", RlEvaluationsView.as_view(), name="rl-evaluations"
+    ),
+    re_path(
+        _RL + r"evaluations/(?P<evaluation_id>[^/]+)/?$",
+        RlEvaluationView.as_view(),
+        name="rl-evaluation",
+    ),
+    re_path(
+        _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",
+        RunEpisodesView.as_view(),
+        name="rl-run-episodes",
+    ),
+    path(
+        "api/rl-access/<uuid:environment_id>/",
+        RlAccessView.as_view(),
+        name="rl-access",
+    ),
+    path(
+        "api/rl-access/ready/<uuid:suite_release_id>/",
+        ReadyRlAccessView.as_view(),
+        name="rl-access-ready",
+    ),
+    re_path(_RL + r"sessions/?$", SessionsView.as_view(), name="rl-sessions"),
+    re_path(
+        _RL + r"sessions/(?P<session_id>[^/]+)/?$",
+        SessionView.as_view(),
+        name="rl-session",
+    ),
+    re_path(_RL + r"create/?$", CreateView.as_view(), name="rl-create"),
+    re_path(_RL + r"delete/?$", DeleteView.as_view(), name="rl-delete"),
+    re_path(
+        _RL + r"delete_session/?$",
+        DeleteSessionView.as_view(),
+        name="rl-delete-session",
+    ),
+    re_path(_RL + _RL_ENV + r"splits/?$", SplitsView.as_view(), name="rl-splits"),
+    re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
+    re_path(
+        _RL + _RL_ENV + r"(?P<route>tools|task_tools|prompt|call)/?$",
+        EpisodeRelayView.as_view(),
+        name="rl-episode",
     ),
     path(
         "api/harness/github/webhook/",

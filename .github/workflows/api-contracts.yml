@@ -282,14 +282,16 @@ jobs:
             });
             const landedBase = comparison.merge_base_commit?.sha;
             if (!landedBase) throw new Error('Cannot resolve landed base for merge group');
-            const maxMembers = 20;
+            // The chain holds every unlanded queue entry ahead of this one, not
+            // just this group, so it grows with the queue. Fail past this.
+            const maxMembers = 100;
             let cursor = head_sha;
-            let members = 0;
+            const memberHeads = [];
             let foundQueueBase = base_sha === landedBase;
             const seen = new Set();
             if (cursor === landedBase) throw new Error('Empty merge group');
             while (cursor !== landedBase) {
-              if (members >= maxMembers) {
+              if (memberHeads.length >= maxMembers) {
                 throw new Error(`Merge group exceeds ${maxMembers} members`);
               }
               if (seen.has(cursor)) throw new Error(`Merge group chain repeats at ${cursor}`);
@@ -302,18 +304,41 @@ jobs:
               }
               if (cursor === base_sha) foundQueueBase = true;
               const [previous, member] = commit.parents;
-              const pulls = await github.paginate('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls', {
-                ...context.repo, commit_sha: member.sha, per_page: 100,
-              });
-              const heads = pulls.filter(pr => pr.head.sha === member.sha && pr.base.repo.full_name === repo &&
-                `refs/heads/${pr.base.ref}` === base_ref);
-              if (heads.length !== 1 || heads[0].head.repo?.full_name !== repo) {
-                throw new Error(`Cannot verify a unique same-repository PR for ${member.sha}`);
-              }
+              memberHeads.push(member.sha);
               cursor = previous.sha;
-              members += 1;
             }
             if (!foundQueueBase) throw new Error('Merge group base is not on the landed first-parent chain');
+            // Every member still needs exactly one same-repository PR into this
+            // branch whose head is that member. One GraphQL query checks up to
+            // 50 members; the shas go in as variables, never into the query text.
+            const batchSize = 50;
+            for (let start = 0; start < memberHeads.length; start += batchSize) {
+              const batch = memberHeads.slice(start, start + batchSize);
+              const variables = { owner: context.repo.owner, name: context.repo.repo };
+              batch.forEach((sha, index) => { variables[`s${index}`] = sha; });
+              const params = batch.map((_, index) => `$s${index}: GitObjectID!`).join(', ');
+              const fields = batch.map((_, index) => `m${index}: object(oid: $s${index}) {` +
+                ' ... on Commit { associatedPullRequests(first: 100) { totalCount nodes {' +
+                ' headRefOid headRepository { nameWithOwner }' +
+                ' baseRefName baseRepository { nameWithOwner } } } } }').join(' ');
+              const data = await github.graphql(
+                `query($owner: String!, $name: String!, ${params}) {` +
+                ` repository(owner: $owner, name: $name) { ${fields} } }`,
+                variables,
+              );
+              batch.forEach((sha, index) => {
+                const found = data?.repository?.[`m${index}`]?.associatedPullRequests;
+                // A missing commit, or more PRs than one page, fails closed.
+                if (!Array.isArray(found?.nodes) || found.totalCount !== found.nodes.length) {
+                  throw new Error(`Cannot list the PRs for ${sha}`);
+                }
+                const heads = found.nodes.filter(pr => pr?.headRefOid === sha &&
+                  pr.baseRepository?.nameWithOwner === repo && pr.baseRefName === branch);
+                if (heads.length !== 1 || heads[0].headRepository?.nameWithOwner !== repo) {
+                  throw new Error(`Cannot verify a unique same-repository PR for ${sha}`);
+                }
+              });
+            }
 
   frontend-contracts:
     needs: changes
@@ -358,12 +383,9 @@ jobs:
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
+      # Restore-only: the yarn cache is saved by Frontend Develop on dev pushes.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22.18"
-          cache: "yarn"
-          cache-dependency-path: frontend/yarn.lock
+        uses: ./.github/actions/setup-frontend-node
 
       - name: Install frontend dependencies
         run: yarn install --frozen-lockfile
@@ -522,7 +544,26 @@ jobs:
         uses: astral-sh/setup-uv@v5
 
       - name: Install backend dependencies
-        run: uv sync --frozen --all-extras
+        # Green runs finish this in 80-130 s. On 6 Dec 2026 a merge-queue run
+        # hung here for 45 min until the job was killed, and that ejected its
+        # whole merge group. The 8-minute bound turns a hang into a clear
+        # failure on every event. In the merge queue only, a timeout (exit 124)
+        # gets one more bounded try: uv sync is idempotent and repairs a
+        # partial environment. Any other exit code still fails at once.
+        # -k 30 kills a process that ignores the stop signal (exit 137, never
+        # retried). The step limit is a backstop above two tries plus grace.
+        timeout-minutes: 18
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          status=0
+          timeout -k 30 480 uv sync --frozen --all-extras || status=$?
+          if [[ $status == 124 && $EVENT == merge_group ]]; then
+            echo "::warning::uv sync did not finish within 8 min (exit 124); one more bounded try (merge queue only)"
+            status=0
+            timeout -k 30 480 uv sync --frozen --all-extras || status=$?
+          fi
+          exit "$status"
 
       - name: Apply ClickHouse test schema
         run: >
@@ -577,11 +618,55 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Pick the pytest worker count
+        # One pytest-xdist worker per vCPU (4 on ubuntu-latest), at most 8.
+        id: workers
+        run: |
+          n=$(nproc)
+          if (( n > 8 )); then n=8; fi
+          echo "count=$n" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Postgres for the test databases built from the models
+        # Two settings, because --nomigrations (next step) builds each test
+        # database from the models, in one transaction per worker:
+        # - max_locks_per_transaction: that transaction locks every table and
+        #   index. Four workers at once run out of the default lock table
+        #   ("out of shared memory", run 48303785748 attempt 2). The setting
+        #   needs a restart.
+        # - pg_trgm: model_hub migration 0088 creates it and a model index
+        #   needs gin_trgm_ops. template1 hands it to every test database.
+        working-directory: .
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          psql() { docker exec "$POSTGRES_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 "$@"; }
+          psql -c "ALTER SYSTEM SET max_locks_per_transaction = 1024"
+          docker restart "$POSTGRES_CONTAINER"
+          for i in {1..30}; do
+            if psql -d template1 -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::Postgres did not come back after the restart"
+          exit 1
+
       - name: Run annotation/filter contract tests
+        # Each worker gets its own test database, ClickHouse database and
+        # Redis db (futureagi/tfc/settings/xdist_isolation.py). worksteal lets
+        # an idle worker take queued tests. --max-worker-restart=0: a crashed
+        # worker would get a fresh id and share a live worker's Redis db.
+        # FI_CH25_SCHEMA_APPLY_STRICT makes a failed per-worker ClickHouse
+        # reset or schema apply fail the run instead of printing a warning.
+        # --nomigrations builds each test database from the models. Migrating
+        # from zero took 8.5 min on one core and was almost the whole step;
+        # Backend CI tests the migrations (.ci/migrated_db.py).
         env:
           TESTING: "true"
+          FI_CH25_SCHEMA_APPLY_STRICT: "1"
+          WORKERS: ${{ steps.workers.outputs.count }}
         run: >
-          uv run pytest -q --tb=line
+          uv run pytest -q --tb=line --nomigrations
+          -n "$WORKERS" --max-worker-restart=0 --dist worksteal
+          --durations=25 --durations-min=1.0
           --ds=tfc.settings.openapi
           tracer/tests/test_filter_contract.py
           tracer/tests/test_filter_api_contract.py
@@ -663,12 +748,9 @@ jobs:
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
+      # Restore-only: the yarn cache is saved by Frontend Develop on dev pushes.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22.18"
-          cache: "yarn"
-          cache-dependency-path: frontend/yarn.lock
+        uses: ./.github/actions/setup-frontend-node
 
       - name: Install frontend dependencies
         run: yarn install --frozen-lockfile

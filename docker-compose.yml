@@ -299,6 +299,7 @@ services:
       ALK_E2B_TEMPLATE_MEMORY_MB: ${ALK_E2B_TEMPLATE_MEMORY_MB:-8192}
       ALK_E2B_TEMPLATE_DISK_GB: ${ALK_E2B_TEMPLATE_DISK_GB:-10}
       ALK_E2B_MAX_TTL_SECONDS: ${ALK_E2B_MAX_TTL_SECONDS:-0}
+      AGENT_FIX_E2B_TEMPLATE_REFERENCE: ${AGENT_FIX_E2B_TEMPLATE_REFERENCE:-}
       # Platform-owned phone dialer; never supplied by a customer harness job.
       # As on Distributed's backend service: the API hands these to phone runs.
       LIVEKIT_URL: ${LIVEKIT_URL:-}

@@ -39,8 +39,11 @@ func TestResponseFromCanonical_SimpleText(t *testing.T) {
 			},
 		},
 		Usage: &models.Usage{
-			PromptTokens:     10,
-			CompletionTokens: 5,
+			PromptTokens:             2110,
+			CompletionTokens:         5,
+			PromptTokensDetails:      models.CachedTokensDetails(2000),
+			CacheCreationInputTokens: 100,
+			CacheCreation:            &models.CacheCreation{FiveMinuteTokens: 40, OneHourTokens: 60},
 		},
 	}
 
@@ -76,6 +79,10 @@ func TestResponseFromCanonical_SimpleText(t *testing.T) {
 
 	// Check usage.
 	usage := m["usage"].(map[string]interface{})
+	breakdown, ok := usage["cache_creation"].(map[string]interface{})
+	if usage["cache_read_input_tokens"] != float64(2000) || usage["cache_creation_input_tokens"] != float64(100) || !ok || breakdown["ephemeral_5m_input_tokens"] != float64(40) || breakdown["ephemeral_1h_input_tokens"] != float64(60) {
+		t.Errorf("cache usage = %v", usage)
+	}
 	if usage["input_tokens"].(float64) != 10 {
 		t.Errorf("expected input_tokens=10, got %v", usage["input_tokens"])
 	}
