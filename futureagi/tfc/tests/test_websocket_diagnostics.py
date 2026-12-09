@@ -4,7 +4,10 @@ import io
 import json
 import logging
 import logging.handlers
+from collections import OrderedDict, defaultdict, namedtuple
+from collections.abc import ItemsView, Mapping
 from copy import deepcopy
+from types import MappingProxyType
 
 import pytest
 import sentry_sdk
@@ -78,6 +81,41 @@ class Address:
         return self.address
 
     __repr__ = __str__
+
+
+class Headers(Mapping):
+    """A read-only header mapping of the kind a web framework provides."""
+
+    def __init__(self, pairs):
+        self.pairs = dict(pairs)
+
+    def __getitem__(self, name):
+        return self.pairs[name]
+
+    def __iter__(self):
+        return iter(self.pairs)
+
+    def __len__(self):
+        return len(self.pairs)
+
+    def __repr__(self):
+        return f"Headers({self.pairs!r})"
+
+
+class Unreadable(Mapping):
+    """A mapping that raises whenever one of its entries is read."""
+
+    def __getitem__(self, name):
+        raise RecursionError(name)
+
+    def __iter__(self):
+        return iter(["cookie"])
+
+    def __len__(self):
+        return 1
+
+
+Header = namedtuple("Header", ["name", "value"])
 
 
 def server_logger(tmp_path):
@@ -608,6 +646,136 @@ def test_compact_json_carrying_detached_values_is_filtered(
     assert record.msg == expected
     assert handler.lines == [expected]
     assert MARKER not in handler.lines[0]
+
+
+def test_compact_json_adjacent_query_keeps_credentials_filtered(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    serialized = _compact(
+        {"cookie": f"session={MARKER}", "path": "/ws/connect/", "n": "?"}
+    )
+
+    logger.info(serialized)
+
+    [record] = handler.records
+    expected = '{"cookie":"[Filtered]","path":"/ws/connect/","n":"?[Filtered]'
+    assert record.msg == expected
+    assert handler.lines == [expected]
+
+
+def test_json_spelling_a_name_with_escapes_is_decoded(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    serialized = r'{"cookie":"session=' + MARKER + '"}'
+
+    logger.info(serialized)
+
+    [record] = handler.records
+    assert record.msg == '{"cookie": "[Filtered]"}'
+    assert MARKER not in handler.lines[0]
+
+
+def test_scope_rendered_as_pairs_is_filtered_whole(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    message = f"connect {list(SCOPE.items())}"
+
+    logger.info("connect %s", str(SCOPE.items()))
+    logger.info(message)
+
+    rendered, formatted = handler.records
+    assert rendered.args == ("[Filtered]",)
+    assert formatted.msg == "[Filtered]"
+    assert handler.lines == ["connect [Filtered]", "[Filtered]"]
+
+
+def test_mapping_views_are_copied_with_entries_filtered_by_name(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    headers = {"Cookie": f"session={MARKER}", "x-trace": "ok"}
+    pairs = [("Cookie", "[Filtered]"), ("x-trace", "ok")]
+
+    logger.info("items %s", headers.items())
+    logger.info("values %s", headers.values())
+    logger.info("items %s", ItemsView(headers))
+    logger.info("scope %s", SCOPE.items())
+
+    items, values, generic, scope = handler.records
+    assert items.args == generic.args == (pairs,)
+    assert values.args == (["[Filtered]", "ok"],)
+    assert scope.args == ([("type", "websocket"), ("path", PATH), ("scheme", "wss")],)
+    assert not [line for line in handler.lines if MARKER in line]
+
+
+def test_mappings_of_any_type_are_filtered_by_name(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    pairs = {"Cookie": f"session={MARKER}", "x-trace": "ok"}
+    projected = {"Cookie": "[Filtered]", "x-trace": "ok"}
+
+    logger.info("ordered %s", OrderedDict(pairs))
+    logger.info("default %s", defaultdict(str, pairs))
+    logger.info("read-only %s %s", MappingProxyType(pairs), Headers(pairs))
+    logger.info("nested %s", [Headers(pairs)])
+    logger.info("pair %s", Header("cookie", f"session={MARKER}"))
+    logger.info(MappingProxyType(pairs))
+
+    ordered, default, mapped, nested, pair, message = handler.records
+    assert ordered.args == default.args == projected
+    assert mapped.args == (projected, projected)
+    assert nested.args == ([projected],)
+    assert pair.args == (("cookie", "[Filtered]"),)
+    assert message.msg == projected
+    assert not [line for line in handler.lines if MARKER in line]
+
+
+def test_text_naming_a_credential_that_does_not_decode_is_filtered(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    rendered = str({"Cookie": f"session={MARKER}", "x-trace": "ok"})
+    paired = str(SCOPE["headers"])
+
+    logger.info("headers %s", rendered)
+    logger.info(paired)
+
+    argument, message = handler.records
+    assert argument.args == ("[Filtered]",)
+    assert message.msg == "[Filtered]"
+    assert handler.lines == ["headers [Filtered]", "[Filtered]"]
+
+
+def test_json_inside_text_shares_the_record_depth_ceiling(tmp_path, monkeypatch):
+    monkeypatch.setattr(CEILINGS + "._MAX_DEPTH", 4)
+    logger, handler = server_logger(tmp_path)
+    inner = json.dumps({"cookie": MARKER, "a": {"b": {"c": {"d": 1}}}})
+
+    logger.info("state %s", {"detail": inner})
+
+    [record] = handler.records
+    projected = {"cookie": "[Filtered]", "a": {"b": {"c": "[Too deep]"}}}
+    assert record.args == {"detail": json.dumps(projected)}
+
+
+def test_json_inside_text_is_decoded_to_a_bounded_level(tmp_path, monkeypatch):
+    monkeypatch.setattr(CEILINGS + "._MAX_JSON_LEVELS", 2)
+    logger, handler = server_logger(tmp_path)
+    text = json.dumps({"cookie": MARKER})
+    for _ in range(2):
+        text = json.dumps({"inner": text})
+
+    logger.info("state %s", text)
+
+    [record] = handler.records
+    expected = json.dumps({"inner": json.dumps({"inner": "[Filtered]"})})
+    assert record.args == (expected,)
+
+
+def test_structlog_processors_filter_fields_when_a_value_raises(tmp_path, monkeypatch):
+    logger, stream = production_stream(tmp_path, monkeypatch)
+    bound = structlog.wrap_logger(logger)
+
+    bound.info("state", detail=URL, state=Unreadable())
+    bound.info("state %s", Unreadable(), detail=URL)
+
+    rendered = stream.getvalue()
+    field, argument = map(json.loads, rendered.splitlines())
+    assert MARKER not in rendered
+    assert (field["event"], field["detail"], field["state"]) == ("[Filtered]",) * 3
+    assert (argument["event"], argument["detail"]) == ("[Filtered]", SAFE)
 
 
 def test_server_exception_keeps_grouping_without_changing_live_error(tmp_path):
