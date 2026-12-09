@@ -83,6 +83,7 @@ from agentic_eval.core_evals.run_prompt.other_services.elevenlabs_response impor
 from model_hub.utils.utils import get_model_mode
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    auth_safe_cause,
     handle_api_error,
     litellm_try_except,
 )
@@ -1375,7 +1376,7 @@ class RunPrompt:
             except Exception as cache_error:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
         # Send any remaining buffered chunks
         if chunk_buffer:
@@ -2231,11 +2232,11 @@ class RunPrompt:
             except Exception as retry_error:
                 # If retry fails, use error handler on the retry error
                 concise_error = handle_api_error(retry_error, logger, context)
-                raise Exception(concise_error)
+                raise Exception(concise_error) from auth_safe_cause(retry_error)
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _litellm_response_async_old(
         self,
@@ -2804,11 +2805,11 @@ class RunPrompt:
                         )
             except Exception as retry_error:
                 concise_error = handle_api_error(retry_error, logger, context)
-                raise Exception(concise_error)
+                raise Exception(concise_error) from auth_safe_cause(retry_error)
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _streaming_response_async(
         self, payload, template_id, version, index, max_index, type
@@ -3099,7 +3100,7 @@ class RunPrompt:
             except Exception as cache_error:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
         if chunk_buffer:
             await ws_manager.send_running_message(
@@ -3271,7 +3272,7 @@ class RunPrompt:
                 template_id=template_id,
             )
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error) from e
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _litellm_response_async_new(
         self,
@@ -3364,7 +3365,7 @@ class RunPrompt:
                 template_id=template_id,
             )
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error) from e
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     # =========================================================================
     # PUBLIC API - WRAPPER METHODS THAT TOGGLE BETWEEN OLD AND NEW
