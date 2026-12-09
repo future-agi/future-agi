@@ -2212,15 +2212,19 @@ _READS = {
 
 class TestHeadsPerInstallation:
     @pytest.fixture
-    def other(self, organization, user):
+    def other(self, user):
+        from accounts.models.organization import Organization
         from accounts.models.workspace import Workspace
 
-        return Workspace.objects.create(
+        other_org = Organization.objects.create(name="Other Organization")
+        other_ws = Workspace.objects.create(
             name="Other Workspace",
-            organization=organization,
+            organization=other_org,
+            is_default=True,
             is_active=True,
             created_by=user,
         )
+        return other_org, other_ws
 
     @staticmethod
     def _agent(organization, workspace, name):
@@ -2253,13 +2257,14 @@ class TestHeadsPerInstallation:
         )
 
     @pytest.mark.parametrize("read", sorted(_READS))
-    def test_a_paused_connection_gets_no_version_from_another_workspaces_read(
+    def test_a_paused_connection_gets_no_version_from_another_organizations_read(
         self, read, organization, workspace, other, user, gh
     ):
         from integrations.models import ConnectionStatus
 
+        other_org, other_ws = other
         kept = self._agent(organization, workspace, "kept")
-        paused = self._agent(organization, other, "paused")
+        paused = self._agent(other_org, other_ws, "paused")
         for agent, status in (
             (kept, ConnectionStatus.ACTIVE),
             (paused, ConnectionStatus.PAUSED),
@@ -2286,8 +2291,9 @@ class TestHeadsPerInstallation:
     ):
         from integrations.models import ConnectionStatus
 
+        other_org, other_ws = other
         unconnected = self._agent(organization, workspace, "unconnected")
-        connected = self._agent(organization, other, "connected")
+        connected = self._agent(other_org, other_ws, "connected")
         self._connection(connected, user, "55", ConnectionStatus.ACTIVE)
         for agent in (unconnected, connected):
             TestConnectedAgentsWithNoEnvironment._production(agent, repository_id=77)

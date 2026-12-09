@@ -1,5 +1,6 @@
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
+from django.core.cache import caches
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
@@ -305,6 +306,24 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         ("activate_account_rate:", "Account Activation Rate Limit"),
     ]
 
+    @staticmethod
+    def _identifier_for(raw_key, prefix):
+        """Return the identifier if `raw_key` is the cache key for `prefix`.
+
+        Only a key the default cache itself builds for `prefix` + identifier
+        matches, e.g. "futureagi:1:blocked_ip_192.168.1.1" for "blocked_ip_".
+        Anything else, including keys that merely contain the prefix, gives
+        None.
+        """
+        cache = caches["default"]
+        base = str(cache.make_key(prefix))
+        if not raw_key.startswith(base):
+            return None
+        identifier = raw_key[len(base) :]
+        if not identifier or str(cache.make_key(prefix + identifier)) != raw_key:
+            return None
+        return identifier
+
     def _get_all_blocked_keys(self):
         """Scan Redis for all blocked/rate-limit keys."""
         from django_redis import get_redis_connection
@@ -321,15 +340,11 @@ class BlockedKeysAdmin(admin.ModelAdmin):
                     key_str = key.decode() if isinstance(key, bytes) else key
                     if key_str in seen_keys:
                         continue
+                    # List only keys the delete action will accept.
+                    identifier = self._identifier_for(key_str, prefix)
+                    if identifier is None:
+                        continue
                     seen_keys.add(key_str)
-                    # Extract identifier by finding the prefix in the full key
-                    # Keys look like "futureagi:1:blocked_ip_192.168.1.1"
-                    # or "futureagi:1:2fa_challenge:abc123"
-                    idx = key_str.find(prefix)
-                    if idx >= 0:
-                        identifier = key_str[idx + len(prefix) :]
-                    else:
-                        identifier = key_str
                     ttl = conn.ttl(key)
                     results.append(
                         {
@@ -360,6 +375,9 @@ class BlockedKeysAdmin(admin.ModelAdmin):
 
     def blocked_keys_view(self, request):
         from django.middleware.csrf import get_token
+
+        if not self.has_view_permission(request):
+            raise PermissionDenied("Blocked keys require superuser access.")
 
         keys = self._get_all_blocked_keys()
         csrf_token = get_token(request)
@@ -457,6 +475,9 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         from django.http import HttpResponseBadRequest, HttpResponseNotAllowed
         from django_redis import get_redis_connection
 
+        if not self.has_delete_permission(request):
+            raise PermissionDenied("Blocked keys require superuser access.")
+
         if request.method != "POST":
             return HttpResponseNotAllowed(["POST"])
 
@@ -464,8 +485,11 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         if not raw_key:
             return HttpResponseBadRequest("Missing key")
 
-        # Validate the key contains a known prefix to prevent arbitrary key deletion
-        if not any(prefix in raw_key for prefix, _ in self.KEY_PREFIXES):
+        # Accept only a key the cache builds for one of the listed prefixes.
+        if not any(
+            self._identifier_for(raw_key, prefix) is not None
+            for prefix, _ in self.KEY_PREFIXES
+        ):
             return HttpResponseBadRequest("Invalid key")
 
         conn = get_redis_connection("default")
@@ -474,6 +498,9 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         return HttpResponseRedirect("../")
 
     def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
         return request.user.is_superuser
 
     def has_add_permission(self, request):

@@ -892,6 +892,49 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             self.assertTrue(checker.malformed_inventory(bad), bad)
 
 
+@unittest.skipUnless(plugin, "the plugin needs pytest")
+class WorkerNeutralReasonTest(unittest.TestCase):
+    """Under pytest-xdist a skip reason must match the rule one process matches."""
+
+    REASON = (
+        "Skipped: refusing to run outside the ch_rehearsal harness "
+        "(CH25_DATABASE={!r}); set CH25_DATABASE=ch_rehearsal"
+    )
+    WORKER = {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc_gw2"}
+
+    def rehearsal_rule(self):
+        (rule,) = [
+            rule
+            for rule in checker.read_runtime_skip_rules(
+                today=datetime.date(2026, 12, 9)
+            )
+            if "tracer/tests/test_ch25_session_trace_ids_sliceD.py" in rule["files"]
+        ]
+        return rule["pattern"]
+
+    def test_a_worker_s_database_reads_as_the_one_process_database(self):
+        raw = self.REASON.format("test_tfc_gw2")
+        neutral = plugin.worker_neutral_reason(raw, self.WORKER)
+        self.assertEqual(neutral, self.REASON.format("test_tfc"))
+        # The committed rule stays exact: it matches the one-process words only.
+        self.assertTrue(self.rehearsal_rule().search(neutral))
+        self.assertFalse(self.rehearsal_rule().search(raw))
+
+    def test_one_process_reasons_are_unchanged(self):
+        for environ in (
+            {},
+            {"CH25_DATABASE": "test_tfc"},
+            {"FI_XDIST_BASE_CH_DATABASE": "test_tfc", "CH25_DATABASE": "test_tfc"},
+        ):
+            with self.subTest(environ=environ):
+                reason = self.REASON.format("test_tfc_gw2")
+                self.assertEqual(plugin.worker_neutral_reason(reason, environ), reason)
+
+    def test_another_worker_s_database_is_not_rewritten(self):
+        reason = self.REASON.format("test_tfc_gw1")
+        self.assertEqual(plugin.worker_neutral_reason(reason, self.WORKER), reason)
+
+
 class JobPrefixTest(unittest.TestCase):
     """The shard job names a run's receipts are looked up under."""
 
@@ -2574,6 +2617,194 @@ class PluginProtocolTest(unittest.TestCase):
             )
             for row in skips:
                 self.assertIn("missing", str(row["skips"]))
+
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_xdist_receipts_match_one_process(self):
+        # Backend CI's BACKEND_PYTEST_WORKERS runs the shard with -n. The
+        # workers and the controller all load this plugin: each receipt must
+        # still hold every test once, as in one process.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_cases.py").write_text(
+                textwrap.dedent("""\
+                    import os
+                    import pytest
+                    import unittest
+
+                    # As tfc/settings/xdist_isolation.py names each worker's
+                    # ClickHouse database.
+                    worker = os.environ.get("PYTEST_XDIST_WORKER")
+                    os.environ["CH25_DATABASE"] = (
+                        f"test_tfc_{worker}" if worker else "test_tfc"
+                    )
+                    if worker:
+                        os.environ["FI_XDIST_BASE_CH_DATABASE"] = "test_tfc"
+
+                    def test_names_its_database():
+                        database = os.environ["CH25_DATABASE"]
+                        pytest.skip(f"outside the harness (CH25_DATABASE={database!r})")
+
+                    @pytest.mark.parametrize("value", range(6))
+                    def test_value(value): pass
+
+                    @pytest.mark.skip(reason="declared")
+                    def test_declared(): pass
+
+                    def test_runtime(): pytest.skip("missing service")
+
+                    @pytest.mark.xfail(strict=True)
+                    def test_expected_failure(): assert False
+
+                    class Cases(unittest.TestCase):
+                        def test_sub(self):
+                            for value in (1, 2):
+                                with self.subTest(value=value):
+                                    self.assertGreater(value, 0)
+                    """)
+            )
+            inventory = root / "expected.json"
+            self.pytest_run(root, "--collect-only", f"--ci-eligible-ids={inventory}")
+            expected = json.loads(inventory.read_text())
+            receipts = {}
+            for workers in ("0", "3"):
+                collected = root / f"collected-{workers}.txt"
+                terminal = root / f"terminal-{workers}.jsonl"
+                failed = root / f"failed-{workers}.txt"
+                self.pytest_run(
+                    root,
+                    "-p",
+                    "xdist",
+                    "-n",
+                    workers,
+                    "--max-worker-restart=0",
+                    f"--ci-collected-ids={collected}",
+                    f"--ci-terminal-ids={terminal}",
+                    f"--ci-failed-ids={failed}",
+                )
+                rows = [json.loads(line) for line in terminal.read_text().splitlines()]
+                checker.check_terminals(expected, rows)
+                self.assertEqual(failed.read_text(), "")
+                receipts[workers] = (
+                    collected.read_text(),
+                    sorted(map(json.dumps, rows)),
+                )
+            self.assertEqual(len(receipts["3"][1]), len(expected))
+            # A skip that names the worker's database reads as in one process.
+            terminal = "".join(receipts["3"][1])
+            self.assertIn("CH25_DATABASE='test_tfc')", terminal)
+            self.assertNotIn("test_tfc_gw", terminal)
+            self.assertEqual(receipts["3"], receipts["0"])
+
+    # One xdist worker running one test under the run's test lock.
+    HOLDER = textwrap.dedent("""\
+        import importlib.util, sys, time
+        spec = importlib.util.spec_from_file_location("collected_ids", sys.argv[1])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        lock, name, exclusive, seconds, log = sys.argv[2:]
+        with module.hold_test_lock(lock, exclusive=exclusive == "1"):
+            with open(log, "a") as out:
+                out.write(name + "-start\\n")
+            time.sleep(float(seconds))
+            with open(log, "a") as out:
+                out.write(name + "-end\\n")
+        """)
+
+    def hold(self, lock, name, exclusive, seconds, log):
+        return subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                self.HOLDER,
+                str(CI / "collected_ids.py"),
+                str(lock),
+                name,
+                "1" if exclusive else "0",
+                str(seconds),
+                str(log),
+            ]
+        )
+
+    def lock_order(self, *tests):
+        """Start each (name, exclusive, seconds) once the previous one waits or runs."""
+        with tempfile.TemporaryDirectory() as temp:
+            lock, log = pathlib.Path(temp) / "run.lock", pathlib.Path(temp) / "log"
+            log.touch()
+            workers = []
+            for test in tests:
+                workers.append(self.hold(lock, *test, log))
+                time.sleep(0.4)
+            for worker in workers:
+                self.assertEqual(worker.wait(timeout=30), 0)
+            return log.read_text().split()
+
+    def test_shared_tests_run_together(self):
+        self.assertEqual(
+            self.lock_order(("a", False, 1.5), ("b", False, 0.1)),
+            ["a-start", "b-start", "b-end", "a-end"],
+        )
+
+    def test_an_exclusive_test_waits_for_running_tests_and_goes_before_new_ones(self):
+        # c asks while a runs and x waits: without the gate flock lets c in at
+        # once, and x could wait for as long as other tests keep coming.
+        self.assertEqual(
+            self.lock_order(("a", False, 2.0), ("x", True, 1.0), ("c", False, 0.1)),
+            ["a-start", "a-end", "x-start", "x-end", "c-start", "c-end"],
+        )
+
+    def test_the_lock_of_a_worker_that_died_is_released(self):
+        with tempfile.TemporaryDirectory() as temp:
+            lock = pathlib.Path(temp) / "run.lock"
+            dead = self.hold(lock, "a", True, 60, os.devnull)
+            time.sleep(0.4)
+            dead.kill()
+            dead.wait()
+            with plugin.hold_test_lock(str(lock), exclusive=True):
+                pass
+
+    @unittest.skipUnless(importlib.util.find_spec("xdist"), "pytest-xdist absent")
+    def test_an_exclusive_test_runs_alone_under_xdist(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            log = root / "log"
+            (root / "pytest.ini").write_text(
+                "[pytest]\nmarkers =\n    exclusive: runs alone\n"
+            )
+            (root / "test_cases.py").write_text(
+                textwrap.dedent(f"""\
+                    import time
+                    import pytest
+
+                    def log(event):
+                        with open({str(log)!r}, "a") as out:
+                            out.write(event + "\\n")
+
+                    @pytest.mark.exclusive
+                    def test_alone():
+                        log("x-start")
+                        time.sleep(1)
+                        log("x-end")
+
+                    @pytest.mark.parametrize("value", range(9))
+                    def test_busy(value):
+                        log(f"b{{value}}-start")
+                        time.sleep(0.3)
+                        log(f"b{{value}}-end")
+                    """)
+            )
+            self.pytest_run(root, "-p", "xdist", "-n", "3")
+            events = log.read_text().split()
+            alone = events.index("x-start")
+            self.assertEqual(events[alone + 1], "x-end")
+            # Every busy test that started before it had ended.
+            for event in events[:alone]:
+                if event.endswith("-start"):
+                    self.assertIn(event[: -len("start")] + "end", events[:alone])
+            # In one process the marker changes nothing and nothing waits.
+            log.unlink()
+            self.pytest_run(root)
+            self.assertEqual(len(log.read_text().split()), 20)
 
     def test_only_the_excluded_examples_may_take_their_declared_collection_skip(self):
         with tempfile.TemporaryDirectory() as temp:
