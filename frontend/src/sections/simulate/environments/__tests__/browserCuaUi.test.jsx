@@ -488,6 +488,223 @@ describe("Browser & Computer-Use Platform UI", () => {
     expect(rldsChip.getAttribute("href")).toBe("https://cdn.futureagi.com/rlds.jsonl");
   });
 
+  it("VisualReplayPane sorts keyframes chronologically and never labels by array index", () => {
+    const { rerender } = wrap(
+      <VisualReplayPane
+        visualEvidence={{
+          surface: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          video_url: "https://cdn.futureagi.com/run.mp4",
+          steps: [
+            {
+              step: 1,
+              action: "navigate",
+              t_s: 0.5,
+              after_frame: "frames/bbbb1111bbbb1111.png",
+            },
+            {
+              step: 2,
+              action: "click",
+              t_s: 2.0,
+              before_frame: "frames/cccc2222cccc2222.png",
+              after_frame: "frames/dddd3333dddd3333.png",
+            },
+            {
+              step: 3,
+              action: "type",
+              t_s: 3.5,
+              before_frame: "frames/ffff5555ffff5555.png",
+            },
+          ],
+          // Scrambled upload order [D, E(unmapped), F(before-only), C(legacy no role/step), B]
+          screenshots: [
+            {
+              step: 2,
+              frame_ref: "frames/dddd3333dddd3333.png",
+              frame_role: "after",
+              url: "https://cdn.futureagi.com/D.png",
+            },
+            {
+              url: "https://cdn.futureagi.com/E.png",
+            },
+            {
+              step: 3,
+              frame_ref: "frames/ffff5555ffff5555.png",
+              frame_role: "before",
+              url: "https://cdn.futureagi.com/F.png",
+            },
+            {
+              frame_ref: "frames/cccc2222cccc2222.png",
+              url: "https://cdn.futureagi.com/C.png",
+            },
+            {
+              step: 1,
+              frame_ref: "frames/bbbb1111bbbb1111.png",
+              frame_role: "after",
+              url: "https://cdn.futureagi.com/B.png",
+            },
+          ],
+        }}
+      />,
+    );
+
+    const strip = screen.getByTestId("replay-screenshots-strip");
+    const imgs = Array.from(strip.querySelectorAll("img"));
+    expect(imgs.map((img) => img.getAttribute("src"))).toEqual([
+      "https://cdn.futureagi.com/B.png",
+      "https://cdn.futureagi.com/C.png",
+      "https://cdn.futureagi.com/D.png",
+      "https://cdn.futureagi.com/F.png",
+      "https://cdn.futureagi.com/E.png",
+    ]);
+
+    const labels = [0, 1, 2, 3, 4].map(
+      (i) => screen.getByTestId(`replay-screenshot-label-${i}`).textContent,
+    );
+    expect(labels).toEqual(["01", "02 before", "02", "03 before", "—"]);
+
+    // When the final chronologically ordered frame has frame_role === "before" (with hash ref),
+    // poster skips it and picks the last meaningful non-before frame (D.png).
+    rerender(
+      <ThemeProvider theme={theme}>
+        <VisualReplayPane
+          visualEvidence={{
+            surface: "browser",
+            works_by: "page",
+            viewport: { width: 1280, height: 800 },
+            video_url: "https://cdn.futureagi.com/run.mp4",
+            steps: [
+              {
+                step: 1,
+                action: "navigate",
+                t_s: 0.5,
+                after_frame: "frames/bbbb1111bbbb1111.png",
+              },
+              {
+                step: 2,
+                action: "click",
+                t_s: 2.0,
+                after_frame: "frames/dddd3333dddd3333.png",
+              },
+              {
+                step: 3,
+                action: "type",
+                t_s: 3.5,
+                before_frame: "frames/ffff5555ffff5555.png",
+              },
+            ],
+            screenshots: [
+              {
+                step: 3,
+                frame_ref: "frames/ffff5555ffff5555.png",
+                frame_role: "before",
+                url: "https://cdn.futureagi.com/F.png",
+              },
+              {
+                step: 2,
+                frame_ref: "frames/dddd3333dddd3333.png",
+                frame_role: "after",
+                url: "https://cdn.futureagi.com/D.png",
+              },
+              {
+                step: 1,
+                frame_ref: "frames/bbbb1111bbbb1111.png",
+                frame_role: "after",
+                url: "https://cdn.futureagi.com/B.png",
+              },
+            ],
+          }}
+        />
+      </ThemeProvider>,
+    );
+    const video = screen.getByTestId("visual-replay-video");
+    expect(video.getAttribute("poster")).toBe("https://cdn.futureagi.com/D.png");
+  });
+
+  it("VisualReplayPane scales click marker to the frame's natural size and hides viewport marker over desktop video", () => {
+    const { rerender } = wrap(
+      <VisualReplayPane
+        visualEvidence={{
+          surface: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          steps: [
+            {
+              step: 1,
+              action: "click",
+              x: 640,
+              y: 350,
+              after_frame: "frames/aaaa1111bbbb2222.png",
+            },
+          ],
+          screenshots: [
+            {
+              step: 1,
+              frame_ref: "frames/aaaa1111bbbb2222.png",
+              frame_role: "after",
+              url: "https://cdn.futureagi.com/f1.png",
+            },
+          ],
+        }}
+      />,
+    );
+
+    const img = screen.getByTestId("visual-replay-screenshot");
+    Object.defineProperty(img, "naturalWidth", { value: 1280, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 700, configurable: true });
+    fireEvent.load(img);
+
+    const marker = screen.getByTestId("replay-coord-target");
+    expect(marker).toHaveStyle({ left: "50%", top: "50%" });
+
+    // On a desktop video, viewport-coordinate markers stay hidden over the video,
+    // and appear scaled to the paused viewport keyframe's natural dimensions when inspected.
+    rerender(
+      <ThemeProvider theme={theme}>
+        <VisualReplayPane
+          visualEvidence={{
+            surface: "desktop",
+            works_by: "screen",
+            viewport: { width: 1280, height: 800 },
+            video_url: "https://cdn.futureagi.com/desktop.mp4",
+            steps: [
+              {
+                step: 1,
+                action: "click",
+                x: 640,
+                y: 350,
+                frame_kind: "viewport",
+                after_frame: "frames/aaaa1111bbbb2222.png",
+              },
+            ],
+            screenshots: [
+              {
+                step: 1,
+                frame_ref: "frames/aaaa1111bbbb2222.png",
+                frame_role: "after",
+                frame_kind: "viewport",
+                url: "https://cdn.futureagi.com/vp.png",
+              },
+            ],
+          }}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.queryByTestId("replay-coord-target")).toBeNull();
+
+    // Selecting step while paused shows the viewport keyframe, where the marker is valid
+    fireEvent.click(screen.getByTestId("replay-screenshot-label-0"));
+    const pausedImg = screen.getByTestId("visual-replay-paused-keyframe");
+    Object.defineProperty(pausedImg, "naturalWidth", { value: 1280, configurable: true });
+    Object.defineProperty(pausedImg, "naturalHeight", { value: 700, configurable: true });
+    fireEvent.load(pausedImg);
+
+    const pausedMarker = screen.getByTestId("replay-coord-target");
+    expect(pausedMarker).toHaveStyle({ left: "50%", top: "50%" });
+  });
+
   it("BrowserSitesCard renders the evals-only RL-blocked banner for certification failure and live sites", () => {
     const baseSurface = {
       kind: "browser",

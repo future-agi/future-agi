@@ -119,6 +119,36 @@ function stepLabel(step) {
   return act;
 }
 
+function stepTimeSec(step) {
+  if (!step) return null;
+  if (typeof step.t_s === "number") return step.t_s;
+  if (typeof step.timestamp_ms === "number") return step.timestamp_ms / 1000;
+  if (typeof step.t_ms === "number") return step.t_ms / 1000;
+  if (typeof step.at === "number") return step.at;
+  return null;
+}
+
+function inferFrameRole(shot, matchedStep) {
+  if (shot?.frame_role === "before" || shot?.frame_role === "after") {
+    return shot.frame_role;
+  }
+  if (shot?.frame_ref && matchedStep) {
+    if (
+      matchedStep.before_frame === shot.frame_ref &&
+      matchedStep.after_frame !== shot.frame_ref
+    ) {
+      return "before";
+    }
+    if (matchedStep.after_frame === shot.frame_ref) {
+      return "after";
+    }
+    if (matchedStep.before_frame === shot.frame_ref) {
+      return "before";
+    }
+  }
+  return null;
+}
+
 export default function VisualReplayPane({ visualEvidence }) {
   const videoRef = useRef(null);
   const seekingFromStepRef = useRef(false);
@@ -126,11 +156,13 @@ export default function VisualReplayPane({ visualEvidence }) {
   const [playing, setPlaying] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(1);
   const [showStepKeyframe, setShowStepKeyframe] = useState(false);
+  const [frameDims, setFrameDims] = useState(null);
 
   useEffect(() => {
     setSelectedIdx(0);
     setPlaying(false);
     setShowStepKeyframe(false);
+    setFrameDims(null);
   }, [visualEvidence]);
 
   const steps = useMemo(
@@ -162,6 +194,51 @@ export default function VisualReplayPane({ visualEvidence }) {
         : [],
     [visualEvidence?.expected_checks],
   );
+  const orderedShots = useMemo(() => {
+    const safe = screenshots.filter((s) => isSafeMediaUrl(s?.url));
+    const annotated = safe.map((shot, origIdx) => {
+      let stepIdx = -1;
+      if (shot.frame_ref) {
+        stepIdx = steps.findIndex(
+          (s) =>
+            s?.before_frame === shot.frame_ref ||
+            s?.after_frame === shot.frame_ref,
+        );
+      }
+      if (stepIdx < 0 && shot.step != null) {
+        stepIdx = steps.findIndex((s) => s?.step === shot.step);
+      }
+      const matchedStep = stepIdx >= 0 ? steps[stepIdx] : null;
+      const frameRole = inferFrameRole(shot, matchedStep);
+      const atRaw =
+        typeof shot.at === "number" && Number.isFinite(shot.at)
+          ? shot.at
+          : stepTimeSec(matchedStep);
+      return {
+        shot,
+        origIdx,
+        stepIdx,
+        matchedStep,
+        frameRole,
+        at: typeof atRaw === "number" && Number.isFinite(atRaw) ? atRaw : null,
+      };
+    });
+    annotated.sort((a, b) => {
+      const aStep = a.stepIdx < 0 ? Number.POSITIVE_INFINITY : a.stepIdx;
+      const bStep = b.stepIdx < 0 ? Number.POSITIVE_INFINITY : b.stepIdx;
+      if (aStep !== bStep) return aStep - bStep;
+      const aRole =
+        a.frameRole === "before" ? 0 : a.frameRole === "after" ? 1 : 2;
+      const bRole =
+        b.frameRole === "before" ? 0 : b.frameRole === "after" ? 1 : 2;
+      if (aRole !== bRole) return aRole - bRole;
+      const aAt = a.at ?? Number.POSITIVE_INFINITY;
+      const bAt = b.at ?? Number.POSITIVE_INFINITY;
+      if (aAt !== bAt) return aAt - bAt;
+      return a.origIdx - b.origIdx;
+    });
+    return annotated;
+  }, [screenshots, steps]);
 
   if (!visualEvidence) return null;
 
@@ -172,13 +249,15 @@ export default function VisualReplayPane({ visualEvidence }) {
   const guards = visualEvidence.cua_guards || null;
   const actionCounts = visualEvidence.action_counts || {};
   const videoUrl = isSafeMediaUrl(visualEvidence.video_url) ? visualEvidence.video_url : null;
-  const safeScreenshots = screenshots.filter((s) => isSafeMediaUrl(s?.url));
-  const nonBeforeShots = safeScreenshots.filter(
-    (s) => !/^(?:frames\/)?before[_-]/i.test(String(s?.frame_ref || s?.label || "")),
+  const nonBeforeShots = orderedShots.filter(
+    ({ shot, frameRole }) =>
+      frameRole !== "before" &&
+      shot?.frame_role !== "before" &&
+      !/^(?:frames\/)?before[_-]/i.test(String(shot?.frame_ref || shot?.label || "")),
   );
   const meaningfulPoster =
-    nonBeforeShots[nonBeforeShots.length - 1] ||
-    safeScreenshots[safeScreenshots.length - 1];
+    nonBeforeShots[nonBeforeShots.length - 1]?.shot ||
+    orderedShots[orderedShots.length - 1]?.shot;
   const posterUrl = meaningfulPoster?.url || undefined;
   const rldsTrajectory = visualEvidence.rlds_trajectory || null;
   const rldsLabelParts = ["RLDS"];
@@ -204,9 +283,32 @@ export default function VisualReplayPane({ visualEvidence }) {
   // fall back to exact step number only when the step carries no frame_ref.
   const activeShot =
     (activeFrameRef
-      ? screenshots.find((s) => s.frame_ref === activeFrameRef)
-      : screenshots.find((s) => s.step === activeStep?.step)) ||
+      ? orderedShots.find((entry) => entry.shot.frame_ref === activeFrameRef)?.shot
+      : (
+          orderedShots.find(
+            (entry) =>
+              entry.shot.step != null &&
+              entry.shot.step === activeStep?.step &&
+              entry.frameRole !== "before",
+          ) ||
+          orderedShots.find(
+            (entry) =>
+              entry.shot.step != null && entry.shot.step === activeStep?.step,
+          )
+        )?.shot) ||
     null;
+
+  const handleFrameLoad = (url) => (e) => {
+    const nw = e?.currentTarget?.naturalWidth;
+    const nh = e?.currentTarget?.naturalHeight;
+    if (nw > 0 && nh > 0) {
+      setFrameDims((prev) =>
+        prev && prev.url === url && prev.width === nw && prev.height === nh
+          ? prev
+          : { url, width: nw, height: nh },
+      );
+    }
+  };
 
   const togglePlay = () => {
     const el = videoRef.current;
@@ -227,15 +329,6 @@ export default function VisualReplayPane({ visualEvidence }) {
     if (videoRef.current) {
       videoRef.current.playbackRate = SPEEDS[next];
     }
-  };
-
-  const stepTimeSec = (step) => {
-    if (!step) return null;
-    if (typeof step.t_s === "number") return step.t_s;
-    if (typeof step.timestamp_ms === "number") return step.timestamp_ms / 1000;
-    if (typeof step.t_ms === "number") return step.t_ms / 1000;
-    if (typeof step.at === "number") return step.at;
-    return null;
   };
 
   const handleVideoTimeUpdate = () => {
@@ -284,12 +377,33 @@ export default function VisualReplayPane({ visualEvidence }) {
     }
   };
 
+  const showingKeyframe = Boolean(
+    isSafeMediaUrl(activeShot?.url) && (!videoUrl || (!playing && showStepKeyframe)),
+  );
+  const activeFrameDims =
+    showingKeyframe &&
+    frameDims &&
+    frameDims.url === activeShot?.url &&
+    frameDims.width > 0 &&
+    frameDims.height > 0
+      ? frameDims
+      : null;
+  const coordSpace = activeFrameDims || viewport;
   const hasCoords = activeStep?.x != null && activeStep?.y != null;
-  const coordLeftPct = hasCoords
-    ? Math.max(0, Math.min(100, (Number(activeStep.x) / viewport.width) * 100))
+  const isDesktopSurface =
+    visualEvidence.surface === "desktop" || visualEvidence.works_by === "screen";
+  const activeFrameKind = activeStep?.frame_kind || activeShot?.frame_kind || null;
+  const hideCoordOnDesktopVideo =
+    Boolean(videoUrl) &&
+    !showingKeyframe &&
+    isDesktopSurface &&
+    activeFrameKind === "viewport";
+  const showCoordMarker = hasCoords && !hideCoordOnDesktopVideo;
+  const coordLeftPct = showCoordMarker
+    ? Math.max(0, Math.min(100, (Number(activeStep.x) / coordSpace.width) * 100))
     : 0;
-  const coordTopPct = hasCoords
-    ? Math.max(0, Math.min(100, (Number(activeStep.y) / viewport.height) * 100))
+  const coordTopPct = showCoordMarker
+    ? Math.max(0, Math.min(100, (Number(activeStep.y) / coordSpace.height) * 100))
     : 0;
   const actionCount = visualEvidence.step_count ?? steps.length;
   const keyframeCount = screenshots.length;
@@ -439,7 +553,7 @@ export default function VisualReplayPane({ visualEvidence }) {
           sx={{
             position: "relative",
             width: "100%",
-            aspectRatio: `${viewport.width} / ${viewport.height}`,
+            aspectRatio: `${coordSpace.width} / ${coordSpace.height}`,
             bgcolor: "common.black",
             display: "flex",
             alignItems: "center",
@@ -469,7 +583,8 @@ export default function VisualReplayPane({ visualEvidence }) {
                 <Box
                   component="img"
                   src={activeShot.url}
-                  alt={`Step ${activeStep?.step || selectedIdx + 1}`}
+                  alt={activeStep?.step != null ? `Step ${activeStep.step}` : "Step keyframe"}
+                  onLoad={handleFrameLoad(activeShot.url)}
                   data-testid="visual-replay-paused-keyframe"
                   sx={{
                     position: "absolute",
@@ -487,7 +602,8 @@ export default function VisualReplayPane({ visualEvidence }) {
             <Box
               component="img"
               src={activeShot.url}
-              alt={`Step ${activeStep?.step || 1}`}
+              alt={activeStep?.step != null ? `Step ${activeStep.step}` : "Step keyframe"}
+              onLoad={handleFrameLoad(activeShot.url)}
               data-testid="visual-replay-screenshot"
               sx={{ width: "100%", height: "100%", objectFit: "contain" }}
             />
@@ -500,7 +616,7 @@ export default function VisualReplayPane({ visualEvidence }) {
             </Stack>
           )}
 
-          {hasCoords && (
+          {showCoordMarker && (
             <Tooltip
               title={`${activeStep.action} (${activeStep.x}, ${activeStep.y})`}
             >
@@ -614,7 +730,7 @@ export default function VisualReplayPane({ visualEvidence }) {
       </Box>
 
       {/* Screenshots thumbnail strip */}
-      {safeScreenshots.length > 0 && (
+      {orderedShots.length > 0 && (
         <Box>
           <Typography
             variant="caption"
@@ -622,7 +738,7 @@ export default function VisualReplayPane({ visualEvidence }) {
             fontWeight={600}
             sx={{ display: "block", mb: 0.75 }}
           >
-            Keyframes · {safeScreenshots.length}
+            Keyframes · {orderedShots.length}
           </Typography>
           <Stack
             direction="row"
@@ -630,27 +746,35 @@ export default function VisualReplayPane({ visualEvidence }) {
             sx={{ overflowX: "auto", pb: 0.5 }}
             data-testid="replay-screenshots-strip"
           >
-            {safeScreenshots.map((shot, idx) => {
-              const stepIdx = shot.frame_ref
-                ? steps.findIndex(
-                    (s) =>
-                      s.after_frame === shot.frame_ref ||
-                      s.before_frame === shot.frame_ref,
-                  )
-                : steps.findIndex((s) => s.step === shot.step);
-              const targetIdx = stepIdx >= 0 ? stepIdx : Math.min(idx, Math.max(0, steps.length - 1));
-              const blocked = isBlockedStep(steps[targetIdx]);
-              const selected = targetIdx === selectedIdx;
+            {orderedShots.map(({ shot, stepIdx, frameRole, origIdx }, idx) => {
+              const targetIdx =
+                stepIdx >= 0
+                  ? stepIdx
+                  : Math.min(idx, Math.max(0, steps.length - 1));
+              const blocked = stepIdx >= 0 && isBlockedStep(steps[stepIdx]);
+              const selected = stepIdx >= 0 && stepIdx === selectedIdx;
+              const rawStepLabel =
+                shot.step ?? (stepIdx >= 0 ? steps[stepIdx]?.step : null);
+              let shotLabel = "—";
+              if (rawStepLabel != null && rawStepLabel !== "") {
+                const base =
+                  typeof rawStepLabel === "number"
+                    ? String(rawStepLabel).padStart(2, "0")
+                    : String(rawStepLabel);
+                shotLabel = frameRole === "before" ? `${base} before` : base;
+              }
               return (
                 <Box
-                  key={shot.frame_ref ?? shot.step ?? idx}
+                  key={`${shot.frame_ref ?? shot.url ?? "shot"}-${origIdx}`}
                   role="button"
                   tabIndex={0}
-                  onClick={() => handleSelectStep(targetIdx)}
+                  onClick={() => {
+                    if (steps.length > 0) handleSelectStep(targetIdx);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      handleSelectStep(targetIdx);
+                      if (steps.length > 0) handleSelectStep(targetIdx);
                     }
                   }}
                   sx={{
@@ -675,6 +799,7 @@ export default function VisualReplayPane({ visualEvidence }) {
                   />
                   <Typography
                     variant="caption"
+                    data-testid={`replay-screenshot-label-${idx}`}
                     sx={{
                       display: "block",
                       textAlign: "center",
@@ -683,7 +808,7 @@ export default function VisualReplayPane({ visualEvidence }) {
                       bgcolor: blocked ? "error.lighter" : "background.neutral",
                     }}
                   >
-                    {String(shot.step ?? idx + 1).padStart(2, "0")}
+                    {shotLabel}
                   </Typography>
                 </Box>
               );

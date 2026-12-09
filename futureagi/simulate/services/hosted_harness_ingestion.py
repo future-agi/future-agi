@@ -1945,25 +1945,65 @@ def _ingest_hosted_visual_artifacts(
             visual.get("timeline") if isinstance(visual.get("timeline"), list) else []
         )
     )
-    frame_step_map: dict[str, tuple[int | None, str]] = {}
+    frame_meta_map: dict[str, dict[str, Any]] = {}
     if isinstance(timeline_steps, list):
         for step_idx, step_obj in enumerate(timeline_steps):
             if not isinstance(step_obj, dict):
                 continue
-            step_num = step_obj.get("step", step_idx + 1)
-            for ref_key in ("after_frame", "before_frame"):
+            raw_step = step_obj.get("step")
+            step_num = (
+                raw_step
+                if isinstance(raw_step, int) and not isinstance(raw_step, bool)
+                else None
+            )
+            raw_at = step_obj.get("at")
+            if raw_at is None:
+                raw_at = step_obj.get("t_s")
+            at_val = (
+                raw_at
+                if isinstance(raw_at, (int, float)) and not isinstance(raw_at, bool)
+                else None
+            )
+            raw_frame_kind = step_obj.get("frame_kind")
+            frame_kind = (
+                raw_frame_kind.strip()
+                if isinstance(raw_frame_kind, str) and raw_frame_kind.strip()
+                else None
+            )
+            for role_order, (ref_key, frame_role) in enumerate(
+                (("before_frame", "before"), ("after_frame", "after"))
+            ):
                 ref = step_obj.get(ref_key)
                 if isinstance(ref, str) and ref.startswith("frames/"):
                     prefix = ref.removeprefix("frames/").split(".", 1)[0].lower()
-                    if len(prefix) >= 8 and prefix not in frame_step_map:
-                        frame_step_map[prefix] = (
-                            int(step_num) if isinstance(step_num, int) else None,
-                            ref,
-                        )
+                    if len(prefix) >= 8 and prefix not in frame_meta_map:
+                        frame_meta_map[prefix] = {
+                            "order": (step_idx, role_order),
+                            "step": step_num,
+                            "frame_ref": ref,
+                            "frame_role": frame_role,
+                            "frame_kind": frame_kind,
+                            "at": at_val,
+                        }
+
+    def _lookup_frame_meta(sha256: str | None) -> dict[str, Any] | None:
+        full = str(sha256 or "").lower()
+        if not full:
+            return None
+        hit = frame_meta_map.get(full[:16])
+        if hit is not None:
+            return hit
+        for prefix, meta in frame_meta_map.items():
+            if full.startswith(prefix):
+                return meta
+        return None
+
     # Content-addressed dedupe on (job, sha256) can attach a shared PNG to an earlier scenario;
     # resolve any timeline-referenced screenshot prefixes across the same job.
-    known_prefixes = {shot.sha256[:16].lower() for shot in shots}
-    missing_prefixes = [p for p in frame_step_map if p not in known_prefixes]
+    known_shas = [str(shot.sha256 or "").lower() for shot in shots]
+    missing_prefixes = [
+        p for p in frame_meta_map if not any(sha.startswith(p) for sha in known_shas)
+    ]
     if missing_prefixes and artifacts:
         job_id = getattr(artifacts[0], "job_id", None)
         if job_id is not None:
@@ -1979,12 +2019,20 @@ def _ingest_hosted_visual_artifacts(
                 )
                 if shared is not None and all(s.id != shared.id for s in shots):
                     shots.append(shared)
-                    known_prefixes.add(shared.sha256[:16].lower())
+                    known_shas.append(str(shared.sha256 or "").lower())
     if shots:
+
+        def _shot_sort_key(shot: HostedHarnessArtifact) -> tuple[int, int, int]:
+            meta = _lookup_frame_meta(shot.sha256)
+            if meta is None:
+                return (1, 0, 0)
+            step_idx, role_order = meta["order"]
+            return (0, step_idx, role_order)
+
+        ordered_shots = sorted(shots, key=_shot_sort_key)
         built_shots = []
-        for idx, shot in enumerate(shots):
-            prefix = str(shot.sha256 or "")[:16].lower()
-            step_num, frame_ref = frame_step_map.get(prefix, (None, None))
+        for idx, shot in enumerate(ordered_shots):
+            frame_meta = _lookup_frame_meta(shot.sha256) or {}
             is_private_shot = shot.object_key.startswith(PRIVATE_PREFIXES)
             entry: dict[str, Any] = {
                 "index": idx,
@@ -1996,10 +2044,16 @@ def _ingest_hosted_visual_artifacts(
                 entry["private"] = True
             else:
                 entry["url"] = get_object_url(UPLOAD_BUCKET_NAME, shot.object_key)
-            if step_num is not None:
-                entry["step"] = step_num
-            if frame_ref is not None:
-                entry["frame_ref"] = frame_ref
+            if frame_meta.get("step") is not None:
+                entry["step"] = frame_meta["step"]
+            if frame_meta.get("frame_ref") is not None:
+                entry["frame_ref"] = frame_meta["frame_ref"]
+            if frame_meta.get("frame_role") is not None:
+                entry["frame_role"] = frame_meta["frame_role"]
+            if frame_meta.get("frame_kind") is not None:
+                entry["frame_kind"] = frame_meta["frame_kind"]
+            if frame_meta.get("at") is not None:
+                entry["at"] = frame_meta["at"]
             built_shots.append(entry)
         visual["screenshots"] = built_shots
     visual.setdefault("surface", "browser")

@@ -914,3 +914,174 @@ def test_call_provider_infers_surface_provider_and_tool_status_recognizes_surfac
     statuses = tool_status(contract)
     assert [s["status"] for s in statuses] == ["surface", "surface"]
     assert all(s["reset_between_trials"] is True for s in statuses)
+
+
+def test_visual_ingestion_orders_screenshots_by_timeline_not_upload_order() -> None:
+    """Wave 2: screenshots are sorted chronologically by timeline (step_idx, before/after), unreferenced last."""
+    from unittest.mock import patch
+
+    from simulate.services.hosted_harness_ingestion import (
+        _ingest_hosted_visual_artifacts,
+    )
+
+    sha_b = "bbbb1111bbbb1111" + "0" * 48
+    sha_c = "cccc2222cccc2222" + "0" * 48
+    sha_d = "dddd3333dddd3333" + "0" * 48
+    sha_e = "eeee4444eeee4444" + "0" * 48
+
+    timeline_doc = {
+        "schema_version": "alk.visual-timeline.v1",
+        "surface": "desktop",
+        "steps": [
+            {
+                "step": 1,
+                "action": "click",
+                "at": 1.0,
+                "frame_kind": "viewport",
+                "after_frame": f"frames/{sha_b[:16]}.png",
+            },
+            {
+                "step": 2,
+                "action": "type",
+                "at": 2.5,
+                "frame_kind": "desktop_full",
+                "before_frame": f"frames/{sha_c[:16]}.png",
+                "after_frame": f"frames/{sha_d[:16]}.png",
+            },
+        ],
+    }
+    tl_art = SimpleNamespace(
+        id="t1",
+        job_id=None,
+        kind="visual_timeline",
+        object_key="alk-harness/org/job/tl",
+        sha256="1" * 64,
+        content_type="application/json",
+    )
+
+    def _shot(sid: str, sha: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=sid,
+            job_id=None,
+            kind="screenshot",
+            object_key=f"alk-harness/org/job/{sid}.png",
+            sha256=sha,
+            content_type="image/png",
+        )
+
+    # Deliberately arrive in scrambled upload order: [D, E, C, B]
+    artifacts = [
+        tl_art,
+        _shot("D", sha_d),
+        _shot("E", sha_e),
+        _shot("C", sha_c),
+        _shot("B", sha_b),
+    ]
+    metadata: dict = {}
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_object_url",
+            side_effect=lambda _bucket, key: f"https://cdn.example.com/{key}",
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion._read_hosted_json_artifact",
+            return_value=timeline_doc,
+        ),
+    ):
+        _ingest_hosted_visual_artifacts(artifacts, metadata)
+
+    ev = build_visual_evidence(SimpleNamespace(call_metadata=metadata))
+    assert ev is not None
+    shots = ev["screenshots"]
+    assert [s["sha256"] for s in shots] == [sha_b, sha_c, sha_d, sha_e]
+    assert [s["index"] for s in shots] == [0, 1, 2, 3]
+    assert [s["step"] for s in shots[:3]] == [1, 2, 2]
+    assert [s["frame_role"] for s in shots[:3]] == ["after", "before", "after"]
+    assert [s["frame_kind"] for s in shots[:3]] == [
+        "viewport",
+        "desktop_full",
+        "desktop_full",
+    ]
+    assert [s["at"] for s in shots[:3]] == [1.0, 2.5, 2.5]
+    # Unreferenced screenshot E goes last with no fabricated timeline metadata
+    assert "step" not in shots[3]
+    assert "frame_ref" not in shots[3]
+    assert "frame_role" not in shots[3]
+    assert "frame_kind" not in shots[3]
+    assert "at" not in shots[3]
+
+
+def test_visual_ingestion_omits_step_when_timeline_step_has_no_number() -> None:
+    """Wave 2: never synthesize step_idx + 1 when a timeline step omits an integer step number."""
+    from unittest.mock import patch
+
+    from simulate.services.hosted_harness_ingestion import (
+        _ingest_hosted_visual_artifacts,
+    )
+
+    sha_a = "aaaa1111aaaa1111" + "0" * 48
+    sha_b = "bbbb2222bbbb2222" + "0" * 48
+    timeline_doc = {
+        "schema_version": "alk.visual-timeline.v1",
+        "surface": "browser",
+        "steps": [
+            {
+                "action": "sample",
+                "at": 0.5,
+                "after_frame": f"frames/{sha_a[:16]}.png",
+            },
+            {
+                "step": True,  # bool must not be coerced to integer 1
+                "action": "sample",
+                "at": 1.0,
+                "before_frame": f"frames/{sha_b[:16]}.png",
+            },
+        ],
+    }
+    tl_art = SimpleNamespace(
+        id="t1",
+        job_id=None,
+        kind="visual_timeline",
+        object_key="alk-harness/org/job/tl",
+        sha256="2" * 64,
+        content_type="application/json",
+    )
+    shot_a = SimpleNamespace(
+        id="a",
+        job_id=None,
+        kind="screenshot",
+        object_key="alk-harness/org/job/a.png",
+        sha256=sha_a,
+        content_type="image/png",
+    )
+    shot_b = SimpleNamespace(
+        id="b",
+        job_id=None,
+        kind="screenshot",
+        object_key="alk-harness/org/job/b.png",
+        sha256=sha_b,
+        content_type="image/png",
+    )
+    metadata: dict = {}
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_object_url",
+            side_effect=lambda _bucket, key: f"https://cdn.example.com/{key}",
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingestion._read_hosted_json_artifact",
+            return_value=timeline_doc,
+        ),
+    ):
+        _ingest_hosted_visual_artifacts([tl_art, shot_b, shot_a], metadata)
+
+    shots = metadata["alk_visual_artifacts"]["screenshots"]
+    assert [s["sha256"] for s in shots] == [sha_a, sha_b]
+    assert "step" not in shots[0]
+    assert shots[0]["frame_ref"] == f"frames/{sha_a[:16]}.png"
+    assert shots[0]["frame_role"] == "after"
+    assert shots[0]["at"] == 0.5
+    assert "step" not in shots[1]
+    assert shots[1]["frame_ref"] == f"frames/{sha_b[:16]}.png"
+    assert shots[1]["frame_role"] == "before"
+    assert shots[1]["at"] == 1.0
