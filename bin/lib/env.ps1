@@ -28,10 +28,53 @@ function Read-EnvLines {
     @()
   }
 }
+# PowerShell 7 on Linux and macOS: .env is kept owner read/write only, as
+# bin/install does. Windows is left as it was.
+function Test-EnvUnixHost {
+  return ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Unix)
+}
+function Set-EnvPathPrivate {
+  param([string]$Path)
+  $method = [System.IO.File].GetMethod('SetUnixFileMode', [Type[]]@([string], [System.IO.UnixFileMode]))
+  if ($null -ne $method) {
+    [System.IO.File]::SetUnixFileMode($Path, [System.IO.UnixFileMode]'UserRead, UserWrite')
+  } else {
+    & chmod 600 -- $Path
+    if ($LASTEXITCODE -ne 0) { throw "chmod failed on $Path" }
+  }
+}
+# Makes an existing .env private without rewriting it. A symlinked .env is
+# replaced by a private copy of what it points at, never chmod-ed through.
+function Protect-EnvFile {
+  if (-not (Test-EnvUnixHost)) { return }
+  $path = Join-Path (Get-Location) '.env'
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if ($null -eq $item) { return }
+  if ($null -ne $item.LinkType) {
+    Write-EnvLines @(Read-EnvLines)
+  } else {
+    Set-EnvPathPrivate $path
+  }
+}
 function Write-EnvLines {
   param([string[]]$Lines)
   $utf8 = [System.Text.UTF8Encoding]::new($false)
-  [System.IO.File]::WriteAllLines((Join-Path (Get-Location) '.env'), [string[]]$Lines, $utf8)
+  $path = Join-Path (Get-Location) '.env'
+  if (-not (Test-EnvUnixHost)) {
+    [System.IO.File]::WriteAllLines($path, [string[]]$Lines, $utf8)
+    return
+  }
+  # A temp file in the same directory, made owner-only before any content is
+  # written, then moved over .env (a symlinked .env is replaced, not followed).
+  $tmp = Join-Path (Get-Location) ('.env.tmp.' + [guid]::NewGuid().ToString('N'))
+  try {
+    [System.IO.File]::Open($tmp, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write).Dispose()
+    Set-EnvPathPrivate $tmp
+    [System.IO.File]::WriteAllLines($tmp, [string[]]$Lines, $utf8)
+    Move-Item -LiteralPath $tmp -Destination $path -Force
+  } finally {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+  }
 }
 
 # Whitespace as Go's unicode.IsSpace (Compose's parser) defines it, the set

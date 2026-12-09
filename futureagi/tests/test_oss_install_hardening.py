@@ -4581,6 +4581,63 @@ def test_power_shell_installer_never_overwrites_an_unreadable_env(
     assert "synthetic-do-not-print" not in result.stdout + result.stderr
 
 
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0 or sys.platform == "win32",
+    reason="needs a non-root POSIX user for a meaningful mode check",
+)
+def test_power_shell_installer_tightens_a_complete_env_without_changing_it(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env.example").write_text("SOME_KEY=default\n", encoding="utf-8")
+    original = b"SOME_KEY=synthetic-do-not-print\n"
+    env = repo / ".env"
+    env.write_bytes(original)
+    env.chmod(0o644)
+
+    result = _power_shell_in_repo(
+        tmp_path, repo, _power_shell_section(_read(INSTALL_PS1), ".env")
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "already exists" in result.stdout
+    private = (env.stat().st_mode & 0o777) == 0o600
+    assert private, "a complete .env was not tightened to 0600"
+    unchanged = env.read_bytes() == original
+    assert unchanged, ".env contents changed"
+    assert not list(repo.glob(".env.tmp.*"))
+    assert "synthetic-do-not-print" not in result.stdout + result.stderr
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0 or sys.platform == "win32",
+    reason="needs a non-root POSIX user for a meaningful mode check",
+)
+def test_power_shell_installer_creates_env_owner_only(tmp_path: Path) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    example = repo / ".env.example"
+    example.write_text("SOME_KEY=default\n", encoding="utf-8")
+    example.chmod(0o644)
+
+    result = _power_shell_in_repo(
+        tmp_path, repo, _power_shell_section(_read(INSTALL_PS1), ".env")
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    env = repo / ".env"
+    private = (env.stat().st_mode & 0o777) == 0o600
+    assert private, "a fresh .env was not created at 0600"
+    as_example = env.read_text(encoding="utf-8") == "SOME_KEY=default\n"
+    assert as_example, ".env does not match the example"
+    assert not list(repo.glob(".env.tmp.*"))
+
+
 def test_power_shell_writer_refuses_an_unparsable_suffix_after_a_quoted_value(
     tmp_path: Path,
 ) -> None:

@@ -180,8 +180,8 @@ if (-not (Test-Path '.env.example')) {
 }
 
 if (-not (Test-Path '.env')) {
-  Copy-Item '.env.example' '.env'
-  Write-EnvLines (Read-EnvLines)  # rewrite without any inherited BOM
+  # Written through Write-EnvLines (no inherited BOM, owner-only on Linux and macOS).
+  Write-EnvLines ([System.IO.File]::ReadAllLines((Join-Path (Get-Location) '.env.example')))
   Ok "Created .env from .env.example"
 } else {
   # A key counts as present when Compose would read it from .env (an indented,
@@ -225,6 +225,7 @@ if (-not (Test-Path '.env')) {
     Write-EnvLines $newLines
     Ok ".env exists -- added $added new key(s) from .env.example"
   } else {
+    Protect-EnvFile
     Ok ".env already exists (existing values preserved)"
   }
 }
