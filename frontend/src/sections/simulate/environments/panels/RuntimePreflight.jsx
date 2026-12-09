@@ -13,7 +13,13 @@ import {
   connectorLabel,
   humanizeId,
 } from "src/sections/agent-playground/connect/frameworkLabels";
-import { failedServerChecks } from "./preflightChecks";
+import {
+  checkOfProbe,
+  failedServerChecks,
+  fieldOfCheck,
+  firstFixable,
+} from "./preflightChecks";
+import PreflightFixLink from "./PreflightFixLink";
 
 const PURPOSE_LABELS = {
   target_provider: "Key for the agent's provider",
@@ -140,6 +146,7 @@ export default function RuntimePreflight({
       : !credentialFailed && failedChecks.length
         ? `Needs attention: ${failedChecks.map((check) => check.label).join(", ")}`
         : "Credentials need attention";
+  const headlineField = ready ? null : fieldOfCheck(firstFixable(result));
 
   return (
     <Box
@@ -186,7 +193,9 @@ export default function RuntimePreflight({
                   : "status.danger.fg",
             }}
           >
-            {headline}
+            <PreflightFixLink field={headlineField}>
+              {headline}
+            </PreflightFixLink>
           </Typography>
           {credentials && (
             <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
@@ -254,12 +263,18 @@ export default function RuntimePreflight({
                     : "status.danger.fg",
               }}
             >
-              {probe.label}:{" "}
-              {probe.ok
-                ? "verified"
-                : probe.retryable
-                  ? "not checked"
-                  : "failed"}
+              <PreflightFixLink
+                field={
+                  probe.ok ? null : fieldOfCheck(checkOfProbe(result, probe))
+                }
+              >
+                {probe.label}:{" "}
+                {probe.ok
+                  ? "verified"
+                  : probe.retryable
+                    ? "not checked"
+                    : "failed"}
+              </PreflightFixLink>
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
               {probe.message}
@@ -269,7 +284,9 @@ export default function RuntimePreflight({
         {failedChecks.map((check) => (
           <Box key={check.id}>
             <Typography sx={{ typography: "s1", color: "status.danger.fg" }}>
-              {check.label}: failed
+              <PreflightFixLink field={fieldOfCheck(check)}>
+                {check.label}: failed
+              </PreflightFixLink>
             </Typography>
             {check.detail && (
               <Typography sx={{ typography: "s3", color: "text.subtitle" }}>

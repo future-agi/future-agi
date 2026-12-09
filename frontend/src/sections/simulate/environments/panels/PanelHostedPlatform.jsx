@@ -25,6 +25,7 @@ import { livekitUrlErrorOf } from "../components/livekitUrl";
 import ScenarioCount from "./ScenarioCount";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
 import RuntimePreflight from "./RuntimePreflight";
+import { PREFLIGHT_FIELD } from "./preflightChecks";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import ParallelismField from "./ParallelismField";
 import { isParallelismOverLimit } from "../parallelism.constants";
@@ -350,6 +351,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     </Typography>
                   </Box>
                   <Field
+                    id={PREFLIGHT_FIELD.agent}
                     label={chosen.idLabel || "Agent name"}
                     placeholder={chosen.idPlaceholder}
                     value={id} onChange={set("id")}
@@ -365,6 +367,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     mono
                   />
                   <Field
+                    id={PREFLIGHT_FIELD.key}
                     label={chosen.keyLabel || "API key"}
                     placeholder={chosen.keyPlaceholder || "sk-…"}
                     value={key} onChange={set("key")}
@@ -387,6 +390,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
           ) : (
             <>
               <Field
+                id={PREFLIGHT_FIELD.agent}
                 label={chosen.idLabel || "Agent ID"}
                 required
                 placeholder={chosen.idPlaceholder}
@@ -421,7 +425,8 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 </Typography>
               ) : (
                 <Field
-                  label={chosen.keyLabel || "API key"}
+                  id={PREFLIGHT_FIELD.key}
+                    label={chosen.keyLabel || "API key"}
                   required
                   placeholder={chosen.keyPlaceholder || "sk-…"}
                   value={key} onChange={set("key")}
@@ -469,6 +474,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
             />
           )}
           <Field
+            id={PREFLIGHT_FIELD.repo}
             label="GitHub repo"
             placeholder="https://github.com/your-org/your-agent"
             value={repoUrl} onChange={set("repoUrl")}

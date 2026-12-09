@@ -33,7 +33,13 @@ import ParallelismLimitError from "../../panels/ParallelismLimitError";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
-import { failedServerChecks } from "../../panels/preflightChecks";
+import {
+  checkOfProbe,
+  failedServerChecks,
+  fieldOfCheck,
+  firstFixable,
+} from "../../panels/preflightChecks";
+import PreflightFixLink from "../../panels/PreflightFixLink";
 import {
   BTN_SX,
   INPUT_SX,
@@ -552,6 +558,7 @@ function checksOf(result) {
     detail: check.detail,
     fix: check.fix,
     ok: false,
+    field: fieldOfCheck(check),
   }));
   return [...rows, ...failedChecks];
 }
@@ -604,6 +611,7 @@ function credentialRowsOf(result) {
     label: p.label,
     detail: p.message,
     ok: !!p.ok,
+    field: p.ok ? null : fieldOfCheck(checkOfProbe(result, p)),
   }));
   return [...requirements, ...choices, ...probeRows];
 }
@@ -704,7 +712,13 @@ export function PreflightRow({
           }}
         />
         <Box flex={1} minWidth={0}>
-          <Typography sx={{ ...T12, fontWeight: 600 }}>{title}</Typography>
+          <Typography sx={{ ...T12, fontWeight: 600 }}>
+            <PreflightFixLink
+              field={ready ? null : fieldOfCheck(firstFixable(build.result))}
+            >
+              {title}
+            </PreflightFixLink>
+          </Typography>
           {summary && (
             <Typography sx={{ ...T12, color: "text.secondary" }}>
               {summary}
@@ -736,7 +750,7 @@ export function PreflightRow({
             <Typography
               sx={{ ...T12, fontWeight: 600, overflowWrap: "anywhere" }}
             >
-              {c.label}
+              <PreflightFixLink field={c.field}>{c.label}</PreflightFixLink>
             </Typography>
             {c.detail && (
               <Typography

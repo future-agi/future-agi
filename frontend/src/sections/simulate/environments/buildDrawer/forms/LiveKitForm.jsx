@@ -9,6 +9,7 @@ import useDrawerForm from "./useDrawerForm";
 import { Field, FormCard, HintLine } from "./formBits";
 import LiveKitRoomConfig from "./extras/LiveKitRoomConfig";
 import VoiceContact, { contactNumberError } from "./VoiceContact";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 /** A LiveKit agent, by its project: we join its rooms as the caller. */
 export default function LiveKitForm({ onBusyChange }) {
@@ -135,6 +136,7 @@ export default function LiveKitForm({ onBusyChange }) {
       <Stack direction="row" spacing={1.5}>
         <Field
           label="API key"
+          inputProps={{ id: PREFLIGHT_FIELD.key }}
           required={!phone}
           mono
           type="password"
@@ -179,6 +181,7 @@ export default function LiveKitForm({ onBusyChange }) {
       {!phone && <LiveKitRoomConfig />}
       <Field
         label="GitHub repo (optional)"
+        inputProps={{ id: PREFLIGHT_FIELD.repo }}
         mono
         value={repoUrl}
         onChange={set("repoUrl")}

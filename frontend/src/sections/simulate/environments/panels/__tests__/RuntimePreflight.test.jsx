@@ -1,8 +1,9 @@
-import { describe, it, expect } from "vitest";
-import { screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
 
 import { render } from "src/utils/test-utils";
 import RuntimePreflight from "../RuntimePreflight";
+import { PREFLIGHT_FIELD } from "../preflightChecks";
 
 const LIVEKIT_ALIASES = [
   "LIVEKIT_URL",
@@ -112,6 +113,46 @@ describe("RuntimePreflight", () => {
       screen.getByText("Add a start command, then run preflight again"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Credentials need attention")).toBeNull();
+  });
+
+  it("takes the user to the key the provider rejected", () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const message = "Vapi rejected VAPI_API_KEY (HTTP 401)";
+    render(
+      <>
+        <input id={PREFLIGHT_FIELD.key} aria-label="Vapi API key" />
+        <RuntimePreflight
+          status="done"
+          result={{
+            ...preflight([
+              {
+                provider: "vapi",
+                label: "Vapi",
+                aliases: ["VAPI_API_KEY"],
+                ok: false,
+                message,
+              },
+            ]),
+            checks: [
+              {
+                id: "credentials_valid",
+                label: "Credentials accepted by provider",
+                status: "failed",
+                detail: message,
+                missing: ["VAPI_API_KEY"],
+                fix: "Replace VAPI_API_KEY with a value the provider accepts",
+              },
+            ],
+          }}
+        />
+      </>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Credentials need attention" }),
+    );
+    expect(screen.getByLabelText("Vapi API key")).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Vapi: failed" })).toBeVisible();
   });
 
   it("names purposes, statuses and connectors in plain words", () => {
