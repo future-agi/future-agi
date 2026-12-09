@@ -155,12 +155,20 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
   const isDefault = Boolean(
     versionToLoad?.is_default ?? versionToLoad?.isDefault,
   );
-  // Older default snapshots predate mirrored keys (template_format,
-  // pass_threshold, choices, error_localizer_enabled). When the row has no
-  // unsaved changes, inherit those omitted fields from the row so opening the
-  // default version matches the row instead of inventing defaults.
-  const inheritLegacyRowColumns = Boolean(
+  const versionNum =
+    versionToLoad?.version_number ?? versionToLoad?.versionNumber;
+  const rowMatchesVersion =
+    !evalData?.current_version ||
+    (versionNum != null && evalData.current_version === `V${versionNum}`);
+  // Snapshot columns skip NULL on the server and keep the live row's value
+  // even across a rollback to an older pre-snapshot version.
+  const canInheritSnapshotColumns = Boolean(
     isDefault && evalData && !evalData.has_unsaved_changes,
+  );
+  // Config-held fields are always replaced by config_snapshot on activation;
+  // inherit legacy row keys only when evalData already represents this version.
+  const inheritLegacyConfigFields = Boolean(
+    canInheritSnapshotColumns && rowMatchesVersion,
   );
   const rowConfig = evalData?.config || {};
 
@@ -168,20 +176,22 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
     evalData?.output_type || evalData?.output_type_normalized || "pass_fail";
   const outputType = config.output
     ? VERSION_OUTPUT_MAP[config.output] || "percentage"
-    : fallbackOutput;
+    : versionToLoad?.output_type_normalized || fallbackOutput;
 
-  const snapshotScored = config.choiceScores || config.choice_scores;
+  const snapshotScored =
+    config.choiceScores || config.choice_scores || versionToLoad?.choice_scores;
   const hasSnapshotScored = Boolean(
     snapshotScored && Object.keys(snapshotScored).length > 0,
   );
   const choices =
-    config.choices || (inheritLegacyRowColumns ? evalData.choices : undefined);
+    config.choices ||
+    (canInheritSnapshotColumns ? evalData.choices : undefined);
 
   return {
     evalType,
     templateFormat:
       config.template_format ||
-      (inheritLegacyRowColumns
+      (inheritLegacyConfigFields
         ? evalData.template_format || rowConfig.template_format
         : undefined) ||
       "mustache",
@@ -190,7 +200,7 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
       evalType === "code"
         ? (config.code ||
             (isUserEval ? versionToLoad?.criteria : "") ||
-            (inheritLegacyRowColumns
+            (inheritLegacyConfigFields
               ? evalData.code ||
                 (isUserEval ? evalData.criteria || evalData.instructions : "")
               : "")) ??
@@ -199,24 +209,25 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
     codeLanguage:
       config.language ||
       config.code_language ||
-      (inheritLegacyRowColumns ? evalData.code_language : undefined) ||
+      (inheritLegacyConfigFields ? evalData.code_language : undefined) ||
       "python",
     model:
       config.model ||
       versionToLoad?.model ||
-      (inheritLegacyRowColumns ? evalData.model : undefined) ||
+      (canInheritSnapshotColumns ? evalData.model : undefined) ||
       "turing_large",
     jevMapping: config.jev_mapping || {},
     outputType,
     passThreshold:
       config.passThreshold ??
       config.pass_threshold ??
-      (inheritLegacyRowColumns ? evalData.pass_threshold : undefined) ??
+      versionToLoad?.pass_threshold ??
+      (canInheritSnapshotColumns ? evalData.pass_threshold : undefined) ??
       0.5,
     choiceScores: deriveChoiceScores(
       hasSnapshotScored
         ? snapshotScored
-        : inheritLegacyRowColumns
+        : canInheritSnapshotColumns
           ? evalData.choice_scores
           : null,
       choices,
@@ -226,7 +237,7 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
     multiChoice:
       config.multiChoice ??
       config.multi_choice ??
-      (inheritLegacyRowColumns
+      (canInheritSnapshotColumns
         ? evalData.multi_choice ?? rowConfig.multi_choice
         : undefined) ??
       false,
@@ -240,7 +251,8 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
     contextOptions: resolveContextOptions(config.data_injection),
     errorLocalizerEnabled:
       config.error_localizer_enabled ??
-      (inheritLegacyRowColumns
+      versionToLoad?.error_localizer_enabled ??
+      (canInheritSnapshotColumns
         ? evalData.error_localizer_enabled ?? rowConfig.error_localizer_enabled
         : undefined) ??
       false,

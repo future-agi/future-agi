@@ -4467,7 +4467,7 @@ class EvalTemplateVersionListView(APIView):
                         output_type_normalized=v.output_type_normalized,
                         pass_threshold=v.pass_threshold,
                         choice_scores=v.choice_scores,
-                        error_localizer_enabled=bool(v.error_localizer_enabled),
+                        error_localizer_enabled=v.error_localizer_enabled,
                         eval_tags=list(v.eval_tags or []),
                         # Derived; tolerate camelCase from older FE round-trips.
                         choices=cs.get("choices") or [],

@@ -628,4 +628,151 @@ describe("evalUpdatePayload", () => {
       ).toEqual({});
     }
   });
+
+  it("prefers non-NULL V1 snapshot columns over a stale V2 row and avoids config-held field bleed", () => {
+    const staleV2Row = baseLlmRow({
+      current_version: "V2",
+      has_unsaved_changes: false,
+      instructions: "Saved V2: check {{input}}",
+      template_format: "jinja",
+      output_type: "pass_fail",
+      pass_threshold: 0.9,
+      error_localizer_enabled: true,
+      config: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V2: check {{input}}",
+        template_format: "jinja",
+        error_localizer_enabled: true,
+      },
+    });
+    const v1AsNewDefault = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "turing_large",
+      criteria: "Saved V1: check {{input}}",
+      output_type_normalized: "percentage",
+      pass_threshold: 0.4,
+      error_localizer_enabled: false,
+      config_snapshot: {
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V1: check {{input}}",
+      },
+    };
+
+    const form = deriveEvalFormStateFromVersion(v1AsNewDefault, staleV2Row);
+    expect(form.passThreshold).toBe(0.4);
+    expect(form.errorLocalizerEnabled).toBe(false);
+    expect(form.outputType).toBe("percentage");
+    expect(form.templateFormat).toBe("mustache");
+
+    const refetchedV1Row = baseLlmRow({
+      current_version: "V1",
+      has_unsaved_changes: false,
+      instructions: "Saved V1: check {{input}}",
+      template_format: "mustache",
+      output_type: "percentage",
+      pass_threshold: 0.4,
+      error_localizer_enabled: false,
+      config: {
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V1: check {{input}}",
+      },
+    });
+    const flags = { errorLocalizerAvailable: true, agentEvalLocked: false };
+    expect(
+      diffEvalUpdatePayload(
+        buildEvalUpdatePayload(
+          deriveEvalFormStateFromRow(refetchedV1Row),
+          flags,
+        ),
+        buildEvalUpdatePayload(form, flags),
+        "llm",
+      ),
+    ).toEqual({});
+  });
+
+  it("inherits stale V2 row snapshot columns when a pre-snapshot V1 has NULL columns", () => {
+    const staleV2Row = baseLlmRow({
+      current_version: "V2",
+      has_unsaved_changes: false,
+      instructions: "Saved V2: check {{input}}",
+      template_format: "jinja",
+      pass_threshold: 0.9,
+      error_localizer_enabled: true,
+      config: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V2: check {{input}}",
+        template_format: "jinja",
+      },
+    });
+    const legacyV1NullCols = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "turing_large",
+      criteria: "Saved V1: check {{input}}",
+      output_type_normalized: null,
+      pass_threshold: null,
+      error_localizer_enabled: null,
+      config_snapshot: {
+        output: "Pass/Fail",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Saved V1: check {{input}}",
+      },
+    };
+
+    const form = deriveEvalFormStateFromVersion(legacyV1NullCols, staleV2Row);
+    expect(form.passThreshold).toBe(0.9);
+    expect(form.errorLocalizerEnabled).toBe(true);
+    expect(form.templateFormat).toBe("mustache");
+  });
+
+  it("preserves legacy V1 row columns and config fields when current_version already matches V1", () => {
+    const cleanV1Row = baseLlmRow({
+      current_version: "V1",
+      has_unsaved_changes: false,
+      instructions: "Classify {{input}}",
+      template_format: "jinja",
+      output_type: "deterministic",
+      choices: ["Positive", "Negative"],
+      choice_scores: null,
+      error_localizer_enabled: true,
+      config: {
+        output: "choices",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Classify {{input}}",
+        template_format: "jinja",
+      },
+    });
+    const legacyV1 = {
+      id: "v1",
+      version_number: 1,
+      is_default: true,
+      model: "turing_large",
+      criteria: "Classify {{input}}",
+      error_localizer_enabled: null,
+      config_snapshot: {
+        output: "choices",
+        eval_type_id: "CustomPromptEvaluator",
+        rule_prompt: "Classify {{input}}",
+      },
+    };
+
+    const flags = { errorLocalizerAvailable: true, agentEvalLocked: false };
+    const baselineForm = deriveEvalFormStateFromRow(cleanV1Row);
+    const currentForm = deriveEvalFormStateFromVersion(legacyV1, cleanV1Row);
+    expect(currentForm.templateFormat).toBe("jinja");
+    expect(currentForm.errorLocalizerEnabled).toBe(true);
+    expect(currentForm.choiceScores).toEqual({ Positive: 0.5, Negative: 0.5 });
+    expect(
+      diffEvalUpdatePayload(
+        buildEvalUpdatePayload(baselineForm, flags),
+        buildEvalUpdatePayload(currentForm, flags),
+        "llm",
+      ),
+    ).toEqual({});
+  });
 });

@@ -45,7 +45,22 @@ export function useSetDefaultVersion(templateId) {
       );
       return data?.result;
     },
-    onSuccess: () => {
+    onSuccess: (_data, versionId) => {
+      queryClient.setQueryData(["evals", "versions", templateId], (prev) => {
+        if (
+          !Array.isArray(prev?.versions) ||
+          !prev.versions.some((v) => v.id === versionId)
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          versions: prev.versions.map((v) => {
+            const isDefault = v.id === versionId;
+            return { ...v, is_default: isDefault, isDefault };
+          }),
+        };
+      });
       queryClient.invalidateQueries({
         queryKey: ["evals", "versions", templateId],
       });
