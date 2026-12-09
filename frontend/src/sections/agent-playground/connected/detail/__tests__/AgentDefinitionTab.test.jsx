@@ -813,6 +813,32 @@ describe("AgentDefinitionTab", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows Definition of v1 and call counts when v1 fails with agent_reading_call_limit", async () => {
+    const failed = { ...CODE_AGENT_DETAIL, active_version: null };
+    serve(failed, {}, {}, [
+      {
+        ...CODE_VERSION_DETAIL,
+        is_active: false,
+        preflight_status: "failed",
+        check_failure: {
+          code: "agent_reading_call_limit",
+          message: "Stopped.",
+          retryable: false,
+          calls: 61,
+          limit: 60,
+        },
+      },
+    ]);
+    renderAt(failed);
+    expect(await screen.findByText("v1")).toBeInTheDocument();
+    expect(screen.getByText("Definition of")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Couldn't read v1: Reading this agent took too many steps and was stopped before anything was saved. (61/60 model calls)",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("drops 'of' and renders plain 'Definition' when no version is available", async () => {
     const empty = { ...CODE_AGENT_DETAIL, active_version: null };
     serve(empty, {}, {}, []);
