@@ -840,7 +840,13 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     @swagger_serializer_method(serializer_or_field=serializers.BooleanField())
     def get_from_issue(self, fix_run: AgentFixRun) -> bool:
         """Run from an Error Feed issue, even once the issue is gone."""
-        return self._issue_job(fix_run) is not None
+        job = self._issue_job(fix_run)
+        if job is None:
+            return False
+        # Non-issue imports launched via run_import_epoch reuse AgentFixIssueJob
+        # with source_issue=None and sample=[]; create_issue_job always stores
+        # a non-empty sample so a later SET_NULL on source_issue still reads true.
+        return job.evidence_import.source_issue_id is not None or bool(job.sample)
 
     @swagger_serializer_method(
         serializer_or_field=serializers.IntegerField(allow_null=True)

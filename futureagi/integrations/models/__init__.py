@@ -1,5 +1,6 @@
 from integrations.models.integration_connection import (
     ACTION_ONLY_PLATFORMS,
+    ORG_SCOPED_PLATFORMS,
     PLATFORM_CATEGORY,
     ConnectionStatus,
     IntegrationCategory,
@@ -14,6 +15,7 @@ __all__ = [
     "IntegrationCategory",
     "IntegrationConnection",
     "IntegrationPlatform",
+    "ORG_SCOPED_PLATFORMS",
     "PLATFORM_CATEGORY",
     "SyncLog",
     "SyncStatus",
