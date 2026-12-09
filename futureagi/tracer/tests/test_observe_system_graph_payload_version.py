@@ -159,8 +159,13 @@ def test_session_graph_identity_is_versioned(monkeypatch):
 )
 @pytest.mark.parametrize(
     "earlier",
-    [None, 1, 3],
-    ids=["unversioned", "median-v1", "whole-second-bounds-v3"],
+    [None, 1, 3, 4],
+    ids=[
+        "unversioned",
+        "median-v1",
+        "whole-second-bounds-v3",
+        "root-only-session-usage-v4",
+    ],
 )
 def test_versioned_identity_never_reads_an_earlier_snapshot(namespace, earlier):
     base = {
@@ -430,6 +435,21 @@ def test_latency_snapshot_marked_mean_is_served(monkeypatch, module, read_graph)
     assert payload.get("query_cached") is True
     assert _served_values(payload) == [_OLD_WORKER_VALUE]
     assert payload.get("metric_statistic") == "mean"
+
+
+@pytest.mark.usefixtures("clean_cache")
+@pytest.mark.parametrize(("module", "read_graph"), _SURFACES)
+def test_legacy_latency_snapshot_serves_utc_bucket(monkeypatch, module, read_graph):
+    old = _cached_payload("latency", metric_statistic="mean")
+    old["data"][0]["timestamp"] = "2026-06-01T00:00:00"
+    _seed_cache_on_first_read(monkeypatch, module, old)
+
+    payload = read_graph(monkeypatch, "latency")
+
+    assert payload["query_cached"] is True
+    assert payload["data"] == [
+        {**old["data"][0], "timestamp": "2026-06-01T00:00:00+00:00"}
+    ]
 
 
 @pytest.mark.usefixtures("clean_cache")

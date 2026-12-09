@@ -3966,6 +3966,76 @@ class CHSpanReader:
         )
         return {span.trace_id: span for span in hydrated}
 
+    @staticmethod
+    def trace_spans_query(
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        columns: list[str],
+        per_trace_limit: int,
+    ) -> tuple[str, dict[str, Any], dict[str, Any]]:
+        """The statement that reads every span of the given traces, ``columns``
+        only, for a caller that runs it on its own executor under its own read
+        deadline and settings (the span list's recording gate), or on this
+        reader (``trace_spans``).
+
+        ``columns`` (CHSpan field names, ``trace_id`` among them) are resolved
+        through the projection allowlist as ``list_root_spans_by_trace_ids``
+        resolves them, and each row comes back under the output names of
+        ``_READ_COLUMNS`` (the field names, but ``project_id_str`` and the
+        other ``_str`` ids). At most ``per_trace_limit`` spans of each trace
+        are read, the earliest by (start_time, id), so a caller can tell a
+        trace over its bound. The rows are not hydrated from
+        ``trajectory_items``.
+
+        Returns ``(sql, params, settings)``: ``settings`` are the ones this
+        FINAL read needs, to merge over the caller's, its own result row
+        limit among them (``max_result_rows``: ``per_trace_limit`` rows for
+        each trace id given), so a caller's smaller limit on the rows of one
+        result never cuts this read short. ``project_id`` is required
+        (``UnscopedSpanReadError`` otherwise): a trace id can be held by
+        several projects and organizations.
+        """
+        _require_scope("trace_spans_query", project_id=project_id)
+        if not trace_ids:
+            raise ValueError("trace_ids must name at least one trace")
+        if "trace_id" not in columns:
+            raise ValueError("columns must include 'trace_id' — it keys the result")
+        select = _named_select(True, _projection_columns(list(columns)))
+        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
+        sql = (
+            f"SELECT {select} FROM spans FINAL "
+            "WHERE trace_id IN %(tids)s AND spans.project_id = %(pid)s "
+            "ORDER BY trace_id, start_time, id "
+            f"LIMIT {int(per_trace_limit)} BY trace_id"
+        )
+        params = {"tids": tuple(trace_ids), "pid": str(project_id)}
+        settings = {
+            **_FINAL_SKIP_INDEX_SETTINGS,
+            "max_result_rows": len(trace_ids) * int(per_trace_limit),
+        }
+        return sql, params, settings
+
+    def trace_spans(
+        self,
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        columns: list[str],
+        per_trace_limit: int,
+    ) -> list[dict[str, Any]]:
+        """``trace_spans_query`` run on this reader: each span read as a dict
+        of ``columns``, in the order read, not hydrated from
+        ``trajectory_items``."""
+        sql, params, settings = self.trace_spans_query(
+            trace_ids,
+            project_id=project_id,
+            columns=columns,
+            per_trace_limit=per_trace_limit,
+        )
+        rows = self._client.query(sql, parameters=params, settings=settings)
+        return [_row_to_dict(list(columns), row) for row in rows.result_rows]
+
     def aggregate_by_session_ids(
         self,
         session_ids: list[str],
