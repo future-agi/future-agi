@@ -68,7 +68,7 @@ export function AgentRow({
         icon={selected ? "solar:check-circle-bold" : "solar:circle-linear"}
         width={16}
         sx={{
-          color: selected ? "text.primary" : "text.disabled",
+          color: selected ? "primary.main" : "text.disabled",
           flexShrink: 0,
         }}
       />
