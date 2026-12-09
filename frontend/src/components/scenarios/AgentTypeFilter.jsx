@@ -1,5 +1,6 @@
 import { MenuItem, TextField } from "@mui/material";
 import PropTypes from "prop-types";
+import { dsSize } from "src/theme/ds-tokens";
 
 // The list endpoints' agent_type values; "All agent types" sends nothing.
 const AGENT_TYPE_OPTIONS = [
@@ -11,6 +12,9 @@ const AGENT_TYPE_OPTIONS = [
 const labelOf = (value) =>
   AGENT_TYPE_OPTIONS.find((option) => option.value === value)?.label;
 
+// A plain one-value toolbar filter (design system: Select and search). It
+// takes the shared 32px control height so it lines up with the search box and
+// buttons beside it.
 export default function AgentTypeFilter({ value, onChange }) {
   return (
     <TextField
@@ -25,7 +29,7 @@ export default function AgentTypeFilter({ value, onChange }) {
       }}
       sx={{
         minWidth: 160,
-        "& .MuiOutlinedInput-root": { height: "30px" },
+        "& .MuiOutlinedInput-root": { height: dsSize.control.md },
         "& .MuiSelect-select": { py: 0 },
       }}
     >

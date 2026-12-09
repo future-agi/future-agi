@@ -10,6 +10,8 @@ import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import PageHeader from "src/components/page-header";
+import ListToolbar from "src/components/list-toolbar";
+import EmptyState from "src/components/empty-state";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import AgentTypeFilter from "src/components/scenarios/AgentTypeFilter";
@@ -22,6 +24,7 @@ import { isScenarioInProgress } from "src/utils/scenarioStatus";
 
 import { useAuthContext } from "src/auth/hooks";
 import { useDebounce } from "src/hooks/use-debounce";
+import { dsSize } from "src/theme/ds-tokens";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -131,8 +134,17 @@ function Scenarios() {
   const items = useMemo(() => data?.results ?? [], [data]);
   const total = data?.count ?? 0;
 
-  const showEmptyScreen =
-    !isLoading && data && total === 0 && !debouncedSearchQuery && !agentType;
+  const hasFilters = Boolean(debouncedSearchQuery || agentType);
+  const showEmptyScreen = !isLoading && data && total === 0 && !hasFilters;
+  // A search or type filter that matches nothing keeps the toolbar and offers
+  // Clear filters.
+  const showNoResults = !isLoading && data && total === 0 && hasFilters;
+
+  const clearFilters = useCallback(() => {
+    setSearchQuery("");
+    setAgentType("");
+    setPage(0);
+  }, []);
 
   const handleRowClick = useCallback(
     (row) => {
@@ -312,20 +324,14 @@ function Scenarios() {
               }
             />
 
-            <Box
-              sx={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: 1,
-              }}
-            >
+            {/* The page column's 12px gap spaces header, toolbar and table. */}
+            <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
               <FormSearchField
                 size="small"
                 placeholder="Search"
                 sx={{
                   minWidth: "250px",
-                  "& .MuiOutlinedInput-root": { height: "30px" },
+                  "& .MuiOutlinedInput-root": { height: dsSize.control.md },
                 }}
                 searchQuery={searchQuery}
                 onChange={(e) => {
@@ -340,19 +346,29 @@ function Scenarios() {
                   setPage(0);
                 }}
               />
-            </Box>
+            </ListToolbar>
 
             {/* Table */}
-            <DataTable
-              columns={columns}
-              data={items}
-              isLoading={isLoading}
-              rowCount={total}
-              onRowClick={handleRowClick}
-              getRowId={(row) => row.id}
-              rowHeight={ROW_HEIGHT.default}
-              emptyMessage="No scenarios found"
-            />
+            {showNoResults ? (
+              <EmptyState
+                variant="no-results"
+                icon="solar:magnifer-linear"
+                title="No scenarios match your search or filters"
+                description="Try a different search, or clear the filters to see every scenario."
+                onClearFilters={clearFilters}
+              />
+            ) : (
+              <DataTable
+                columns={columns}
+                data={items}
+                isLoading={isLoading}
+                rowCount={total}
+                onRowClick={handleRowClick}
+                getRowId={(row) => row.id}
+                rowHeight={ROW_HEIGHT.default}
+                emptyMessage="No scenarios found"
+              />
+            )}
 
             <DataTablePagination
               page={page}

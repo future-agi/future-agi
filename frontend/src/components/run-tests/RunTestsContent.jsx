@@ -20,8 +20,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
+import EmptyState from "src/components/empty-state";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
+import ListToolbar from "src/components/list-toolbar";
 import SvgColor from "src/components/svg-color";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import AgentTypeFilter from "src/components/scenarios/AgentTypeFilter";
@@ -30,6 +32,7 @@ import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/Custom
 
 import { useAuthContext } from "src/auth/hooks";
 import { useDebounce } from "src/hooks/use-debounce";
+import { dsSize } from "src/theme/ds-tokens";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -370,8 +373,17 @@ const RunTestsContent = ({
 
   const hasFilters = Boolean(debouncedSearchQuery || agentType);
   const showEmptyScreen = !isPending && data && total === 0 && !hasFilters;
+  // A search or type filter that matches nothing keeps the toolbar and offers
+  // Clear filters.
+  const showNoResults = !isPending && data && total === 0 && hasFilters;
   // Every prompt simulation is Chat, so a type filter adds nothing there.
   const showAgentTypeFilter = simulationType !== SIMULATION_TYPE.PROMPT;
+
+  const clearFilters = useCallback(() => {
+    setSearchQuery("");
+    setAgentType("");
+    setPage(0);
+  }, []);
 
   const canManage =
     RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role] &&
@@ -593,51 +605,34 @@ const RunTestsContent = ({
           />
         ) : (
           <>
-            <Box
-              sx={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 2,
-              }}
-            >
+            {/* Search, type filter, spacer, create. The column's 12px gap
+                spaces it from the header and table. */}
+            <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
               <ShowComponent condition={showSearch}>
-                <Box
-                  sx={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    gap: 1,
+                <FormSearchField
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(0);
                   }}
-                >
-                  <FormSearchField
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setPage(0);
-                    }}
-                    size="small"
-                    placeholder="Search"
-                    sx={{
-                      minWidth: "250px",
-                      "& .MuiOutlinedInput-root": { height: "30px" },
-                    }}
-                  />
-                  <ShowComponent condition={showAgentTypeFilter}>
-                    <AgentTypeFilter
-                      value={agentType}
-                      onChange={(value) => {
-                        setAgentType(value);
-                        setPage(0);
-                      }}
-                    />
-                  </ShowComponent>
-                </Box>
+                  size="small"
+                  placeholder="Search"
+                  sx={{
+                    minWidth: "250px",
+                    "& .MuiOutlinedInput-root": { height: dsSize.control.md },
+                  }}
+                />
               </ShowComponent>
-              <ShowComponent condition={!showSearch}>
-                <Box />
+              <ShowComponent condition={showSearch && showAgentTypeFilter}>
+                <AgentTypeFilter
+                  value={agentType}
+                  onChange={(value) => {
+                    setAgentType(value);
+                    setPage(0);
+                  }}
+                />
               </ShowComponent>
+              <Box sx={{ flex: 1 }} />
               <ShowComponent condition={hasData || hasFilters}>
                 <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
                   <ShowComponent condition={showHeader}>
@@ -675,19 +670,29 @@ const RunTestsContent = ({
                   </Button>
                 </Box>
               </ShowComponent>
-            </Box>
+            </ListToolbar>
 
             {/* Table */}
-            <DataTable
-              columns={columns}
-              data={items}
-              isLoading={isPending}
-              rowCount={total}
-              onRowClick={handleRowClick}
-              getRowId={(row) => row.id}
-              rowHeight={ROW_HEIGHT.default}
-              emptyMessage="No tests found"
-            />
+            {showNoResults ? (
+              <EmptyState
+                variant="no-results"
+                icon="solar:magnifer-linear"
+                title="No simulations match your search or filters"
+                description="Try a different search, or clear the filters to see every simulation."
+                onClearFilters={clearFilters}
+              />
+            ) : (
+              <DataTable
+                columns={columns}
+                data={items}
+                isLoading={isPending}
+                rowCount={total}
+                onRowClick={handleRowClick}
+                getRowId={(row) => row.id}
+                rowHeight={ROW_HEIGHT.default}
+                emptyMessage="No tests found"
+              />
+            )}
 
             <DataTablePagination
               page={page}
