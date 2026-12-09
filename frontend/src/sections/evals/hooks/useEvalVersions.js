@@ -52,6 +52,12 @@ export function useSetDefaultVersion(templateId) {
       queryClient.invalidateQueries({
         queryKey: ["evals", "detail", templateId],
       });
+      // A composite's version puts its evaluators back: its own detail (the
+      // form refills from it) and the list change too.
+      queryClient.invalidateQueries({
+        queryKey: ["evals", "composite", templateId],
+      });
+      queryClient.invalidateQueries({ queryKey: ["evals", "list"] });
     },
   });
 }
