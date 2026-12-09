@@ -1,5 +1,4 @@
 import { MenuItem, TextField } from "@mui/material";
-import PropTypes from "prop-types";
 
 // The list APIs filter on agent_type "voice" or "text"; the product names
 // text agents Chat. "All agent types" sends no agent_type at all.
@@ -9,16 +8,19 @@ const OPTIONS = [
   { value: "text", label: "Chat" },
 ];
 
+interface AgentTypeFilterProps {
+  value: string;
+  onChange: (value: string) => void;
+}
+
 /**
  * One-value agent type select for a list toolbar, beside the search box.
  * `value` is "" for every type, or the agent_type to send.
- *
- * @param {{
- *   value: string,
- *   onChange: (value: string) => void,
- * }} props
  */
-export default function AgentTypeFilter({ value, onChange }) {
+export default function AgentTypeFilter({
+  value,
+  onChange,
+}: AgentTypeFilterProps) {
   return (
     <TextField
       select
@@ -43,8 +45,3 @@ export default function AgentTypeFilter({ value, onChange }) {
     </TextField>
   );
 }
-
-AgentTypeFilter.propTypes = {
-  value: PropTypes.string.isRequired,
-  onChange: PropTypes.func.isRequired,
-};

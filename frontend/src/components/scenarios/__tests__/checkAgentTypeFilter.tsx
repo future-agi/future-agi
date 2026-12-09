@@ -1,3 +1,5 @@
+import type { ReactElement } from "react";
+import type { InternalAxiosRequestConfig } from "axios";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { afterEach, beforeAll, expect, vi } from "vitest";
@@ -25,17 +27,34 @@ afterEach(() => {
   axios.defaults.adapter = originalAdapter;
 });
 
+/** An agent_type the list APIs filter on. */
+type AgentType = "voice" | "text";
+
 // How the product names each agent_type.
-const LABELS = { voice: "Voice", text: "Chat" };
+const LABELS: Record<AgentType, string> = { voice: "Voice", text: "Chat" };
+
+/** How many rows `makeRows` makes of each agent_type. */
+export type AgentTypeCounts = Partial<Record<AgentType, number>>;
+
+// What `makeRows` gives `toRow` for each row.
+type RowFields = { id: string; name: string; agentType: AgentType };
+
+// One row for `serveList`, with the agent_type it filters the row on.
+type ListRow = { agentType: AgentType; row: unknown };
 
 /**
  * A list of rows for `serveList`. `counts` maps an agent_type to how many rows
  * have it, in order; rows are named "Voice 1", "Chat 1" and so on.
  * `toRow({ id, name, agentType })` shapes one row for its endpoint.
  */
-export function makeRows(counts, toRow) {
-  const rows = [];
-  for (const [agentType, count] of Object.entries(counts)) {
+export function makeRows(
+  counts: AgentTypeCounts,
+  toRow: (fields: RowFields) => unknown,
+): ListRow[] {
+  const rows: ListRow[] = [];
+  // Object.entries types its keys as strings; every key here is an agent_type.
+  const entries = Object.entries(counts) as [AgentType, number][];
+  for (const [agentType, count] of entries) {
     for (let n = 1; n <= count; n += 1) {
       const serial = String(rows.length + 1).padStart(12, "0");
       const id = `00000000-0000-4000-8000-${serial}`;
@@ -46,18 +65,21 @@ export function makeRows(counts, toRow) {
   return rows;
 }
 
+// The list query params `serveList` reads.
+type ListParams = { agent_type?: string; page?: number; limit?: number };
+
 /**
  * Answers list requests from `rows` the way the list APIs do: agent_type keeps
  * the rows of that type, then page and limit pick one page of them. Returns the
  * adapter; its calls are the requests sent.
  */
-export function serveList(rows) {
-  const adapter = vi.fn(async (config) => {
+export function serveList(rows: ListRow[]) {
+  const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
     const {
       agent_type: agentType,
       page = 1,
       limit = 25,
-    } = config.params ?? {};
+    }: ListParams = config.params ?? {};
     const matches = rows.filter(
       (entry) => !agentType || entry.agentType === agentType,
     );
@@ -77,8 +99,11 @@ export function serveList(rows) {
   return adapter;
 }
 
+// The adapter `serveList` returns.
+type ListAdapter = ReturnType<typeof serveList>;
+
 /** Renders a list page with a fresh query cache. */
-export function renderList(ui) {
+export function renderList(ui: ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -90,7 +115,9 @@ export function renderList(ui) {
 }
 
 // The query a request puts on the wire: axios leaves undefined params out.
-const sentParams = (config) =>
+const sentParams = (
+  config: InternalAxiosRequestConfig,
+): Record<string, unknown> =>
   Object.fromEntries(
     Object.entries(config.params ?? {}).filter(
       ([, value]) => value !== undefined,
@@ -98,12 +125,18 @@ const sentParams = (config) =>
   );
 
 /** The query params of every request sent so far, oldest first. */
-export const sentRequests = (adapter) =>
+export const sentRequests = (adapter: ListAdapter) =>
   adapter.mock.calls.map(([config]) => sentParams(config));
 
 /** The last request went to `url` with exactly `params`. */
-export function expectLastRequest(adapter, url, params) {
-  const [config] = adapter.mock.lastCall;
+export function expectLastRequest(
+  adapter: ListAdapter,
+  url: string,
+  params: Record<string, unknown>,
+) {
+  const lastCall = adapter.mock.lastCall;
+  if (!lastCall) throw new Error("No request was sent");
+  const [config] = lastCall;
   expect(config.url).toBe(url);
   expect(sentParams(config)).toStrictEqual(params);
 }
@@ -125,7 +158,7 @@ export const agentTypeSelect = () =>
  * Opens the agent type select and picks `label`. Waits for the menu to close,
  * since an open menu hides the rest of the page from role queries.
  */
-export async function pickAgentType(label) {
+export async function pickAgentType(label: string) {
   fireEvent.mouseDown(agentTypeSelect());
   const listbox = await screen.findByRole("listbox");
   fireEvent.click(within(listbox).getByRole("option", { name: label }));
