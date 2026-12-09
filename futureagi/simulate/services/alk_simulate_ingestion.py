@@ -955,6 +955,7 @@ def create_alk_sim_test_execution(
             GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
         },
     )
+
     # A repository rerun creates a new execution while the user may still be
     # viewing the previous one. Publish its identity immediately rather than
     # waiting for the first call result.
