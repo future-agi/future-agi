@@ -1263,6 +1263,67 @@ def test_daytona_create_starts_gateway_workflow(user, workspace):
     HARNESS_VERSIONING_ENABLED=False,
 )
 @pytest.mark.parametrize(
+    ("length", "expected_status"), [(255, 202), (256, 400), (300, 400)]
+)
+def test_daytona_create_refuses_an_idempotency_key_too_long_to_store(
+    user, workspace, length, expected_status
+):
+    key = "k" * length
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    class _Job:
+        id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
+        payload = {
+            "retry": {
+                "max_infrastructure_attempts": 2,
+                "initial_backoff_seconds": 1,
+                "max_backoff_seconds": 15,
+            }
+        }
+
+    with (
+        patch(
+            "simulate.services.hosted_harness.create_hosted_job",
+            return_value=(_Job(), True),
+        ) as create,
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+        patch("simulate.services.harness_provider.serialize_job", return_value={}),
+        patch("simulate.services.harness_provider._validate_required_credential_files"),
+        patch("simulate.services.harness_usage.require_harness_run_usage"),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/",
+            _v1_payload(),
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=key,
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == expected_status
+    if expected_status == 202:
+        assert create.call_args.kwargs["idempotency_key"] == key
+        return
+    detail = response.json()["detail"]
+    assert "Idempotency-Key" in detail
+    assert "255" in detail
+    create.assert_not_called()
+    start.assert_not_called()
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        organization=user.organization
+    ).exists()
+
+
+@pytest.mark.django_db
+@override_settings(
+    HARNESS_PROVIDER="daytona",
+    HOSTED_SANDBOX_PROVIDER="daytona",
+    HARNESS_VERSIONING_ENABLED=False,
+)
+@pytest.mark.parametrize(
     "detected, alias, stored",
     [
         pytest.param(["vapi"], "VAPI_API_KEY", "vapi", id="vapi"),
