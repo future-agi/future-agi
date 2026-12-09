@@ -3,6 +3,7 @@ version projections, must-pass summaries, and batched check-run cost reads."""
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any, NamedTuple
@@ -17,6 +18,7 @@ from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
     HarnessSuiteMember,
+    HostedHarnessExecution,
     HostedHarnessJob,
 )
 from simulate.pydantic_schemas.agent_fix import OUTSIDE_ATTEMPTS_MAX
@@ -37,6 +39,7 @@ from simulate.services.harness_github import short_ref
 from simulate.services.harness_verify import pick_held_back
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_ingestion import graded_call_receipt
 
 # Match on a nested required key so JSON `null` stored on regular Epochs never matches.
 VERIFY_CHANGE_Q = Q(request__verify_change__number__isnull=False)
@@ -309,6 +312,35 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
         failing_sub_goals=failing_sub_goals,
         locked_version_id=locked_version.id if locked_version is not None else None,
     )
+
+
+def dominant_unjudged_failure(
+    run: HostedHarnessJob,
+    scenario_keys: Sequence[str],
+) -> tuple[str, int] | None:
+    """Most common non-agent receipt failure code across ``scenario_keys`` in ``run``
+    as ``(code, count)``, or ``None`` when no non-agent failure code was recorded."""
+    keys = list(dict.fromkeys(scenario_keys))
+    if not keys:
+        return None
+    counts: Counter[str] = Counter()
+    metadatas = HostedHarnessExecution.no_workspace_objects.filter(
+        job=run,
+        source_scenario__scenario_key__in=keys,
+    ).values_list("call_execution__call_metadata", flat=True)
+    for metadata in metadatas:
+        receipt = graded_call_receipt(metadata)
+        if not isinstance(receipt, Mapping):
+            continue
+        failure = receipt.get("failure")
+        if not isinstance(failure, Mapping) or failure.get("domain") == "agent":
+            continue
+        code = str(failure.get("code") or "").strip()
+        if code:
+            counts[code] += 1
+    if not counts:
+        return None
+    return min(counts.items(), key=lambda item: (-item[1], item[0]))
 
 
 def _agent_definition_id(environment: HostedHarnessJob) -> UUID | None:
