@@ -502,7 +502,15 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 // chooses the input; with the key as the tenant boundary that matters.
 func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) string {
 	h := sha256.New()
-	h.Write([]byte("v2|"))
+	version := "v2|"
+	for _, tool := range req.Tools {
+		if tool.IsFunction() && tool.Function.Strict != nil && *tool.Function.Strict {
+			// Older translations could populate the cache without enforcing strict.
+			version = "v3-strict|"
+			break
+		}
+	}
+	h.Write([]byte(version))
 	h.Write([]byte(scope))
 	h.Write([]byte("|"))
 	h.Write([]byte(namespace))
