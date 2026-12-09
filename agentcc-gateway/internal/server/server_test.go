@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +19,7 @@ import (
 	agentcca2a "github.com/futureagi/agentcc-gateway/internal/a2a"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -445,6 +448,138 @@ func createTestServer(t *testing.T, mockURL string) *Server {
 	srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), nil, nil)
 	srv.ready.Store(true) // Mark ready for tests (normally set by Start).
 	return srv
+}
+
+func testAdminBearerCheck(token string) adminBearerCheck {
+	s := &Server{cfg: &config.Config{Admin: config.AdminConfig{Token: token}}}
+	return s.matchAdminBearer
+}
+
+func TestAdminRoutesDuringTokenRotation(t *testing.T) {
+	mock := startMockOpenAI(t)
+	defer mock.Close()
+	cfg := routingFixtureConfig()
+	cfg.Cluster.Enabled = true
+	cfg.Providers["openai"] = config.ProviderConfig{
+		APIFormat: "openai",
+		BaseURL:   mock.URL,
+		Rotation:  config.RotationConfig{Enabled: true},
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	s := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, metrics.NewRegistry(), testModelDBPtr(), tenant.NewStore(), nil)
+	defer s.Shutdown(context.Background())
+
+	for _, tc := range []struct {
+		name, current, previous, header string
+		allowed                         bool
+	}{
+		{"current during overlap", "new", "old", "Bearer new", true},
+		{"previous during overlap", "new", "old", "Bearer old", true},
+		{"wrong bearer", "new", "old", "Bearer other", false},
+		{"no bearer prefix", "new", "old", "old", false},
+		{"current after rotation", "new", "", "Bearer new", true},
+		{"previous after rotation", "new", "", "Bearer old", false},
+		{"empty bearer", "new", "", "Bearer ", false},
+		{"missing header", "new", "", "", false},
+		{"only previous configured", "", "old", "Bearer old", false},
+		{"empty current and bearer", "", "old", "Bearer ", false},
+		{"no tokens or header", "", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg.Admin = config.AdminConfig{Token: tc.current, PreviousToken: tc.previous}
+			for _, route := range []struct {
+				path    string
+				noToken int
+			}{
+				{"/-/config", http.StatusUnauthorized},
+				{"/-/metrics", http.StatusUnauthorized},
+				{"/-/keys", http.StatusForbidden},
+				{"/-/orgs/configs", http.StatusForbidden},
+				{"/-/admin/providers/openai/rotation", http.StatusForbidden},
+				{"/-/cluster/nodes", http.StatusForbidden},
+			} {
+				req := httptest.NewRequest(http.MethodGet, route.path, nil)
+				if tc.header != "" {
+					req.Header.Set("Authorization", tc.header)
+				}
+				w := httptest.NewRecorder()
+				s.httpServer.Handler.ServeHTTP(w, req)
+				want := http.StatusUnauthorized
+				if tc.allowed {
+					want = http.StatusOK
+				} else if tc.current == "" {
+					want = route.noToken
+				}
+				if w.Code != want {
+					t.Errorf("%s status = %d, want %d", route.path, w.Code, want)
+				}
+			}
+		})
+	}
+}
+
+func TestReloadRequiresRestartWhenSyncTokenChanges(t *testing.T) {
+	t.Setenv("AGENTCC_ADMIN_TOKEN", "")
+	if err := os.Unsetenv("AGENTCC_ADMIN_TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "")
+	t.Setenv("AGENTCC_CONTROL_PLANE_URL", "http://backend.example.test")
+
+	for _, tc := range []struct {
+		name, syncToken string
+		wantStatus      int
+	}{
+		{"inherited token", "", http.StatusBadRequest},
+		{"separate token", "sync-test-token", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", tc.syncToken)
+			path := filepath.Join(t.TempDir(), "gateway.yaml")
+			if err := os.WriteFile(path, []byte("admin:\n  token: first-test-token\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := New(cfg, path, registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+			defer s.Shutdown(context.Background())
+
+			const next = "admin:\n  token: next-test-token\nrouting:\n  model_timeouts:\n    test-model: 3s\n"
+			if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/-/reload", nil)
+			req.Header.Set("Authorization", "Bearer first-test-token")
+			w := httptest.NewRecorder()
+			s.reloadHandler(w, req)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("reload status = %d, want %d", w.Code, tc.wantStatus)
+			}
+			if tc.wantStatus == http.StatusBadRequest && !strings.Contains(w.Body.String(), "restart") {
+				t.Error("reload response must tell the operator to restart")
+			}
+			wantApplied := tc.wantStatus == http.StatusOK
+			_, acceptsFirst := s.matchAdminBearer("Bearer first-test-token")
+			_, acceptsNext := s.matchAdminBearer("Bearer next-test-token")
+			if acceptsFirst != !wantApplied || acceptsNext != wantApplied {
+				t.Error("only a successful reload may replace the inbound token")
+			}
+			timeouts := s.handlers.modelTimeouts.Load()
+			hasNewTimeout := timeouts != nil && (*timeouts)["test-model"] == 3*time.Second
+			if hasNewTimeout != wantApplied {
+				t.Error("only a successful reload may apply the new model timeout")
+			}
+		})
+	}
 }
 
 func TestAdminKeyRoutesAvailableWhenRequestAuthDisabled(t *testing.T) {

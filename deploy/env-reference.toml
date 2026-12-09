@@ -2140,6 +2140,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: the first valid X-Forwarded-For entry is used, otherwise the connection's address. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
+    keys = ["AGENTCC_ADMIN_TOKEN_PREVIOUS"]
+    default = "empty"
+    setups = []
+    text = "Optional second token for inbound admin requests. The app and gateway read it from their process environments and accept it only when `AGENTCC_ADMIN_TOKEN` is nonempty. To change tokens, set this to the new token on both services and restart all replicas before changing the current token. Then swap the two values and restart both services. Once all callers use the new token, clear this setting and restart both services to retire the old token."
+
+    [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
     default = "`agentcc-gateway/config.example.yaml`"
     setups = ["S", "D"]

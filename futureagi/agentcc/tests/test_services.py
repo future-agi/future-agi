@@ -232,10 +232,12 @@ class TestGatewayClient:
         "agentcc.services.gateway_client.AGENTCC_ADMIN_TOKEN",
         "env-token",
     )
+    @patch("agentcc.services.gateway_client.AGENTCC_ADMIN_TOKEN_PREVIOUS", "old-token")
     def test_get_gateway_client_factory(self):
         client = get_gateway_client()
         assert isinstance(client, GatewayClient)
         assert client.base_url == "http://localhost:8080"
+        assert client._headers()["Authorization"] == "Bearer env-token"
 
 
 @pytest.mark.integration

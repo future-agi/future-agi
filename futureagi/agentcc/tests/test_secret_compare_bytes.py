@@ -1,5 +1,6 @@
 """Shared-secret checks answer a header with non-ASCII text as a mismatch."""
 
+from hmac import compare_digest
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -24,6 +25,39 @@ def test_admin_token_accepts_the_configured_token():
     request = RequestFactory().get("/", HTTP_AUTHORIZATION="Bearer admin-secret")
     with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", "admin-secret"):
         assert IsAdminToken().has_permission(request, None) is True
+
+
+@pytest.mark.parametrize(
+    ("current", "previous", "header", "allowed"),
+    [
+        ("new", "old", "Bearer new", True),
+        ("new", "old", "Bearer old", True),
+        ("new", "old", "Bearer other", False),
+        ("new", "old", "old", False),
+        ("new", "", "Bearer new", True),
+        ("new", "", "Bearer old", False),
+        ("new", "", "Bearer ", False),
+        ("new", "", "", False),
+        ("new", "", None, False),
+        ("", "old", "Bearer old", False),
+        ("", "old", "Bearer ", False),
+        ("", "", "", False),
+        ("", "", None, False),
+    ],
+)
+def test_admin_token_rotation(current, previous, header, allowed):
+    headers = {} if header is None else {"HTTP_AUTHORIZATION": header}
+    request = RequestFactory().get("/", **headers)
+    with (
+        patch.multiple(
+            "agentcc.permissions",
+            AGENTCC_ADMIN_TOKEN=current,
+            AGENTCC_ADMIN_TOKEN_PREVIOUS=previous,
+        ),
+        patch("agentcc.permissions.hmac.compare_digest", wraps=compare_digest) as check,
+    ):
+        assert IsAdminToken().has_permission(request, None) is allowed
+        assert check.call_count == 2
 
 
 @pytest.mark.django_db
