@@ -58002,16 +58002,18 @@ export const SimulateAgentDefinitionsVersionsEvalSummaryListResponse =
         output_type: zod.string().min(1),
         result: zod.array(
           zod.object({
-            name: zod.string(),
+            name: zod.union([zod.string(), zod.null()]),
             id: zod.string().min(1),
             total_cells: zod.number(),
             output: zod.object({}).passthrough(),
-            avg_score: zod.number().optional(),
+            avg_score: zod.union([zod.number(), zod.null()]).optional(),
           }),
         ),
-        total_pass_rate: zod.number().optional(),
-        total_avg: zod.number().optional(),
-        total_choices_avg: zod.record(zod.string(), zod.number()).optional(),
+        total_pass_rate: zod.union([zod.number(), zod.null()]).optional(),
+        total_avg: zod.union([zod.number(), zod.null()]).optional(),
+        total_choices_avg: zod
+          .union([zod.record(zod.string(), zod.number()), zod.null()])
+          .optional(),
       }),
     ),
   });
@@ -106032,16 +106034,18 @@ export const SimulateRunTestsEvalSummaryComparisonListResponse = zod.object({
         output_type: zod.string().min(1),
         result: zod.array(
           zod.object({
-            name: zod.string(),
+            name: zod.union([zod.string(), zod.null()]),
             id: zod.string().min(1),
             total_cells: zod.number(),
             output: zod.object({}).passthrough(),
-            avg_score: zod.number().optional(),
+            avg_score: zod.union([zod.number(), zod.null()]).optional(),
           }),
         ),
-        total_pass_rate: zod.number().optional(),
-        total_avg: zod.number().optional(),
-        total_choices_avg: zod.record(zod.string(), zod.number()).optional(),
+        total_pass_rate: zod.union([zod.number(), zod.null()]).optional(),
+        total_avg: zod.union([zod.number(), zod.null()]).optional(),
+        total_choices_avg: zod
+          .union([zod.record(zod.string(), zod.number()), zod.null()])
+          .optional(),
       }),
     ),
   ),
@@ -106078,16 +106082,18 @@ export const SimulateRunTestsEvalSummaryListResponse = zod.object({
       output_type: zod.string().min(1),
       result: zod.array(
         zod.object({
-          name: zod.string(),
+          name: zod.union([zod.string(), zod.null()]),
           id: zod.string().min(1),
           total_cells: zod.number(),
           output: zod.object({}).passthrough(),
-          avg_score: zod.number().optional(),
+          avg_score: zod.union([zod.number(), zod.null()]).optional(),
         }),
       ),
-      total_pass_rate: zod.number().optional(),
-      total_avg: zod.number().optional(),
-      total_choices_avg: zod.record(zod.string(), zod.number()).optional(),
+      total_pass_rate: zod.union([zod.number(), zod.null()]).optional(),
+      total_avg: zod.union([zod.number(), zod.null()]).optional(),
+      total_choices_avg: zod
+        .union([zod.record(zod.string(), zod.number()), zod.null()])
+        .optional(),
     }),
   ),
 });

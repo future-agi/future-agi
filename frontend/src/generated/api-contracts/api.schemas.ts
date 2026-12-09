@@ -26803,15 +26803,17 @@ export interface AgentVersionActionResponseApi {
 export type EvalBindingSummaryApiOutput = { [key: string]: unknown };
 
 export interface EvalBindingSummaryApi {
-  name: string;
+  name: string | null;
   /** @minLength 1 */
   id: string;
   total_cells: number;
   output: EvalBindingSummaryApiOutput;
-  avg_score?: number;
+  avg_score?: number | null;
 }
 
-export type EvalTemplateSummaryApiTotalChoicesAvg = { [key: string]: number };
+export type EvalTemplateSummaryApiTotalChoicesAvg = {
+  [key: string]: number;
+} | null;
 
 export interface EvalTemplateSummaryApi {
   /** @minLength 1 */
@@ -26821,8 +26823,8 @@ export interface EvalTemplateSummaryApi {
   /** @minLength 1 */
   output_type: string;
   result: EvalBindingSummaryApi[];
-  total_pass_rate?: number;
-  total_avg?: number;
+  total_pass_rate?: number | null;
+  total_avg?: number | null;
   total_choices_avg?: EvalTemplateSummaryApiTotalChoicesAvg;
 }
 
