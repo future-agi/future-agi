@@ -19,6 +19,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
+import InsightsReplayScope from "src/components/insights-replay-scope";
 import { paths } from "src/routes/paths";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
@@ -50,7 +51,12 @@ import { draftsFromQuestions } from "../instantEvalUnits";
 import AskComposer from "./AskComposer";
 import AskRail from "./AskRail";
 import AskRunView from "./AskRunView";
-import { RERUNNABLE_STATES, isNotFound, useAskRun } from "./useAskRun";
+import {
+  RERUNNABLE_STATES,
+  isNotFound,
+  runQueryFilter,
+  useAskRun,
+} from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
 import {
   ASK_RUN_PARAM,
@@ -395,14 +401,23 @@ export default function AskPage() {
   };
   // A deleted run leaves History's cached pages at once: with no run chosen
   // the page opens the newest one, which must not be the run just deleted.
+  // Its reads still under way are cancelled and what was read of it (its
+  // summary, squares and rows) leaves the cache, so it is never shown from
+  // there again. Its id is matched in any case, as the server reads it.
   const afterDelete = (taskId) => {
+    const deleted = String(taskId).toLowerCase();
+    const readOfRun = runQueryFilter(observeId, taskId);
+    queryClient.cancelQueries(readOfRun);
+    queryClient.removeQueries(readOfRun);
     const withoutRun = (data) =>
       data?.pages
         ? {
             ...data,
             pages: data.pages.map((page) => ({
               ...page,
-              runs: (page.runs || []).filter((run) => run.task_id !== taskId),
+              runs: (page.runs || []).filter(
+                (run) => String(run.task_id).toLowerCase() !== deleted,
+              ),
             })),
           }
         : data;

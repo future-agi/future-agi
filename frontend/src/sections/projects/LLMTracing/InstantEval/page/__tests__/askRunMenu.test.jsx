@@ -12,8 +12,10 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import { VIEWER_CANT_RUN } from "src/sections/projects/runPermission";
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("src/utils/axios", async (importOriginal) => ({
@@ -209,7 +211,6 @@ describe("Delete", () => {
     expect(
       await screen.findByText("The run couldn't be deleted."),
     ).toBeInTheDocument();
-    // Only a stalled run is paused and tried again.
     expect(http.post).toHaveBeenCalledTimes(1);
   });
 
@@ -218,54 +219,25 @@ describe("Delete", () => {
     statusCode: 400,
     result: "Cannot delete running eval tasks. Pause them first.",
   };
-  const confirmDelete = async () => {
+  it("reads a stalled run again and says why, pausing nothing, when it was resumed meanwhile", async () => {
+    const onDeleted = vi.fn();
+    const run = runOf(STALLED);
+    renderRun(run, { onDeleted });
     openMenu();
     fireEvent.click(item("Delete"));
+    // Resumed by someone else while the dialog is open: answering again.
+    http.post.mockRejectedValue(RUNNING_REFUSAL);
     await act(async () =>
-      fireEvent.click(
-        within(screen.getByRole("dialog")).getByRole("button", {
-          name: "Delete",
-        }),
-      ),
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" })),
     );
-  };
-
-  it("pauses a stalled run the server still counts as running, then deletes it", async () => {
-    http.post
-      .mockRejectedValueOnce(RUNNING_REFUSAL)
-      .mockResolvedValue({ data: { status: true, result: {} } });
-    const onDeleted = vi.fn();
-    renderRun(runOf(STALLED), { onDeleted });
-    await confirmDelete();
-    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith("task-1"));
-    const urls = http.post.mock.calls.map(([url]) => url);
-    expect(urls).toHaveLength(3);
-    expect(urls[0]).toContain("mark_eval_tasks_deleted");
-    expect(urls[1]).toContain("pause_eval_task");
-    expect(urls[1]).not.toContain("unpause");
-    expect(urls[1]).toContain("task-1");
-    expect(urls[2]).toContain("mark_eval_tasks_deleted");
-    expect(onDeleted).toHaveBeenCalledTimes(1);
-  });
-
-  it("says why a stalled run wasn't deleted when the retry is refused too", async () => {
-    http.post
-      .mockRejectedValueOnce(RUNNING_REFUSAL)
-      .mockRejectedValueOnce({
-        statusCode: 400,
-        result: "Only running tasks can be paused.",
-      })
-      .mockRejectedValueOnce(RUNNING_REFUSAL);
-    const onDeleted = vi.fn();
-    renderRun(runOf(STALLED), { onDeleted });
-    await confirmDelete();
     expect(
       await screen.findByText(RUNNING_REFUSAL.result),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Only running tasks/)).toBeNull();
-    const urls = http.post.mock.calls.map(([url]) => url);
-    expect(urls).toHaveLength(3);
-    expect(urls[2]).toContain("mark_eval_tasks_deleted");
+    // One request, the delete: nothing paused, stopped or tried again.
+    expect(http.post.mock.calls.map(([url]) => url)).toEqual([
+      expect.stringContaining("mark_eval_tasks_deleted"),
+    ]);
+    expect(run.refetch).toHaveBeenCalledTimes(1);
     expect(onDeleted).not.toHaveBeenCalled();
   });
 
@@ -275,6 +247,54 @@ describe("Delete", () => {
     });
     openMenu();
     expect(item("Delete")).toHaveAttribute("aria-disabled", "true");
+    await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("is off for a Viewer, who reads the run but can't change it", async () => {
+    const onDeleted = vi.fn();
+    render(
+      <AuthContext.Provider
+        value={{
+          authenticated: true,
+          user: { id: "user-1" },
+          role: "workspace_viewer",
+        }}
+      >
+        <QueryClientProvider
+          client={
+            new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          }
+        >
+          <ThemeProvider theme={theme}>
+            <InsightsHubContext.Provider
+              value={{
+                inHub: true,
+                projectId: "project-1",
+                setProject: () => {},
+              }}
+            >
+              <MemoryRouter>
+                <AskRunView
+                  projectId="project-1"
+                  run={runOf()}
+                  unit="sessions"
+                  onDeleted={onDeleted}
+                  onEditAsNew={vi.fn()}
+                />
+              </MemoryRouter>
+            </InsightsHubContext.Provider>
+          </ThemeProvider>
+        </QueryClientProvider>
+      </AuthContext.Provider>,
+    );
+    openMenu();
+    expect(item("Delete")).toHaveAttribute("aria-disabled", "true");
+    expect(item("Delete")).toHaveAttribute("title", VIEWER_CANT_RUN);
+    expect(item("Edit as a new question")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(http.post).not.toHaveBeenCalled();
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 });

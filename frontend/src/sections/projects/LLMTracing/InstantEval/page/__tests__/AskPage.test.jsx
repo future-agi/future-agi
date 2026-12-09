@@ -266,9 +266,13 @@ const where = () => {
   return { path: url.pathname, params: Object.fromEntries(url.searchParams) };
 };
 
-// `hub`: mounted as the Insights hub mounts it.
-function renderAt(path, { hub = false } = {}) {
-  const client = new QueryClient({
+// The Insights hub mounts the same page inside its frame, under its own path.
+const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
+
+// `hub`: mounted as the Insights hub mounts it, at any path.
+// `client`: a query client the test seeds and reads itself.
+function renderAt(path, { hub = false, client: given } = {}) {
+  const client = given ?? new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const hubContext = {
@@ -1716,6 +1720,21 @@ describe("a run whose project was deleted", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(screen.queryByText(/Answering 0 of 0/)).toBeNull();
+    expect(screen.queryByText(/couldn't be loaded/)).toBeNull();
+  });
+
+  it("says a run no longer this person's to read can't be opened, without a retry", () => {
+    fakes.askRuns["task-sessions"] = {
+      ...gone(),
+      error: { statusCode: 403, result: "Forbidden" },
+    };
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+    );
+    expect(
+      screen.getByText("This run can't be opened. You don't have access to it."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(screen.queryByText(/couldn't be loaded/)).toBeNull();
   });
 
@@ -3927,31 +3946,142 @@ describe("the run's menu in the Insights hub", () => {
   });
 
   it("deletes the run, refreshes History and opens another run", async () => {
-    const { HISTORY_KEY } = await vi.importActual("../../useInstantEval");
-    fakes.askRuns["task-sessions"] = doneRun;
-    fakes.runs = [historyItem("task-older", "sessions", "Older question?")];
+    const { HISTORY_KEY, historyRun } = await vi.importActual(
+      "../../useInstantEval",
+    );
+    const { askRunKeys } = await vi.importActual("../useAskRun");
+    // The run deleted, as History lists it and as the link it was opened by
+    // spells it.
+    const DELETED = "6a0f3c2e-1b4d-4e5f-8a9b-0c1d2e3f4a5b";
+    const OPENED = DELETED.toUpperCase();
+    const DELETED_QUESTION = "Was the refund issued?";
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    // History's first page as the server listed it: the run to delete first,
+    // an older one next.
+    const historyKey = [HISTORY_KEY, PROJECT, "", ""];
+    const listed = (taskId, question) => ({
+      task_id: taskId,
+      name: `Instant eval · ${question}`,
+      status: "completed",
+      run_type: "historical",
+      created_at: new Date().toISOString(),
+      unit: "sessions",
+      rows: 50,
+      config_ids: [`${taskId}-config`],
+      questions: [question],
+      counts: { [`${taskId}-config`]: { Yes: 25, No: 25 } },
+      answered: 50,
+      pending: 0,
+    });
+    client.setQueryData(historyKey, {
+      pages: [
+        {
+          page: 0,
+          runs: [
+            listed(DELETED, DELETED_QUESTION),
+            listed("task-older", "Older question?"),
+          ],
+          hasMore: false,
+        },
+      ],
+      pageParams: [0],
+    });
+    // What was read of the run before, under either spelling of its id, and
+    // of the older run.
+    client.setQueryData(askRunKeys.summary(PROJECT, OPENED, "UTC"), {
+      total: 3,
+    });
+    client.setQueryData(askRunKeys.summary(PROJECT, DELETED, "UTC"), {
+      total: 3,
+    });
+    client.setQueryData(
+      [...askRunKeys.records(PROJECT, DELETED, "UTC"), 3, 3, false, null],
+      [],
+    );
+    client.setQueryData([...askRunKeys.rows(PROJECT, OPENED), {}], {
+      pages: [],
+    });
+    client.setQueryData(askRunKeys.summary(PROJECT, "task-older", "UTC"), {
+      total: 50,
+    });
+    // The page's History reads those cached pages, as the real hook would.
+    let seen;
+    let shown = [];
+    Object.defineProperty(fakes, "runs", {
+      configurable: true,
+      get: () => {
+        const data = client.getQueryData(historyKey);
+        if (data !== seen) {
+          seen = data;
+          shown = (data?.pages || [])
+            .flatMap((page) => page.runs)
+            .map((run) => historyRun(run));
+        }
+        return shown;
+      },
+      set: () => {},
+    });
+    fakes.askRuns[OPENED] = { ...doneRun, taskId: OPENED };
     const post = vi
       .spyOn(axios, "post")
       .mockResolvedValue({ data: { status: true, result: {} } });
-    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    // History is asked for again but never answers: what it shows after the
+    // delete comes from its cache alone.
+    const invalidate = vi
+      .spyOn(QueryClient.prototype, "invalidateQueries")
+      .mockReturnValue(new Promise(() => {}));
     spies.push(post, invalidate);
-    renderAt(OPEN, { hub: true });
-    openMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
-    await act(async () => {
-      fireEvent.click(
-        within(screen.getByRole("dialog")).getByRole("button", {
-          name: "Delete",
-        }),
+    try {
+      renderAt(
+        `/dashboard/observe/${PROJECT}/ask?run=${OPENED}&unit=sessions&tab=sessions`,
+        { hub: true, client },
       );
-    });
-    expect(post).toHaveBeenCalledWith(endpoints.project.markEvalsDeleted(), {
-      eval_task_ids: ["task-sessions"],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: [HISTORY_KEY, PROJECT],
-    });
-    await waitFor(() => expect(where().params.run).toBe("task-older"));
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show past questions" }),
+      );
+      const card = { name: `Open the run: ${DELETED_QUESTION}` };
+      expect(screen.getByRole("link", card)).toBeInTheDocument();
+      openMenu();
+      fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+      await act(async () => {
+        fireEvent.click(
+          within(screen.getByRole("dialog")).getByRole("button", {
+            name: "Delete",
+          }),
+        );
+      });
+      expect(post).toHaveBeenCalledWith(endpoints.project.markEvalsDeleted(), {
+        eval_task_ids: [OPENED],
+      });
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: [HISTORY_KEY, PROJECT],
+      });
+      // Gone from History's cache at once, so the newest run opened is the
+      // older one, never the run just deleted.
+      expect(
+        client.getQueryData(historyKey).pages[0].runs.map((run) => run.task_id),
+      ).toEqual(["task-older"]);
+      await waitFor(() => expect(where().params.run).toBe("task-older"));
+      expect(screen.queryByRole("link", card)).toBeNull();
+      // Nothing read of it is left to show, under either spelling of its id;
+      // the older run's is kept.
+      expect(
+        client
+          .getQueryCache()
+          .findAll()
+          .filter(
+            ({ queryKey }) => String(queryKey[2]).toLowerCase() === DELETED,
+          ),
+      ).toEqual([]);
+      expect(
+        client.getQueryData(askRunKeys.summary(PROJECT, "task-older", "UTC")),
+      ).toEqual({ total: 50 });
+    } finally {
+      delete fakes.runs;
+      fakes.runs = [];
+    }
   });
 
   it("isn't there on the Observe Ask page", () => {

@@ -56,7 +56,7 @@ import {
   AskRefused,
   askError,
   deleteAskRun,
-  stopLiveTask,
+  findContinuousTask,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
@@ -79,7 +79,12 @@ import {
 } from "./askFilter";
 import { MAX_HANDOVER } from "./askPopulation";
 import { downloadRowsCsv, fetchRowIds, useAskRows } from "./useAskRows";
-import { RERUNNABLE_STATES, SUMMARY_POLL_MS, isNotFound } from "./useAskRun";
+import {
+  RERUNNABLE_STATES,
+  SUMMARY_POLL_MS,
+  isNotFound,
+  isUnavailable,
+} from "./useAskRun";
 import {
   GRID_LINK_MAX,
   answerGridLink,
@@ -136,8 +141,9 @@ const EXPLAIN_SAMPLE = 300;
 
 // A run the server can delete: one no longer being answered. Pause and Stop
 // mark the task paused at once; a run still answering is paused or stopped
-// first. A stalled run's task can still read as running: Delete pauses it
-// first when the server refuses.
+// first. A stalled run's task can still read as running, or have been resumed
+// since: the server then refuses, and the run is read again to show where it
+// stands. Delete never pauses or stops anything itself.
 const DELETABLE_STATES = new Set([
   ...RERUNNABLE_STATES,
   "paused",
@@ -1253,20 +1259,14 @@ export default function AskRunView({
     setDeleting(true);
     setActionError(null);
     try {
-      try {
-        await deleteAskRun(run.taskId);
-      } catch (refused) {
-        if (run.status !== "stalled") throw refused;
-        // Its task can still read as running, which the server won't delete:
-        // pause it, then delete again. A pause can fail after it took effect,
-        // so the second delete is what says whether it worked.
-        await stopLiveTask(run.taskId).catch(() => {});
-        await deleteAskRun(run.taskId);
-      }
+      await deleteAskRun(run.taskId);
       setConfirmDelete(false);
       onDeleted?.(run.taskId);
     } catch (error) {
       setConfirmDelete(false);
+      // Refused: it may have been resumed since the dialog opened. It is read
+      // again so the page shows where it stands, and nothing else is tried.
+      run.refetch?.();
       setActionError(
         getSafeActionErrorMessage(error, "The run couldn't be deleted."),
       );
@@ -1897,11 +1897,13 @@ export default function AskRunView({
           />
         )}
 
-        {run.status === "error" && isNotFound(run.error) ? (
-          // Deleted (or another organization's): a retry won't bring it back.
+        {run.status === "error" && isUnavailable(run.error) ? (
+          // Deleted (or another organization's), or no longer this person's
+          // to read: a retry won't bring it back.
           <Alert severity="error">
-            This run can&apos;t be opened. It or its project was deleted, or it
-            belongs to another organization.
+            {isNotFound(run.error)
+              ? "This run can't be opened. It or its project was deleted, or it belongs to another organization."
+              : "This run can't be opened. You don't have access to it."}
           </Alert>
         ) : run.status === "error" ? (
           <Alert
