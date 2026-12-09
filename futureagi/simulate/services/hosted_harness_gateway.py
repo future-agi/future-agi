@@ -1368,12 +1368,23 @@ def _ask_harness_to_customize(
         return
     customization = metadata.get("customization") or {}
     source = (customization.get("source") or {}).get("environment_name") or "it"
+    change = (
+        customization.get("change")
+        or (metadata.get("design") or {}).get("requirements")
+        or ""
+    )
+    approved_sources = (
+        " Use the approved source evidence and retain source references on the proposed rules."
+        if metadata.get("design_source_pin")
+        else ""
+    )
     conversation, _message, _created = enqueue_message(
         job,
         content=(
             f"Make a private copy of the ready environment {source}, with this change: "
-            f"{customization.get('change') or ''}\n\nStart from the ready world's records, "
+            f"{change}\n\nStart from the ready world's records, "
             "tools and rules, add the change, show me the design, and seal it once I approve."
+            + approved_sources
         ),
         client_request_id=f"customize-{attempt.id}",
     )
@@ -4388,6 +4399,7 @@ class HostedHarnessGateway:
         design = design_launch_for(job)
         # A copy of a ready environment receives the releases its builder starts from.
         customization = customization_launch_for(job)
+        controller_design = design or customization
         benchmark_job = benchmark_launch_for(job)
         # What is staged in the sandbox: a job carries one of these at most.
         staged = release or adaptation or design or customization or benchmark_job
@@ -4744,12 +4756,12 @@ class HostedHarnessGateway:
             record_sandbox_runtime(attempt, started=True)
             if reviewed:
                 reviewed.stage(sandbox, dispatch_payload)
-            if design is not None and design.receipt is not None:
+            if controller_design is not None and controller_design.receipt is not None:
                 from simulate.services.harness_designs import PRIVATE_CONTROLLER_JOB
 
                 sandbox.fs.upload_file(
                     json.dumps(
-                        design.controller_job(dispatch_payload),
+                        controller_design.controller_job(dispatch_payload),
                         sort_keys=True,
                         separators=(",", ":"),
                     ).encode(),
@@ -8686,7 +8698,7 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
         }
         from simulate.services.harness_designs import is_design
 
-        if is_design(document["metadata"]):
+        if is_design(document["metadata"]) or document["metadata"].get("customization"):
             design = dict(document["metadata"]["design"])
             if payload["metadata"].get("design_source_selection"):
                 design.pop("documents", None)

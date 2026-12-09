@@ -209,7 +209,7 @@ def design_source_basis(job, target_table, captured):
         table_choices,
     )
 
-    template = (design_of(job) or {}).get("template")
+    template = ((job.payload.get("metadata") or {}).get("design") or {}).get("template")
     basis = {"revision": 1, "schema_digest": None}
     if not template:
         if target_table:
@@ -708,13 +708,11 @@ def restorable_design_checkpoint(checkpoint: bytes) -> bytes:
     return raw.getvalue()
 
 
-def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
-    design = design_of(job)
-    if design is None:
-        return None
-    uploads: list[tuple[str, bytes]] = []
-    prepare: list[str] = []
+def reviewed_design_sources(job):
+    """Stage the approved private source snapshot for a design or a ready copy."""
     metadata = job.payload["metadata"]
+    uploads = []
+    prepare = []
     receipt = None
     if metadata.get("design_source_selection"):
         from simulate.services.harness_source_reviews import accepted_source_snapshot
@@ -742,6 +740,14 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
             0,
             f"chown svc-control:svc-control {PRIVATE_SNAPSHOT} {PRIVATE_CONTROLLER_JOB} && chmod 0600 {PRIVATE_SNAPSHOT} {PRIVATE_CONTROLLER_JOB}",
         )
+    return uploads, prepare, receipt
+
+
+def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
+    design = design_of(job)
+    if design is None:
+        return None
+    uploads, prepare, receipt = reviewed_design_sources(job)
     if design.get("template"):
         template_uploads, extract = _release_archives(
             job.organization,
