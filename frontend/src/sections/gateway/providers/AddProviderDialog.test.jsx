@@ -722,6 +722,56 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate).not.toHaveBeenCalled();
   });
 
+  it("can save a manually entered model while discovery is pending", async () => {
+    // A hand-typed model needs no listing, so a slow lookup must not hold it.
+    fetchState.isPending = true;
+    fetchMutate.mockImplementation(() => {});
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      models: ["gpt-4o"],
+    });
+
+    const loading = screen.getByRole("button", { name: "Loading models..." });
+    expect(loading.disabled).toBe(true);
+
+    const input = screen.getByPlaceholderText("Fetching models...");
+    await userEvent.type(input, "custom-model{enter}");
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config.models).toEqual([
+      "gpt-4o",
+      "custom-model",
+    ]);
+  });
+
+  it("adds a provider with a typed key and a manual model while the lookup is pending", async () => {
+    // The typed key goes out with the save; only its listing is not waited on.
+    fetchState.isPending = true;
+    fetchMutate.mockImplementation(() => {});
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-slow");
+    expect(
+      screen.getByRole("button", { name: "Loading models..." }).disabled,
+    ).toBe(true);
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Fetching models..."),
+      "my-model{enter}",
+    );
+    const add = screen.getByRole("button", { name: "Add Provider" });
+    expect(add.disabled).toBe(false);
+    await userEvent.click(add);
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_key: "sk-slow",
+      models: ["my-model"],
+    });
+  });
+
   it("blames the API key when the provider returns no models", async () => {
     // An empty 200 used to move nothing but the warning under Models.
     fetchMutate.mockImplementation(
@@ -749,42 +799,59 @@ describe("AddProviderDialog validation", () => {
     );
   });
 
-  it("blocks Save when the stored key can no longer list models", async () => {
-    // Models already saved, so that gate passes — but the key on file no
-    // longer works, and saving would just keep it.
-    fetchMutate.mockImplementation(
-      deferred((_vars, opts) =>
+  it.each([
+    [
+      "comes back empty",
+      (opts) =>
         opts?.onSuccess?.({
           models: [],
           error: "Failed to fetch models from provider",
         }),
-      ),
-    );
-    // A typed key is only listed against a stated base URL.
-    renderEditDialog({
-      base_url: "https://api.openai.com/v1",
-      default_timeout: 30,
-      models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
-    });
+      "Failed to fetch models from provider",
+    ],
+    [
+      "is rejected by the provider",
+      (opts) =>
+        opts?.onError?.({
+          code: "provider_auth_rejected",
+          message: "Provider denied model lookup.",
+        }),
+      "Provider denied model lookup.",
+    ],
+  ])(
+    "blocks Save when the stored key's lookup %s",
+    async (_, answer, reason) => {
+      // Models already saved, so that gate passes — but the key on file no
+      // longer works, and saving would just keep it.
+      fetchMutate.mockImplementation(deferred((_vars, opts) => answer(opts)));
+      // A typed key is only listed against a stated base URL.
+      renderEditDialog({
+        base_url: "https://api.openai.com/v1",
+        default_timeout: 30,
+        models: ["gpt-3.5-turbo-0125", "gpt-3.5-turbo-1106"],
+      });
 
-    const save = await screen.findByRole("button", { name: "Save Changes" });
-    expect(save.disabled).toBe(true);
-    expect(
-      screen.getByText(/Enter a new API key, or add model IDs manually/i),
-    ).toBeTruthy();
+      expect(await screen.findByText(reason)).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(true);
+      expect(
+        screen.getByText(/Enter a new API key, or add model IDs manually/i),
+      ).toBeTruthy();
 
-    // A replacement key is the way out, but it has to prove itself.
-    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
-    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
+      // A replacement key is the way out, but it has to prove itself.
+      await userEvent.type(screen.getByLabelText(/API Key/i), "sk-still-bad");
+      await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
 
-    expect(
-      await screen.findByText(/check that it is valid for this provider/i),
-    ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
-      true,
-    );
-    expect(updateMutate).not.toHaveBeenCalled();
-  });
+      expect(
+        await screen.findByText(/check that it is valid for this provider/i),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }).disabled,
+      ).toBe(true);
+      expect(updateMutate).not.toHaveBeenCalled();
+    },
+  );
 
   it("re-verifies a key typed in edit mode before allowing a save", async () => {
     // Edit mode skipped the auto-fetch, so a key typed here went unchecked.
@@ -890,6 +957,39 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
+  it("does not blame a typed key when the lookup times out", async () => {
+    // A timeout is no verdict on the key; only a rejection may hold Save.
+    const timedOut =
+      "Model lookup timed out. Check the provider's base URL and try " +
+      "again, or enter model IDs manually.";
+    fetchMutate.mockImplementation(
+      deferred((vars, opts) =>
+        vars?.providerName
+          ? opts?.onSuccess?.({ models: ["gpt-4o", "gpt-4o-mini"] })
+          : opts?.onError?.({ code: "provider_timeout", message: timedOut }),
+      ),
+    );
+    renderEditDialog({
+      base_url: "https://api.openai.com/v1",
+      default_timeout: 30,
+      models: ["gpt-4o"],
+    });
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2));
+
+    // The reason shows under Models, not against the key.
+    expect(await screen.findByText(timedOut)).toBeTruthy();
+    expect(
+      screen.queryByText(/check that it is valid for this provider/i),
+    ).toBeNull();
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save.disabled).toBe(false);
+    await userEvent.click(save);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config.api_key).toBe("sk-new");
+  });
+
   it("restores the stored key's verdict when a typed key is cleared", async () => {
     // The typed key's empty listing used to stay behind as the stored key's.
     fetchMutate.mockImplementation(
@@ -984,6 +1084,32 @@ describe("AddProviderDialog validation", () => {
     expect(screen.getByRole("button", { name: "Save Changes" }).disabled).toBe(
       false,
     );
+    expect(
+      screen.queryByText(/check that it is valid for this provider/i),
+    ).toBeNull();
+  });
+
+  it("ignores a lookup that lands after the form was reset", async () => {
+    // Cancel, or a save made mid-lookup, resets the form. The request still
+    // in flight must not then blame a key nobody typed in the new one.
+    const pending = [];
+    fetchMutate.mockImplementation((_vars, opts) => pending.push(opts));
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-slow");
+    await waitFor(() => expect(pending.length).toBe(1));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText(/API Key/i).value).toBe("");
+
+    // The abandoned request finally answers.
+    await act(async () =>
+      pending[0].onError({
+        code: "provider_auth_rejected",
+        message: "Provider denied model lookup.",
+      }),
+    );
+
+    expect(screen.queryByText("Provider denied model lookup.")).toBeNull();
     expect(
       screen.queryByText(/check that it is valid for this provider/i),
     ).toBeNull();
