@@ -250,6 +250,16 @@ class DjangoAPIExecutor:
                 f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
+        annotation_detail = tool.name == "get_annotation_item_detail"
+        if annotation_detail and (
+            context.organization is None or context.workspace is None
+        ):
+            raise APIExecutionError("Access denied to this workspace", status_code=403)
+        read_detail = (
+            annotation_detail
+            and method == "GET"
+            and arguments.get("reserve", False) is False
+        )
         parameter_map = tool.request["parameters"]
         path = self._render_path(
             tool.request["path"], parameter_map.get("path", []), arguments
@@ -321,6 +331,14 @@ class DjangoAPIExecutor:
         # a view reads less for a token that holds only a coding agent's tools.
         cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
 
+        # Tools that bind runs to an API key must fail closed when called without one
+        # (e.g. OAuth or browser-session bearer callers).
+        if tool.requires_api_key and context.api_key is None:
+            raise APIExecutionError(
+                "RL tools require API key authentication; OAuth and browser-session bearer tokens are not accepted.",
+                status_code=403,
+            )
+
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.
         if context.api_key is not None:
@@ -341,6 +359,9 @@ class DjangoAPIExecutor:
                 and request.workspace
                 and not authentication._can_write_to_workspace(
                     context.user, request.workspace
+                )
+                and not (
+                    read_detail and self._is_queue_member_for_item(context, arguments)
                 )
             ):
                 raise workspace_write_denied(request)
@@ -373,9 +394,34 @@ class DjangoAPIExecutor:
                 tool.name == "get_prompt_template"
                 and getattr(response, "created_first_draft", False) is not True
             )
-            if not tool.annotations["readOnlyHint"] and not opened_without_insert:
+            if (
+                not tool.annotations["readOnlyHint"]
+                and not read_detail
+                and not opened_without_insert
+            ):
                 return _oversized_write_receipt(tool, result, response.status_code)
             raise APIExecutionError(str(exc), status_code=413) from exc
+
+    @staticmethod
+    def _is_queue_member_for_item(context, arguments) -> bool:
+        """Allow a queue member's read to proceed to the view's item checks."""
+        from model_hub.models.annotation_queues import QueueItem
+
+        try:
+            item_id = UUID(arguments["id"])
+        except ValueError:
+            return False
+        return QueueItem.objects.filter(
+            pk=item_id,
+            organization=context.organization,
+            workspace=context.workspace,
+            queue_id=arguments["queue_id"],
+            queue__organization=context.organization,
+            queue__workspace=context.workspace,
+            queue__deleted=False,
+            queue__queue_annotators__user=context.user,
+            queue__queue_annotators__deleted=False,
+        ).exists()
 
     @staticmethod
     def _require_tenant_access(context: MCPRequestContext) -> None:
@@ -469,13 +515,22 @@ class DjangoAPIExecutor:
         if unwrap and isinstance(data, dict) and unwrap in data:
             data = data[unwrap]
         for dotted in tool.response.get("omit", []):
-            *parents, leaf = dotted.split(".")
-            target = data
-            for key in parents:
-                target = target.get(key) if isinstance(target, dict) else None
-            if isinstance(target, dict):
-                target.pop(leaf, None)
+            _omit_path(data, dotted.split("."))
         return data
+
+
+def _omit_path(target: Any, parts: list[str]) -> None:
+    if isinstance(target, list):
+        for item in target:
+            _omit_path(item, parts)
+        return
+    if not isinstance(target, dict) or not parts:
+        return
+    head, *rest = parts
+    if not rest:
+        target.pop(head, None)
+    elif head in target:
+        _omit_path(target[head], rest)
 
 
 executor = DjangoAPIExecutor()

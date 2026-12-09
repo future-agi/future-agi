@@ -134,6 +134,15 @@ class MCPToolCallView(APIView):
                 headers={"Retry-After": str(e.retry_after)},
             )
 
+        if tool.requires_api_key and getattr(request, "org_api_key", None) is None:
+            return Response(
+                build_error_envelope(
+                    f"Tool requires API key authentication: {tool_name}",
+                    status_code=403,
+                ),
+                status=403,
+            )
+
         session = get_or_create_session(connection, session_id)
 
         # Build context and execute through the existing Django API boundary.
