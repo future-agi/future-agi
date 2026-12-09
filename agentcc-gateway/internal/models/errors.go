@@ -57,6 +57,9 @@ type APIError struct {
 
 	// Set only by ErrToolRefusal, never from the wire.
 	toolRefusal bool
+
+	// Set only by ErrJSONBodyRefusal, never from the wire.
+	jsonBodyRefusal bool
 }
 
 // IsLocalAdmission distinguishes a routing refusal from an identically coded upstream error.
@@ -67,8 +70,19 @@ func (e *APIError) IsLocalAdmission() bool { return e.localAdmission }
 // upstream error with the same code does not qualify.
 func (e *APIError) IsToolRefusal() bool { return e.toolRefusal }
 
+// IsJSONBodyRefusal reports a 400 the gateway raised itself, before reading the
+// request body for anything else, because the body is not one well-formed JSON
+// value with each key named once per object. An upstream error with the same
+// code does not qualify.
+func (e *APIError) IsJSONBodyRefusal() bool { return e.jsonBodyRefusal }
+
 func (e *APIError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+}
+
+// ErrorTypeAttr identifies a failure in a warning without formatting its message.
+func ErrorTypeAttr(err error) slog.Attr {
+	return slog.String("error_type", fmt.Sprintf("%T", err))
 }
 
 // LoggedError is the text a log, span or audit event records for err. A
@@ -112,6 +126,17 @@ func ErrBadRequest(code, message string) *APIError {
 func ErrToolRefusal(code, message string) *APIError {
 	err := ErrBadRequest(code, message)
 	err.toolRefusal = true
+	return err
+}
+
+// ErrJSONBodyRefusal is a 400 the gateway raises itself when a request body is
+// not one well-formed JSON value, nests too deeply, or repeats a key within an
+// object. It is raised before any model lookup or upstream call. The message
+// may name where in the body the problem is, as a path of keys and array
+// indexes, but never a value from the body, so a release boundary can pass it on.
+func ErrJSONBodyRefusal(code, message string) *APIError {
+	err := ErrBadRequest(code, message)
+	err.jsonBodyRefusal = true
 	return err
 }
 
