@@ -35104,6 +35104,7 @@ export interface RunSummaryApi {
 export interface RunFixRunApi {
   id: string;
   label: string;
+  source_execution_id?: string;
 }
 
 export interface RunRegradeEvalChangeApi {

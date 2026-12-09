@@ -159387,6 +159387,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         ordinal: {
           title: "Ordinal",
           type: "integer",
+          "x-nullable": true,
         },
         agent_version: {
           title: "Agent version",
@@ -190838,6 +190839,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         label: {
           title: "Label",
           type: "string",
+        },
+        source_execution_id: {
+          title: "Source execution id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
       },
       "x-nullable": true,
