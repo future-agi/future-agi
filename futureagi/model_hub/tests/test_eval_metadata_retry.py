@@ -149,6 +149,7 @@ def evaluation_case(organization, workspace, user, monkeypatch):
         PROCESSING=SimpleNamespace(value="processing"),
         SUCCESS=SimpleNamespace(value="success"),
         ERROR=SimpleNamespace(value="error"),
+        RATE_LIMITED=SimpleNamespace(value="rate_limited"),
     )
     monkeypatch.setattr("model_hub.views.eval_runner.APICallStatusChoices", statuses)
     monkeypatch.setattr("model_hub.views.utils.evals.APICallStatusChoices", statuses)
