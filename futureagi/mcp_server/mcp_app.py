@@ -15,6 +15,7 @@ import structlog
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -31,7 +32,7 @@ from mcp_server.api_executor import (
     executor,
 )
 from mcp_server.generated_registry import registry
-from mcp_server.public_url import mcp_base_url
+from mcp_server.public_url import mcp_public_url
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -63,8 +64,12 @@ mcp = Server(
 
 
 def _transport_security_settings() -> TransportSecuritySettings:
-    public = urlsplit(mcp_base_url())
-    hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
+    """Allow the bare loopback names plus the MCP public URL's host, exactly.
+
+    No port wildcard and nothing from a request's Host header.
+    """
+    public = urlsplit(mcp_public_url())
+    hosts = ["localhost", "127.0.0.1"]
     origins = []
     if public.hostname:
         host = public.hostname
@@ -89,7 +94,7 @@ class APIKeyExpired(Exception):
 
 
 class WorkspaceDenied(Exception):
-    """An unbound key named a workspace it may not use."""
+    """The key has no usable workspace for this request."""
 
 
 def _authenticate_and_set_context(
@@ -165,7 +170,8 @@ def _authenticate_and_set_context(
     # A user who is no longer a member of the key's organization is refused
     # the same way, as the OAuth entry does.
     organization = org_api_key.organization
-    if user.get_membership_level(organization) is None:
+    membership = user.get_membership(organization)
+    if organization is None or membership is None:
         logger.warning(
             "mcp_auth_not_a_member",
             key_type=org_api_key.type,
@@ -175,27 +181,34 @@ def _authenticate_and_set_context(
         return None
 
     workspace = org_api_key.workspace
-    if workspace is None and workspace_id:
-        # An unbound key may name its target workspace, as on the REST API. The
-        # workspace must be active, in the key's organization and open to the
-        # acting user; otherwise refuse rather than write elsewhere.
-        try:
-            workspace = (
-                Workspace.objects.all()
-                .filter(id=workspace_id, organization=organization, is_active=True)
-                .first()
+    if workspace is not None:
+        if workspace.organization_id != organization.id or workspace.deleted:
+            raise WorkspaceDenied
+    else:
+        workspaces = Workspace.objects.filter(organization=organization, is_active=True)
+        if not user.has_global_workspace_access(organization):
+            workspaces = workspaces.filter(
+                Q(memberships__organization_membership=membership)
+                | Q(memberships__organization_membership__isnull=True),
+                memberships__user=user,
+                memberships__is_active=True,
+                memberships__deleted=False,
             )
-        except (ValueError, ValidationError):
-            workspace = None
-        if workspace is None or not user.can_access_workspace(workspace):
+        elif not workspace_id:
+            workspaces = workspaces.filter(is_default=True)
+
+        if workspace_id:
+            try:
+                workspace = workspaces.filter(pk=workspace_id).first()
+            except (ValueError, ValidationError):
+                workspace = None
+        else:
+            # Prefer the default when it is accessible; otherwise use the
+            # member's first active workspace, without creating a membership.
+            workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
+        if workspace is None:
             logger.warning("mcp_auth_workspace_denied", org=str(organization))
             raise WorkspaceDenied
-    if workspace is None:
-        workspace = (
-            Workspace.objects.all()
-            .filter(organization=organization, is_default=True, is_active=True)
-            .first()
-        )
 
     return _bind_context(
         MCPRequestContext(
@@ -519,15 +532,17 @@ def get_mcp_oauth_app():
         from mcp_server.constants import TOOL_GROUPS
         from mcp_server.oauth_provider import FutureAGIOAuthProvider
 
-        base_url = mcp_base_url()
+        base_url = mcp_public_url()
         issuer_url = AnyHttpUrl(base_url)
         if issuer_url.scheme == "http" and issuer_url.host not in {
             "localhost",
             "127.0.0.1",
         }:
             logger.warning(
-                "MCP OAuth sign-in is unavailable: configure an HTTPS BASE_URL or "
-                "MCP_SERVER_BASE_URL, or use http://localhost or http://127.0.0.1."
+                "MCP OAuth sign-in is unavailable: the MCP public URL "
+                "(MCP_SERVER_BASE_URL, else MCP_SERVER_HOST, else the API's "
+                "public URL) must use HTTPS unless its host is localhost or "
+                "127.0.0.1."
             )
             _oauth_app = JSONResponse(
                 {
@@ -634,7 +649,7 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     method = scope.get("method", "GET")
 
     # Build WWW-Authenticate header for 401 responses (RFC 9728)
-    resource_metadata = f"{mcp_base_url()}/.well-known/oauth-protected-resource/mcp"
+    resource_metadata = f"{mcp_public_url()}/.well-known/oauth-protected-resource/mcp"
     www_auth = f'Bearer resource_metadata="{resource_metadata}"'
 
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)

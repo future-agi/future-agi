@@ -6,6 +6,7 @@ import re
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from copy import copy
 from functools import wraps
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -27,6 +28,7 @@ from litellm import completion
 from openai import AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, require_choice
 from agentic_eval.core.llm.provider_keys import (
     optional_provider_key,
     required_provider_key,
@@ -206,6 +208,8 @@ class LLM:
         api_key (Optional[str]): API key for the provider.
     """
 
+    is_judge = False
+
     def __init__(
         self,
         provider: str = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN.provider,
@@ -216,6 +220,8 @@ class LLM:
         api_key: Optional[Union[str, Dict[str, Any]]] = None,
         optimizer: bool = False,
         org_id: Optional[str] = None,
+        *,
+        is_judge: bool = False,
     ):
         """
         Initialize the LLM instance.
@@ -229,6 +235,7 @@ class LLM:
             api_key: API key for the provider.
             optimizer: Whether to use optimized model settings.
             org_id: Organization ID for gateway routing (X-Org-Id header).
+            is_judge: Reject an empty verdict before accounting, retry or fallback.
         """
         self.provider = provider
         self.model_name = model_name
@@ -239,6 +246,7 @@ class LLM:
         self.optimizer = optimizer
         self.api_key = api_key
         self.org_id = org_id
+        self.is_judge = is_judge
         self.last_finish_reason: Optional[str] = None
 
         # Initialize usage tracking
@@ -709,6 +717,18 @@ class LLM:
         else:
             self.cost.update(catalog)
 
+    def as_judge(self) -> "LLM":
+        """Share clients and usage counters without changing the caller's policy."""
+        if self.is_judge:
+            return self
+        judge = copy(self)
+        judge.is_judge = True
+        return judge
+
+    def _validate_judge_choice(self, response: Any) -> None:
+        if self.is_judge:
+            require_choice(response)
+
     def _set_last_finish_reason_from_response(self, response: Any) -> None:
         self.last_finish_reason = None
         choices = getattr(response, "choices", None)
@@ -800,6 +820,7 @@ class LLM:
                         temperature=self.temperature,
                     )
                     self._set_last_finish_reason_from_response(response)
+                    self._validate_judge_choice(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
                     if not response.choices:
@@ -812,6 +833,7 @@ class LLM:
                     gw_response = self._try_gateway_completion(payload)
                     if gw_response is not None:
                         self._set_last_finish_reason_from_response(gw_response)
+                        self._validate_judge_choice(gw_response)
                         self._update_token_usage(gw_response)
                         self._update_cost(gw_response)
                         if not gw_response.choices:
@@ -858,6 +880,7 @@ class LLM:
                             send_to_uuid=True,
                             uuid=uuid,
                         )
+                        chunk = None
                         for i, chunk in enumerate(response):
                             try:
                                 if chunk.choices and chunk.choices[0].delta:
@@ -877,12 +900,21 @@ class LLM:
                             except Exception as e:
                                 logger.exception(f"An error occurred: {str(e)}")
                                 raise e
-                        message["streaming_status"] = "completed"
+                        empty_verdict = self.is_judge and not response_content
+                        status = "error" if empty_verdict else "completed"
+                        message["streaming_status"] = status
                         message["chunk"] = response_content
                         call_websocket(
                             organization_id, message, send_to_uuid=True, uuid=uuid
                         )
+                        if empty_verdict:
+                            raise EmptyCompletionError()
+                        if chunk is None:
+                            self.last_finish_reason = None
+                            return ""
                         response = chunk
+                    else:
+                        self._validate_judge_choice(response)
 
                     self._set_last_finish_reason_from_response(response)
                     self._update_token_usage(response)
@@ -894,6 +926,8 @@ class LLM:
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
+            except EmptyCompletionError:
+                raise
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
                     raise
@@ -1118,6 +1152,7 @@ class LLM:
                         max_tokens=self.max_tokens,
                         temperature=self.temperature,
                     )
+                    self._validate_judge_choice(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
                     if not response.choices:
@@ -1132,6 +1167,7 @@ class LLM:
                     if managed_transport or not (streaming and ws_manager):
                         gw_response = await self._try_gateway_completion_async(payload)
                         if gw_response is not None:
+                            self._validate_judge_choice(gw_response)
                             self._update_token_usage(gw_response)
                             self._update_cost(gw_response)
                             if not gw_response.choices:
@@ -1139,7 +1175,7 @@ class LLM:
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
 
-                    if streaming:
+                    if streaming and ws_manager:
                         payload["stream"] = True
                         payload["stream_options"] = {"include_usage": True}
 
@@ -1192,6 +1228,7 @@ class LLM:
 
                         # Stream chunks
                         i = 0
+                        chunk = None
                         async for chunk in response:
                             try:
                                 if chunk.choices and chunk.choices[0].delta:
@@ -1274,12 +1311,13 @@ class LLM:
                             finally:
                                 i += 1
 
-                        # Send completed message
+                        empty_verdict = self.is_judge and not response_content
+                        status = "error" if empty_verdict else "completed"
                         if type in ("improve_id", "improve_prompt"):
                             await ws_manager.send_improve_prompt_activity_message(
                                 improve_id=uuid or "",
                                 current_activity=current_activity or "",
-                                status="completed",
+                                status=status,
                                 chunk=response_content,
                                 chunk_pos=chunk_pos,
                             )
@@ -1287,7 +1325,7 @@ class LLM:
                             await ws_manager.send_generate_prompt_activity_message(
                                 generation_id=uuid or "",
                                 current_activity=current_activity or "",
-                                status="completed",
+                                status=status,
                                 chunk=response_content,
                                 chunk_pos=chunk_pos,
                             )
@@ -1296,15 +1334,20 @@ class LLM:
                                 "type": type,
                                 "uuid": uuid,
                                 "chunk": response_content,
-                                "streaming_status": "completed",
+                                "streaming_status": status,
                                 "current_activity": current_activity,
                             }
                             await ws_manager._send_to_channel(message)
+                        if empty_verdict:
+                            raise EmptyCompletionError()
+                        if chunk is None:
+                            return ""
 
                         self._update_token_usage(chunk)
                         self._update_cost()
                         return response_content or ""
 
+                    self._validate_judge_choice(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
                     if not response.choices:
@@ -1312,6 +1355,8 @@ class LLM:
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
+            except EmptyCompletionError:
+                raise
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
                     raise
@@ -1372,12 +1417,15 @@ class LLM:
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
+            self._validate_judge_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as vertex_error:
             logger.exception(
                 f"Vertex fallback error: {str(vertex_error)}",
@@ -1404,12 +1452,15 @@ class LLM:
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
+            self._validate_judge_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             logger.error("Max retries reached for all APIs")
@@ -1706,6 +1757,8 @@ class LLM:
                     choice_keys=list(choice0.keys()),
                 )
 
+                if self.is_judge:
+                    raise EmptyCompletionError()
                 retry_req = dict(req)
                 retry_req["max_tokens"] = 300
                 try:
@@ -1732,6 +1785,8 @@ class LLM:
                         usage_prompt_tokens=usage.get("prompt_tokens"),
                         usage_completion_tokens=usage.get("completion_tokens"),
                     )
+        elif self.is_judge:
+            raise EmptyCompletionError()
         # Parse <label> + <explanation>
         label_regex = re.compile(
             r"<\s*label\b[^>]*>\s*['\"`]*\s*(passed|failed)\s*['\"`]*\s*</\s*label\s*>",
@@ -1775,6 +1830,9 @@ class LLM:
 
         if response.status_code == 200:
             result = response.json()
+            choices = result.get("choices")
+            if self.is_judge and (not choices or not (choices[0] or {}).get("text")):
+                raise EmptyCompletionError()
             text = result.get("choices", [{}])[0].get("text", "")
             return text if text is not None else ""
         else:
@@ -1841,12 +1899,15 @@ class LLM:
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
+            self._validate_judge_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as vertex_error:
             logger.exception(
                 f"Vertex fallback error: {str(vertex_error)}",
@@ -1873,12 +1934,15 @@ class LLM:
                 num_retries=LITELLM_NUM_RETRIES,
                 retry_strategy=LITELLM_RETRY_STRATEGY,
             )
+            self._validate_judge_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             logger.error("Max retries reached for all APIs")
@@ -2302,6 +2366,7 @@ class LLM:
                     if response_format:
                         gateway_kwargs["response_format"] = response_format
                     response = gateway.chat.completions.create(**gateway_kwargs)
+                    self._validate_judge_choice(response)
                     self._update_token_usage(response)
                     self._update_cost(response)
                     if not response.choices:
@@ -2317,6 +2382,8 @@ class LLM:
                         response_length=len(content) if content else 0,
                     )
                     return content if content is not None else ""
+            except EmptyCompletionError:
+                raise
             except ImportError:
                 if managed_transport:
                     raise
@@ -2440,6 +2507,7 @@ class LLM:
                     drop_params=True,
                 )
 
+            self._validate_judge_choice(response)
             self._update_token_usage(response)
             self._update_cost(response)
             if not response.choices:
@@ -2455,6 +2523,8 @@ class LLM:
                 response_length=len(content) if content else 0,
             )
             return content if content is not None else ""
+        except EmptyCompletionError:
+            raise
         except Exception as e:
             # Walk the exception chain to find the provider error.
             # traceai_litellm can crash with TypeError/json errors that

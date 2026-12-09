@@ -8,22 +8,33 @@ from asgiref.sync import sync_to_async
 
 from mcp_server import mcp_app
 from mcp_server.oauth_utils import generate_oauth_token
+from mcp_server.public_url import mcp_public_url
 from mcp_server.tests.test_streamable_transport import _post_initialize
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+# One distinct HTTPS address per source, so a source the precedence skips is
+# provably ignored by every surface.
+MCP_ENV_URL = "https://mcp-env.example.test:8443"
+MCP_HOST_URL = "https://mcp-host.example.test"
+API_PUBLIC_URL = "https://api-public.example.test"
+API_BASE_URL = "https://api-base.example.test"
+FOREIGN_HOST = "attacker.example.test"
+LOOPBACK_WITH_PORT = ("localhost:8000", "127.0.0.1:8000")
 
 
 @pytest.mark.parametrize("override", [None, "https://mcp.example.test:8443/"])
 async def test_public_mcp_discovery_and_consent(
     settings, monkeypatch, auth_client, override
 ):
-    settings.BASE_URL = "https://api.example.test/"
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "https://api.example.test/"
     settings.FRONTEND_BASE_URL = "https://app.example.test"
     if override is None:
         monkeypatch.delenv("MCP_SERVER_BASE_URL", raising=False)
     else:
         monkeypatch.setenv("MCP_SERVER_BASE_URL", override)
-    public = (override or settings.BASE_URL).rstrip("/")
+    public = (override or settings.FI_API_PUBLIC_URL).rstrip("/")
     monkeypatch.setattr(mcp_app, "_oauth_app", None)
 
     config = await sync_to_async(auth_client.get)("/mcp/config/")
@@ -89,14 +100,15 @@ async def test_public_mcp_discovery_and_consent(
 
 
 async def test_oauth_routes_unavailable_for_non_loopback_http(settings, monkeypatch):
-    settings.BASE_URL = "http://192.168.1.20:8000"
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "http://192.168.1.20:8000"
     monkeypatch.delenv("MCP_SERVER_BASE_URL", raising=False)
     monkeypatch.setattr(mcp_app, "_oauth_app", None)
 
     app = mcp_app.get_mcp_oauth_app()
     assert mcp_app.get_mcp_oauth_app() is app
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url=settings.BASE_URL
+        transport=httpx.ASGITransport(app=app), base_url=settings.FI_API_PUBLIC_URL
     ) as oauth:
         for method, path in (
             ("GET", "/.well-known/oauth-protected-resource/mcp"),
@@ -114,14 +126,16 @@ async def test_oauth_routes_unavailable_for_non_loopback_http(settings, monkeypa
 async def test_transport_allows_only_configured_public_host_and_origin(
     settings, monkeypatch, user, workspace
 ):
-    settings.BASE_URL = "https://api.example.test:8443"
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "https://api.example.test:8443"
     monkeypatch.delenv("MCP_SERVER_BASE_URL", raising=False)
     monkeypatch.setattr(mcp_app, "_streamable_app", None)
     monkeypatch.setattr(mcp_app, "_session_manager", None)
     token, _ = generate_oauth_token(
         user.pk, workspace.organization_id, workspace.pk, "transport-test", "context"
     )
-    headers = {"Host": urlsplit(settings.BASE_URL).netloc, "Origin": settings.BASE_URL}
+    public = settings.FI_API_PUBLIC_URL
+    headers = {"Host": urlsplit(public).netloc, "Origin": public}
     bearer = f"Bearer {token}"
     mcp_app.get_mcp_streamable_app()
     async with mcp_app._session_manager.run():
@@ -133,3 +147,87 @@ async def test_transport_allows_only_configured_public_host_and_origin(
     assert accepted.status_code == 200
     assert other_host.status_code == 421
     assert other_origin.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "mcp_env, mcp_host, cloud, expected",
+    [
+        (MCP_ENV_URL, MCP_HOST_URL, "", MCP_ENV_URL),
+        (None, MCP_HOST_URL, "", MCP_HOST_URL),
+        (None, None, "", API_PUBLIC_URL),
+        (None, None, "US", API_BASE_URL),
+    ],
+    ids=["mcp-server-base-url", "mcp-server-host", "self-hosted-api", "cloud-api"],
+)
+async def test_settings_discovery_and_transport_share_one_public_url(
+    settings,
+    monkeypatch,
+    auth_client,
+    user,
+    workspace,
+    mcp_env,
+    mcp_host,
+    cloud,
+    expected,
+):
+    """Each precedence level reaches the Settings URL, OAuth discovery and the
+    transport's host allowlist alike; a foreign Host is refused at every level."""
+    settings.CLOUD_DEPLOYMENT = cloud
+    settings.BASE_URL = API_BASE_URL
+    settings.FI_API_PUBLIC_URL = API_PUBLIC_URL
+    settings.MCP_SERVER_HOST = mcp_host
+    if mcp_env is None:
+        monkeypatch.delenv("MCP_SERVER_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("MCP_SERVER_BASE_URL", mcp_env)
+    for cached in ("_oauth_app", "_streamable_app", "_session_manager"):
+        monkeypatch.setattr(mcp_app, cached, None)
+    assert mcp_public_url() == expected
+    endpoint = f"{expected}/mcp"
+    metadata = f"{expected}/.well-known/oauth-protected-resource/mcp"
+
+    config = await sync_to_async(auth_client.get)("/mcp/config/")
+    assert config.status_code == 200
+    assert config.data["result"]["mcp_url"] == endpoint
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=mcp_app.get_mcp_oauth_app())
+    ) as oauth:
+        resource = await oauth.get(metadata)
+        server = await oauth.get(f"{expected}/.well-known/oauth-authorization-server")
+    assert resource.status_code == 200
+    assert resource.json()["resource"] == endpoint
+    [issuer] = resource.json()["authorization_servers"]
+    assert issuer.rstrip("/") == expected
+    assert server.status_code == 200
+    assert server.json()["issuer"].rstrip("/") == expected
+
+    public_host = urlsplit(expected).netloc
+    sources = (MCP_ENV_URL, MCP_HOST_URL, API_PUBLIC_URL, API_BASE_URL)
+    refused_hosts = {urlsplit(url).netloc for url in sources if url != expected}
+    # The allowlist has no port wildcard, so loopback with a port is refused.
+    refused_hosts.update(LOOPBACK_WITH_PORT)
+    token, _ = generate_oauth_token(
+        user.pk, workspace.organization_id, workspace.pk, "precedence-test", "context"
+    )
+    bearer = f"Bearer {token}"
+    mcp_app.get_mcp_streamable_app()
+    async with mcp_app._session_manager.run():
+        challenge = await _post_initialize(None, {"Host": public_host})
+        accepted = await _post_initialize(
+            bearer, {"Host": public_host, "Origin": expected}
+        )
+        refused = {
+            host: (await _post_initialize(bearer, {"Host": host})).status_code
+            for host in refused_hosts
+        }
+        # A foreign Host is refused even alongside the allowed Origin.
+        foreign = await _post_initialize(
+            bearer, {"Host": FOREIGN_HOST, "Origin": expected}
+        )
+    assert challenge.status_code == 401
+    expected_challenge = f'Bearer resource_metadata="{metadata}"'
+    assert challenge.headers["WWW-Authenticate"] == expected_challenge
+    assert accepted.status_code == 200
+    assert refused == dict.fromkeys(refused_hosts, 421)
+    assert foreign.status_code == 421
