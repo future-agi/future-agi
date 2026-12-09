@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# tuned passes flags: UV_COMPILE_BYTECODE=false loses to uv.toml's
+# compile-bytecode = true (uv 0.13.9). Python compiles on first import instead.
+sync_flags=()
 case "$PROFILE" in
   baseline|overlap) ;;
-  tuned) export UV_COMPILE_BYTECODE=false UV_LINK_MODE=hardlink ;;
+  tuned) sync_flags=(--no-compile-bytecode --link-mode hardlink) ;;
   *) echo 'Unknown backend setup profile' >&2; exit 2 ;;
 esac
 # `up` never pulls (--pull never), so a registry error cannot fail the health
@@ -40,10 +43,13 @@ if [[ $PROFILE != baseline ]]; then
 fi
 sync_start=$SECONDS
 sync_status=0
-# The URL-pinned lock wheels come from this run's plan job instead of
-# GitHub; the action's next step installs them (../lock-wheels).
-uv sync --frozen --all-extras --no-install-package en-core-web-sm || sync_status=$?
+# The URL-pinned lock wheels and a wheel of the sdist-only hdbscan come from
+# this run's plan job; the action's next step installs them (../lock-wheels).
+uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan \
+  ${sync_flags[@]+"${sync_flags[@]}"} || sync_status=$?
 sync_seconds=$((SECONDS - sync_start))
+# `lock_wheels.py check` then requires hdbscan, whichever workflow calls it.
+if [[ -d .venv ]]; then echo hdbscan > .venv/skipped-built-packages; fi
 health_status=0
 if [[ $PROFILE == baseline ]]; then
   compose > "$RUNNER_TEMP/compose-health.log" 2>&1 || health_status=$?

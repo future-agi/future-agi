@@ -829,7 +829,13 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             runtime["parallelism"] > runtime["cpu_units"]
         ):
             raise serializers.ValidationError(
-                {"runtime": "voice parallelism must not exceed cpu_units"}
+                {
+                    "runtime": (
+                        f"You can run up to {runtime['cpu_units']} parallel "
+                        "worlds on your current plan. Upgrade your plan to "
+                        "run more."
+                    )
+                }
             )
         if attrs["source"]["kind"] == "remote" and agent["secret_refs"]:
             raise serializers.ValidationError(
@@ -918,19 +924,16 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         if requested <= 1:
             return
         # Lazy import keeps the serializer module import-cycle-free.
-        from simulate.services.harness_capacity import configured_capacity
-        from simulate.services.hosted_harness import clamp_parallelism
+        from simulate.services.hosted_harness import (
+            admitted_slots,
+            launch_snapshot_digest,
+        )
 
         metadata = dict(attrs.get("metadata") or {})
         try:
-            capacity = configured_capacity(attrs)
+            admitted = admitted_slots(attrs, launch_snapshot_digest(attrs))
         except ValueError as exc:
             raise serializers.ValidationError({"runtime": str(exc)}) from exc
-        from simulate.services.hosted_sandbox import sandbox_runtime_policy
-
-        digest = capacity.snapshot_digest or sandbox_runtime_policy().digest
-        admitted, _ = clamp_parallelism(requested, digest)
-        admitted = min(admitted, capacity.parallelism)
         if admitted != requested:
             metadata["parallelism_clamped"] = {
                 "requested": requested,

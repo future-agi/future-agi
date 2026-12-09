@@ -195,3 +195,99 @@ describe("The copy's design", () => {
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   });
 });
+
+describe("Validation progress and timeout recovery", () => {
+  it("hides the previous validation status while a continued copy is queued", () => {
+    const job = jobOf("queued");
+    job.conversation = {
+      events: [{
+        kind: "authoring_activity",
+        sequence: 1,
+        payload: {
+          event_type: "design_validation_progress",
+          event: { phase: "postgres", completed: 30, total: 100, state: "failed" },
+        },
+      }],
+    };
+    render(job);
+    expect(screen.queryByText("Validation stopped")).not.toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("shows real counts without claiming the copy is ready", () => {
+    const job = jobOf("provisioning");
+    job.conversation = {
+      events: [
+        {
+          kind: "authoring_activity",
+          sequence: 4,
+          payload: {
+            event_type: "design_validation_progress",
+            event: {
+              phase: "postgres",
+              completed: 36,
+              total: 100,
+              state: "running",
+            },
+          },
+        },
+      ],
+    };
+    render(job);
+    expect(screen.getByText(/36 of 100 scenarios checked/)).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "36",
+    );
+    expect(screen.queryByText(/Your copy is ready/)).not.toBeInTheDocument();
+  });
+
+  it("offers Continue only when the server confirms a recoverable checkpoint", async () => {
+    render(
+      jobOf(
+        "failed",
+        { customization_can_continue: true },
+        { message: "Timed out" },
+      ),
+    );
+    expect(
+      screen.getByText(/Continue restores your last saved design/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() =>
+      expect(continueHarnessCustomization).toHaveBeenCalledWith("copy-job"),
+    );
+  });
+
+  it("does not offer Continue for a failed build without a checkpoint", () => {
+    render(jobOf("failed", {}, { message: "Timed out" }));
+    expect(
+      screen.queryByRole("button", { name: "Continue" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+it("stops showing active validation when the turn fails before the job settles", () => {
+  const job = jobOf("provisioning");
+  job.conversation = {
+    events: [
+      {
+        kind: "authoring_activity",
+        sequence: 1,
+        payload: {
+          event_type: "design_validation_progress",
+          event: {
+            phase: "sqlite",
+            completed: 20,
+            total: 100,
+            state: "running",
+          },
+        },
+      },
+      { kind: "turn_completed", sequence: 2, payload: { outcome: "failed" } },
+    ],
+  };
+  render(job);
+  expect(screen.getByText("Validation stopped")).toBeInTheDocument();
+  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+});

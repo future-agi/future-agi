@@ -1,5 +1,6 @@
 """The E2E stack's saved database dump: its key, its record and the scratch control."""
 
+import ast
 import contextlib
 import gzip
 import hashlib
@@ -19,6 +20,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import e2e_db  # noqa: E402
 import test_db_dump as samples  # noqa: E402
+from test_e2e_db_control import install_timeout_shim  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONTROL = ROOT / "futureagi/.ci/e2e-db-control.sh"
@@ -492,6 +494,235 @@ class AncestorTest(RepoWorkspace):
         self.assertEqual(
             len(e2e_db.ancestor_keys(root, "distributed", start)), e2e_db.ANCESTOR_KEYS
         )
+
+    SETTINGS = textwrap.dedent(
+        """\
+        import os
+
+        from tfc.settings.helpers import TIMEOUT, unrelated
+
+        DEBUG = False
+        _apps = ["accounts"]
+        INSTALLED_APPS = [*_apps]
+        if os.getenv("EE"):
+            INSTALLED_APPS.append("ee.usage")
+
+
+        def _db(host):
+            return {"HOST": host, "OPTIONS": {"connect_timeout": TIMEOUT}}
+
+
+        DATABASES = {"default": _db(os.getenv("PG_HOST", "pg"))}
+        CACHE_TIMEOUT = 30
+
+
+        def _extra():
+            INSTALLED_APPS.append("y")
+
+
+        def _setup():
+            _extra()
+
+
+        _setup()
+        _d = DATABASES["default"]
+        _d["NAME"] = "tfc"
+        """
+    )
+    HELPERS = "TIMEOUT = 10\nunrelated = 1\n"
+
+    def settings_repo(self):
+        root = self.repo()
+        (root / "futureagi/tfc/settings/settings.py").write_text(self.SETTINGS)
+        (root / "futureagi/tfc/settings/helpers.py").write_text(self.HELPERS)
+        (root / "futureagi/tfc/settings/test.py").write_text(
+            "from .settings import *\n"
+        )
+        (root / "futureagi/tfc/settings/__init__.py").write_text("# Settings\n")
+        self.commit(root)
+        return root, self.rev(root)
+
+    def test_a_settings_change_the_migrate_does_not_read_restores(self):
+        changes = {
+            "another setting": (
+                "settings.py",
+                "CACHE_TIMEOUT = 30",
+                "CACHE_TIMEOUT = 60",
+            ),
+            "a new setting": ("settings.py", "DEBUG = False", "DEBUG = False\nNEW = 1"),
+            "a comment in what builds the apps": (
+                "settings.py",
+                '_apps = ["accounts"]',
+                '# the core apps\n_apps = ["accounts"]',
+            ),
+            "a name the settings import but no schema setting reads": (
+                "helpers.py",
+                "unrelated = 1",
+                "unrelated = 2",
+            ),
+            "a module no E2E migrate imports": (
+                "test.py",
+                "from .settings import *\n",
+                "from .settings import *\nDATABASES = {}\n",
+            ),
+        }
+        for what, (name, old, new) in changes.items():
+            with self.subTest(what):
+                shutil.rmtree(self.dir / "repo", ignore_errors=True)
+                root, start = self.settings_repo()
+                path = root / "futureagi/tfc/settings" / name
+                self.add(root, path, path.read_text().replace(old, new, 1))
+                # With a migration too: the boot's migrate applies it.
+                self.add(root, self.MIGRATIONS + "0002_a.py")
+                for stack in e2e_db.STACKS:
+                    self.assertEqual(
+                        e2e_db.ancestor_keys(root, stack, start),
+                        [e2e_db.inputs_key(root, stack, start)],
+                    )
+
+    def test_a_settings_change_the_migrate_reads_stops_the_search(self):
+        why = "settings.py changes what builds the settings migrate reads"
+        changes = {
+            "an installed app": ('_apps = ["accounts"]', '_apps = ["accounts", "x"]'),
+            "an app added under a condition": (
+                'INSTALLED_APPS.append("ee.usage")',
+                'INSTALLED_APPS.append("ee.licensing")',
+            ),
+            "a helper the database is built from": (
+                '{"HOST": host,',
+                '{"HOST": host, "NAME": "other",',
+            ),
+            "a def that changes the apps when called": (
+                "CACHE_TIMEOUT = 30",
+                "def _more():\n    INSTALLED_APPS.append('x')\n\n\n_more()",
+            ),
+            "a write that can bind any name": (
+                "CACHE_TIMEOUT = 30",
+                "globals().update({'CACHE_TIMEOUT': 30})",
+            ),
+            "a schema setting of its own": (
+                "CACHE_TIMEOUT = 30",
+                "MIGRATION_MODULES = {'accounts': None}",
+            ),
+            "a call handed the apps": ("CACHE_TIMEOUT = 30", "_check(INSTALLED_APPS)"),
+            "a keyword argument": ("CACHE_TIMEOUT = 30", "_check(apps=INSTALLED_APPS)"),
+            "a def reached through another def": (
+                'INSTALLED_APPS.append("y")',
+                'INSTALLED_APPS.append("z")',
+            ),
+            "an alias of the database": ('_d["NAME"] = "tfc"', '_d["NAME"] = "x"'),
+            "an alias of what the apps are built from": (
+                "CACHE_TIMEOUT = 30",
+                "_x = _apps\n_x.append('evil')",
+            ),
+            "a lambda that changes the apps when called": (
+                "CACHE_TIMEOUT = 30",
+                "_add = lambda: INSTALLED_APPS.append('x')\n_add()",
+            ),
+            "a def's local alias of the apps": (
+                "CACHE_TIMEOUT = 30",
+                "def _f():\n    x = INSTALLED_APPS\n    x.append('a')\n\n\n_f()",
+            ),
+            "a class body": (
+                "CACHE_TIMEOUT = 30",
+                "class _X:\n    INSTALLED_APPS.append('a')",
+            ),
+            "an import the apps are built from": (
+                "import os",
+                "import os\nfrom tfc.settings.helpers import *",
+            ),
+        }
+        for what, (old, new) in changes.items():
+            with self.subTest(what):
+                shutil.rmtree(self.dir / "repo", ignore_errors=True)
+                root, start = self.settings_repo()
+                path = root / "futureagi/tfc/settings/settings.py"
+                self.assertIn(old, self.SETTINGS)
+                self.add(root, path, self.SETTINGS.replace(old, new, 1))
+                with self.assertRaisesRegex(e2e_db.db_dump.DumpError, why):
+                    e2e_db.ancestor_keys(root, "distributed", start)
+        # What a schema setting reads, in a module the settings import.
+        root, start = self.settings_repo()
+        helpers = root / "futureagi/tfc/settings/helpers.py"
+        self.add(root, helpers, "TIMEOUT = 20\nunrelated = 1\n")
+        with self.assertRaisesRegex(
+            e2e_db.db_dump.DumpError, "helpers.py changes what builds"
+        ):
+            e2e_db.ancestor_keys(root, "standalone", start)
+        # The same, imported relative to tfc; and a module named at run time.
+        shutil.rmtree(self.dir / "repo")
+        root, _start = self.settings_repo()
+        settings = root / "futureagi/tfc/settings/settings.py"
+        start = self.add(
+            root,
+            settings,
+            self.SETTINGS.replace(
+                "from tfc.settings.helpers", "from ..settings.helpers"
+            ),
+        )
+        self.add(root, helpers, "TIMEOUT = 20\nunrelated = 1\n")
+        with self.assertRaisesRegex(
+            e2e_db.db_dump.DumpError, "helpers.py changes what builds"
+        ):
+            e2e_db.ancestor_keys(root, "distributed", start)
+        shutil.rmtree(self.dir / "repo")
+        root, start = self.settings_repo()
+        self.add(
+            root,
+            settings,
+            self.SETTINGS
+            + "INSTALLED_APPS += importlib.import_module('tfc.settings.x').APPS\n",
+        )
+        with self.assertRaisesRegex(
+            e2e_db.db_dump.DumpError, "imports a module named at run time"
+        ):
+            e2e_db.ancestor_keys(root, "distributed", start)
+        # The package's __init__.py runs before any settings module: all of it.
+        shutil.rmtree(self.dir / "repo")
+        root, start = self.settings_repo()
+        self.add(root, root / "futureagi/tfc/settings/__init__.py", "X = 1\n")
+        with self.assertRaisesRegex(
+            e2e_db.db_dump.DumpError, "__init__.py changes what builds"
+        ):
+            e2e_db.ancestor_keys(root, "distributed", start)
+        # A file that does not parse, and a module the settings import that
+        # is gone, are never read as unchanged.
+        shutil.rmtree(self.dir / "repo")
+        root, start = self.settings_repo()
+        self.add(root, root / "futureagi/tfc/settings/settings.py", "DEBUG = (")
+        with self.assertRaisesRegex(e2e_db.db_dump.DumpError, "does not parse"):
+            e2e_db.ancestor_keys(root, "distributed", start)
+        shutil.rmtree(self.dir / "repo")
+        root, start = self.settings_repo()
+        helpers = root / "futureagi/tfc/settings/helpers.py"
+        helpers.unlink()
+        self.commit(root)
+        with self.assertRaisesRegex(
+            e2e_db.db_dump.DumpError, "helpers.py is changed or deleted"
+        ):
+            e2e_db.ancestor_keys(root, "distributed", start)
+        # A settings change does not excuse a changed migration.
+        shutil.rmtree(self.dir / "repo")
+        root, start = self.settings_repo()
+        path = root / "futureagi/tfc/settings/settings.py"
+        (root / self.MIGRATIONS / "0001_initial.py").write_text("two")
+        self.add(root, path, self.SETTINGS.replace("= 30", "= 60"))
+        with self.assertRaisesRegex(
+            e2e_db.db_dump.DumpError, "0001_initial.py is changed or deleted"
+        ):
+            e2e_db.ancestor_keys(root, "distributed", start)
+
+    def test_the_real_settings_keep_most_changes_out_of_the_schema_part(self):
+        # A star import or a write by name in settings.py would put all of it
+        # in the part the migrate reads, and every settings change would
+        # migrate from zero again. Read from the committed files.
+        source = (ROOT / "futureagi/tfc/settings/settings.py").read_bytes()
+        part, imports = e2e_db.settings_slice(source, e2e_db.SCHEMA_SETTINGS)
+        dumps = "\n".join(part)
+        for name in ("INSTALLED_APPS", "DATABASES", "AUTH_USER_MODEL"):
+            self.assertIn(f"id='{name}'", dumps)
+        self.assertLess(len(part), len(ast.parse(source).body) / 5)
+        self.assertNotIn(e2e_db.ALL, imports.values())
 
     def test_the_command_line_prints_the_keys_or_says_why_it_migrates_from_zero(self):
         root = self.repo()
@@ -1767,6 +1998,12 @@ class ControlTest(Workspace):
             FAKE_MIGRATE_CODE=str(BOUNDARY),
         )
         (self.dir / "tmp").mkdir()
+        # The control bounds each stage with GNU timeout, absent on macOS.
+        if shutil.which("timeout") is None:
+            shims = self.dir / "shims"
+            shims.mkdir()
+            install_timeout_shim(shims)
+            self.env["PATH"] = f"{shims}{os.pathsep}{self.env['PATH']}"
 
     def control(self, **env):
         return subprocess.run(

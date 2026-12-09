@@ -7,6 +7,9 @@ Usage in views:
     permission_classes = [IsAuthenticated, IsOrganizationAdminOrWorkspaceAdmin]
 """
 
+import uuid
+from collections.abc import Mapping
+
 from rest_framework.permissions import BasePermission
 from rest_framework.serializers import UUIDField
 
@@ -76,11 +79,25 @@ class IsOrganizationAdminOrWorkspaceAdmin(BasePermission):
     1. request.data.get("workspace_id")
     2. request.headers.get("X-Workspace-Id")
     3. request.workspace
+
+    A workspace-bound API key may name only its own workspace.
     """
 
     message = "Organization admin or workspace admin access required."
 
     def has_permission(self, request, view):
+        if _is_workspace_bound_key(request):
+            named = [request.headers.get("X-Workspace-Id")]
+            for source in (
+                getattr(request, "data", None),
+                getattr(request, "query_params", None),
+            ):
+                if isinstance(source, Mapping):
+                    named += [source.get("workspace_id"), source.get("workspaceId")]
+            if any(bound_key_names_other_workspace(request, ws) for ws in named):
+                self.message = BOUND_KEY_OTHER_WORKSPACE
+                return False
+
         # Check org-level first
         membership = get_org_membership(request.user)
         if membership is not None and membership.level_or_legacy >= Level.ADMIN:
@@ -152,3 +169,44 @@ class CanManageTargetUser(BasePermission):
 def _get_request_workspace_id(request):
     ws = getattr(request, "workspace", None)
     return str(ws.id) if ws else None
+
+
+BOUND_KEY_OTHER_WORKSPACE = "This API key can act only in its own workspace."
+
+
+def _is_workspace_bound_key(request) -> bool:
+    """Whether the request authenticated with a workspace-bound API key.
+
+    The organization's system key acts for the whole organization and is not
+    treated as bound.
+    """
+    org_api_key = getattr(request, "org_api_key", None)
+    return (
+        org_api_key is not None
+        and org_api_key.workspace_id is not None
+        and org_api_key.type != "system"
+    )
+
+
+def bound_key_names_other_workspace(request, workspace_id) -> bool:
+    """Whether a workspace-bound API key acts outside its own workspace.
+
+    True when the request did not resolve to the key's own workspace, or when
+    ``workspace_id`` names a different workspace. Such a key acts only in its
+    own workspace.
+    """
+    if not _is_workspace_bound_key(request):
+        return False
+    own_workspace = request.org_api_key.workspace
+    if own_workspace is None or own_workspace.deleted:
+        return True
+    own = uuid.UUID(str(request.org_api_key.workspace_id))
+    current = getattr(getattr(request, "workspace", None), "id", None)
+    if current is None or uuid.UUID(str(current)) != own:
+        return True
+    if not workspace_id:
+        return False
+    try:
+        return uuid.UUID(str(workspace_id)) != own
+    except ValueError:
+        return True

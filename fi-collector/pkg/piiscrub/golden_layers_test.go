@@ -24,24 +24,14 @@ type layerException struct {
 }
 
 const (
-	layerMediaReason = "Only a complete base64 media URI keeps its payload; trailing text is scanned."
 	layerPhoneReason = "The phone-shaped matcher also masks the nine-digit sample rejected by Python."
 )
 
 var layerExceptions = map[string]layerException{
-	"attr-event-choice-01": {"The collector treats gen_ai.choice as content.", "gen_ai.choice", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
-	"attr-media-01":        {layerMediaReason, "input.value", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
 	"attr-messages-input-01": {layerPhoneReason, "gen_ai.input.messages", []layerExtraMask{
 		{"123-45-6789", "<PHONE_NUMBER>"},
 	}},
-	"value-media-audio-01": {layerMediaReason, "", []layerExtraMask{
-		{"user@example.com", "<EMAIL_ADDRESS>"}, {"212-555-0123", "<PHONE_NUMBER>"},
-	}},
-	"value-media-image-01":   {layerMediaReason, "", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
-	"value-media-in-json-01": {layerMediaReason, "", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
-	"value-media-octet-01":   {"The media type must be exactly application/octet-stream.", "", []layerExtraMask{{"user@example.com", "<EMAIL_ADDRESS>"}}},
-	"value-media-video-01":   {layerMediaReason, "", []layerExtraMask{{"4111 1111 1111 1111", "<CREDIT_CARD>"}}},
-	"value-tool-args-01":     {layerPhoneReason, "", []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
+	"value-tool-args-01": {layerPhoneReason, "", []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
 }
 
 // The reference file was written with sorted object keys. Recover Python's
