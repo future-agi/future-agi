@@ -205,8 +205,6 @@ async def test_settings_discovery_and_transport_share_one_public_url(
     public_host = urlsplit(expected).netloc
     sources = (MCP_ENV_URL, MCP_HOST_URL, API_PUBLIC_URL, API_BASE_URL)
     refused_hosts = {urlsplit(url).netloc for url in sources if url != expected}
-    # The allowlist has no port wildcard, so loopback with a port is refused.
-    refused_hosts.update(LOOPBACK_WITH_PORT)
     token, _ = generate_oauth_token(
         user.pk, workspace.organization_id, workspace.pk, "precedence-test", "context"
     )
@@ -221,6 +219,11 @@ async def test_settings_discovery_and_transport_share_one_public_url(
             host: (await _post_initialize(bearer, {"Host": host})).status_code
             for host in refused_hosts
         }
+        # Local clients keep working on any loopback port.
+        loopback = {
+            host: (await _post_initialize(bearer, {"Host": host})).status_code
+            for host in LOOPBACK_WITH_PORT
+        }
         # A foreign Host is refused even alongside the allowed Origin.
         foreign = await _post_initialize(
             bearer, {"Host": FOREIGN_HOST, "Origin": expected}
@@ -230,4 +233,5 @@ async def test_settings_discovery_and_transport_share_one_public_url(
     assert challenge.headers["WWW-Authenticate"] == expected_challenge
     assert accepted.status_code == 200
     assert refused == dict.fromkeys(refused_hosts, 421)
+    assert loopback == dict.fromkeys(LOOPBACK_WITH_PORT, 200)
     assert foreign.status_code == 421

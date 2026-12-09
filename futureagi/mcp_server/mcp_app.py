@@ -64,12 +64,13 @@ mcp = Server(
 
 
 def _transport_security_settings() -> TransportSecuritySettings:
-    """Allow the bare loopback names plus the MCP public URL's host, exactly.
+    """Allow loopback on any port plus the MCP public URL's host, exactly.
 
-    No port wildcard and nothing from a request's Host header.
+    The public host never gets a port wildcard, and nothing comes from a
+    request's Host header.
     """
     public = urlsplit(mcp_public_url())
-    hosts = ["localhost", "127.0.0.1"]
+    hosts = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
     origins = []
     if public.hostname:
         host = public.hostname
