@@ -78,6 +78,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # A Skills library search carries the text typed into the search box. Only
     # this route: the whole /model-hub/skills/ tree would cover every sub-route.
     "/model-hub/skills/search/",
+    # Skills webhook settings: the destination URL can carry a receiver token,
+    # and a create response returns the one-time signing secret.
+    "/model-hub/skills/webhooks/",
 )
 
 
