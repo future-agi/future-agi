@@ -481,3 +481,20 @@ EE_ONLY_AVAILABLE_MODELS = [
         "bias, privacy, and prompt injection.",
     },
 ]
+
+# Priced for platform cost tracking but not offered in model pickers.
+# EE_ONLY_AVAILABLE_MODELS feeds the RunPrompt and prompt pickers, so these rows
+# live apart and only get_model_pricing reads them.
+EE_PRICING_ONLY_MODELS = [
+    {
+        "model_name": "vertex_ai/gemini-4-hydrogen",
+        "providers": "vertex_ai",
+        "mode": "chat",
+        "pricing": {
+            "input_per_1M_tokens": 1.5,
+            "cached_input_per_1M_tokens": 0.075,
+            "output_per_1M_tokens": 7.5,
+        },
+        "notes": "Global, us or eu endpoints only; output includes thinking.",
+    },
+]

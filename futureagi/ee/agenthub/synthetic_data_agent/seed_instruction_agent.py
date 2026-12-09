@@ -7,7 +7,7 @@ from enum import Enum
 import json
 import asyncio
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 from ee.agenthub.synthetic_data_agent.prompts import (
     INSTRUCTION_GENERATION_PROMPT,
     REQUIREMENTS_INFERENCE_PROMPT,
@@ -56,10 +56,10 @@ class SeedInstructionAgent:
 
     def __init__(
         self,
-        model_name: str = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name,
-        temperature: float = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.temperature,
-        max_tokens: int = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.max_tokens,
-        provider: str = ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider,
+        model_name: str = PLATFORM_GEMINI.standard.model_name,
+        temperature: float = PLATFORM_GEMINI.standard.temperature,
+        max_tokens: int = PLATFORM_GEMINI.standard.max_tokens,
+        provider: str = PLATFORM_GEMINI.standard.provider,
         llm: Optional[LLM] = None,
     ):
         """

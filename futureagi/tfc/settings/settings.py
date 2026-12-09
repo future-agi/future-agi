@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI as _platform_gemini
+
 # Structured logging configuration
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
 from tfc.settings.runtime_setting_specs import (
@@ -109,6 +111,8 @@ def _admission_env_int(name: str, default: int) -> int:
     except ValueError:
         return default
 
+
+FI_PLATFORM_GEMINI_DEFAULTS = _platform_gemini
 
 # Numeric runtime knobs are declared once in runtime_setting_specs.py. Parse
 # and cross-validate them before database/cache configuration consumes them.

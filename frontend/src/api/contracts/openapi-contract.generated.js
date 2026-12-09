@@ -90788,7 +90788,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         model: {
           title: "Model",
           type: "string",
-          enum: ["vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash"],
+          enum: [
+            "vertex_ai/gemini-3.7-flash",
+            "vertex_ai/gemini-3.8-flash",
+            "vertex_ai/gemini-4-hydrogen",
+          ],
         },
         idempotency_key: {
           title: "Idempotency key",

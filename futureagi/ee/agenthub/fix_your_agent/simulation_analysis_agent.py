@@ -3,7 +3,7 @@ from typing import Any, Dict, List
 import structlog
 
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 
 from .simulation_adapter import SimulationAdapter
 
@@ -18,10 +18,10 @@ class SimulationAnalysisAgent:
     # =================================================================
     def __init__(
         self,
-        model_name=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name,
-        temperature=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.temperature,
-        max_tokens=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.max_tokens,
-        provider=ModelConfigs.VERTEX_GEMINI_3_7_FLASH.provider,
+        model_name=PLATFORM_GEMINI.standard.model_name,
+        temperature=PLATFORM_GEMINI.standard.temperature,
+        max_tokens=PLATFORM_GEMINI.standard.max_tokens,
+        provider=PLATFORM_GEMINI.standard.provider,
         llm=None,
     ):
         self.llm = (

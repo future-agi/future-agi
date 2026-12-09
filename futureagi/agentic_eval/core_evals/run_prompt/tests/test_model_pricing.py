@@ -125,11 +125,16 @@ class TestTokenBasedPricing:
         assert result["pricing_source"] == "available_models"
 
     @pytest.mark.requires_ee
-    def test_calculate_cost_prices_cached_vertex_gemini_37_flash_input_separately(self):
-        # The Vertex name carries the same cache-read rate as the Gemini API name,
-        # so cached input is not charged at the full input rate.
+    @pytest.mark.parametrize("model", ["vertex_ai/gemini-3.7-flash"])
+    def test_calculate_cost_prices_cached_vertex_flash_input_separately(self, model):
+        # A fuzzy match against the Gemini API would give the same rates but
+        # would hide a missing Vertex catalog entry.
+        info = get_model_info(model)
+        assert info is not None
+        assert info["model_name"] == model
+        assert info["providers"] == "vertex_ai"
         result = calculate_total_cost(
-            "vertex_ai/gemini-3.7-flash",
+            model,
             {
                 "prompt_tokens": 1000,
                 "cached_input_tokens": 800,
@@ -141,6 +146,80 @@ class TestTokenBasedPricing:
         assert result["completion_cost"] == 0.000375
         assert result["total_cost"] == 0.000585
         assert result["pricing_source"] == "available_models"
+
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize(
+        "model", ["vertex_ai/gemini-4-hydrogen", "gemini-4-hydrogen"]
+    )
+    def test_gemini_4_hydrogen_is_priced_but_not_offered(self, model):
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            get_model_pricing,
+            list_available_models,
+        )
+        from ee.prompts.additional_models import EE_ONLY_AVAILABLE_MODELS
+
+        # Platform cost tracking prices it; no picker lists it.
+        assert get_model_pricing(model) == {
+            "input_per_1M_tokens": 1.5,
+            "cached_input_per_1M_tokens": 0.075,
+            "output_per_1M_tokens": 7.5,
+        }
+        assert get_model_info(model) is None
+        names = {m["model_name"] for m in AVAILABLE_MODELS}
+        names |= {m["model_name"] for m in EE_ONLY_AVAILABLE_MODELS}
+        assert not any("gemini-4-hydrogen" in name for name in names)
+        assert not any("gemini-4-hydrogen" in name for name in list_available_models())
+        result = calculate_total_cost(
+            model,
+            {
+                "prompt_tokens": 1000,
+                "cached_input_tokens": 800,
+                "completion_tokens": 100,
+            },
+        )
+        assert result["prompt_cost"] == pytest.approx(0.00036)
+        assert result["completion_cost"] == pytest.approx(0.00075)
+        assert result["total_cost"] == pytest.approx(0.00111)
+        assert result["pricing_source"] == "available_models"
+
+    @pytest.mark.requires_ee
+    def test_vertex_gemini_38_flash_prices_and_offers_as_on_dev(self):
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            get_model_pricing,
+            list_available_models,
+        )
+        from ee.prompts.additional_models import (
+            EE_ONLY_AVAILABLE_MODELS,
+            EE_PRICING_ONLY_MODELS,
+        )
+
+        # As on dev: priced through the Gemini API catalog entry, with no
+        # Vertex row of its own, and the pickers offer only that entry.
+        model = "vertex_ai/gemini-3.8-flash"
+        info = get_model_info(model)
+        assert info is not None and info["model_name"] == "gemini/gemini-3.8-flash"
+        assert not any("gemini-3.8" in m["model_name"] for m in EE_PRICING_ONLY_MODELS)
+        assert get_model_pricing(model) == {
+            "input_per_1M_tokens": 0.75,
+            "cached_input_per_1M_tokens": 0.075,
+            "output_per_1M_tokens": 3.75,
+        }
+        result = calculate_total_cost(
+            model,
+            {
+                "prompt_tokens": 1000,
+                "cached_input_tokens": 800,
+                "completion_tokens": 100,
+            },
+        )
+        assert result["total_cost"] == 0.000585
+        assert result["pricing_source"] == "available_models"
+        names = {m["model_name"] for m in AVAILABLE_MODELS}
+        names |= {m["model_name"] for m in EE_ONLY_AVAILABLE_MODELS}
+        names |= set(list_available_models())
+        assert {name for name in names if "gemini-3.8" in name} == {
+            "gemini/gemini-3.8-flash"
+        }
 
     def test_calculate_cost_prices_gemini_38_flash(self):
         result = calculate_total_cost(

@@ -22,12 +22,15 @@ providers:
     models:
       - gemini-3.7-flash
       - gemini-3.8-flash
+      - gemini-4-hydrogen
 
 model_map:
   vertex_ai/gemini-3.7-flash: vertex
   vertex_ai/gemini-3.8-flash: vertex
+  vertex_ai/gemini-4-hydrogen: vertex
   gemini-3.7-flash: vertex
   gemini-3.8-flash: vertex
+  gemini-4-hydrogen: vertex
 
 routing:
   targets:
@@ -37,3 +40,6 @@ routing:
     vertex_ai/gemini-3.8-flash:
       - provider: vertex
         model_override: gemini-3.8-flash
+    vertex_ai/gemini-4-hydrogen:
+      - provider: vertex
+        model_override: gemini-4-hydrogen

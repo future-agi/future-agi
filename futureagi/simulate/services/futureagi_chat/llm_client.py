@@ -21,6 +21,10 @@ litellm.modify_params = True
 
 logger = structlog.get_logger(__name__)
 
+AGENT_REPLIED_WITHOUT_TEXT = (
+    "(The agent replied without text. Continue as the customer.)"
+)
+
 
 def generate_simulator_response(
     messages: List[Dict[str, Any]],
@@ -63,6 +67,14 @@ def generate_simulator_response(
         }
         for m in messages
     ]
+    # Agent turns without text (tool calls only) are not forwarded, so the
+    # flipped history can still end on the persona's own line. Models treat a
+    # trailing assistant turn as a continuation, and Gemini 4 rejects it.
+    last_turn = next(
+        (m for m in reversed(flipped_messages) if m.get("role") != "system"), None
+    )
+    if last_turn is not None and last_turn.get("role") == "assistant":
+        flipped_messages.append({"role": "user", "content": AGENT_REPLIED_WITHOUT_TEXT})
 
     # Use content block format with cache_control so Anthropic/Bedrock can
     # cache the system prompt across turns (avoids re-processing each call).

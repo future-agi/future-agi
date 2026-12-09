@@ -13,5 +13,6 @@ services:
     ports:
       - "${FRONTEND_PORT:-3000}:80"
     environment:
+      FI_PLATFORM_GEMINI_DEFAULTS: ${FI_PLATFORM_GEMINI_DEFAULTS:-}
       VITE_HOST_API: ${VITE_HOST_API:?must be set — e.g. https://api.example.com}
     restart: unless-stopped

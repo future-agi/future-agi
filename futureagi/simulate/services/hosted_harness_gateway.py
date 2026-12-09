@@ -42,6 +42,7 @@ from minio.error import MinioException, S3Error
 from urllib3.exceptions import HTTPError
 
 from agentcc.services.url_safety import ensure_public_http_url
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 from integrations.services.github_app import (
     GitHubAppError,
     installation_credential,
@@ -1684,7 +1685,8 @@ def _platform_simulator_material() -> dict[str, str]:
     backend = str(os.environ.get("ALK_HARNESS") or "claude").strip()
     agentcc_url, agentcc_key = platform_model_gateway(for_sandbox=True)
     agentcc_model = str(
-        os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "vertex_ai/gemini-3.7-flash"
+        os.environ.get("ALK_HOSTED_AGENTCC_MODEL")
+        or PLATFORM_GEMINI.standard.model_name
     ).strip()
     unsupported_speech = sorted(
         {

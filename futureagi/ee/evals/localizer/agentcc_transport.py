@@ -23,7 +23,9 @@ from urllib.parse import urlsplit
 import httpx
 from aiohttp import web
 
-MODEL = "vertex_ai/gemini-3.7-flash"
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
+
+MODEL = PLATFORM_GEMINI.standard.model_name
 WIRE_MODEL = "claude-sonnet-4-6"
 
 

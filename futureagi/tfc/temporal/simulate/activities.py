@@ -23,6 +23,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from agentic_eval.core.utils.model_config import (
+    PLATFORM_GEMINI,
     LiteLlmProvider,
     ModelConfig,
     ModelConfigs,
@@ -46,6 +47,9 @@ try:
     from ee.usage.utils.event_properties import token_usage_properties
 except ImportError:
     token_usage_properties = lambda token_usage: {}
+from agentic_eval.core.llm.gemini4_policy import (  # noqa: E402
+    classification_max_tokens,
+)
 from agentic_eval.core.llm.llm import LLM
 from model_hub.models.choices import (
     CellStatus,
@@ -1749,12 +1753,17 @@ def _create_dataset_scenario_sync(
             # Categorize each branch using LLM (in parallel)
             branch_to_category = {}
             if branch_to_situations:
+                # Short classification: low thinking, and room for it on models
+                # that count thinking against the output cap.
                 llm = LLM(
-                    model_name="vertex_ai/gemini-3.7-flash",
+                    model_name=PLATFORM_GEMINI.standard.model_name,
                     temperature=0.3,
-                    max_tokens=400,
+                    max_tokens=classification_max_tokens(
+                        PLATFORM_GEMINI.standard.model_name, 400
+                    ),
                     provider="vertex_ai",
                     api_key=None,
+                    thinking_level="LOW",
                 )
 
                 async def categorize_single_branch(
@@ -2406,7 +2415,6 @@ def _create_graph_scenario_sync(
             )
         return None
     from agentic_eval.core.llm.llm import LLM
-    from agentic_eval.core.utils.model_config import ModelConfigs
     from model_hub.models.choices import StatusType
     from simulate.models import (
         AgentDefinition,
@@ -2578,7 +2586,7 @@ def _create_graph_scenario_sync(
                 prompt = USER_INTENT_PROMPT.format(
                     transcript=transcript, agent_definition=agent_description
                 )
-                llm_config = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+                llm_config = PLATFORM_GEMINI.standard
                 llm = LLM(
                     model_name=llm_config.model_name,
                     temperature=llm_config.temperature,
@@ -2618,7 +2626,9 @@ def _create_graph_scenario_sync(
             if branches:
                 try:
                     # Use Flash model for intent proposal (classification task)
-                    llm_config = ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
+                    llm_config = PLATFORM_GEMINI.lite_for(
+                        ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
+                    )
                     llm = LLM(
                         model_name=llm_config.model_name,
                         temperature=llm_config.temperature,
@@ -3207,7 +3217,6 @@ def _extract_intents_sync(
             )
         return None
     from agentic_eval.core.llm.llm import LLM
-    from agentic_eval.core.utils.model_config import ModelConfigs
 
     try:
         close_old_connections()
@@ -3247,7 +3256,7 @@ def _extract_intents_sync(
             transcript: str, agent_desc: str, audio_url: str = None
         ) -> str:
             try:
-                llm_config = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+                llm_config = PLATFORM_GEMINI.standard
                 llm = LLM(
                     model_name=llm_config.model_name,
                     temperature=llm_config.temperature,
@@ -3349,7 +3358,9 @@ def _extract_intents_sync(
                     intents = cached_intents
                 else:
                     # Use Flash model for intent proposal (classification task)
-                    llm_config = ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
+                    llm_config = PLATFORM_GEMINI.lite_for(
+                        ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
+                    )
                     llm = LLM(
                         model_name=llm_config.model_name,
                         temperature=llm_config.temperature,

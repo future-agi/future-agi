@@ -13,6 +13,7 @@ import structlog
 from django.conf import settings
 from django.db import close_old_connections
 
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -64,8 +65,8 @@ def serialize_evaluator_config(
     eval_configs: List[Any],
     issues: List[Dict[str, Any]],
     use_synthetic: bool = True,
-    simulator_model: str = "gemini-3.7-flash",
-    customer_model: str = "gemini-3.7-flash",
+    simulator_model: str = PLATFORM_GEMINI.standard.bare_model_name,
+    customer_model: str = PLATFORM_GEMINI.standard.bare_model_name,
     max_parallel_evals: int = 5,
     use_issues: bool = True,
     use_evals: bool = True,
@@ -180,12 +181,16 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
         except Exception:
             pass
 
+    def model_for(role: str) -> str:
+        value: str | None = config.get(role)
+        return PLATFORM_GEMINI.standard.bare_model_name if value is None else value
+
     return SimulationEvaluator(
         user_eval_configs=eval_config_proxies,
         issues=config.get("issues", []),
         use_synthetic=config.get("use_synthetic", True),
-        simulator_model=config.get("simulator_model", "gemini-3.7-flash"),
-        customer_model=config.get("customer_model", "gemini-3.7-flash"),
+        simulator_model=model_for("simulator_model"),
+        customer_model=model_for("customer_model"),
         max_parallel_evals=config.get("max_parallel_evals", 5),
         use_issues=config.get("use_issues", True),
         use_evals=config.get("use_evals", True),

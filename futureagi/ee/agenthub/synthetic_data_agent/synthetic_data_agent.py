@@ -43,10 +43,10 @@ import numpy as np
 import pandas as pd
 
 # NOTE: Heavy imports (transformers, scipy) are lazy-loaded where used for faster startup
-from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI  # noqa: E402
 
 # Default model configuration using ModelConfigs
-DEFAULT_SDA_MODEL_CONFIG = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+DEFAULT_SDA_MODEL_CONFIG = PLATFORM_GEMINI.standard
 import json
 import os
 import copy
@@ -94,7 +94,7 @@ DATA_GEN_RETRY_RANGES = [
 class SyntheticDataAgent:
     def __init__(
         self,
-        model_name=DEFAULT_SDA_MODEL_CONFIG.model_name,
+        model_name=None,
         temperature=DEFAULT_SDA_MODEL_CONFIG.temperature,
         max_tokens=DEFAULT_SDA_MODEL_CONFIG.max_tokens,
         provider=DEFAULT_SDA_MODEL_CONFIG.provider,
@@ -104,6 +104,11 @@ class SyntheticDataAgent:
         simulation_mode="voice",
         max_workers=DEFAULT_SDA_MAX_WORKERS,
     ):
+        self._use_platform_model = (
+            model_name is None and provider == DEFAULT_SDA_MODEL_CONFIG.provider
+        )
+        if model_name is None:
+            model_name = DEFAULT_SDA_MODEL_CONFIG.model_name
         embedding_manager = EmbeddingManager()
 
         self.embedding_model = embedding_manager.get_syn_embedding()
@@ -477,13 +482,14 @@ class SyntheticDataAgent:
                 "generation_type" in payload and payload["generation_type"] == "prompt"
             )
             if prompt_type:
-                _cfg = ModelConfigs.VERTEX_GEMINI_3_1_FLASH_LITE
-                self.llm = LLM(
-                    model_name=_cfg.model_name,
-                    temperature=_cfg.temperature,
-                    max_tokens=_cfg.max_tokens,
-                    provider=_cfg.provider,
-                )
+                if self._use_platform_model:
+                    _cfg = PLATFORM_GEMINI.lite
+                    self.llm = LLM(
+                        model_name=_cfg.model_name,
+                        temperature=_cfg.temperature,
+                        max_tokens=_cfg.max_tokens,
+                        provider=_cfg.provider,
+                    )
                 payload, space_map = await self.prepare_payload_async(payload)
                 payload["generation_type"] = "prompt"
             elif (

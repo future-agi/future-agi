@@ -65,6 +65,7 @@ services:
       - "${FRONTEND_PORT:-3000}:3000"
     environment:
       VITE_USE_POLLING: "true"
+      FI_PLATFORM_GEMINI_DEFAULTS: ${FI_PLATFORM_GEMINI_DEFAULTS:-}
       VITE_HOST_API: ${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}
       VITE_ENVIRONMENT: development
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}

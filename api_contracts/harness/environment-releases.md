@@ -668,7 +668,8 @@ receipt.
 
 A `hosted_agent` run is our own agent: `job.agent.config` is exactly an
 `AgentSpec` `{name, instructions, model}` (`fi.alk.harness.hosted_agent`;
-`model` is `vertex_ai/gemini-3.7-flash` or `vertex_ai/gemini-3.8-flash`), with
+`model` is `vertex_ai/gemini-3.7-flash`, `vertex_ai/gemini-3.8-flash` or
+`vertex_ai/gemini-4-hydrogen`), with
 no `mode`, `secret_refs`, `call_direction` or source; its digest is the
 binding's `agent.provider_digest`. Its bundle differs from
 the table above in three places: the `tool-server` process is replaced by

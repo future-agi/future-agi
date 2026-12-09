@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 import structlog
 
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI, ModelConfigs
 
 logger = structlog.get_logger(__name__)
 
@@ -124,7 +125,9 @@ def select_background_sound(situation: str) -> Dict[str, Any]:
     logger.info(f"[BG] Built background sound prompt: {prompt}")
 
     llm = LLM(
-        model_name="gemini-3.5-flash-lite",
+        model_name=PLATFORM_GEMINI.lite_for(
+            ModelConfigs.VERTEX_GEMINI_3_5_FLASH_LITE
+        ).bare_model_name,
         temperature=0.2,
         provider="vertex_ai",
         api_key=None,

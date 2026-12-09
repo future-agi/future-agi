@@ -190,6 +190,15 @@ def async_log_llm_usage(func):
     return wrapper
 
 
+# Separate from the import block above so this change does not overlap edits to it.
+from agentic_eval.core.llm import gemini4_policy  # noqa: E402
+from agentic_eval.core.utils.model_config import PLATFORM_GEMINI  # noqa: E402
+
+# Register Gemini 4 with LiteLLM on import; apply_gemini4_policy re-checks it
+# before every Gemini 4 call.
+gemini4_policy.register_litellm_models()
+
+
 class LLM:
     """
     A class representing a Language Model instance with support for multiple providers.
@@ -220,6 +229,7 @@ class LLM:
         api_key: Optional[Union[str, Dict[str, Any]]] = None,
         optimizer: bool = False,
         org_id: Optional[str] = None,
+        thinking_level: str | None = None,
         *,
         is_judge: bool = False,
     ):
@@ -235,6 +245,8 @@ class LLM:
             api_key: API key for the provider.
             optimizer: Whether to use optimized model settings.
             org_id: Organization ID for gateway routing (X-Org-Id header).
+            thinking_level: Gemini 4 thinking level (LOW, MEDIUM or HIGH) for
+                this instance. Other models ignore it.
             is_judge: Reject an empty verdict before accounting, retry or fallback.
         """
         self.provider = provider
@@ -246,6 +258,7 @@ class LLM:
         self.optimizer = optimizer
         self.api_key = api_key
         self.org_id = org_id
+        self.thinking_level = thinking_level
         self.is_judge = is_judge
         self.last_finish_reason: Optional[str] = None
 
@@ -604,6 +617,18 @@ class LLM:
         for field in ("response_format", "stream", "stream_options", "tool_choice"):
             if field in payload:
                 kwargs[field] = payload[field]
+
+        # The gateway maps reasoning_effort to a Gemini thinkingLevel. Only
+        # Gemini 4 gets one; other models' requests are forwarded as before.
+        effort = gemini4_policy.gateway_reasoning_effort(
+            payload, thinking_level=getattr(self, "thinking_level", None)
+        )
+        if effort is not None:
+            kwargs["reasoning_effort"] = effort
+            if isinstance(kwargs["max_tokens"], int):
+                kwargs["max_tokens"] = min(
+                    kwargs["max_tokens"], gemini4_policy.MAX_OUTPUT_TOKENS
+                )
 
         return kwargs
 
@@ -1391,9 +1416,11 @@ class LLM:
         payload["drop_params"] = True
         payload.pop("max_output_tokens", None)
         payload.pop("thinking", None)
+        # Only the Gemini 4 policy sets this; neither fallback model may inherit it.
+        payload.pop("thinkingConfig", None)
         original_max_tokens = payload.get("max_tokens")
 
-        vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+        vertex_cfg = PLATFORM_GEMINI.standard
         openai_cfg = ModelConfigs.OPENAI_GPT_5_1
 
         base_messages = payload.get("messages", messages)
@@ -1412,6 +1439,9 @@ class LLM:
             )
             if vertex_cfg.vertex_location:
                 vertex_payload["vertex_location"] = vertex_cfg.vertex_location
+            vertex_payload = gemini4_policy.apply_gemini4_policy(
+                vertex_payload, thinking_level=getattr(self, "thinking_level", None)
+            )
             response = await litellm.acompletion(
                 **vertex_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -1614,7 +1644,9 @@ class LLM:
             if location:
                 payload["vertex_location"] = location
 
-        return payload
+        return gemini4_policy.apply_gemini4_policy(
+            payload, thinking_level=getattr(self, "thinking_level", None)
+        )
 
     def _build_protect_flash_prompt(self, prompt: str, response: str = "") -> str:
         return PROTECT_FLASH_PROMPT_TEMPLATE.format(
@@ -1873,9 +1905,11 @@ class LLM:
         payload["drop_params"] = True
         payload.pop("max_output_tokens", None)
         payload.pop("thinking", None)
+        # Only the Gemini 4 policy sets this; neither fallback model may inherit it.
+        payload.pop("thinkingConfig", None)
         original_max_tokens = payload.get("max_tokens")
 
-        vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
+        vertex_cfg = PLATFORM_GEMINI.standard
         openai_cfg = ModelConfigs.OPENAI_GPT_5_1
 
         base_messages = payload.get("messages", messages)
@@ -1894,6 +1928,9 @@ class LLM:
             )
             if vertex_cfg.vertex_location:
                 vertex_payload["vertex_location"] = vertex_cfg.vertex_location
+            vertex_payload = gemini4_policy.apply_gemini4_policy(
+                vertex_payload, thinking_level=getattr(self, "thinking_level", None)
+            )
             response = litellm.completion(
                 **vertex_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -2365,6 +2402,12 @@ class LLM:
                     }
                     if response_format:
                         gateway_kwargs["response_format"] = response_format
+                    effort = gemini4_policy.gateway_reasoning_effort(
+                        gateway_kwargs,
+                        thinking_level=getattr(self, "thinking_level", None),
+                    )
+                    if effort is not None:
+                        gateway_kwargs["reasoning_effort"] = effort
                     response = gateway.chat.completions.create(**gateway_kwargs)
                     self._validate_judge_choice(response)
                     self._update_token_usage(response)
@@ -2401,10 +2444,19 @@ class LLM:
             }
             if not getattr(self, "api_key", None):
                 payload["max_tokens"] = self.max_tokens
+                # Gemini 4 is served only from global, us or eu; without a
+                # location LiteLLM would use VERTEXAI_LOCATION or us-central1.
+                # Other models keep that deployment-chosen location.
+                if gemini4_policy.is_gemini4(self.model_name):
+                    location = ModelConfigs.get_vertex_location(self.model_name)
+                    if location:
+                        payload["vertex_location"] = location
             if response_format:
                 payload["response_format"] = response_format
 
-            # Handle API key scenarios
+            # Handle API key scenarios. The Gemini 4 policy runs in each branch
+            # after the provider is pinned, so a saved key's bare model id is
+            # never rewritten to another provider's.
             if isinstance(self.api_key, dict):
                 provider_str = provider or ""
                 if not provider_str.strip():
@@ -2464,6 +2516,9 @@ class LLM:
                         raise CustomModelCredentialError(API_KEY_REQUIRED)
                     payload.update(key_fields)
 
+                payload = gemini4_policy.apply_gemini4_policy(
+                    payload, thinking_level=getattr(self, "thinking_level", None)
+                )
                 # Last check on what LiteLLM receives, by the provider it
                 # will use; a custom endpoint model never goes through here.
                 check_litellm_payload_credentials(
@@ -2490,12 +2545,18 @@ class LLM:
                             payload["model"] = f"openai/{payload.get('model', '')}"
                     else:
                         payload["custom_llm_provider"] = provider
+                    payload = gemini4_policy.apply_gemini4_policy(
+                        payload, thinking_level=getattr(self, "thinking_level", None)
+                    )
                     check_litellm_payload_credentials(
                         {**payload, "api_key": self.api_key},
                         provider,
                         org_credential=True,
                     )
                 else:
+                    payload = gemini4_policy.apply_gemini4_policy(
+                        payload, thinking_level=getattr(self, "thinking_level", None)
+                    )
                     check_litellm_payload_credentials(
                         {**payload, "api_key": self.api_key}, provider
                     )

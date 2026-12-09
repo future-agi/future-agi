@@ -11,4 +11,5 @@ setup(
     install_requires=["dspy", "openai==1.55.3", "chromadb", "sentence-transformers"],
     extras_require={},
     packages=find_packages(exclude=("archive", "configs", "experiments", "tests")),
+    package_data={"core.utils": ["platform-gemini.json"]},
 )
