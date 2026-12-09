@@ -4,7 +4,9 @@ import os
 import re
 import traceback
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import update_wrapper
 from typing import Any
 
 import chevron
@@ -17,8 +19,10 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
+from jinja2.filters import do_format
 from jinja2.runtime import Context
-from jinja2.sandbox import SandboxedEnvironment
+from jinja2.sandbox import SandboxedEnvironment, SandboxedFormatter
+from markupsafe import EscapeFormatter, Markup, soft_str
 from rest_framework import viewsets
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -556,25 +560,132 @@ DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 
 _MAX_JINJA_RENDER_CHARS = 1_000_000
 
+# Values whose size grows with "+" and "*" in a template.
+_SIZED_VALUE_TYPES = (str, list, tuple)
+# The part of a printf-style conversion after "%" and any "(key)":
+# flags, width, precision, length modifier and conversion character.
+_PRINTF_CONVERSION = re.compile(
+    r"[-+ #0]*(\*|[0-9]+)?(?:\.(\*|[0-9]*))?[hlL]?(.?)", re.DOTALL
+)
+_FORMAT_SPEC_NUMBER = re.compile(r"\d+")
+
 
 class PromptRenderLimitError(ValueError):
     def __init__(self) -> None:
         super().__init__(f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters.")
 
 
+def _check_render_size(size: int) -> None:
+    if size > _MAX_JINJA_RENDER_CHARS:
+        raise PromptRenderLimitError()
+
+
+def _check_render_size_text(digits: str) -> None:
+    """Check a width or precision written as digits in a format string."""
+    digits = digits.lstrip("0")
+    if len(digits) > len(str(_MAX_JINJA_RENDER_CHARS)):
+        raise PromptRenderLimitError()
+    _check_render_size(int(digits or "0"))
+
+
+def _check_printf_widths(template: str, values: Any) -> None:
+    """Keep printf-style widths and precisions within the render limit."""
+    args = values if isinstance(values, tuple) else (values,)
+    arg_index = 0
+    start = template.find("%")
+    while start >= 0:
+        position = start + 1
+        if template.startswith("(", position):
+            # Mapping key: skip to its matching close parenthesis.
+            depth = 0
+            while position < len(template):
+                if template[position] == "(":
+                    depth += 1
+                elif template[position] == ")":
+                    depth -= 1
+                position += 1
+                if not depth:
+                    break
+        match = _PRINTF_CONVERSION.match(template, position)
+        if match is None:
+            return
+        width, precision, conversion = match.groups()
+        for size in (width, precision):
+            if size == "*":
+                star_value = args[arg_index] if arg_index < len(args) else None
+                if isinstance(star_value, int):
+                    _check_render_size(abs(star_value))
+                arg_index += 1
+            elif size:
+                _check_render_size_text(size)
+        if conversion != "%":
+            arg_index += 1
+        start = template.find("%", match.end())
+
+
+def _bounded_format_filter(value: Any, *args: Any, **kwargs: Any) -> str:
+    _check_printf_widths(soft_str(value), kwargs or args)
+    return do_format(value, *args, **kwargs)
+
+
+class _BoundedFormatter(SandboxedFormatter):
+    """Sandboxed str.format with widths and precisions within the limit."""
+
+    def format_field(self, value: Any, format_spec: str) -> Any:
+        for digits in _FORMAT_SPEC_NUMBER.findall(str(format_spec)):
+            _check_render_size_text(digits)
+        return super().format_field(value, format_spec)
+
+
+class _BoundedEscapeFormatter(_BoundedFormatter, EscapeFormatter):
+    pass
+
+
 class _PromptSandbox(SandboxedEnvironment):
-    intercepted_binops = frozenset({"*"})
+    """Sandbox that keeps values built by a template within the render limit."""
+
+    intercepted_binops = frozenset({"*", "+", "%"})
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.filters["format"] = _bounded_format_filter
 
     def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
         if operator == "*":
-            text, count = (right, left) if isinstance(right, str) else (left, right)
-            if (
-                isinstance(text, str)
-                and isinstance(count, int)
-                and len(text) * count > _MAX_JINJA_RENDER_CHARS
-            ):
-                raise PromptRenderLimitError()
+            value, count = left, right
+            if isinstance(right, _SIZED_VALUE_TYPES):
+                value, count = right, left
+            if isinstance(value, _SIZED_VALUE_TYPES) and isinstance(count, int):
+                _check_render_size(len(value) * count)
+        elif operator == "+":
+            if all(isinstance(side, _SIZED_VALUE_TYPES) for side in (left, right)):
+                _check_render_size(len(left) + len(right))
+        elif operator == "%" and isinstance(left, str):
+            _check_printf_widths(left, right)
+        elif operator == "%" and isinstance(left, (bytes, bytearray)):
+            # latin-1 maps each byte to one character, so positions match.
+            _check_printf_widths(left.decode("latin-1"), right)
         return super().call_binop(context, operator, left, right)
+
+    def wrap_str_format(self, value: Any) -> Callable[..., str] | None:
+        if super().wrap_str_format(value) is None:
+            return None
+        template: str = value.__self__
+        formatter = (
+            _BoundedEscapeFormatter(self, escape=template.escape)
+            if isinstance(template, Markup)
+            else _BoundedFormatter(self)
+        )
+        is_format_map = value.__name__ == "format_map"
+
+        def wrapper(*args: Any, **kwargs: Any) -> str:
+            if not is_format_map:
+                return type(template)(formatter.vformat(template, args, kwargs))
+            if kwargs or len(args) != 1:
+                raise TypeError("format_map() takes exactly one argument")
+            return type(template)(formatter.vformat(template, (), args[0]))
+
+        return update_wrapper(wrapper, value)
 
 
 _jinja2_env = _PromptSandbox()
@@ -2094,7 +2205,6 @@ class PreviewRunPromptColumnView(APIView):
                 provider=provider,
             )
 
-            run_prompt_config = config.get("run_prompt_config", {})
             responses = []
             value_infos: dict[str, Any] = {"metadata": {"usage": {}, "cost": {}}}
             for row in rows:
@@ -2106,7 +2216,6 @@ class PreviewRunPromptColumnView(APIView):
                         row_id=row.id,
                         col_id=None,
                         model_name=config.get("model", ""),
-                        template_format=run_prompt_config.get("template_format"),
                     )
                     if output_format != "audio":
                         messages = remove_empty_text_from_messages(messages)
@@ -2124,12 +2233,13 @@ class PreviewRunPromptColumnView(APIView):
                         tool_choice=config.get("tool_choice"),
                         tools=tools_config,
                         output_format=config.get("output_format", "string"),
-                        run_prompt_config=run_prompt_config,
+                        run_prompt_config=config.get("run_prompt_config"),
                         workspace_id=workspace_id,
                     )
                     response, value_infos = run_prompt.litellm_response()
 
                     # Check if showReasoningProcess is enabled to include thinking content
+                    run_prompt_config = config.get("run_prompt_config", {})
                     reasoning_config = run_prompt_config.get("reasoning", {})
                     show_reasoning = reasoning_config.get(
                         "showReasoningProcess"

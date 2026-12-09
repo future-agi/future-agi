@@ -4,10 +4,117 @@ import pytest
 
 from model_hub.views import run_prompt
 
+# Each over-limit template below emits at most two characters, so only the
+# bound on the value it builds can reject it.
+VALUES = {"word": "abcde", "items": [1, 2, 3, 4, 5], "row": (1, 2, 3, 4, 5)}
+
 
 @pytest.fixture(autouse=True)
 def small_render_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(run_prompt, "_MAX_JINJA_RENDER_CHARS", 8)
+
+
+def assert_over_limit(template: str) -> None:
+    with pytest.raises(run_prompt.PromptRenderLimitError):
+        run_prompt.render_template(template, VALUES)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param("{% set s = word + word %}", id="str-set"),
+        pytest.param("{{ ('abcde' + 'abcd') | length }}", id="str-literal"),
+        pytest.param("{{ (items + items) | length }}", id="list"),
+        pytest.param(
+            "{{ ([1, 2, 3, 4, 5] + [6, 7, 8, 9]) | length }}", id="list-literal"
+        ),
+        pytest.param("{{ (row + row) | length }}", id="tuple"),
+        pytest.param(
+            "{{ ((1, 2, 3, 4, 5) + (6, 7, 8, 9)) | length }}", id="tuple-literal"
+        ),
+    ],
+)
+def test_concatenated_value_must_fit(template: str) -> None:
+    assert_over_limit(template)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param("{{ (items * 2) | length }}", id="list"),
+        pytest.param("{{ (2 * items) | length }}", id="count-first-list"),
+        pytest.param("{{ ([0] * 9) | length }}", id="list-literal"),
+        pytest.param("{{ ((range(5) | list) * 2) | length }}", id="range-list"),
+        pytest.param("{{ (row * 2) | length }}", id="tuple"),
+        pytest.param("{{ (2 * row) | length }}", id="count-first-tuple"),
+        pytest.param("{{ ((0,) * 9) | length }}", id="tuple-literal"),
+    ],
+)
+def test_repeated_sequence_must_fit(template: str) -> None:
+    assert_over_limit(template)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param("{{ ('%9s' % word) | length }}", id="width"),
+        pytest.param("{{ ('%9s' % 'abcde') | length }}", id="width-literal"),
+        pytest.param("{{ ('%*s' % (9, word)) | length }}", id="star-width"),
+        pytest.param("{{ ('%*s' % (-9, word)) | length }}", id="negative-star-width"),
+        pytest.param("{{ ('%.9d' % 1) | length }}", id="precision"),
+        pytest.param("{{ ('%(w)9s' % {'w': word}) | length }}", id="mapping-key"),
+        pytest.param("{{ ('%9s' | format(word)) | length }}", id="filter"),
+        pytest.param("{{ ('%9s' | format('abcde')) | length }}", id="filter-literal"),
+        pytest.param("{{ ('%9d'.encode() % 1) | length }}", id="bytes-width"),
+    ],
+)
+def test_printf_width_must_fit(template: str) -> None:
+    assert_over_limit(template)
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param("{{ ('{:>9}'.format(word)) | length }}", id="width"),
+        pytest.param("{{ ('{:>9}'.format('abcde')) | length }}", id="width-literal"),
+        pytest.param("{{ ('{:>{w}}'.format(word, w=9)) | length }}", id="nested-width"),
+        pytest.param("{{ ('{:.9f}'.format(1)) | length }}", id="precision"),
+        pytest.param(
+            "{{ ('{w:>9}'.format_map({'w': word})) | length }}", id="format-map"
+        ),
+        pytest.param("{{ (('{:>9}' | safe).format(word)) | length }}", id="markup"),
+    ],
+)
+def test_format_spec_width_must_fit(template: str) -> None:
+    assert_over_limit(template)
+
+
+@pytest.mark.parametrize(
+    "template,expected",
+    [
+        ("{{ word + 'xyz' }}", "abcdexyz"),
+        ("{{ (items + [6, 7, 8]) | length }}", "8"),
+        ("{{ (row + (6, 7, 8)) | length }}", "8"),
+        ("{{ ([0, 1] * 4) | length }}", "8"),
+        ("{{ (4 * (0, 1)) | length }}", "8"),
+        ("{{ '%8s' % word }}", "   abcde"),
+        ("{{ '%*s' % (8, word) }}", "   abcde"),
+        ("{{ '%.2f' % 1 }}", "1.00"),
+        ("{{ '%(w)s!' % {'w': word} }}", "abcde!"),
+        ("{{ '100%%' % () }}", "100%"),
+        ("{{ ('%8d'.encode() % 1) | length }}", "8"),
+        ("{{ '%8s' | format(word) }}", "   abcde"),
+        ("{{ '{:>8}'.format(word) }}", "   abcde"),
+        ("{{ '{:>{w}}'.format(word, w=8) }}", "   abcde"),
+        ("{{ '{w:>8}'.format_map({'w': word}) }}", "   abcde"),
+        ("{{ ('{:>8}' | safe).format(word) }}", "   abcde"),
+        ("{{ 7 % 3 }}", "1"),
+        ("{{ 2 + 3 }}", "5"),
+        ("{{ 2 * 3 }}", "6"),
+    ],
+)
+def test_values_within_limit_render_unchanged(template: str, expected: str) -> None:
+    assert run_prompt.render_template(template, VALUES) == expected
 
 
 def test_string_repetition_accepts_exact_character_limit() -> None:

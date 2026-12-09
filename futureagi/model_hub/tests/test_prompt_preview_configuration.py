@@ -146,37 +146,29 @@ def test_supported_model_preserves_generated_rows(
     assert_no_error_logs(logs)
 
 
-@pytest.mark.parametrize(
-    "template_format,expected",
-    [
-        ("mustache", COMPLETED),
-        ("f-string", COMPLETED),
-        ("jinja2", "Prompt exceeds 8 characters."),
-    ],
-)
-def test_preview_applies_character_limit_only_to_jinja(
+@pytest.mark.parametrize("template_format", [None, "mustache", "f-string", "jinja2"])
+def test_preview_renders_with_default_template_format(
     auth_client,
     preview_dataset,
     provider_key,
     provider,
     monkeypatch,
     template_format,
-    expected,
 ) -> None:
+    # Preview renders every prompt with the default Jinja renderer, whatever
+    # template format the request names, so the Jinja character limit applies.
     monkeypatch.setattr(run_prompt, "_MAX_JINJA_RENDER_CHARS", 8)
     body = payload(preview_dataset)
-    body["config"]["run_prompt_config"] = {"template_format": template_format}
+    if template_format is not None:
+        body["config"]["run_prompt_config"] = {"template_format": template_format}
     body["config"]["messages"][0]["content"][0]["text"] = "abcdefghi"
 
     with capture_logs() as logs:
         response = auth_client.post(URL, body, format="json")
 
     assert response.status_code == 200, response.json()
-    assert response.json()["result"]["responses"] == [expected]
-    if template_format == "jinja2":
-        provider.assert_not_called()
-    else:
-        provider.assert_called_once()
+    assert response.json()["result"]["responses"] == ["Prompt exceeds 8 characters."]
+    provider.assert_not_called()
     assert_no_error_logs(logs)
 
 
