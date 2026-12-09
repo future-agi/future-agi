@@ -442,7 +442,9 @@ export const VERSIONS_COPY = {
       tested: "being tested",
       latest: "latest",
       draft: "draft",
+      validating: "validating",
     },
+    unsaved: "unsaved changes",
   },
 };
 

@@ -99,6 +99,7 @@ vi.mock("src/sections/projects/observePopulation", async (importOriginal) => ({
 }));
 
 import InsightsView from "../InsightsView";
+import { CATEGORY_PALETTE } from "../insightsDistribution";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import {
   presetWindow,
@@ -285,6 +286,53 @@ afterEach(() => {
 });
 
 describe("InsightsView", () => {
+  it("shows the same swatch for each tied topic on the card and report", async () => {
+    const distribution = [...sessionsConfig.latest_run.distribution]
+      .sort((a, b) => b.name.localeCompare(a.name))
+      .map((item) => ({ ...item, count: 24, share: 1 / 3 }));
+    const latest = { ...sessionsConfig.latest_run, distribution };
+    const config = {
+      ...sessionsConfig,
+      taxonomy: {},
+      has_taxonomy: false,
+      latest_run: latest,
+    };
+    const run = runFixture.result;
+    const categories = run.result.categories.map((c) =>
+      c.level === 1
+        ? { ...c, stats: { ...c.stats, count: 24, share: 1 / 3 } }
+        : c,
+    );
+    const base = mocks.readQuery.getMockImplementation();
+    mocks.readQuery.mockImplementation((url, options) => {
+      if (url === "/tracer/insights/configs/") return ok({ configs: [config] });
+      if (url === `/tracer/insights/configs/${CONFIG_ID}/`)
+        return ok({ ...config, runs: [latest] });
+      if (url === `/tracer/insights/runs/${RUN_ID}/`)
+        return ok({ ...run, result: { ...run.result, categories } });
+      return base(url, options);
+    });
+
+    renderAt(`?report=${CONFIG_ID}`);
+    const card = await screen.findByRole("link", {
+      name: `Open report ${config.name}`,
+    });
+    const chart = await screen.findByRole("region", {
+      name: "Category share across runs",
+    });
+    const swatch = (view, name) =>
+      within(view).getByText(name).closest("li").querySelector("[aria-hidden]");
+    [...distribution].reverse().forEach(({ name }, slot) => {
+      const reportSwatch = swatch(chart, name);
+      expect(reportSwatch).toHaveStyle({
+        backgroundColor: CATEGORY_PALETTE.light[slot],
+      });
+      expect(swatch(card, name)).toHaveStyle({
+        backgroundColor: getComputedStyle(reportSwatch).backgroundColor,
+      });
+    });
+  });
+
   it.each(["completed", "failed"])(
     "renders a running report entering %s and stops polling",
     async (outcome) => {
@@ -1136,6 +1184,28 @@ describe("InsightsView", () => {
     expect(
       within(card).getByText(/no\. a human\. agent\. representative/),
     ).toBeInTheDocument();
+  });
+
+  it("renders the page and its citation preview as blocked boxes for Session Replay", async () => {
+    mocks.enriched = true;
+    renderAt(`?report=${CONFIG_ID}`);
+    const [chip] = await screen.findAllByRole("button", {
+      name: "Open example 11",
+    });
+    const root = chip.closest("[data-sentry-block]");
+    expect(root).toContainElement(document.getElementById("insights-pane"));
+    fireEvent.mouseEnter(chip);
+    const card = await waitFor(() => {
+      const found = screen
+        .getAllByRole("tooltip")
+        .find((el) => el.textContent.includes("Click to open the example"));
+      expect(found).toBeTruthy();
+      return found;
+    });
+    // The preview is portalled out of the page root and blocked on its own.
+    const portal = card.closest("[data-sentry-block]");
+    expect(root.contains(portal)).toBe(false);
+    expect(portal.parentElement).toBe(document.body);
   });
 
   it("expands a category into its subcategories", async () => {

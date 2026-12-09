@@ -152,7 +152,7 @@ describe("RunDetail run cost header and stopped banner", () => {
     renderRunDetail();
 
     const costBtn = screen.getByTestId("run-header-cost");
-    expect(costBtn).toHaveTextContent("425 credits · final");
+    expect(costBtn).toHaveTextContent("425 credits · final · limit 500");
     expect(screen.getByTestId("stopped-at-limit-banner")).toHaveTextContent(
       "Stopped at limit · 6 calls not started, not charged",
     );
@@ -172,5 +172,44 @@ describe("RunDetail run cost header and stopped banner", () => {
 
     expect(screen.queryByTestId("run-header-cost")).toBeNull();
     expect(screen.queryByTestId("stopped-at-limit-banner")).toBeNull();
+  });
+
+  it("omits the run limit suffix in header when max_credits is null", () => {
+    runDetailState.identity = makeIdentity({
+      ...costDetailState.data!,
+      max_credits: null,
+      limit_reached_at: null,
+      stopped_by: null,
+    });
+    renderRunDetail();
+
+    const costBtn = screen.getByTestId("run-header-cost");
+    expect(costBtn).toHaveTextContent("425 credits · final");
+    expect(costBtn).not.toHaveTextContent(/limit/);
+  });
+
+  it("surfaces the run limit in header even when credits are unavailable", () => {
+    runDetailState.identity = makeIdentity({
+      ...costDetailState.data!,
+      credits: null,
+      max_credits: 5000,
+    });
+    renderRunDetail();
+
+    expect(screen.getByTestId("run-header-cost")).toHaveTextContent(
+      "Cost unavailable · limit 5,000",
+    );
+  });
+
+  it("formats numeric-string max_credits without falling back to limit 0", () => {
+    runDetailState.identity = makeIdentity({
+      ...costDetailState.data!,
+      max_credits: "500" as unknown as number,
+    });
+    renderRunDetail();
+
+    expect(screen.getByTestId("run-header-cost")).toHaveTextContent(
+      "425 credits · final · limit 500",
+    );
   });
 });

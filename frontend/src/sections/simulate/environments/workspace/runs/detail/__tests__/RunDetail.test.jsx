@@ -249,6 +249,8 @@ function RunTraceTableStub({
   rerunDisabledReason,
   onRerunScenarios,
   onRerunInRun,
+  onAskCalls,
+  askDisabledReason,
 }) {
   useEffect(() => {
     onQueryChange?.(TABLE_QUERY);
@@ -283,6 +285,12 @@ function RunTraceTableStub({
           rerun ticked
         </button>
       )}
+      {onAskCalls && (
+        <button type="button" onClick={() => onAskCalls(["c2", "c3"])}>
+          ask ticked
+        </button>
+      )}
+      <span>{`ask-off:${askDisabledReason ?? "-"}`}</span>
       {onRerunInRun && <span>rerun-in-run</span>}
       <button
         type="button"
@@ -305,6 +313,8 @@ RunTraceTableStub.propTypes = {
   rerunDisabledReason: PropTypes.string,
   onRerunScenarios: PropTypes.func,
   onRerunInRun: PropTypes.func,
+  onAskCalls: PropTypes.func,
+  askDisabledReason: PropTypes.string,
 };
 vi.mock("../trace/RunTraceTable", () => ({ default: RunTraceTableStub }));
 vi.mock("../CallDrawer", () => ({
@@ -327,7 +337,17 @@ RunAnalyticsStub.propTypes = {
 };
 vi.mock("../RunAnalytics", () => ({ default: RunAnalyticsStub }));
 vi.mock("../evaluate/EvaluateTab", () => ({
-  default: () => <div>evaluate tab</div>,
+  default: ({ askFor, onAskCallsUsed }) => (
+    <div>
+      evaluate tab
+      <span>{`ask-for:${askFor ? askFor.callIds.join(",") : "-"}`}</span>
+      {onAskCallsUsed && (
+        <button type="button" onClick={onAskCallsUsed}>
+          ask used
+        </button>
+      )}
+    </div>
+  ),
 }));
 
 function CallDrawerStub({
@@ -707,7 +727,8 @@ describe("RunDetail", () => {
     });
     renderDetail();
     const user = userEvent.setup();
-    const subLine = screen.getByText(/^agent v2 · env v2/);
+    // It names the scenarios version too: that is what often changes between runs.
+    const subLine = screen.getByText(/^agent v2 · env v2 · scenarios v3/);
     expect(subLine).toHaveAttribute("tabindex", "0");
     // The hover text describes it; it must not replace the visible name.
     expect(subLine).not.toHaveAttribute("aria-label");
@@ -2726,5 +2747,66 @@ describe("RunDetail Fix with your coding agent", () => {
     expect(
       Array.from(drawer.querySelectorAll("button")).map((b) => b.textContent),
     ).not.toContain(NAME);
+  });
+});
+
+describe("RunDetail — asking about ticked calls", () => {
+  // C1
+  it("asks about the ticked calls on the Evaluate tab", async () => {
+    const user = userEvent.setup();
+    renderDetail();
+
+    await user.click(screen.getByRole("button", { name: "ask ticked" }));
+
+    expect(screen.getByRole("tab", { name: "Evaluate" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("ask-for:c2,c3")).toBeInTheDocument();
+  });
+
+  // C2
+  it("clears the held calls once an ask on them launches", async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    await user.click(screen.getByRole("button", { name: "ask ticked" }));
+
+    await user.click(screen.getByRole("button", { name: "ask used" }));
+
+    expect(screen.getByText("ask-for:-")).toBeInTheDocument();
+  });
+
+  // C3 (guard: passes on the base). The table gets neither re-run nor asking on a check run.
+  it("a check run hands the table no re-run and no ticked-calls question", () => {
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, fixRun: { id: "check", label: "check" } },
+      stats: STATS,
+    });
+    renderDetail({ onStartRun: vi.fn() });
+
+    expect(screen.queryByRole("button", { name: "rerun ticked" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "ask ticked" })).toBeNull();
+  });
+
+  // C4 (guard: passes on the base)
+  it("a run with no Evaluate tab offers no ticked-calls question", () => {
+    renderDetail({ backed: false });
+
+    expect(screen.queryByRole("button", { name: "ask ticked" })).toBeNull();
+  });
+
+  // C5
+  it("gives the table's question the Evaluate tab's reason, not re-run's", () => {
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, status: "running" },
+      stats: STATS,
+    });
+    renderDetail();
+
+    expect(
+      screen.getByText(
+        "ask-off:Wait for this run to finish before asking about its trials.",
+      ),
+    ).toBeInTheDocument();
   });
 });

@@ -278,6 +278,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
     },
     health: {
       "/health/": ["get"],
+      "/health/auth/": ["get"],
     },
     integrations: {
       "/integrations/connections/": ["get", "post"],
@@ -1264,6 +1265,18 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["get"],
       "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": [
+        "get",
+      ],
+      "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/imported/": [
+        "get",
+      ],
       "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
       "/simulate/api/harness-environments/{id}/files/": ["post"],
       "/simulate/api/harness-environments/{id}/files/role/": ["post"],
@@ -1438,6 +1451,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/personas/workspace/": ["get"],
       "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
       "/simulate/api/personas/{id}/duplicate/": ["post"],
+      "/simulate/api/rl/v1/evaluations/": ["post"],
+      "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
       "/simulate/api/rl/v1/runs/": ["post"],
       "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
       "/simulate/api/run-policy/": ["get", "put"],
@@ -1835,6 +1850,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/users/get_code_example/": ["get"],
       "/tracer/v1/health": ["get"],
       "/tracer/why/change-points/": ["post"],
+      "/tracer/why/compare/": ["post"],
       "/tracer/why/events/": ["get"],
       "/tracer/why/series/": ["post"],
     },
@@ -2167,6 +2183,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/falcon-ai/skills/": ["get", "post"],
   "/falcon-ai/skills/{skill_id}/": ["delete", "get", "patch"],
   "/health/": ["get"],
+  "/health/auth/": ["get"],
   "/integrations/connections/": ["get", "post"],
   "/integrations/connections/validate/": ["post"],
   "/integrations/connections/{connection_id}/repositories/": ["get"],
@@ -3091,6 +3108,17 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["get"],
   "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": [
+    "get",
+  ],
+  "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/":
+    ["get"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/": [
+    "get",
+  ],
+  "/simulate/api/harness-environments/{id}/evidence-sources/imported/": ["get"],
   "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
   "/simulate/api/harness-environments/{id}/files/": ["post"],
   "/simulate/api/harness-environments/{id}/files/role/": ["post"],
@@ -3244,6 +3272,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/personas/workspace/": ["get"],
   "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
   "/simulate/api/personas/{id}/duplicate/": ["post"],
+  "/simulate/api/rl/v1/evaluations/": ["post"],
+  "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
   "/simulate/api/rl/v1/runs/": ["post"],
   "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
   "/simulate/api/run-policy/": ["get", "put"],
@@ -3631,6 +3661,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/users/get_code_example/": ["get"],
   "/tracer/v1/health": ["get"],
   "/tracer/why/change-points/": ["post"],
+  "/tracer/why/compare/": ["post"],
   "/tracer/why/events/": ["get"],
   "/tracer/why/series/": ["post"],
   "/usage/admin/custom-plan/": ["get", "post", "put"],
