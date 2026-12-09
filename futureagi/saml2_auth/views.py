@@ -1045,9 +1045,11 @@ class Auth0CallbackView(APIView):
             new_org = "false"
             query = request.validated_query_data
             if query.get("error") or not query.get("code"):
-                # This callback ends the sign-in without exchanging a code; its
+                # Exactly the callbacks that end without a code exchange: every
+                # branch below this guard raises before the token request. The
                 # login is read only so a Marketplace sign-up can return to its
-                # onboarding.
+                # onboarding; the one-time state is used up here and nowhere
+                # else on these paths.
                 login = _ended_oauth_login(request, "google")
             # An authorize error ends the sign-in before any code is exchanged,
             # even when a code came with it. A user who cancels Google's

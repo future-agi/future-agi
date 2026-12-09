@@ -1142,6 +1142,46 @@ def test_cancelled_marketplace_sign_up_returns_to_its_onboarding(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error,reason,message",
+    [
+        ("access_denied", "authorization_cancelled", views.OAUTH_CANCELLED_MESSAGE),
+        (
+            "interaction_required",
+            "authorization_incomplete",
+            views.OAUTH_INCOMPLETE_MESSAGE,
+        ),
+    ],
+)
+def test_authorize_error_with_a_code_returns_marketplace_sign_up_to_onboarding(
+    identity_server, view_log, marketplace_onboarding, error, reason, message
+):
+    token, _ = marketplace_onboarding
+    client = APIClient()
+    state = start_oauth_login(client, "google", onboarding_token=token)["state"]
+    # An authorize error ends the sign-in even when a code came with it.
+    response = client.get(
+        reverse(CALLBACK_ROUTES["google"]),
+        {"error": error, "code": "unused-code", "state": state},
+    )
+    query = _onboarding_redirect(response, token)
+    assert urlsafe_base64_decode(query["reason"][0]).decode() == message
+    assert query["reason_code"] == [reason]
+    # No code was exchanged.
+    assert identity_server["requests"] == []
+    assert token not in repr(view_log.calls)
+    assert _logged(view_log, "error") == []
+    assert _logged(view_log, "warning") == _denied("auth0", reason)
+    # The state was used once: the same callback again carries no token.
+    again = client.get(
+        reverse(CALLBACK_ROUTES["google"]),
+        {"error": error, "code": "unused-code", "state": state},
+    )
+    _login_page_refusal(again, token)
+    assert identity_server["requests"] == []
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("provider", ["google", "github"])
 @pytest.mark.parametrize("case", ["other-browser", "forged", "missing"])
 def test_cancel_returns_no_onboarding_token_to_a_browser_that_did_not_start_it(
