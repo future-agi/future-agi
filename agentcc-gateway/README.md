@@ -17,7 +17,7 @@ Route · cache · govern · guard · observe. Single Go binary. Drop-in OpenAI A
 
 <p>
   <a href="https://github.com/future-agi/future-agi/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square" alt="Apache 2.0"></a>
-  <a href="../LICENSE"><img src="https://img.shields.io/badge/built%20with-Go%201.25-00ADD8?style=flat-square&logo=go" alt="Go 1.25"></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/built%20with-Go%201.26-00ADD8?style=flat-square&logo=go" alt="Go 1.26"></a>
   <a href="https://docs.futureagi.com/docs/prism"><img src="https://img.shields.io/badge/docs-docs.futureagi.com-fafafa?style=flat-square" alt="Docs"></a>
   <a href="https://discord.com/invite/n2tCUKBkAw"><img src="https://img.shields.io/badge/community-Discord-5865F2?style=flat-square" alt="Discord"></a>
 </p>
@@ -99,7 +99,7 @@ curl http://localhost:8080/v1/chat/completions \
   }'
 ```
 
-<details><summary><b>Run from source (Go 1.25+)</b></summary>
+<details><summary><b>Run from source (Go 1.26+)</b></summary>
 
 ```bash
 git clone https://github.com/future-agi/future-agi.git
@@ -382,6 +382,24 @@ Malformed or missing expressions and validation patterns that cannot compile are
 also unsupported for blocking speech checks: admission returns HTTP 403
 `realtime_guardrail_unsupported`, with no vendor dial. Legacy HTTP checker behavior
 is unchanged by these realtime readiness checks.
+
+A session is bound to one revision of the organization's guardrail config. While
+that config is between revisions (a change has reached the gateway but its new
+checks are not yet built and serving, or their build is failing), a new session
+is refused before the vendor dial with HTTP 503, error type `guardrail_error`, code
+`guardrail_config_updating` and `Retry-After: 1`. Nothing has reached the vendor,
+so the refusal is retryable: reconnect after the `Retry-After` delay. The delay is
+fixed; while a build keeps failing, the refusal repeats until a build of the
+current config succeeds, so clients should back off between attempts. Once a newer
+revision is serving and changes what an open session binds (its organization
+checks, its key's Enforce Block checks, or the `fail_open` and `timeout_ms`
+settings those use), the session's next frame in either direction closes with
+WebSocket 1008 and reason `guardrail_unavailable`; reconnect to bind the new
+revision. Changes to anything else, such as another key's policies, leave open
+sessions running. One case ends a session without a config change: a session
+bound while one of its checks could not be built runs without that check (for a
+blocking check this happens only with `fail_open`), and it closes the same way
+once that check builds and is serving, so that a reconnect binds it.
 
 | Protocol | Inspectable direction and boundary |
 |---|---|
@@ -794,7 +812,7 @@ One gateway HTTP endpoint, each provider's native protocol preserved — we don'
 | **Cohere** | Cohere · AWS Bedrock (Cohere) | — | command-R family, embed-v3, rerank-3 |
 | **System One** (`systemone`, alias `typesafe`) | TypeSafe (Jev) · Perplexity Decider | any System One endpoint: Microsoft Foundry, Strands, vLLM | `noul` / `choice` / `score` questions and any new type passed through untouched, vendor-reported usage |
 | **Google (gauth)** | Vertex, Gemini, PaLM | — | service-account + workload-identity auth flows |
-| **Deepgram** (`api_format: deepgram`) | Deepgram | — | streaming speech-to-text and Aura text-to-speech over Deepgram's own WebSocket API |
+| **Deepgram** (`api_format: deepgram`) | Deepgram | — | streaming speech-to-text and Aura text-to-speech over Deepgram's own WebSocket API · pre-recorded transcription on `/v1/audio/transcriptions` and Aura synthesis on `/v1/audio/speech` (`model: deepgram/aura-2`, `voice: thalia-en`) |
 | **Cartesia** (`api_format: cartesia`) | Cartesia | — | streaming Sonic text-to-speech and Ink speech-to-text over Cartesia's own WebSocket API |
 
 Add a new provider with ~30 lines of YAML — no code changes. See [`config.example.yaml`](./config.example.yaml).

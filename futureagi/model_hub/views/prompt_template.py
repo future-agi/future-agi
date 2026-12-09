@@ -57,6 +57,10 @@ from rest_framework.views import APIView
 from accounts.models import User
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    UnavailableModelError,
+    unavailable_model_message,
+)
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from analytics.utils import (
     MixpanelEvents,
@@ -126,7 +130,12 @@ from model_hub.serializers.prompt_template import (
     UserResponseSchemaSerializer,
     VersionDefaultSerializer,
 )
-from model_hub.services.prompt_placeholder import validate_and_parse_placeholder
+from model_hub.services.prompt_placeholder import (
+    PlaceholderValidationError,
+    parse_placeholder_bindings,
+    stored_binding_map,
+    validate_placeholder_bindings,
+)
 from model_hub.services.prompt_service import (
     delete_prompt_template,
     set_default_prompt_version,
@@ -151,7 +160,6 @@ from model_hub.utils.workspace_scope import (
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-from tfc.settings.settings import BASE_URL
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
@@ -172,6 +180,7 @@ from tfc.utils.storage import (
     upload_image_to_s3,
     upload_key_prefix,
 )
+from tracer.utils.sdk_urls import sdk_api_url
 
 logger = structlog.get_logger(__name__)
 
@@ -1499,9 +1508,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             variable_names = request.data.get("variable_names", {})
             source = request.data.get("source", "prompt")
             evaluation_configs = request.data.get("evaluation_configs", [])
-            is_run = request.data.get("is_run", False)
+            is_run = request.validated_data.get("is_run", False)
             run_index = request.data.get("run_index", None)
-            placeholders = request.data.get("placeholders", {})
+            placeholders = request.validated_data.get("placeholders", {})
 
             if (
                 PromptTemplate.objects.filter(
@@ -1525,15 +1534,30 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     deleted=False,
                 ).order_by("created_at")
             )
+            parent_bindings = stored_binding_map(parent_template.placeholders)
+            version_bindings = [
+                stored_binding_map(row.placeholders) for row in executions
+            ]
+            try:
+                validate_placeholder_bindings(
+                    placeholders, [parent_bindings, *version_bindings]
+                )
+            except PlaceholderValidationError as exc:
+                logger.warning("Invalid request prompt placeholders", reason=str(exc))
+                return self._gm.bad_request({"placeholders": [str(exc)]})
+
+            # Null behaves like omission, but the dataset save modal stores [] as sent.
+            if placeholders is None:
+                placeholders = {}
             execution_map = {obj.template_version: obj for obj in executions}
             all_variables = {}
             all_placeholders = {}
-            for execution in executions:
+            for execution, bindings in zip(executions, version_bindings, strict=True):
                 all_variables.update(execution.variable_names)
-                if execution.placeholders and len(execution.placeholders) > 0:
-                    all_placeholders.update(execution.placeholders)
+                all_placeholders.update(bindings)
             all_variables.update(variable_names)
-            all_placeholders.update(placeholders)
+            if placeholders:
+                all_placeholders.update(placeholders)
 
             if version_to_run:
                 execution = execution_map.get(version_to_run)
@@ -1906,6 +1930,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 total_iterations=total_iterations,
             )
 
+        def run_error_result(message):
+            if not is_sdk:
+                ws_manager.send_error_message(
+                    template_id=str(template.id),
+                    version=version_to_run or execution.template_version,
+                    error=message,
+                    result_index=run_index if run_index is not None else 0,
+                    num_results=1,
+                )
+            return {"responses": [message], "evaluations": [None]}
+
         try:
             responses = []
             value_infos = []
@@ -1918,15 +1953,18 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             max_len = max(
                 (len(values) for values in variable_names.values()), default=1
             )
-            parsed_placeholder_messages = []
-            placeholders = execution.placeholders
-            if placeholders:
-                for _placeholder_name, placeholder_messages in placeholders.items():
-                    if len(placeholder_messages) > 0:
-                        parsed_messages = validate_and_parse_placeholder(
-                            placeholder_messages
-                        )
-                        parsed_placeholder_messages.extend(parsed_messages)
+            try:
+                parsed_placeholder_messages = parse_placeholder_bindings(
+                    execution.placeholders
+                )
+            except PlaceholderValidationError as exc:
+                logger.warning(
+                    "Invalid stored prompt placeholders",
+                    template_id=str(template.id),
+                    version_id=str(execution.id),
+                    reason=str(exc),
+                )
+                return run_error_result(str(exc))
 
             # If run_index is specified, only process that specific index
             # Otherwise, process all indices
@@ -2092,6 +2130,24 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         execution.output = responses
                         execution.is_draft = False
 
+                except UnavailableModelError as exc:
+                    logger.warning("prompt_model_unavailable", result_index=i)
+                    message = unavailable_model_message(exc.model_name)
+                    if not is_sdk:
+                        ws_manager.send_error_message(
+                            template_id=str(template.id),
+                            version=execution.template_version,
+                            error=message,
+                            result_index=i,
+                            num_results=max_len,
+                        )
+                    if run_index is not None:
+                        responses[i] = message
+                    else:
+                        responses.append(message)
+                    execution.output = responses
+                    execution.is_draft = False
+                    execution.updated_at = timezone.now()
                 except Exception as e:
                     logger.exception(f"Error for index {i}: {e}")
                     if not is_sdk:
@@ -2141,21 +2197,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         except Exception as e:
             logger.exception(f"Error in run method: {e}")
-            responses = [str(e)]
-            value_infos = [None]
-            if not is_sdk:
-                result_index = run_index if run_index is not None else 0
-                num_results = 1 if run_index is not None else 1
-                ws_manager.send_error_message(
-                    template_id=str(template.id),
-                    version=(
-                        version_to_run if version_to_run else execution.template_version
-                    ),
-                    error=str(e),
-                    result_index=result_index,
-                    num_results=num_results,
-                )
-            return {"responses": responses, "evaluations": value_infos}
+            return run_error_result(str(e))
         finally:
             close_old_connections()
 
@@ -3774,9 +3816,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         """
         try:
             template = self.get_object()
-            api_url = (
-                f"{BASE_URL}/model-hub/prompt-templates/{template.id}/run_template/"
-            )
+            api_url = f"{sdk_api_url()}/model-hub/prompt-templates/{template.id}/run_template/"
             latest_version = (
                 PromptVersion.objects.filter(
                     original_template=template,

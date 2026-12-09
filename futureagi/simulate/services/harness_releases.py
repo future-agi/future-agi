@@ -18,11 +18,10 @@ import io
 import json
 import re
 import shlex
-import sqlite3
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -50,6 +49,13 @@ from simulate.models import (
     HostedAgentSpec,
     HostedHarnessJob,
     HostedHarnessScenario,
+)
+from simulate.services.harness_versioning.world_sqlite import (
+    UnquotableNameError,
+    open_world,
+    quoted,
+    table_columns,
+    table_names,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -355,13 +361,20 @@ def organization_agent_version(
     return version
 
 
+def scenario_origin(entry: dict[str, Any]) -> str:
+    """Benchmark tasks without a recorded origin belong to the base suite."""
+    origin = entry.get("origin")
+    return origin if isinstance(origin, str) else "base"
+
+
 def _suite_summary(
     suite: HarnessSuiteRelease, lock: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     scenarios = suite.manifest.get("scenarios") or []
     origins = {"base": 0, "specialized": 0, "custom": 0}
     for entry in scenarios:
-        origins[entry["origin"]] = origins.get(entry["origin"], 0) + 1
+        origin = scenario_origin(entry)
+        origins[origin] = origins.get(origin, 0) + 1
     return {
         "id": str(suite.id),
         "digest": suite.digest,
@@ -894,7 +907,7 @@ def _admitted_parallelism(payload: dict[str, Any]) -> int:
     )
     admitted = min(admitted, capacity.parallelism)
     if MODALITY.get(payload["agent"]["connector"]) == "voice":
-        admitted = min(admitted, runtime["cpu_units"])
+        admitted = min(admitted, capacity.cpu_units)
     return max(1, admitted)
 
 
@@ -2281,6 +2294,18 @@ _WORLD_SAMPLE_ROWS = 5
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
+@contextmanager
+def _world_names_readable() -> Iterator[None]:
+    """Refuse, as an invalid release, a world file naming a table no SQL statement can
+    carry (`world_sqlite.UnquotableNameError`); other SQLite errors pass through."""
+    try:
+        yield
+    except UnquotableNameError as exc:
+        raise _error(
+            "release_invalid", "The world database names a table no query can read."
+        ) from exc
+
+
 def template_source_columns(
     release: HarnessEnvironmentRelease,
 ) -> dict[str, list[tuple[str, str, int]]]:
@@ -2309,44 +2334,34 @@ def template_source_columns(
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(body)
         file.flush()
-        connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
-        try:
-            connection.execute("PRAGMA trusted_schema=OFF")
+        with _world_names_readable(), open_world(file.name) as connection:
             return {
-                table: list(
-                    connection.execute(
-                        'SELECT name, type, "notnull" OR pk FROM pragma_table_info(?)',
-                        (table,),
+                table: [
+                    (name, column_type, int(bool(notnull or pk)))
+                    for _, name, column_type, notnull, _, pk in table_columns(
+                        connection, table
                     )
-                )
-                for (table,) in connection.execute(
-                    "SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'"
-                )
+                ]
+                for table in table_names(connection, virtual=False)
                 if table not in _INTERNAL_TABLES
             }
-        finally:
-            connection.close()
 
 
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
-        connection = sqlite3.connect(f"file:{file.name}?mode=ro", uri=True)
-        try:
+        with _world_names_readable(), open_world(file.name) as connection:
             tables = []
-            for (name,) in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ):
+            for name in table_names(connection):
                 if name in _INTERNAL_TABLES:
                     continue
+                table = quoted(name)
                 cursor = connection.execute(
-                    f'SELECT * FROM "{name}" LIMIT {_WORLD_SAMPLE_ROWS}'
+                    f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
                 )
                 types = {
-                    row[1]: row[2] or "TEXT"
-                    for row in connection.execute(f'PRAGMA table_info("{name}")')
+                    row[1]: row[2] or "TEXT" for row in table_columns(connection, name)
                 }
                 tables.append(
                     {
@@ -2354,14 +2369,12 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
                         "columns": [column[0] for column in cursor.description],
                         "types": types,
                         "rows": connection.execute(
-                            f'SELECT count(*) FROM "{name}"'
+                            f"SELECT count(*) FROM {table}"  # noqa: S608
                         ).fetchone()[0],
                         "sample": [list(row) for row in cursor.fetchall()],
                     }
                 )
             return tables
-        finally:
-            connection.close()
 
 
 def _world_outputs(
@@ -2732,7 +2745,25 @@ def customization_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
         job.organization, template["environment"], template["suite"]
     )
     parked = parked_checkpoint(job)
-    if parked is not None:
+    resume_key = ((job.payload or {}).get("metadata") or {}).get(
+        "customization_resume_object_key"
+    )
+    if resume_key and parked is None:
+        from simulate.services.harness_designs import restorable_design_checkpoint
+
+        uploads = [
+            (
+                DESIGN_CHECKPOINT_PATH,
+                restorable_design_checkpoint(_download(resume_key)),
+            ),
+            *uploads,
+        ]
+        prepare_command = (
+            f"mkdir -p {AUTHORING_WORKSPACE} && "
+            f"tar -xzf {DESIGN_CHECKPOINT_PATH} -C {AUTHORING_WORKSPACE} && "
+            f"rm -f {DESIGN_CHECKPOINT_PATH} && {prepare_command}"
+        )
+    elif parked is not None:
         # A continued copy starts from the workspace it paused in: the design, its records and
         # the open question, put back before the control process opens the design.
         uploads = [(DESIGN_CHECKPOINT_PATH, _download(parked["object_key"])), *uploads]
@@ -2878,14 +2909,33 @@ def resuming_customization(job: HostedHarnessJob) -> bool:
     return bool(design.get("resume_from"))
 
 
+def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -> bool:
+    """A timed-out copy can resume only when its approved workspace was stored."""
+    if (
+        customization_of(job) is None
+        or job.deleted
+        or job.cancel_requested_at
+        or job.state != HostedHarnessJob.State.FAILED
+        or (job.failure or {}).get("code") != "design_unfinished"
+    ):
+        return False
+    if conversation is None:
+        from simulate.models import HostedHarnessConversation
+
+        conversation = HostedHarnessConversation.no_workspace_objects.filter(
+            job=job
+        ).first()
+    return bool(conversation and conversation.latest_workspace_object_key)
+
+
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
-    """Queue a parked copy to start again from its stored workspace, and say whether it was
-    queued now. A copy already continuing is left as it is; an ended one can't continue."""
+    """Resume a paused or checkpointed timed-out copy; an already queued copy is idempotent."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if customization_of(locked) is None:
             raise _error("customization_not_found", "copy not found", 404)
-        if locked.state != HostedHarnessJob.State.PARKED:
+        recovering = recoverable_customization(locked)
+        if locked.state != HostedHarnessJob.State.PARKED and not recovering:
             if locked.state in _TERMINAL_STATES or locked.cancel_requested_at:
                 raise _error(
                     "customization_not_parked",
@@ -2901,6 +2951,17 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})
+        if recovering:
+            from simulate.models import HostedHarnessConversation
+
+            conversation = HostedHarnessConversation.no_workspace_objects.get(
+                job=locked
+            )
+            metadata["customization_resume_object_key"] = (
+                conversation.latest_workspace_object_key
+            )
+            # A previous pause must not replace the newer validated-world checkpoint.
+            metadata.pop("customization_parked", None)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
         metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
@@ -2908,7 +2969,18 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
         locked.payload = payload
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = HostedHarnessJob.State.QUEUED
-        locked.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+        locked.failure = None
+        locked.terminal_at = None
+        locked.save(
+            update_fields=[
+                "payload",
+                "state",
+                "current_stage",
+                "failure",
+                "terminal_at",
+                "updated_at",
+            ]
+        )
     return locked, True
 
 

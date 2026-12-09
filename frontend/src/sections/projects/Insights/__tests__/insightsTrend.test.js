@@ -4,6 +4,7 @@ import {
   OTHER_COLOR,
   OTHER_ID,
   buildAreaSeries,
+  reportColorOrder,
 } from "../insightsDistribution";
 import { nearestIndex, tickLabels, trendGeometry } from "../insightsTrend";
 
@@ -56,6 +57,49 @@ describe("buildAreaSeries", () => {
       { id: "b", name: "Beta", color: CATEGORY_PALETTE.light[1] },
       { id: OTHER_ID, name: "Other", color: OTHER_COLOR.light, muted: true },
     ]);
+  });
+
+  it("keeps every hued topic named and coloured, then names history", () => {
+    const distribution = (ids) =>
+      [...ids].map((id, i) => ({ category_id: id, name: id, count: 5 - i }));
+    const oldest = run("old", "2026-10-01", distribution("ABCDE"));
+    const latest = run("new", "2026-10-02", distribution("FGHIJ"));
+    const history = [latest, oldest];
+    const order = reportColorOrder({ latest_run: latest, runs: history });
+    const trend = buildAreaSeries(history, { order });
+    expect(trend.series.map((s) => s.id)).toEqual([..."FGHIABCD", OTHER_ID]);
+    expect(trend.rows.map((row) => row.counts)).toEqual([
+      { A: 5, B: 4, C: 3, D: 2, [OTHER_ID]: 1 },
+      { F: 5, G: 4, H: 3, I: 2, [OTHER_ID]: 1 },
+    ]);
+    // Every topic with a hue in the report has the same colour in the trend.
+    const hued = order.slice(0, CATEGORY_PALETTE.light.length);
+    expect(hued).toEqual([..."FGHI"]);
+    hued.forEach((id, slot) => {
+      expect(trend.series.find((s) => s.id === id).color).toBe(
+        CATEGORY_PALETTE.light[slot],
+      );
+    });
+  });
+
+  it("keeps the latest run named and coloured after several unrelated runs", () => {
+    const distribution = (ids) =>
+      [...ids].map((id, i) => ({ category_id: id, name: id, count: 5 - i }));
+    const first = run("r1", "2026-10-01", distribution("ABCDE"));
+    const second = run("r2", "2026-10-02", distribution("FGHIJ"));
+    const latest = run("r3", "2026-10-03", distribution("KLMNO"));
+    const history = [latest, second, first];
+    const order = reportColorOrder({ latest_run: latest, runs: history });
+    const trend = buildAreaSeries(history, { order });
+    const latestRow = trend.rows[trend.rows.length - 1];
+    expect(Object.keys(latestRow.counts)).toEqual(
+      expect.arrayContaining([..."KLMN"]),
+    );
+    [..."KLMN"].forEach((id, slot) => {
+      expect(trend.series.find((s) => s.id === id).color).toBe(
+        CATEGORY_PALETTE.light[slot],
+      );
+    });
   });
 
   it("preserves eight named identities with four hues before folding the tail", () => {
