@@ -84,6 +84,7 @@ def _get_sync_bridge_loop() -> asyncio.AbstractEventLoop:
 
 def _run_async_in_sync_context(
     async_coro_fn: Callable[[], Coroutine[Any, Any, T]],
+    timeout: float | None = None,
 ) -> T:
     """
     Run an async coroutine on the process-wide synchronous bridge loop.
@@ -96,6 +97,10 @@ def _run_async_in_sync_context(
 
     Args:
         async_coro_fn: A zero-argument function that returns a coroutine
+        timeout: Seconds this thread waits for the result. None waits for as
+            long as the coroutine takes. On expiry it raises TimeoutError and
+            cancels the work queued on the bridge, so a wedged bridge loop
+            cannot hold the calling thread.
 
     Returns:
         The result of the coroutine
@@ -120,7 +125,7 @@ def _run_async_in_sync_context(
         raise
 
     try:
-        return future.result()
+        return future.result(timeout=timeout)
     except BaseException:
         # Propagate caller cancellation/interruption to work queued on the
         # bridge rather than leaving an orphaned Temporal operation behind.

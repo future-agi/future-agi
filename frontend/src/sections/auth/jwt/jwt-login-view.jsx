@@ -41,11 +41,24 @@ import {
   startAuthentication,
 } from "@simplewebauthn/browser";
 import RightSectionAuth from "./RightSectionAuth";
+import { consumePasswordSuccessNotice } from "./password-success-notice";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
+import { safeInAppPath } from "src/utils/safeInAppPath";
 import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
+import {
+  CONTACT_US_URL,
+  OAUTH_DENIAL,
+  RETRYABLE_DENIALS,
+  decodeReason,
+  getOAuthDenial,
+  lastSocialProvider,
+  rememberSocialProvider,
+} from "./social-signup";
+import RecaptchaAlert from "./recaptcha-alert";
 
 // ----------------------------------------------------------------------
 
@@ -55,11 +68,11 @@ export default function JwtLoginView() {
   const router = useRouter();
   const [errorMsg, setErrorMsg] = useState("");
   const [searchParams] = useSearchParams();
-  const returnTo = searchParams.get("returnTo");
+  const returnTo = safeInAppPath(searchParams.get("returnTo"));
   // Persist returnTo on a login action so it survives flows that drop the
   // URL param (OAuth round-trip, login → setup-org).
   const persistReturnTo = () => {
-    if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) {
+    if (returnTo) {
       localStorage.setItem("redirectUrl", returnTo);
     }
   };
@@ -69,18 +82,48 @@ export default function JwtLoginView() {
   const { enqueueSnackbar } = useSnackbar();
   const { uuid, token } = useParams();
 
+  const navigateAfterSignIn = (target) => {
+    // Leave the invitation document and its page-lifetime replay block behind.
+    if (token) window.location.replace(target);
+    else router.push(target);
+  };
+  const returnAfterSignIn = () => {
+    if (returnTo) localStorage.setItem("initial-render", "done");
+    localStorage.removeItem("redirectUrl");
+    navigateAfterSignIn(returnTo || postLoginPath);
+  };
+
   // Only apply OSS treatment on a confirmed "oss" response; a failed
   // deployment-info read falls back to the full login (social/SSO shown).
   const { isOSS, isSuccess: modeConfirmed } = useDeploymentMode();
   const showSocial = !(modeConfirmed && isOSS);
 
   const [inviteFailed, setInviteFailed] = useState(false);
+  // No reCAPTCHA token could be obtained for the last submit.
+  const [recaptchaFailed, setRecaptchaFailed] = useState(false);
+  // A refused social sign-in this page recognises ({ kind, message }).
+  const [denial, setDenial] = useState(null);
+  // Provider whose redirect is in progress; the social buttons stay disabled
+  // until the browser leaves the page.
+  const [socialLoading, setSocialLoading] = useState("");
+
+  useEffect(() => {
+    // Back from the provider can restore this page from the bfcache with the
+    // buttons still disabled.
+    const resetSocialLoading = (event) => {
+      if (event.persisted) setSocialLoading("");
+    };
+    window.addEventListener("pageshow", resetSocialLoading);
+    return () => window.removeEventListener("pageshow", resetSocialLoading);
+  }, []);
 
   const { mutate: acceptInvitation } = useMutation({
     mutationFn: () =>
       axiosInstance.get(endpoints.invite.accept_invitation(uuid, token)),
     onSuccess: (response) => {
+      // Replace the accept step, so Back never returns to a used link.
       navigate(`/auth/jwt/invitation/set-password/${uuid}/${token}`, {
+        replace: true,
         state: {
           email: response.data?.email,
           orgName: response.data?.org_name,
@@ -92,7 +135,9 @@ export default function JwtLoginView() {
       // If user is logged in as different user, redirect to the invite page
       // which has proper UI for handling this case
       if (error?.code === "authenticated_user_mismatch") {
-        navigate(`/auth/jwt/invitation/set-password/${uuid}/${token}`);
+        navigate(`/auth/jwt/invitation/set-password/${uuid}/${token}`, {
+          replace: true,
+        });
         return;
       }
       enqueueSnackbar(
@@ -115,10 +160,11 @@ export default function JwtLoginView() {
       if (isValidUtm(val)) utmParams.set(key, val);
     });
 
-    const returnTo = params.get("returnTo");
+    // URLSearchParams.get has already decoded the value; a value that is not
+    // a plain in-app path carries no UTM keys worth keeping.
+    const returnTo = safeInAppPath(params.get("returnTo"));
     if (returnTo) {
-      const decodedReturnTo = decodeURIComponent(returnTo);
-      const innerUrl = new URL(decodedReturnTo, window.location.origin);
+      const innerUrl = new URL(returnTo, window.location.origin);
       const innerParams = new URLSearchParams(innerUrl.search);
 
       utmKeys.forEach((key) => {
@@ -140,23 +186,14 @@ export default function JwtLoginView() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const isDenied = params.get("denied");
-    const encodedReason = params.get("reason");
+    const oauthDenial = getOAuthDenial(params);
 
-    if (isDenied === "true") {
-      if (encodedReason) {
-        try {
-          const decoded = atob(encodedReason);
-          if (decoded) {
-            setErrorMsg(decoded);
-          } else {
-            setErrorMsg("Access Denied");
-          }
-        } catch {
-          setErrorMsg("Access Denied");
-        }
-      } else {
-        setErrorMsg("Access Denied");
-      }
+    if (oauthDenial) {
+      setDenial(oauthDenial);
+      setErrorMsg(oauthDenial.message);
+    } else if (isDenied === "true") {
+      // Other refusals (SAML and older callbacks) keep showing their text.
+      setErrorMsg(decodeReason(params.get("reason")) || "Access Denied");
     }
 
     // Show deactivation error passed from axios interceptor
@@ -168,6 +205,8 @@ export default function JwtLoginView() {
 
     if (token) {
       acceptInvitation();
+    } else {
+      consumePasswordSuccessNotice(enqueueSnackbar);
     }
   }, []);
 
@@ -198,14 +237,15 @@ export default function JwtLoginView() {
 
   const onSubmit = handleSubmit(async (data) => {
     persistReturnTo();
+    setRecaptchaFailed(false);
+    // isSubmitting keeps Continue spinning while the token is fetched; the
+    // service bounds that wait, and never returns an empty token when a site
+    // key is configured.
     let token;
     try {
       token = await getRecaptchaToken("login");
     } catch (err) {
-      enqueueSnackbar({
-        message: "reCAPTCHA not ready. Please try again",
-        variant: "error",
-      });
+      setRecaptchaFailed(true);
       return;
     }
 
@@ -227,7 +267,7 @@ export default function JwtLoginView() {
         if (response.data.requires_org_setup) {
           setSession(response.data.access, null);
           if (response.data.refresh) setRefreshToken(response.data.refresh);
-          navigate(paths.auth.jwt.org_removed);
+          navigateAfterSignIn(paths.auth.jwt.org_removed);
           return;
         }
         // User has 2FA enabled — redirect to 2FA verification
@@ -245,11 +285,9 @@ export default function JwtLoginView() {
         sessionStorage.removeItem("2fa_challenge");
         if (response.data.new_org) {
           localStorage.setItem("signupProvider", "email");
-          navigate(paths.auth.jwt.setup_org);
+          navigateAfterSignIn(paths.auth.jwt.setup_org);
         } else {
-          if (returnTo) localStorage.setItem("initial-render", "done");
-          router.push(returnTo || postLoginPath);
-          localStorage.removeItem("redirectUrl");
+          returnAfterSignIn();
         }
       }
     } catch (error) {
@@ -375,9 +413,7 @@ export default function JwtLoginView() {
 
       if (verifyRes.status === 200) {
         await login(verifyRes);
-        if (returnTo) localStorage.setItem("initial-render", "done");
-        router.push(returnTo || postLoginPath);
-        localStorage.removeItem("redirectUrl");
+        returnAfterSignIn();
       }
     } catch (error) {
       if (error?.name === "NotAllowedError") {
@@ -410,37 +446,40 @@ export default function JwtLoginView() {
   };
 
   const handleServiceProvider = async (provider) => {
+    if (socialLoading) return;
+    setSocialLoading(provider);
     persistReturnTo();
     trackEvent(Events.ssoLoginClicked, {
       [PropertyName.mode]: provider,
     });
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axiosInstance.get(
         endpoints.auth.service(provider),
+        { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
 
       if (response.data?.result?.url) {
-        if (
-          returnTo &&
-          returnTo.startsWith("/") &&
-          !returnTo.startsWith("//")
-        ) {
+        if (returnTo) {
           localStorage.setItem("redirectUrl", returnTo);
         }
-        logger.debug(response.data?.result?.url);
+        rememberSocialProvider(provider);
         window.location.href = response.data.result.url;
       } else {
+        setSocialLoading("");
         logger.error("Missing URL in response:", response.data);
         enqueueSnackbar("Invalid response from authentication service", {
           variant: "error",
         });
       }
     } catch (error) {
+      setSocialLoading("");
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
         error?.name === "NotAllowedError"
@@ -458,6 +497,21 @@ export default function JwtLoginView() {
       }
     }
   };
+
+  // Provider of the refused attempt, when a retry can repeat it. The register
+  // page leaves none for a Marketplace sign-up, whose token a retry cannot
+  // send; the banner then offers no retry.
+  const retryProvider = lastSocialProvider();
+
+  const handleRetrySocial = () => {
+    setDenial(null);
+    setErrorMsg("");
+    handleServiceProvider(retryProvider);
+  };
+
+  // The banner offers a next step only while it shows the refusal itself.
+  const shownDenial =
+    denial && errorMsg === denial.message ? denial.kind : null;
 
   const renderHead = (
     <Stack sx={{ mb: 4 }}>
@@ -530,9 +584,96 @@ export default function JwtLoginView() {
             />
           }
           severity="error"
+          action={
+            RETRYABLE_DENIALS.has(shownDenial) && retryProvider ? (
+              <Button
+                color="inherit"
+                size="small"
+                disabled={!!socialLoading}
+                onClick={handleRetrySocial}
+              >
+                Try again
+              </Button>
+            ) : undefined
+          }
         >
-          {errorMsg}
+          {/* Own element, so the refusal text stays a whole match apart from
+              the next-step line below it. */}
+          <Box>{errorMsg}</Box>
+          {shownDenial === OAUTH_DENIAL.callbackFailed && (
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              Try again, or sign in with your email and password.
+            </Typography>
+          )}
+          {shownDenial === OAUTH_DENIAL.emailUnverified && (
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              Verify the address with your provider and try again, or{" "}
+              <Link
+                component={RouterLink}
+                to={paths.auth.jwt.register}
+                color="inherit"
+                underline="always"
+              >
+                sign up with your email address
+              </Link>
+              .
+            </Typography>
+          )}
+          {shownDenial === OAUTH_DENIAL.workEmailRequired && (
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              <Link
+                component={RouterLink}
+                to={paths.auth.jwt.register}
+                color="inherit"
+                underline="always"
+              >
+                Sign up with your work email
+              </Link>{" "}
+              or{" "}
+              <Link
+                href={CONTACT_US_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                color="inherit"
+                underline="always"
+              >
+                contact us
+              </Link>
+              .
+            </Typography>
+          )}
+          {shownDenial === OAUTH_DENIAL.accountInactive && (
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              If you are the administrator,{" "}
+              <Link
+                href={CONTACT_US_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                color="inherit"
+                underline="always"
+              >
+                contact us
+              </Link>
+              .
+            </Typography>
+          )}
+          {shownDenial === OAUTH_DENIAL.accountExists && (
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              Sign in to that account with its email and password, or{" "}
+              <Link
+                href={paths.auth.jwt["forget-password"]}
+                color="inherit"
+                underline="always"
+              >
+                reset the password
+              </Link>
+              .
+            </Typography>
+          )}
         </Alert>
+      )}
+      {recaptchaFailed && (
+        <RecaptchaAlert onRetry={onSubmit} disabled={isSubmitting} />
       )}
       <Stack
         direction="row"
@@ -646,10 +787,12 @@ export default function JwtLoginView() {
         )}
         {showSocial && (
           <>
-            <Button
+            <LoadingButton
               size="large"
               variant="outlined"
               color="inherit"
+              loading={socialLoading === "google"}
+              disabled={!!socialLoading}
               onClick={() => handleServiceProvider("google")}
               startIcon={<Iconify icon="logos:google-icon" width={20} />}
             >
@@ -659,7 +802,7 @@ export default function JwtLoginView() {
               >
                 Continue with Google
               </Typography>
-            </Button>
+            </LoadingButton>
 
             {/* <Button
         sx={{
@@ -689,10 +832,12 @@ export default function JwtLoginView() {
           Continue with Microsoft
         </Typography>
       </Button> */}
-            <Button
+            <LoadingButton
               size="large"
               variant="outlined"
               color="inherit"
+              loading={socialLoading === "github"}
+              disabled={!!socialLoading}
               onClick={() => handleServiceProvider("github")}
               startIcon={
                 <Iconify
@@ -708,11 +853,12 @@ export default function JwtLoginView() {
               >
                 Continue with Github
               </Typography>
-            </Button>
+            </LoadingButton>
             <Button
               size="large"
               variant="outlined"
               color="inherit"
+              disabled={!!socialLoading}
               onClick={handleSsoLogin}
               startIcon={
                 <SvgColor

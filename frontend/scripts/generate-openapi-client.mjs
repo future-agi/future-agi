@@ -241,11 +241,12 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
 };
-// A locked version's locker and unlocker, and a lock preview's refusal, are sent as null.
+// A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,
+// as is the ready release of a lock that takes no ready release's split.
 // A lock refusal has no nested ref; it is listed so its scalar fields keep their null.
 const HARNESS_LOCKED_VERSION_NULLABLE_REFS = {
-  HarnessLockedVersion: ["locked_by", "unlocked_by"],
-  HarnessLockPreview: ["refusal"],
+  HarnessLockedVersion: ["locked_by", "unlocked_by", "ready_release"],
+  HarnessLockPreview: ["refusal", "ready_release"],
   HarnessLockRefusal: [],
 };
 // An environment with no Fix run reads null; a readiness row or worker with nothing to
@@ -312,6 +313,8 @@ const NULLABLE_FIELDS_ONLY = {
   CallExecutionRerun: ["max_credits"],
 };
 const NULLABLE_REFS = {
+  // A checking or paused adaptation has no final proof, failure, or composition yet.
+  HarnessAdaptationDesign: [],
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
   ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
@@ -324,6 +327,15 @@ const NULLABLE_REFS = {
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
+  // Global sample folders have no organization, workspace, parent or creator.
+  // No nested refs; listed so those fields' x-nullable keeps null.
+  PromptFolder: [],
+  // Client libraries: notice is null when no deprecated client is active;
+  // replacement is null for current, maintained and unidentified rows.
+  ClientLibraryItem: ["replacement"],
+  ClientNotice: ["replacement"],
+  ClientRegistryEntry: [],
+  ClientLibrariesResponse: ["notice"],
   // Workspace settings as code: nullable fields on plan changes, apply results,
   // pending/unpromoted plans, and managed setting items.
   PlanChange: ["object_id", "before_spec", "before_version_id", "removed_at"],
@@ -344,6 +356,8 @@ const NULLABLE_REFS = {
   ],
   CreatePlanRequest: ["source_workspace_id"],
   ManagedSettingItem: ["last_plan"],
+  // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
+  DeploymentInfoResult: ["sdk_urls"],
 };
 
 function hasNullableFields(name) {
@@ -2027,7 +2041,7 @@ export type ${jsonAlias} = JsonValueApi;`,
       [`"piece": zod.enum(['agent', 'environment', 'suite'])`, "piece"],
       ['"bundle_cached": zod.boolean()', "bundle_cached"],
       [`"split": zod.enum(['train', 'test'])`, "split"],
-      [`"blocked_code": zod.enum(['production_only'])`, "blocked_code"],
+      [`"blocked_code": zod.enum(['production_only', 'all_cases_blocked'])`, "blocked_code"],
     ]) {
       zod = assertReplaceInNamedBlock(
         zod,

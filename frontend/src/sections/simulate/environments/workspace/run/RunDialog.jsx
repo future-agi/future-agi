@@ -22,15 +22,26 @@ import {
   useFixRun,
 } from "src/api/simulate-environments/readinessFix";
 import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
-import { inlineRunError, planRefusal, seedRefusal } from "./runErrors";
+import {
+  inlineRunError,
+  planRefusal,
+  runLimitRefusal,
+  seedRefusal,
+} from "./runErrors";
 import PlanFactRows from "./PlanFactRows";
 import ScenarioChecklist from "./ScenarioChecklist";
 import { PlanRowSkeleton } from "./PlanRow";
 import { SplitRow, TrialsRow, VersionPickerRow } from "./PlanPickerRows";
 import RunBlockedLine from "./RunBlockedLine";
+import RunCostSection from "./RunCostSection";
+import { validateRunMaxCredits } from "./runCostValidation";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
-import { runsProblem, useMaxRuns } from "../scenarios/trialsLimits";
+import {
+  TRIALS_COPY,
+  runsProblem,
+  useMaxRuns,
+} from "../scenarios/trialsLimits";
 import useRunPick, { KEYS_SETTLE_MS, MAX_LEFT_OUT } from "./useRunPick";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
@@ -50,9 +61,13 @@ const PICKABLE = VERSION_PIECES;
 const ROW_ORDER = ["agent", "environment", "suite"];
 const LIVE_SX = { transition: "opacity 150ms", "&:empty": { display: "none" } };
 const DIMMED_SX = { ...LIVE_SX, opacity: 0.5 };
+// An older release-backed environment or scenario version, which no run plays, is marked
+// unpickable by the server and isn't offered.
 const offered = (piece, version) =>
   version.isDefault ||
-  (piece === "agent" ? version.pickable : version.status === "active");
+  (piece === "agent"
+    ? version.pickable
+    : version.status === "active" && version.pickable !== false);
 
 const STOP_SX = { typography: "s3", color: "error.main" };
 
@@ -75,6 +90,7 @@ export default function RunDialog({
   onViewWorkers,
   initialPicks,
   initialSeed = null,
+  initialMaxCredits = null,
   onClose,
   onOpenAgentVersions,
   onGoToChat,
@@ -95,11 +111,14 @@ export default function RunDialog({
   const versions = useEnvironmentVersions(env?.id, { enabled: open });
   const { data } = versions;
   const versioned = Boolean(env?.versioning?.enabled);
+  // Sealed release compositions have their own run plan; authored readiness
+  // requires draft/default pointers that these environments intentionally lack.
+  const authored = versioned && !env?.composition;
   const lookupFailed = versioned && versions.isError;
   const versionsReady =
     !versions.isLoading && (!versioned || (Boolean(data) && !lookupFailed));
   const { data: drafts } = useDrafts(env?.id, {
-    enabled: open && Boolean(env?.versioning?.enabled),
+    enabled: open && authored,
   });
   const maxRuns = useMaxRuns();
   const [overrides, setOverrides] = useState(() =>
@@ -129,6 +148,13 @@ export default function RunDialog({
   // Empty keeps the environment's seed; sent as typed so the server validates it.
   const [seed, setSeed] = useState(() => initialSeed ?? "");
   const seedValue = seed.trim() || null;
+  // Per-run credit limit at list rates; seeded from initialMaxCredits or the workspace max.
+  const [maxCreditsInput, setMaxCreditsInput] = useState(() =>
+    initialMaxCredits != null ? String(initialMaxCredits) : "",
+  );
+  const [maxCreditsTouched, setMaxCreditsTouched] = useState(
+    () => initialMaxCredits != null,
+  );
   // Per piece, the fix's saved version whose switch prompt was turned down.
   const [kept, setKept] = useState({});
   // The Ready to run line Held back's Fix asked for; a new object each ask, so the same line opens again.
@@ -236,13 +262,40 @@ export default function RunDialog({
   // A split is asked about once its own scenarios are known; a failed read of them says why on its own.
   const splitSettled = !runSplit || Boolean(splitKeys);
 
+  // No keys reads as the whole suite on the server, so an empty selection asks for no plan.
+  const planWanted = runAll || runIds?.length > 0 || leftOut !== undefined;
   const plan = useRunPlan(env?.id, picks, {
-    enabled: open && versionsReady && splitSettled && !scenarioPick.refused,
+    enabled:
+      open &&
+      versionsReady &&
+      planWanted &&
+      splitSettled &&
+      !scenarioPick.refused,
     scenarioKeys: askKeys,
     excludeKeys: askLeftOut,
     split: runSplit,
+    trials: effectiveTrials,
     keepPrevious: true,
   });
+  const planCost = plan.data?.cost ?? null;
+  useEffect(() => {
+    if (maxCreditsTouched || !planCost || planCost.reason === "billing_off") {
+      return;
+    }
+    if (planCost.max_allowed != null) {
+      setMaxCreditsInput(String(planCost.max_allowed));
+    }
+  }, [maxCreditsTouched, planCost]);
+  useEffect(() => {
+    if (
+      initialMaxCredits != null &&
+      planCost?.max_allowed != null &&
+      initialMaxCredits > planCost.max_allowed &&
+      maxCreditsInput === String(initialMaxCredits)
+    ) {
+      setMaxCreditsInput(String(planCost.max_allowed));
+    }
+  }, [initialMaxCredits, planCost?.max_allowed, maxCreditsInput]);
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
     (one) => one.code === CHANGED_SINCE_PROVED,
@@ -261,7 +314,7 @@ export default function RunDialog({
     trials: effectiveTrials,
     enabled:
       open &&
-      versioned &&
+      authored &&
       versionsReady &&
       selectionSettled &&
       !scenarioPick.refused,
@@ -330,7 +383,8 @@ export default function RunDialog({
       setSplit(null);
       setAgentFellBack(false);
       setRerun("fellBack");
-    } else if (plan.data || plan.isError) {
+    } else if (plan.data || plan.isError || !planWanted) {
+      // A plan that failed on the server keeps the re-run's versions.
       setRerun(agentFellBack ? "fellBack" : "done");
     }
   }, [
@@ -343,6 +397,7 @@ export default function RunDialog({
     refusedPlan,
     plan.data,
     plan.isError,
+    planWanted,
   ]);
 
   let blocked = null;
@@ -366,10 +421,22 @@ export default function RunDialog({
       effectiveTrials,
       maxRuns,
     );
-  // Tools that reach production are blocked in this controlled test.
+  // The server counts the calls (scenarios × trials) and names the cap.
+  const {
+    calls,
+    max_executions: maxCalls,
+    trials: planTrials,
+  } = plan.data ?? {};
+  if (!blocked && calls != null && maxCalls != null && calls > maxCalls)
+    blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
+  // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
-  if (!blocked && plan.data && !plan.data.runnable)
-    blocked = COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+  if (!blocked && plan.data && !plan.data.runnable) {
+    blocked =
+      plan.data.blocked_code === "all_cases_blocked"
+        ? COPY.allHeld
+        : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+  }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
   if (
     !blocked &&
@@ -399,8 +466,15 @@ export default function RunDialog({
       ? inlineRunError(error)
       : null;
   const seedError = submitError ? seedRefusal(submitError) : null;
+  const limitServerError = submitError ? runLimitRefusal(submitError) : null;
+  const voice = env?.agentType != null ? env.agentType === "voice" : undefined;
+  const maxCreditsValidation = validateRunMaxCredits(
+    maxCreditsInput,
+    planCost,
+    voice,
+  );
   const shownError =
-    (seedError ? null : submitError) ||
+    (seedError || limitServerError ? null : submitError) ||
     (rerun === "checking" ? null : refusedPlan);
   const pickerError =
     shownError?.error === "version_not_pickable" &&
@@ -425,6 +499,7 @@ export default function RunDialog({
     !splitFailed &&
     !blocked &&
     !seedError &&
+    !maxCreditsValidation.error &&
     !trialsProblem &&
     // The server refuses a run while the pair is checked or after its check failed; the section says which.
     !readyView?.holdsRun &&
@@ -433,7 +508,13 @@ export default function RunDialog({
     (!needsMembers || suiteTotal !== 0);
 
   // With readiness, the button says how many run; held ones are never sent, so nothing reads "anyway".
-  let runLabel = warnings.length ? COPY.runAnyway : COPY.run;
+  // Never offer "Run anyway" when blocked (e.g. 0 scenarios selected) or running 0 scenarios.
+  const hasRunnableWarnings =
+    warnings.length > 0 &&
+    !blocked &&
+    pickedCount !== 0 &&
+    selection?.running !== 0;
+  let runLabel = hasRunnableWarnings ? COPY.runAnyway : COPY.run;
   if (selection?.running > 0) runLabel = COPY.runCount(selection.running);
   // Run waits on a read or a check in flight; it says so instead of greying out unexplained.
   const waiting =
@@ -470,8 +551,15 @@ export default function RunDialog({
       runSplit,
       leftOut,
     ];
-    // A benchmark release's locked repeats override the trials the run plan holds.
-    if (benchmarkLockedRepeats != null) submitted.push(effectiveTrials);
+    if (maxCreditsValidation.value != null) {
+      submitted.push(
+        benchmarkLockedRepeats != null ? effectiveTrials : undefined,
+        maxCreditsValidation.value,
+      );
+    } else if (benchmarkLockedRepeats != null) {
+      // A benchmark release's locked repeats override the trials the run plan holds.
+      submitted.push(effectiveTrials);
+    }
     onSubmit?.(...submitted);
   };
 
@@ -523,6 +611,18 @@ export default function RunDialog({
   const scenarioCount = Number.isInteger(selection?.running)
     ? selection.running
     : pickedCount;
+  const effectiveScenarioCount =
+    scenarioCount != null
+      ? scenarioCount
+      : !runAll && runIds
+        ? runIds.length
+        : runSplit && (splitKeys?.length ?? lockedVersion?.[runSplit])
+          ? splitKeys?.length ?? lockedVersion[runSplit]
+          : listed?.length || null;
+  const totalCalls =
+    effectiveScenarioCount != null && effectiveScenarioCount > 0
+      ? effectiveScenarioCount * effectiveTrials
+      : null;
   const scenarioLine = () => {
     const repeats =
       effectiveTrials > 1 ? ` ${COPY.trials(effectiveTrials)}` : "";
@@ -628,7 +728,10 @@ export default function RunDialog({
     return (
       <>
         <Box>
-          {ROW_ORDER.map((piece) => (
+          {ROW_ORDER.filter(
+            (piece) =>
+              piece !== "agent" || !env?.composition || options.agent.length,
+          ).map((piece) => (
             <VersionPickerRow
               key={piece}
               piece={piece}
@@ -655,7 +758,7 @@ export default function RunDialog({
               }}
             />
           )}
-          {versioned && (
+          {authored && (
             <ReadyToRunSection
               envId={env?.id}
               picks={picks}
@@ -712,6 +815,19 @@ export default function RunDialog({
             }}
           />
         </Box>
+        <RunCostSection
+          cost={planCost}
+          value={maxCreditsInput}
+          onChange={(next) => {
+            setMaxCreditsInput(next);
+            setMaxCreditsTouched(true);
+            setDismissedError(error);
+          }}
+          totalCalls={totalCalls}
+          voice={voice}
+          disabled={submitting}
+          serverError={limitServerError}
+        />
         {!versioned && heldNotes}
         {checklist && (
           <ScenarioChecklist
@@ -725,7 +841,13 @@ export default function RunDialog({
                   ? Math.min(selection.running, pickedCount ?? Infinity)
                   : pickedCount
             }
-            asked={pickedCount || suiteTotal}
+            asked={
+              runSplit
+                ? pickedCount ?? listedTotal
+                : suiteTotal > 0
+                  ? suiteTotal
+                  : pickedCount
+            }
             allState={
               (runAll && "all") ||
               (current.keys.size || current.all ? "some" : "none")
@@ -990,6 +1112,8 @@ RunDialog.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    composition: PropTypes.object,
+    agentType: PropTypes.string,
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
     // The agent the environment tests, named beside its version picker.
     testSubject: PropTypes.shape({ name: PropTypes.string }),
@@ -1018,6 +1142,7 @@ RunDialog.propTypes = {
   // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,
+  initialMaxCredits: PropTypes.number,
   onClose: PropTypes.func,
   // Opens the agent's versions for a fix made on the agent; absent where that can't open.
   onOpenAgentVersions: PropTypes.func,

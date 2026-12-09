@@ -583,12 +583,26 @@ def archive_skill(
     expected_release_revision: object = MISSING,
 ) -> None:
     """Hide an identity while retaining versions, labels and their history."""
+    from simulate.services.agent_skills import blocking_agents_for_skill
+
     skill = scoped_skill(skill, lock=True)
     authorize_archive_locked(
         principal=principal_for_actor(skill=skill, actor=actor),
         skill=skill,
         expected_release_revision=expected_release_revision,
     )
+    blocking_agents = blocking_agents_for_skill(skill)
+    if blocking_agents:
+        names = ", ".join(item["name"] for item in blocking_agents[:5])
+        extra = (
+            f" and {len(blocking_agents) - 5} more" if len(blocking_agents) > 5 else ""
+        )
+        raise SkillsHubError(
+            "skill_in_use",
+            f"Can't archive or delete this skill because it is attached to {names}{extra}. Detach it from those agent versions first.",
+            status=409,
+            detail={"agents": blocking_agents},
+        )
     skill.deleted = True
     skill.deleted_at = timezone.now()
     skill.updated_by = actor.user

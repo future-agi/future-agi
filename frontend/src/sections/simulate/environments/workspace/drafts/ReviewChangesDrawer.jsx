@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   CircularProgress,
@@ -31,6 +32,7 @@ import ChangeRow from "./ChangeRow";
 import HeldButton from "./HeldButton";
 import RecheckCard from "./RecheckCard";
 import useDraftSaveFlow from "./useDraftSaveFlow";
+import { SCENARIO_PARAM } from "../helpers/useWorkspaceTab";
 import {
   NAME_LIMIT,
   groupChanges,
@@ -210,17 +212,23 @@ export default function ReviewChangesDrawer({
 
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const coversChat = useMediaQuery(useTheme().breakpoints.down("lg"));
-  const openLink = (link, tab) => {
+  const openLink = (link, tab, change) => {
     if (link.kind !== "chat") {
-      goTab(tab);
+      // A scenario edit opens that scenario, not just the tab you are already on.
+      goTab(
+        tab,
+        change.kind === "scenario" && change.key
+          ? { [SCENARIO_PARAM]: change.key }
+          : undefined,
+      );
       return;
     }
     if (coversChat) onClose?.();
     focusBuilderChat(link.messageId);
   };
-  const goTab = (tab) => {
+  const goTab = (tab, extra) => {
     onClose?.();
-    onOpenTab?.(tab);
+    onOpenTab?.(tab, extra);
   };
   const save = () =>
     (direct ? flow.onSave : flow.onSaveValidated)(name, {
@@ -363,7 +371,7 @@ export default function ReviewChangesDrawer({
                   changes={changes}
                   canEdit={canEdit && !flow.validating}
                   onDecide={(decision) => decideChange(change, decision)}
-                  onOpen={(link) => openLink(link, group.tab)}
+                  onOpen={(link) => openLink(link, group.tab, change)}
                 />
               ))}
             </Box>
@@ -482,6 +490,32 @@ export default function ReviewChangesDrawer({
                 )}
               </Stack>
             </Box>
+            {(flow.droppedScenarios?.length > 0 ||
+              flow.keptAsWrittenScenarios?.length > 0) && (
+              <Alert
+                severity="warning"
+                data-testid="validation-warnings"
+                sx={{ py: 0.75, px: 1.25 }}
+              >
+                <Stack spacing={0.5}>
+                  {flow.droppedScenarios?.length > 0 && (
+                    <Typography
+                      sx={{ typography: "s3", color: "text.primary" }}
+                    >
+                      {`Dropped during validation: ${flow.droppedScenarios.join(", ")}`}
+                    </Typography>
+                  )}
+                  {flow.keptAsWrittenScenarios?.map((item) => (
+                    <Typography
+                      key={item.key}
+                      sx={{ typography: "s3", color: "text.primary" }}
+                    >
+                      {`${item.key}: ${item.warningText}`}
+                    </Typography>
+                  ))}
+                </Stack>
+              </Alert>
+            )}
             {(note || flow.error) && (
               <Typography
                 role={flow.error ? "alert" : "status"}

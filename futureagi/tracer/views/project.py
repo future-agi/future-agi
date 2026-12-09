@@ -3,8 +3,7 @@ from datetime import timedelta
 from functools import wraps
 
 import structlog
-from django.conf import settings
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count
 from django.http import Http404
 from django.utils import timezone
@@ -17,7 +16,6 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.utils import get_request_organization
 from tfc.constants.levels import Level
-from tfc.ee_loader import is_cloud_env
 from tfc.middleware.db_health_check import db_connection_required
 from tfc.middleware.query_timeout import monitor_query_performance
 from tfc.permissions.rbac import IsOrganizationAdminOrWorkspaceAdmin
@@ -58,6 +56,7 @@ from tracer.serializers.project import (
     ProjectUsersAggregateGraphDataRequestSerializer,
     ProjectViewSetListQuerySerializer,
 )
+from tracer.services import project_deletion
 from tracer.services.clickhouse.graph_action_deadline import (
     GraphActionUnavailable,
     finish_graph_action_response,
@@ -106,7 +105,6 @@ from tracer.utils.constants import (
     INSTRUMENTORS,
     OBSERVE_CODEBLOCK,
     ORG_KEYS,
-    ORG_SELF_HOSTED_URLS,
     PROTOTYPE_CODEBLOCK,
 )
 from tracer.utils.graphs_optimized import (
@@ -122,6 +120,7 @@ from tracer.utils.parsers import NestingSafeJSONParser
 from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
 from tracer.utils.property_registry import validate_property_graph_namespace
+from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
 
 logger = structlog.get_logger(__name__)
 
@@ -129,21 +128,13 @@ logger = structlog.get_logger(__name__)
 def sdk_key_snippets():
     """The keys block of the in-app SDK snippet, per language, with placeholder
     keys. Off Future AGI Cloud it also sets FI_BASE_URL to this install's API
-    (FI_API_PUBLIC_URL) and FI_TRACES_URL to its trace collector
-    (FI_COLLECTOR_PUBLIC_URL): the SDKs default to Cloud, and without them the
-    spans (prompts and completions included) would leave for
-    api.futureagi.com."""
-    snippets = {
-        lang: code.format("YOUR_FI_API_KEY", "YOUR_FI_SECRET_KEY")
-        for lang, code in ORG_KEYS.items()
-    }
-    if not is_cloud_env(settings.CLOUD_DEPLOYMENT):
-        urls = {
-            "api_url": settings.FI_API_PUBLIC_URL.rstrip("/"),
-            "traces_url": settings.FI_COLLECTOR_PUBLIC_URL.rstrip("/"),
-        }
-        for lang, lines in ORG_SELF_HOSTED_URLS.items():
-            snippets[lang] += lines.format(**urls)
+    and FI_TRACES_URL to its trace collector, both from ``sdk_urls()``: the
+    SDKs default to Cloud, and without them the spans (prompts and completions
+    included) would leave for api.futureagi.com."""
+    snippets = {}
+    for lang, code in ORG_KEYS.items():
+        keys = code.format("YOUR_FI_API_KEY", "YOUR_FI_SECRET_KEY")
+        snippets[lang] = keys + sdk_url_lines(lang)
     return snippets
 
 
@@ -441,13 +432,22 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         return queryset.order_by(sort_query)
 
     def perform_update(self, serializer):
-        """Refuse a reserved name; invalidate the PII cache on a metadata change."""
+        """Refuse a reserved name; invalidate the PII cache on a metadata change
+        and the collector's project cache on a trace_type change."""
         if (
             agent_id_in_simulation_project_name(serializer.validated_data.get("name"))
             is not None
         ):
             raise ValidationError({"name": [RESERVED_PROJECT_NAME_MESSAGE]})
+        previous_trace_type = serializer.instance.trace_type
         instance = serializer.save()
+        if instance.trace_type != previous_trace_type:
+            # The collector caches each project's trace_type; drop it on commit,
+            # the same way a delete does, so the next ingest reads the new one.
+            project_ids = [str(instance.id)]
+            transaction.on_commit(
+                lambda: project_deletion.publish_project_invalidation(project_ids)
+            )
         try:
             from tracer.utils.pii_settings import invalidate_pii_cache
 
@@ -1737,6 +1737,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "project_add_code": sdk_code,
             "keys": sdk_key_snippets(),
             "instruments": INSTRUMENTORS,
+            # The same URLs as plain fields, for hints built in the frontend.
+            "sdk_urls": sdk_urls(),
         }
         return self._gm.success_response(response)
 
