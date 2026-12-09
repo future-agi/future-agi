@@ -202,11 +202,6 @@ const errorCopy = (error) => {
       return "This model has no supported price estimate. Choose another configured model.";
     case "principal_not_supported":
       return "Use a real user account with workspace write access to run private tests.";
-    // A proposal check: the proposal's files or its original failing test cases are no longer kept.
-    case "evidence_expired":
-      return "This proposal or its original failing test cases have expired, so it can't be checked. Use Revise from failures on a newer test run to get a new proposal.";
-    case "skills_unavailable":
-      return "This test isn't available in this deployment right now. Your setup is preserved.";
     default:
       return "Could not confirm this request. Your setup is preserved. Retrying a submitted run uses the same idempotency key.";
   }
@@ -222,19 +217,15 @@ export default function TestRunSetup({
   onStarted,
   compact = false,
   parentRunId = null,
-  verification = null,
 }) {
   const options = useSkillTestingOptions();
   const { scope } = useSkillV11Scope();
   const previewMutation = usePreviewSkillTestRun(skill.id);
   const create = useCreateSkillTestRun(skill.id);
-  // A proposal check compares only with the proposal's own base draft, as a diagnostic.
-  const production = verification
-    ? null
-    : skill.labels?.find((label) => label.name === "production");
+  const production = skill.labels.find((label) => label.name === "production");
   const [settings, setSettings] = useState({
     profile: "quick",
-    baselines: verification ? ["base"] : production ? ["production"] : [],
+    baselines: production ? ["production"] : [],
     modelId: "",
     judgeId: "",
     temperature: "0",
@@ -242,7 +233,7 @@ export default function TestRunSetup({
     maxTotalTokens: "",
     cost: "",
     competitors: [],
-    purpose: parentRunId || verification ? "diagnostic" : "regression",
+    purpose: parentRunId ? "diagnostic" : "regression",
   });
   const [plan, setPlan] = useState(null);
   const [review, setReview] = useState(null);
@@ -514,11 +505,9 @@ export default function TestRunSetup({
   return (
     <Stack spacing={2} sx={{ minWidth: 0 }}>
       <Typography variant="s1">
-        {verification
-          ? `Checking the AI proposal against base draft r${verification.baseRevision}`
-          : candidate
-            ? `Testing v${candidate.version}`
-            : `Testing your saved draft (revision ${draft?.revision ?? 0})`}{" "}
+        {candidate
+          ? `Testing v${candidate.version}`
+          : `Testing your saved draft (revision ${draft?.revision ?? 0})`}{" "}
         · {plural(caseIds.length, "test case")}
       </Typography>
       <Typography variant="s3" color="text.secondary">
@@ -628,12 +617,6 @@ export default function TestRunSetup({
               ))}
             </TextField>
           )}
-          {verification ? (
-            <Typography variant="s3" color="text.secondary">
-              Compared with base draft r{verification.baseRevision} only. The
-              result is diagnostic, not independent evidence of improvement.
-            </Typography>
-          ) : (
           <FormControl component="fieldset" sx={{ minWidth: 0 }}>
             <FormLabel component="legend" sx={{ color: "text.primary", typography: "s1" }}>Compare with</FormLabel>
             {!production && (
@@ -688,7 +671,6 @@ export default function TestRunSetup({
               />
             </Stack>
           </FormControl>
-          )}
           {settings.baselines.length + 1 > profileLimits.maxVariants && (
             <Alert severity="warning">
               An answer check compares with one version. Untick one, or choose
@@ -702,9 +684,7 @@ export default function TestRunSetup({
           )}
           {caseIds.length > profileLimits.maxCases && (
             <Alert severity="warning">
-              {verification
-                ? `Choose Repeated answer check under More options to check all ${plural(caseIds.length, "test case")}.`
-                : `Select at most ${plural(profileLimits.maxCases, "test case")} for this test.`}
+              Select at most {plural(profileLimits.maxCases, "test case")} for this test.
             </Alert>
           )}
           <TechnicalDetails title="More options">
@@ -777,7 +757,7 @@ export default function TestRunSetup({
                 size="small"
                 label="Use of the result"
                 value={settings.purpose}
-                disabled={Boolean(parentRunId || verification)}
+                disabled={Boolean(parentRunId)}
                 onChange={(event) => change({ purpose: event.target.value })}
               >
                 <MenuItem value="regression">
@@ -787,15 +767,13 @@ export default function TestRunSetup({
                   Diagnostic only (no improvement claim)
                 </MenuItem>
               </TextField>
-              {!verification && (
-                <CompetitorPicker
-                  skillId={skill.id}
-                  value={settings.competitors}
-                  onChange={(competitors) => change({ competitors })}
-                  limit={limits.maxCompetitors}
-                  disabled={locked}
-                />
-              )}
+              <CompetitorPicker
+                skillId={skill.id}
+                value={settings.competitors}
+                onChange={(competitors) => change({ competitors })}
+                limit={limits.maxCompetitors}
+                disabled={locked}
+              />
             </Stack>
           </TechnicalDetails>
         </Stack>
@@ -903,9 +881,6 @@ export default function TestRunSetup({
             </Alert>
           )}
           <TestInventoryReview
-            subjectKind="skill"
-            subjectId={skill.id}
-            subjectName={skill.name}
             preview={plan.preview}
             value={review.review}
             onChange={setReview}
@@ -971,6 +946,4 @@ TestRunSetup.propTypes = {
   onStarted: PropTypes.func.isRequired,
   compact: PropTypes.bool,
   parentRunId: PropTypes.string,
-  // Set for a revision proposal check: the candidate is { kind: 'assist_proposal', proposalId, digest }.
-  verification: PropTypes.shape({ baseRevision: PropTypes.number }),
 };

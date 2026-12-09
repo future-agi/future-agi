@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assistInput, caseInput, mapAdoption, mapAssist, mapCall, mapCase, mapCaseResult, mapExecutionConfiguration, mapLimits, mapOutboundFinding, mapRun, mapRunFile, mapRunPreview, mapCost, runConfigInput } from './v11-mappers';
+import { assistInput, caseInput, mapAdoption, mapCall, mapCase, mapCaseResult, mapExecutionConfiguration, mapLimits, mapOutboundFinding, mapRunFile, mapCost, runConfigInput } from './v11-mappers';
 
 describe('frozen evidence mapping', () => {
   it('uses historical model configuration and retains requested and returned model identifiers', () => {
@@ -48,53 +48,6 @@ describe('explicit request mappings', () => {
   });
   it('maps summary input with no invented draft or revision field', () => {
     expect(assistInput({ kind: 'summary', fromVersion: null, to: { kind: 'version', version: 3, digest: 'digest' }, model: { modelId: 'model', temperature: 0, maxOutputTokens: 100 }, maxEstimatedCostUsd: '1.00' })).toEqual({ kind: 'summary', from_version: null, to: { kind: 'version', version: 3, digest: 'digest' }, model: { model_id: 'model', temperature: 0, max_output_tokens: 100 }, max_estimated_cost_usd: '1.00' });
-  });
-});
-
-describe('revise from failures', () => {
-  const identity = (overrides = {}) => ({ skill_id: 'skill', version_id: null, version: null, draft_revision: null, digest: 'sha256:proposal', execution_manifest_digest: 'sha256:proposal', ...overrides });
-  const usage = { known_input_tokens: 0, known_output_tokens: 0, known_total_tokens: 0, unknown_calls: 0, complete: true };
-  const cost = { known_estimate_usd: '0', reserved_estimate_usd: '0', unknown_calls: 0, complete: true, pricing_source: '' };
-  const metrics = { task_usage: usage, judge_usage: usage, task_cost: cost, judge_cost: cost, elapsed_ms: null, provider_duration_ms: null };
-  const arm = (answerPassed) => ({ planned: 1, completed: 1, routing_passed: 1, routing_graded: 1, delivery_passed: 0, delivery_graded: 0, answer_passed: answerPassed, answer_graded: 1 });
-
-  it('sends the failing run and test case ids for a revision request', () => {
-    expect(assistInput({ kind: 'revise', revision: 3, expectedDigest: 'sha256:base', sourceRunId: 'run', caseIds: ['case-a'], model: { modelId: 'model', temperature: 0, maxOutputTokens: 4096 }, maxEstimatedCostUsd: '1.00' })).toEqual({
-      kind: 'revise', revision: 3, expected_digest: 'sha256:base', source_run_id: 'run', case_ids: ['case-a'],
-      model: { model_id: 'model', temperature: 0, max_output_tokens: 4096 }, max_estimated_cost_usd: '1.00',
-    });
-  });
-  it('checks a proposal only against its base draft', () => {
-    const mapped = runConfigInput({ candidate: { kind: 'assist_proposal', proposalId: 'proposal', digest: 'sha256:proposal' }, cases: { kind: 'saved', suiteRevision: 2, caseIds: ['case-a'] }, baselines: ['base'], competitors: [], model: { modelId: 'model', temperature: 0, maxOutputTokens: 100 }, judge: null, profile: 'quick', repetitions: 1, limits: { maxTotalTokens: 1000, maxEstimatedCostUsd: '1.00' }, purpose: 'diagnostic', parentRunId: null });
-    expect(mapped.candidate).toEqual({ kind: 'assist_proposal', proposal_id: 'proposal', digest: 'sha256:proposal' });
-    expect(mapped).toMatchObject({ baselines: ['base'], purpose: 'diagnostic', competitors: [] });
-  });
-  it('maps the server diff, capability changes and raw verification counts', () => {
-    const value = mapAssist({
-      id: 'proposal', status: 'completed', kind: 'revise', base_revision: 3, base_digest: 'sha256:base', input_fingerprint: 'sha256:input',
-      proposal: { files: [{ path: 'SKILL.md', content: 'Revised' }], reason: 'Ask first.', changed_paths: ['SKILL.md'], description: null, summary: null },
-      missing_information: [], checks: null, exposed_case_ids: ['case-a'], metrics, error: null, payload_expired: false,
-      comparison: {
-        diff: { from: 'draft', to: 'draft', summary: { added: 0, removed: 0, modified: 1, unchanged: 0 }, files: [{ path: 'SKILL.md', status: 'modified', from_sha256: 'a', to_sha256: 'b', from_text: 'Base', to_text: 'Revised' }] },
-        capabilities: { before_digest: 'sha256:base', after_digest: 'sha256:proposal', changes: [], scope: 'recognized_static_declarations', notice: 'Not a sandbox.', fingerprint: 'sha256:caps' },
-      },
-      verification: { run_id: 'run', status: 'completed', validity: 'diagnostic', validity_reasons: ['assistance_exposure'], proposal: arm(1), base: arm(0), decision: { improved_cases: 1, regressed_cases: 0, unchanged_cases: 0, unmatched_cases: 0 }, delta_percentage_points: null },
-    });
-    expect(value.proposal.changedPaths).toEqual(['SKILL.md']);
-    expect(value.comparison.diff.files[0]).toMatchObject({ fromText: 'Base', toText: 'Revised', status: 'modified' });
-    expect(value.comparison.capabilities).toMatchObject({ beforeDigest: 'sha256:base', afterDigest: 'sha256:proposal', changes: [] });
-    expect(value.verification).toMatchObject({ runId: 'run', validity: 'diagnostic', deltaPercentagePoints: null, proposal: { answerPassed: 1, answerGraded: 1 }, base: { answerPassed: 0 }, decision: { improvedCases: 1 } });
-  });
-  it('keeps proposals of other kinds without a comparison or verification', () => {
-    const value = mapAssist({ id: 'proposal', status: 'running', kind: 'draft', base_revision: 1, base_digest: 'sha256:base', input_fingerprint: 'sha256:input', proposal: null, missing_information: [], checks: null, exposed_case_ids: [], metrics, error: null, payload_expired: false });
-    expect(value).toMatchObject({ proposal: null, comparison: null, verification: null });
-  });
-  it('carries the base draft identity on run summaries and previews', () => {
-    const run = { id: 'run', status: 'completed', profile: 'quick', visibility: 'private', candidate: identity(), production: null, competitors: [], base: identity({ draft_revision: 3, digest: 'sha256:base' }), assist_proposal_id: 'proposal', execution_configuration: { model: { model_id: 'model', temperature: 0, max_output_tokens: 1 }, judge: null }, currentness: { content: true, payload_available: true }, metrics, counts: {}, decision: {}, answer_comparisons: [{ baseline: 'base', matched_cases: 1, expected_cases: 1, delta_percentage_points: null }] };
-    expect(mapRun(run)).toMatchObject({ assistProposalId: 'proposal', base: { draftRevision: 3, digest: 'sha256:base' }, answerComparisons: [{ baseline: 'base' }] });
-    expect(mapRun({ ...run, base: undefined, assist_proposal_id: undefined })).toMatchObject({ base: null, assistProposalId: null });
-    const preview = { fingerprint: 'plan', candidate: identity(), production: null, competitors: [], base: identity({ draft_revision: 3 }), assist_proposal_id: 'proposal', estimate: { upper_bound_usd: '0.10', pricing_source: 'fixture' }, limits: { profiles: { quick: {}, repeated: {} } }, inventory: [], outbound_findings: [], provider_disclosure: { task_provider: 'fixture', judge_provider: null } };
-    expect(mapRunPreview(preview)).toMatchObject({ assistProposalId: 'proposal', base: { draftRevision: 3 } });
   });
 });
 

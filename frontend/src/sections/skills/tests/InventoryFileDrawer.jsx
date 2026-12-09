@@ -4,7 +4,6 @@ import { readContextText } from 'src/api/skills/context-production';
 import { skillV11Result, useSkillV11Query } from 'src/api/skills/testing';
 import { readSkillFile } from 'src/api/skills';
 import { endpoints } from 'src/api/skills/endpoints';
-import { mapAssist } from 'src/api/skills/v11-mappers';
 import axios from 'src/utils/axios';
 import ContentSkeleton from 'src/components/content-skeleton';
 import ErrorState from 'src/components/error-state';
@@ -14,48 +13,15 @@ import IdentityChip from '../components/IdentityChip';
 import { verifyInventoryText } from './verifyInventoryText';
 import './testIcons';
 
-// A proposal check has two arms of one skill: the proposed files and their frozen base draft. The arm is
-// picked by bundle digest, never by the author's current draft, and the text is still verified against the
-// file's sha256 before it is shown. Anything that does not line up returns undefined (not inspectable).
-function proposalFileText(proposal, { proposalId, digest, path }) {
-  if (
-    !digest ||
-    !proposal.comparison ||
-    proposal.id !== proposalId ||
-    proposal.kind !== 'revise' ||
-    proposal.status !== 'completed' ||
-    proposal.payloadExpired !== false
-  ) {
-    return undefined;
-  }
-  const { capabilities, diff } = proposal.comparison;
-  const proposed = proposal.proposal?.files?.find((item) => item.path === path)?.content;
-  if (digest === capabilities.afterDigest) return proposed;
-  if (digest !== capabilities.beforeDigest || digest !== proposal.baseDigest) return undefined;
-  // Base arm: a changed file's original text is in the diff; an unchanged file is the same text as proposed.
-  const original = diff.files.find((item) => item.path === path);
-  if (original?.status === 'unchanged') return proposed;
-  return original?.fromSha256 ? original.fromText : undefined;
-}
-
-export default function InventoryFileDrawer({ subjectId, subjectKind, proposalId, candidate, bundle, file, onClose }) {
-  const supported = Boolean(
-    candidate &&
-      bundle.skillId &&
-      (proposalId
-        ? subjectKind === 'skill' && subjectId === bundle.skillId && candidate.digest === bundle.digest
-        : candidate.version || candidate.draftRevision || candidate.draft_revision),
-  );
+export default function InventoryFileDrawer({ subjectId, subjectKind, candidate, bundle, file, onClose }) {
+  const supported = Boolean(candidate && bundle.skillId && (candidate.version || candidate.draftRevision || candidate.draft_revision));
   const query = useSkillV11Query({
-    parts: ['test-inventory-file', subjectKind, subjectId, proposalId, candidate, bundle.digest, file.path, file.sha256],
-    enabled: supported,
+    parts: ['test-inventory-file', subjectKind, subjectId, candidate, bundle.digest, file.path, file.sha256],
+    enabled: Boolean(supported),
     load: async (config) => {
       const revision = candidate.draftRevision ?? candidate.draft_revision;
       let text;
-      if (proposalId) {
-        const proposal = mapAssist(skillV11Result(await axios.get(endpoints.assistProposal(subjectId, proposalId), config)));
-        text = proposalFileText(proposal, { proposalId, digest: bundle.digest, path: file.path });
-      } else if (subjectKind === 'agent_context') {
+      if (subjectKind === 'agent_context') {
         if (bundle.skillId !== subjectId) throw new Error('The inventory source is unavailable.');
         const result = await readContextText({ contextId: subjectId, number: candidate.version, revision, path: file.path, expectedDigest: bundle.digest, expectedSha256: file.sha256, config });
         text = result.text;
@@ -80,4 +46,4 @@ export default function InventoryFileDrawer({ subjectId, subjectKind, proposalId
     </Stack>
   </Drawer>;
 }
-InventoryFileDrawer.propTypes = { subjectId: PropTypes.string, subjectKind: PropTypes.string, proposalId: PropTypes.string, candidate: PropTypes.object, bundle: PropTypes.object.isRequired, file: PropTypes.object.isRequired, onClose: PropTypes.func.isRequired };
+InventoryFileDrawer.propTypes = { subjectId: PropTypes.string, subjectKind: PropTypes.string, candidate: PropTypes.object, bundle: PropTypes.object.isRequired, file: PropTypes.object.isRequired, onClose: PropTypes.func.isRequired };

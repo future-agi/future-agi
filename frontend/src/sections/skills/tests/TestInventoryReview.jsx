@@ -187,20 +187,10 @@ export default function TestInventoryReview({
       ],
     });
   };
-  // The snapshot a bundle was built from, matched by skill and digest. A proposal check's base draft is
-  // one of them, so each of its two arms opens its own files.
-  const snapshot = (bundle) =>
-    [preview.candidate, preview.base, preview.production, preview.reference, ...(preview.competitors || [])].find(
-      (item) => item && item.digest === bundle.digest && (item.skillId ?? item.skill_id) === bundle.skillId,
-    );
+  const snapshot = (bundle) => [preview.candidate, preview.production, preview.reference, ...(preview.competitors || [])].find((item) => item?.digest === bundle.digest && (item.skillId ?? item.skill_id) === bundle.skillId);
   const sourceLabel = (bundle) => {
     const source = snapshot(bundle);
     const name = bundle.skillId === subjectId ? subjectName || (subjectKind === 'agent_context' ? 'This context' : 'This skill') : bundle.name || 'Linked skill';
-    // Both arms of a proposal check are the same skill: name them as the check's results do.
-    if (preview.assistProposalId && source && source === preview.candidate) return `${name} · proposal`;
-    if (preview.assistProposalId && source && source === preview.base) {
-      return `${name} · base draft${source.draftRevision != null ? ` r${source.draftRevision}` : ''}`;
-    }
     return `${name}${source?.version ? ` v${source.version}` : source?.draftRevision ? ` · draft revision ${source.draftRevision}` : ''}`;
   };
   return (
@@ -219,31 +209,18 @@ export default function TestInventoryReview({
             <TableBody>{preview.inventory.flatMap((bundle, index) => bundle.files.map((file) => {
               const primary = { label: 'View file', onClick: () => setInspected({ bundle, file, fingerprint: preview.fingerprint }) };
               const link = rowLinkProps(primary);
-              // Both arms of a proposal check list the same paths, so each row's name says which arm it is.
-              const rowName = preview.assistProposalId ? `${file.path} (${sourceLabel(bundle)})` : file.path;
-              return <TableRow key={`${index}:${file.path}`} {...link} aria-label={`View ${rowName}`} sx={[...(link.sx ? [link.sx] : []), { height: ROW_HEIGHT.default }]}>
+              return <TableRow key={`${index}:${file.path}`} {...link} aria-label={`View ${file.path}`} sx={[...(link.sx ? [link.sx] : []), { height: ROW_HEIGHT.default }]}>
               <TableCell sx={{ overflowWrap: 'anywhere' }}><Typography variant="s1" sx={{ overflowWrap: 'anywhere' }}>{file.path}</Typography></TableCell>
               <TableCell><Typography variant="s1" component="span" sx={{ typography: { xs: 's3', sm: 's1' } }}>{sourceLabel(bundle)}</Typography><TechnicalDetails title="Source details"><IdentityChip value={bundle.skillId} label="Source" kind="id" /><IdentityChip value={bundle.digest} label="Version" /></TechnicalDetails></TableCell>
               {/* Self-describing: in the stacked card the column headers are hidden. */}
               <TableCell sx={{ whiteSpace: { sm: 'nowrap' } }}><Typography variant="s3" component="span">{flagText(file.flags)}</Typography></TableCell>
               <TableCell sx={{ whiteSpace: 'nowrap' }}><Typography variant="s3" component="span">{formatBytes(file.sizeBytes)}</Typography></TableCell>
-              <RowActionsCell name={rowName} primary={primary} />
+              <RowActionsCell name={file.path} primary={primary} />
             </TableRow>;
             }))}</TableBody>
           </Table></TableContainer>
           </TechnicalDetails>
-          {inspected && inspected.fingerprint === preview.fingerprint && (
-            <InventoryFileDrawer
-              key={`${preview.fingerprint}:${inspected.bundle.skillId}:${inspected.bundle.digest}:${inspected.file.path}`}
-              subjectKind={subjectKind}
-              subjectId={subjectId}
-              proposalId={preview.assistProposalId}
-              candidate={snapshot(inspected.bundle)}
-              bundle={inspected.bundle}
-              file={inspected.file}
-              onClose={() => setInspected(null)}
-            />
-          )}
+          {inspected && inspected.fingerprint === preview.fingerprint && <InventoryFileDrawer key={`${preview.fingerprint}:${inspected.file.path}:${inspected.file.sha256}`} subjectKind={subjectKind} subjectId={subjectId} candidate={[preview.candidate, preview.production, preview.reference, ...(preview.competitors || [])].find((item) => item?.digest === inspected.bundle.digest && (item.skillId ?? item.skill_id) === inspected.bundle.skillId)} bundle={inspected.bundle} file={inspected.file} onClose={() => setInspected(null)} />}
           {uniqueFlagged.length > 1 && (
             <Stack spacing={1} data-testid="bulk-classification">
               <Typography variant="s1">
