@@ -1845,7 +1845,9 @@ class TestAdvance:
             environment, issue, user, state="completed", held={"refunded": False}
         )
         _pin_github(
-            job.baseline_run, visibility="private", installation_id=str(uuid.uuid4().int)
+            job.baseline_run,
+            visibility="private",
+            installation_id=str(uuid.uuid4().int),
         )
         with (
             patch.object(github_app, "installation_connected", return_value=True),
