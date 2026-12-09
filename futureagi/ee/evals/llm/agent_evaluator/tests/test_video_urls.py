@@ -176,8 +176,10 @@ def test_a_refused_attachment_url_is_never_opened(monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", _no_raw_download)
     url = "http://127.0.0.1:9/picture.png"
 
-    with pytest.raises(MediaNotAccessibleError):
+    with pytest.raises(MediaNotAccessibleError) as refused:
         _build_openai_media_blocks([url], {url: "image"}, {url: "clip"})
+    # The URL guard refused it, not a failed connection.
+    assert isinstance(refused.value.__cause__, SsrfBlocked)
     assert connects == []
 
 
