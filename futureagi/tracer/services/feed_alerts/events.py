@@ -31,6 +31,7 @@ from tracer.queries.feed import priority_to_severity
 
 logger = structlog.get_logger(__name__)
 _SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+EMAIL_DELIVERY_CHANNEL_ID = "email"
 
 
 def issue_snapshot(cluster) -> dict:
@@ -160,7 +161,7 @@ def _queue_event(event: ErrorFeedIssueEvent) -> None:
             if getattr(rule, "email_enabled", False) and (
                 getattr(rule, "email_recipients", None) or []
             ):
-                channels_to_queue.append("email")
+                channels_to_queue.append(EMAIL_DELIVERY_CHANNEL_ID)
             any_created = False
             for channel_id in channels_to_queue:
                 _, created = ErrorFeedAlertDelivery.no_workspace_objects.get_or_create(
@@ -285,7 +286,7 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
         delivery.save(update_fields=["status", "attempts", "updated_at"])
 
     rule = delivery.rule
-    if delivery.channel_id == "email":
+    if delivery.channel_id == EMAIL_DELIVERY_CHANNEL_ID:
         recipients = list(getattr(rule, "email_recipients", None) or [])
         if (
             not rule.enabled
@@ -297,6 +298,7 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
             delivery.error_code = "rule_or_integration_unavailable"
         else:
             from tfc.utils.email import email_helper
+            from tfc.utils.email_unsubscribe import ERROR_FEED_ALERTS
 
             after = delivery.event.after
             title = " ".join(str(after.get("title") or "Error Feed issue").split())[
@@ -308,10 +310,13 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
                 str(after.get("status") or "unknown").replace("_", " ").title()
             )
             issue_id = str(after.get("cluster_id") or "")
-            app_base = getattr(settings, "APP_BASE_URL", "").rstrip("/")
+            frontend_base = (
+                getattr(settings, "FRONTEND_BASE_URL", "")
+                or getattr(settings, "APP_BASE_URL", "")
+            ).rstrip("/")
             issue_url = (
-                f"{app_base}/dashboard/error-feed/{quote(issue_id, safe='')}"
-                if app_base and issue_id
+                f"{frontend_base}/dashboard/error-feed/{quote(issue_id, safe='')}"
+                if frontend_base and issue_id
                 else ""
             )
             alert_message = (
@@ -329,6 +334,8 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
                         "alert_type": "Error Feed",
                     },
                     to_email_list=recipients,
+                    notification_category=ERROR_FEED_ALERTS,
+                    unsubscribe_scope=str(rule.id),
                 )
                 delivery.status = FeedAlertDeliveryStatus.SENT
                 delivery.sent_at = timezone.now()

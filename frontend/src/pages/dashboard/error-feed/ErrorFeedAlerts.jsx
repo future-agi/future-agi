@@ -65,6 +65,8 @@ const TRIGGERS = [
 const SEVERITIES = ["critical", "high", "medium", "low"];
 const SOURCES = ["scanner", "eval"];
 const COOLDOWNS = [0, 300, 900, 3600, 86400];
+const MAX_EMAIL_RECIPIENTS = 10;
+const MIN_EMAIL_COOLDOWN_SECONDS = 300;
 const ALERT_DRAFT_KEY = "error-feed-slack-alert-draft-v1";
 
 const ALERT_PRESETS = [
@@ -175,6 +177,16 @@ const toTags = (value) =>
     .map((item) => item.trim())
     .filter((item, index, items) => item && items.indexOf(item) === index);
 
+const toEmailTags = (value) =>
+  (Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : []
+  )
+    .map((item) => item.trim().toLowerCase())
+    .filter((item, index, items) => item && items.indexOf(item) === index);
+
 function summaryFor(rule) {
   const type = rule.trigger_type || rule.configuration?.trigger_type;
   const value =
@@ -253,7 +265,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
     ),
   );
   const [emailRecipients, setEmailRecipients] = useState(() =>
-    toTags(draft?.emailRecipients ?? rule?.email_recipients),
+    toEmailTags(draft?.emailRecipients ?? rule?.email_recipients),
   );
   const [emailInput, setEmailInput] = useState("");
   const [connectionId, setConnectionId] = useState(
@@ -381,9 +393,9 @@ function AlertRuleForm({ rule, draft, onClose }) {
   };
 
   const commitEmailInput = (rawText) => {
-    const extra = toTags(rawText);
+    const extra = toEmailTags(rawText);
     if (!extra.length) return emailRecipients;
-    const merged = toTags([...emailRecipients, ...extra]);
+    const merged = toEmailTags([...emailRecipients, ...extra]);
     setEmailRecipients(merged);
     setEmailInput("");
     clearFieldError("emails");
@@ -433,11 +445,21 @@ function AlertRuleForm({ rule, draft, onClose }) {
     if (emailEnabled) {
       if (resolvedEmails.length === 0)
         return showFieldError("emails", "Add at least one email address.");
+      if (resolvedEmails.length > MAX_EMAIL_RECIPIENTS)
+        return showFieldError(
+          "emails",
+          `Provide up to ${MAX_EMAIL_RECIPIENTS} email recipients.`,
+        );
       const badEmail = resolvedEmails.find((addr) => !EMAIL_RE.test(addr));
       if (badEmail)
         return showFieldError(
           "emails",
           `Enter a valid email address (“${badEmail}”).`,
+        );
+      if (Number(cooldown) < MIN_EMAIL_COOLDOWN_SECONDS)
+        return showFieldError(
+          "cooldown",
+          `Email alerts require a cooldown of at least ${MIN_EMAIL_COOLDOWN_SECONDS / 60} minutes.`,
         );
     }
     const body = {
@@ -687,9 +709,16 @@ function AlertRuleForm({ rule, draft, onClose }) {
                     icon: "solar:letter-linear",
                     active: emailEnabled,
                     onToggle: () => {
-                      setEmailEnabled((v) => !v);
+                      setEmailEnabled((v) => {
+                        const next = !v;
+                        if (next && Number(cooldown) < MIN_EMAIL_COOLDOWN_SECONDS) {
+                          setCooldown(MIN_EMAIL_COOLDOWN_SECONDS);
+                        }
+                        return next;
+                      });
                       clearFieldError("channels");
                       clearFieldError("emails");
+                      clearFieldError("cooldown");
                     },
                   },
                 ].map((dest) => (
@@ -975,7 +1004,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                     }
                   }}
                   onChange={(_, nextValue) => {
-                    setEmailRecipients(toTags(nextValue));
+                    setEmailRecipients(toEmailTags(nextValue));
                     setEmailInput("");
                     clearFieldError("emails");
                   }}
@@ -1017,7 +1046,9 @@ function AlertRuleForm({ rule, draft, onClose }) {
                     />
                   )}
                 />
-                {currentUserEmail && !emailRecipients.includes(currentUserEmail) && (
+                {currentUserEmail &&
+                  !emailRecipients.includes(currentUserEmail.toLowerCase()) &&
+                  emailRecipients.length < MAX_EMAIL_RECIPIENTS && (
                   <Stack direction="row" alignItems="center">
                     <Button
                       size="small"
@@ -1025,7 +1056,7 @@ function AlertRuleForm({ rule, draft, onClose }) {
                       startIcon={<Iconify icon="solar:add-linear" width={14} />}
                       onClick={() => {
                         setEmailRecipients((prev) =>
-                          toTags([...prev, currentUserEmail]),
+                          toEmailTags([...prev, currentUserEmail]),
                         );
                         clearFieldError("emails");
                       }}
@@ -1204,7 +1235,11 @@ function AlertRuleForm({ rule, draft, onClose }) {
                 }}
               >
                 {COOLDOWNS.map((seconds) => (
-                  <MenuItem key={seconds} value={seconds}>
+                  <MenuItem
+                    key={seconds}
+                    value={seconds}
+                    disabled={emailEnabled && seconds < MIN_EMAIL_COOLDOWN_SECONDS}
+                  >
                     {cooldownLabel(seconds)}
                   </MenuItem>
                 ))}

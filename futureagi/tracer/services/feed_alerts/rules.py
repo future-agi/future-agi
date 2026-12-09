@@ -34,6 +34,8 @@ class FeedAlertError(Exception):
 
 
 _SEVERITIES = {"low", "medium", "high", "critical"}
+MAX_EMAIL_RECIPIENTS = 10
+MIN_EMAIL_COOLDOWN_SECONDS = 300
 _FILTER_CHOICES = {
     "sources": {"scanner", "eval"},
     "severities": _SEVERITIES,
@@ -197,9 +199,10 @@ def _validate_trigger(trigger_type, trigger_value):
 def _validate_email_recipients(value) -> list[str]:
     if value is None:
         return []
-    if not isinstance(value, list) or len(value) > 50:
+    if not isinstance(value, list) or len(value) > MAX_EMAIL_RECIPIENTS:
         raise FeedAlertError(
-            "Provide up to 50 email recipients.", field="email_recipients"
+            f"Provide up to {MAX_EMAIL_RECIPIENTS} email recipients.",
+            field="email_recipients",
         )
     cleaned: list[str] = []
     seen: set[str] = set()
@@ -220,6 +223,11 @@ def _validate_email_recipients(value) -> list[str]:
         if addr not in seen:
             seen.add(addr)
             cleaned.append(addr)
+    if len(cleaned) > MAX_EMAIL_RECIPIENTS:
+        raise FeedAlertError(
+            f"Provide up to {MAX_EMAIL_RECIPIENTS} email recipients.",
+            field="email_recipients",
+        )
     return cleaned
 
 
@@ -244,7 +252,9 @@ class FeedAlertRuleSerializer(serializers.Serializer):
     )
     email_enabled = serializers.BooleanField(required=False)
     email_recipients = serializers.ListField(
-        child=serializers.CharField(max_length=254), required=False, max_length=50
+        child=serializers.CharField(max_length=254),
+        required=False,
+        max_length=MAX_EMAIL_RECIPIENTS,
     )
     cooldown_seconds = serializers.IntegerField(
         required=False, min_value=0, max_value=86400
@@ -357,6 +367,12 @@ class FeedAlertRuleSerializer(serializers.Serializer):
                 raise FeedAlertError(
                     "Add at least one email recipient.", field="email_recipients"
                 )
+            cooldown_seconds = merged.get("cooldown_seconds", 3600)
+            if email_enabled and cooldown_seconds < MIN_EMAIL_COOLDOWN_SECONDS:
+                raise FeedAlertError(
+                    f"Email alerts require a cooldown of at least {MIN_EMAIL_COOLDOWN_SECONDS // 60} minutes.",
+                    field="cooldown_seconds",
+                )
             if slack_enabled:
                 connection = _connection(
                     merged.get("slack_connection_id"), organization, workspace
@@ -392,7 +408,7 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             "slack_channel_name": channel_name,
             "email_enabled": email_enabled,
             "email_recipients": email_recipients,
-            "cooldown_seconds": merged.get("cooldown_seconds", 3600),
+            "cooldown_seconds": cooldown_seconds,
         }
 
 
@@ -531,6 +547,7 @@ def test_rule(*, rule_id, organization, workspace, user) -> dict:
             raise FeedAlertError("Slack test notification failed.", 502) from exc
     if email_enabled and email_recipients:
         from tfc.utils.email import email_helper
+        from tfc.utils.email_unsubscribe import ERROR_FEED_ALERTS
 
         try:
             email_helper(
@@ -544,6 +561,8 @@ def test_rule(*, rule_id, organization, workspace, user) -> dict:
                     "alert_type": "Error Feed",
                 },
                 to_email_list=email_recipients,
+                notification_category=ERROR_FEED_ALERTS,
+                unsubscribe_scope=str(rule.id),
             )
         except Exception as exc:
             raise FeedAlertError("Email test notification failed.", 502) from exc

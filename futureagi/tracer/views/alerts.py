@@ -4,6 +4,7 @@ from django.db import transaction
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from tfc.ee_gating import EEResource, check_ee_can_create
@@ -15,6 +16,7 @@ from tracer.models.project import Project
 from tracer.models.trace_error_analysis import FeedIssueStatus
 from tracer.serializers.monitor import UserAlertMonitorSerializer
 from tracer.services.feed_alerts.rules import (
+    MAX_EMAIL_RECIPIENTS,
     FeedAlertError,
     create_rule,
     delete_rule,
@@ -137,7 +139,7 @@ class AlertWriteRequestSerializer(serializers.Serializer):
     )
     email_enabled = serializers.BooleanField(required=False)
     email_recipients = serializers.ListField(
-        child=serializers.EmailField(), required=False, max_length=50
+        child=serializers.EmailField(), required=False, max_length=MAX_EMAIL_RECIPIENTS
     )
     cooldown_seconds = serializers.IntegerField(required=False, min_value=0)
     project = serializers.UUIDField(required=False, allow_null=True)
@@ -476,8 +478,14 @@ class AlertDetailView(APIView):
             return _error_response(exc)
 
 
+class ErrorFeedAlertTestRateThrottle(UserRateThrottle):
+    scope = "error_feed_alert_test"
+    rate = "5/min"
+
+
 class ErrorFeedAlertTestView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [ErrorFeedAlertTestRateThrottle]
 
     @validated_request(
         AlertTestRequestSerializer,

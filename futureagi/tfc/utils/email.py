@@ -143,10 +143,12 @@ def email_helper(
 
     if notification_category not in email_unsubscribe.CATEGORY_LABELS:
         raise ValueError(f"Unknown notification category: {notification_category}")
-    if (notification_category == email_unsubscribe.MONITOR_ALERTS) != bool(
+    if (notification_category in email_unsubscribe.SCOPED_CATEGORIES) != bool(
         unsubscribe_scope
     ):
-        raise ValueError("unsubscribe_scope is the monitor id, for monitor alerts only")
+        raise ValueError(
+            "unsubscribe_scope is required for scoped alert categories only"
+        )
 
     # Resolve every recipient's preference before sending to anyone, so a
     # lookup failure sends nothing and the caller can retry the whole send.
@@ -157,12 +159,18 @@ def email_helper(
         return 0  # everyone opted out: nothing to send, no connection to open
 
     # The footer says why this address gets the email, beside the link.
-    reason = (
-        "You're getting this because this address is on this monitor's "
-        "alert recipients."
-        if notification_category == email_unsubscribe.MONITOR_ALERTS
-        else None
-    )
+    if notification_category == email_unsubscribe.MONITOR_ALERTS:
+        reason = (
+            "You're getting this because this address is on this monitor's "
+            "alert recipients."
+        )
+    elif notification_category == email_unsubscribe.ERROR_FEED_ALERTS:
+        reason = (
+            "You're getting this because this address is on this Error Feed "
+            "alert rule's recipients."
+        )
+    else:
+        reason = None
 
     # One message per recipient: each needs its own unsubscribe link, and
     # recipients of a shared alert should not see each other's addresses.

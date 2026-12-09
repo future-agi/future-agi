@@ -209,3 +209,150 @@ class TestErrorFeedEmailAlerts:
         assert email_delivery.sent_at is not None
         send_email.assert_called_once()
         assert send_email.call_args.kwargs["to_email_list"] == ["sre@example.com"]
+        assert (
+            send_email.call_args.kwargs["notification_category"] == "error_feed_alerts"
+        )
+        assert send_email.call_args.kwargs["unsubscribe_scope"] == str(rule.id)
+
+    def test_create_rejects_over_recipient_cap_and_low_email_cooldown(
+        self, monkeypatch, organization, workspace, user
+    ):
+        monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        with pytest.raises(rules.FeedAlertError, match="no more than 10 elements"):
+            rules.create_rule(
+                data={
+                    "name": "Too many recipients",
+                    "trigger_type": FeedAlertTrigger.NEW_ISSUE,
+                    "slack_enabled": False,
+                    "email_enabled": True,
+                    "email_recipients": [f"u{i}@example.com" for i in range(11)],
+                    "cooldown_seconds": 300,
+                },
+                organization=organization,
+                workspace=workspace,
+                user=user,
+            )
+
+        with pytest.raises(
+            rules.FeedAlertError, match="Email alerts require a cooldown"
+        ):
+            rules.create_rule(
+                data={
+                    "name": "Zero cooldown email",
+                    "trigger_type": FeedAlertTrigger.NEW_ISSUE,
+                    "slack_enabled": False,
+                    "email_enabled": True,
+                    "email_recipients": ["oncall@example.com"],
+                    "cooldown_seconds": 0,
+                },
+                organization=organization,
+                workspace=workspace,
+                user=user,
+            )
+
+    def test_email_delivery_uses_frontend_base_url_and_rule_scoped_unsubscribe(
+        self, settings, organization, workspace, user, observe_project, issue
+    ):
+        from urllib.parse import parse_qs, urlparse
+
+        from django.core import mail
+
+        from tfc.utils import email_unsubscribe as eu
+
+        settings.FRONTEND_BASE_URL = "https://ui.example.test"
+        settings.APP_BASE_URL = "https://api-fallback.example.test"
+        mail.outbox = []
+
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Frontend URL + Unsubscribe",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=False,
+            slack_connection=None,
+            slack_channel_id="",
+            slack_channel_name="",
+            email_enabled=True,
+            email_recipients=["a@example.com", "b@example.com"],
+            cooldown_seconds=300,
+        )
+        events.record_issue_event(
+            cluster=issue, before=None, source_key=f"unsub-test:{issue.id}"
+        )
+        event = ErrorFeedIssueEvent.no_workspace_objects.get(
+            source_key=f"unsub-test:{issue.id}"
+        )
+        events._queue_event(event)
+        delivery = ErrorFeedAlertDelivery.no_workspace_objects.get(
+            rule=rule, event=event, channel_id="email"
+        )
+
+        events._send_delivery(delivery.id)
+
+        assert len(mail.outbox) == 2
+        assert {tuple(m.to) for m in mail.outbox} == {
+            ("a@example.com",),
+            ("b@example.com",),
+        }
+        for message in mail.outbox:
+            assert (
+                "https://ui.example.test/dashboard/error-feed/EMAIL-ALERT-1"
+                in message.body
+            )
+            header = message.extra_headers["List-Unsubscribe"]
+            token = parse_qs(urlparse(header.strip("<>")).query)["token"][0]
+            link = eu.read_token(token)
+            assert link is not None
+            assert link.category == eu.ERROR_FEED_ALERTS
+            assert link.scope == str(rule.id)
+
+        first_msg = next(m for m in mail.outbox if m.to == ["a@example.com"])
+        token = parse_qs(
+            urlparse(first_msg.extra_headers["List-Unsubscribe"].strip("<>")).query
+        )["token"][0]
+        link = eu.read_token(token)
+        assert eu.is_subscribed(link) is True
+        assert eu.set_subscribed(link, False) == eu.CHANGED
+        assert eu.is_subscribed(link) is False
+        assert eu.set_subscribed(link, True) == eu.REFUSED
+        rule.refresh_from_db()
+        assert rule.email_recipients == ["b@example.com"]
+
+    def test_test_endpoint_is_rate_throttled(
+        self, monkeypatch, auth_client, organization, workspace, user, observe_project
+    ):
+        from django.core.cache import cache
+
+        cache.clear()
+        monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        rule = ErrorFeedAlertRule.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            project=observe_project,
+            name="Throttled test rule",
+            trigger_type=FeedAlertTrigger.NEW_ISSUE,
+            slack_enabled=False,
+            slack_connection=None,
+            slack_channel_id="",
+            slack_channel_name="",
+            email_enabled=True,
+            email_recipients=["alerts@example.com"],
+            cooldown_seconds=300,
+        )
+        with patch("tfc.utils.email.email_helper") as send_email:
+            statuses = [
+                auth_client.post(
+                    f"/tracer/alerts/error_feed/{rule.id}/test/", {}, format="json"
+                ).status_code
+                for _ in range(6)
+            ]
+        assert statuses[:5] == [200, 200, 200, 200, 200]
+        assert statuses[5] == 429
+        assert send_email.call_count == 5
+        assert (
+            send_email.call_args.kwargs["notification_category"] == "error_feed_alerts"
+        )
+        assert send_email.call_args.kwargs["unsubscribe_scope"] == str(rule.id)
