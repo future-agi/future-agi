@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -169,6 +170,40 @@ test('stale PID recovers the matching checkpoint without signaling any process',
   assert.equal(result.suiteOutcome, 'failure');
   assert.equal(result.records[0].redis.rejected_connections, 3);
   assert.equal(result.dropped, 7);
+});
+
+test('a collector that completes and exits just before the liveness probe is stopped, not stale', async t => {
+  const dir = await directory(t);
+  await writeFile(path.join(dir, 'state.json'), JSON.stringify({ token: 'owned', pid: 99999999, since: timestamp }));
+  const checkpoint = completed => JSON.stringify({ token: 'owned', completed,
+    records: [{ timestamp, redis: { rejected_connections: completed ? 4 : 3 } }], dropped: 0 });
+  await writeFile(path.join(dir, 'collector.json'), checkpoint(false));
+  let probes = 0;
+  // Reproduces the race: stop has read the in-progress checkpoint, then the
+  // collector writes its final checkpoint and exits before the PID probe.
+  const result = await stopDiagnostics(dir, 'failure', { isAlive: () => {
+    probes += 1;
+    writeFileSync(path.join(dir, 'collector.json'), checkpoint(true));
+    return false;
+  } });
+  assert.equal(probes, 1);
+  assert.equal(result.collectorStatus, 'stopped');
+  assert.equal(result.records.at(-1).redis.rejected_connections, 4);
+  assert.ok(!result.records.some(row => row.event === 'collector_stale'));
+});
+
+test('a completed checkpoint from another token on the re-read stays stale', async t => {
+  const dir = await directory(t);
+  await writeFile(path.join(dir, 'state.json'), JSON.stringify({ token: 'owned', pid: 99999999, since: timestamp }));
+  await writeFile(path.join(dir, 'collector.json'), JSON.stringify({ token: 'owned', completed: false,
+    records: [{ timestamp, redis: { rejected_connections: 3 } }], dropped: 0 }));
+  const result = await stopDiagnostics(dir, 'failure', { isAlive: () => {
+    writeFileSync(path.join(dir, 'collector.json'), JSON.stringify({ token: 'other', completed: true, records: [{ wrong: true }] }));
+    return false;
+  } });
+  assert.equal(result.collectorStatus, 'collector_stale');
+  assert.equal(result.records[0].redis.rejected_connections, 3);
+  assert.ok(!result.records.some(row => row.wrong));
 });
 
 test('a recycled live PID has a bounded wait and mismatched checkpoints are ignored', async t => {
