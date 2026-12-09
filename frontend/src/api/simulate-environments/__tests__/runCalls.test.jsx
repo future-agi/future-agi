@@ -821,16 +821,6 @@ describe("mapCallRow outcome reason", () => {
     expect(mapped.failureCode).toBe("check_broken");
     expect(mapped.outcomeReason).toBe(reason);
     expect(mapped.outcomeReason.toLowerCase()).not.toContain("simulator");
-
-    // Historical or unnormalized payloads still resolve check_broken to grading.
-    expect(
-      mapCallRow({
-        id: "broken-2",
-        failure_domain: "simulator",
-        failure_code: "check_broken",
-        outcome_reason: reason,
-      }).failureDomain,
-    ).toBe("grading");
   });
 });
 

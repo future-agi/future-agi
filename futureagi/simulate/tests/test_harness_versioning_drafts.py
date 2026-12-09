@@ -767,10 +767,7 @@ class TestSave:
     def test_save_drafts_refuses_worker_only_scenario_and_accepts_task_plus_worker(
         self, user, workspace, storage
     ):
-        from simulate.services.hosted_harness import (
-            WORKER_ONLY_UNGRADABLE_MESSAGE,
-            HostedHarnessError,
-        )
+        from simulate.services.hosted_harness import HostedHarnessError
 
         environment = _built(user, workspace, "d-save-worker-only")
         _publish(environment, storage, sequence=10)
@@ -788,7 +785,9 @@ class TestSave:
             "scenario_ungradable",
             422,
         )
-        assert refused.value.message == WORKER_ONLY_UNGRADABLE_MESSAGE
+        worker_key = scenarios[0].get("scenario_key") or scenarios[0].get("name")
+        assert worker_key in refused.value.message
+        assert "worker sub-goals" in refused.value.message
 
         scenarios[0]["sub_goals"] = [
             {"name": "refunded", "subject": "task"},
@@ -803,10 +802,7 @@ class TestSave:
         self, user, workspace, storage
     ):
         from simulate.services.harness_versioning import candidates, review
-        from simulate.services.hosted_harness import (
-            WORKER_ONLY_UNGRADABLE_MESSAGE,
-            HostedHarnessError,
-        )
+        from simulate.services.hosted_harness import HostedHarnessError
         from simulate.tests.test_harness_versioning_backfill import (
             _agent_version,
             _definition,
@@ -848,7 +844,8 @@ class TestSave:
             "scenario_ungradable",
             422,
         )
-        assert refused.value.message == WORKER_ONLY_UNGRADABLE_MESSAGE
+        assert "refund-status" in refused.value.message
+        assert "worker sub-goals" in refused.value.message
 
     def test_save_after_a_roll_back_is_stale(
         self, user, workspace, storage, auth_client

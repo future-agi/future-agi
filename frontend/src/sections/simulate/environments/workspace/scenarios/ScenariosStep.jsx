@@ -83,8 +83,6 @@ import {
   isBeingValidated,
   isRunnable,
 } from "./lifecycleView";
-import ValidateScenariosButton from "./ValidateScenariosButton";
-import { refusalText } from "../evals/refusalText";
 import { DRAFTS_COPY, WORKSPACE_COPY } from "../workspace.constants";
 import { withServedLabels } from "./scenarioEditor.constants";
 import { ENV_SHAPE, ENV_STATE_SHAPE } from "./scenarios.shapes";

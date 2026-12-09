@@ -713,7 +713,6 @@ def test_validate_scenarios_refuses_worker_only_and_accepts_task_plus_worker(
     auth_client, certified
 ):
     from simulate.models import HarnessEnvironmentVersion, HarnessSuiteMember
-    from simulate.services.hosted_harness import WORKER_ONLY_UNGRADABLE_MESSAGE
     from simulate.tests.test_harness_affected_scenarios import LOOKUP_KEYS
 
     HarnessEnvironmentVersion._base_manager.filter(
@@ -749,10 +748,9 @@ def test_validate_scenarios_refuses_worker_only_and_accepts_task_plus_worker(
     refused = _post(auth_client, certified, {"keys": [LOOKUP_KEYS[0]]})
     assert refused.status_code == 422, refused.content
     body = refused.json()
-    assert (body["error"], body["message"]) == (
-        "scenario_ungradable",
-        WORKER_ONLY_UNGRADABLE_MESSAGE,
-    )
+    assert body["error"] == "scenario_ungradable"
+    assert LOOKUP_KEYS[0] in body["message"]
+    assert "worker sub-goals" in body["message"]
 
     accepted = _post(auth_client, certified, {"keys": [LOOKUP_KEYS[1]]})
     assert accepted.status_code == 202, accepted.content
@@ -764,4 +762,5 @@ def test_validate_scenarios_refuses_worker_only_and_accepts_task_plus_worker(
     refused_env = _post(auth_client, certified, {"keys": [LOOKUP_KEYS[0]]})
     assert refused_env.status_code == 422, refused_env.content
     assert refused_env.json()["error"] == "scenario_ungradable"
-    assert refused_env.json()["message"] == WORKER_ONLY_UNGRADABLE_MESSAGE
+    assert LOOKUP_KEYS[0] in refused_env.json()["message"]
+    assert "worker sub-goals" in refused_env.json()["message"]

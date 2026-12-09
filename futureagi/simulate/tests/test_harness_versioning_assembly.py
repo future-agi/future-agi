@@ -457,8 +457,6 @@ class TestRunCreate:
     def test_a_worker_only_scenario_is_refused_and_task_plus_worker_is_accepted(
         self, user, workspace, storage
     ):
-        from simulate.services.hosted_harness import WORKER_ONLY_UNGRADABLE_MESSAGE
-
         body = _graded_authoring(
             {
                 NAMES[0]: [{"name": "w_check", "subject": "worker:refund"}],
@@ -484,14 +482,14 @@ class TestRunCreate:
             "scenario_ungradable",
             422,
         )
-        assert error.value.message == WORKER_ONLY_UNGRADABLE_MESSAGE
+        assert _key(NAMES[0]) in error.value.message
+        assert "worker sub-goals" in error.value.message
         assert _run(environment, [_key(NAMES[1])], key="r-mixed").assembled_bundle_id
 
     def test_a_worker_only_environment_refuses_worker_only_scenario(
         self, user, workspace, storage
     ):
         from simulate.models import HarnessEnvironmentVersion
-        from simulate.services.hosted_harness import WORKER_ONLY_UNGRADABLE_MESSAGE
 
         body = _graded_authoring(
             {NAMES[0]: [{"name": "w_check", "subject": "worker:refund"}]}
@@ -517,7 +515,8 @@ class TestRunCreate:
             "scenario_ungradable",
             422,
         )
-        assert error.value.message == WORKER_ONLY_UNGRADABLE_MESSAGE
+        assert _key(NAMES[0]) in error.value.message
+        assert "worker sub-goals" in error.value.message
 
     def test_a_scenario_without_sub_goals_is_not_refused(
         self, user, workspace, storage

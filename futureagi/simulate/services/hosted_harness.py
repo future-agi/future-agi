@@ -2436,31 +2436,36 @@ def refuse_ungradable_scenarios(
     """
     catalogue = sub_goal_catalogue(env_sub_goals)
     has_catalogue = has_sub_goal_catalogue(env_sub_goals)
-    ungradable: list[str] = []
-    worker_only = False
+    worker_only_keys: list[str] = []
+    ungradable_keys: list[str] = []
     for key, sub_goals in scenarios:
         if is_worker_only_sub_goals(sub_goals, env_sub_goals):
-            worker_only = True
-            ungradable.append(key)
+            worker_only_keys.append(key)
         elif (
             not worker_only_only
             and has_catalogue
             and grades_nothing(sub_goals, catalogue, has_catalogue=has_catalogue)
         ):
-            ungradable.append(key)
-    if not ungradable:
+            ungradable_keys.append(key)
+    if not worker_only_keys and not ungradable_keys:
         return
-    if worker_only:
-        raise HostedHarnessError(
-            "scenario_ungradable",
-            WORKER_ONLY_UNGRADABLE_MESSAGE,
-            status_code=422,
+    parts: list[str] = []
+    if worker_only_keys:
+        parts.append(
+            ", ".join(worker_only_keys)
+            + (" only has" if len(worker_only_keys) == 1 else " only have")
+            + " worker sub-goals and no task sub-goal, so nothing about the task can be graded. "
+            + "Add at least one task sub-goal."
+        )
+    if ungradable_keys:
+        parts.append(
+            ", ".join(ungradable_keys)
+            + (" grades" if len(ungradable_keys) == 1 else " grade")
+            + " no sub-goal of this environment version, so the run cannot score it"
         )
     raise HostedHarnessError(
         "scenario_ungradable",
-        ", ".join(ungradable)
-        + (" grades" if len(ungradable) == 1 else " grade")
-        + " no sub-goal of this environment version, so the run cannot score it",
+        " ".join(parts),
         status_code=422,
     )
 
