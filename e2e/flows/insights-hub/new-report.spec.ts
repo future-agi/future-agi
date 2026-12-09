@@ -50,10 +50,10 @@ type CountBody = { project_id?: string; unit?: string; sample_size?: number };
 
 test.use({ viewport: { width: 1600, height: 1100 } }); // the reports rail shows expanded at ≥ 1440 (InsightsView.jsx RAIL_FITS_WIDTH)
 
-test('INSIGHTSHUB-E2E-002: start a new report from the Insights hub with a picked sample size', {
+test('INSIGHTSHUB-E2E-020: start a new report from the Insights hub with a picked sample size', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'INSIGHTSHUB-E2E-002', area: 'insights-hub',
+    id: 'INSIGHTSHUB-E2E-020', area: 'insights-hub',
     userGoal: 'Open a project\'s Reports tab in the Insights hub, start a New report on Traces, pick a sample size other than the default and run it, so the report reads that many (the report is started, its contents are not claimed: a run cannot finish in the E2E stack)',
     steps: [
       'seed two traces in a minted project through the collector',
