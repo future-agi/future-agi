@@ -1570,6 +1570,75 @@ class TestClusterAnalysisTurnThroughTheConsumer:
         assert turn.worker_bills == [(0.25, details)]
 
     @pytest.mark.django_db(transaction=True)
+    def test_access_ended_before_an_unstored_result_keeps_the_frames_back(self):
+        """The workspace check right before the persist passes, and the user's
+        workspace access ends just after it. The run's synthesis is the
+        last-resort text, so the persist stores nothing and makes no access
+        read of its own, and nothing has marked the run's access as ended.
+        Only the fresh access read at the flush finds the ended access, and
+        the frame kept back for the workspace check reaches neither the
+        socket nor the replay buffer.
+        """
+        from asgiref.sync import sync_to_async
+
+        from ee.agenthub.cluster_rca.constants import Confidence as _Conf
+        from ee.agenthub.cluster_rca.types import (
+            ClusterAnalysisResult as _Res,
+        )
+        from ee.agenthub.cluster_rca.types import (
+            ClusterSynthesis as _Syn,
+        )
+        from ee.falcon_ai.tests.test_run_access import _end_access
+
+        cluster = self._worker._cluster()
+        before = (cluster.rca_at, cluster.rca_trace)
+        workspace = cluster.project.workspace
+        consumer = _member_socket(cluster)
+        socket_check = consumer._workspace_still_allowed
+        checks: list[bool] = []
+
+        async def access_ends_once_checked():
+            allowed = await socket_check()
+            checks.append(allowed)
+            await sync_to_async(_end_access)(
+                "workspace_access_removed",
+                consumer.user,
+                consumer.organization,
+                workspace,
+            )
+            return allowed
+
+        def last_turn(kwargs):
+            kwargs["on_event"](
+                "synthesis", {"synthesis": NEW_DIAGNOSIS, "confidence": "L"}
+            )
+            return _Res(
+                cluster_id="E-x",
+                synthesis=_Syn(
+                    synthesis=NEW_DIAGNOSIS,
+                    fix="Inspect the cited traces directly.",
+                    confidence=_Conf.LOW,
+                ),
+                terminated_reason="synthesis_forced",
+                investigation_complete=False,
+                synthesis_is_last_resort=True,
+                cost_usd=0.25,
+            )
+
+        turn = self._drive(
+            cluster, consumer, last_turn, workspace_check=access_ends_once_checked
+        )
+
+        # The check right before the persist ran once, and passed.
+        assert checks == [True]
+        assert turn.delivered == [], "a diagnosis frame reached the socket"
+        assert turn.buffered == [], "a diagnosis frame reached the replay buffer"
+        cluster.refresh_from_db()
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert (cluster.rca_at, cluster.rca_trace) == before
+        assert turn.posted == []
+
+    @pytest.mark.django_db(transaction=True)
     def test_access_ending_inside_the_persist_keeps_the_frames_back(self):
         """Every check before the persist passes, and the user's workspace
         access ends as the persist starts, just before its locked read. That
