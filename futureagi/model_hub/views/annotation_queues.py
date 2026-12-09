@@ -1863,6 +1863,10 @@ def _serialize_eval_log(log):
     }
 
 
+# Item ids keyed by owner (project id, organization id), then by span or trace id.
+_ItemIdsByOwner = dict[tuple[object, object], dict[str, list[object]]]
+
+
 def _eval_metrics_for_queue_items(items):
     from collections import defaultdict
 
@@ -1875,8 +1879,8 @@ def _eval_metrics_for_queue_items(items):
     # result is attached only to an item of the owner that holds it, so each
     # owner is one query and a span or trace id shared across owners never
     # crosses them. An item with no project has no owner evidence.
-    span_item_ids_by_owner = defaultdict(lambda: defaultdict(list))
-    trace_item_ids_by_owner = defaultdict(lambda: defaultdict(list))
+    span_item_ids_by_owner: _ItemIdsByOwner = defaultdict(lambda: defaultdict(list))
+    trace_item_ids_by_owner: _ItemIdsByOwner = defaultdict(lambda: defaultdict(list))
     for item in items:
         owner = (item.project_id, item.organization_id)
         if (
@@ -1934,7 +1938,7 @@ def _eval_metrics_for_queue_items(items):
             .order_by("created_at")
         )
         for log in eval_logs:
-            matched_item_ids = []
+            matched_item_ids: list[object] = []
             if log.observation_span_id:
                 matched_item_ids.extend(
                     span_item_ids.get(str(log.observation_span_id), [])

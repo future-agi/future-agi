@@ -543,9 +543,7 @@ class TestExportEvalMetrics:
 
         # A PG EvalLogger row keyed to the span (span target → span + trace set).
         # It has no eval config, so the project's live Trace row owns it.
-        Trace.no_workspace_objects.create(
-            id=uuid.UUID(span.trace_id), project=project
-        )
+        Trace.no_workspace_objects.create(id=uuid.UUID(span.trace_id), project=project)
         EvalLogger.objects.create(
             observation_span_id=span.id,
             trace_id=span.trace_id,
@@ -630,16 +628,12 @@ class TestExportEvalMetricsOwnerFence:
         queue = _queue(organization, workspace, user, project)
         span_item = _span_item(organization, workspace, queue, span, project)
         trace_item = _trace_item(organization, workspace, queue, span, project)
-        Trace.no_workspace_objects.create(
-            id=uuid.UUID(span.trace_id), project=project
-        )
+        Trace.no_workspace_objects.create(id=uuid.UUID(span.trace_id), project=project)
         # Another trace id with no Trace row at all.
         orphan_trace_id = str(uuid.uuid4())
 
         _eval_result(_eval_config(project, "own-cfg"), span.trace_id, span.id, 1.0)
-        _eval_result(
-            None, span.trace_id, span.id, 0.5, eval_type_id="linked-legacy"
-        )
+        _eval_result(None, span.trace_id, span.id, 0.5, eval_type_id="linked-legacy")
         _eval_result(
             _eval_config(foreign_org_project, "foreign-org-cfg"),
             span.trace_id,
@@ -673,9 +667,7 @@ class TestExportEvalMetricsOwnerFence:
         # No Trace row exists for the trace: the config-backed result is kept
         # and the config-less one has no owner evidence.
         _eval_result(_eval_config(project, "own-cfg"), span.trace_id, span.id, 1.0)
-        _eval_result(
-            None, span.trace_id, span.id, 0.5, eval_type_id="unlinked-legacy"
-        )
+        _eval_result(None, span.trace_id, span.id, 0.5, eval_type_id="unlinked-legacy")
 
         evals = self._export_evals(auth_client, queue, span)
 
@@ -690,15 +682,11 @@ class TestExportEvalMetricsOwnerFence:
         queue = _queue(organization, workspace, user, project)
         span_item = _span_item(organization, workspace, queue, span, None)
         trace_item = _trace_item(organization, workspace, queue, span, None)
-        Trace.no_workspace_objects.create(
-            id=uuid.UUID(span.trace_id), project=project
-        )
+        Trace.no_workspace_objects.create(id=uuid.UUID(span.trace_id), project=project)
         # The items record no project, so there is no owner to check these
         # results against, and none of them is exported.
         _eval_result(_eval_config(project, "own-cfg"), span.trace_id, span.id, 1.0)
-        _eval_result(
-            None, span.trace_id, span.id, 0.5, eval_type_id="linked-legacy"
-        )
+        _eval_result(None, span.trace_id, span.id, 0.5, eval_type_id="linked-legacy")
 
         evals = self._export_evals(auth_client, queue, span)
 
