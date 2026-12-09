@@ -7,6 +7,7 @@ import copy
 import functools
 import json
 import math
+import sys
 import types
 import uuid
 from typing import Any, Union, get_args, get_origin
@@ -25,6 +26,7 @@ from agentcc.contracts.gateway_admin import (
     AlertChannelConfig as GatewayAlertChannelConfig,
 )
 from agentcc.contracts.gateway_admin import AlertRuleConfig as GatewayAlertRuleConfig
+from agentcc.contracts.gateway_admin import GatewayAdminContractModel
 from agentcc.contracts.gateway_admin import (
     KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
 )
@@ -46,6 +48,7 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.routing_policy_merge import apply_routing_policies
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.general_methods import GeneralMethods
 
@@ -137,33 +140,77 @@ _RULE_PROVIDER_DEFAULTS = {
 _PROVIDER_CREDENTIAL_ALIASES = LEGACY_CREDENTIAL_NAMES
 
 
-def _contract_input_names(contract_model):
-    names = set(contract_model.model_fields)
+@functools.cache
+def _contract_input_fields(contract_model):
+    fields = dict(contract_model.model_fields)
     for field in contract_model.model_fields.values():
         if field.alias:
-            names.add(field.alias)
+            fields[field.alias] = field
         validation_alias = field.validation_alias
         if validation_alias is None:
             continue
         choices = getattr(validation_alias, "choices", (validation_alias,))
-        names.update(choice for choice in choices if isinstance(choice, str))
-    return frozenset(names)
+        for choice in choices:
+            if isinstance(choice, str):
+                fields[choice] = field
+    return fields
 
 
-_PROVIDER_INPUT_FIELDS = _contract_input_names(GatewayProviderConfig)
+_PROVIDER_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayProviderConfig))
 # The provider settings the contract reads (base_url, weight, api_path_prefix,
 # ...), under every spelling: its input names less the credential ones.
 _PROVIDER_SETTING_FIELDS = _PROVIDER_INPUT_FIELDS - frozenset(
     CREDENTIAL_FIELD_SPELLINGS
 )
-_ALERT_RULE_INPUT_FIELDS = _contract_input_names(GatewayAlertRuleConfig)
-_ALERT_CHANNEL_INPUT_FIELDS = _contract_input_names(GatewayAlertChannelConfig)
+_ALERT_RULE_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayAlertRuleConfig))
+_ALERT_CHANNEL_INPUT_FIELDS = frozenset(
+    _contract_input_fields(GatewayAlertChannelConfig)
+)
 
 # Keys the Monitoring UI stores on alert rules/channels to drive its own
 # rendering (severity chip, Active/Disabled status). The gateway has no
 # equivalent, so they are projected out here — and not logged, because they are
 # expected rather than a misconfiguration.
 _UI_ONLY_ALERTING_KEYS = frozenset({"enabled", "severity", "severity_filter"})
+
+
+_CONTRACT_MODELS_BY_TITLE = {
+    model.__name__: model
+    for model in GatewayAdminContractModel.__subclasses__()
+    if model.__module__ == GatewayAdminContractModel.__module__
+}
+
+
+def _safe_error_location(annotation, location):
+    """Keep declared fields and list indices; map keys are always input data.
+
+    An unresolved annotation (such as a forward reference) is treated as
+    unknown, so its components are replaced too: this errs towards hiding.
+    """
+    path: list[str | int] = []
+    for part in location:
+        if get_origin(annotation) in (Union, types.UnionType):
+            choices = [arg for arg in get_args(annotation) if arg is not type(None)]
+            annotation = choices[0] if len(choices) == 1 else None
+
+        origin = get_origin(annotation)
+        if origin is dict:
+            path.append("<key>")
+            annotation = get_args(annotation)[1]
+        elif origin is list and isinstance(part, int):
+            path.append(part)
+            annotation = get_args(annotation)[0]
+        elif (
+            isinstance(annotation, type)
+            and issubclass(annotation, GatewayAdminContractModel)
+            and (field := _contract_input_fields(annotation).get(part)) is not None
+        ):
+            path.append(part)
+            annotation = field.annotation
+        else:
+            path.append("<key>")
+            annotation = None
+    return path
 
 
 def error_log_fields(exc):
@@ -178,8 +225,10 @@ def error_log_fields(exc):
     if isinstance(status_code, int):
         fields["status_code"] = status_code
     if isinstance(exc, ValidationError):
+        model = _CONTRACT_MODELS_BY_TITLE.get(exc.title)
         fields["error_locations"] = [
-            [str(part) for part in error["loc"]] for error in exc.errors()
+            _safe_error_location(model, error["loc"])
+            for error in exc.errors(include_input=False, include_context=False)
         ]
     return fields
 
@@ -733,7 +782,7 @@ PROVIDER_LEFT_OUT_ERROR = (
 
 
 def provider_row_error(cred):
-    """``PROVIDER_LEFT_OUT_ERROR`` for a row the push would leave out, or None.
+    """A validation error for a row the push would leave out, or None.
 
     The row is assembled and checked as the push does it. Only an active,
     undeleted row is checked, so a row saved before these checks can still be
@@ -761,6 +810,16 @@ def provider_row_error(cred):
     try:
         _provider_entry(cred.provider_name, raw)
     except ProviderConfigRefused as e:
+        if "weight" in e.fields:
+            limit = sys.float_info.max
+            return {
+                field: (
+                    f"Enter a finite number from -{limit} to {limit}, inclusive."
+                    if field == "weight"
+                    else PROVIDER_LEFT_OUT_ERROR.format(fields=field)
+                )
+                for field in e.fields
+            }
         return PROVIDER_LEFT_OUT_ERROR.format(
             fields=", ".join(e.fields) or "its config"
         )
@@ -1001,6 +1060,21 @@ def _load_guardrail_policies(org_id):
     return list(
         AgentccGuardrailPolicy.no_workspace_objects.filter(
             organization_id=org_id, deleted=False
+        )
+    )
+
+
+def _load_routing_policies(org_id):
+    """Active routing policies, laid over the saved routing when pushing."""
+    from agentcc.models.routing_policy import AgentccRoutingPolicy
+
+    try:
+        org_id = str(uuid.UUID(str(org_id)))
+    except ValueError:
+        return []
+    return list(
+        AgentccRoutingPolicy.no_workspace_objects.filter(
+            organization_id=org_id, is_active=True, deleted=False
         )
     )
 
@@ -1327,7 +1401,10 @@ def _build_payload(org_id, config):
     payload = {
         "providers": _assemble_providers(org_id),
         "guardrails": guardrails,
-        "routing": config.routing,
+        # config.routing stays as saved; active policies apply only here.
+        "routing": apply_routing_policies(
+            config.routing, _load_routing_policies(org_id)
+        ),
         "cache": normalize_cache_config(config.cache),
         "rate_limiting": config.rate_limiting,
         "budgets": _transform_budgets(config.budgets),
@@ -1538,14 +1615,13 @@ def unbuilt_reason(exc):
     return "build_error"
 
 
-def log_org_config_unbuilt(org_id, reason):
-    """The one log line for an org whose config the gateway is not sent.
-
-    The gateway keeps that org's last loaded config, so this is the signal
-    that it is now stale. The org id and the reason class only: no value
-    from the config, and no error text, which can repeat one.
-    """
-    logger.warning("org_config_unbuilt", org_id=str(org_id), reason=reason)
+def log_org_config_unbuilt(org_id, reason, *, version=None, **error_fields):
+    """Report a stale config with optional diagnostics from ``error_log_fields``."""
+    if version is not None:
+        error_fields["version"] = version
+    logger.warning(
+        "org_config_unbuilt", org_id=str(org_id), reason=reason, **error_fields
+    )
 
 
 class OrgConfigRejected(ValueError):
@@ -1690,12 +1766,16 @@ _LAST_BULK_UNBUILT_KEY = "agentcc:org_config_bulk:unbuilt_org_ids"
 _LAST_BULK_UNBUILT_TTL = 60 * 60
 
 
-def remember_last_bulk_unbuilt(org_ids):
-    """Record the org ids a bulk sync left out, replacing the last record."""
+def remember_last_bulk_unbuilt(org_ids) -> bool:
+    """Record omitted org ids and return whether the cache write completed."""
     try:
-        cache.set(_LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL)
-    except Exception as e:  # noqa: BLE001 - cache backend errors vary by backend
-        logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
+        written = cache.set(  # type: ignore[func-returns-value]
+            _LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL
+        )
+    except Exception:  # noqa: BLE001 - cache backend errors vary by backend
+        return False
+    # LocMemCache returns None on success; django-redis returns a boolean.
+    return written is not False
 
 
 def org_left_out_of_last_bulk(org_id):
@@ -1769,7 +1849,7 @@ def provider_change_error(before, after, *, key_only=False):
 
 
 def provider_write_error(org_id, before, cred=None, *, key_only=False):
-    """Why a provider write cannot be kept, as a fixed message, or ``None``.
+    """Why a provider write cannot be kept, as a message or field errors, or ``None``.
 
     Call it inside the write's transaction, after the row is saved, with
     ``before`` measured (``measure_org_payload``) before it was. ``cred`` is

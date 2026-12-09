@@ -108,6 +108,8 @@ export function issuePlan(clusterId: string, withEnvironment: boolean): Json {
       falsifier:
         "Out-of-window refunds still succeed after checking delivery date.",
     },
+    // No root-cause analysis yet: the plan keeps the grouping suggestion.
+    rca_fix: null,
     fit_warnings: [],
   };
 }
