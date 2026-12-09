@@ -130,6 +130,12 @@ export const CALLER_KINDS = [
     note: "Writes in the same thread as the caller",
     modality: "chat",
   },
+  {
+    id: "phone-menu",
+    label: "Phone menu",
+    note: "A phone menu on the person's line that answers the call the agent places",
+    modality: "voice",
+  },
 ];
 /** The caller-side kinds that make sense on this kind of environment. */
 export const callerKindsFor = (modality) =>
@@ -159,6 +165,9 @@ export const ARRIVALS = [
 export const arrivalsFor = (voice) =>
   ARRIVALS.filter((a) => voice || !a.voiceOnly);
 export const arrivalLineOf = (a) => {
+  /* Saved by the actor editor in the backend's words (harness_actor_labels.when_label). */
+  if (a?.whenLabel)
+    return a.whenLabel.charAt(0).toLowerCase() + a.whenLabel.slice(1);
   const x = ARRIVALS.find((r) => r.id === a?.arrival);
   if (!x) return null;
   return x.id === "chance"
@@ -637,17 +646,19 @@ export const ACTOR_EDIT_FIELDS = [
   "keepsPrivate",
   "handsOverWhen",
   "doneWhen",
-  /* Dev's actor fields the sentence-style Add actor drawer saves. */
+  /* Dev's actor fields the Add actor drawer saves, shaped as the backend's record (harness_actor_fields). */
+  "channel",
+  "when",
+  "whenLabel",
   "style",
-  "triggerKind",
-  "triggerValue",
-  "momentTurn",
+  "timing",
   "timeoutSec",
   "noAnswer",
   "takenWith",
   "play",
-  "answers",
   "maxTurns",
+  "maxLines",
+  "loudnessRatio",
   "files",
 ];
 

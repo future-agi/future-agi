@@ -4,7 +4,9 @@ import {
   Box,
   Button,
   ButtonBase,
+  Checkbox,
   Collapse,
+  FormControlLabel,
   IconButton,
   InputBase,
   Popover,
@@ -18,8 +20,6 @@ import SideDrawer from "../components/SideDrawer";
 import { effectiveModality } from "../_mock/rlContract";
 import { editsLandInPlace } from "../_mock/versions";
 import {
-  ENTRY_KINDS,
-  LOUDNESS,
   VOICE_GENDERS,
   VOICE_AGES,
   VOICE_ACCENTS,
@@ -31,7 +31,6 @@ import {
   KIND_OPTIONS,
   kindValueOf,
   callerKindsFor,
-  arrivalsFor,
   worldActionsOf,
   actorCli,
 } from "../_mock/actors";
@@ -45,6 +44,13 @@ import {
   Words,
 } from "./ActorSentence";
 
+/*
+  The choices below follow the actor backend on dev (futureagi/simulate/services/
+  harness_actor_fields.py, harness_actor_labels.py, harness_actor_validation.py):
+  the ways of joining, the trigger kinds each one runs, how an actor is played,
+  its response timing, timeout and fallback, its cap and its loudness.
+*/
+
 const MONO = "ui-monospace, Menlo, monospace";
 
 const lines = (text) =>
@@ -52,138 +58,209 @@ const lines = (text) =>
     .split("\n")
     .map((t) => t.trim())
     .filter(Boolean);
+const wordsOf = (text) =>
+  String(text || "")
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+const numberOf = (v) =>
+  String(v ?? "").trim() === "" ? null : Number(String(v).trim());
+const jsonProblem = (text) => {
+  if (!String(text || "").trim()) return "";
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v)
+      ? ""
+      : 'Write a JSON object, such as {"status": "declined"}.';
+  } catch {
+    return "This isn't valid JSON.";
+  }
+};
 
-/*
-  How they take part, in dev's words (ACTOR_CHANNEL_LABELS): acting in the
-  world only, or one of the ways of joining the conversation. A way of joining
-  is a caller-side actor of that kind.
-*/
-const WORLD_ONLY = "world";
+/* How they take part: "" acts in the world only; else the way they join. The
+   mock keeps a joining actor as a caller-side one of that kind. */
+const WORLD_ONLY = "";
+const CHANNELS = {
+  nearby: { backend: "audio_mix", label: "Heard nearby" },
+  "takes-phone": { backend: "audio_handoff", label: "Takes the phone" },
+  "phone-menu": { backend: "ivr", label: "Phone menu" },
+  "second-person": { backend: "chat_message", label: "Writes in the chat" },
+};
+/* One line each, from the backend's channel descriptions. */
 const CHANNEL_NOTES = {
-  nearby: "Speaks on the call from beside the caller; takes no actions.",
+  [WORLD_ONLY]:
+    "Never speaks; takes part only through the world's actions, like approving.",
+  nearby:
+    "A voice near the caller that speaks up on the call; the agent may hear it.",
   "takes-phone":
-    "Takes over the call from the caller partway through; takes no actions.",
-  "second-person": "Writes in the same chat as the caller; takes no actions.",
-};
-const CHANNEL_LABELS = {
-  nearby: "Heard nearby",
-  "takes-phone": "Takes the phone",
-  "second-person": "Writes in the chat",
+    "Takes the phone from the caller for a few turns, then hands it back.",
+  "phone-menu":
+    "A phone menu on the caller's line that answers the call the agent places.",
+  "second-person": "Someone else in the chat who writes messages of their own.",
 };
 
-/* "Comes in" for an actor in the world, as dev's presets name them. */
-const WORLD_COMES = ENTRY_KINDS.map((k) => ({
-  id: k.id,
-  label: {
-    present: "from the start",
-    joins: "partway",
-    interrupts: "unprompted, cutting in",
-    contacted: "when the agent contacts them",
-    scheduled: "at a set moment",
-  }[k.id],
-  note: k.blurb,
-}));
-/* What brings in someone who joins partway (dev's on_tool / on_keyword / conditional). */
-const PARTWAY = [
-  { id: "action", label: "the agent takes", note: "An action of this world" },
-  { id: "words", label: "someone says", note: "Words, separated by commas" },
-  {
-    id: "condition",
-    label: "this happens:",
-    note: "A condition, in your words",
-  },
+/* The trigger kinds each way of joining runs (SPEAKING_TRIGGERS, WORLD_TRIGGERS). */
+const WORLD_TRIGGERS = [
+  "always",
+  "on_tool",
+  "contacted",
+  "after_seconds",
+  "conditional",
+  "probability",
 ];
-const TAKES = "When the agent takes ";
-const SAYS = "When someone says ";
-/* A stored trigger sentence, read back as what brings them in. */
-const partwayOf = (trigger) =>
-  trigger.startsWith(TAKES)
-    ? { triggerKind: "action", triggerValue: trigger.slice(TAKES.length) }
-    : trigger.startsWith(SAYS)
-      ? { triggerKind: "words", triggerValue: trigger.slice(SAYS.length) }
-      : trigger
-        ? { triggerKind: "condition", triggerValue: trigger }
-        : { triggerKind: "action", triggerValue: "" };
+const SPEAKING_TRIGGERS = [
+  "always",
+  "on_tool",
+  "on_keyword",
+  "mid_journey",
+  "conditional",
+  "probability",
+];
+const triggersFor = (channel) =>
+  channel === "phone-menu"
+    ? ["always"]
+    : channel
+      ? SPEAKING_TRIGGERS
+      : WORLD_TRIGGERS;
+/* "Present from the start", as the way of joining says it (when_label). */
+const startLabel = (channel) =>
+  channel === "phone-menu"
+    ? "as the one who answers the call"
+    : channel === "takes-phone"
+      ? "after the agent's second turn"
+      : channel
+        ? "after the agent's first turn"
+        : "from the start";
+const TRIGGER_LABELS = {
+  on_tool: "when the agent calls an action",
+  on_keyword: "when the agent says a word",
+  mid_journey: "from an agent turn",
+  contacted: "when the agent contacts them",
+  after_seconds: "at a set time",
+  conditional: "once a record exists",
+  probability: "by chance",
+};
+const triggerLabel = (kind, channel) =>
+  kind === "always" ? startLabel(channel) : TRIGGER_LABELS[kind];
+const ORDINALS = ["first", "second", "third", "fourth", "fifth"];
 
-const ANSWERS = [
-  { id: "now", label: "right away" },
-  { id: "2", label: "after 2 s" },
-  { id: "5", label: "after 5 s" },
-  { id: "10", label: "after 10 s" },
-];
-const WAITS = [
-  { id: "", label: "until the run ends" },
-  { id: "10", label: "10 s" },
-  { id: "30", label: "30 s" },
-  { id: "60", label: "60 s" },
-  { id: "180", label: "3 min" },
-];
+/* How they are played (PLAY_LABELS); the record's default is "mocked". */
 const PLAY = [
-  {
-    id: "decides",
-    label: "decide for themselves",
-    note: "They read what they see and choose within what they may do",
-  },
-  {
-    id: "scripted",
-    label: "take only what each scenario lists",
-    note: "They never decide in the moment",
-  },
+  { id: "mocked", label: "take only the actions each scenario gives them" },
+  { id: "live", label: "decide their own actions when reached" },
+  { id: "both", label: "do both" },
 ];
-const TURNS = [
-  { id: "", label: "no turn limit of their own" },
-  { id: "3", label: "3 turns" },
-  { id: "5", label: "5 turns" },
-  { id: "8", label: "8 turns" },
-  { id: "12", label: "12 turns" },
-];
-
-/* The mock's runs play three fallbacks; dev's choice maps to the closest one. */
+/* If they don't answer in time (FALLBACK_WORDS, plus an action or another actor). */
 const fallbackOf = (noAnswer) =>
   noAnswer.startsWith("actor:")
     ? "escalate"
-    : noAnswer.startsWith("action:")
-      ? "reject"
-      : "silent";
+    : noAnswer === "silent"
+      ? "silent"
+      : "reject";
+/* Loudness, only for someone heard nearby: automatic, or a share of the user's voice in steps of 5%. */
+const LOUDNESS_SHARES = Array.from({ length: 20 }, (_, i) =>
+  ((i + 1) * 0.05).toFixed(2),
+);
+
+/* When they come in, as the actor rows say it (when_label). */
+const whenLabelOf = (when, channel) => {
+  const n = Number(when.on_call) || 1;
+  switch (when.kind) {
+    case "always":
+      return startLabel(channel).replace(/^./, (c) => c.toUpperCase());
+    case "on_tool":
+      return `When the agent calls ${when.tool}${n > 1 ? ` (call ${n})` : ""}`;
+    case "on_keyword":
+      return `When the agent says ${wordsOf(when.words).join(", ")}`;
+    case "mid_journey":
+      return `From the agent's turn ${when.turn}`;
+    case "contacted":
+      return "When the agent contacts them";
+    case "after_seconds":
+      return `After ${when.seconds} s`;
+    case "conditional":
+      return `Once a ${when.collection} record exists`;
+    case "probability":
+      return `In ${when.p}% of calls`;
+    default:
+      return "";
+  }
+};
+
+const channelOf = (actor, joins) => {
+  if (sideOf(actor) !== "caller") return WORLD_ONLY;
+  return joins.find((k) => k.id === actor?.kind)?.id || joins[0]?.id || "";
+};
 
 /*
-  The form as the actor has it now. The drawer asks for dev's fields: Name is
-  who they speak as, Role their main label. In the mock's records the role
-  label is `name` and the person is `speaksAs`, so people group under a role.
+  An actor's trigger as the editor holds it. A trigger the mock seeded in its
+  own words ("The agent escalates or asks for an exception") is one the editor
+  can't make again: it is kept as written, as dev keeps one (KEPT).
 */
-const formOf = (actor, { voiceEnv }) => {
-  const side = sideOf(actor);
-  const callerKinds = callerKindsFor(voiceEnv ? "voice" : "chat");
+const whenOf = (actor, channel) => {
+  const empty = {
+    kind: "always",
+    tool: "",
+    on_call: "",
+    words: "",
+    turn: "",
+    seconds: "",
+    p: "",
+    collection: "",
+    where: "",
+  };
+  if (actor?.when?.kind) {
+    const w = actor.when;
+    return {
+      ...empty,
+      ...w,
+      words: (w.words || []).join(", "),
+      p: w.p != null ? String(Math.round(w.p * 100)) : "",
+      where: w.where ? JSON.stringify(w.where) : "",
+      on_call: w.on_call != null ? String(w.on_call) : "",
+      turn: w.turn != null ? String(w.turn) : "",
+      seconds: w.seconds != null ? String(w.seconds) : "",
+    };
+  }
+  if (!actor?.id) return empty;
+  if (channel) {
+    if (actor.arrival === "chance")
+      return {
+        ...empty,
+        kind: "probability",
+        p: String(actor.chancePct ?? 30),
+      };
+    return empty;
+  }
+  const trigger = actor.trigger || "";
+  if (actor.entry === "present" || !actor.entry) return empty;
+  if (actor.entry === "contacted" && !trigger)
+    return { ...empty, kind: "contacted" };
+  const takes = trigger.match(/^When the agent (?:takes|calls) (\S+)$/);
+  if (takes) return { ...empty, kind: "on_tool", tool: takes[1] };
+  return { ...empty, kind: "kept", text: trigger || actor.entry };
+};
+
+/*
+  The form as the actor has it now. Name is who they speak as and Role their
+  main label; in the mock's records the role is `name` and the person
+  `speaksAs`, so people group under a role.
+*/
+const formOf = (actor, { joins }) => {
+  const channel = channelOf(actor, joins);
   const adding = !actor?.id && actor?.addingTo;
-  const person = adding ? "" : actor?.speaksAs || actor?.name || "";
-  const role = adding
-    ? actor?.name || actor.addingTo
-    : actor?.speaksAs
-      ? actor?.name || ""
-      : "";
-  const trigger = actor?.trigger || "";
   return {
-    side,
-    kind:
-      side === "caller"
-        ? callerKinds.find((k) => k.id === actor?.kind)?.id || callerKinds[0].id
-        : "",
+    channel,
     actorKind: kindValueOf(actor),
     id: actor?.id || "",
-    person,
-    role,
+    person: adding ? "" : actor?.speaksAs || actor?.name || "",
+    role: adding
+      ? actor?.name || actor.addingTo
+      : actor?.speaksAs
+        ? actor?.name || ""
+        : "",
     style: actor?.style ?? (actor?.traits || []).join(", "),
-    entry: actor?.entry || "present",
-    ...(actor?.triggerKind
-      ? {
-          triggerKind: actor.triggerKind,
-          triggerValue: actor.triggerValue || "",
-        }
-      : partwayOf(actor?.entry === "joins" ? trigger : "")),
-    trigger,
-    momentTurn: actor?.momentTurn ?? "",
-    arrival: actor?.arrival || (side === "caller" ? "first-turn" : ""),
-    chancePct: actor?.chancePct ?? 30,
+    when: whenOf(actor, channel),
     actions: [
       ...new Set([
         ...(actor?.actions || []),
@@ -191,8 +268,14 @@ const formOf = (actor, { voiceEnv }) => {
         ...approvalActionsOf(actor),
       ]),
     ],
-    play: actor?.play || "decides",
-    answers: actor?.answers || "now",
+    play: ["mocked", "live", "both"].includes(actor?.play)
+      ? actor.play
+      : "mocked",
+    timing: actor?.timing?.kind === "delayed" ? "delayed" : "immediate",
+    timingSeconds:
+      actor?.timing?.kind === "delayed"
+        ? String(actor.timing.seconds ?? "")
+        : "",
     timeoutSec:
       actor?.timeoutSec ??
       (actor?.timeoutMin != null && actor?.timeoutMin !== ""
@@ -202,9 +285,11 @@ const formOf = (actor, { voiceEnv }) => {
       actor?.noAnswer ||
       (actor?.fallback === "escalate" && actor?.activatedBy
         ? `actor:${actor.activatedBy}`
-        : "silent"),
+        : actor?.fallback === "reject"
+          ? "decline"
+          : "silent"),
     takenWith: actor?.takenWith || "",
-    maxTurns: actor?.maxTurns ?? "",
+    cap: String((channel ? actor?.maxLines : actor?.maxTurns) ?? ""),
     doneWhen: actor?.doneWhen || "",
     handsOverWhen: actor?.handsOverWhen || "",
     knowledge: (actor?.knowledge || []).join("\n"),
@@ -213,7 +298,10 @@ const formOf = (actor, { voiceEnv }) => {
     voiceGender: actor?.voice?.gender || "",
     voiceAge: actor?.voice?.age || "",
     voiceAccent: actor?.voice?.accent || "",
-    loudness: actor?.loudness || "auto",
+    loudnessRatio:
+      actor?.loudnessRatio != null
+        ? Number(actor.loudnessRatio).toFixed(2)
+        : "",
     goal: actor?.goal || "",
     agreesTo: actor?.agreesTo || "",
     keepsPrivate: actor?.keepsPrivate || "",
@@ -221,44 +309,79 @@ const formOf = (actor, { voiceEnv }) => {
   };
 };
 
+/* The actions an actor in the cast holds. */
+const heldBy = (a) => [
+  ...new Set([
+    ...(a?.actions || []),
+    ...(a?.tools || []),
+    ...approvalActionsOf(a),
+  ]),
+];
+
 /*
-  What the world contract doesn't allow this actor (world.md): a write tool
-  changes the customer's records and is the agent's to run, so an actor can
-  approve it (approve_<tool>) but not hold it; and another company's agent
-  can't authorise a change here, so it can't hold an approval action. Shown
-  before saving, with the way out; Save stays blocked until none is left.
+  The backend's permission check (permission_conflicts): an action this edit
+  gives the actor that exactly one other actor holds today is that one's
+  alone, so sharing it needs a yes before saving.
 */
-const permissionConflictsOf = (form, actions) => {
-  const writes = actions.filter((a) => a.effect === "write").map((a) => a.name);
-  const who = form.person.trim() || "This actor";
-  const out = form.actions
-    .filter((t) => writes.includes(t))
-    .map((t) => ({
-      id: `tool-${t}`,
-      text: `${t} changes the customer's records, so only the agent can run it. Give ${who} approve_${t} instead.`,
-      fix: "Remove",
-      apply: (f) => ({ ...f, actions: f.actions.filter((x) => x !== t) }),
+const shareConflictsOf = (form, startActions, others) =>
+  form.actions
+    .filter((a) => !startActions.includes(a))
+    .map((a) => ({
+      action: a,
+      holders: others.filter((o) => heldBy(o).includes(a)),
+    }))
+    .filter((c) => c.holders.length === 1)
+    .map((c) => ({
+      action: c.action,
+      holder: c.holders[0].speaksAs || c.holders[0].name || c.holders[0].id,
     }));
-  const approvals = form.actions.filter(isApprovalAction);
-  if (approvals.length && !mayApprove({ kind: form.actorKind }))
-    out.push({
-      id: "approve-external",
-      text: `${who} belongs to another company, so its "approved" can't authorise a change in this world.`,
-      fix: "Remove",
-      apply: (f) => ({
-        ...f,
-        actions: f.actions.filter((x) => !isApprovalAction(x)),
-      }),
-    });
-  return out;
+
+/* Each trigger's missing piece, in the backend's words (_trigger_problems). */
+const triggerProblemOf = (when, collections) => {
+  const n = numberOf;
+  switch (when.kind) {
+    case "on_tool":
+      if (!when.tool.trim())
+        return "Pick the action whose call brings them in.";
+      if (
+        when.on_call !== "" &&
+        !(Number.isInteger(n(when.on_call)) && n(when.on_call) >= 1)
+      )
+        return "Give which call brings them in, a whole number from 1.";
+      return "";
+    case "on_keyword":
+      return wordsOf(when.words).length
+        ? ""
+        : "Give the words that bring them in.";
+    case "mid_journey":
+      return Number.isInteger(n(when.turn)) && n(when.turn) >= 1
+        ? ""
+        : "Give the agent's turn they come in at, a whole number from 1.";
+    case "after_seconds":
+      return n(when.seconds) != null && n(when.seconds) >= 0
+        ? ""
+        : "Give how many seconds in they come in.";
+    case "probability":
+      return n(when.p) != null && n(when.p) > 0 && n(when.p) <= 100
+        ? ""
+        : "Give a chance above 0% and at most 100%.";
+    case "conditional":
+      if (!when.collection)
+        return collections.length
+          ? "Pick the records to watch."
+          : "This world has no records to watch.";
+      return jsonProblem(when.where);
+    default:
+      return "";
+  }
 };
 
 /**
- * Add or edit one actor in the environment's draft, with dev's fields
- * (TH-8927, PR #3698), written as sentences: who they are, their part in a
- * run (comes in, while in the world, if they go quiet, leaves), what they
- * know, and more about them. Only a name is needed; every other setting shows
- * its default in the sentence and changes in place.
+ * Add or edit one actor in the environment's draft, with the fields and
+ * choices of dev's actor backend, written as sentences: who they are, their
+ * part in a run (comes in, while in the world, if they go quiet, leaves),
+ * what they know, and more about them. Only a name is needed; every other
+ * setting shows its default in the sentence and changes in place.
  */
 export default function ActorEditor({
   actor,
@@ -309,7 +432,8 @@ function ActorForm({
   takenIds = [],
 }) {
   const voiceEnv = effectiveModality(env, envState) === "voice";
-  const [start] = useState(() => formOf(actor, { voiceEnv }));
+  const joins = callerKindsFor(voiceEnv ? "voice" : "chat");
+  const [start] = useState(() => formOf(actor, { joins }));
   const [form, setForm] = useState(() =>
     !existing && !start.id
       ? { ...start, id: freeIdFrom(start.person || start.role, takenIds) }
@@ -324,8 +448,12 @@ function ActorForm({
   const [nameTouched, setNameTouched] = useState(false);
   const [saveTried, setSaveTried] = useState(false);
   const [factDraft, setFactDraft] = useState(null);
-  const caller = form.side === "caller";
+  const [shareOk, setShareOk] = useState("");
+  const { channel } = form;
+  const speaks = channel !== WORLD_ONLY;
   const put = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const putWhen = (patch) =>
+    setForm((f) => ({ ...f, when: { ...f.when, ...patch } }));
   const toggle = (k, v) =>
     setForm((f) => ({
       ...f,
@@ -340,21 +468,15 @@ function ActorForm({
   const sources = (envState?.sources || []).filter(
     (s) => s.inEnv && !s.archived,
   );
+  const collections = (env?.seed?.tables || []).map((t) => t.name);
   const others = cast.filter((a) => a.id !== actor?.id);
-  const joins = callerKindsFor(voiceEnv ? "voice" : "chat");
   const channels = [
-    {
-      id: WORLD_ONLY,
-      label: "Acts in the world only",
-      note: "Never speaks; takes part only through the world's actions, like approving.",
-    },
+    { id: WORLD_ONLY, label: "Acts in the world only" },
     ...joins.map((k) => ({
       id: k.id,
-      label: CHANNEL_LABELS[k.id] || k.label,
-      note: CHANNEL_NOTES[k.id] || k.note,
+      label: CHANNELS[k.id]?.label || k.label,
     })),
   ];
-  const channel = caller ? form.kind : WORLD_ONLY;
 
   /* The roles already in this environment, so a person joins one by picking it. */
   const roles = useMemo(() => {
@@ -378,95 +500,151 @@ function ActorForm({
     }));
   };
 
+  const pickChannel = (id) => {
+    setForm((f) => ({
+      ...f,
+      channel: id,
+      when:
+        f.when.kind === "kept" || triggersFor(id).includes(f.when.kind)
+          ? f.when
+          : { ...f.when, kind: "always" },
+      loudnessRatio: id === "nearby" ? f.loudnessRatio : "",
+    }));
+  };
+
   const problems = problemsOf(
     { name: form.person, id: form.id, role: form.role },
     { takenIds, checkId: !existing },
   );
   /* An id made from an empty name isn't a second problem: naming them fixes both. */
   if (!form.person.trim() && !idTouched) delete problems.id;
-  const conflicts = permissionConflictsOf(form, worldActions);
-  const triggerMissing =
-    !caller &&
-    form.entry === "joins" &&
-    !String(form.triggerValue || "").trim();
-  const momentMissing =
-    !caller && form.entry === "scheduled" && !String(form.momentTurn).trim();
+  const triggerProblem = triggerProblemOf(form.when, collections);
+  const timingProblem =
+    form.timing === "delayed" &&
+    !(numberOf(form.timingSeconds) != null && numberOf(form.timingSeconds) >= 0)
+      ? "Give the delay in seconds."
+      : "";
+  const timeoutProblem =
+    numberOf(form.timeoutSec) != null && !(numberOf(form.timeoutSec) >= 0)
+      ? "Give the wait in seconds, 0 or more."
+      : "";
+  const takenWithProblem = form.noAnswer.startsWith("action:")
+    ? jsonProblem(form.takenWith)
+    : "";
+  const capProblem =
+    numberOf(form.cap) != null &&
+    !(Number.isInteger(numberOf(form.cap)) && numberOf(form.cap) >= 1)
+      ? "Give a whole number from 1, or leave it empty for the default."
+      : "";
+  const shares = shareConflictsOf(form, start.actions, others);
+  const shareKey = shares.map((s) => s.action).join(",");
+  const shareBlocked = shares.length > 0 && shareOk !== shareKey;
+
   const showName = nameTouched || saveTried;
   const showId = idTouched || nameTouched || saveTried;
+  const capUnit = speaks ? "lines" : "turns";
 
-  const triggerText = caller
-    ? ""
-    : form.entry === "joins"
-      ? {
-          words: `${SAYS}${form.triggerValue.trim()}`,
-          action: `${TAKES}${form.triggerValue.trim()}`,
-          condition: form.triggerValue.trim(),
-        }[form.triggerKind]
-      : form.entry === "scheduled" && String(form.momentTurn).trim()
-        ? `At turn ${form.momentTurn}`
-        : form.entry === start.entry
-          ? form.trigger
-          : "";
-
-  /* What gets saved: the mock's record keys, plus dev's fields the mock didn't have. */
+  /* What gets saved: the backend-shaped fields, plus the mock's own keys its rows and runs read. */
+  const w = form.when;
+  const kept = w.kind === "kept";
+  const when = kept
+    ? actor?.when
+    : {
+        kind: w.kind,
+        ...(w.kind === "on_tool" && {
+          tool: w.tool,
+          ...(numberOf(w.on_call) > 1 && { on_call: numberOf(w.on_call) }),
+        }),
+        ...(w.kind === "on_keyword" && { words: wordsOf(w.words) }),
+        ...(w.kind === "mid_journey" && { turn: numberOf(w.turn) }),
+        ...(w.kind === "after_seconds" && { seconds: numberOf(w.seconds) }),
+        ...(w.kind === "probability" && { p: numberOf(w.p) / 100 }),
+        ...(w.kind === "conditional" && {
+          collection: w.collection,
+          ...(w.where.trim() && !jsonProblem(w.where)
+            ? { where: JSON.parse(w.where) }
+            : {}),
+        }),
+      };
+  const whenLabel = kept ? actor?.whenLabel || "" : whenLabelOf(w, channel);
   const fields = {
     id: form.id,
-    side: form.side,
-    kind: caller ? form.kind : form.actorKind,
-    ...(caller && { actorKind: form.actorKind }),
+    side: speaks ? "caller" : "world",
+    kind: speaks ? channel : form.actorKind,
+    ...(speaks && { actorKind: form.actorKind }),
+    channel: CHANNELS[channel]?.backend || null,
     name: form.role.trim() || form.person.trim(),
     speaksAs: form.role.trim() ? form.person.trim() : "",
     role: actor?.role || "",
     blurb: actor?.blurb || "",
     pressure: actor?.pressure || "competing",
-    entry: caller
-      ? form.arrival === "answers"
-        ? "present"
-        : "joins"
-      : form.entry,
+    when,
+    whenLabel,
+    /* The mock's own: a world actor's entry and trigger sentence, a caller-side one's arrival. */
+    entry: kept
+      ? actor?.entry
+      : speaks
+        ? channel === "phone-menu"
+          ? "present"
+          : "joins"
+        : {
+            always: "present",
+            contacted: "contacted",
+            after_seconds: "scheduled",
+          }[w.kind] || "joins",
+    trigger: kept ? actor?.trigger || "" : speaks ? "" : whenLabel,
+    ...(speaks && {
+      arrival:
+        w.kind === "probability"
+          ? "chance"
+          : channel === "phone-menu"
+            ? "answers"
+            : "first-turn",
+      chancePct: w.kind === "probability" ? numberOf(w.p) : undefined,
+    }),
     traits: actor?.traits || [],
     style: form.style.trim(),
     modalities: actor?.modalities || (env?.surface ? [env.surface] : []),
-    activatedBy: caller ? null : form.activatedBy || null,
-    trigger: triggerText,
-    triggerKind: caller || form.entry !== "joins" ? "" : form.triggerKind,
-    triggerValue: caller || form.entry !== "joins" ? "" : form.triggerValue,
-    momentTurn: caller || form.entry !== "scheduled" ? "" : form.momentTurn,
+    activatedBy: form.activatedBy || null,
+    play: form.play,
+    timing: {
+      kind: form.timing,
+      seconds: form.timing === "delayed" ? numberOf(form.timingSeconds) : 0,
+    },
     timeoutSec: form.timeoutSec,
     timeoutMin:
-      form.timeoutSec === ""
-        ? null
-        : Math.max(1, Math.round(Number(form.timeoutSec) / 60)),
+      numberOf(form.timeoutSec) > 0
+        ? Math.max(1, Math.round(numberOf(form.timeoutSec) / 60))
+        : null,
     noAnswer: form.noAnswer,
     fallback: fallbackOf(form.noAnswer),
     takenWith: form.noAnswer.startsWith("action:") ? form.takenWith.trim() : "",
     behaviour: actor?.behaviour || "cooperative",
-    play: form.play,
-    answers: form.answers,
-    maxTurns: caller ? form.maxTurns : "",
+    maxLines: speaks ? numberOf(form.cap) : null,
+    maxTurns: speaks ? null : numberOf(form.cap),
     knowledge: lines(form.knowledge),
     sources: form.sources,
     files: form.files,
     canApprove: undefined,
     approvalScope: undefined,
-    actions: caller ? [] : form.actions,
+    actions: form.actions,
     goal: form.goal.trim(),
     agreesTo: form.agreesTo.trim(),
     keepsPrivate: form.keepsPrivate.trim(),
     handsOverWhen: form.handsOverWhen.trim(),
     doneWhen: form.doneWhen.trim(),
-    ...(caller && {
-      arrival: form.arrival,
-      chancePct: form.arrival === "chance" ? Number(form.chancePct) : undefined,
-    }),
-    ...(caller &&
+    ...(speaks &&
       voiceEnv && {
         voice: {
           gender: form.voiceGender,
           age: form.voiceAge,
           accent: form.voiceAccent,
         },
-        loudness: form.loudness === "auto" ? "" : form.loudness,
+        loudness: "",
+        loudnessRatio:
+          channel === "nearby" && form.loudnessRatio
+            ? Number(form.loudnessRatio)
+            : null,
       }),
   };
   if (existing) delete fields.id;
@@ -474,22 +652,25 @@ function ActorForm({
   const dirty = JSON.stringify(form) !== JSON.stringify(start);
   const blocking =
     Object.keys(problems).length +
-    conflicts.length +
-    (triggerMissing ? 1 : 0) +
-    (momentMissing ? 1 : 0);
+    [
+      triggerProblem,
+      timingProblem,
+      timeoutProblem,
+      takenWithProblem,
+      capProblem,
+    ].filter(Boolean).length +
+    (shareBlocked ? 1 : 0);
   const inPlace = editsLandInPlace(envState);
   const first = form.person.trim().split(/\s+/)[0];
 
   const footnote =
     saveTried && blocking
       ? `Fix ${blocking} ${blocking === 1 ? "thing" : "things"} before saving`
-      : conflicts.length
-        ? "Resolve the permission conflict to save"
-        : existing
-          ? dirty && !inPlace
-            ? "Stays in the draft until you save the version"
-            : ""
-          : "Only a name is needed";
+      : existing
+        ? dirty && !inPlace
+          ? "Stays in the draft until you save the version"
+          : ""
+        : "Only a name is needed";
 
   const save = () => {
     setSaveTried(true);
@@ -501,20 +682,10 @@ function ActorForm({
     onSave(actor, fields);
   };
 
-  const pickChannel = (id) => {
-    if (existing) return;
-    if (id === WORLD_ONLY) put({ side: "world", kind: "" });
-    else
-      put({
-        side: "caller",
-        kind: id,
-        arrival: form.side === "caller" ? form.arrival : "first-turn",
-      });
-  };
-
-  /* If they don't answer: stay silent, an action of theirs is taken, or someone else answers. */
+  /* If they don't answer: nothing happens, they decline, an action of theirs is taken, or someone else answers. */
   const noAnswerOptions = [
-    { id: "silent", label: "they stay silent" },
+    { id: "silent", label: "nothing happens" },
+    { id: "decline", label: "they decline" },
     ...form.actions
       .filter((a) => known.has(a))
       .map((a) => ({
@@ -530,9 +701,17 @@ function ActorForm({
     options.some((o) => o.id === value)
       ? options
       : [...options, { id: value, label }];
+  const Problem = ({ text }) =>
+    saveTried && text ? (
+      <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
+        {text}
+      </Typography>
+    ) : null;
+  Problem.propTypes = { text: PropTypes.string };
 
   const knows =
     lines(form.knowledge).length + form.files.length + form.sources.length;
+  const triggerKinds = triggersFor(channel);
 
   return (
     <Stack sx={{ height: "100%" }}>
@@ -568,7 +747,7 @@ function ActorForm({
               form.person
                 .trim()
                 .split(/\s+/)
-                .map((w) => w[0])
+                .map((x) => x[0])
                 .join("")
                 .slice(0, 2)
                 .toUpperCase()
@@ -691,9 +870,7 @@ function ActorForm({
             id="actor-take-part"
             sx={{ typography: "s3", color: "text.tertiary", mb: 0.5 }}
           >
-            {existing
-              ? "How they take part · fixed once saved"
-              : "How they take part"}
+            How they take part
           </Typography>
           <Stack
             role="radiogroup"
@@ -709,31 +886,32 @@ function ActorForm({
             {channels.map((c) => {
               const on = c.id === channel;
               return (
-                <Tooltip key={c.id} arrow title={c.note || ""}>
-                  <span style={{ flex: 1, display: "flex" }}>
-                    <ButtonBase
-                      role="radio"
-                      aria-checked={on}
-                      disabled={existing && !on}
-                      onClick={() => pickChannel(c.id)}
-                      sx={{
-                        flex: 1,
-                        height: 28,
-                        px: 1,
-                        borderRadius: 0.75,
-                        typography: "s2",
-                        fontWeight: on ? 500 : 400,
-                        color: on ? "text.primary" : "text.secondary",
-                        bgcolor: on ? "background.paper" : "transparent",
-                        boxShadow: (t) =>
-                          on ? `0 0 0 1px ${t.palette.divider}` : "none",
-                        "&.Mui-disabled": { opacity: 0.5 },
-                      }}
-                    >
-                      {c.label}
-                    </ButtonBase>
-                  </span>
-                </Tooltip>
+                <ButtonBase
+                  key={c.id || "world"}
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => pickChannel(c.id)}
+                  sx={{
+                    flex: 1,
+                    height: 28,
+                    px: 0.75,
+                    borderRadius: 0.75,
+                    typography: "s2",
+                    whiteSpace: "nowrap",
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    display: "block",
+                    lineHeight: "28px",
+                    fontWeight: on ? 500 : 400,
+                    color: on ? "text.primary" : "text.secondary",
+                    bgcolor: on ? "background.paper" : "transparent",
+                    boxShadow: (t) =>
+                      on ? `0 0 0 1px ${t.palette.divider}` : "none",
+                  }}
+                >
+                  {c.label}
+                </ButtonBase>
               );
             })}
           </Stack>
@@ -741,7 +919,7 @@ function ActorForm({
             noWrap
             sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
           >
-            {channels.find((c) => c.id === channel)?.note}
+            {CHANNEL_NOTES[channel]}
           </Typography>
         </Box>
       </Stack>
@@ -794,7 +972,7 @@ function ActorForm({
             />
             <Words>.</Words>
           </Sentence>
-          {caller && voiceEnv && (
+          {speaks && voiceEnv && (
             <Sentence>
               <Words>They sound like </Words>
               <ChoiceToken
@@ -834,21 +1012,27 @@ function ActorForm({
                   })),
                 ]}
                 onPick={(v) => put({ voiceAccent: v })}
-              />
-              <Words>, at </Words>
-              <ChoiceToken
-                title="Loudness, next to the user"
-                value={form.loudness}
-                options={LOUDNESS.map((l) => ({
-                  id: l.id,
-                  label:
-                    l.id === "auto"
-                      ? "automatic loudness"
-                      : `${l.label.toLowerCase()} loudness`,
-                }))}
-                onPick={(v) => put({ loudness: v })}
                 note="Left as any, a voice is chosen for them"
               />
+              {channel === "nearby" && (
+                <>
+                  <Words>, at </Words>
+                  <ChoiceToken
+                    title="How loud, next to the user (optional)"
+                    value={form.loudnessRatio}
+                    options={[
+                      { id: "", label: "automatic loudness" },
+                      ...LOUDNESS_SHARES.map((r) => ({
+                        id: r,
+                        label: `${Math.round(r * 100)}% of the user's loudness`,
+                      })),
+                    ]}
+                    onPick={(v) => put({ loudnessRatio: v })}
+                    note="Automatic: each call picks between a third and two thirds of the user's voice"
+                    width={300}
+                  />
+                </>
+              )}
               <Words>.</Words>
             </Sentence>
           )}
@@ -860,221 +1044,259 @@ function ActorForm({
           <Step n={1} label="Comes in">
             <Sentence>
               <Words>They come in </Words>
-              {caller ? (
-                <ChoiceToken
-                  title="When they come in"
-                  value={form.arrival}
-                  options={arrivalsFor(voiceEnv).map((a) => ({
-                    id: a.id,
-                    label:
-                      a.id === "chance"
-                        ? "by chance"
-                        : a.id === "answers"
-                          ? "as the one who answers the call"
-                          : a.label.toLowerCase(),
-                    note: a.blurb,
-                  }))}
-                  onPick={(v) => put({ arrival: v })}
-                  note="A scenario can give them its own"
-                />
-              ) : (
-                <ChoiceToken
-                  title="When they come in"
-                  value={form.entry}
-                  options={WORLD_COMES}
-                  onPick={(v) => put({ entry: v })}
-                  note="A scenario can give them its own"
-                  width={300}
-                />
+              <ChoiceToken
+                title="When they come in"
+                value={w.kind}
+                options={[
+                  ...(kept
+                    ? [
+                        {
+                          id: "kept",
+                          label: w.text,
+                          note: "Kept as written; pick another to change it",
+                        },
+                      ]
+                    : []),
+                  ...triggerKinds.map((k) => ({
+                    id: k,
+                    label: triggerLabel(k, channel),
+                    disabled:
+                      (k === "on_tool" && worldActions.length === 0) ||
+                      (k === "conditional" && collections.length === 0),
+                    note:
+                      k === "on_tool" && worldActions.length === 0
+                        ? "Needs a world action, and this environment has none"
+                        : k === "conditional" && collections.length === 0
+                          ? "Needs world records, and this environment has none"
+                          : undefined,
+                  })),
+                ]}
+                onPick={(v) => putWhen({ kind: v })}
+                note={
+                  channel === "phone-menu"
+                    ? "A phone menu answers the call itself, so it is present from the start"
+                    : "A scenario can give them its own"
+                }
+                width={300}
+              />
+              {w.kind === "on_tool" && (
+                <>
+                  <Words>: </Words>
+                  <ChoiceToken
+                    title="The action"
+                    value={w.tool}
+                    emptyLabel="pick an action"
+                    danger={saveTried && !w.tool}
+                    mono
+                    options={worldActions.map((a) => ({
+                      id: a.name,
+                      label: a.name,
+                      note: a.desc,
+                      mono: true,
+                    }))}
+                    onPick={(v) => putWhen({ tool: v })}
+                    width={320}
+                  />
+                  <Words>, on its </Words>
+                  <ChoiceToken
+                    title="Which call of it brings them in"
+                    value={w.on_call || "1"}
+                    options={withCurrent(
+                      ORDINALS.map((o, i) => ({ id: String(i + 1), label: o })),
+                      w.on_call || "1",
+                      `call ${w.on_call}`,
+                    )}
+                    onPick={(v) => putWhen({ on_call: v === "1" ? "" : v })}
+                  />
+                  <Words> call</Words>
+                </>
               )}
-              {caller && form.arrival === "chance" && (
+              {w.kind === "on_keyword" && (
+                <>
+                  <Words>: </Words>
+                  <TextToken
+                    title="Words"
+                    value={w.words}
+                    onChange={(v) => putWhen({ words: v })}
+                    emptyLabel="certain words"
+                    placeholder="refund, manager"
+                    danger={saveTried && Boolean(triggerProblem)}
+                    helper="Separated by commas"
+                  />
+                </>
+              )}
+              {w.kind === "mid_journey" && (
+                <>
+                  <Words> </Words>
+                  <TextToken
+                    title="The agent's turn"
+                    type="number"
+                    value={w.turn}
+                    onChange={(v) => putWhen({ turn: v })}
+                    emptyLabel="pick a turn"
+                    danger={saveTried && Boolean(triggerProblem)}
+                    helper="A whole number from 1"
+                  />
+                </>
+              )}
+              {w.kind === "after_seconds" && (
+                <>
+                  <Words>, </Words>
+                  <TextToken
+                    title="Seconds into the run"
+                    type="number"
+                    value={w.seconds}
+                    suffix=" s"
+                    onChange={(v) => putWhen({ seconds: v })}
+                    emptyLabel="how many seconds"
+                    danger={saveTried && Boolean(triggerProblem)}
+                  />
+                  <Words> in</Words>
+                </>
+              )}
+              {w.kind === "probability" && (
                 <>
                   <Words>, on </Words>
                   <TextToken
                     title="Chance on each call (%)"
                     type="number"
-                    value={form.chancePct}
+                    value={w.p}
                     suffix="%"
-                    onChange={(v) => put({ chancePct: v })}
+                    onChange={(v) => putWhen({ p: v })}
                     emptyLabel="a share"
+                    danger={saveTried && Boolean(triggerProblem)}
                     helper="Drawn once per call, above 0 and up to 100"
                   />
                   <Words> of calls</Words>
                 </>
               )}
-              {!caller && form.entry === "joins" && (
+              {w.kind === "conditional" && (
                 <>
-                  <Words>, when </Words>
+                  <Words> in </Words>
                   <ChoiceToken
-                    title="What brings them in"
-                    value={form.triggerKind}
-                    options={PARTWAY.map((p) => ({
-                      ...p,
-                      disabled: p.id === "action" && worldActions.length === 0,
-                      note:
-                        p.id === "action" && worldActions.length === 0
-                          ? "Needs a world action, and this environment has none"
-                          : p.note,
+                    title="Records to watch"
+                    value={w.collection}
+                    emptyLabel="pick records"
+                    danger={saveTried && !w.collection}
+                    mono
+                    options={collections.map((c) => ({
+                      id: c,
+                      label: c,
+                      mono: true,
                     }))}
-                    onPick={(v) => put({ triggerKind: v, triggerValue: "" })}
+                    onPick={(v) => putWhen({ collection: v })}
                   />
-                  <Words> </Words>
-                  {form.triggerKind === "condition" ? (
-                    <TextToken
-                      title="What happens"
-                      value={form.triggerValue}
-                      onChange={(v) => put({ triggerValue: v })}
-                      emptyLabel="describe it"
-                      placeholder="The agent escalates or asks for an exception"
-                      danger={saveTried && triggerMissing}
-                    />
-                  ) : form.triggerKind === "action" ? (
-                    <ChoiceToken
-                      title="The action"
-                      value={form.triggerValue}
-                      emptyLabel="pick an action"
-                      danger={saveTried && triggerMissing}
-                      mono
-                      options={worldActions.map((a) => ({
-                        id: a.name,
-                        label: a.name,
-                        note: a.desc,
-                        mono: true,
-                      }))}
-                      onPick={(v) => put({ triggerValue: v })}
-                      width={320}
-                    />
-                  ) : (
-                    <TextToken
-                      title="Words"
-                      value={form.triggerValue}
-                      onChange={(v) => put({ triggerValue: v })}
-                      emptyLabel="certain words"
-                      placeholder="refund, manager"
-                      danger={saveTried && triggerMissing}
-                      helper="Separated by commas"
-                    />
-                  )}
-                </>
-              )}
-              {!caller && form.entry === "scheduled" && (
-                <>
-                  <Words>{", from the agent's turn "}</Words>
+                  <Words>, matching </Words>
                   <TextToken
-                    title="From the agent's turn"
-                    type="number"
-                    value={form.momentTurn}
-                    onChange={(v) => put({ momentTurn: v })}
-                    emptyLabel="pick a turn"
-                    danger={saveTried && momentMissing}
+                    title="Which records (JSON, optional)"
+                    value={w.where}
+                    onChange={(v) => putWhen({ where: v })}
+                    emptyLabel="any record"
+                    placeholder='{"status": "refund_requested"}'
+                    mono
+                    danger={saveTried && Boolean(jsonProblem(w.where))}
+                    helper="Leave it empty for any record"
                   />
                 </>
               )}
               <Words>.</Words>
             </Sentence>
-            {saveTried && (triggerMissing || momentMissing) && (
-              <Typography sx={{ typography: "s3", color: "status.danger.fg" }}>
-                {triggerMissing
-                  ? {
-                      action: "Pick the action that brings them in.",
-                      words: "Give the words that bring them in.",
-                      condition: "Say what brings them in.",
-                    }[form.triggerKind]
-                  : "Give the turn they come in at."}
-              </Typography>
-            )}
+            <Problem text={triggerProblem} />
           </Step>
 
           <Step
             n={2}
-            label={caller ? "While in the conversation" : "While in the world"}
+            label={speaks ? "While in the conversation" : "While in the world"}
           >
             <Sentence>
-              {caller ? (
-                <Words>
-                  They speak and take no action in the world. They answer{" "}
-                </Words>
-              ) : (
-                <>
-                  <Words>They may take </Words>
-                  {form.actions.map((a, i) => (
-                    <Box component="span" key={a}>
-                      {i > 0 && <Words> and </Words>}
-                      <ChoiceToken
-                        title={
-                          known.has(a) ? "World action" : NOT_A_WORLD_ACTION
-                        }
-                        value={a}
-                        mono
-                        danger={
-                          !known.has(a) ||
-                          conflicts.some((c) => c.id === `tool-${a}`)
-                        }
-                        options={[
-                          {
-                            id: a,
-                            label: a,
-                            mono: true,
-                            note: known.has(a)
-                              ? worldActions.find((w) => w.name === a)?.desc
-                              : `${NOT_A_WORLD_ACTION}, so a run cannot use it`,
-                          },
-                          { id: "__remove", label: "Remove" },
-                        ]}
-                        onPick={(v) => v === "__remove" && toggle("actions", a)}
-                      />
-                    </Box>
-                  ))}
-                  {form.actions.length > 0 && <Words> </Words>}
-                  {worldActions.some((w) => !form.actions.includes(w.name)) ? (
-                    <ChoiceToken
-                      title="Pick from this environment's actions"
-                      value=""
-                      emptyLabel={form.actions.length ? "another" : "an action"}
-                      options={worldActions
-                        .filter((w) => !form.actions.includes(w.name))
-                        .map((w) => ({
-                          id: w.name,
-                          label: w.name,
-                          note: w.desc,
-                          mono: true,
-                        }))}
-                      onPick={(v) => toggle("actions", v)}
-                      note="The world refuses anything else they try and records the attempt"
-                      width={320}
-                    />
-                  ) : (
-                    form.actions.length === 0 && <Words>no world actions</Words>
-                  )}
-                  <Words>, </Words>
+              <Words>They may take </Words>
+              {form.actions.map((a, i) => (
+                <Box component="span" key={a}>
+                  {i > 0 && <Words> and </Words>}
                   <ChoiceToken
-                    title="How they act in the world"
-                    value={form.play}
-                    options={PLAY}
-                    onPick={(v) => put({ play: v })}
-                    width={300}
+                    title={known.has(a) ? "World action" : NOT_A_WORLD_ACTION}
+                    value={a}
+                    mono
+                    danger={!known.has(a)}
+                    options={[
+                      {
+                        id: a,
+                        label: a,
+                        mono: true,
+                        note: known.has(a)
+                          ? worldActions.find((x) => x.name === a)?.desc
+                          : `${NOT_A_WORLD_ACTION}, so a run cannot use it`,
+                      },
+                      { id: "__remove", label: "Remove" },
+                    ]}
+                    onPick={(v) => v === "__remove" && toggle("actions", a)}
                   />
-                  <Words> and answer </Words>
-                </>
+                </Box>
+              ))}
+              {form.actions.length > 0 && <Words> </Words>}
+              {worldActions.some((x) => !form.actions.includes(x.name)) ? (
+                <ChoiceToken
+                  title="Pick from this environment's actions"
+                  value=""
+                  emptyLabel={form.actions.length ? "another" : "an action"}
+                  options={worldActions
+                    .filter((x) => !form.actions.includes(x.name))
+                    .map((x) => ({
+                      id: x.name,
+                      label: x.name,
+                      note: x.desc,
+                      mono: true,
+                    }))}
+                  onPick={(v) => toggle("actions", v)}
+                  note="The world refuses anything else they try and records the attempt"
+                  width={320}
+                />
+              ) : (
+                form.actions.length === 0 && <Words>no world actions</Words>
               )}
+              <Words>, </Words>
+              <ChoiceToken
+                title="How they act in the world"
+                value={form.play}
+                options={PLAY}
+                onPick={(v) => put({ play: v })}
+                note="Deciding for themselves, they read what they see and choose within what they may do; the world still refuses anything they may not"
+                width={320}
+              />
+              <Words> and answer </Words>
               <ChoiceToken
                 title="How quickly they answer"
-                value={form.answers}
-                options={ANSWERS}
-                onPick={(v) => put({ answers: v })}
+                value={form.timing}
+                options={[
+                  { id: "immediate", label: "straight away" },
+                  { id: "delayed", label: "after a delay" },
+                ]}
+                onPick={(v) => put({ timing: v })}
               />
+              {form.timing === "delayed" && (
+                <>
+                  <Words> of </Words>
+                  <TextToken
+                    title="Delay (seconds)"
+                    type="number"
+                    value={form.timingSeconds}
+                    suffix=" s"
+                    onChange={(v) => put({ timingSeconds: v })}
+                    emptyLabel="how long"
+                    danger={saveTried && Boolean(timingProblem)}
+                  />
+                </>
+              )}
               <Words>.</Words>
             </Sentence>
-            {!caller &&
-              worldActions.length === 0 &&
-              form.actions.length === 0 && (
-                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-                  This environment has no world actions yet. Add tools on the
-                  Tools tab.
-                </Typography>
-              )}
-            {!caller &&
-              worldActions.length > 0 &&
+            <Problem text={timingProblem} />
+            {worldActions.length === 0 && form.actions.length === 0 && (
+              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                This environment has no world actions yet. Add tools on the
+                Tools tab.
+              </Typography>
+            )}
+            {worldActions.length > 0 &&
               !form.actions.some(isApprovalAction) &&
               mayApprove({ kind: form.actorKind }) && (
                 <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
@@ -1082,38 +1304,43 @@ function ActorForm({
                   approvals.change.
                 </Typography>
               )}
-            {conflicts.length > 0 && (
+            {shares.length > 0 && (
               <Stack
-                spacing={0.75}
+                spacing={0.5}
                 sx={{
                   mt: 1,
                   p: 1.25,
                   borderRadius: 0.75,
                   border: "1px solid",
-                  borderColor: "status.danger.border",
-                  bgcolor: "status.danger.bg",
+                  borderColor:
+                    saveTried && shareBlocked
+                      ? "status.danger.border"
+                      : "divider",
                 }}
               >
-                {conflicts.map((c) => (
-                  <Stack
-                    key={c.id}
-                    direction="row"
-                    alignItems="flex-start"
-                    spacing={1}
-                  >
-                    <Typography sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
-                      {c.text}
-                    </Typography>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={() => setForm(c.apply)}
-                      sx={{ flexShrink: 0 }}
-                    >
-                      {c.fix}
-                    </Button>
-                  </Stack>
+                {shares.map((c) => (
+                  <Typography key={c.action} sx={{ typography: "s2" }}>
+                    {`${c.action} is held only by ${c.holder} today; giving it to ${
+                      form.person.trim() || "this actor"
+                    } lets both take it.`}
+                  </Typography>
                 ))}
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={shareOk === shareKey}
+                      onChange={(e) =>
+                        setShareOk(e.target.checked ? shareKey : "")
+                      }
+                    />
+                  }
+                  label={
+                    <Typography sx={{ typography: "s2" }}>
+                      Let both take it
+                    </Typography>
+                  }
+                />
               </Stack>
             )}
           </Step>
@@ -1121,15 +1348,15 @@ function ActorForm({
           <Step n={3} label="If they go quiet">
             <Sentence>
               <Words>The world waits </Words>
-              <ChoiceToken
-                title="How long the world waits for them"
-                value={String(form.timeoutSec)}
-                options={withCurrent(
-                  WAITS,
-                  String(form.timeoutSec),
-                  `${form.timeoutSec} s`,
-                )}
-                onPick={(v) => put({ timeoutSec: v })}
+              <TextToken
+                title="How long the world waits for them (seconds)"
+                type="number"
+                value={numberOf(form.timeoutSec) ? form.timeoutSec : ""}
+                suffix=" s"
+                onChange={(v) => put({ timeoutSec: v })}
+                emptyLabel="as long as the call lasts"
+                danger={saveTried && Boolean(timeoutProblem)}
+                helper="0 or empty waits as long as the call lasts"
               />
               <Words>, then </Words>
               <ChoiceToken
@@ -1150,37 +1377,33 @@ function ActorForm({
                     title="Taken with (JSON)"
                     value={form.takenWith}
                     onChange={(v) => put({ takenWith: v })}
-                    emptyLabel="values"
-                    placeholder='{"set": {"status": "declined"}}'
+                    emptyLabel="its own values"
+                    placeholder='{"status": "declined"}'
                     mono
-                    helper="What the action records. Leave it empty to take it as is."
+                    danger={saveTried && Boolean(takenWithProblem)}
+                    helper="The action's own arguments. Leave it empty to take it as is."
                   />
                 </>
               )}
               <Words>.</Words>
             </Sentence>
+            <Problem text={timeoutProblem || takenWithProblem} />
           </Step>
 
           <Step n={4} label="Leaves" last>
             <Sentence>
-              <Words>They give up </Words>
-              {caller && (
-                <>
-                  <Words>after </Words>
-                  <ChoiceToken
-                    title="Most turns they take"
-                    value={String(form.maxTurns)}
-                    options={withCurrent(
-                      TURNS,
-                      String(form.maxTurns),
-                      `${form.maxTurns} turns`,
-                    )}
-                    onPick={(v) => put({ maxTurns: v })}
-                  />
-                  <Words> or </Words>
-                </>
-              )}
-              <Words>when </Words>
+              <Words>They give up after </Words>
+              <TextToken
+                title={`Most ${capUnit} in a trial (optional)`}
+                type="number"
+                value={form.cap}
+                suffix={` ${capUnit}`}
+                onChange={(v) => put({ cap: v })}
+                emptyLabel={`the default number of ${capUnit}`}
+                danger={saveTried && Boolean(capProblem)}
+                helper="Leave it empty to use the environment's default"
+              />
+              <Words> or when </Words>
               <TextToken
                 title="They give up when (one per line)"
                 value={form.doneWhen}
@@ -1191,6 +1414,7 @@ function ActorForm({
               />
               <Words>.</Words>
             </Sentence>
+            <Problem text={capProblem} />
             <Sentence>
               <Words>They hand over when </Words>
               <TextToken
@@ -1369,7 +1593,7 @@ function ActorForm({
                 />
                 <Words> to themselves.</Words>
               </Sentence>
-              {!caller && (others.length > 0 || form.activatedBy) && (
+              {(others.length > 0 || form.activatedBy) && (
                 <Sentence>
                   <Words>They are brought in by </Words>
                   <ChoiceToken

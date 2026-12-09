@@ -707,7 +707,8 @@ function ActorRow({
               </SpecRow>
             )}
             <SpecRow label="When they come in">
-              {sideOf(actor) === "caller" && arrivalLineOf(actor)
+              {(sideOf(actor) === "caller" || actor.whenLabel) &&
+              arrivalLineOf(actor)
                 ? comes.charAt(0).toUpperCase() + comes.slice(1)
                 : `${entry.label} — ${entry.blurb}`}
             </SpecRow>
