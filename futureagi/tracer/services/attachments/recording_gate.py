@@ -8,12 +8,14 @@ recording preview, no manifest, no playback grant and no byte. An attachment
 is withheld with every trace that holds an occurrence of it, deleted ones
 included, so a copy linked to another trace is withheld with the original.
 
-Each trace is decided as the trace list decides its rows
-(``withhold_trace_headers``), through the same gate: one row per trace, with
-the metadata of its Postgres trace row (``trace_row_metadata``); every span
-of the traces read in one statement (``trace_link_spans``) where a row or the
-organization may link a call (``spans_may_link_a_call``); and one
-``TracePageRecordingGate`` over them. A trace is decided once per request.
+Each trace is decided as the trace detail decides it, by every link it holds:
+one row per trace, with the metadata of its Postgres trace row
+(``trace_row_metadata``); every span of the traces, read in one statement
+(``trace_link_spans``) whatever the organization holds, as the trace detail
+reads every span of the trace it serves; and one ``TracePageRecordingGate``
+over them, which withholds a trace where any of its spans or its row is
+withheld (``PageRecordingGate.withholds``), a span whose call id names no
+call of the organization included. A trace is decided once per request.
 Where the gate cannot decide (a lookup or a read that fails or runs out of
 time, or more traces than one decision reads), the trace is withheld.
 """
@@ -50,15 +52,17 @@ def withheld_traces(organization_id, project_id, trace_ids, memo=None) -> set:
     """Of ``trace_ids``, traces of one project, those the trace and voice
     views serve without recordings, as ``_key_text`` reads them.
 
-    Decided as ``withhold_trace_headers`` decides the rows of a page, by the
-    same gate (``TracePageRecordingGate``): a trace the read finds no span of
-    was not read whole and is withheld where a call may be linked. ``memo``
-    answers the lookups already asked. A lookup or a read that fails raises.
+    Decided as the trace detail decides each trace, by every span of it and
+    the metadata of its Postgres trace row, read whatever the organization
+    holds, through ``TracePageRecordingGate``: a trace any span or row of
+    which links a withheld call, or names a call id that names no call of
+    the organization, is withheld. A trace the read finds no span of was not
+    read whole and is withheld where a call may be linked. ``memo`` answers
+    the lookups already asked. A lookup or a read that fails raises.
     """
     from tracer.services.simulation_recordings import (
         TracePageRecordingGate,
         _key_text,
-        spans_may_link_a_call,
         trace_link_spans,
         trace_row_metadata,
     )
@@ -73,19 +77,18 @@ def withheld_traces(organization_id, project_id, trace_ids, memo=None) -> set:
     # One attributes object per row: the gate keeps each row's links, those
     # of its metadata included, by the object's identity.
     attributes: list[dict] = [{} for _ in traces]
-    trace_spans = None
-    if spans_may_link_a_call(
-        organization_id, list(zip(attributes, metadata, strict=True)), memo
-    ):
-        read = {
-            (_key_text(read_project), _key_text(read_trace)): spans
-            for (read_project, read_trace), spans in trace_link_spans(
-                keys, read_trace_spans
-            ).items()
-        }
-        # A trace the read found no span of is left out, so the gate takes
-        # it for one not read whole.
-        trace_spans = {key: read[key] for key in keys if read.get(key)}
+    # Every span is read, whether or not the organization has a call: a
+    # span's call id that names no call of it is withheld, as the trace
+    # detail withholds it.
+    read = {
+        (_key_text(read_project), _key_text(read_trace)): spans
+        for (read_project, read_trace), spans in trace_link_spans(
+            keys, read_trace_spans
+        ).items()
+    }
+    # A trace the read found no span of is left out, so the gate takes it
+    # for one not read whole.
+    trace_spans = {key: read[key] for key in keys if read.get(key)}
     gate = TracePageRecordingGate(
         organization_id,
         attributes,

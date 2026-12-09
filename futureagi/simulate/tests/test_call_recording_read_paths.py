@@ -7,7 +7,9 @@ reads empty, and the recording entries of the provider data and metadata are
 left out (``CallExecutionSerializer`` leaves every URL in them out). Everything
 else about the call is served as before. A run kept at a level that keeps
 recordings, and a run no environment owns, are unchanged. A list page asks
-for the level once, not once per row.
+for the level once, not once per row. A payload served without recordings
+carries no attachment reference either, at any depth and in JSON held as
+text, whichever way it is withheld.
 """
 
 import json
@@ -42,11 +44,15 @@ from simulate.serializers.test_execution import (
 from simulate.services.hosted_harness import create_hosted_job
 from simulate.tests.test_hosted_harness_channels import _payload
 from simulate.utils.recording_visibility import (
+    ATTACHMENT_KEY_PREFIX,
     call_recordings_kept,
+    is_attachment_reference,
+    names_attachment,
     prime_recordings_kept,
     recording_url_key,
     recording_urls_in,
     resolve_provider_call_ids,
+    withhold_every_url,
     withhold_span_payload,
     without_recordings,
 )
@@ -869,3 +875,126 @@ def test_payload_text_that_cannot_be_read_has_its_escaped_urls_blanked(form):
 
     assert scrubbed["raw_log"] == '{"recordingUrl": "", "ended'
     assert recording_urls_in({"recording": raw_log}) == {recording_url_key(ESCAPED_URL)}
+
+
+# --- Attachment references ------------------------------------------------------
+
+ATTACHMENT_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+OCCURRENCE_ID = "6f1d3c2a-8b4e-4f7a-9c0d-1e2f3a4b5c6d"
+# The references attribute and a reference in message content, as ingestion
+# keeps them on a span.
+ATTACHMENT_REFS = json.dumps(
+    [
+        {
+            "attachment_id": ATTACHMENT_ID,
+            "direction": "output",
+            "mime_type": "audio/wav",
+            "modality": "audio",
+            "occurrence_id": OCCURRENCE_ID,
+        }
+    ],
+    separators=(",", ":"),
+    sort_keys=True,
+)
+CONTENT_KEY = "llm.output_messages.0.message.contents.0.message_content.audio"
+CONTENT_REF = f"fi-attachment:{OCCURRENCE_ID}"
+# Each way message content may hold a reference, as ingestion reads one.
+REFERENCE_FORMS = {
+    "text": CONTENT_REF,
+    "upper-case": CONTENT_REF.upper(),
+    "padded": f"  {CONTENT_REF}",
+    "object": {"uri": CONTENT_REF, "mime_type": "audio/wav"},
+    "object-as-text": json.dumps({"uri": CONTENT_REF, "mime_type": "audio/wav"}),
+}
+
+
+def _attachment_attributes(reference=CONTENT_REF):
+    """A span's attributes holding its attachment references."""
+    return {
+        "call.status": "ended",
+        "fi.attachment.schema_version": 1,
+        "fi.attachment.refs": ATTACHMENT_REFS,
+        CONTENT_KEY: reference,
+    }
+
+
+def _assert_no_attachment_reference(value):
+    served = json.dumps(value, default=str).lower()
+    assert "fi.attachment." not in served
+    assert "fi-attachment:" not in served
+    assert ATTACHMENT_ID not in served
+    assert OCCURRENCE_ID not in served
+
+
+def test_the_attachment_namespace_is_the_one_ingestion_writes():
+    from tracer.services.attachments import references
+
+    assert ATTACHMENT_KEY_PREFIX == references.PREFIX
+    namespace = (references.REFS, references.SCHEMA, references.SESSION)
+    assert all(names_attachment(key) for key in namespace)
+    assert not names_attachment("attachments")
+    assert not names_attachment("fi.attachments.v1")
+    for value in REFERENCE_FORMS.values():
+        assert references.is_attachment_media(value)
+        assert is_attachment_reference(value)
+    assert not is_attachment_reference("notes.txt")
+    assert not is_attachment_reference({"uri": "https://audio.example.test/a.wav"})
+
+
+@pytest.mark.parametrize("form", list(REFERENCE_FORMS))
+def test_a_withheld_span_serves_no_attachment_reference(form):
+    reference = REFERENCE_FORMS[form]
+    data = {
+        "fi.attachment.refs": ATTACHMENT_REFS,
+        CONTENT_KEY: reference,
+        "span_attributes": _attachment_attributes(reference),
+        "attributes_extra": json.dumps(
+            {"fi.attachment.refs": ATTACHMENT_REFS, "gen_ai.system": "openai"}
+        ),
+        "input": json.dumps(
+            [{"role": "user", "content": [reference, {"type": "text", "text": "hi"}]}]
+        ),
+        "output": f"Played {CONTENT_REF.upper()} back.",
+        # Cut short, so it is not valid JSON.
+        "raw_log": f'{{"uri": "{CONTENT_REF}", "ended',
+        "call.status": "ended",
+    }
+
+    withhold_span_payload(data)
+
+    _assert_no_attachment_reference(data)
+    assert "fi.attachment.refs" not in data
+    assert data[CONTENT_KEY] is None
+    assert data["span_attributes"] == {"call.status": "ended"}
+    assert json.loads(data["attributes_extra"]) == {"gen_ai.system": "openai"}
+    assert json.loads(data["input"]) == [
+        {"role": "user", "content": [{"type": "text", "text": "hi"}]}
+    ]
+    assert data["output"] == "Played  back."
+    assert data["raw_log"] == '{"uri": "", "ended'
+    assert data["call.status"] == "ended"
+    # The span list serves a withheld row's attributes so too.
+    assert without_recordings(_attachment_attributes(reference)) == {
+        "call.status": "ended"
+    }
+
+
+@pytest.mark.parametrize("form", list(REFERENCE_FORMS))
+def test_a_payload_served_with_no_url_serves_no_attachment_reference(form):
+    reference = REFERENCE_FORMS[form]
+    data = {
+        "fi.attachment.refs": ATTACHMENT_REFS,
+        "observation_span": [{"span_attributes": _attachment_attributes(reference)}],
+        "metadata": json.dumps({"fi.attachment.refs": ATTACHMENT_REFS, "turn": 1}),
+        "note": f"Played {CONTENT_REF} from https://audio.example.test/a.wav",
+    }
+
+    withhold_every_url(data)
+
+    _assert_no_attachment_reference(data)
+    assert "fi.attachment.refs" not in data
+    (span,) = data["observation_span"]
+    assert span["span_attributes"]["call.status"] == "ended"
+    assert json.loads(data["metadata"]) == {"turn": 1}
+    assert "audio.example.test" not in data["note"]
+    assert data["note"].startswith("Played ")

@@ -96,6 +96,18 @@ def _metric_schema_installed(monkeypatch):
     monkeypatch.setattr(schema_install._cache, "installed", True)
 
 
+@pytest.fixture(autouse=True)
+def _attachment_gate_trace_store(monkeypatch):
+    """The attachment reads' recording gate reads every span of the traces it
+    decides from the trace store. Here that read finds no span, unless a test
+    stands in for it with spans of its own (test_attachment_recording_gate)."""
+    from tracer.services.attachments import recording_gate
+
+    monkeypatch.setattr(
+        recording_gate, "read_trace_spans", lambda sql, params, settings: []
+    )
+
+
 @pytest.fixture
 def _debug_failures_readable(monkeypatch):
     """Lets a one- or two-call run past Debug failures' minimum-calls-and-a-failure

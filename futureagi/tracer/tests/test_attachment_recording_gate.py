@@ -10,11 +10,15 @@ on every read. The decision is the recording gate's
 (``tracer.services.simulation_recordings``); where it cannot be reached, or a
 read asks more of it than one decision reads, the reads are withheld too. A
 run that keeps its recordings is served as before, and the media-session
-exchange, which names no recording, is unchanged.
+exchange, which names no recording, is unchanged. A trace a span of which
+names a call id that names no call of the organization is withheld as the
+trace detail withholds it, also where the organization has no simulation
+call and no Postgres trace row links one.
 
 The trace store read and the verdict on the linked call's run are stood in
 for; everything else is the F01 HTTP fixture and, for the trace and voice
-views, their reader (``control_plane.ControlPlaneReader``).
+views, their reader (``control_plane.ControlPlaneReader``). Where a call id
+names no call, only the trace store read is stood in for.
 """
 
 import json
@@ -37,8 +41,12 @@ from tracer.services.attachments.view_enrichment import (
     enrich_voice_detail,
     enrich_voice_page,
 )
+from tracer.services.simulation_recordings import PageRecordingGate
 from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
 from tracer.tests import test_attachment_api as f01
+from tracer.tests.test_simulation_call_recordings import (
+    other_org_call,  # noqa: F401  (a call of another organization)
+)
 
 api = f01.api
 pytestmark = [pytest.mark.django_db, pytest.mark.unit]
@@ -645,3 +653,88 @@ def test_more_attachment_traces_than_one_batch_reads_withhold_the_batch(
     monkeypatch.setattr(recording_gate, "MAX_ATTACHMENT_TRACES", 1)
     assert authorized(api, reader, f01.TRACE) == []
     assert listed(api) == []
+
+
+# --- A call id that names no call of the organization ------------------------
+
+
+@pytest.fixture(params=["random", "other-org"])
+def stray_link(api, monkeypatch, request):
+    """The trace store, where the test trace's span names a call id that names
+    no call of the organization once ``names`` is set: a random id, or the id
+    of a call of another organization.
+
+    The organization has no simulation call, and no Postgres trace row of the
+    trace links one. Only the trace store read is stood in for: the lookups
+    and the verdict are the gate's own. ``attributes()`` are the span's.
+    """
+    call_id = (
+        str(request.getfixturevalue("other_org_call").id)
+        if request.param == "other-org"
+        else str(uuid.uuid4())
+    )
+    state = SimpleNamespace(names=False)
+
+    def attributes():
+        found = {"call.status": "ended"}
+        if state.names:
+            found[SIMULATION_MARK_KEY] = call_id
+        return found
+
+    def read(sql, params, settings):
+        return [
+            {
+                "trace_id": trace_id,
+                "attrs_string": attributes(),
+                "attrs_number": {},
+                "attrs_bool": {},
+                "attributes_extra": "{}",
+                "metadata": "{}",
+            }
+            for trace_id in params["tids"]
+        ]
+
+    monkeypatch.setattr(recording_gate, "read_trace_spans", read)
+    state.attributes = attributes
+    return state
+
+
+def trace_detail_withholds(api, attributes):
+    """Whether the trace detail serves a trace whose one span holds
+    ``attributes`` without recordings: its gate, built as it builds it."""
+    gate = PageRecordingGate(
+        api.project.organization, [attributes], span_metadata=[None]
+    )
+    return gate.withholds_any
+
+
+def test_a_call_id_that_names_no_call_is_withheld_as_the_trace_detail_does(
+    api, stray_link
+):
+    _, body, _, row = f01.ready_occurrence(api, purpose="conversation_recording")
+    assert preview(api, row.client_id).status_code == 200
+    path = stored_manifest(api)
+    handle = media_handle(api)
+    gateway_path = resolved(api, body["occurrence_id"], handle)["gateway_path"]
+    reader = Reader(api, f01.span_double(api.state))
+    assert not recording_visibility.organization_has_calls(api.project.organization)
+    assert not trace_detail_withholds(api, stray_link.attributes())
+    assert body["occurrence_id"] in listed(api)
+    assert body["occurrence_id"] in authorized(api, reader, f01.TRACE)
+    assert f01.gateway(api, gateway_path, method="head").status_code == 200
+
+    stray_link.names = True
+    assert trace_detail_withholds(api, stray_link.attributes())
+    assert listed(api) == []
+    f01.assert_error(preview(api, row.client_id), 404, "not_found")
+    f01.assert_error(read_manifest(api, path), 404, "not_found")
+    grants = AttachmentPlaybackGrant.objects.count()
+    assert resolved(api, body["occurrence_id"], handle)["status"] == "not_found"
+    assert AttachmentPlaybackGrant.objects.count() == grants
+    assert f01.gateway(api, gateway_path).status_code == 404
+    assert authorized(api, reader, f01.TRACE) == []
+    assert "attachments" not in trace_detail(api, reader)
+    detail = voice_detail(api, reader)
+    assert "attachments" not in detail["observation_span"][0]
+    assert "recording_attachment" not in detail
+    assert "attachments" not in voice_page(api, reader)
