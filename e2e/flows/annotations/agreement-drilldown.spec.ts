@@ -12,7 +12,13 @@ const DATASETS = '/model-hub/develops/';
 const QUEUE_PAGE = '/dashboard/annotations/queues/';
 const UI_READY = 60_000;
 const expect = baseExpect.configure({ timeout: UI_READY });
-// useQueueAgreement: staleTime is two minutes. Wait real time, not a mocked clock.
+// useQueueAgreement (frontend/src/api/annotation-queues/annotation-queues.js):
+// staleTime is two minutes. The annotator page runs on Playwright's clock,
+// installed before its first load, and jumps the browser's time past it
+// (fastForward, like a laptop lid closed and reopened) instead of waiting two
+// real minutes per reconnect. React Query reads Date.now() for staleness, so
+// the refetch on reconnect is the product's own; a staleTime above this jump
+// still fails the flow.
 const AGREEMENT_STALE = 125_000;
 const roleSets = {
   manager: ['manager'], reviewer: ['reviewer'], annotator: ['annotator'],
@@ -61,7 +67,7 @@ test('ANNOT-E2E-005: queue members drill into disagreements and recover from una
       'use keyboard open, traversal, Escape and Enter to inspect the exact item in each role',
       'read a long label in light and dark without horizontal overflow',
       'open an unassigned and a deleted item, read a persistent explanation and return to the queue',
-      'resolve disagreements, then remove a label and delete its synthetic scores; reconnect after each real stale interval and see the popup close',
+      'resolve disagreements, then remove a label and delete its synthetic scores; move the browser clock past each stale interval, reconnect and see the popup close',
     ],
     backendChecks: [
       'four non-admin viewer_roles and real agreement responses match the seeded 0/3/25 conflicts and capped item sets',
@@ -71,7 +77,7 @@ test('ANNOT-E2E-005: queue members drill into disagreements and recover from una
     ],
   }),
 }, async ({ browser, scopeActors: scopes }, testInfo) => {
-  // 300s seed + 4*4*UI_READY + 4*UI_READY errors + 2*(125s+25s) refetch.
+  // 300s seed + 4*4*UI_READY + 4*UI_READY errors + 2*2*UI_READY refetch.
   test.setTimeout(1_800_000);
   const prefix = `e2e-annot5-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const owner = scopes.ownerA;
@@ -277,6 +283,9 @@ test('ANNOT-E2E-005: queue members drill into disagreements and recover from una
   expect(backgrounds[1]).not.toBe(backgrounds[0]);
   const context = await scopes.openContext(browser, actors.annotator);
   const page = await context.newPage();
+  // Before the first load, so React Query's Date.now() and timers are the
+  // fake clock's; it then runs at real speed until reconnect() jumps it.
+  await page.clock.install();
   page.setDefaultTimeout(UI_READY);
   await page.setViewportSize({ width: 1440, height: 1100 });
   const recover = async (status: 403 | 404, item: Item) => {
@@ -309,8 +318,7 @@ test('ANNOT-E2E-005: queue members drill into disagreements and recover from una
   // Keep the popup mounted across the backend mutation. A reload would hide the
   // disappearing-anchor defect even without the product fix.
   const reconnect = async () => {
-    const staleAt = Date.now() + AGREEMENT_STALE;
-    await expect.poll(() => Date.now() >= staleAt, { timeout: AGREEMENT_STALE + 5_000, intervals: [1_000] }).toBe(true);
+    await page.clock.fastForward(AGREEMENT_STALE);
     await context.setOffline(true);
     await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
     const refetched = page.waitForResponse(r => new URL(r.url()).pathname === agreementPath && r.status() === 200,
@@ -330,7 +338,7 @@ test('ANNOT-E2E-005: queue members drill into disagreements and recover from una
     await expect(countCell(page, labels[1])).toHaveText('0');
     await expect(page.getByRole('region', { name: 'Agreement results' })).toBeFocused();
     await screenshot(page, 'resolved-popup-closed');
-  }, { timeout: AGREEMENT_STALE + 2 * UI_READY });
+  }, { timeout: 2 * UI_READY });
   await test.step('remove the selected label and its 54 synthetic scores while the popup remains open', async () => {
     await trigger(page, labels[2]).click();
     // calculate_agreement groups live Scores, not queue-label bindings. Removing
@@ -356,6 +364,6 @@ test('ANNOT-E2E-005: queue members drill into disagreements and recover from una
     await expect(labelRow(page, labels[2])).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Agreement results' })).toBeFocused();
     await screenshot(page, 'removed-label-popup-closed');
-  }, { timeout: AGREEMENT_STALE + 2 * UI_READY });
+  }, { timeout: 2 * UI_READY });
   await context.close();
 });

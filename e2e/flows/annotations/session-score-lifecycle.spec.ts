@@ -38,6 +38,36 @@ type ListPage = { result: { table: { session_id: string; project_id: string; tot
 type EmptyWorkspacePage = { result: { table: never[]; metadata: { total_rows: number } } };
 type MetricsPage = { result: { metrics: { property_id: string; output_type: string }[] } };
 type ValuePage = { result: { values: { value: string; label: string }[]; has_more: boolean; next_cursor: string | null } };
+type Params = Record<string, string | number | boolean>;
+
+// buildApiFilterFromPanelRow + metricToTraceFilterProperty: exact native wire.
+const expectedConfig = (label: Label, wanted: 0 | 1) => {
+  const filterType = ['numeric', 'star'].includes(label.type) ? 'number'
+    : label.type === 'thumbs_up_down' ? 'thumbs' : label.type;
+  return { col_type: 'ANNOTATION', filter_type: filterType, filter_op: label.type === 'text' ? 'in' : 'equals',
+    filter_value: label.type === 'text' ? [label.filter[wanted]] : label.filter[wanted] };
+};
+
+// Replaces the label's old filter value with its new one inside a captured
+// UI request, keeping each value's wire type. Fails unless exactly one value
+// was replaced, so a changed filter shape cannot turn the check into a no-op.
+function swapFilterValue(params: Params, label: Label) {
+  const [from, to] = label.filter;
+  let replaced = 0;
+  const swap = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(swap);
+    if ((typeof value === 'string' || typeof value === 'number') && String(value) === String(from)) {
+      replaced += 1;
+      return typeof value === 'number' ? Number(to) : String(to);
+    }
+    return value;
+  };
+  const filters = (JSON.parse(String(params.filters)) as Filter[]).map(f => f.column_id !== label.id ? f
+    : { ...f, filter_config: { ...f.filter_config, filter_value: swap(f.filter_config.filter_value) } });
+  if (replaced !== 1) throw new Error(`expected one filter value ${String(from)} to swap for ${label.name}, `
+    + `replaced ${replaced}: ${String(params.filters)}`);
+  return { ...params, filters: JSON.stringify(filters) };
+}
 
 test('ANNOT-E2E-004: corrected session annotations match only current authorized sessions', {
   tag: ['@flow'],
@@ -47,14 +77,14 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
     steps: ['ingest two sessions and a same-named sibling-project session; configure six projectless labels on the default queue',
       'open Session History and submit all six native controls with Annotate and Save',
       'discover configured choices and select each annotation in the real session filter',
-      'use Edit and Save to correct the same scores and compare old/new exact matches',
+      'use Edit and Save to correct the same scores, replay each UI-built filter through the list API with the old and new value, and select the corrected multi-choice value in the real session filter',
       'verify sibling-project and explicit organization/workspace isolation',
       'soft-delete only the synthetic scores through the public endpoint and reload the retained session filter'],
     backendChecks: [
       'exact cohort grouping, scoped projectless labels/default queue and unchanged source telemetry',
       'six UI-created Scores have exact session, label, annotator, queue, tenant and typed values; trace/span references are null',
       'latest ClickHouse Scores equal exact Postgres identities and typed state',
-      'definition choices and actual UI/list results agree for every annotation type',
+      'definition choices and actual UI/list results agree for every annotation type; after the correction the list API matches only the new value for every type, and the UI-built multi-choice filter equals the replayed one',
       'correction preserves Score IDs and appends exactly the previous typed value/history timestamp',
       'public soft deletion excludes retained predicates without changing source spans',
       'sibling project, owner B organization and owner A explicit other workspace cannot read target Scores/catalog/results',
@@ -287,7 +317,93 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
     expect(params.cursor).toBeUndefined();
     return walkList(cursor => api.post<ListPage>(LIST, cursorParams(params, cursor)));
   };
-  const saved: { labelId: string; phase: number; params: Record<string, string | number | boolean> }[] = [];
+  // Opens the Sessions page, applies one annotation filter through the real
+  // filter UI, and checks the browser's list reads, the grid and an API replay.
+  // Returns the list request the UI built.
+  const filterThroughUi = async (label: Label, phase: 0 | 1, wanted: 0 | 1): Promise<Params> => {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    const pickerDeadline = Date.now() + UI_READY;
+    const pickerRemaining = () => {
+      const remaining = pickerDeadline - Date.now();
+      expect(remaining, 'catalog response/body/option share one UI_READY budget').toBeGreaterThan(0);
+      return remaining;
+    };
+    const property = page.getByRole('button', { name: 'Property', exact: true }).filter({ visible: true });
+    await expect(property).toHaveCount(1, { timeout: pickerRemaining() });
+    await property.click({ timeout: pickerRemaining() });
+    // TraceFilterPanel/useMetricsCatalog sends source/project_ids/search.
+    // Do NOT match on status: a cache 503 must fail here, not as a missing option.
+    const metricsReady = page.waitForResponse(response => {
+      if (new URL(response.url()).pathname !== METRICS || response.request().method() !== 'POST') return false;
+      const params = response.request().postDataJSON();
+      return params.source === 'traces' && params.project_ids === projectId && params.search === label.name;
+    }, { timeout: pickerRemaining() });
+    const [catalogResponse] = await Promise.all([metricsReady,
+      page.getByPlaceholder('Search properties...').fill(label.name, { timeout: pickerRemaining() })]);
+    const receipt = { endpoint: METRICS, method: 'POST', status: catalogResponse.status(),
+      request: { source: 'traces', project_ids: projectId, search: label.name },
+      code: null as string | null, bodyRead: 'pending' };
+    try {
+      const body = await readJsonWithin<{ code?: unknown }>(catalogResponse, Math.min(10_000, pickerRemaining()));
+      // Never attach arbitrary response text, headers or bearer credentials.
+      receipt.code = body.code === 'service_unavailable' ? body.code : null;
+      receipt.bodyRead = 'complete';
+    } catch (error) {
+      receipt.bodyRead = 'failed';
+      throw error;
+    } finally {
+      await testInfo.attach(`browser-catalog-${label.id}-${phase}-${wanted}`,
+        { body: JSON.stringify(receipt), contentType: 'application/json' });
+    }
+    expect(catalogResponse.status(), `${METRICS} ${receipt.code ?? ''}`).toBe(200);
+    const option = page.locator(`[data-filter-property-option="${label.id}"][data-filter-property-category="annotation"]`);
+    await expect(option).toHaveCount(1, { timeout: pickerRemaining() });
+    await option.click({ timeout: pickerRemaining() });
+    const config = expectedConfig(label, wanted);
+    const ready = page.waitForResponse(r => {
+      if (new URL(r.url()).pathname !== LIST || !['GET', 'POST'].includes(r.request().method())) return false;
+      const params = paramsOf(r.request());
+      if (typeof params.filters !== 'string') return false;
+      const f = (JSON.parse(params.filters) as Filter[]).find(f => f.column_id === label.id);
+      return f !== undefined && JSON.stringify(f.filter_config.filter_value) === JSON.stringify(config.filter_value);
+    }, { timeout: UI_READY });
+    if (config.filter_type === 'number') await page.getByPlaceholder('Value', { exact: true }).fill(String(label.filter[wanted]));
+    else if (label.type === 'text') await page.getByPlaceholder('Enter text...', { exact: true }).fill(String(label.filter[wanted]));
+    else {
+      await page.locator(`[data-filter-value-trigger="${label.id}"]`).click();
+      await expect.poll(() => page.locator('[data-filter-value-option][role="radio"]')
+        .evaluateAll(nodes => nodes.map(n => n.getAttribute('data-filter-value-option')).sort()), { timeout: UI_READY })
+        .toEqual([...label.choices].sort());
+      await page.locator(`[data-filter-value-option="${label.filter[wanted]}"][role="radio"]`).click();
+      await page.keyboard.press('Escape');
+    }
+    await page.keyboard.press('Escape');
+    const response = await ready;
+    expect(response.status()).toBe(200);
+    const params = paramsOf(response.request());
+    expect(params.project_id).toBe(projectId);
+    const filter = (JSON.parse(String(params.filters)) as Filter[]).find(f => f.column_id === label.id)!;
+    expect(filter).toMatchObject({ property_id: `annotation:${label.id}`, filter_config: config });
+    const body = await readUIList(response);
+    const expected = phase === wanted ? [sessionId] : [];
+    expect(body.table.map(r => r.session_id)).toEqual(expected);
+    if (expected.length) expect(body.table[0]).toMatchObject({ project_id: projectId, total_traces_count: 2 });
+    await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual(expected);
+    const replay = await readAPIList(actor.api, params);
+    expect(replay.table.map(r => r.session_id)).toEqual(expected);
+    await testInfo.attach(`filter-${label.id}-${phase}-${wanted}`, { body: JSON.stringify({ params, body, replay }), contentType: 'application/json' });
+    return params;
+  };
+  // The list request each label's phase-0 UI pass built; replayed through the
+  // list API after the correction.
+  const uiFilters = new Map<string, Params>();
+  // One full UI pass after the correction, on the label whose drawer
+  // correction is the most involved. It is the last label, so its filter is
+  // the one still applied when check 6 reloads the page.
+  const uiAfterCorrection = labels.find(l => l.type === 'categorical' && l.settings.multi_choice)!;
+  expect(labels[labels.length - 1]).toBe(uiAfterCorrection);
+  const saved: { labelId: string; phase: number; params: Params }[] = [];
   const receipts: unknown[] = [];
   let initial: Score[] = [];
   let current: Score[] = [];
@@ -396,85 +512,37 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
           expect(values.result.values.map(v => v.value).sort()).toEqual([...label.choices].sort());
           expect(values.result.has_more).toBe(false);
           receipts.push({ metricsParams, metadata, valueParams, values });
-          for (const wanted of phase ? [0, 1] as const : [0] as const) {
-            await page.goto(url, { waitUntil: 'domcontentloaded' });
-            await page.getByRole('button', { name: 'Filter', exact: true }).click();
-            const pickerDeadline = Date.now() + UI_READY;
-            const pickerRemaining = () => {
-              const remaining = pickerDeadline - Date.now();
-              expect(remaining, 'catalog response/body/option share one UI_READY budget').toBeGreaterThan(0);
-              return remaining;
-            };
-            const property = page.getByRole('button', { name: 'Property', exact: true }).filter({ visible: true });
-            await expect(property).toHaveCount(1, { timeout: pickerRemaining() });
-            await property.click({ timeout: pickerRemaining() });
-            // TraceFilterPanel/useMetricsCatalog sends source/project_ids/search.
-            // Do NOT match on status: a cache 503 must fail here, not as a missing option.
-            const metricsReady = page.waitForResponse(response => {
-              if (new URL(response.url()).pathname !== METRICS || response.request().method() !== 'POST') return false;
-              const params = response.request().postDataJSON();
-              return params.source === 'traces' && params.project_ids === projectId && params.search === label.name;
-            }, { timeout: pickerRemaining() });
-            const [catalogResponse] = await Promise.all([metricsReady,
-              page.getByPlaceholder('Search properties...').fill(label.name, { timeout: pickerRemaining() })]);
-            const receipt = { endpoint: METRICS, method: 'POST', status: catalogResponse.status(),
-              request: { source: 'traces', project_ids: projectId, search: label.name },
-              code: null as string | null, bodyRead: 'pending' };
-            try {
-              const body = await readJsonWithin<{ code?: unknown }>(catalogResponse, Math.min(10_000, pickerRemaining()));
-              // Never attach arbitrary response text, headers or bearer credentials.
-              receipt.code = body.code === 'service_unavailable' ? body.code : null;
-              receipt.bodyRead = 'complete';
-            } catch (error) {
-              receipt.bodyRead = 'failed';
-              throw error;
-            } finally {
-              await testInfo.attach(`browser-catalog-${label.id}-${phase}-${wanted}`,
-                { body: JSON.stringify(receipt), contentType: 'application/json' });
-            }
-            expect(catalogResponse.status(), `${METRICS} ${receipt.code ?? ''}`).toBe(200);
-            const option = page.locator(`[data-filter-property-option="${label.id}"][data-filter-property-category="annotation"]`);
-            await expect(option).toHaveCount(1, { timeout: pickerRemaining() });
-            await option.click({ timeout: pickerRemaining() });
-            // buildApiFilterFromPanelRow + metricToTraceFilterProperty: exact native wire.
-            const filterType = ['numeric', 'star'].includes(label.type) ? 'number'
-              : label.type === 'thumbs_up_down' ? 'thumbs' : label.type;
-            const expectedConfig = { col_type: 'ANNOTATION', filter_type: filterType,
-              filter_op: label.type === 'text' ? 'in' : 'equals',
-              filter_value: label.type === 'text' ? [label.filter[wanted]] : label.filter[wanted] };
-            const ready = page.waitForResponse(r => {
-              if (new URL(r.url()).pathname !== LIST || !['GET', 'POST'].includes(r.request().method())) return false;
-              const params = paramsOf(r.request());
-              if (typeof params.filters !== 'string') return false;
-              const f = (JSON.parse(params.filters) as Filter[]).find(f => f.column_id === label.id);
-              return f !== undefined && JSON.stringify(f.filter_config.filter_value) === JSON.stringify(expectedConfig.filter_value);
-            }, { timeout: UI_READY });
-            if (filterType === 'number') await page.getByPlaceholder('Value', { exact: true }).fill(String(label.filter[wanted]));
-            else if (label.type === 'text') await page.getByPlaceholder('Enter text...', { exact: true }).fill(String(label.filter[wanted]));
-            else {
-              await page.locator(`[data-filter-value-trigger="${label.id}"]`).click();
-              await expect.poll(() => page.locator('[data-filter-value-option][role="radio"]')
-                .evaluateAll(nodes => nodes.map(n => n.getAttribute('data-filter-value-option')).sort()), { timeout: UI_READY })
-                .toEqual([...label.choices].sort());
-              await page.locator(`[data-filter-value-option="${label.filter[wanted]}"][role="radio"]`).click();
-              await page.keyboard.press('Escape');
-            }
-            await page.keyboard.press('Escape');
-            const response = await ready;
-            expect(response.status()).toBe(200);
-            const params = paramsOf(response.request());
-            expect(params.project_id).toBe(projectId);
-            const filter = (JSON.parse(String(params.filters)) as Filter[]).find(f => f.column_id === label.id)!;
-            expect(filter).toMatchObject({ property_id: `annotation:${label.id}`, filter_config: expectedConfig });
-            const body = await readUIList(response);
-            const expected = phase === wanted ? [sessionId] : [];
-            expect(body.table.map(r => r.session_id)).toEqual(expected);
-            if (expected.length) expect(body.table[0]).toMatchObject({ project_id: projectId, total_traces_count: 2 });
-            await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual(expected);
+          if (!phase) {
+            // Every label type through the real filter UI once: this captures
+            // the exact list request the UI builds for that type.
+            uiFilters.set(label.id, await filterThroughUi(label, 0, 0));
+            continue;
+          }
+          // After the correction: the UI-built request for the OLD value (which
+          // matched in phase 0) must match nothing, and the same request with
+          // only its value changed to the NEW one must match the session. The
+          // positive match proves the swapped request is well formed, so the
+          // empty one cannot pass on a malformed body.
+          const captured = uiFilters.get(label.id)!;
+          const swapped = swapFilterValue(captured, label);
+          expect((JSON.parse(String(swapped.filters)) as Filter[]).find(f => f.column_id === label.id))
+            .toMatchObject({ property_id: `annotation:${label.id}`, filter_config: expectedConfig(label, 1) });
+          for (const [wanted, params] of [[0, captured], [1, swapped]] as const) {
             const replay = await readAPIList(actor.api, params);
-            expect(replay.table.map(r => r.session_id)).toEqual(expected);
-            if (phase) saved.push({ labelId: label.id, phase: wanted, params });
-            await testInfo.attach(`filter-${label.id}-${phase}-${wanted}`, { body: JSON.stringify({ params, body, replay }), contentType: 'application/json' });
+            expect(replay.table.map(r => r.session_id)).toEqual(wanted ? [sessionId] : []);
+            if (wanted) expect(replay.table[0]).toMatchObject({ project_id: projectId, total_traces_count: 2 });
+            await testInfo.attach(`filter-${label.id}-1-${wanted}-api`, { body: JSON.stringify({ params, replay }), contentType: 'application/json' });
+            if (!wanted || label !== uiAfterCorrection) {
+              saved.push({ labelId: label.id, phase: wanted, params });
+              continue;
+            }
+            // The UI-built filter after the correction must equal the swapped
+            // one the other labels are checked with. Only this label's entry:
+            // the created_at window beside it can move between the phases.
+            const ui = await filterThroughUi(label, 1, 1);
+            const own = (p: Params) => (JSON.parse(String(p.filters)) as Filter[]).find(f => f.column_id === label.id);
+            expect(own(ui)).toEqual(own(swapped));
+            saved.push({ labelId: label.id, phase: wanted, params: ui });
           }
         }
       });

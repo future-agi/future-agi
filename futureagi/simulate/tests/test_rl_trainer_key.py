@@ -141,7 +141,9 @@ class TestOnTheFrontDoor:
         )
         response = self._list(api_client, trainer_key)
         assert response.status_code == 401
-        assert response.json()["code"] == "api_key_expired"
+        body = response.json()
+        assert body["error"] == "api_key_expired"
+        assert body["code"] == "api_key_expired"
         trainer_key.refresh_from_db()
         assert not trainer_key.enabled
 

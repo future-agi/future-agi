@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestGeminiMixedStrictWarningUsesSelectedFunctions(t *testing.T) {
+	strict := true
+	req := &ChatCompletionRequest{Tools: []Tool{
+		{Type: "function", Function: ToolFunction{Name: "lookup", Strict: &strict, Parameters: json.RawMessage(`{"type":"object"}`)}},
+		{Type: "function", Function: ToolFunction{Name: "calculate"}},
+	}}
+	params, names := GeminiToolPolicyWarning(req)
+	if !slices.Equal(params, []string{"strict"}) || !slices.Equal(names, []string{"lookup"}) {
+		t.Errorf("warning = %v for %v, want strict for lookup", params, names)
+	}
+	// The provider-native auto object reaches Gemini as AUTO too.
+	req.ToolChoice = json.RawMessage(`{"type":"auto"}`)
+	if params, names := GeminiToolPolicyWarning(req); !slices.Equal(params, []string{"strict"}) || !slices.Equal(names, []string{"lookup"}) {
+		t.Errorf("native auto warning = %v for %v, want strict for lookup", params, names)
+	}
+	req.ToolChoice = json.RawMessage(`{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"lookup"}]}}`)
+	if params, names := GeminiToolPolicyWarning(req); len(params)+len(names) != 0 {
+		t.Errorf("unexpected warning for strict subset: %v for %v", params, names)
+	}
+}
+
 // A provider-native tool_choice object that disables parallel tool use is reported
 // as a drop exactly as parallel_tool_calls=false is; a "none" choice satisfies the
 // restriction in either spelling.
