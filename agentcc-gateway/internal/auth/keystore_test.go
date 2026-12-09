@@ -753,7 +753,7 @@ func versionedRow(id, raw string, v int64, models ...string) SyncedKey {
 }
 
 // otherRow is a second key in a set, so a set that leaves key_k out is not
-// empty (an empty set changes nothing).
+// empty (an empty set drops no key).
 var otherRow = SyncedKey{ID: "key_other", KeyHash: HashKey("sk-agentcc-other"), Version: 1}
 
 // legacyOtherRow is otherRow as a control plane that predates versions serves
@@ -1818,11 +1818,12 @@ func TestOlderWalkDoesNotLoadOverAWalkThatBeganLater(t *testing.T) {
 }
 
 // Walks that load in the order they began both load, the later one last. A
-// later walk whose set is empty changes nothing, and does not count as a walk
-// that has loaded: the set of a walk that began before it still loads. (So
-// when the revoked key was the only key the control plane served, and the
-// replica did not have it, the earlier walk's set loads it: an empty set is
-// never authoritative.)
+// later walk whose versioned set is empty changes no key and no record, but
+// counts as a walk that has loaded: the set of a walk that began before it
+// does not load. (So when the revoked key was the only key the control plane
+// served, and the replica did not have it, the earlier walk's set does not
+// load it.) A later walk whose set is empty and not versioned leaves the
+// order as it is: the earlier walk's set still loads.
 func TestWalksLoadInTheOrderTheyBegan(t *testing.T) {
 	const raw = "sk-agentcc-in-order"
 	t.Run("loaded in the order they began", func(t *testing.T) {
@@ -1843,15 +1844,36 @@ func TestWalksLoadInTheOrderTheyBegan(t *testing.T) {
 		}
 	})
 
-	t.Run("later set empty", func(t *testing.T) {
+	t.Run("later versioned set empty", func(t *testing.T) {
 		ks := syncKeyStore()
 		older := ks.beginWalk()
 		newer := ks.beginWalk()
 		if n := ks.loadWalk(nil, newer, true); n != 0 {
 			t.Errorf("an empty set loaded %d keys", n)
 		}
-		if n := ks.loadWalk([]SyncedKey{versionedRow("key_k", raw, 1), otherRow}, older, true); n != 2 {
-			t.Errorf("the walk that began earlier loaded %d keys after an empty later set, want 2", n)
+		if n := ks.loadWalk([]SyncedKey{versionedRow("key_k", raw, 1), otherRow}, older, true); n != 0 {
+			t.Errorf("the walk that began earlier loaded %d keys after an empty versioned later set, want none", n)
+		}
+		if k := ks.Lookup(raw); k != nil {
+			t.Errorf("key_k = %+v from the earlier walk's set after an empty versioned later set, want it not loaded", k)
+		}
+
+		next := versionedRow("key_next", "sk-agentcc-next", 1)
+		if n := ks.loadWalk([]SyncedKey{next}, ks.beginWalk(), true); n != 1 {
+			t.Errorf("a walk that began after both loaded %d keys, want 1", n)
+		}
+	})
+
+	t.Run("later unversioned set empty", func(t *testing.T) {
+		ks := syncKeyStore()
+		older := ks.beginWalk()
+		newer := ks.beginWalk()
+		if n := ks.loadWalk(nil, newer, false); n != 0 {
+			t.Errorf("an empty set loaded %d keys", n)
+		}
+		legacyK := SyncedKey{ID: "key_k", KeyHash: HashKey(raw)}
+		if n := ks.loadWalk([]SyncedKey{legacyK, legacyOtherRow}, older, false); n != 2 {
+			t.Errorf("the walk that began earlier loaded %d keys after an empty unversioned later set, want 2", n)
 		}
 		if ks.Authenticate(raw) == nil {
 			t.Error("key_k did not load from the earlier walk's set")

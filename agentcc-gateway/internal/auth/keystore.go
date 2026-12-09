@@ -181,8 +181,8 @@ type KeyStore struct {
 	// the same notice count; their places differ. Guarded by mu.
 	walks uint64
 	// walkLoaded is the place of the latest-begun walk whose set has loaded,
-	// 0 before any has. The set of a walk that began before it does not load
-	// (see applyWalkLocked). Guarded by mu.
+	// or whose versioned set was empty, 0 before any has. The set of a walk
+	// that began before it does not load (see applyWalkLocked). Guarded by mu.
 	walkLoaded uint64
 }
 
@@ -759,10 +759,14 @@ func (ks *KeyStore) loadWalk(keys []SyncedKey, start walkStart, versioned bool) 
 // applyWalkLocked loads keys, a whole key set, as a walk that began at start
 // read it, and returns the number of rows loaded.
 //
-// An empty set, versioned or not, changes nothing at all: no key is dropped,
-// no record is cleared, and it does not count as a walk that has loaded. An
-// empty set can come from a transient error (DB timeout, partial response),
-// and loading it would cause a full blackout.
+// An empty set, versioned or not, changes no key and no record: no key is
+// dropped and no record is cleared. An empty set can come from a transient
+// error (DB timeout, partial response), and loading it would cause a full
+// blackout. A versioned empty set still counts as a walk that has loaded, for
+// the order only: the set of a walk that began before it does not load, as
+// that set can serve a key revoked since, the last one the control plane
+// served included. An empty set that is not versioned leaves the order as it
+// is.
 //
 // Walks load in the order they began, whatever order they finish in. A
 // non-empty set does not load at all when a walk that began after this one
@@ -809,6 +813,9 @@ func (ks *KeyStore) loadWalk(keys []SyncedKey, start walkStart, versioned bool) 
 // Config.yaml keys are never dropped or replaced. Callers lock mu.
 func (ks *KeyStore) applyWalkLocked(keys []SyncedKey, refused map[string]bool, start walkStart, versioned bool) int {
 	if len(keys) == 0 {
+		if versioned && start.seq > ks.walkLoaded {
+			ks.walkLoaded = start.seq
+		}
 		for _, key := range ks.byHash {
 			if key.Source == "sync" {
 				slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")

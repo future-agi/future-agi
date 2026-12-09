@@ -181,8 +181,9 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 	}
 
 	// No keys is normal until the first one is created, and every periodic
-	// sync sees it. An empty set changes nothing; the load warns if synced
-	// keys are held.
+	// sync sees it. An empty set changes no key and no record (a versioned
+	// one still orders the walks, see applyWalkLocked); the load warns if
+	// synced keys are held.
 	if received == 0 {
 		slog.Debug("key sync: control plane returned empty key set",
 			"url", endpoint,
