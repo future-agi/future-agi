@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
+from django.core.exceptions import ObjectDoesNotExist
+
 
 class CuaCertificationCheckOutput(TypedDict):
     name: str
@@ -985,14 +987,14 @@ def resolve_source_scenario(call_execution: Any) -> Any | None:
     ):
         try:
             target = getattr(call_execution, relation, None)
-        except Exception:
+        except (ObjectDoesNotExist, AttributeError):
             target = None
         if target is None:
             continue
         if nested is not None:
             try:
                 target = getattr(target, nested, None)
-            except Exception:
+            except (ObjectDoesNotExist, AttributeError):
                 target = None
         if target is not None:
             return target
