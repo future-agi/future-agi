@@ -107,6 +107,19 @@ describe("UploadDropZone", () => {
     ).toBeDisabled();
   });
 
+  it("disables Browse folder and shows the reason when unavailableNote is set", () => {
+    const note =
+      "Code connections are unavailable because agent reading is turned off.";
+    render(
+      <UploadDropZone onScanned={vi.fn()} disabled unavailableNote={note} />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Browse folder" }),
+    ).toBeDisabled();
+    expect(screen.getByText(note)).toBeInTheDocument();
+  });
+
   it("drops its folder picker while the drawer is open", () => {
     const { container } = render(
       <UploadDropZone onScanned={vi.fn()} disabled />,
