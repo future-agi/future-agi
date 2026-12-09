@@ -44,6 +44,20 @@ describe("stepOfStage", () => {
 });
 
 describe("stoppedStep", () => {
+  it("shows the field-specific reason when reading the job failed", () => {
+    const failure = {
+      code: "reading_job_invalid",
+      stage: "understanding_agent",
+      person_message: "Check the LiveKit agent name and prompt (agent: value_error).",
+    };
+    const status = { stage: "failed", failure };
+    // With an approved design the stop lands on the environment step, where
+    // only the field-specific branch shows the person message.
+    expect(
+      stopSentence(status, stoppedStep(status, { designApproved: true })),
+    ).toBe(failure.person_message);
+  });
+
   it("names the stage a failure records", () => {
     const step = stoppedStep({
       stage: "failed",
@@ -171,6 +185,37 @@ describe("the stopped build's words", () => {
     expect(stopSentence(status, stoppedStep(status))).toBe(
       "estimate_eta didn't answer truthfully, so the world wasn't finished.",
     );
+  });
+
+  it("says why the agent couldn't be read", () => {
+    const failed = (failure) => ({
+      stage: "failed",
+      failure: { stage: "understanding_agent", ...failure },
+    });
+    const told = failed({
+      person_message: "Vapi refused this API key; check the key and try again",
+      message: "provider_key_rejected",
+    });
+    expect(stopCase(told, stoppedStep(told))).toBe("agent");
+    expect(stopSentence(told, stoppedStep(told))).toBe(
+      "Vapi refused this API key; check the key and try again",
+    );
+    const raw = failed({ message: "Retell has no agent with this ID" });
+    expect(stopSentence(raw, stoppedStep(raw))).toBe(
+      "Retell has no agent with this ID",
+    );
+    const bare = failed({});
+    expect(stopSentence(bare, stoppedStep(bare))).toBe(
+      "Couldn't read the agent.",
+    );
+  });
+
+  it("still blames us for an infrastructure stop while reading the agent", () => {
+    const status = {
+      stage: "failed",
+      failure: { stage: "understanding_agent", domain: "infrastructure" },
+    };
+    expect(stopCase(status, stoppedStep(status))).toBe("ours");
   });
 
   it("tells an unreachable agent from another release-check stop", () => {

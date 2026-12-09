@@ -116,22 +116,99 @@ def key_input(path, stack):
     )
 
 
-def inputs_key(root, stack):
-    """The name a stack's saved dump is published under: its committed migrate inputs."""
+def _key_entries(root, stack, rev):
+    """A commit's migrate inputs for a stack: path -> its ls-tree entry, in order."""
     if stack not in STACKS:
         raise db_dump.DumpError(f"no E2E stack is called {stack!r}")
-    digest = hashlib.sha256(f"{VERSION}\0{stack}\0".encode())
     listing = subprocess.run(
-        ["git", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", "HEAD"],
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", rev],
         check=True,
         stdout=subprocess.PIPE,
         timeout=120,
     ).stdout
+    entries = {}
     for entry in listing.split(b"\0"):
         path = entry.partition(b"\t")[2].decode("utf-8", "surrogateescape")
         if key_input(path, stack):
-            digest.update(entry + b"\0")
+            entries[path] = entry
+    return entries
+
+
+def _entries_key(stack, entries):
+    digest = hashlib.sha256(f"{VERSION}\0{stack}\0".encode())
+    for entry in entries.values():
+        digest.update(entry + b"\0")
     return f"e2e-migrated-db-v{VERSION}-{stack}-{digest.hexdigest()[:40]}"
+
+
+def inputs_key(root, stack, rev="HEAD"):
+    """The name a stack's saved dump is published under: its committed migrate inputs."""
+    return _entries_key(stack, _key_entries(root, stack, rev))
+
+
+# On a miss, a stack's legs may restore an ancestor's saved dump and let the
+# boot's migrate apply the rest, when this commit's migrate inputs are the
+# ancestor's plus added files under migrations/, and changed settings modules
+# that build the same schema settings (SCHEMA_SETTINGS): a fresh migrate then
+# applies the same files, the dump's first. Shard 3 compares the two.
+# First-parent commits read, and distinct keys handed to the fetch, at most
+# (the backend's fetch_migrated_db.py reads as many).
+ANCESTOR_REVS = 20
+ANCESTOR_KEYS = 3
+# Both stacks' migrate imports tfc.settings.settings first: as itself, or from
+# tfc.settings.e2e (e2e/stack/backend/settings_e2e.py, a key file of its own).
+# The other settings modules it reads come from its imports. The package's
+# test, openapi and xdist_isolation modules are pytest's and the API schema's.
+MIGRATE_SETTINGS = "settings"
+
+
+def schema_settings():
+    """The analysis both saved-dump fallbacks share; only the ancestor walk loads it."""
+    spec = importlib.util.spec_from_file_location(
+        "schema_settings", Path(__file__).with_name("schema_settings.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def ancestor_keys(root, stack, start):
+    """The keys of `start` and its first parents HEAD migrates forward from.
+
+    That is, HEAD only adds migrations to their inputs, or changes settings
+    modules but not the settings the migrate reads (schema_settings). Newest
+    first; stops at the first commit whose inputs HEAD changes in any other
+    way, and raises with that reason when no key is found. Never HEAD's
+    own key: that one already missed.
+    """
+    settings = schema_settings()
+    head = _key_entries(root, stack, "HEAD")
+    seen = {_entries_key(stack, head)}
+    revs = subprocess.run(
+        ["git", "-C", str(root), "rev-list", "--first-parent"]
+        + [f"--max-count={ANCESTOR_REVS}", start, "--"],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=60,
+    ).stdout.split()
+    keys = []
+    why = f"{len(revs)} commits read, all with this commit's own key"
+    for rev in revs:
+        entries = _key_entries(root, stack, rev)
+        changed = settings.forward_only(root, entries, head, MIGRATE_SETTINGS)
+        if changed:
+            why = f"against commit {rev[:12]}, {changed}"
+            break
+        key = _entries_key(stack, entries)
+        if key not in seen:
+            seen.add(key)
+            keys.append(key)
+            if len(keys) == ANCESTOR_KEYS:
+                break
+    if not keys:
+        raise db_dump.DumpError(f"no ancestor to migrate forward from: {why}")
+    return keys
 
 
 def recipe(key, server_version_num):
@@ -260,13 +337,13 @@ def post_migrate_receivers(root):
 
 
 def read_switch(value):
-    """(the stacks the switch names, the other names in it), each once, in order."""
+    """(the stacks and consumers the switch names, the other names), each once, in order."""
     named, unknown = [], []
     for name in (value or "").split(","):
         name = name.strip()
         if not name:
             continue
-        target = named if name in STACKS else unknown
+        target = named if name in STACKS or name in CONSUMERS else unknown
         if name not in target:
             target.append(name)
     return named, unknown
@@ -283,6 +360,15 @@ def _shown(name):
 # until the stack's start-up registers them; the product change that does it
 # deletes the bridge and this entry.
 BRIDGES = {"distributed": "temporal operator search-attribute"}
+# In this commit's restore step when its legs can restore a dump saved under
+# another key than their own, and let the boot's migrate apply the rest.
+FORWARD = "DUMP_KEY"
+# Stacks with no dump of their own that restore another stack's, and let the
+# boot's migrate apply what they add. Error Feed runs the Distributed
+# topology, image and settings; its licence adds ee.falcon_ai to
+# INSTALLED_APPS (tfc/ee_loader.py). Every leg restores; its db control job
+# compares that with a fresh migrate.
+CONSUMERS = {"error-feed": "distributed"}
 SEARCH_ATTRIBUTES = "tfc/temporal/eval_tasks/search_attributes.py"
 
 
@@ -321,15 +407,18 @@ def search_attributes(path):
     return found
 
 
-def plan(switch, totals, db, bridged=None):
+def plan(switch, totals, db, bridged=None, forward=False):
     """What each stack's legs do with the saved dump in this run.
 
-    `totals` gives each stack's leg count, `db` each stack's key and whether
-    a saved dump was found, `bridged` the stacks whose bridge (BRIDGES) is in
-    this commit's restore step. Returns (lines to print, {stack: {key, found,
-    restore}}). A stack restores only when the switch names it, a dump was
-    found, it has a zero leg and a control leg, and any bridge it needs is
-    there.
+    `totals` gives each stack's leg count, `db` each stack's key, whether a
+    saved dump was found and, for an ancestor's dump, the key it was saved
+    under (`dump`). `bridged` names the stacks whose bridge (BRIDGES) is in
+    this commit's restore step, `forward` whether that step can restore a
+    dump saved under another key (FORWARD). Returns (lines to print,
+    {name: {key, found, restore[, dump]}}), one entry per stack and per
+    consumer (CONSUMERS). A stack restores only when the switch names it, a
+    dump was found, it has a zero leg and a control leg, and any bridge it
+    needs is there; a consumer, when its source stack's dump was found.
     """
     bridged = set(bridged or ())
     named, unknown = read_switch(switch)
@@ -342,27 +431,41 @@ def plan(switch, totals, db, bridged=None):
     for name in unknown:
         lines.append(
             f"::warning title=E2E database reuse::{SWITCH} names {_shown(name)}, "
-            f"which is no E2E stack ({', '.join(STACKS)}). It is ignored."
+            f"which is no E2E stack ({', '.join([*STACKS, *CONSUMERS])}). It is ignored."
         )
     result = {}
+    cannot_forward = (
+        "migrates from zero: this commit's restore step cannot restore a dump "
+        "saved under another key"
+    )
+    no_bridge = (
+        "migrates from zero: this commit's restore step cannot add "
+        "Temporal's eval-task search attributes (migration tracer 0093)"
+    )
     for stack, total in totals.items():
         entry = db.get(stack) or {}
         found = entry.get("found") is True
+        ancestor = found and entry.get("dump", entry.get("key")) != entry.get("key")
         if stack not in named:
             restore, why = False, f"migrates from zero: {SWITCH} does not name it"
         elif not found:
             restore, why = False, "migrates from zero: no saved dump for this commit"
+        elif ancestor and not forward:
+            restore, why = False, cannot_forward
         elif stack in BRIDGES and stack not in bridged:
-            restore, why = (
-                False,
-                "migrates from zero: this commit's restore step cannot add "
-                "Temporal's eval-task search attributes (migration tracer 0093)",
-            )
+            restore, why = False, no_bridge
         elif total < CONTROL_SHARD:
             restore, why = (
                 False,
                 f"migrates from zero: {total} legs, and restoring needs a zero leg "
                 f"and a control leg (shards {ZERO_SHARD} and {CONTROL_SHARD})",
+            )
+        elif ancestor:
+            restore, why = (
+                True,
+                f"restores an ancestor's saved dump on every leg but shard "
+                f"{ZERO_SHARD} (boots from zero), and each boot migrates it "
+                f"forward; shard {CONTROL_SHARD} compares that with a fresh migrate",
             )
         else:
             restore, why = (
@@ -376,6 +479,34 @@ def plan(switch, totals, db, bridged=None):
             "found": found,
             "restore": restore,
         }
+        if ancestor:
+            result[stack]["dump"] = entry["dump"]
+    for consumer, source in CONSUMERS.items():
+        entry = result.get(source) or {}
+        found = entry.get("found") is True
+        if consumer not in named:
+            restore, why = False, f"migrates from zero: {SWITCH} does not name it"
+        elif not found:
+            restore, why = False, f"migrates from zero: no saved {source} dump"
+        elif not forward:
+            restore, why = False, cannot_forward
+        elif source in BRIDGES and source not in bridged:
+            restore, why = False, no_bridge
+        else:
+            restore, why = (
+                True,
+                f"restores the saved {source} dump on every leg, and each boot "
+                f"migrates it forward; its db control job compares that with a "
+                f"fresh migrate",
+            )
+        lines.append(f"{consumer}: {why}.")
+        result[consumer] = {
+            "key": entry.get("key", ""),
+            "found": found,
+            "restore": restore,
+        }
+        if "dump" in entry:
+            result[consumer]["dump"] = entry["dump"]
     return lines, result
 
 
@@ -504,6 +635,10 @@ def main(argv=None):
         "--restore-script",
         help="the restore step the legs run: which stacks' bridges it holds",
     )
+    sub = commands.add_parser("ancestor-keys")
+    sub.add_argument("stack")
+    sub.add_argument("start", help="the commit whose first parents are read")
+    sub.add_argument("--root", default=str(db_dump.ROOT))
     sub = commands.add_parser("search-attributes")
     sub.add_argument("file")
     args = parser.parse_args(argv)
@@ -520,7 +655,28 @@ def main(argv=None):
         elif args.command == "summary":
             _say(summary(args.directory, args.stack, args.total))
         elif args.command == "named":
-            _say(" ".join(read_switch(args.switch)[0]))
+            # The stacks whose dumps this run fetches: a consumer's source too.
+            names = [CONSUMERS.get(name, name) for name in read_switch(args.switch)[0]]
+            _say(" ".join(dict.fromkeys(names)))
+        elif args.command == "ancestor-keys":
+            try:
+                keys = ancestor_keys(args.root, args.stack, args.start)
+            except (
+                db_dump.DumpError,
+                subprocess.CalledProcessError,
+                subprocess.TimeoutExpired,
+                OSError,
+            ) as exc:
+                # A miss, not an error: the legs migrate from zero.
+                why = (
+                    str(exc)
+                    if isinstance(exc, db_dump.DumpError)
+                    else f"could not read the history ({type(exc).__name__})"
+                )
+                _say(f"dump-fallback: {args.stack}: {why}; migrating from zero")
+                return 1
+            for key in keys:
+                _say(key)
         elif args.command == "search-attributes":
             _say(" ".join(name for name, _type in search_attributes(args.file)))
         elif args.command == "plan":
@@ -529,7 +685,11 @@ def main(argv=None):
             )
             bridged = {s for s, text in BRIDGES.items() if text in script}
             lines, result = plan(
-                args.switch, json.loads(args.totals), json.loads(args.db), bridged
+                args.switch,
+                json.loads(args.totals),
+                json.loads(args.db),
+                bridged,
+                FORWARD in script,
             )
             for line in lines:
                 _say(line)

@@ -1569,8 +1569,10 @@ GENAI_TEXT_KEY_GROUPS = {
 }
 # The phone numbers of the two ends of a voice call.
 GENAI_PHONE_KEYS = ("gen_ai.voice.from_number", "gen_ai.voice.to_number")
-# Structural attributes: ids, model names and counts are never scanned.
+# Structural attributes are stored as sent.
 GENAI_STRUCTURAL_KEYS = (
+    "gen_ai.choice.index",
+    "gen_ai.choice.finish_reason",
     "gen_ai.request.model",
     "gen_ai.usage.input_tokens",
     "gen_ai.response.id",
@@ -1621,6 +1623,20 @@ class TestGenAiTextKeys:
             **dict.fromkeys(keys, self.SCRUBBED),
             "gen_ai.operation.name": "chat",
         }
+
+    def test_choice_message_is_scrubbed_in_batch_and_single_spans(self):
+        from tracer.utils.pii_scrubber import scrub_span_attributes
+
+        key = "gen_ai.choice"
+        message = {"role": "assistant", "content": self.RAW}
+        attributes = {key: json.dumps(message)}
+        expected = {**message, "content": self.SCRUBBED}
+
+        stored = self._scrubbed(attributes)
+        single = scrub_span_attributes(attributes, strict=True)
+
+        assert json.loads(stored[key]) == expected
+        assert json.loads(single[key]) == expected
 
     def test_document_lists_are_stored_as_tokens(self):
         keys = (
@@ -1696,6 +1712,7 @@ class TestExactContentKeysInAnyCase:
             "Raw.Output",
             "FI.LLM.INPUT",
             "Fi.Llm.Output",
+            "GEN_AI.CHOICE",
             "GEN_AI.TOOL.CALL.ARGUMENTS",
             "Gen_AI.Tool.Call.Result",
             "GEN_AI.System_Instructions",
@@ -2061,23 +2078,55 @@ class TestBatchScrubCache:
 
 
 # ---------------------------------------------------------------------------
-# Inline media: only a string that is wholly one base64 data URI is not scanned
+# Inline media: a whole base64 data URI whose content matches its declared type
 # ---------------------------------------------------------------------------
-def _b64(size: int) -> str:
-    """Standard base64 of *size* bytes: no padding when *size* is a multiple of
-    3, "==" when it leaves 1 over and "=" when it leaves 2."""
-    return base64.b64encode(bytes(i % 256 for i in range(size))).decode("ascii")
+def _b64(size: int, signature: bytes = b"") -> str:
+    """Standard base64 of *size* bytes that start with *signature*: no padding
+    when *size* is a multiple of 3, "==" when it leaves 1 over and "=" when it
+    leaves 2."""
+    filler = bytes(i % 256 for i in range(size - len(signature)))
+    return base64.b64encode(signature + filler).decode("ascii")
 
 
-MEDIA_PAYLOAD = _b64(48)
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# A complete 1x1 PNG image (67 bytes).
+ONE_PIXEL_PNG = bytes.fromhex(
+    "89504e470d0a1a0a"  # signature
+    "0000000d49484452 0000000100000001 0806000000 1f15c489"  # IHDR
+    "0000000a49444154 789c6300010000050001 0d0a2db4"  # IDAT
+    "0000000049454e44 ae426082"  # IEND
+)
+ONE_PIXEL_PNG_B64 = base64.b64encode(ONE_PIXEL_PNG).decode("ascii")
 
+MEDIA_PAYLOAD = _b64(48, PNG_SIGNATURE)
+# Long enough (256 characters) to be kept as media under a type with no
+# signature checked.
+LONG_MEDIA_PAYLOAD = _b64(192, PNG_SIGNATURE)
+
+# Each payload starts with a genuine signature of its declared type or, for a
+# type with no signature checked, has at least 256 characters.
 MEDIA_DATA_URIS = [
     f"data:image/png;base64,{MEDIA_PAYLOAD}",
-    f"data:image/jpeg;base64,{_b64(49)}",
-    f"data:audio/wav;base64,{_b64(50)}",
-    f"data:video/mp4;base64,{MEDIA_PAYLOAD}",
-    f"data:application/octet-stream;base64,{MEDIA_PAYLOAD}",
-    f"data:image/svg+xml;charset=utf-8;base64,{MEDIA_PAYLOAD}",
+    f"data:image/png;base64,{ONE_PIXEL_PNG_B64}",
+    f"data:image/PNG;base64,{MEDIA_PAYLOAD}",
+    "data:image/jpeg;base64," + _b64(49, b"\xff\xd8\xff\xe0"),
+    "data:image/gif;base64," + _b64(48, b"GIF89a"),
+    "data:image/webp;base64," + _b64(48, b"RIFF\x28\x00\x00\x00WEBP"),
+    "data:image/bmp;base64," + _b64(48, b"BM"),
+    "data:audio/wav;base64," + _b64(50, b"RIFF\x2a\x00\x00\x00WAVE"),
+    "data:audio/mpeg;base64," + _b64(48, b"ID3\x04"),
+    "data:audio/mpeg;base64," + _b64(48, b"\xff\xfb\x90"),
+    "data:audio/flac;base64," + _b64(48, b"fLaC"),
+    "data:audio/x-m4a;base64," + _b64(48, b"\x00\x00\x00\x1cftypM4A "),
+    "data:video/mp4;base64," + _b64(48, b"\x00\x00\x00\x18ftypmp42"),
+    "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x00\x14ftypqt  "),
+    "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x00\x08wide"),
+    "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x02\x00moov"),
+    "data:video/webm;base64," + _b64(48, b"\x1a\x45\xdf\xa3"),
+    "data:video/x-msvideo;base64," + _b64(48, b"RIFF\x28\x00\x00\x00AVI "),
+    "data:application/octet-stream;base64," + _b64(192),
+    "data:image/heic;base64," + _b64(192),
+    "data:audio/ogg;codecs=opus;base64," + _b64(48, b"OggS"),
 ]
 
 
@@ -2100,6 +2149,31 @@ class TestMediaDataUris:
             result = pii_scrubber.scrub_pii_in_value(value, strict=strict)
         return result, scanned
 
+    @classmethod
+    def _assert_kept_as_media(cls, uri, *, strict):
+        """*uri* comes back as the same object and only the part before its
+        payload is scanned."""
+        from tracer.utils.pii_scrubber import _is_media_data_uri
+
+        header = uri.split(",", 1)[0] + ","
+
+        result, scanned = cls._scrub(uri, strict=strict)
+
+        assert _is_media_data_uri(uri) is True
+        assert result is uri
+        assert [call.args[0] for call in scanned.call_args_list] == [header]
+
+    @classmethod
+    def _assert_scanned_as_text(cls, value, *, strict):
+        """*value* is scanned whole, like any other text."""
+        from tracer.utils.pii_scrubber import _is_media_data_uri
+
+        result, scanned = cls._scrub(value, strict=strict)
+
+        assert _is_media_data_uri(value) is False
+        assert result == value
+        scanned.assert_called_once_with(value, strict=strict)
+
     @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
     @pytest.mark.parametrize("uri", MEDIA_DATA_URIS)
     def test_a_whole_data_uri_keeps_its_payload_unscanned(self, uri, strict):
@@ -2109,6 +2183,108 @@ class TestMediaDataUris:
 
         assert result is uri
         assert [call.args[0] for call in scanned.call_args_list] == [header]
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    def test_a_real_png_image_is_kept_byte_for_byte(self, strict):
+        assert len(ONE_PIXEL_PNG) == 67
+
+        self._assert_kept_as_media(
+            f"data:image/png;base64,{ONE_PIXEL_PNG_B64}", strict=strict
+        )
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    def test_a_long_genuine_payload_is_kept_byte_for_byte(self, strict):
+        payload = _b64(6 * 1024, PNG_SIGNATURE)
+        assert len(payload) == 8 * 1024
+
+        self._assert_kept_as_media(f"data:image/png;base64,{payload}", strict=strict)
+
+    def test_only_the_start_of_the_payload_is_decoded(self):
+        from tracer.utils import pii_scrubber
+
+        uri = "data:image/png;base64," + _b64(6 * 1024, PNG_SIGNATURE)
+
+        with mock.patch.object(
+            pii_scrubber.base64, "b64decode", wraps=base64.b64decode
+        ) as decode:
+            assert pii_scrubber._is_media_data_uri(uri) is True
+
+        assert [len(call.args[0]) for call in decode.call_args_list] == [64]
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "data:image/png;base64,4111111111111111",
+            "data:image/jpeg;base64,4111111111111111",
+            "data:image/gif;base64,4111111111111111",
+            "data:audio/wav;base64,4111111111111111",
+            "data:video/mp4;base64,4111111111111111",
+            "data:image/png;base64,+14155550123",
+        ],
+        ids=["png", "jpeg", "gif", "wav", "mp4", "png-phone-number"],
+    )
+    def test_digits_declared_as_media_are_scanned_as_text(self, value, strict):
+        self._assert_scanned_as_text(value, strict=strict)
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize(
+        "mime",
+        [
+            "application/octet-stream",
+            "image/heic",
+            "image/avif",
+            "image/x-icon",
+            "video/x-unlisted",
+        ],
+    )
+    def test_a_type_without_a_signature_is_media_only_when_long(self, mime, strict):
+        long_payload, short_payload = _b64(192), _b64(189)
+        assert (len(long_payload), len(short_payload)) == (256, 252)
+
+        self._assert_kept_as_media(f"data:{mime};base64,{long_payload}", strict=strict)
+        self._assert_scanned_as_text(
+            f"data:{mime};base64,{short_payload}", strict=strict
+        )
+
+    @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
+    @pytest.mark.parametrize("mime", ["image/svg+xml", "image/SVG+XML"])
+    def test_an_svg_image_is_scanned_as_text(self, mime, strict):
+        svg = "<svg xmlns='http://www.w3.org/2000/svg'>" + "<rect/>" * 40 + "</svg>"
+        payload = base64.b64encode(svg.encode()).decode("ascii")
+        assert len(payload) >= 256
+
+        self._assert_scanned_as_text(
+            f"data:{mime};charset=utf-8;base64,{payload}", strict=strict
+        )
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "data:image/png;base64," + _b64(48, b"GIF89a"),
+            "data:image/png;base64," + _b64(6 * 1024, b"GIF89a"),
+            "data:image/jpeg;base64," + MEDIA_PAYLOAD,
+            "data:image/webp;base64," + _b64(48, b"RIFF\x28\x00\x00\x00WAVE"),
+            "data:audio/wav;base64," + _b64(48, b"RIFF\x28\x00\x00\x00WEBP"),
+            "data:audio/mpeg;base64," + _b64(48, b"\xff\x1f"),
+            "data:video/mp4;base64," + _b64(48, b"ftyp"),
+            "data:video/webm;base64," + _b64(48, b"OggS"),
+            "data:video/quicktime;base64," + _b64(48, b"\x00\x00\x00\x08zzzz"),
+        ],
+        ids=[
+            "gif-declared-png",
+            "long-gif-declared-png",
+            "png-declared-jpeg",
+            "wav-declared-webp",
+            "webp-declared-wav",
+            "mpeg-without-frame-sync",
+            "ftyp-at-the-start",
+            "ogg-declared-webm",
+            "unknown-first-atom-declared-quicktime",
+        ],
+    )
+    def test_a_payload_that_is_not_its_declared_type_is_scanned(self, value):
+        self._assert_scanned_as_text(value, strict=True)
 
     @pytest.mark.parametrize("strict", [False, True], ids=["best-effort", "strict"])
     def test_a_number_in_the_data_uri_parameters_is_scanned(self, strict):
@@ -2155,27 +2331,31 @@ class TestMediaDataUris:
         assert self.EMAIL not in result
         scanned.assert_called_once_with(value, strict=strict)
 
+    # Each non-empty payload starts with a genuine PNG signature, and each type
+    # outside the accepted list has a payload long enough to be kept as media
+    # if the type were accepted, so only the shape of the value sends it to the
+    # scan.
     @pytest.mark.parametrize(
         "value",
         [
             f"data:image/png;base64,{MEDIA_PAYLOAD[:-1]}",
-            "data:image/png;base64,AAAAA",
-            "data:image/png;base64,AA-_",
-            "data:image/png;base64,AAA===",
-            "data:image/png;base64,AA=A",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}AAAAA",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}AA-_",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}A===",
+            f"data:image/png;base64,{MEDIA_PAYLOAD}AA=A",
             "data:image/png;base64,",
             f"data:image/png;base64,{MEDIA_PAYLOAD}\n",
             f"data:image/png;base64,{MEDIA_PAYLOAD[:32]} {MEDIA_PAYLOAD[32:]}",
             f"data:image/png;base64,{MEDIA_PAYLOAD}data:image/png;base64,AAAA",
-            f"data:application/pdf;base64,{MEDIA_PAYLOAD}",
-            f"data:text/plain;base64,{MEDIA_PAYLOAD}",
-            f"data:image/;base64,{MEDIA_PAYLOAD}",
+            f"data:application/pdf;base64,{LONG_MEDIA_PAYLOAD}",
+            f"data:text/plain;base64,{LONG_MEDIA_PAYLOAD}",
+            f"data:image/;base64,{LONG_MEDIA_PAYLOAD}",
             f"data:image/png;charset;base64,{MEDIA_PAYLOAD}",
-            f"data:application/octet-streamx;base64,{MEDIA_PAYLOAD}",
+            f"data:application/octet-streamx;base64,{LONG_MEDIA_PAYLOAD}",
         ],
         ids=[
             "length-not-a-multiple-of-4",
-            "five-characters",
+            "five-more-characters",
             "url-safe-alphabet",
             "three-padding-characters",
             "padding-inside",
@@ -2246,7 +2426,8 @@ class TestMediaDataUris:
     def test_a_multi_megabyte_value_is_matched_in_linear_time(self):
         from tracer.utils.pii_scrubber import _is_media_data_uri
 
-        payload = "A" * (4 * 1024 * 1024)
+        # A PNG signature, then 4 MiB of base64 (zero bytes).
+        payload = _b64(12, PNG_SIGNATURE) + "A" * (4 * 1024 * 1024)
         started = time.perf_counter()
 
         assert _is_media_data_uri(f"data:image/png;base64,{payload}") is True
@@ -2257,7 +2438,8 @@ class TestMediaDataUris:
         # Many parameters and no payload: no ";base64," to find.
         params = ";a=b" * 20_000
         assert _is_media_data_uri(f"data:image/png{params};base64") is False
-        assert _is_media_data_uri(f"data:image/png{params};base64,AAAA") is True
+        with_params = f"data:image/png{params};base64,{MEDIA_PAYLOAD}"
+        assert _is_media_data_uri(with_params) is True
         # A linear match takes milliseconds here; the bound is loose on purpose.
         elapsed = time.perf_counter() - started
         assert elapsed < 5.0, f"data URI matching took {elapsed:.2f}s"

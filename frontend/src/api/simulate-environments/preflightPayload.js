@@ -298,14 +298,30 @@ function uploadPayload(draft, name) {
   };
 }
 
-// The auto connector launches from the source, not a file. Only rely on
-// auto-detection when a complete scan of that immutable source agrees.
+// The auto connector launches from the source (or its subfolder on GitHub), not
+// a single file. Only rely on auto-detection when a complete scan of that
+// immutable source shows the picked agent is the only one inside its folder.
+const isAgentInFolder = (agent, folder) => {
+  if (!folder) return true;
+  const agentFolder = normalizeSubfolder(agent?.subfolder);
+  if (agentFolder === folder || agentFolder.startsWith(`${folder}/`)) return true;
+  const agentEntry = normalizeSubfolder(agent?.entry);
+  return agentEntry.startsWith(`${folder}/`);
+};
+
 export function soleScannedEntry(scan, picked, kind) {
-  if (scan?.status !== "found" || scan.truncated || scan.agents?.length !== 1) return null;
+  if (scan?.status !== "found" || scan.truncated || !scan.agents?.length) return null;
   if (kind === "github" && !/^[0-9a-f]{40}$/i.test(scan.commitSha || "")) return null;
-  const [agent] = scan.agents;
-  return agent.entry && agent.entry === picked?.entry && agent.subfolder === picked.subfolder
-    ? agent.entry : null;
+  if (!picked?.entry) return null;
+  const pickedFolder = kind === "github" ? normalizeSubfolder(picked.subfolder) : "";
+  if (pickedFolder && !isValidSubfolder(pickedFolder)) return null;
+  const inScope = scan.agents.filter((agent) => isAgentInFolder(agent, pickedFolder));
+  if (inScope.length !== 1) return null;
+  const [agent] = inScope;
+  return agent.entry === picked.entry &&
+    normalizeSubfolder(agent.subfolder) === normalizeSubfolder(picked.subfolder)
+    ? agent.entry
+    : null;
 }
 
 export function codeSelectionError({ entry, scannedEntry, standalone }) {
