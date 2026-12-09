@@ -165,6 +165,12 @@ def _cache_key(
     calls: int | None = None,
     shape: str = ROWS_SHAPE,
 ) -> str | None:
+    """Cache key for a finished run's rows, run summary and trial pass.
+
+    Grading writes must reopen the run and settle it again: the settle stamps a new
+    ``completed_at``. A write that changes a call's ``eval_outputs`` without that
+    leaves the cached rows, summary and trial pass stale.
+    """
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
     version = execution.completed_at or execution.updated_at

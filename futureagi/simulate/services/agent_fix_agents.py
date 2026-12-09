@@ -223,7 +223,11 @@ class EpochPickable(TypedDict):
 def epoch_pickable_ids(
     environments: Sequence[HostedHarnessJob],
 ) -> set[Any]:
-    """Ids among ``environments`` an epoch can be picked for, in one indexed batch query."""
+    """Ids among ``environments`` an epoch can be picked for, in one indexed batch query.
+
+    Restates ``VersionedSourceAgent.pickable`` for one batch; keep it in step with
+    ``pickable_environments`` when an agent kind is added.
+    """
     if not environments:
         return set()
     editable_values = {kind.value for kind in VersionedSourceAgent.EDITABLE}
