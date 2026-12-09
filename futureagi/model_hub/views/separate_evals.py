@@ -7782,12 +7782,13 @@ class EvalPlayGroundAPIView(APIView):
                         # any other span of its trace, or the metadata of
                         # its trace's Postgres trace row is linked to a
                         # simulation call of this organization whose run
-                        # keeps no recordings, as the trace context is. A
-                        # trace over the trace detail's bound raises where
-                        # the span or a span read names a call or a
-                        # simulation mark, or the organization has any
-                        # simulation call, and no span context is handed
-                        # over.
+                        # keeps no recordings, as the trace context is. Its
+                        # trace is decided by every physical row of it, with
+                        # the evidence read, where the span names a call or
+                        # a simulation mark, or the organization has any
+                        # simulation call; a trace the read serves in strict
+                        # mode hands the span over with no URL at all, and a
+                        # read that fails hands no span context over.
                         _span_context = _build_span_context(
                             _chspan_to_eval_playground_view(_s)
                         )
@@ -7810,8 +7811,11 @@ class EvalPlayGroundAPIView(APIView):
                                 _s.trace_id, _s.project_id
                             ),
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch span {_span_id}: {_e}")
+                except Exception as _e:  # noqa: BLE001 - no span context then
+                    logger.warning(
+                        "playground_span_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
             if trace_context is None and _trace_id:
                 try:
                     _t, _ch_spans = _playground_trace_and_spans(_trace_id, org)
