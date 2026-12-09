@@ -37,6 +37,7 @@ from tracer.services.clickhouse.graph_dispatch import (
     fetch_eval_graph_ch,
     format_system_metric_graph,
     graph_payload_is_publishable,
+    observe_caller_ids,
 )
 from tracer.services.clickhouse.graph_metric_statistic import (
     publishes_latency,
@@ -919,6 +920,8 @@ def fetch_session_graph_ch(
     refresh: bool = False,
     organization_id: str | None = None,
     workspace_id: str | None = None,
+    user_id: str | None = None,
+    org_api_key_id: str | None = None,
 ) -> dict[str, Any]:
     """Dispatch rollups, bounded average-trace samples, or exact snapshots.
 
@@ -999,6 +1002,7 @@ def fetch_session_graph_ch(
             "interval": interval,
             "metric_id": metric_id,
             "payload_version": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+            **observe_caller_ids(user_id, org_api_key_id),
         }
         if organization_id is not None:
             identity["organization_id"] = str(organization_id)
@@ -1081,6 +1085,7 @@ def fetch_session_graph_ch(
             aggregation_context="session",
             organization_id=organization_id,
             workspace_id=workspace_id,
+            **observe_caller_ids(user_id, org_api_key_id),
         )
     if metric_type == "ANNOTATION":
         return fetch_annotation_graph_ch(
@@ -1094,6 +1099,7 @@ def fetch_session_graph_ch(
             aggregation_context="session",
             organization_id=organization_id,
             workspace_id=workspace_id,
+            **observe_caller_ids(user_id, org_api_key_id),
         )
     raise ValueError("Unsupported session graph metric type")
 

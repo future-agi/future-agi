@@ -67,6 +67,7 @@ from tracer.services.clickhouse.graph_dispatch import (
     fetch_eval_graph_ch,
     fetch_user_system_metric_graph_ch,
     graph_payload_is_publishable,
+    observe_refresh_scope,
 )
 from tracer.services.clickhouse.graph_metric_statistic import (
     chart_bundle_statistics,
@@ -118,6 +119,10 @@ from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sdk_urls import sdk_url_lines, sdk_urls
+from tracer.utils.workspace_scope import (
+    get_request_workspace,
+    project_queryset_for_request,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1373,10 +1378,14 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             metric_id = req_data_config.get("id", "active_users")
 
             with graph_action_postgres_budget(deadline):
-                project = self._get_project_in_scope(project_id)
-            if not project:
+                project = (
+                    project_queryset_for_request(request).filter(id=project_id).first()
+                )
+            if project is None:
                 return finish(self._gm.bad_request("Project not found."))
-            workspace_id = getattr(getattr(request, "workspace", None), "id", None)
+            tenant_scope = observe_refresh_scope(
+                request, project, get_request_workspace(request)
+            )
 
             if metric_type == "EVAL":
                 with graph_action_postgres_budget(deadline):
@@ -1404,8 +1413,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         metric_id=metric_id,
                         timeout_ms=graph_action_remaining_ms(deadline),
                         refresh=refresh,
-                        organization_id=str(project.organization_id),
-                        workspace_id=str(workspace_id) if workspace_id else None,
+                        **tenant_scope,
                     )
                     graph_data = enforce_exact_graph_data_contract(graph_data)
                     if not graph_payload_is_publishable(
@@ -1448,8 +1456,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=str(project.organization_id),
-                            workspace_id=str(workspace_id) if workspace_id else None,
+                            **tenant_scope,
                         )
                     except Exception as e:
                         logger.exception(
@@ -1470,8 +1477,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             timeout_ms=graph_action_remaining_ms(deadline),
                             refresh=refresh,
                             aggregation_context="user",
-                            organization_id=str(project.organization_id),
-                            workspace_id=str(workspace_id) if workspace_id else None,
+                            **tenant_scope,
                         )
                     except Exception as e:
                         logger.exception(

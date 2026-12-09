@@ -40,7 +40,8 @@ EXACT_AGGREGATION_LEASE_RENEW_INTERVAL_SECONDS = 60
 def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
     """Re-resolve the trusted tenant scope before any Observe ClickHouse read."""
 
-    from accounts.models import Organization, Workspace
+    from accounts.models import Organization, OrgApiKey, User, Workspace
+    from accounts.services.api_key_user import api_key_user
     from tracer.utils.workspace_scope import project_queryset_for_request
 
     organization_id = identity.get("organization_id")
@@ -50,6 +51,8 @@ def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
 
     organization = Organization.objects.get(id=organization_id)
     workspace = None
+    user = None
+    key = None
     workspace_id = identity.get("workspace_id")
     if workspace_id:
         workspace = Workspace.no_workspace_objects.get(
@@ -57,10 +60,22 @@ def _reauthorize_exact_observe_project(identity: dict[str, Any]) -> None:
             organization=organization,
             is_active=True,
         )
+    else:
+        user = User.objects.filter(pk=identity.get("user_id"), is_active=True).first()
+        if user is None:
+            raise ValueError("exact Observe project scope is unavailable")
+        if "org_api_key_id" in identity:
+            key = OrgApiKey.no_workspace_objects.filter(
+                pk=identity["org_api_key_id"],
+                organization=organization,
+                type__in=("user", "system", "mcp"),
+                deleted=False,
+                enabled=True,
+            ).first()
+            if key is None or key.is_expired or api_key_user(key) != user:
+                raise ValueError("exact Observe project scope is unavailable")
     scope_request = SimpleNamespace(
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization, workspace=workspace),
+        organization=organization, workspace=workspace, user=user, org_api_key=key
     )
     if not project_queryset_for_request(scope_request).filter(id=project_id).exists():
         raise ValueError("exact Observe project scope is unavailable")

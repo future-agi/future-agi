@@ -1013,6 +1013,35 @@ def _snapshot_publishes_path_order(namespace: str, payload: Any) -> bool:
     )
 
 
+def observe_caller_ids(
+    user_id: str | UUID | None, org_api_key_id: str | UUID | None
+) -> dict[str, str]:
+    """Serialize only the caller IDs present in the refresh identity."""
+    ids = {}
+    if user_id is not None:
+        ids["user_id"] = str(user_id)
+    if org_api_key_id is not None:
+        ids["org_api_key_id"] = str(org_api_key_id)
+    return ids
+
+
+def observe_refresh_scope(request, project, workspace) -> dict[str, str | None]:
+    """Identify the workspace, or the caller to reauthorize for an org read."""
+    organization_id = getattr(project, "organization_id", None)
+    scope = {"organization_id": str(organization_id) if organization_id else None}
+    workspace_id = getattr(workspace, "id", None)
+    if workspace_id is not None:
+        scope["workspace_id"] = str(workspace_id)
+    else:
+        scope.update(
+            observe_caller_ids(
+                getattr(getattr(request, "user", None), "pk", None),
+                getattr(getattr(request, "org_api_key", None), "pk", None),
+            )
+        )
+    return scope
+
+
 def _read_or_refresh_exact_graph(
     *,
     namespace: str,
@@ -2114,6 +2143,8 @@ def fetch_system_metric_graph_ch(
     refresh: bool = False,
     organization_id: str | None = None,
     workspace_id: str | None = None,
+    user_id: str | None = None,
+    org_api_key_id: str | None = None,
 ) -> dict[str, Any]:
     """Read an unfiltered rollup or an exact synchronous filtered graph.
 
@@ -2192,6 +2223,7 @@ def fetch_system_metric_graph_ch(
         "metric_id": str(metric_id or ""),
         "observe_type": normalized_observe_type,
         "payload_version": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+        **observe_caller_ids(user_id, org_api_key_id),
     }
     pending_payload = _pending_graph_payload(str(metric_id or ""))
     cached = _read_or_refresh_exact_graph(
@@ -2308,6 +2340,8 @@ def fetch_agent_graph_ch(
     refresh: bool = False,
     organization_id: str | None = None,
     workspace_id: str | None = None,
+    user_id: str | None = None,
+    org_api_key_id: str | None = None,
 ) -> dict[str, Any]:
     """Read or schedule one exact Agent Graph snapshot.
 
@@ -2317,14 +2351,15 @@ def fetch_agent_graph_ch(
     """
 
     project_id = _validated_project_id(project_id)
-    normalized_filters = list(filters or [])
+    identity: dict[str, Any] = {
+        "project_id": project_id,
+        "filters": list(filters or []),
+        "payload_version": AGENT_GRAPH_PAYLOAD_VERSION,
+        **observe_caller_ids(user_id, org_api_key_id),
+    }
     return _read_or_refresh_exact_graph(
         namespace="observe-agent-graph",
-        identity={
-            "project_id": project_id,
-            "filters": normalized_filters,
-            "payload_version": AGENT_GRAPH_PAYLOAD_VERSION,
-        },
+        identity=identity,
         refresh=bool(refresh),
         pending_payload={
             "nodes": [],
@@ -2536,6 +2571,8 @@ def fetch_user_system_metric_graph_ch(
     refresh: bool = False,
     organization_id: str | None = None,
     workspace_id: str | None = None,
+    user_id: str | None = None,
+    org_api_key_id: str | None = None,
 ) -> dict[str, Any]:
     """Read one exact user-grain graph snapshot, or schedule it out of band.
 
@@ -2561,6 +2598,7 @@ def fetch_user_system_metric_graph_ch(
         "interval": interval,
         "metric_id": normalized_metric_id,
         "payload_version": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+        **observe_caller_ids(user_id, org_api_key_id),
     }
     pending_payload = _pending_graph_payload(normalized_metric_id)
     if organization_id:
@@ -2970,6 +3008,8 @@ def fetch_eval_graph_ch(
     aggregation_context: str = "trace",
     organization_id: str | None = None,
     workspace_id: str | None = None,
+    user_id: str | None = None,
+    org_api_key_id: str | None = None,
 ) -> dict[str, Any]:
     project_id = _validated_project_id(project_id)
     filters = list(filters or [])
@@ -3005,6 +3045,7 @@ def fetch_eval_graph_ch(
                 "req_data_config": req_data_config,
                 "observe_type": normalized_observe_type,
                 "aggregation_context": normalized_aggregation_context,
+                **observe_caller_ids(user_id, org_api_key_id),
             },
             pending_payload=_pending_graph_payload(metric_id),
             refresh=refresh,
@@ -3301,6 +3342,8 @@ def fetch_annotation_graph_ch(
     aggregation_context: str = "trace",
     organization_id: str | None = None,
     workspace_id: str | None = None,
+    user_id: str | None = None,
+    org_api_key_id: str | None = None,
 ) -> dict[str, Any]:
     project_id = _validated_project_id(project_id)
     filters = list(filters or [])
@@ -3338,6 +3381,7 @@ def fetch_annotation_graph_ch(
                 "req_data_config": req_data_config,
                 "observe_type": normalized_observe_type,
                 "aggregation_context": normalized_aggregation_context,
+                **observe_caller_ids(user_id, org_api_key_id),
             },
             pending_payload=_pending_graph_payload(label_id),
             refresh=refresh,
@@ -3381,5 +3425,7 @@ __all__ = [
     "fetch_system_metric_graph_ch",
     "fetch_user_system_metric_graph_ch",
     "format_system_metric_graph",
+    "observe_caller_ids",
+    "observe_refresh_scope",
     "normalize_eval_graph_output_type",
 ]

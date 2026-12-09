@@ -1,5 +1,9 @@
+from types import SimpleNamespace
+
 from django.db.models import Q
 
+from accounts.permissions import RefusesWorkspaceBoundKey
+from tfc.utils.base_viewset import reads_every_workspace
 from tracer.models.project import Project
 
 
@@ -9,13 +13,27 @@ def get_request_organization(request):
     )
 
 
-def project_workspace_scope_q(request, project_prefix="project__"):
-    organization = get_request_organization(request)
-    scope = Q(**{f"{project_prefix}organization": organization})
-
-    workspace = getattr(request, "workspace", None) or getattr(
+def get_request_workspace(request):
+    return getattr(request, "workspace", None) or getattr(
         getattr(request, "user", None), "workspace", None
     )
+
+
+def project_workspace_scope_q(request, project_prefix="project__"):
+    caller = SimpleNamespace(
+        user=getattr(request, "user", None),
+        organization=get_request_organization(request),
+        workspace=get_request_workspace(request),
+        org_api_key=getattr(request, "org_api_key", None),
+    )
+    return resolved_project_scope_q(caller, project_prefix)
+
+
+def resolved_project_scope_q(caller, project_prefix="project__"):
+    """Project filter for an identity with an explicitly resolved tenant scope."""
+    organization = caller.organization
+    workspace = caller.workspace
+    scope = Q(**{f"{project_prefix}organization": organization})
     if workspace:
         if getattr(workspace, "is_default", False):
             scope &= (
@@ -30,6 +48,12 @@ def project_workspace_scope_q(request, project_prefix="project__"):
             )
         else:
             scope &= Q(**{f"{project_prefix}workspace": workspace})
+    elif (
+        organization is None
+        or not RefusesWorkspaceBoundKey().has_permission(caller, None)
+        or not reads_every_workspace(caller)
+    ):
+        return Q(pk__in=[])
 
     return scope
 
@@ -51,9 +75,8 @@ def project_for_member(user, organization_id, project_id):
     ``User.can_access_workspace`` to the project's workspace. A project
     without a workspace belongs to the organization's default workspace, as
     in the request scope; when the organization has no default workspace,
-    organization membership decides (the membership level request
-    authentication requires), as the request scope does when no workspace is
-    selected. Synchronous; call it from a database thread.
+    organization membership decides socket access. Synchronous; call it from
+    a database thread.
     """
 
     from accounts.models.workspace import Workspace

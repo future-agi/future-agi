@@ -80,44 +80,24 @@ def _call_graph_action(
     if view_kind == "trace":
         from tracer.views import trace as graph_view
 
-        project_scope = MagicMock()
-
-        def first():
-            events.append("project_read")
-            return SimpleNamespace(
-                trace_type="observe",
-                organization_id="22222222-2222-4222-8222-222222222222",
-            )
-
-        project_scope.filter.return_value.first.side_effect = first
-        monkeypatch.setattr(
-            graph_view,
-            "_project_queryset_for_request",
-            lambda _request: project_scope,
-        )
         view_cls = graph_view.TraceView
     else:
         from tracer.views import observation_span as graph_view
 
-        def get_project(*_args, **_kwargs):
-            events.append("project_read")
-            return SimpleNamespace(
-                trace_type="observe",
-                organization_id="22222222-2222-4222-8222-222222222222",
-            )
-
-        monkeypatch.setattr(graph_view.Project.objects, "get", get_project)
-        monkeypatch.setattr(
-            graph_view,
-            "_project_workspace_scope_q",
-            lambda *_args, **_kwargs: object(),
-        )
-        monkeypatch.setattr(
-            graph_view,
-            "_get_request_organization",
-            lambda _request: object(),
-        )
         view_cls = graph_view.ObservationSpanView
+
+    def first():
+        events.append("project_read")
+        return SimpleNamespace(
+            trace_type="observe",
+            organization_id="22222222-2222-4222-8222-222222222222",
+        )
+
+    project_scope = MagicMock()
+    project_scope.filter.return_value.first.side_effect = first
+    monkeypatch.setattr(
+        graph_view, "project_queryset_for_request", lambda _request: project_scope
+    )
 
     monkeypatch.setattr(
         graph_view,

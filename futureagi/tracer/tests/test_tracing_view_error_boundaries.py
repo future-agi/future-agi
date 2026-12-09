@@ -363,31 +363,19 @@ def _graph_call(monkeypatch, view_kind, outcome, *, allow_sampled=False):
     if view_kind == "trace":
         from tracer.views import trace as graph_view
 
-        project_scope = MagicMock()
-        project_scope.filter.return_value.first.return_value = SimpleNamespace(
-            trace_type="observe"
-        )
-        monkeypatch.setattr(
-            graph_view,
-            "_project_queryset_for_request",
-            lambda _request: project_scope,
-        )
         view_cls = graph_view.TraceView
     else:
         from tracer.views import observation_span as graph_view
 
-        monkeypatch.setattr(
-            graph_view.Project.objects,
-            "get",
-            lambda *_args, **_kwargs: SimpleNamespace(trace_type="observe"),
-        )
-        monkeypatch.setattr(
-            graph_view, "_project_workspace_scope_q", lambda *_args, **_kwargs: object()
-        )
-        monkeypatch.setattr(
-            graph_view, "_get_request_organization", lambda _request: object()
-        )
         view_cls = graph_view.ObservationSpanView
+
+    project_scope = MagicMock()
+    project_scope.filter.return_value.first.return_value = SimpleNamespace(
+        trace_type="observe"
+    )
+    monkeypatch.setattr(
+        graph_view, "project_queryset_for_request", lambda _request: project_scope
+    )
 
     monkeypatch.setattr(graph_view, "V2AnalyticsQueryService", MagicMock)
     # This helper replaces every ORM manager with a pure mock and deliberately

@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from inspect import unwrap
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -1545,10 +1546,12 @@ def test_the_users_graph_view_never_sees_the_expired_wall_from_the_gate(
     monkeypatch.setattr(project_view, "V2AnalyticsQueryService", lambda: analytics)
 
     view = project_view.ProjectView()
+    project_scope = Mock()
+    project_scope.filter.return_value.first.return_value = SimpleNamespace(
+        organization_id=ORG_ID
+    )
     monkeypatch.setattr(
-        view,
-        "_get_project_in_scope",
-        lambda _project_id: SimpleNamespace(organization_id=ORG_ID),
+        project_view, "project_queryset_for_request", lambda _request: project_scope
     )
     request = SimpleNamespace(
         validated_query_data={"allow_sampled": False, "refresh": False},

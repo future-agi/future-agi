@@ -36,9 +36,11 @@ def _forbid_database_entry(monkeypatch):
     forbidden = mock.MagicMock(
         side_effect=AssertionError("invalid validation must not reach database scope")
     )
+    monkeypatch.setattr(trace_view, "project_queryset_for_request", forbidden)
     monkeypatch.setattr(trace_view, "_project_queryset_for_request", forbidden)
     monkeypatch.setattr(trace_view, "_project_version_queryset_for_request", forbidden)
     monkeypatch.setattr(trace_view.Project.objects, "get", forbidden)
+    monkeypatch.setattr(span_view, "project_queryset_for_request", forbidden)
     monkeypatch.setattr(span_view.Project.objects, "get", forbidden)
     monkeypatch.setattr(span_view.ProjectVersion.objects, "get", forbidden)
     return forbidden

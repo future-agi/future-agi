@@ -56,12 +56,14 @@ def _call_agent_graph(monkeypatch, *, side_effect=None, refresh=False):
     from tracer.views import trace as trace_view
 
     project_scope = MagicMock()
-    project_scope.filter.return_value.first.return_value = object()
+    project_scope.filter.return_value.first.return_value = SimpleNamespace(
+        organization_id="org"
+    )
     fetch = MagicMock(return_value=_complete_payload())
     if side_effect is not None:
         fetch.side_effect = side_effect
     monkeypatch.setattr(
-        trace_view, "_project_queryset_for_request", lambda _request: project_scope
+        trace_view, "project_queryset_for_request", lambda _request: project_scope
     )
     monkeypatch.setattr(trace_view, "fetch_agent_graph_ch", fetch)
     monkeypatch.setattr(
@@ -71,11 +73,12 @@ def _call_agent_graph(monkeypatch, *, side_effect=None, refresh=False):
     )
 
     request = SimpleNamespace(
+        workspace=SimpleNamespace(id="workspace"),
         validated_query_data={
             "project_id": PROJECT_ID,
             "filters": [FINAL_STATUS_FILTER],
             "refresh": refresh,
-        }
+        },
     )
     view = trace_view.TraceView()
     view.request = request
@@ -93,6 +96,8 @@ def test_agent_graph_http_path_schedules_exact_snapshot_without_sync_ch(monkeypa
         project_id=PROJECT_ID,
         filters=[FINAL_STATUS_FILTER],
         refresh=True,
+        organization_id="org",
+        workspace_id="workspace",
     )
 
 

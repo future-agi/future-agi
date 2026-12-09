@@ -103,6 +103,7 @@ from tracer.services.clickhouse.graph_dispatch import (
     degraded_graph_response,
     enforce_exact_graph_data_contract,
     graph_payload_is_publishable,
+    observe_refresh_scope,
 )
 from tracer.services.clickhouse.graph_metric_statistic import (
     with_metric_statistic,
@@ -193,6 +194,10 @@ from tracer.utils.helper import (
 )
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.session import get_session_navigation
+from tracer.utils.workspace_scope import (
+    get_request_workspace,
+    project_queryset_for_request,
+)
 
 # Module loggers — declared AFTER all imports (E402). Both are the same
 # structlog logger bound to this module; the two names are kept for the
@@ -1921,7 +1926,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             refresh = request.validated_query_data.get("refresh", False)
             project_id = str(body["project_id"])
             with graph_action_postgres_budget(deadline):
-                project = _project_queryset_for_request(request).get(id=project_id)
+                project = project_queryset_for_request(request).get(id=project_id)
             req_data_config = body["req_data_config"]
             try:
                 validate_property_graph_namespace(
@@ -1980,11 +1985,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     req_data_config=req_data_config,
                     refresh=refresh,
                     wall_deadline_ms=graph_action_remaining_ms(deadline),
-                    organization_id=str(project.organization_id),
-                    workspace_id=(
-                        str(request.workspace.id)
-                        if getattr(request, "workspace", None)
-                        else None
+                    **observe_refresh_scope(
+                        request, project, get_request_workspace(request)
                     ),
                 )
             except Exception as exc:

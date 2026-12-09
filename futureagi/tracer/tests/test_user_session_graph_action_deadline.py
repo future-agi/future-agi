@@ -128,10 +128,10 @@ def test_graph_action_public_wall_starts_before_invalid_runtime_validation_witho
 
     monkeypatch.setattr(api_contracts, "_validate_serializer", reject_request)
     view = view_cls.__new__(view_cls)
-    if module_kind == "session":
+    if module_kind == "session" or action_name == "get_users_aggregate_graph_data":
         monkeypatch.setattr(
             graph_view,
-            "_project_queryset_for_request",
+            "project_queryset_for_request",
             lambda _request: (_ for _ in ()).throw(
                 AssertionError("invalid validation reached PostgreSQL scope")
             ),
@@ -356,7 +356,7 @@ def _call_session_graph(
     project_scope.get.side_effect = get_project
     monkeypatch.setattr(
         session_view,
-        "_project_queryset_for_request",
+        "project_queryset_for_request",
         lambda _request: project_scope,
     )
     monkeypatch.setattr(session_view, "V2AnalyticsQueryService", MagicMock)
@@ -576,11 +576,18 @@ def _call_project_user_action(
 
     view = project_view.ProjectView()
 
-    def get_project(_project_id):
+    def get_project(*_args):
         events.append("project_read")
         return SimpleNamespace(organization_id=ORG_ID)
 
-    monkeypatch.setattr(view, "_get_project_in_scope", get_project)
+    if action_name == "get_users_aggregate_graph_data":
+        project_scope = MagicMock()
+        project_scope.filter.return_value.first.side_effect = get_project
+        monkeypatch.setattr(
+            project_view, "project_queryset_for_request", lambda _request: project_scope
+        )
+    else:
+        monkeypatch.setattr(view, "_get_project_in_scope", get_project)
     request = SimpleNamespace(
         validated_query_data={
             "allow_sampled": False,

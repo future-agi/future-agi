@@ -143,6 +143,7 @@ from tracer.services.clickhouse.graph_dispatch import (
     fetch_eval_graph_ch,
     fetch_system_metric_graph_ch,
     graph_payload_is_publishable,
+    observe_refresh_scope,
 )
 from tracer.services.clickhouse.list_cursor import (
     ListCursorError,
@@ -241,6 +242,10 @@ from tracer.utils.otel import (
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sql_queries import SQL_query_handler
+from tracer.utils.workspace_scope import (
+    get_request_workspace,
+    project_queryset_for_request,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -4062,14 +4067,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             refresh = request.validated_query_data.get("refresh", False)
             project_id = str(body["project_id"])
 
-            try:
-                with graph_action_postgres_budget(deadline):
-                    project = Project.objects.get(
-                        _project_workspace_scope_q(self.request, project_prefix=""),
-                        id=project_id,
-                        organization=_get_request_organization(request),
-                    )
-            except Project.DoesNotExist:
+            with graph_action_postgres_budget(deadline):
+                project = (
+                    project_queryset_for_request(request).filter(id=project_id).first()
+                )
+            if project is None:
                 return finish(
                     self._gm.bad_request("Project not found or access denied")
                 )
@@ -4126,7 +4128,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # pool and return a typed unavailable response on bounded read
             # failure; never rebuild telemetry from stale PostgreSQL rows.
             analytics = V2AnalyticsQueryService()
-            workspace_id = getattr(getattr(request, "workspace", None), "id", None)
+            tenant_scope = observe_refresh_scope(
+                request, project, get_request_workspace(request)
+            )
             try:
                 if metric_type == "SYSTEM_METRIC":
                     graph = fetch_system_metric_graph_ch(
@@ -4137,13 +4141,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         metric_id=metric_id,
                         observe_type="span",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
-                        workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
+                        **tenant_scope,
                     )
                 elif metric_type == "EVAL":
                     graph = fetch_eval_graph_ch(
@@ -4154,13 +4153,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         req_data_config=req_data_config,
                         observe_type="span",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
-                        workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
+                        **tenant_scope,
                     )
                 else:
                     graph = fetch_annotation_graph_ch(
@@ -4171,13 +4165,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         req_data_config=req_data_config,
                         observe_type="span",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
-                        workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
+                        **tenant_scope,
                     )
                 graph.update(
                     graph_query_evidence(

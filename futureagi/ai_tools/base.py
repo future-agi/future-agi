@@ -16,6 +16,7 @@ from tracer.services.falcon_background_analysis import (
 )
 
 if TYPE_CHECKING:
+    from accounts.models.user import OrgApiKey
     from accounts.saml_credential import SamlCredential
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class ToolContext:
     assigned_trace_id: str | None = None
     # An optional credential is not a background marker or an execution grant.
     auth_scope: SamlCredential | None = field(default=None, kw_only=True, repr=False)
+    org_api_key: OrgApiKey | None = field(default=None, kw_only=True, repr=False)
     background_execution_scope: BackgroundExecutionScope | None = field(
         default=None, kw_only=True
     )

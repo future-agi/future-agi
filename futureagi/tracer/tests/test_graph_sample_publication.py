@@ -154,12 +154,12 @@ def test_users_aggregate_graph_view_fails_closed_without_opt_in(monkeypatch):
         lambda **_kwargs: _sampled_series(metric_name="annotation-id"),
     )
     view = project_view.ProjectView()
+    project_scope = MagicMock()
+    project_scope.filter.return_value.first.return_value = SimpleNamespace(
+        organization_id="22222222-2222-4222-8222-222222222222"
+    )
     monkeypatch.setattr(
-        view,
-        "_get_project_in_scope",
-        lambda _project_id: SimpleNamespace(
-            organization_id="22222222-2222-4222-8222-222222222222"
-        ),
+        project_view, "project_queryset_for_request", lambda _request: project_scope
     )
 
     def call(allow_sampled):
@@ -242,7 +242,7 @@ def test_session_graph_view_fails_closed_without_opt_in_and_clears_points(
     )
     monkeypatch.setattr(
         session_view,
-        "_project_queryset_for_request",
+        "project_queryset_for_request",
         lambda _request: project_scope,
     )
     monkeypatch.setattr(session_view, "V2AnalyticsQueryService", MagicMock)

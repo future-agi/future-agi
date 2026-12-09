@@ -114,6 +114,7 @@ from tracer.services.clickhouse.graph_dispatch import (
     fetch_eval_graph_ch,
     fetch_system_metric_graph_ch,
     graph_payload_is_publishable,
+    observe_refresh_scope,
 )
 from tracer.services.clickhouse.list_cursor import (
     ListCursorError,
@@ -228,6 +229,10 @@ from tracer.utils.helper import (
 from tracer.utils.otel import CallAttributes, ConversationAttributes
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sdk_urls import sdk_url_lines
+from tracer.utils.workspace_scope import (
+    get_request_workspace,
+    project_queryset_for_request,
+)
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
@@ -3119,9 +3124,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             project_id = str(body["project_id"])
             with graph_action_postgres_budget(deadline):
                 project = (
-                    _project_queryset_for_request(self.request)
-                    .filter(id=project_id)
-                    .first()
+                    project_queryset_for_request(request).filter(id=project_id).first()
                 )
 
             if not project_id or not project or project.trace_type != "observe":
@@ -3210,7 +3213,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             # pooled V2 client; the legacy CH connection and PostgreSQL span /
             # trace models are never a fallback for this endpoint.
             analytics = V2AnalyticsQueryService()
-            workspace_id = getattr(getattr(request, "workspace", None), "id", None)
+            tenant_scope = observe_refresh_scope(
+                request, project, get_request_workspace(request)
+            )
             try:
                 if body.get("split_by") == "skill_version":
                     from tracer.services.clickhouse.skill_graph import (
@@ -3225,7 +3230,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         metric_id=metric_id,
                         refresh=refresh,
                         organization_id=str(project.organization_id),
-                        workspace_id=str(workspace_id) if workspace_id else None,
+                        workspace_id=tenant_scope.get("workspace_id"),
                         timeout_ms=graph_action_remaining_ms(deadline),
                     )
                 elif metric_type == "SYSTEM_METRIC":
@@ -3237,13 +3242,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         metric_id=metric_id,
                         observe_type="trace",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
-                        workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
+                        **tenant_scope,
                     )
                 elif metric_type == "EVAL":
                     graph = fetch_eval_graph_ch(
@@ -3254,13 +3254,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         req_data_config=req_data_config,
                         observe_type="trace",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
-                        workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
+                        **tenant_scope,
                     )
                 else:
                     graph = fetch_annotation_graph_ch(
@@ -3271,13 +3266,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         req_data_config=req_data_config,
                         observe_type="trace",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
-                        workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
+                        **tenant_scope,
                     )
                 graph.update(
                     graph_query_evidence(
@@ -8149,7 +8139,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             query = request.validated_query_data
             project_id = str(query["project_id"])
             project = (
-                _project_queryset_for_request(request).filter(id=project_id).first()
+                project_queryset_for_request(request).filter(id=project_id).first()
             )
             if not project:
                 return self._gm.bad_request("Project not found")
@@ -8159,17 +8149,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 list(query.get("filters") or []),
             )
             refresh = bool(query.get("refresh", False))
-            tenant_scope = {}
-            if getattr(project, "organization_id", None):
-                tenant_scope["organization_id"] = str(project.organization_id)
-            if getattr(request, "workspace", None):
-                tenant_scope["workspace_id"] = str(request.workspace.id)
-
             result = fetch_agent_graph_ch(
                 project_id=project_id,
                 filters=filters,
                 refresh=refresh,
-                **tenant_scope,
+                **observe_refresh_scope(
+                    request, project, get_request_workspace(request)
+                ),
             )
             return self._gm.success_response(result)
 

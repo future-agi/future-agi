@@ -10,24 +10,14 @@ workspace; any other workspace covers only its own projects.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 from django.db.models import Q
 
 from ai_tools.base import ToolContext
 
 
 def project_scope_q(context: ToolContext, project_prefix: str = "project__") -> Q:
-    """Rows whose project the caller of ``context`` may reach.
+    """Use the tool's resolved workspace and the trace pages' organization rule."""
+    from tracer.utils.workspace_scope import resolved_project_scope_q
 
-    Built by ``tracer.utils.workspace_scope.project_workspace_scope_q``, the
-    helper behind the trace pages. Only the context's own workspace narrows
-    the scope; with no workspace it is the organization, as on those pages.
-    """
-    from tracer.utils.workspace_scope import project_workspace_scope_q
-
-    caller = SimpleNamespace(
-        organization=context.organization, workspace=context.workspace
-    )
-    scope: Q = project_workspace_scope_q(caller, project_prefix=project_prefix)
+    scope: Q = resolved_project_scope_q(context, project_prefix=project_prefix)
     return scope
