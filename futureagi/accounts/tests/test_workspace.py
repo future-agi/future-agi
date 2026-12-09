@@ -320,6 +320,7 @@ class TestWorkspaceCreateAPI:
             user=invitee,
         )
         assert seat.level_or_legacy == Level.OWNER
+        assert seat.level == Level.OWNER
         send_invite.assert_called_once()
 
     @pytest.mark.parametrize(

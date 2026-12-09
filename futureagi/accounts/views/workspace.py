@@ -418,6 +418,7 @@ class WorkspaceManagementView(APIView):
                                 workspace=workspace,
                                 user=new_member,
                                 role=role,
+                                level=invite_level,
                                 invited_by=user,
                             )
 
