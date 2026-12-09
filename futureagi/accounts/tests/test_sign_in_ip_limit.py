@@ -120,6 +120,14 @@ def test_limits_share_the_peer_and_normalize_pair_identity():
     assert failed(_post(peer="203.0.113.41")).status_code == 400
 
 
+def test_pair_identity_keeps_sharp_s_and_ss_apart():
+    failed = _middleware(400)
+    assert failed(_post(email="one@straße.test")).status_code == 400
+    assert failed(_post(email="one@strasse.test")).status_code == 400
+    # Each address has its own pair budget of two, so this one is still let in.
+    assert failed(_post(email="one@straße.test")).status_code == 400
+
+
 @pytest.mark.parametrize("shared", [False, True], ids=["local", "redis"])
 def test_parallel_requests_share_one_budget(shared, settings):
     if shared:

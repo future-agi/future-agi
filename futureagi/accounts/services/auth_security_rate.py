@@ -129,14 +129,20 @@ def _digest(*parts):
     return hmac.digest(key, message, hashlib.sha256).hex()
 
 
+def _email_identity(email):
+    """The email as the sign-in view reads it for its account lookup: stripped,
+    then lowercased. Each key then follows the one account that lookup finds."""
+    return email.strip().lower()
+
+
 def login_attempt_keys(email, client_ip):
-    identity = _digest("login-failure", client_ip, email.strip().casefold())
+    identity = _digest("login-failure", client_ip, _email_identity(email))
     return f"login_attempts_v2:{identity}", f"login_block_v2:{identity}"
 
 
 def account_attempt_keys(email):
     """The failure counter and block of one email, shared by every peer."""
-    identity = _digest("account-failure", email.strip().casefold())
+    identity = _digest("account-failure", _email_identity(email))
     return f"account_attempts_v2:{identity}", f"account_block_v2:{identity}"
 
 
@@ -202,7 +208,7 @@ def _identity(request, route):
     value = data.get(field) if isinstance(data, dict) else None
     if not isinstance(value, str):
         return ""
-    return value if route == "refresh" else value.strip().casefold()
+    return value if route == "refresh" else _email_identity(value)
 
 
 @lru_cache(maxsize=8)

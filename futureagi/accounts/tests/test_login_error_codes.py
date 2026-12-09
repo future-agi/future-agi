@@ -356,6 +356,86 @@ class TestAccountBlockedErrorCode:
         signed_in = _attempt(api_client, user.email, new_password, "192.0.2.62")
         assert signed_in.status_code == status.HTTP_200_OK, signed_in.content
 
+    def test_a_peer_at_its_limit_signs_in_from_itself_after_its_reset(
+        self, api_client, user, settings
+    ):
+        """A peer that reached its own limit for the account completes the
+        reset, then signs in from that same peer with the new password."""
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        settings.MAX_LOGIN_ATTEMPTS = 1
+        settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 3
+        peer = "192.0.2.70"
+        failed = _attempt(api_client, user.email, "wrong-password", peer)
+        assert _result(failed)["error_code"] == "LOGIN_TOO_MANY_ATTEMPTS"
+        blocked = _attempt(api_client, user.email, "testpassword123", peer)
+        assert _result(blocked)["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            started = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert started.status_code == status.HTTP_200_OK, started.content
+        token = mail.call_args[0][2]["token"]
+        uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+        new_password = "Fresh-Synthetic-Pass-4821!"
+        # The reset completes from the peer that reached its limit.
+        completed = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{token}/",
+            {"new_password": new_password, "repeat_password": new_password},
+            format="json",
+            REMOTE_ADDR=peer,
+        )
+        assert completed.status_code == status.HTTP_200_OK, completed.content
+        signed_in = _attempt(api_client, user.email, new_password, peer)
+        assert signed_in.status_code == status.HTTP_200_OK, signed_in.content
+
+    def test_emails_apart_only_by_sharp_s_keep_their_own_account_counts(
+        self, api_client, user, settings
+    ):
+        """Two accounts whose emails differ only by ß and ss: a verified
+        password on one leaves the other's account count and block in place."""
+        from accounts.models import User
+        from tfc.constants.roles import OrganizationRoles
+
+        settings.MAX_LOGIN_ATTEMPTS = 2
+        settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 2
+        sharp, plain = "owner@straße.example", "owner@strasse.example"
+        User.objects.create_user(
+            email=sharp,
+            password="testpassword123",
+            name="Sharp S User",
+            organization=user.organization,
+            organization_role=OrganizationRoles.MEMBER,
+            is_active=True,
+        )
+        user.email = plain
+        user.save(update_fields=["email"])
+        peer = "192.0.2.80"
+        assert login_attempt_keys(sharp, peer) != login_attempt_keys(plain, peer)
+
+        def fail(email, address):
+            failed = _attempt(api_client, email, "wrong-password", address)
+            return _result(failed)["error_code"]
+
+        def sign_in(email, address):
+            return _attempt(api_client, email, "testpassword123", address)
+
+        assert fail(sharp, peer) == "LOGIN_INVALID_CREDENTIALS"
+        assert sign_in(plain, "192.0.2.81").status_code == status.HTTP_200_OK
+        # The ß account's one failure still counts: this one fills its budget.
+        assert fail(sharp, "192.0.2.82") == "LOGIN_TOO_MANY_ATTEMPTS"
+        assert sign_in(plain, "192.0.2.83").status_code == status.HTTP_200_OK
+        blocked = sign_in(sharp, "192.0.2.84")
+        assert _result(blocked)["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
     def test_account_blocked_includes_block_time_remaining(self, api_client, user):
         self._seed_block(user.email)
         resp = _login(api_client, user.email)

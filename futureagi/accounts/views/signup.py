@@ -63,7 +63,10 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
-from accounts.services.auth_security_rate import account_attempt_keys
+from accounts.services.auth_security_rate import (
+    account_attempt_keys,
+    login_attempt_keys,
+)
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -93,7 +96,7 @@ from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
 from tfc.utils.api_contracts import validated_api_request
-from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
+from tfc.utils.client_ip import get_auth_peer, get_client_ip, trusted_proxies_configured
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
@@ -1042,9 +1045,15 @@ def reset_password_confirm(request, uidb64, token):
         # Verification attempts counted before the reset no longer count
         # against the account's second-factor limits.
         clear_account_limits(user)
-        # It also clears the account's sign-in count and block, so the owner
-        # signs in with the new password at once.
-        cache.delete_many(list(account_attempt_keys(user.email)))
+        # It also clears the account's sign-in count and block, and those of
+        # this peer for the account, so the owner signs in with the new
+        # password at once, from this peer as from any other.
+        cache.delete_many(
+            [
+                *account_attempt_keys(user.email),
+                *login_attempt_keys(user.email, get_auth_peer(request)),
+            ]
+        )
         # A sign-in that passed the old password and still waits for its
         # second factor cannot finish now (marked again, after the commit).
         invalidate_challenges(user)
