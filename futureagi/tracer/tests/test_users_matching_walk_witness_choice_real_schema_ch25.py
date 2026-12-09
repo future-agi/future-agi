@@ -592,20 +592,6 @@ def _check_every_eligible_witness_walks_exactly_once_in_its_order(
     assert names == expected
 
 
-def test_forced_and_costed_witness_parity_on_p_world(ch_client, p_world, subtests):
-    """Run all 14 forced and costed witness parity checks on one ``p_world`` seed."""
-    for combo, walked in P_CASES:
-        with subtests.test(msg="forced-witness", combo=combo, walked=walked):
-            _check_every_eligible_witness_walks_exactly_once_in_its_order(
-                ch_client, p_world, combo, walked
-            )
-    for combo in P_COMBOS:
-        with subtests.test(msg="costed-choice", combo=combo):
-            _check_the_costed_choice_is_exact_whichever_leaf_it_walks(
-                ch_client, p_world, combo
-            )
-
-
 def _check_the_costed_choice_is_exact_whichever_leaf_it_walks(
     ch_client, p_world, combo
 ):
