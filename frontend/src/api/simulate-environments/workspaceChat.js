@@ -433,6 +433,8 @@ export function useWorkspaceChat(env, { source } = {}) {
     stop,
     frozen,
     frozenReason,
+    // Permanently closed (no saved workspace to restore) — never unfreezes, so the composer stays disabled.
+    unavailable: runtimeUnavailable,
     inFlight,
     // Stop interrupts the turn, or stops the queued or running rebuild. A turn paused on the person's answer, as the
     // server says (waiting_for_user), runs nothing to stop.

@@ -798,6 +798,7 @@ describe("useWorkspaceChat (real)", () => {
       conversationWith({ runtime: { available: false } }),
     );
     expect(result.current.frozen).toBe(true);
+    expect(result.current.unavailable).toBe(true);
     expect(result.current.frozenReason).toMatch(/no saved workspace/i);
   });
 
@@ -807,11 +808,13 @@ describe("useWorkspaceChat (real)", () => {
       { wrapper: wrapper().Wrapper },
     );
     expect(nonHarness.result.current.frozen).toBe(true);
+    expect(nonHarness.result.current.unavailable).toBe(false);
 
     const { result } = renderChat(
       conversationWith({ runtime: { available: false } }),
     );
     expect(result.current.frozen).toBe(true);
+    expect(result.current.unavailable).toBe(true);
   });
 
   it("ignores blank sends", async () => {

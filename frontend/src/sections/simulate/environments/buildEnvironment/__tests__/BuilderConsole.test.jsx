@@ -688,6 +688,10 @@ describe("BuilderConsole", () => {
     expect(field).not.toBeDisabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
 
+    // Pressing Enter on an empty frozen draft stays quiet.
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
     fireEvent.change(field, { target: { value: "update the refund rule" } });
     expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
 
@@ -703,6 +707,49 @@ describe("BuilderConsole", () => {
     expect(onSend).not.toHaveBeenCalled();
     expect(enqueueSnackbar).toHaveBeenCalledTimes(2);
     expect(field).toHaveValue("update the refund rule");
+  });
+
+  it("keeps the composer disabled when chat is permanently unavailable", () => {
+    vi.mocked(enqueueSnackbar).mockClear();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={vi.fn()}
+        frozen
+        unavailable
+        frozenReason="This run has no saved workspace to restore, so chat isn't available."
+      />,
+    );
+
+    const field = screen.getByPlaceholderText(
+      "This run has no saved workspace to restore, so chat isn't available.",
+    );
+    expect(field).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("hydrates initialDraft and notifies onDraftChange on edits and send", () => {
+    const onSend = vi.fn();
+    const onDraftChange = vi.fn();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={onSend}
+        initialDraft="carried from approval"
+        onDraftChange={onDraftChange}
+      />,
+    );
+
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(field).toHaveValue("carried from approval");
+    fireEvent.change(field, { target: { value: "carried from approval + more" } });
+    expect(onDraftChange).toHaveBeenCalledWith("carried from approval + more");
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("carried from approval + more", []);
+    expect(onDraftChange).toHaveBeenLastCalledWith("");
   });
 
   it("uses the default building message in the snackbar when frozen without a custom reason", () => {
