@@ -16,6 +16,14 @@ COHORT_TTL_SECONDS = 24 * 60 * 60
 _TOKEN = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _load_via_denylist():
+    from tracer.services.clickhouse.query_builders.filters import (
+        skill_load_via_denylist_fingerprint,
+    )
+
+    return skill_load_via_denylist_fingerprint()
+
+
 def cohort_filter(project_id, trace_ids, *, latency_window=None):
     ids = sorted(set(trace_ids))
     if len(ids) > MAX_COHORT_TRACES:
@@ -23,6 +31,12 @@ def cohort_filter(project_id, trace_ids, *, latency_window=None):
     value = {"project": str(project_id), "traces": ids}
     if latency_window is not None:
         value["latency_window"] = list(latency_window)
+    # The ids were chosen from load rows under the B7 denylist in force now.
+    # Binding it into the value (and so the token) retires the set when an
+    # entry is added or lifted. An empty denylist keeps the old token.
+    denylist = _load_via_denylist()
+    if denylist:
+        value["load_via_denylist"] = denylist
     token = salted_hmac(
         "runtime-trace-cohort-v1", json.dumps(value, sort_keys=True), algorithm="sha256"
     ).hexdigest()
@@ -53,6 +67,10 @@ def resolve_cohort(token, project_ids, *, latency_window=None):
         latency_window
     ):
         raise ValueError("Runtime latency window changed. Reopen the Runtime card.")
+    if value.get("load_via_denylist", "") != _load_via_denylist():
+        raise ValueError(
+            "Runtime skill load settings changed. Reopen the Runtime card."
+        )
     return value["project"], tuple(value["traces"])
 
 

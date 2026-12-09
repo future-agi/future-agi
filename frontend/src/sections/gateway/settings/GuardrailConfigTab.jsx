@@ -125,14 +125,15 @@ const MODEL_GUARDRAIL_CHECKS = [
       },
       // No defaultValue: an empty Base URL means "this platform", which is
       // what gets the org's keys injected. A filled-in api.futureagi.com
-      // would be saved and point self-hosted installs at the cloud.
+      // would be saved and point self-hosted installs at the cloud. Saves
+      // accept only this platform's own API URL or https://api.futureagi.com.
       {
         key: "base_url",
         label: "Base URL",
         type: "text",
         placeholder: "https://api.futureagi.com",
         helperText:
-          "Leave empty to use this platform. Set only to target another Future AGI environment.",
+          "Leave empty to use this platform. Otherwise only this platform's own API URL or https://api.futureagi.com is accepted.",
       },
     ],
   },
@@ -199,12 +200,14 @@ const MODEL_GUARDRAIL_CHECKS = [
     hideConfidence: true,
     description: "AI-powered PII detection via Microsoft Presidio",
     fields: [
+      // No defaultValue: Presidio runs on the customer's own host, and the
+      // gateway's address on its own machine is not one settings may name.
       {
         key: "endpoint",
         label: "Endpoint URL",
         type: "text",
-        defaultValue: "http://localhost:5001",
-        placeholder: "http://localhost:5001",
+        required: true,
+        placeholder: "https://presidio.example.com",
       },
       {
         key: "language",

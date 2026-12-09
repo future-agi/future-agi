@@ -12,9 +12,15 @@ package clickhouse25exporter
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"math"
+	"os"
 	"strings"
 	"time"
 
@@ -46,8 +52,19 @@ const (
 	attrSessionID    = "session.id"
 	resAttrProjectTy = "project_type"
 
-	// Marks a simulated run's resource, whose spans must not show up as sessions or end users.
-	resAttrSimulationOrigin = "fi.simulation.origin"
+	// Marks a simulated run's resource or span, whose spans must not show up as sessions or end users.
+	resAttrSimulationOrigin          = "fi.simulation.origin"
+	spanAttrSimulationCallID         = "fi.simulator.call_execution_id"
+	spanAttrSimulationRunID          = "fi.simulation.run_id"
+	headerAttrSimulation             = "http.request.header.x_fi_simulation"
+	headerAttrSimulationHyphen       = "http.request.header.x-fi-simulation"
+	headerAttrSimulationRunID        = "http.request.header.x_fi_simulation_run_id"
+	headerAttrSimulationRunIDHyphen  = "http.request.header.x-fi-simulation-run-id"
+	simulationOriginValue            = "simulation"
+	simulationHeaderSecretEnv        = "FI_SIMULATION_HEADER_SECRET"
+	simulationHeaderAllowUnsignedEnv = "FI_SIMULATION_HEADER_ALLOW_UNSIGNED"
+	signedHeaderPrefix               = "v1."
+	signedHeaderHexLen               = 16
 
 	// zeroUUIDString: traceIDToUUIDString output for a missing/zero trace id;
 	// collectTrace skips it to avoid an all-zeros-keyed trace_dict row.
@@ -284,7 +301,12 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 
 	var report trajectory.UsageReport
 
+	simHeaderSecret := strings.TrimSpace(os.Getenv(simulationHeaderSecretEnv))
+	allowUnsignedSimHeader := parseBoolEnv(os.Getenv(simulationHeaderAllowUnsignedEnv))
+
 	rss := traces.ResourceSpans()
+	traceSimByKey := collectBatchSimulationState(rss, simHeaderSecret, allowUnsignedSimHeader)
+
 	for i := 0; i < rss.Len(); i++ {
 		rs := rss.At(i)
 		resourceAttrs := flattenAttrs(rs.Resource().Attributes())
@@ -313,7 +335,23 @@ func ConvertWithOptions(ctx context.Context, traces ptrace.Traces, pricer Pricer
 			ss := scope.Spans()
 			for k := 0; k < ss.Len(); k++ {
 				span := ss.At(k)
-				row, identity, origInput, origOutput, err := spanToRow(ctx, span, projectID, orgID, serviceName, semconv, projectType, resourceAttrs, fromOpenRouter, pricer, compactAttrs)
+				traceID := traceIDToUUIDString(span.TraceID())
+				var traceSim traceSimState
+				if traceID != "" && traceID != zeroUUIDString {
+					traceSim = traceSimByKey[traceSimKey{projectID: projectID, traceID: traceID}]
+				} else {
+					headerMarked, headerRunID, _ := detectForwardedSimulationHeader(
+						span.Attributes(),
+						simHeaderSecret,
+						allowUnsignedSimHeader,
+					)
+					if headerMarked {
+						traceSim.promoteHeader = true
+						traceSim.headerRunID = headerRunID
+						traceSim.suppressID = true
+					}
+				}
+				row, identity, origInput, origOutput, err := spanToRow(ctx, span, projectID, orgID, serviceName, semconv, projectType, resourceAttrs, fromOpenRouter, pricer, compactAttrs, traceSim)
 				if err != nil {
 					return ConvertResult{}, fmt.Errorf("span %s: %w", span.SpanID().String(), err)
 				}
@@ -460,6 +498,9 @@ func collectTraceWithIO(ids *curatedwriter.Batch, row map[string]any, rawProject
 	if sid, ok := row["trace_session_id"].(string); ok {
 		t.SessionID = sid // nil (no session) stays "" → NULL
 	}
+	if vid, ok := row["project_version_id"].(string); ok {
+		t.ProjectVersionID = vid
+	}
 	ids.AddTrace(t)
 }
 
@@ -479,6 +520,7 @@ func spanToRow(
 	fromOpenRouter bool,
 	pricer Pricer,
 	compactAttrs bool,
+	traceSim traceSimState,
 ) (map[string]any, spanIdentity, string, string, error) {
 	// Pre-allocate destination maps. Sizing is a heuristic — typical LLM
 	// spans have 20-50 attrs, but customer-instrumented spans run smaller.
@@ -492,8 +534,8 @@ func spanToRow(
 
 	// Cost — Django _convert_single_span parity: a user-supplied
 	// gen_ai.cost.*/llm.cost.* value (already promoted onto hot.Cost, even an
-	// explicit 0) wins; otherwise price from tokens (litellm table → per-org
-	// CustomAIModel via the injected Pricer). A sender's billed
+	// explicit 0) wins; otherwise price from tokens (per-org CustomAIModel,
+	// then the litellm table via the injected Pricer). A sender's billed
 	// gen_ai.usage.*_cost (OpenRouter Broadcast) counts as user-supplied when
 	// no gen_ai.cost.*/llm.cost.* key is present. Each span is priced on its
 	// own attributes only, so a root that carries no cost or usage keys adds
@@ -519,12 +561,19 @@ func spanToRow(
 			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
 			"gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning.output_tokens",
 		} {
-			if _, exists := attrsNum[key]; exists {
+			// A sender may report the count as a string; Split keeps it in
+			// attrsStr, so check both maps or it would be priced as uncached.
+			_, inNum := attrsNum[key]
+			if inNum || strings.TrimSpace(attrsStr[key]) != "" {
 				unknownDetailedCost = true
 				break
 			}
 		}
 	}
+	// estimated is earned by this conversion's own pricer result, never taken
+	// from an incoming fi.cost.kind: a span the pricer skipped (detailed usage)
+	// or could not price stays unknown whatever label the sender sent.
+	priced := false
 	if !nonAdditive && !hot.CostUserSet && !unknownDetailedCost && pricer != nil {
 		var c float64
 		var ok bool
@@ -533,18 +582,26 @@ func spanToRow(
 		} else {
 			c, ok = pricer.TokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		}
-		if ok {
+		// Only a finite, nonnegative amount is a price: a finite rate times
+		// many tokens can overflow, and such a row could not be encoded.
+		if ok && !math.IsNaN(c) && !math.IsInf(c, 0) && c >= 0 {
 			cost = c
-			if trackCost {
-				attrsStr["fi.cost.kind"] = "estimated"
-			}
+			priced = true
 		}
 	}
 	if trackCost {
-		if nonAdditive || (!hot.CostUserSet && attrsStr["fi.cost.kind"] != "estimated") {
-			attrsStr["fi.cost.kind"] = "unknown"
-		} else if hot.CostUserSet && attrsStr["fi.cost.kind"] == "" {
+		// The derived label is the only one: a sender's non-string
+		// fi.cost.kind would otherwise override it when the maps are merged.
+		delete(attrsNum, "fi.cost.kind")
+		delete(attrsBool, "fi.cost.kind")
+		delete(overflow, "fi.cost.kind")
+		switch {
+		case !nonAdditive && hot.CostUserSet:
 			attrsStr["fi.cost.kind"] = "provider_reported"
+		case priced:
+			attrsStr["fi.cost.kind"] = "estimated"
+		default:
+			attrsStr["fi.cost.kind"] = "unknown"
 		}
 	}
 
@@ -636,8 +693,25 @@ func spanToRow(
 	// external_session_id) so curatedwriter can mirror the end_users /
 	// trace_sessions RMTs keyed by the SAME id. The span columns below read the
 	// ids straight off this identity — no second derivation.
+	// Promote verified forwarded HTTP simulation headers (captured by OTel HTTP
+	// instrumentation on external endpoints) across every span of that trace in
+	// the batch so ClickHouse readers and Error Feed suppression see one uniform
+	// mark, and suppress end_user / session writes across the whole trace.
+	// Resource-marked spans leave attrs_string untouched.
+	if traceSim.promoteHeader {
+		if attrsStr[resAttrSimulationOrigin] == "" {
+			attrsStr[resAttrSimulationOrigin] = simulationOriginValue
+		}
+		if traceSim.headerRunID != "" && attrsStr[spanAttrSimulationRunID] == "" {
+			attrsStr[spanAttrSimulationRunID] = traceSim.headerRunID
+		}
+	}
+
+	_, resourceMarked := resourceAttrs[resAttrSimulationOrigin]
+	_, spanCallMarked := attrsStr[spanAttrSimulationCallID]
+
 	var identity spanIdentity // zero value: both id columns nil, addTo writes no identity rows
-	if _, marked := resourceAttrs[resAttrSimulationOrigin]; !marked {
+	if !traceSim.suppressID && !resourceMarked && !spanCallMarked {
 		identity = newSpanIdentity(span.Attributes(), projectID, orgID, projectType)
 	}
 	endUserID := identity.endUserColumn()
@@ -687,6 +761,10 @@ func spanToRow(
 		"_version":          versionNanos,
 		"is_deleted":        uint8(0),
 	}
+	// Only the auth stamp populates this; raw SDK input stays in resource_attrs.
+	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
+	versionID, _ = canonicalUUID(versionID)
+	row["project_version_id"] = nullableUUID(versionID)
 	return row, identity, input, output, nil
 }
 
@@ -742,15 +820,18 @@ type spanIdentity struct {
 //	  - user.id must be present AND truthy (Python's `if attributes.get(USER_ID):`
 //	    — empty-string / numeric-zero are falsy and produce no end_user).
 //
-// SESSION gate (mirror of create_otel_span.py L170 / otel.py L820):
+// SESSION gate (mirror of otel.py session_name_from_attributes, used by
+// create_otel_span.py and trace_ingestion.py):
 //
-//	session_name = attributes.get(SESSION_ID)
+//	session_name = session_name_from_attributes(attributes)
 //	if session_name is not None:
 //	    ts_id = deterministic_trace_session_id(project.id, session_name)
 //
-//	  - PRESENT session.id (even empty-string "") stamps; ABSENT does not — so
-//	    presence (comma-ok), NOT truthiness. No project_type gate (Django stamps
-//	    the session for any project type; only end_user is observe-gated).
+//	  - An ABSENT session.id does not stamp. A PRESENT session.id stamps unless
+//	    normalization.NoSession says it means "no session": an empty string,
+//	    an int or double 0, false, or a valueless attribute. The strings "0"
+//	    and "false" still stamp. No project_type gate (Django stamps the
+//	    session for any project type; only end_user is observe-gated).
 //
 // The user.id / session.id values are coerced with AsString() so a numeric id
 // matches Python's f-string str() (and never loses precision via the float64
@@ -788,7 +869,7 @@ func newSpanIdentity(attrs pcommon.Map, projectID, orgID, projectType string) sp
 
 	// ── session half (independent gate; no project_type requirement) ────────
 	if pid, ok := canonicalUUID(projectID); ok {
-		if v, ok := attrs.Get(attrSessionID); ok {
+		if v, ok := attrs.Get(attrSessionID); ok && !normalization.NoSession(v) {
 			name := v.AsString()
 			id.hasSession = true
 			id.sessionID = detid.TraceSessionID(pid, name).String()
@@ -1039,6 +1120,14 @@ var (
 	}
 )
 
+// InputContentKeys returns a copy of the keys whose value can be written to
+// the input column, so the request size scan can stay in step with them.
+func InputContentKeys() []string { return append([]string(nil), inputContentKeys...) }
+
+// OutputContentKeys returns a copy of the keys whose value can be written to
+// the output column, so the request size scan can stay in step with them.
+func OutputContentKeys() []string { return append([]string(nil), outputContentKeys...) }
+
 // contentValueWithSource returns the first non-empty value among keys along
 // with the winning key name and whether a non-string overflow object/slice was
 // JSON-encoded to produce it.
@@ -1215,4 +1304,238 @@ func randomUUID() string {
 	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+type traceSimKey struct {
+	projectID string
+	traceID   string
+}
+
+type traceSimState struct {
+	promoteHeader bool
+	headerRunID   string
+	suppressID    bool
+}
+
+func parseBoolEnv(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+// collectBatchSimulationState pre-scans an OTLP batch so a simulation mark on
+// any span of a trace (such as an inbound HTTP SERVER span carrying a verified
+// X-FI-Simulation header) propagates header promotion and identity suppression
+// to sibling/child spans of the same (project, trace) within the batch.
+func collectBatchSimulationState(
+	rss ptrace.ResourceSpansSlice,
+	secret string,
+	allowUnsigned bool,
+) map[traceSimKey]traceSimState {
+	var out map[traceSimKey]traceSimState
+	for i := 0; i < rss.Len(); i++ {
+		rs := rss.At(i)
+		resAttrs := rs.Resource().Attributes()
+		projectID := stringAttr(resAttrs, "fi.project_id", "")
+		_, resourceMarked := resAttrs.Get(resAttrSimulationOrigin)
+
+		sss := rs.ScopeSpans()
+		for j := 0; j < sss.Len(); j++ {
+			ss := sss.At(j).Spans()
+			for k := 0; k < ss.Len(); k++ {
+				span := ss.At(k)
+				traceID := traceIDToUUIDString(span.TraceID())
+				headerMarked, headerRunID, rejectReason := detectForwardedSimulationHeader(
+					span.Attributes(),
+					secret,
+					allowUnsigned,
+				)
+				if rejectReason != "" {
+					slog.Warn(
+						"rejected forwarded simulation header",
+						"reason", rejectReason,
+						"trace_id", traceID,
+						"project_id", projectID,
+					)
+				}
+				_, spanCallMarked := span.Attributes().Get(spanAttrSimulationCallID)
+				if !resourceMarked && !spanCallMarked && !headerMarked {
+					continue
+				}
+				if traceID == "" || traceID == zeroUUIDString {
+					continue
+				}
+				if out == nil {
+					out = make(map[traceSimKey]traceSimState)
+				}
+				key := traceSimKey{projectID: projectID, traceID: traceID}
+				state := out[key]
+				state.suppressID = true
+				if headerMarked {
+					state.promoteHeader = true
+					if headerRunID != "" && state.headerRunID == "" {
+						state.headerRunID = headerRunID
+					}
+				}
+				out[key] = state
+			}
+		}
+	}
+	return out
+}
+
+func firstAttrValue(attrs pcommon.Map, keys ...string) (pcommon.Value, bool) {
+	for _, key := range keys {
+		if v, ok := attrs.Get(key); ok {
+			return v, true
+		}
+	}
+	return pcommon.Value{}, false
+}
+
+func firstNonEmptyAttrString(attrs pcommon.Map, keys ...string) string {
+	for _, key := range keys {
+		v, ok := attrs.Get(key)
+		if !ok {
+			continue
+		}
+		switch v.Type() {
+		case pcommon.ValueTypeStr:
+			if s := strings.TrimSpace(v.Str()); s != "" {
+				return s
+			}
+		case pcommon.ValueTypeSlice:
+			sl := v.Slice()
+			for i := 0; i < sl.Len(); i++ {
+				elem := sl.At(i)
+				if elem.Type() == pcommon.ValueTypeStr {
+					if s := strings.TrimSpace(elem.Str()); s != "" {
+						return s
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func verifySignedSimulationHeader(raw, secret string) (bool, string) {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, signedHeaderPrefix) {
+		return false, ""
+	}
+	dot := strings.LastIndexByte(trimmed, '.')
+	if dot <= len(signedHeaderPrefix) {
+		return false, ""
+	}
+	payload := trimmed[:dot]
+	sig := trimmed[dot+1:]
+	if len(sig) != signedHeaderHexLen {
+		return false, ""
+	}
+	id := strings.TrimPrefix(payload, signedHeaderPrefix)
+	if id == "" {
+		return false, ""
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(payload))
+	expected := hex.EncodeToString(mac.Sum(nil))[:signedHeaderHexLen]
+	if !hmac.Equal([]byte(strings.ToLower(sig)), []byte(expected)) {
+		return false, ""
+	}
+	if id == simulationOriginValue {
+		return true, ""
+	}
+	return true, id
+}
+
+// detectForwardedSimulationHeader inspects OTel HTTP request header attributes
+// (underscore and hyphen OTel HTTP semconv keys; string, bool, or slice values)
+// for X-FI-Simulation.
+//
+// Fail-closed by default:
+//   - When secret is non-empty, only an HMAC-SHA256-signed token is accepted,
+//     and only the authenticated run_id inside the signed payload is returned
+//     (never the unsigned X-FI-Simulation-Run-Id header).
+//   - When secret is empty, forwarded headers are rejected unless allowUnsigned
+//     (FI_SIMULATION_HEADER_ALLOW_UNSIGNED=true) is explicitly enabled for local/dev use.
+func detectForwardedSimulationHeader(
+	attrs pcommon.Map,
+	secret string,
+	allowUnsigned bool,
+) (bool, string, string) {
+	v, ok := firstAttrValue(attrs, headerAttrSimulation, headerAttrSimulationHyphen)
+	if !ok {
+		return false, "", ""
+	}
+
+	var candidates []string
+	boolTrue := false
+	boolFalse := false
+	switch v.Type() {
+	case pcommon.ValueTypeStr:
+		candidates = append(candidates, v.Str())
+	case pcommon.ValueTypeBool:
+		if v.Bool() {
+			boolTrue = true
+		} else {
+			boolFalse = true
+		}
+	case pcommon.ValueTypeSlice:
+		sl := v.Slice()
+		for i := 0; i < sl.Len(); i++ {
+			elem := sl.At(i)
+			switch elem.Type() {
+			case pcommon.ValueTypeStr:
+				candidates = append(candidates, elem.Str())
+			case pcommon.ValueTypeBool:
+				if elem.Bool() {
+					boolTrue = true
+				} else {
+					boolFalse = true
+				}
+			}
+		}
+	default:
+		return false, "", "invalid_type"
+	}
+
+	if secret != "" {
+		for _, raw := range candidates {
+			if ok, signedRunID := verifySignedSimulationHeader(raw, secret); ok {
+				return true, signedRunID, ""
+			}
+		}
+		return false, "", "invalid_signature"
+	}
+
+	if !allowUnsigned {
+		return false, "", "secret_unconfigured"
+	}
+
+	unsignedRunID := firstNonEmptyAttrString(
+		attrs,
+		headerAttrSimulationRunID,
+		headerAttrSimulationRunIDHyphen,
+	)
+	if boolTrue {
+		return true, unsignedRunID, ""
+	}
+	sawNonFalse := false
+	for _, raw := range candidates {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "true", "1", "yes", simulationOriginValue:
+			return true, unsignedRunID, ""
+		case "false", "0", "":
+		default:
+			sawNonFalse = true
+		}
+	}
+	if !sawNonFalse && (boolFalse || len(candidates) > 0) {
+		return false, "", ""
+	}
+	return false, "", "invalid_value"
 }

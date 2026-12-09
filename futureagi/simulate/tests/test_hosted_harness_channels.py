@@ -1422,10 +1422,6 @@ def test_e2b_ingress_relays_provider_traffic_without_exposing_access_header(
             return_value=provider,
         ),
         patch(
-            "simulate.services.hosted_harness_ingress.get_sandbox_provider",
-            return_value=provider,
-        ),
-        patch(
             "simulate.services.hosted_harness_ingress.requests.request",
             return_value=upstream,
         ) as relay,

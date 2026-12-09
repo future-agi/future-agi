@@ -431,6 +431,31 @@ def test_run_list_trial_pass_rate_excludes_errors(auth_client, run, hosted):
     assert shown_rate() == 100
 
 
+def test_run_list_shown_pass_rate_exempts_only_linked_world_errors(
+    auth_client, run, hosted
+):
+    # The Runs list shows graded_pass_rate, the run page's rate; trial_pass_rate above stays its reliability field.
+    execution, _ = run
+
+    def shown_rate():
+        response = auth_client.get(
+            f"/simulate/run-tests/{execution.run_test_id}/executions/"
+        )
+        assert response.status_code == 200, response.content
+        [row] = response.json()["results"]
+        return row["graded_pass_rate"], row["graded_measured"]
+
+    for key in ("first", "second"):
+        _seal(run, hosted, key, None, sealed="passed")
+    assert shown_rate() == (100, 2)
+    linked, _ = _seal(run, hosted, "world", "world")
+    # A linked world error does not lower the shown rate.
+    assert shown_rate() == (100, 2)
+    # The same error on an unlinked call counts as failed, as the run page counts it.
+    _call(run, metadata=linked.call_metadata)
+    assert shown_rate() == (66.67, 3)
+
+
 def test_listed_runs_grade_only_their_own_current_attempt(run, hosted):
     from simulate.services.hosted_harness_conversation import conversation_runs
     from simulate.services.run_outcome import (

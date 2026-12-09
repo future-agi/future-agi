@@ -28,9 +28,27 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: () => ({
     data: {
       items: [
-        { id: "a1", name: "ShopMate", modality: "text", source: "retell" },
-        { id: "a2", name: "Returns", modality: "text", source: "retell" },
-        { id: "a3", name: "Unread", modality: "text", source: "retell" },
+        {
+          id: "a1",
+          name: "ShopMate",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-1", name: "shopmate" },
+        },
+        {
+          id: "a2",
+          name: "Returns",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-2", name: "returns" },
+        },
+        {
+          id: "a3",
+          name: "Unread",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-3", name: "unread" },
+        },
       ],
       total: 3,
     },
@@ -302,4 +320,23 @@ describe("the fit on screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(refetchVersions).toHaveBeenCalled();
   });
+});
+
+it("shows runnable Train/Test counts even when no Test case is compatible", async () => {
+  render();
+  pick("ShopMate");
+  await waitFor(() => expect(asked).toHaveLength(1));
+  answer({
+    ...fitOf("ShopMate", TOOLS, SUGGESTED),
+    split_coverage: {
+      train: { runnable: 2, total: 2 },
+      test: { runnable: 0, total: 1 },
+    },
+  });
+  expect(
+    await screen.findByText(/2\/2 Train · 0\/1 Test scenarios runnable/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Direct runs include both splits/),
+  ).toBeInTheDocument();
 });

@@ -5,6 +5,7 @@ import { apiPath, isContractedApiPath } from 'src/api/contracts/api-surface';
 export const endpoints = {
   list: () => apiPath('/model-hub/skills/'),
   templates: () => apiPath('/model-hub/skills/templates/'),
+  limits: () => apiPath('/model-hub/skills/limits/'),
   checks: () => apiPath('/model-hub/skills/checks/'),
   publish: () => apiPath('/model-hub/skills/publish/'),
   resolve: () => apiPath('/model-hub/skills/resolve/'),

@@ -1,29 +1,48 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
-import { paths } from "src/routes/paths";
+import { harnessEnvironmentQuery } from "src/api/simulate-environments/environment";
 import SideDrawer from "../../components/SideDrawer";
 import DatasetPanel from "../../evidence/DatasetPanel";
+import DraftingProgress from "../../evidence/DraftingProgress";
+import ErrorFeedPanel from "../../evidence/ErrorFeedPanel";
+import FailingCasesPanel from "../../evidence/FailingCasesPanel";
+import ObservePanel from "../../evidence/ObservePanel";
 import UploadPanel from "../../evidence/UploadPanel";
 import { readHandoff } from "../../evidence/sourcePanel";
 import { focusRing } from "../../buildDrawer/drawerStyles";
 import { SCENARIOS_COPY } from "./scenarios.constants";
 
-// The sources that work today. The design also has Generate, From chat, Write
-// one, From a script, From an Error Feed issue and From failing cases; each
-// joins this list once it has a working path. A source's `Panel` opens below
+// The five "From what already happened" sources. A source's `Panel` opens below
 // the tiles: every pick, the draft settings and the drafting stay in this
-// drawer. A source with no panel yet (`to`) is picked where it lives.
+// drawer, and nothing here navigates away.
 const SOURCES = [
   {
     id: "observe",
     label: "From production",
-    blurb: "Traces or sessions from Observe",
+    blurb: "Traces, sessions or calls",
     icon: "solar:server-linear",
-    to: paths.dashboard.observe,
+    productionSource: true,
+    Panel: ObservePanel,
+  },
+  {
+    id: "error-feed",
+    label: "From an Error Feed issue",
+    blurb: "Grouped production failures",
+    icon: "solar:bug-linear",
+    productionSource: true,
+    Panel: ErrorFeedPanel,
+  },
+  {
+    id: "failing",
+    label: "From failing cases",
+    blurb: "Variations of failed or flaky runs",
+    icon: "solar:danger-circle-linear",
+    Panel: FailingCasesPanel,
   },
   {
     id: "dataset",
@@ -56,7 +75,13 @@ export default function AddScenariosDrawer({
 }) {
   const [searchParams] = useSearchParams();
   const location = useLocation();
-  const navigate = useNavigate();
+  const detailQuery = useQuery(
+    harnessEnvironmentQuery(env.id, { enabled: Boolean(open && env?.id) }),
+  );
+  const allowProductionScenarios =
+    detailQuery.data?.settings?.allow_production_scenarios ??
+    env?.allowProductionScenarios ??
+    true;
   // The pinned footer's slot, where the open panel puts its primary action.
   const [footer, setFooter] = useState(null);
   // The open panel: its source, what it starts with, and a key that remounts
@@ -84,13 +109,6 @@ export default function AddScenariosDrawer({
       preselected,
       key: (prev?.key ?? 0) + 1,
     }));
-
-  // The drawer closes first, so the page it opens is the only thing in view.
-  const pick = (source) => {
-    if (!source.to) return selectSource(source.id);
-    onClose();
-    navigate(source.to);
-  };
 
   // One drawer at a time: onImported closes this one as the review opens.
   const review = (importId) => onImported(importId);
@@ -158,7 +176,10 @@ export default function AddScenariosDrawer({
                   key={source.id}
                   source={source}
                   selected={source.id === panel?.source}
-                  onClick={() => pick(source)}
+                  off={Boolean(
+                    source.productionSource && !allowProductionScenarios,
+                  )}
+                  onClick={() => selectSource(source.id)}
                 />
               ))}
             </Box>
@@ -176,6 +197,7 @@ export default function AddScenariosDrawer({
                   key={`${panel.source}:${panel.key}`}
                   env={env}
                   preselected={panel.preselected}
+                  allowProductionScenarios={allowProductionScenarios}
                   onCreated={setDraftingId}
                   onSelectSource={selectSource}
                   onClose={onClose}
@@ -223,6 +245,7 @@ AddScenariosDrawer.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string.isRequired,
     name: PropTypes.string.isRequired,
+    allowProductionScenarios: PropTypes.bool,
   }).isRequired,
   // Closes this drawer and opens the review of an import: (importId).
   onImported: PropTypes.func.isRequired,
@@ -230,22 +253,8 @@ AddScenariosDrawer.propTypes = {
   resumeImportId: PropTypes.string,
 };
 
-// Until the drafting view lands (evidence/DraftingProgress), the review opens
-// as soon as drafting starts.
-function DraftingProgress({ onReview }) {
-  useEffect(() => {
-    onReview();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return null;
-}
-
-DraftingProgress.propTypes = {
-  onReview: PropTypes.func.isRequired,
-};
-
 // One source: icon, name and one line. The open source's tile is outlined.
-function SourceTile({ source, selected, onClick }) {
+function SourceTile({ source, selected, off = false, onClick }) {
   return (
     <ButtonBase
       onClick={onClick}
@@ -263,7 +272,11 @@ function SourceTile({ source, selected, onClick }) {
         borderRadius: "8px",
         border: "1px solid",
         borderColor: selected ? "text.primary" : "divider",
-        bgcolor: selected ? "action.selected" : "background.paper",
+        bgcolor: selected
+          ? "action.selected"
+          : off
+            ? "action.hover"
+            : "background.paper",
         transition: "border-color .16s ease",
         "&:hover": { borderColor: "text.tertiary" },
         "&.Mui-focusVisible": focusRing,
@@ -272,14 +285,18 @@ function SourceTile({ source, selected, onClick }) {
       <Iconify
         icon={source.icon}
         width={16}
-        sx={{ color: "text.secondary", mt: "2px", flexShrink: 0 }}
+        sx={{
+          color: off ? "text.disabled" : "text.secondary",
+          mt: "2px",
+          flexShrink: 0,
+        }}
       />
       <Box minWidth={0}>
         <Typography
           sx={{
             typography: "s2",
             fontWeight: "fontWeightSemiBold",
-            color: "text.primary",
+            color: off ? "text.secondary" : "text.primary",
           }}
         >
           {source.label}
@@ -287,14 +304,14 @@ function SourceTile({ source, selected, onClick }) {
         <Typography
           sx={{
             typography: "s3",
-            color: "text.tertiary",
+            color: off ? "text.secondary" : "text.tertiary",
             display: "-webkit-box",
             WebkitLineClamp: 2,
             WebkitBoxOrient: "vertical",
             overflow: "hidden",
           }}
         >
-          {source.blurb}
+          {off ? "Off in Settings" : source.blurb}
         </Typography>
       </Box>
     </ButtonBase>
@@ -308,5 +325,6 @@ SourceTile.propTypes = {
     icon: PropTypes.string.isRequired,
   }).isRequired,
   selected: PropTypes.bool,
+  off: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
 };

@@ -9,16 +9,21 @@ import SideDrawer from "src/sections/simulate/environments/components/SideDrawer
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import ConnectSection from "src/sections/simulate/environments/buildDrawer/ConnectSection";
 import BrandLogoTile from "src/sections/simulate/environments/buildDrawer/LogoTile";
+import useConnectWays, {
+  requiresReading,
+} from "src/sections/simulate/environments/buildDrawer/useConnectWays";
 import GitHubConnectFlow from "./GitHubConnectFlow";
 import PlatformConnectFlow from "./PlatformConnectFlow";
-import SoonFrameworks from "./SoonFrameworks";
+import SdkFrameworks from "./SdkFrameworks";
 import UploadConnectFlow from "./UploadConnectFlow";
 import UploadDropZone from "./UploadDropZone";
 import {
   AGENT_CONNECT_ITEMS,
+  COMING_SOON_FRAMEWORKS,
   GITHUB_SOURCE,
+  LIVE_FRAMEWORKS,
+  LIVE_FRAMEWORK_IDS,
   PLATFORM_SOURCES,
-  SOON_FRAMEWORKS,
   UPLOAD_SOURCE,
   connectItemOf,
 } from "./connectSources";
@@ -32,6 +37,13 @@ export default function ConnectAgentPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const source = params.get("source");
+  const prefillProjectId = params.get("projectId") || null;
+  const prefillProjectName = params.get("projectName") || null;
+  const withPrefill = (next = {}) => ({
+    ...(prefillProjectId ? { projectId: prefillProjectId } : {}),
+    ...(prefillProjectName ? { projectName: prefillProjectName } : {}),
+    ...next,
+  });
   const onGitHub = source === GITHUB_SOURCE;
   const onUpload = source === UPLOAD_SOURCE;
   const onPlatform = PLATFORM_SOURCES.includes(source);
@@ -43,19 +55,35 @@ export default function ConnectAgentPage() {
       setConfirmClose(true);
       return;
     }
-    setParams({});
+    setParams(withPrefill());
   };
   // A folder dropped on the page is already uploaded and being read, so the
-  // drawer opens on the agents it found, not on picking a folder again.
+  // drawer opens with the agents it found listed under the folder.
   const openScanned = ({ folder, scanId }) => {
-    saveConnectDraft({ stage: "agents", folder, scanId }, UPLOAD_SOURCE);
-    setParams({ source: UPLOAD_SOURCE });
+    saveConnectDraft({ stage: "pick", folder, scanId }, UPLOAD_SOURCE);
+    setParams(withPrefill({ source: UPLOAD_SOURCE }));
   };
   const discard = () => {
     clearConnectDraft(source);
     setConfirmClose(false);
-    setParams({});
+    setParams(withPrefill());
   };
+
+  const { note: readingNote } = useConnectWays();
+  const readingAvailable = readingNote === null;
+  const pageItems = readingAvailable
+    ? AGENT_CONNECT_ITEMS
+    : AGENT_CONNECT_ITEMS.map((item) =>
+        LIVE_FRAMEWORK_IDS.has(item.id) || requiresReading(item)
+          ? { ...item, disabled: true, next: readingNote }
+          : item,
+      );
+  const pickSource = (item) =>
+    setParams(
+      withPrefill({
+        source: LIVE_FRAMEWORK_IDS.has(item.id) ? GITHUB_SOURCE : item.id,
+      }),
+    );
 
   return (
     <Box sx={{ height: "100%", overflow: "auto", px: 3, pt: 2, pb: 4 }}>
@@ -77,11 +105,22 @@ export default function ConnectAgentPage() {
       />
       <ConnectSection
         head={false}
-        items={AGENT_CONNECT_ITEMS}
-        onPick={(item) => setParams({ source: item.id })}
-        sdkSlot={<SoonFrameworks items={SOON_FRAMEWORKS} />}
+        items={pageItems}
+        onPick={pickSource}
+        sdkSlot={
+          <SdkFrameworks
+            liveItems={LIVE_FRAMEWORKS}
+            comingSoonItems={COMING_SOON_FRAMEWORKS}
+            onPick={pickSource}
+            readingNote={readingNote}
+          />
+        }
         uploadSlot={
-          <UploadDropZone onScanned={openScanned} disabled={drawerOpen} />
+          <UploadDropZone
+            onScanned={openScanned}
+            disabled={drawerOpen || !readingAvailable}
+            unavailableNote={readingNote}
+          />
         }
       />
       <SideDrawer open={drawerOpen} onClose={close} width={960}>
@@ -118,12 +157,22 @@ export default function ConnectAgentPage() {
             </Stack>
             <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
               {onPlatform ? (
-                <PlatformConnectFlow key={source} platform={source} />
+                <PlatformConnectFlow
+                  key={source}
+                  platform={source}
+                  prefillProjectId={prefillProjectId}
+                  prefillProjectName={prefillProjectName}
+                />
               ) : onUpload ? (
-                <UploadConnectFlow />
+                <UploadConnectFlow
+                  prefillProjectId={prefillProjectId}
+                  prefillProjectName={prefillProjectName}
+                />
               ) : (
                 <GitHubConnectFlow
                   outcome={params.get("github") || undefined}
+                  prefillProjectId={prefillProjectId}
+                  prefillProjectName={prefillProjectName}
                 />
               )}
             </Box>

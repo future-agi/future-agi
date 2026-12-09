@@ -140,17 +140,22 @@ describe("Scenarios tab", () => {
     expect(drawer.queryByText("on-time-cancel")).toBeNull();
   });
 
-  it("reads a drop the verdict counted within noise as moved, never Broke", async () => {
+  it("reads a drop the verdict counted within noise as Flaky with a trial-count tooltip, never Broke", async () => {
+    const user = userEvent.setup();
     const fix = structuredClone(byId("fix-ready-archive"));
     const winner = fix.candidates.find((c) => c.outcome === "winner");
     winner.verdict.must_pass_regressions = [];
     winner.verdict.must_pass_within_noise = ["on-time-cancel: escalated"];
     wrap(<FixScenariosTab fix={fix} />);
     const row = within(await screen.findByTestId("scenario-on-time-cancel"));
-    expect(row.getByText("Moved within noise")).toHaveStyle({
-      color: appTheme.palette.text.secondary,
-    });
+    const flaky = row.getByText("Flaky");
+    expect(flaky).toBeInTheDocument();
     expect(screen.queryByText("Broke")).toBeNull();
+    expect(screen.queryByText("Moved within noise")).toBeNull();
+    await user.hover(flaky);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /within normal noise/,
+    );
     // Not sorted as Broke: it leads only because nothing broke.
     expect(rowIds()[0]).toBe("scenario-on-time-cancel");
   });

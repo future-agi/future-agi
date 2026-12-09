@@ -7,7 +7,9 @@
 // (Sub-goal) — not by the derivation kind they fell out of.
 
 import { ROW_HEIGHT } from "src/theme/sizes";
+import { paths } from "src/routes/paths";
 import { subTasksFor } from "src/api/simulate-environments/_fixtures/contract";
+import { observeHref } from "../../evidence/evidence.constants";
 
 // Table row height, as the Display menu names it: the least a row takes (as
 // the trace tables do, so short texts change too), how many lines a text cell
@@ -21,6 +23,8 @@ export const ROW_HEIGHTS = {
 
 // Toolbar buttons are the theme's small secondary buttons; this only keeps a
 // label on one line and the button from shrinking.
+export const SCENARIO_TOOLBAR_COMPACT = "@container (max-width: 940px)";
+
 export const scenarioToolbarButtonSx = { whiteSpace: "nowrap", flexShrink: 0 };
 
 export const MAX_TAG_LENGTH = 64;
@@ -29,6 +33,8 @@ export const SCENARIO_TAGS_COPY = {
   tag: "Tag",
   tagTip: "Add or remove a tag on the selected scenarios",
   bulkTitle: (n) => `Tag ${n} scenario${n === 1 ? "" : "s"}`,
+  noNewVersion: "No new version",
+  undo: "Undo",
   search: "Search tags",
   add: "Add",
   remove: "Remove",
@@ -43,7 +49,7 @@ export const SCENARIO_TAGS_COPY = {
 };
 
 export const SCENARIOS_COPY = {
-  searchPlaceholder: "Search scenarios by name, task or use case…",
+  searchPlaceholder: "Search scenarios…",
   addLabel: "Add scenarios",
   addShortLabel: "Add",
   editLabel: "Edit scenario",
@@ -52,8 +58,10 @@ export const SCENARIOS_COPY = {
   editNamed: (name) => `Edit ${name || "scenario"}`,
   removeNamed: (name) => `Remove ${name || "scenario"} from this environment`,
   // A composition's suite is a sealed release: each change is proved and saved as a new version.
-  compositionEditHint: "Change these scenarios in the chat; each change is saved as a new version of the suite.",
+  compositionEditHint:
+    "Change these scenarios in the chat; each change is saved as a new version of the suite.",
   removeArchived: "Archived scenarios don't run. Restore it to remove it.",
+  mustPassArchived: "Restore this scenario before changing must-pass.",
   deleteArchived: "Archived scenarios don't run. Restore them to delete them.",
   filterLabel: "Filter",
   filterTitle: "Filter by use case",
@@ -69,7 +77,10 @@ export const SCENARIOS_COPY = {
   emptyTitle: "No scenarios yet",
   emptyBody:
     "Scenarios are normally derived from your agent when the environment is built.",
-  critical: "Critical: a failure here is a release blocker",
+  critical: "Must-pass: a failure here blocks shipping",
+  mustPassColumn: "Must pass",
+  organise: "Organise",
+  editInChat: "Edit in chat",
   briefTip: "What the caller is told to do",
   batchSystem: "System",
   batchBuilt: (who) => `${who} built the environment`,
@@ -99,10 +110,14 @@ export const LIFECYCLE_COPY = {
   legacyHover:
     "Saved before checks were recorded, so nothing proved its checks can fail.",
   counts: ({
-    proved = 0,
     kept_as_written: kept = 0,
     not_proved: notProved = 0,
-  }) => `${proved} proved · ${kept} kept as written · ${notProved} not proved`,
+  }) => {
+    const parts = [];
+    if (kept > 0) parts.push(`${kept} kept as written`);
+    if (notProved > 0) parts.push(`${notProved} not proved`);
+    return parts.join(" · ");
+  },
   countsLegacy: (n) => ` · ${n} without a wrong-way example`,
   // Archived scenarios are left out of the list, so the count is also the way to them.
   countsArchived: (n) => `${n} archived`,
@@ -146,6 +161,7 @@ export const LIFECYCLE_COPY = {
     rowHint: "Being proved now. Its state updates when Validate finishes.",
     failed: (reason) =>
       `Validate didn't finish${reason ? `: ${reason.replace(/\.$/, "")}` : ""}. Nothing changed; scenarios keep their state.`,
+    unavailable: "Validation isn't available for this environment right now.",
     startFailed: "Couldn't start the validation. Try again.",
     tryAgain: "Try again",
   },
@@ -246,10 +262,20 @@ export const unsavedCheckboxProps = (row) =>
 
 export const SCENARIO_SOURCE_CHIP = {
   authoring: "Derived",
+  derived: "Derived",
   extend: "Extended",
   chat: "Chat",
   manual: "By hand",
   nudge: "Rebuild",
+  rebuild: "Rebuild",
+  session: "Session",
+  call: "Call",
+  trace: "Trace",
+  transcript: "Transcript",
+  dataset: "Dataset",
+  epoch: "Epoch",
+  release: "Release",
+  backfill: "Backfill",
 };
 
 const newestOf = (versions) =>
@@ -272,10 +298,50 @@ export const scenarioBatch = (suiteVersions) => {
   };
 };
 
-export const rowSourceLabel = (row, batch) =>
-  batch?.only && !isUnsavedAddition(row)
-    ? SCENARIO_SOURCE_CHIP[batch.version?.origin] || null
-    : null;
+const evidenceOriginLabel = (origin) => {
+  const kind = origin?.source_kind;
+  if (!kind) return null;
+  if (kind === "error_feed")
+    return origin.issue_cluster_id
+      ? `From ${origin.issue_cluster_id}`
+      : "Error Feed";
+  if (kind === "failing_case")
+    return origin.run_number
+      ? `From Run #${origin.run_number}`
+      : "Failing case";
+  if (kind === "dataset") return "Dataset";
+  if (kind === "transcript") return "Transcript";
+  if (kind === "session" || kind === "trace" || kind === "call")
+    return "Observe";
+  return null;
+};
+
+export const evidenceOriginHref = (origin, envId = null) => {
+  const kind = origin?.source_kind;
+  if (!kind) return null;
+  if (kind === "error_feed" && origin.issue_cluster_id)
+    return paths.dashboard.errorFeed.detail(origin.issue_cluster_id);
+  if (kind === "failing_case" && envId)
+    return paths.dashboard.simulate.environments.workspaceTab(envId, "runs");
+  if (
+    (kind === "session" || kind === "trace" || kind === "call") &&
+    origin.issue_project_id &&
+    origin.source_ids?.[0]
+  ) {
+    return observeHref(origin.issue_project_id, kind, {
+      source_id: origin.source_ids[0],
+    });
+  }
+  return null;
+};
+
+export const rowSourceLabel = (row, batch) => {
+  const fromEvidence = evidenceOriginLabel(row?.evidenceOrigin);
+  if (fromEvidence) return fromEvidence;
+  if (isUnsavedAddition(row)) return null;
+  const sourceKey = batch?.only ? batch.version?.origin : row?.batch?.source;
+  return (sourceKey && SCENARIO_SOURCE_CHIP[sourceKey]) || null;
+};
 
 // The three axes a reader scans scenarios by. The trace table on the run view
 // uses the same three, so a scenarios-tab "Persona" bucket matches the trace
@@ -312,15 +378,24 @@ export const deriveUseCase = (row) => {
   }
   if (id.includes("-rule-")) {
     const short = title.split(/[.:]/)[0].slice(0, 42).trim();
-    return { id: `rule:${short.toLowerCase()}`, label: short || "Rule enforcement" };
+    return {
+      id: `rule:${short.toLowerCase()}`,
+      label: short || "Rule enforcement",
+    };
   }
   if (id.includes("-trap-")) {
     const table = title.split(":")[0].trim();
-    if (table) return { id: `trap:${table.toLowerCase()}`, label: `${humanize(table)} data` };
+    if (table)
+      return {
+        id: `trap:${table.toLowerCase()}`,
+        label: `${humanize(table)} data`,
+      };
     return { id: "trap:other", label: "Data traps" };
   }
-  if (id.includes("-adversarial-")) return { id: `adv:${title.toLowerCase()}`, label: title || "Adversarial" };
-  if (id.includes("-edge-")) return { id: `edge:${title.toLowerCase()}`, label: title || "Edge case" };
+  if (id.includes("-adversarial-"))
+    return { id: `adv:${title.toLowerCase()}`, label: title || "Adversarial" };
+  if (id.includes("-edge-"))
+    return { id: `edge:${title.toLowerCase()}`, label: title || "Edge case" };
   return { id: "other", label: "Other" };
 };
 
@@ -338,7 +413,10 @@ export const groupKeyOf = (row, mode, env) => {
     const subs = subTasksFor(row, env);
     const first = subs?.[0]?.label;
     if (!first) return { id: "subgoal:none", label: "No sub-goals" };
-    const slug = first.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    const slug = first
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
     return { id: `subgoal:${slug}`, label: first };
   }
   return deriveUseCase(row);
@@ -348,7 +426,8 @@ export const groupScenarios = (rows, mode = "goal", env) => {
   const buckets = new Map();
   (rows || []).forEach((r) => {
     const key = groupKeyOf(r, mode, env);
-    if (!buckets.has(key.id)) buckets.set(key.id, { id: key.id, label: key.label, rows: [] });
+    if (!buckets.has(key.id))
+      buckets.set(key.id, { id: key.id, label: key.label, rows: [] });
     buckets.get(key.id).rows.push(r);
   });
   // Bigger groups first — the tail of one-off adversarial/edge titles shouldn't

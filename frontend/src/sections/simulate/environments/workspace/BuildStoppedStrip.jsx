@@ -13,6 +13,7 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useRetryBuild } from "src/api/simulate-environments/retryBuild";
+import { LogExcerpt } from "src/sections/simulate/components/logs";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import ViewerLock from "../components/ViewerLock";
 import useSimulationAccess from "../hooks/useSimulationAccess";
@@ -27,8 +28,6 @@ import {
   stopSentence,
 } from "./buildSteps";
 import { BUILD_STOPPED_COPY as C, WORKSPACE_COPY } from "./workspace.constants";
-
-const MONO = "ui-monospace, Menlo, monospace";
 
 const linkSx = {
   typography: "s3",
@@ -53,6 +52,8 @@ export default function BuildStoppedStrip({
   readsAgent,
   designApproved,
   agentId,
+  buildLog = null,
+  onOpenLogs,
 }) {
   const [open, setOpen] = useState(false);
   const { canEdit } = useSimulationAccess();
@@ -60,7 +61,8 @@ export default function BuildStoppedStrip({
   const kind = stopCase(status, step);
   const failure = status?.failure;
   const retryFrom = status?.retry_from || null;
-  const log = logOf(kind, failure);
+  const rawDetailText = logOf(kind, failure);
+  const hasDetails = Boolean(rawDetailText || buildLog);
   const spent = spentLine(credits);
   const onRetry = () =>
     retry.mutate(undefined, {
@@ -116,7 +118,7 @@ export default function BuildStoppedStrip({
               {[keptLine(step, counts, { designApproved, retryFrom }), spent]
                 .filter(Boolean)
                 .join(" ")}
-              {log && (
+              {hasDetails && (
                 <>
                   {" · "}
                   <Link
@@ -175,7 +177,7 @@ export default function BuildStoppedStrip({
           })}
         />
 
-        <Collapse in={open && Boolean(log)} unmountOnExit>
+        <Collapse in={open && hasDetails} unmountOnExit>
           <Box
             sx={{
               borderTop: "1px solid",
@@ -184,37 +186,16 @@ export default function BuildStoppedStrip({
               py: 1.25,
             }}
           >
-            <Typography
-              sx={{ typography: "s3", color: "text.tertiary", mb: 0.75 }}
-            >
-              {C.logTitle(step.label, step.no, BUILD_STEP_TOTAL)}
-            </Typography>
-            <Box
-              sx={{
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: "6px",
-                bgcolor: "background.neutral",
-                px: 1.5,
-                py: 1,
-                maxHeight: 200,
-                overflow: "auto",
-              }}
-            >
-              <Typography
-                component="pre"
-                sx={{
-                  typography: "s3",
-                  fontFamily: MONO,
-                  color: "text.primary",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                  m: 0,
-                }}
-              >
-                {log}
-              </Typography>
-            </Box>
+            <LogExcerpt
+              log={buildLog}
+              onViewAll={onOpenLogs}
+              fallbackText={rawDetailText || null}
+              fallbackHeading={C.logTitle(
+                step.label,
+                step.no,
+                BUILD_STEP_TOTAL,
+              )}
+            />
           </Box>
         </Collapse>
       </Box>
@@ -250,4 +231,6 @@ BuildStoppedStrip.propTypes = {
   readsAgent: PropTypes.bool,
   designApproved: PropTypes.bool,
   agentId: PropTypes.string,
+  buildLog: PropTypes.object,
+  onOpenLogs: PropTypes.func,
 };

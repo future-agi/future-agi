@@ -154,6 +154,19 @@ describe("Copy for coding agent on the Epoch page's ⋯ menu", () => {
     return user;
   }
 
+  it("is not on the menu for paid/engine Epochs even when the setting is on (A14)", async () => {
+    await openMenu(structuredClone(fixtureFixRun("fix-ready-archive")));
+    expect(screen.getByText("Copy epoch ID")).toBeInTheDocument();
+    expect(screen.queryByText("Copy for coding agent")).not.toBeInTheDocument();
+    expect(briefCalls()).toHaveLength(0);
+  });
+
+  it("is not on the menu for failed engine Epochs (A14)", async () => {
+    await openMenu(structuredClone(fixtureFixRun("fix-failed")));
+    expect(screen.getByText("Copy epoch ID")).toBeInTheDocument();
+    expect(screen.queryByText("Copy for coding agent")).not.toBeInTheDocument();
+  });
+
   it("is not on the menu, and reads no brief, while the setting is off", async () => {
     caps.codingAgent = false;
     await openMenu();
@@ -478,10 +491,10 @@ describe("The candidates table of an attempt", () => {
     state: "no_improvement",
     candidates: [
       {
-        ...fix.candidates[0],
+        ...fix.candidates?.[0],
         outcome: "rejected",
         verdict: {
-          ...fix.candidates[0].verdict,
+          ...fix.candidates?.[0].verdict,
           accepted: false,
           target_pass_rate: [0.25, 0.92],
           held_back_pass_rate: [0.25, 0.25],

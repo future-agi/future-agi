@@ -56,6 +56,52 @@ class TestRunEntrySpan:
         assert entry.config_hash and len(entry.config_hash) == 64
         assert entry.error is False
 
+    def test_published_code_evaluator_without_a_model_passes(
+        self,
+        auth_client,
+        observation_span,
+        custom_eval_config,
+        eval_task,
+        stub_cost_log,
+    ):
+        """Publishing a code evaluator without a model stores the default LLM
+        model on V1. The span run must still build the real code evaluator and
+        record a pass, not an error from an unexpected ``model`` argument."""
+        from model_hub.models.evals_metric import EvalTemplateVersion
+
+        response = auth_client.post(
+            "/model-hub/eval-templates/create-v2/",
+            {
+                "name": "qa-code",
+                "eval_type": "code",
+                "code": "def evaluate(**kwargs):\n    return True\n",
+                "code_language": "python",
+                "output_type": "pass_fail",
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.data
+        template = EvalTemplate.no_workspace_objects.get(
+            id=response.data["result"]["id"]
+        )
+        default_version = EvalTemplateVersion.objects.get_default(template)
+        assert default_version.model == "turing_large"
+        CustomEvalConfig.objects.filter(id=custom_eval_config.id).update(
+            eval_template=template
+        )
+        entry = _span_entry(eval_task, observation_span, custom_eval_config)
+
+        with patch(
+            "agentic_eval.core_evals.fi_evals.function.functions.CodeExecution.execute",
+            return_value={"status": "success", "data": True},
+        ) as execute:
+            assert run_entry(entry) == EvalEntryStatus.COMPLETED
+
+        execute.assert_called_once()
+        entry.refresh_from_db()
+        assert entry.error is False
+        assert entry.output_bool is True
+
     def test_completed_dispatches_clustering(
         self,
         observation_span,

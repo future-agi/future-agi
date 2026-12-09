@@ -1,4 +1,9 @@
 import { visibleScenarioTest } from "./reviewedScenarioText";
+import { normalizeContainerImage } from "./containerImageWorlds";
+import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
 import { environmentName } from "src/pages/dashboard/harness/harnessShared";
 import {
   buildStatusFor,
@@ -122,6 +127,7 @@ export const toScenarioRow = (row) => ({
   callActors: Array.isArray(row?.actors) ? row.actors : [],
   // {code, message} when the scenario cannot work as set, else null.
   doorProblem: row?.door_problem,
+  evidenceOrigin: row?.evidence_origin ?? null,
 });
 
 // evaluations.selected[] → the applied-eval rows useAppliedEvals/EvalRow read.
@@ -223,6 +229,9 @@ export function harnessDetailToEnvironment(detail) {
     source: settings.source ?? null,
     agentMode: settings.agent?.mode ?? null,
     connector: settings.agent?.connector ?? null,
+    allowProductionScenarios: settings.allow_production_scenarios ?? true,
+    workspaceId: settings.workspace_id ?? null,
+    containerImage: normalizeContainerImage(overview.container_image),
     // Real per-table field types, when ALK read them from source. Empty for
     // provider agents, which have none.
     dataSchema: withoutTables(contract?.data_schema, internalTables),
@@ -270,8 +279,17 @@ export function harnessDetailToEnvironment(detail) {
       seedServices: services?.length ? "real" : "mock",
       scenarios: detail.scenarios?.length ? "real" : "mock",
     },
-    // A composition is assembled from sealed releases and has no contract of its own.
-    detailReady: contract != null || detail.composition != null,
+    benchmarkRelease: benchmarkReleaseFromApi(
+      overview?.benchmark_release ?? detail.benchmark_release,
+    ),
+    upstreamUpdate: upstreamUpdateFromApi(
+      overview?.upstream_update ?? detail.upstream_update,
+    ),
+    // A composition or locked public benchmark is assembled from a sealed release and has no contract of its own.
+    detailReady:
+      contract != null ||
+      detail.composition != null ||
+      (overview?.benchmark_release ?? detail.benchmark_release) != null,
   };
 
   const scenarios = Array.isArray(detail.scenarios)

@@ -118,12 +118,17 @@ def scheduled():
 
 @pytest.fixture
 def no_adoption(monkeypatch):
-    def refuse(_version):
-        raise AssertionError("legacy credentials must never be adopted")
+    # Assert the outcome at the model boundary, independent of the writer used.
+    original = ProviderCredentials.save
 
-    monkeypatch.setattr(
-        "simulate.services.agent_definition._adopt_legacy_credentials", refuse
-    )
+    def check(row, *args, **kwargs):
+        if row.agent_version_id and not row._state.adding:
+            assert not ProviderCredentials.objects.filter(
+                pk=row.pk, agent_version__isnull=True
+            ).exists()
+        return original(row, *args, **kwargs)
+
+    monkeypatch.setattr(ProviderCredentials, "save", check)
 
 
 def _store_secrets(organization, environment):
@@ -987,6 +992,7 @@ class TestPreflight:
         scan = {
             "api_keys": [],
             "detected_connectors": ["livekit"],
+            "optional_api_keys": [],
             "required_files": [],
             "scanned_files": 7,
         }
@@ -1182,7 +1188,11 @@ class TestPreflight:
             _a1(environment),
             environment,
             source={"kind": "remote", "endpoint": "https://agent.example.test/talk"},
-            agent_payload={"connector": "livekit", "mode": "connect_only"},
+            agent_payload={
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {"agent_name": "front-desk", "target_system_prompt": "Help."},
+            },
             trigger="push",
         )
         assert _side(a2).source_kind == "livekit"
@@ -2804,9 +2814,20 @@ class TestErrorTrackerScrubbing:
             connected_agent_connection: ("secret_values",),
             staged_files_view: ("secret_content", "secret_document"),
         }
+
+        def local_names(code):
+            # Python 3.11 keeps comprehensions in nested code objects; 3.12 inlines them.
+            from types import CodeType
+
+            found = {*code.co_varnames, *code.co_cellvars}
+            for constant in code.co_consts:
+                if isinstance(constant, CodeType):
+                    found.update(local_names(constant))
+            return found
+
         for function, names in holders.items():
             code = function.__code__
-            assert set(names) <= {*code.co_varnames, *code.co_cellvars}, function
+            assert set(names) <= local_names(code), function
             assert all(_is_sensitive_key(name) for name in names), names
         for function in (HostedHarnessProvider.rerun_saved, stored_values_view):
             assert "value" not in function.__code__.co_varnames, function

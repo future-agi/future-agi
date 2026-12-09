@@ -25,17 +25,24 @@ class SaveMemoryTool(BaseTool):
     input_model = SaveMemoryInput
 
     def execute(self, params: SaveMemoryInput, context: ToolContext) -> ToolResult:
+        from ee.falcon_ai.memory_access import (
+            SHARED_MEMORY_WRITE_DENIED,
+            can_change_shared_memory,
+        )
         from ee.falcon_ai.models import FalconMemory
+        from ee.falcon_ai.workspace_scope import scoped_workspace
 
-        memory, created = FalconMemory.objects.update_or_create(
-            workspace=context.workspace,
+        workspace = scoped_workspace(context)
+        if not can_change_shared_memory(context.user, workspace):
+            return ToolResult.permission_denied(SHARED_MEMORY_WRITE_DENIED)
+
+        _, created = FalconMemory.save_value(
+            organization=context.organization,
+            workspace=workspace,
             key=params.key,
-            defaults={
-                "value": params.value,
-                "source": "agent",
-                "organization": context.organization,
-                "created_by": context.user,
-            },
+            value=params.value,
+            source="agent",
+            user=context.user,
         )
         action = "Saved" if created else "Updated"
         return ToolResult(

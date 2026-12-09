@@ -9,7 +9,7 @@ Covers the review fixes on TH-6388:
 """
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -171,3 +171,191 @@ class TestNestedListResultReasonExtraction:
 
         assert score == 0.72
         assert reason == "nested_reason"
+
+
+# ── A refused eval is "not measured", never 0.0 ─────────────────────────────
+
+
+def _refusal():
+    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+    return InputTooLargeNotSent()
+
+
+class _NamedEvalConfig:
+    def __init__(self, name):
+        self.name = name
+        self.eval_template = _eval_template(
+            output="score", output_type_normalized="percentage", name=name
+        )
+        self.mapping = {"output_text": "output"}
+        self.config = {}
+
+
+class _RefusingEvalClass:
+    """The eval class the fallback would instantiate; it refuses, as the real one would."""
+
+    runs = 0
+
+    def __init__(self, **config):
+        pass
+
+    def run(self, **mapping):
+        type(self).runs += 1
+        raise _refusal()
+
+
+def _evaluator_with(configs):
+    ev = _direct_evaluator()
+    ev.user_eval_configs = configs
+    ev.template_variables = None
+    ev.initial_agent_prompt = ""
+    ev.max_parallel_evals = 2
+    return ev
+
+
+@pytest.fixture
+def refusing_eval_class(monkeypatch):
+    import agentic_eval.core_evals.fi_evals as fi_evals
+
+    _RefusingEvalClass.runs = 0
+    monkeypatch.setattr(fi_evals, "LlmEvaluator", _RefusingEvalClass, raising=False)
+    return _RefusingEvalClass
+
+
+def _fake_run_eval_func(**kwargs):
+    if kwargs["template"].name == "refused_eval":
+        raise _refusal()
+    if kwargs["template"].name == "broken_eval":
+        raise ValueError("runner boom")
+    return {"output": 1.0, "reason": "good"}
+
+
+def _evaluate(configs, run_eval_func=_fake_run_eval_func):
+    from ee.agenthub.fix_your_agent.direct_evaluator import DirectEvaluator
+
+    runner = MagicMock(side_effect=run_eval_func)
+    with (
+        patch("model_hub.views.utils.evals.run_eval_func", runner),
+        patch(
+            "model_hub.models.evals_metric.EvalTemplate.objects.get",
+            side_effect=Exception("skip DB fetch"),
+        ),
+        patch.object(
+            DirectEvaluator,
+            "_call_llm_async",
+            AsyncMock(return_value="the answer"),
+        ),
+    ):
+        results = _evaluator_with(configs).evaluate(
+            [{"agent_prompt": "Answer {q}", "input": {"q": "why"}}]
+        )
+    return results, runner
+
+
+@pytest.mark.unit
+@pytest.mark.requires_ee
+class TestRefusedEvalIsNotMeasured:
+    def test_refused_eval_is_left_out_of_the_average(self, refusing_eval_class):
+        (result,), runner = _evaluate(
+            [_NamedEvalConfig("measured_eval"), _NamedEvalConfig("refused_eval")]
+        )
+
+        refusal_text = str(_refusal())
+        not_measured = f"Not measured: refused_eval ({refusal_text})"
+        assert result.measured is True
+        assert result.score == 1.0
+        # The refused eval keeps its place: scores match evals by position.
+        assert result.metadata["individual_scores"] == [
+            (1.0, "good"),
+            (None, not_measured),
+        ]
+        assert result.metadata["not_measured"] == [
+            {"eval": "refused_eval", "reason": refusal_text, "position": 1}
+        ]
+        assert result.reason == f"good; {not_measured}"
+        assert runner.call_count == 2
+        assert refusing_eval_class.runs == 0
+
+    def test_a_refused_eval_between_two_keeps_the_last_in_its_place(
+        self, refusing_eval_class
+    ):
+        (result,), _ = _evaluate(
+            [
+                _NamedEvalConfig("first_eval"),
+                _NamedEvalConfig("refused_eval"),
+                _NamedEvalConfig("last_eval"),
+            ]
+        )
+
+        scores = result.metadata["individual_scores"]
+        assert [score for score, _ in scores] == [1.0, None, 1.0]
+        assert [item["position"] for item in result.metadata["not_measured"]] == [1]
+        assert result.score == 1.0
+
+    def test_a_row_with_every_eval_refused_is_kept_not_measured(
+        self, refusing_eval_class
+    ):
+        refusal_text = str(_refusal())
+        (result,), runner = _evaluate([_NamedEvalConfig("refused_eval")])
+
+        # Returned, not raised: the rest of the pass goes on without it.
+        assert result.measured is False
+        assert result.metadata["not_measured"] == [
+            {"eval": "refused_eval", "reason": refusal_text, "position": 0}
+        ]
+        assert result.metadata["individual_scores"] == [
+            (None, f"Not measured: refused_eval ({refusal_text})")
+        ]
+        assert result.reason == f"Not measured: refused_eval ({refusal_text})"
+        assert runner.call_count == 1
+        assert refusing_eval_class.runs == 0
+
+    def test_runner_refusal_is_not_sent_to_the_fallback(self, refusing_eval_class):
+        from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+        runner = MagicMock(side_effect=_refusal())
+        with (
+            patch("model_hub.views.utils.evals.run_eval_func", runner),
+            patch(
+                "model_hub.models.evals_metric.EvalTemplate.objects.get",
+                side_effect=Exception("skip DB fetch"),
+            ),
+            pytest.raises(InputTooLargeNotSent),
+        ):
+            _direct_evaluator()._run_eval_with_config(
+                _NamedEvalConfig("refused_eval"), {}, "output_text", "prompt"
+            )
+
+        assert runner.call_count == 1
+        assert refusing_eval_class.runs == 0
+
+    def test_fallback_refusal_is_raised_not_scored(self, refusing_eval_class):
+        from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+        template = _eval_template(output="score", output_type_normalized="percentage")
+        with pytest.raises(InputTooLargeNotSent):
+            _direct_evaluator()._run_eval_direct(template, {"output_text": "x"})
+
+        assert refusing_eval_class.runs == 1
+
+    def test_other_errors_still_fall_back_and_score_zero(self, monkeypatch):
+        import agentic_eval.core_evals.fi_evals as fi_evals
+
+        fallback = MagicMock()
+        fallback.return_value.run.side_effect = ValueError("fallback boom")
+        monkeypatch.setattr(fi_evals, "LlmEvaluator", fallback, raising=False)
+
+        (result,), runner = _evaluate(
+            [_NamedEvalConfig("measured_eval"), _NamedEvalConfig("broken_eval")]
+        )
+
+        assert result.score == 0.5
+        assert result.reason == "good; fallback boom"
+        assert result.metadata["individual_scores"] == [
+            (1.0, "good"),
+            (0.0, "fallback boom"),
+        ]
+        assert "not_measured" not in result.metadata
+        assert runner.call_count == 2
+        assert fallback.return_value.run.call_count == 1

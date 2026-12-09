@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 
@@ -21,6 +21,7 @@ import { fixName } from "./fixRunView";
 // epoch it retries, here and on the issue page. A viewer sees why they can't.
 export default function RetryButton({ fix }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { canRun } = useSimulationAccess();
   const retry = useRetryFixRun(fix);
   if (fix.state !== "failed" || !fix.retryable) return null;
@@ -40,6 +41,7 @@ export default function RetryButton({ fix }) {
                   fix.environment_id,
                   next.id,
                 ),
+                location.state ? { state: location.state } : undefined,
               ),
             onError: (e) =>
               enqueueSnackbar(

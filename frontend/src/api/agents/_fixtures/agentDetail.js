@@ -112,11 +112,16 @@ export const ENVIRONMENT_RUN = {
   outcome_status: "failed",
   pass_rate: 30,
   scored: 10,
-  // The run's trial pass as its header and the environment's runs list read it: one trial errored.
+  // The run's pass rate as its run page and compare read it: 3 of the 10 calls that passed or failed.
+  graded_passed: 3,
+  graded_measured: 10,
+  graded_pass_rate: 30,
+  // The run's trial reliability: one trial was inconclusive, and one failed trial that did not start from the seed is
+  // left out, so it reads 3 of 9.
   trials_passed: 3,
   trials_evaluated: 9,
   trials_inconclusive: 1,
-  trials_excluded_not_comparable: 0,
+  trials_excluded_not_comparable: 1,
   trial_pass_rate: 33.33,
   started_at: "2026-10-14T11:58:53.368130+00:00",
   completed_at: "2026-10-14T12:27:36.569945+00:00",
@@ -139,6 +144,9 @@ export const SIMULATE_RUN = {
   outcome_status: "running",
   pass_rate: null,
   scored: 0,
+  graded_passed: 0,
+  graded_measured: 0,
+  graded_pass_rate: null,
   trials_passed: 0,
   trials_evaluated: 0,
   trials_inconclusive: 0,

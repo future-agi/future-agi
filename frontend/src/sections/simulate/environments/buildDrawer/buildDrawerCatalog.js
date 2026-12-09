@@ -26,7 +26,7 @@ export const CODE_SECTIONS = [
   {
     id: "sdk",
     title: "Through our SDK",
-    line: "Add a few lines where the agent runs. No repository access needed.",
+    line: "Upload your agent folder with @future-agi/cli or the futureagi Python SDK, or connect any agent via GitHub or folder upload.",
   },
   {
     id: "upload",
@@ -41,6 +41,12 @@ const FRAMEWORKS = [
     "langgraph",
     "LangGraph",
     { icon: "simple-icons:langgraph" },
+    "langchain python",
+  ],
+  [
+    "langchain",
+    "LangChain",
+    { icon: "simple-icons:langchain" },
     "langchain python",
   ],
   [
@@ -92,6 +98,12 @@ const FRAMEWORKS = [
     "Pydantic AI",
     { icon: "simple-icons:pydantic" },
     "pydantic python",
+  ],
+  [
+    "deepagents",
+    "Deep Agents",
+    { icon: "solar:layers-minimalistic-linear" },
+    "deep agents deepagents langchain python",
   ],
   ["agno", "Agno", { icon: "fagi:agno" }, "python team"],
   [
@@ -212,9 +224,9 @@ const ALL_CATALOG_ITEMS = [
   hosted(
     "vapi",
     "Vapi",
-    ["voice", "chat"],
+    ["voice"],
     { logo: "vapi" },
-    "Add your Vapi API key, then pick the assistant · Voice and chat",
+    "Add your Vapi API key, then pick the assistant · Voice",
     "voice phone assistant",
     { panel: "hosted", flush: true, preset: { voice: "vapi", chat: null } },
   ),
@@ -383,5 +395,10 @@ export function searchCatalog(items, query) {
 export function connectItemsFor(modality, items = CATALOG_ITEMS) {
   if (!modality) return items;
   const channel = modality === "voice" ? "voice" : "chat";
-  return items.filter((it) => !it.channels || it.channels.includes(channel));
+  // A way whose preset has no connector for the channel (Vapi chat) can't bring one.
+  return items.filter(
+    (it) =>
+      (!it.channels || it.channels.includes(channel)) &&
+      it.setup?.preset?.[channel] !== null,
+  );
 }

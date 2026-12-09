@@ -29,6 +29,18 @@ describe("frontend runtime environment contract", () => {
     },
   );
 
+  // Read by src/sections/skills/utils/origin.js for the skill and context install commands.
+  it("exposes VITE_PUBLIC_API_ORIGIN through the container entrypoint", () => {
+    expect(containerEntrypointSource).toMatch(/^VITE_PUBLIC_API_ORIGIN$/m);
+  });
+
+  // Read by src/config-global.js (runtime first, then the build), so an image
+  // built without the reCAPTCHA site key can still be given one.
+  it("exposes and documents VITE_GOOGLE_SITE_KEY", () => {
+    expect(containerEntrypointSource).toMatch(/^VITE_GOOGLE_SITE_KEY$/m);
+    expect(exampleEnvironmentSource).toMatch(/^VITE_GOOGLE_SITE_KEY=/m);
+  });
+
   it.each(runtimeNames)("documents %s in the example environment", (name) => {
     expect(exampleEnvironmentSource).toMatch(new RegExp(`^${name}=`, "m"));
   });

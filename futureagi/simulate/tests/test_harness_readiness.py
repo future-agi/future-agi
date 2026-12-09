@@ -1032,6 +1032,184 @@ class TestPairs:
         )
         assert runs.count() == before
 
+    def test_a_run_committed_after_readiness_was_read_does_not_refuse_another(
+        self, user, workspace, storage, monkeypatch
+    ):
+        """Two Runs of one pairing with different keys: the one whose readiness was
+        read before the other committed is still created."""
+        from simulate.services import hosted_harness
+        from simulate.tests.test_harness_versioning_runs import NAMES, _key
+
+        environment = _environment(user, workspace, storage, "rd-sibling-run")
+        _certify(environment, storage)
+        runs = HostedHarnessJob.no_workspace_objects.filter(environment=environment)
+        before = runs.count()
+        keys = [_key(NAMES[0])]
+        planned_b = hosted_harness._readiness_plan(
+            environment, rerun_of=None, picks=None, scenario_keys=keys, trials=1
+        )
+        assert planned_b is not None and planned_b.plan is not None
+        pairing = _pairing(environment)
+        bundle = harness_readiness.pair_bundle(pairing)
+        revision = harness_readiness.evidence_revision(pairing, bundle)
+        report_key = report_module._report_key(pairing, bundle)
+
+        first = _run(environment, keys, key="a")
+
+        # The report is read again; what decides hold-back did not change.
+        assert report_module._report_key(pairing, bundle) != report_key
+        assert harness_readiness.evidence_revision(pairing, bundle) == revision
+        monkeypatch.setattr(
+            hosted_harness, "_readiness_plan", lambda *args, **kwargs: planned_b
+        )
+
+        second = _run(environment, keys, key="b")
+
+        assert second.id != first.id
+        assert runs.count() == before + 2
+
+    def test_a_sibling_run_saving_its_state_does_not_refuse_a_run(
+        self, user, workspace, storage, monkeypatch
+    ):
+        from simulate.services import hosted_harness
+        from simulate.tests.test_harness_versioning_runs import NAMES, _key
+
+        environment = _environment(user, workspace, storage, "rd-sibling-saved")
+        _certify(environment, storage)
+        keys = [_key(NAMES[0])]
+        first = _run(environment, keys, key="a")
+        real = hosted_harness._readiness_plan
+
+        def then_a_sibling_saves(*args, **kwargs):
+            planned = real(*args, **kwargs)
+            assert planned is not None and planned.plan is not None
+            HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+                updated_at=first.updated_at + timedelta(minutes=1)
+            )
+            return planned
+
+        monkeypatch.setattr(hosted_harness, "_readiness_plan", then_a_sibling_saves)
+
+        second = _run(environment, keys, key="b")
+
+        assert second.id != first.id
+
+    @pytest.mark.parametrize(
+        "note",
+        [
+            {"predates_cast": "sha256:" + "c" * 64},
+            {"sealed_cast": True},
+            {"source_digest": "sha256:" + "d" * 64},
+        ],
+        ids=["predates-cast", "sealed-cast", "source-digest"],
+    )
+    def test_a_sibling_launch_noting_the_bundle_does_not_refuse_a_run(
+        self, user, workspace, storage, monkeypatch, note
+    ):
+        """A sibling Run's first launch notes on the certificate what its archive
+        holds and moves the row's updated_at; the environment did not change."""
+        from simulate.services import hosted_harness
+        from simulate.tests.test_harness_versioning_runs import NAMES, _key
+
+        name = next(iter(note)).replace("_", "-")
+        environment = _environment(user, workspace, storage, f"rd-noted-{name}")
+        _certify(environment, storage)
+        runs = HostedHarnessJob.no_workspace_objects.filter(environment=environment)
+        before = runs.count()
+        real = hosted_harness._readiness_plan
+
+        def then_it_is_noted(*args, **kwargs):
+            planned = real(*args, **kwargs)
+            assert planned is not None and planned.plan is not None
+            bundle = _bundle(environment)
+            noted = HarnessAssembledBundle._base_manager.filter(id=bundle.id).update(
+                certificate={**(bundle.certificate or {}), **note},
+                updated_at=bundle.updated_at + timedelta(seconds=1),
+            )
+            assert noted == 1
+            return planned
+
+        monkeypatch.setattr(hosted_harness, "_readiness_plan", then_it_is_noted)
+
+        _run(environment, [_key(NAMES[0])], key=f"noted-{name}")
+
+        assert runs.count() == before + 1
+
+    def test_a_row_a_sibling_run_creates_pending_does_not_change_the_revision(
+        self, user, workspace, storage
+    ):
+        """No bundle row yet, then a sibling Run creates it pending: both read as
+        uncertified. Certifying it still changes the revision."""
+        environment, a2 = _with_a2(user, workspace, storage, "rd-row-created")
+        pairing = _pairing(environment, a2)
+        assert harness_readiness.pair_bundle(pairing) is None
+        revision = harness_readiness.evidence_revision(pairing)
+
+        # As a run's assembly creates it under the environment's lock.
+        HarnessAssembledBundle._base_manager.create(
+            job_id=environment.id,
+            assembly_key=assembly.bundle_key(
+                pairing.runtime, pairing.environment_version, pairing.suite_version
+            ),
+            organization_id=environment.organization_id,
+            agent_version_id=pairing.runtime.agent_version_id,
+            environment_version_id=pairing.environment_version.id,
+            suite_version_id=pairing.suite_version.id,
+            state=HarnessAssembledBundle.State.PENDING,
+        )
+
+        assert harness_readiness.pair_bundle(pairing) is not None
+        assert harness_readiness.evidence_revision(pairing) == revision
+        _certify(environment, storage, pairing=pairing)
+        assert harness_readiness.evidence_revision(pairing) != revision
+
+    @pytest.mark.parametrize("change", ["archived", "proved"])
+    def test_an_archive_or_a_proof_before_the_lock_still_refuses_the_run(
+        self, user, workspace, storage, monkeypatch, change
+    ):
+        from django.utils import timezone
+
+        from simulate.models import HarnessSuiteValidation, HostedHarnessScenario
+        from simulate.services import hosted_harness
+        from simulate.tests.test_harness_versioning_runs import NAMES, _key
+
+        environment = _environment(user, workspace, storage, f"rd-window-{change}")
+        _certify(environment, storage)
+        runs = HostedHarnessJob.no_workspace_objects.filter(environment=environment)
+        before = runs.count()
+        requested = _key(NAMES[0])
+        real = hosted_harness._readiness_plan
+
+        def then_it_changes(*args, **kwargs):
+            planned = real(*args, **kwargs)
+            assert planned is not None and planned.plan is not None
+            if change == "archived":
+                # Another scenario of the environment is archived.
+                changed = (
+                    HostedHarnessScenario.no_workspace_objects.filter(job=environment)
+                    .exclude(scenario_key=requested)
+                    .update(archived_at=timezone.now())
+                )
+            else:
+                changed = HarnessSuiteValidation.no_workspace_objects.filter(
+                    suite_version_id=environment.suite_version_id,
+                    environment_version_id=environment.environment_version_id,
+                ).update(updated_at=timezone.now() + timedelta(minutes=1))
+            assert changed >= 1
+            return planned
+
+        monkeypatch.setattr(hosted_harness, "_readiness_plan", then_it_changes)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _run(environment, [requested], key=f"window-{change}")
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "environment_not_ready",
+            409,
+        )
+        assert refused.value.retryable is True
+        assert runs.count() == before
+
 
 def _get(auth_client, environment_id, **params):
     return auth_client.get(f"{BASE}/{environment_id}/capabilities/", params)

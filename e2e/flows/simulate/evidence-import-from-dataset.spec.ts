@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { seedEnvironment } from '../../lib/environment-seed';
 
 // Coverage this flow does not claim, and what covers it instead:
@@ -14,7 +15,9 @@ import { seedEnvironment } from '../../lib/environment-seed';
 //   CreateEnvironmentTestDialog.test.jsx.
 // - The builder's draft and the add to the suite: as in SIM-E2E-003 and SIM-E2E-004, this stack
 //   starts no sandbox, so the draft POST is stubbed in the browser (FAKE below);
-//   test_evidence_drafts.py drafts a dataset import. The review's own layout: the review flows.
+//   test_evidence_drafts.py drafts a dataset import. With nothing drafted the drawer's Review
+//   stays disabled, so the review is reached as a person reaches it then: close the drafting
+//   view, Resume the import. The review's own layout: the review flows.
 //
 // Deliberate failures, one run per check; each run must fail on that check and no earlier one:
 // 1. tick the decoy row too in the drawer: the POST names three rows.
@@ -96,7 +99,8 @@ test(
         'choose Create environment test, pick the environment and Continue',
         "land in the environment's Add scenarios drawer on the dataset, with exactly the two rows ticked",
         "set chat to Caller's request and intent to Persona (expected is guessed as Expected outcome), pick the rows and create 2 drafts (drafting stubbed: no sandbox)",
-        "land on the Scenarios tab with the import's review open",
+        'see the drafting view stay in the drawer with nothing to review yet, and close it',
+        "resume the import from Draft imports: its review opens on the Scenarios tab",
         "edit one picked row's expected cell through the dataset API and read the import again",
       ],
       backendChecks: [
@@ -110,11 +114,10 @@ test(
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // Seeding + seven UI_READY browser steps (grid, two ticks, dialog, drawer, settings, review).
-    test.setTimeout(420_000);
-    // Hex, not base 36 or decimal: the redaction model reads base-36 letter runs as names and
-    // 13-digit runs as phone numbers, which would add findings the assertion below does not expect.
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(16)}`;
+    // Seeding + nine UI_READY browser steps (grid, two ticks, dialog, drawer, settings,
+    // drafting, strip, review).
+    test.setTimeout(480_000);
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const asks = [`e2e-ask-${suffix}-a`, `e2e-ask-${suffix}-b`];
     const decoy = `e2e-decoy-${suffix}`;
     const email = `e2e-${suffix}@example.com`;
@@ -226,6 +229,25 @@ test(
       const response = await answered;
       expect(response.status()).toBe(201);
       bundle = await response.json() as Bundle;
+      // The drafting view stays in the drawer; Review waits for a first draft, which this
+      // stack never makes.
+      const drafting = page.getByTestId('drafting-progress');
+      await expect(drafting).toBeVisible({ timeout: UI_READY });
+      await expect(drafting.getByRole('button', { name: 'Review 0 drafts' })).toBeDisabled();
+      await expect(page).not.toHaveURL(/[?&]import=/);
+      await onEnvironment();
+    });
+
+    await test.step('close the drafting view and resume the import', async () => {
+      // The drafting view's own Close, not SideDrawer's X beside it.
+      await page.getByTestId('drafting-progress').getByRole('button', { name: 'Close' }).click();
+      await expect(drawer).toBeHidden({ timeout: UI_READY });
+      // Closing ends the hand-off: add= and dataset= leave the URL.
+      await expect(page).toHaveURL(new RegExp(`/simulate/environments/${env}\\?tab=scenarios$`), { timeout: UI_READY });
+      // Status copy pinned from EVIDENCE_COPY.importStatus in evidence.constants.js.
+      const row = page.getByTestId(`draft-import-${bundle.id}`);
+      await expect(row).toContainText('waiting to be drafted', { timeout: UI_READY });
+      await row.getByRole('button', { name: 'Resume' }).click();
       await expect(page).toHaveURL(new RegExp(`/simulate/environments/${env}\\?tab=scenarios&import=${bundle.id}$`), { timeout: UI_READY });
       await expect(page.getByTestId('evidence-review')).toBeVisible({ timeout: UI_READY });
     });

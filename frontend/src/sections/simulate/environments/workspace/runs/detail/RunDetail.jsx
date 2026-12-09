@@ -7,11 +7,13 @@ import { alpha } from "@mui/material/styles";
 import {
   Alert,
   Box,
+  ButtonBase,
   Stack,
   Typography,
   Button,
   IconButton,
   Link,
+  Skeleton,
   Tab,
   Tooltip,
 } from "@mui/material";
@@ -38,6 +40,10 @@ import {
   useRerunCallsInRun,
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
+import {
+  formatRunCredits,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
 
 import SectionCard from "../../../components/SectionCard";
 import ViewerLock from "../../../components/ViewerLock";
@@ -57,7 +63,11 @@ import AddEvalsDrawer from "../../evals/AddEvalsDrawer";
 import RunTraceTable from "./trace/RunTraceTable";
 import CallDrawer from "./CallDrawer";
 import AllEvaluationsDrawer from "./AllEvaluationsDrawer";
+import RunCostDrawer from "./RunCostDrawer";
 import RunEvalDialogs from "./RunEvalDialogs";
+import StoppedAtLimitBanner from "./StoppedAtLimitBanner";
+import TestRepairedBanner from "./TestRepairedBanner";
+import { debugFailuresTooltip } from "./debugCostTooltip";
 import { useRunEvalActions } from "./useRunEvalActions";
 import FixMyAgentDrawer from "./fixmyagent/FixMyAgentDrawer";
 import OptimizationRunsList from "./fixmyagent/OptimizationRunsList";
@@ -73,17 +83,46 @@ import CodingAgentBriefDrawer from "./fixmyagent/CodingAgentBriefDrawer";
 import { FIX_WITH_CODING_AGENT_HINT } from "./fixmyagent/codingAgentBrief";
 import FixWithCodingAgentButton from "./fixmyagent/FixWithCodingAgentButton";
 import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/codingAgent";
+import { useHarnessRunReport } from "src/api/harness/releases";
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
+import { isCodeSource } from "../../overview/agentLine";
+import { formatAgentVersionLabel } from "../agentVersionLabel";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
+import RunAgainMenu from "./RunAgainMenu";
 import RunReport from "./RunReport";
+import RunLogsTab from "./RunLogsTab";
+import OfficialBenchmarkScoreCard from "./OfficialBenchmarkScoreCard";
+import { BENCHMARK_COPY } from "../../../benchmarks/benchmarkCopy";
 import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
+import EvaluateTab from "./evaluate/EvaluateTab";
 import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
+
+function BenchmarkRunOfficialScore({ envId, executionId, live }) {
+  const benchmarkReport = useHarnessRunReport(envId, executionId, null, {
+    live,
+  });
+  const officialBenchmarkScore =
+    benchmarkReport.data?.officialBenchmarkScore || null;
+  if (!officialBenchmarkScore) return null;
+  return (
+    <OfficialBenchmarkScoreCard
+      officialScore={officialBenchmarkScore}
+      sx={{ mt: 1.5, mb: 1.5 }}
+    />
+  );
+}
+
+BenchmarkRunOfficialScore.propTypes = {
+  envId: PropTypes.string,
+  executionId: PropTypes.string,
+  live: PropTypes.bool,
+};
 
 /**
  * The designer-style run/execution detail page.
@@ -100,6 +139,7 @@ export default function RunDetail({
   testId,
   executionId,
   onStartRun,
+  trialsInPlan = false,
   runStarting = false,
   creditBanner = null,
 }) {
@@ -114,10 +154,20 @@ export default function RunDetail({
     setTableHandoff((current) => ({ filters, seq: current.seq + 1 }));
     setTab("tasks");
   };
+  // Calls ticked in the table and handed to the Evaluate tab. Each hand-off gets
+  // a new seq, so it opens a fresh composer. Cleared once the person leaves that
+  // composer; another run is another page (the page is keyed by the run).
+  const [askFor, setAskFor] = useState(null);
+  const askSeq = useRef(0);
+  const askCalls = (callIds) => {
+    askSeq.current += 1;
+    setAskFor({ callIds, seq: askSeq.current });
+    setTab("evaluate");
+  };
   const [addingEvals, setAddingEvals] = useState(false);
-  // Whether the table has a call to tick for a re-run; a run made before calls
-  // carried their scenario has none, so it keeps the whole-run Run again.
-  const [hasTickableCalls, setHasTickableCalls] = useState(null);
+  // The calls table's failed load. On "Test runs" the table feeds the header,
+  // so the header's own read is off and can't fail.
+  const [callsError, setCallsError] = useState(null);
   const [allEvalsOpen, setAllEvalsOpen] = useState(false);
   // Bumped on each open so the drawer's list starts unticked.
   const [allEvalsKey, setAllEvalsKey] = useState(0);
@@ -126,22 +176,32 @@ export default function RunDetail({
   // The open call, where it was opened from ("table", "analytics" or "link")
   // and, after a prev/next step, the table page it sits on so the table can
   // follow. Mirrored in `?rowId=`.
-  const { openCall, showCall, openById } = useOpenCallParam({
+  const { openCall, showCall, openById, openingId } = useOpenCallParam({
     executionId,
     tableQuery,
     tableShown: tab === "tasks",
   });
   const [debugging, setDebugging] = useState(false);
+  const [costDrawerOpen, setCostDrawerOpen] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [fixLaunching, setFixLaunching] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
-  const { identity, stats } = useRunDetail(testId, executionId, {
+  const {
+    identity,
+    stats,
+    error: runError,
+  } = useRunDetail(testId, executionId, {
     envName: env?.name,
     callsShown: tab === "tasks",
   });
+  // Until the run's first summary arrives the header knows nothing about it, so
+  // it holds placeholders rather than a made-up title ("Run complete") and
+  // zero counts that then swap for the real run. A failed load, from either
+  // read, ends the wait.
+  const runPending = !identity && !runError && !callsError;
   const callNav = useCallListNavigation({
     executionId,
     openCall,
@@ -176,15 +236,19 @@ export default function RunDetail({
     const was = previous.current;
     previous.current = { executionId, executionStatus, scoringPending };
     if (!executionStatus || was?.executionId !== executionId) return;
-    const finished = ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
+    const finished =
+      ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
       !ACTIVE_EXECUTION_STATUSES.has(executionStatus);
-    const gradingChanged = was.executionStatus !== executionStatus &&
+    const gradingChanged =
+      was.executionStatus !== executionStatus &&
       (was.executionStatus === "evaluating" ||
         ["completed", "failed", "cancelled"].includes(executionStatus));
     if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
       queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
-      queryClient.invalidateQueries({ queryKey: kpisQueryOptions(executionId).queryKey });
+      queryClient.invalidateQueries({
+        queryKey: kpisQueryOptions(executionId).queryKey,
+      });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
     }
@@ -195,6 +259,10 @@ export default function RunDetail({
       `${paths.dashboard.simulate.test}/${testId}/${executionId}/${row.id}`,
     );
 
+  useEffect(() => {
+    setCostDrawerOpen(false);
+  }, [executionId]);
+
   const status = identity?.runState;
   // A fix's check run is not one of the user's runs: it has no run number, and
   // only the fix acts on it, so it offers no Stop, Re-run or Debug failures.
@@ -203,6 +271,15 @@ export default function RunDetail({
   // finish. Stop simulation is the exception and stays in its own control.
   const live =
     identity?.status === "running" || identity?.status === "cancelling";
+  // Why the person can't ask about this run: the Evaluate tab and the table's
+  // "Ask a question" give the same reason.
+  const askDisabledReason = !access.canRun
+    ? "You don't have permission to ask about this run."
+    : live
+      ? "Wait for this run to finish before asking about its trials."
+      : null;
+  const hasBenchmarkReport = Boolean(env?.benchmarkRelease);
+  const showReportTab = Boolean(env?.composition || env?.benchmarkRelease);
   const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
@@ -215,21 +292,31 @@ export default function RunDetail({
           connectedCalls: stats.connected,
           failingCalls: stats.failingCalls,
         }) ??
-        (stats.failingCalls == null ? "Waiting for the run’s Debug counts." : null)
+        (stats.failingCalls == null
+          ? "Waiting for the run’s Debug counts."
+          : null)
     : null;
   // The header launches from failing cases without opening the diagnosis drawer.
   const { options: fixOptions } = useFixLaunchOptions(executionId, {
     enabled: fixAllowed && !!identity && !live && !fixRun,
   });
   const headerLaunchOpen = fixLaunching && !!fixTargets;
-  // A run the rule blocks may hold a diagnosis already made; that one stays
-  // openable. Until the read says so, the button stays blocked.
-  const readDiagnosis = headerLaunchOpen || (!!ruleBlocked && !live && !fixRun);
+  // Read-only GET on finished non-fix runs so the Debug failures button shows
+  // its credit estimate (or "Already analysed · free to view") and so a run
+  // the rule blocks still stays openable when it already holds a diagnosis.
+  const readDiagnosis =
+    headerLaunchOpen || (access.canRun && !!identity && !live && !fixRun);
   const diagnosis = useDebugAnalysis(readDiagnosis ? executionId : null);
   const debugBlocked =
     ruleBlocked && diagnosis.analysis.status === "not_requested"
       ? ruleBlocked
       : null;
+  const debugTooltip = debugFailuresTooltip({
+    canRun: access.canRun,
+    live,
+    debugBlocked,
+    analysis: diagnosis.analysis,
+  });
   const epoch = epochTargets(fixOptions);
   const importedCount = epoch.imported.length;
   // Both fixes start from a finished run's failing cases; a run with none has
@@ -239,27 +326,42 @@ export default function RunDetail({
     !live &&
     !fixRun &&
     !!fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
-  const canOfferEpoch = fixAllowed && fixable;
+  // Non-code / hosted platform agents (Vapi, Retell, endpoint) cannot run Epoch;
+  // Debug failures remains available for diagnosis only.
+  const diagnosisOnly =
+    fixOptions?.blocked?.code === "fix_agent_not_editable" ||
+    env?.agentMode === "connect_only" ||
+    Boolean(env?.source?.kind && !isCodeSource(env.source));
+  const canOfferEpoch = Boolean(
+    fixAllowed && fixable && !diagnosisOnly && !env?.benchmarkRelease?.testOnly,
+  );
   // A person's own coding agent fixes a finished run from its brief, gated as the
   // Epoch page's "Copy for coding agent" is. Only the header offers it: Debug
   // failures charges for a diagnosis, and the brief needs none.
   const codingAgentOn = useCodingAgentAttemptsEnabled();
-  const canOfferCodingAgent = codingAgentOn && fixable;
+  const canOfferCodingAgent = codingAgentOn && fixable && !diagnosisOnly;
   // finishedAt is a known gap (the executions row carries no end time), so the
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";
-  // The agent version this run was pinned to, else the one it was recorded with.
+  // The agent version this run was pinned to (including branch @ sha for GitHub
+  // agents), else the one it was recorded with.
   const agentLabel =
-    identity?.pinnedAgentVersion?.label ?? identity?.agentVersion ?? "-";
+    formatAgentVersionLabel(
+      identity?.pinnedAgentVersion,
+      identity?.agentVersion,
+    ) ?? "-";
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
-  // The sub-line keeps agent, env and when; the rest of what the run was
-  // pinned to is in its hover card.
+  const suiteLabel = identity?.suiteVersion?.label
+    ? `scenarios ${identity.suiteVersion.label}`
+    : null;
+  // The sub-line keeps agent, env, scenarios and when; the rest of what the
+  // run was pinned to is in its hover card.
   const runDetails = [
     env.name,
     `${stats.total} tasks`,
-    identity?.suiteVersion?.label && `scenarios ${identity.suiteVersion.label}`,
+    suiteLabel,
     lockedVersionSplitInline(identity?.lockedVersion, identity?.split),
     identity?.seed != null && `seed ${identity.seed}`,
     startedLabel && `started ${startedLabel}`,
@@ -267,6 +369,15 @@ export default function RunDetail({
     .filter(Boolean)
     .join(" · ");
   // An interrupted run says how far it got and can resume the calls it left.
+  const runCost = identity?.cost ?? null;
+  const showRunCost = Boolean(
+    runCost && runCost.reason !== "billing_off" && !fixRun,
+  );
+  const runLimitText =
+    runCost?.max_credits != null && Number(runCost.max_credits) > 0
+      ? ` · limit ${formatRunCredits(Number(runCost.max_credits))}`
+      : "";
+  const harnessJobId = location.state?.harnessJobId ?? null;
   const resumeState = identity?.resume;
   const resume = useResumeRun(executionId);
   const lastResume = resumeState?.history?.at(-1);
@@ -278,6 +389,7 @@ export default function RunDetail({
       split: identity?.split ?? undefined,
     },
     seed: identity?.seed ?? undefined,
+    maxCredits: runCost?.max_credits ?? undefined,
   };
 
   // A check run opened from a fix carries the fix page as its way back; it is
@@ -291,7 +403,8 @@ export default function RunDetail({
   const exportResults = async () => {
     setExporting(true);
     try {
-      await exportRunResults(executionId);
+      // What the table shows: its search and filters.
+      await exportRunResults(executionId, tableQuery);
       enqueueSnackbar("Run export downloaded", { variant: "success" });
     } catch {
       enqueueSnackbar("Run export could not be generated", {
@@ -311,10 +424,14 @@ export default function RunDetail({
         minHeight: 0,
       }}
     >
+      {/* A narrow header wraps its buttons under the title, never over it. */}
       <Stack
         direction="row"
         alignItems="center"
-        spacing={2}
+        flexWrap="wrap"
+        useFlexGap
+        columnGap={2}
+        rowGap={1}
         sx={{
           px: 3,
           py: 1.25,
@@ -331,8 +448,16 @@ export default function RunDetail({
           />
         </IconButton>
 
-        <Box flex={1} minWidth={0}>
-          <Stack direction="row" alignItems="center" spacing={1}>
+        {/* Its own width first, so the buttons wrap before the title row does. */}
+        <Box sx={{ flex: "1 0 auto", maxWidth: "100%" }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+            columnGap={1}
+            rowGap={0.5}
+          >
             {identity && !fixRun && (
               <Box
                 sx={{
@@ -352,28 +477,37 @@ export default function RunDetail({
                 {identity.letter}
               </Box>
             )}
-            <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
-              {fixRun ? (
-                <>
-                  {`Check run ${fixRun.label} for `}
-                  <Link
-                    component={RouterLink}
-                    href={paths.dashboard.simulate.environments.improvement(
-                      env.id,
-                      fixRun.id,
-                    )}
-                    color="inherit"
-                    underline="always"
-                  >
-                    this fix
-                  </Link>
-                </>
-              ) : identity ? (
-                `Run ${identity.ordinal}`
-              ) : (
-                "Run complete"
-              )}
-            </Typography>
+            {runPending ? (
+              <Skeleton
+                variant="rounded"
+                width={72}
+                height={18}
+                data-testid="run-title-skeleton"
+              />
+            ) : (
+              <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
+                {fixRun ? (
+                  <>
+                    {`Check run ${fixRun.label} for `}
+                    <Link
+                      component={RouterLink}
+                      href={paths.dashboard.simulate.environments.improvement(
+                        env.id,
+                        fixRun.id,
+                      )}
+                      color="inherit"
+                      underline="always"
+                    >
+                      this Epoch
+                    </Link>
+                  </>
+                ) : identity ? (
+                  `Run ${identity.ordinal}`
+                ) : (
+                  "Run"
+                )}
+              </Typography>
+            )}
             {identity?.agentDiffers && (
               <AgentDiffersTag
                 agentVersion={identity.pinnedAgentVersion}
@@ -383,6 +517,44 @@ export default function RunDetail({
             {status && (
               <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
             )}
+            <ReliabilityHeadline
+              executionId={executionId}
+              enabled={!!identity && !live}
+            />
+            {showRunCost && (
+              <Tooltip
+                arrow
+                title="Credits used at list rates, before your monthly free tier. Click to view breakdown."
+              >
+                <ButtonBase
+                  data-testid="run-header-cost"
+                  onClick={() => setCostDrawerOpen(true)}
+                  sx={{
+                    px: 0.75,
+                    py: 0.25,
+                    borderRadius: 1,
+                    color: "text.secondary",
+                    "&:hover": {
+                      bgcolor: "action.hover",
+                      color: "text.primary",
+                    },
+                  }}
+                >
+                  <Typography
+                    noWrap
+                    sx={{
+                      typography: "s2",
+                      color: "inherit",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {runCost.credits == null
+                      ? `Cost unavailable${runLimitText}`
+                      : `${formatRunCreditsWithUnit(runCost.credits)} · ${runCost.state === "final" ? "final" : "provisional"}${runLimitText}`}
+                  </Typography>
+                </ButtonBase>
+              </Tooltip>
+            )}
             {!fixRun && (
               <StopRunControl
                 executionId={executionId}
@@ -391,39 +563,46 @@ export default function RunDetail({
               />
             )}
           </Stack>
-          <Tooltip
-            arrow
-            describeChild
-            placement="bottom-start"
-            title={runDetails}
-          >
-            <Typography
-              noWrap
-              sx={{
-                typography: "s3",
-                color: "text.subtitle",
-                width: "fit-content",
-                maxWidth: "100%",
-                borderRadius: 0.5,
-                "&:focus-visible": {
-                  outline: "2px solid",
-                  outlineColor: "border.focus",
-                  outlineOffset: 2,
-                },
-              }}
-              tabIndex={0}
+          {runPending ? (
+            <Box sx={{ height: 16, display: "flex", alignItems: "center" }}>
+              <Skeleton variant="rounded" width={200} height={10} />
+            </Box>
+          ) : (
+            <Tooltip
+              arrow
+              describeChild
+              placement="bottom-start"
+              title={runDetails}
             >
-              {/* No summary yet: name the environment, not 'agent -'. */}
-              {identity ? `agent ${agentLabel}` : env.name}
-              {envLabel ? ` · ${envLabel}` : ""}
-              {/* Before the time, so a narrow header cuts the time, not this. */}
-              {resumeState?.resumable
-                ? ` · ${resumeState.unfinished} not finished`
-                : ""}
-              {startedLabel ? ` · ${startedLabel}` : ""}
-              {lastResume ? ` · resumed ${fToNow(lastResume.at)}` : ""}
-            </Typography>
-          </Tooltip>
+              <Typography
+                noWrap
+                sx={{
+                  typography: "s3",
+                  color: "text.subtitle",
+                  width: "fit-content",
+                  maxWidth: "100%",
+                  borderRadius: 0.5,
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "border.focus",
+                    outlineOffset: 2,
+                  },
+                }}
+                tabIndex={0}
+              >
+                {/* No summary yet: name the environment, not 'agent -'. */}
+                {identity ? `agent ${agentLabel}` : env.name}
+                {envLabel ? ` · ${envLabel}` : ""}
+                {suiteLabel ? ` · ${suiteLabel}` : ""}
+                {/* Before the time, so a narrow header cuts the time, not this. */}
+                {resumeState?.resumable
+                  ? ` · ${resumeState.unfinished} not finished`
+                  : ""}
+                {startedLabel ? ` · ${startedLabel}` : ""}
+                {lastResume ? ` · resumed ${fToNow(lastResume.at)}` : ""}
+              </Typography>
+            </Tooltip>
+          )}
           {identity?.buildNotice && (
             <Alert
               severity="warning"
@@ -435,165 +614,224 @@ export default function RunDetail({
           )}
         </Box>
 
-        <ReliabilityHeadline
-          executionId={executionId}
-          enabled={!!identity && !live}
-        />
-
-        {/* A backed run opens its evals, to grade again or add to; a
+        {/* The actions wrap as one group, under the title when they don't fit beside it. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+          gap={2}
+        >
+          {/* A backed run opens its evals, to grade again or add to; a
             client-only env keeps its store picker. */}
-        <ViewerLock
-          locked={!backed && !access.canEdit}
-          title={WORKSPACE_COPY.viewer.evals}
-        >
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={() =>
-              backed
-                ? (setAllEvalsKey((k) => k + 1), setAllEvalsOpen(true))
-                : setAddingEvals(true)
-            }
-            // A re-grade reads as running, but its evals stay reachable so the
-            // drawer can say why they are locked until grading finishes.
-            disabled={
-              (!backed && !access.canEdit) ||
-              (live && executionStatus !== "evaluating")
-            }
-            startIcon={
-              <Iconify
-                icon={
-                  backed
-                    ? "solar:play-circle-linear"
-                    : "solar:add-circle-linear"
-                }
-                width={15}
-              />
-            }
+          <ViewerLock
+            locked={!backed && !access.canEdit}
+            title={WORKSPACE_COPY.viewer.evals}
           >
-            {backed ? "Run evals" : "Add evals"}
-          </Button>
-        </ViewerLock>
-        <ViewerLock
-          locked={!access.canEdit}
-          title={WORKSPACE_COPY.viewer.export}
-        >
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={exportResults}
-            disabled={!access.canEdit || live || exporting}
-            startIcon={
-              <Iconify icon="solar:download-minimalistic-linear" width={15} />
-            }
-          >
-            {exporting ? "Exporting…" : "Export"}
-          </Button>
-        </ViewerLock>
-        {resumeState?.resumable && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <Button
               variant="outlined"
               size="small"
-              disabled={!access.canRun || live || resume.isPending}
-              startIcon={<Iconify icon="solar:play-linear" width={15} />}
-              onClick={() => resume.mutate()}
-            >
-              {resume.isPending ? "Resuming…" : "Resume"}
-            </Button>
-          </ViewerLock>
-        )}
-        {hasTickableCalls === false && !fixRun && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={!access.canRun || live || runStarting}
-              startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
               onClick={() =>
-                onStartRun?.(
-                  identity?.scenarioIds || undefined,
-                  identity?.trials || 1,
-                  rerunOptions,
-                )
+                backed
+                  ? (setAllEvalsKey((k) => k + 1), setAllEvalsOpen(true))
+                  : setAddingEvals(true)
+              }
+              // A re-grade reads as running, but its evals stay reachable so the
+              // drawer can say why they are locked until grading finishes.
+              disabled={
+                (!backed && !access.canEdit) ||
+                (live && executionStatus !== "evaluating")
+              }
+              startIcon={
+                <Iconify
+                  icon={
+                    backed
+                      ? "solar:play-circle-linear"
+                      : "solar:add-circle-linear"
+                  }
+                  width={15}
+                />
               }
             >
-              Run again
+              {backed ? "Run evals" : "Add evals"}
             </Button>
           </ViewerLock>
-        )}
-        {canOfferEpoch && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Tooltip
-              describeChild
-              title={
-                !access.canRun
-                  ? ""
-                  : importedCount
-                    ? `Starts an epoch from the ${importedCount} failing scenario${importedCount === 1 ? "" : "s"} that came from imported evidence.`
-                    : "Start from this run’s failing scenarios without requesting a diagnosis."
+          <ViewerLock
+            locked={!access.canEdit}
+            title={WORKSPACE_COPY.viewer.export}
+          >
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={exportResults}
+              disabled={!access.canEdit || live || exporting}
+              startIcon={
+                <Iconify icon="solar:download-minimalistic-linear" width={15} />
               }
             >
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={!access.canRun}
-                onClick={() => {
-                  setFixTargets({
-                    keys: importedCount ? epoch.keys : undefined,
-                    note: importedCount ? epochTargetsNote(epoch) : undefined,
-                  });
-                  setFixLaunching(true);
-                }}
-                startIcon={
-                  <Iconify icon="solar:magic-stick-3-linear" width={15} />
-                }
-              >
-                Run Epoch
-              </Button>
-            </Tooltip>
+              {exporting ? "Exporting…" : "Export"}
+            </Button>
           </ViewerLock>
-        )}
-        {canOfferCodingAgent && (
-          <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
-            <FixWithCodingAgentButton onClick={() => setBriefOpen(true)} />
-          </Tooltip>
-        )}
-        {!fixRun && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Tooltip
-              arrow
-              describeChild
-              title={access.canRun && !live ? debugBlocked ?? "" : ""}
-            >
-              {/* A disabled button takes no focus; its wrapper does, so the reason
-                  reaches the keyboard and screen readers. */}
-              <Box
-                component="span"
-                tabIndex={debugBlocked ? 0 : undefined}
-                sx={{ display: "inline-flex" }}
+          {resumeState?.resumable &&
+            (fixRun ||
+              (runCost?.stopped_by !== "run_limit" &&
+                runCost?.stopped_by !== "org_limit")) && (
+              <ViewerLock
+                locked={!access.canRun}
+                title={WORKSPACE_COPY.viewer.run}
               >
                 <Button
-                  variant="contained"
-                  color="primary"
+                  variant="outlined"
                   size="small"
-                  onClick={() => setDebugging(true)}
-                  // Until the run's counts arrive, the rule can't be judged.
-                  disabled={
-                    !access.canRun || live || !!debugBlocked || !identity
-                  }
+                  disabled={!access.canRun || live || resume.isPending}
+                  startIcon={<Iconify icon="solar:play-linear" width={15} />}
+                  onClick={() => resume.mutate()}
+                >
+                  {resume.isPending ? "Resuming…" : "Resume"}
+                </Button>
+              </ViewerLock>
+            )}
+          {fixRun?.source_execution_id && executionStatus === "completed" && (
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() =>
+                navigate(
+                  paths.dashboard.simulate.environments.compare(env.id, [
+                    fixRun.source_execution_id,
+                    executionId,
+                  ]),
+                )
+              }
+              startIcon={<Iconify icon="solar:chart-2-linear" width={15} />}
+            >
+              Compare with original run
+            </Button>
+          )}
+          {onStartRun && !fixRun && (
+            <ViewerLock
+              locked={!access.canRun}
+              title={WORKSPACE_COPY.viewer.run}
+            >
+              <RunAgainMenu
+                executionId={executionId}
+                finished={!!identity && !live}
+                runTrials={identity?.trials || 1}
+                disabled={!access.canRun || live || runStarting}
+                onRunAll={() =>
+                  onStartRun(
+                    identity?.scenarioIds || undefined,
+                    identity?.trials || 1,
+                    rerunOptions,
+                  )
+                }
+                onRerun={(only, trials, keys) =>
+                  onStartRun(keys, trials, {
+                    ...rerunOptions,
+                    rerun: { sourceRunId: executionId, only },
+                  })
+                }
+              />
+            </ViewerLock>
+          )}
+          {canOfferEpoch && (
+            <ViewerLock
+              locked={!access.canRun}
+              title={WORKSPACE_COPY.viewer.run}
+            >
+              <Tooltip
+                describeChild
+                title={
+                  !access.canRun
+                    ? ""
+                    : importedCount
+                      ? `Starts an epoch from the ${importedCount} failing scenario${importedCount === 1 ? "" : "s"} that came from imported evidence.`
+                      : "Start from this run’s failing scenarios without requesting a diagnosis."
+                }
+              >
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={!access.canRun}
+                  onClick={() => {
+                    setFixTargets({
+                      keys: importedCount ? epoch.keys : undefined,
+                      note: importedCount ? epochTargetsNote(epoch) : undefined,
+                    });
+                    setFixLaunching(true);
+                  }}
                   startIcon={
-                    <Iconify icon="solar:magnifer-linear" width={15} />
+                    <Iconify icon="solar:magic-stick-3-linear" width={15} />
                   }
                 >
-                  Debug failures
+                  Run Epoch
                 </Button>
-              </Box>
+              </Tooltip>
+            </ViewerLock>
+          )}
+          {canOfferCodingAgent && (
+            <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
+              <FixWithCodingAgentButton onClick={() => setBriefOpen(true)} />
             </Tooltip>
-          </ViewerLock>
-        )}
+          )}
+          {!fixRun && (
+            <ViewerLock
+              locked={!access.canRun}
+              title={WORKSPACE_COPY.viewer.run}
+            >
+              <Tooltip
+                arrow
+                describeChild
+                placement="bottom-end"
+                title={debugTooltip}
+              >
+                {/* A disabled button takes no focus; its wrapper does, so the reason
+                  reaches the keyboard and screen readers. */}
+                <Box
+                  component="span"
+                  tabIndex={debugBlocked ? 0 : undefined}
+                  sx={{ display: "inline-flex" }}
+                >
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    size="small"
+                    onClick={() => setDebugging(true)}
+                    // Until the run's counts arrive, the rule can't be judged.
+                    disabled={
+                      !access.canRun || live || !!debugBlocked || !identity
+                    }
+                    startIcon={
+                      <Iconify icon="solar:magnifer-linear" width={15} />
+                    }
+                  >
+                    Debug failures
+                  </Button>
+                </Box>
+              </Tooltip>
+            </ViewerLock>
+          )}
+        </Stack>
       </Stack>
       {creditBanner}
+
+      {!fixRun && (
+        <StoppedAtLimitBanner
+          executionId={executionId}
+          cost={runCost}
+          live={live}
+          resumable={Boolean(resumeState?.resumable)}
+        />
+      )}
+
+      {backed && !fixRun && (
+        <TestRepairedBanner
+          envId={env?.id}
+          executionId={executionId}
+          regradeAvailable={identity?.regradeAvailable}
+          canRegrade={executionStatus === "completed"}
+        />
+      )}
 
       {stopNotice?.live && (
         <Typography
@@ -647,6 +885,13 @@ export default function RunDetail({
         {/* The tabs sit close under the header's divider; 16px above them
             read as an empty band. */}
         <Box sx={{ px: 2, pb: 2, pt: 0.5 }}>
+          {hasBenchmarkReport && (
+            <BenchmarkRunOfficialScore
+              envId={env?.id}
+              executionId={executionId}
+              live={live}
+            />
+          )}
           <CustomTabs
             value={tab}
             onChange={(_, v) => setTab(v)}
@@ -657,7 +902,10 @@ export default function RunDetail({
               mb: 2,
             }}
           >
-            <Tab value="tasks" label={`Test runs (${stats.total})`} />
+            <Tab
+              value="tasks"
+              label={identity ? `Test runs (${stats.total})` : "Test runs"}
+            />
             {hasTrials && (
               <Tab
                 value="trials"
@@ -671,57 +919,88 @@ export default function RunDetail({
               />
             )}
             <Tab value="analytics" label="Analytics" />
-            {env?.composition && <Tab value="report" label="Report" />}
+            {backed && <Tab value="evaluate" label="Evaluate" />}
+            {showReportTab && <Tab value="report" label="Report" />}
+            <Tab value="logs" label="Logs" />
           </CustomTabs>
 
           {tab === "tasks" && (
-            <RunTraceTable
-              key={tableHandoff.seq}
-              executionId={executionId}
-              onOpenCall={(task) =>
-                showCall({ task, source: "table", page: null })
-              }
-              onQueryChange={setTableQuery}
-              activeCallId={openCall?.task.id ?? null}
-              activePage={openCall?.page ?? null}
-              // Same gating as the All Evaluations drawer below; a client-only
-              // env has no server evals to act on.
-              evalActions={
-                backed
-                  ? {
-                      runTestId: testId,
-                      canRun: executionStatus === "completed",
-                      grading: executionStatus === "evaluating",
-                      rerunPending: evalRun.isPending,
-                      onRerun: evalRun.requestRerun,
-                      onEdit: evalRun.requestEdit,
-                    }
-                  : null
-              }
-              initialFilters={tableHandoff.filters}
-              // Ticked calls re-run either inside this run (their rows are
-              // refilled in place) or as a new simulation, through the same
-              // start as any run: that one opens the new run.
-              onRerunScenarios={
-                onStartRun && !fixRun
-                  ? (keys, trials) => onStartRun(keys, trials, rerunOptions)
-                  : null
-              }
-              onRerunInRun={fixRun ? null : rerunInRun.mutate}
-              onTickableChange={setHasTickableCalls}
-              runTrials={identity?.trials || 1}
-              rerunDisabledReason={
-                !access.canRun
-                  ? WORKSPACE_COPY.viewer.run
-                  : live
-                    ? "Wait for this run to finish before re-running calls"
-                    : runStarting
-                      ? "Starting the run…"
-                      : rerunInRun.isPending
-                        ? "Starting the re-run…"
-                        : null
-              }
-            />
+            <>
+              {hasBenchmarkReport && (
+                <Box sx={{ mb: 1.5 }}>
+                  <Typography
+                    sx={{
+                      typography: "s2",
+                      fontWeight: 600,
+                      color: "text.secondary",
+                    }}
+                  >
+                    {BENCHMARK_COPY.extraEvalsTitle}
+                  </Typography>
+                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                    {BENCHMARK_COPY.extraEvalsNote}
+                  </Typography>
+                </Box>
+              )}
+              <RunTraceTable
+                key={tableHandoff.seq}
+                executionId={executionId}
+                onOpenCall={(task) =>
+                  showCall({ task, source: "table", page: null })
+                }
+                onQueryChange={setTableQuery}
+                activeCallId={openCall?.task.id ?? null}
+                activePage={openCall?.page ?? null}
+                // Same gating as the All Evaluations drawer below; a client-only
+                // env has no server evals to act on.
+                evalActions={
+                  backed
+                    ? {
+                        runTestId: testId,
+                        canRun: executionStatus === "completed",
+                        grading: executionStatus === "evaluating",
+                        rerunPending: evalRun.isPending,
+                        onRerun: evalRun.requestRerun,
+                        onEdit: evalRun.requestEdit,
+                      }
+                    : null
+                }
+                initialFilters={tableHandoff.filters}
+                // Ticked calls re-run either inside this run (their rows are
+                // refilled in place) or as a new simulation, through the same
+                // start as any run: that one opens the new run. It opens on All
+                // scenarios with the ticked ones, as a split runs whole.
+                onRerunScenarios={
+                  onStartRun && !fixRun
+                    ? (keys, trials) =>
+                        onStartRun(keys, trials, {
+                          ...rerunOptions,
+                          initialPicks: {
+                            ...rerunOptions.initialPicks,
+                            split: undefined,
+                          },
+                        })
+                    : null
+                }
+                onRerunInRun={fixRun ? null : rerunInRun.mutate}
+                onAskCalls={backed && !fixRun ? askCalls : null}
+                askDisabledReason={askDisabledReason}
+                onLoadErrorChange={setCallsError}
+                runTrials={identity?.trials || 1}
+                trialsInPlan={trialsInPlan}
+                rerunDisabledReason={
+                  !access.canRun
+                    ? WORKSPACE_COPY.viewer.run
+                    : live
+                      ? "Wait for this run to finish before re-running calls"
+                      : runStarting
+                        ? "Starting the run…"
+                        : rerunInRun.isPending
+                          ? "Starting the re-run…"
+                          : null
+                }
+              />
+            </>
           )}
 
           {tab === "trials" && hasTrials && (
@@ -760,8 +1039,46 @@ export default function RunDetail({
             />
           )}
 
-          {tab === "report" && env?.composition && (
+          {/* Questions asked of this run's saved calls. No licence check
+              here: the server's check says why an ask can't run, and the
+              tab shows its message. Mounted only while open, so its reads
+              wait for it. */}
+          {tab === "evaluate" && backed && (
+            <EvaluateTab
+              executionId={executionId}
+              runLabel={
+                fixRun
+                  ? `Check run ${fixRun.label}`
+                  : identity
+                    ? `Run ${identity.ordinal}`
+                    : "This run"
+              }
+              disabledReason={askDisabledReason}
+              canStop={!!access.canRun}
+              onOpenCall={(callId) => openById(callId)}
+              askFor={askFor}
+              onAskCallsUsed={() => setAskFor(null)}
+            />
+          )}
+
+          {tab === "report" && showReportTab && (
             <RunReport env={env} executionId={executionId} live={live} />
+          )}
+
+          {tab === "logs" && (
+            <RunLogsTab
+              executionId={executionId}
+              isRunning={live}
+              tasks={callNav.rows}
+              onOpenTrial={(trialId) => {
+                const row = callNav.rows.find((x) => x.id === trialId);
+                if (row) {
+                  showCall({ task: row, source: "table", page: null });
+                } else if (trialId) {
+                  openById(trialId, null);
+                }
+              }}
+            />
           )}
         </Box>
       </Box>
@@ -816,19 +1133,37 @@ export default function RunDetail({
         />
       )}
 
+      {showRunCost && (
+        <RunCostDrawer
+          open={costDrawerOpen}
+          onClose={() => setCostDrawerOpen(false)}
+          executionId={executionId}
+          runLabel={identity ? `Run ${identity.ordinal}` : "This run"}
+          summary={runCost}
+          harnessJobId={harnessJobId}
+          live={live}
+        />
+      )}
+
       <CallDrawer
         task={openTask}
         trials={trialsOf(callNav.rows, openTask)}
         onPickTrial={(id) => {
           const row = callNav.rows.find((one) => one.id === id);
-          if (row)
-            showCall({
-              task: row,
-              source: openCall?.source ?? "table",
-              page: openCall?.page ?? null,
-            });
+          // A trial that isn't a loaded row (a scenario row lists them all)
+          // opens by id.
+          if (!row) {
+            openById(id);
+            return;
+          }
+          showCall({
+            task: row,
+            source: openCall?.source ?? "table",
+            page: openCall?.page ?? null,
+          });
         }}
         onOpenTrial={openById}
+        openingId={openingId}
         executionId={backed ? executionId : null}
         agentType={stats.agentType}
         onClose={() => showCall(null)}
@@ -841,9 +1176,12 @@ export default function RunDetail({
       <FixMyAgentDrawer
         open={debugging}
         onClose={() => setDebugging(false)}
+        envId={backed ? env?.id : null}
         executionId={executionId}
+        canRegrade={executionStatus === "completed"}
         stats={stats}
         blockedReason={ruleBlocked}
+        diagnosisOnly={diagnosisOnly}
         onLaunch={() => {
           setDebugging(false);
           setFixTargets(null);
@@ -899,12 +1237,18 @@ RunDetail.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    agentMode: PropTypes.string,
+    source: PropTypes.shape({
+      kind: PropTypes.string,
+    }),
     platform: PropTypes.shape({
       runTestId: PropTypes.string,
       testExecutionId: PropTypes.string,
     }),
     // Present on a composition: its runs have a report (environment-releases.md §7.7).
     composition: PropTypes.object,
+    // Present on a locked public benchmark release (T26).
+    benchmarkRelease: PropTypes.object,
   }).isRequired,
   // Client store state — only read for a non-backed env, to drive the
   // fixture-only `AddEvalsDrawer` fallback the same way it always has.
@@ -920,6 +1264,8 @@ RunDetail.propTypes = {
   testId: PropTypes.string,
   executionId: PropTypes.string,
   onStartRun: PropTypes.func,
+  // A new simulation opens the run plan, which sets its trials.
+  trialsInPlan: PropTypes.bool,
   // A run start is in flight; the table's Re-run waits for it.
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,

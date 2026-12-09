@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cloneElement } from "react";
-import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import { CHART_GUIDE } from "../analytics/chartGuide";
 
 const useRunAnalytics = vi.fn();
@@ -20,7 +26,8 @@ const analytics = {
     metrics: [
       {
         key: "trial_pass",
-        label: "Trials passed",
+        // The server labels the trial pass as reliability, never as a pass rate.
+        label: "Reliability (errors excluded)",
         value: 66.67,
         unit: "percent",
         measured: 3,
@@ -292,14 +299,19 @@ describe("RunAnalytics", () => {
       isPending: false,
       isError: false,
     });
+    // jsdom has no layout: Show scrolls to the section it opens.
+    Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("shows the six T1 decisions and hides reliability by default", () => {
+  it("shows the pass rate first, the headline decisions, and hides reliability by default", () => {
     render(<RunAnalytics executionId="execution-1" />);
 
+    // The Evaluations table also has a "Pass rate" column, so read the tile.
+    const passTile = tile("Pass rate");
+    expect(passTile.parentElement.firstElementChild).toBe(passTile);
     for (const label of [
-      "Trials passed",
+      "Reliability (errors excluded)",
       "Drop-off",
       "Response time p95",
       "Cost / pass",
@@ -434,8 +446,9 @@ describe("RunAnalytics", () => {
     ).toBeInTheDocument();
   });
 
-  it("reads No score on Trials passed only when the server marks the rate no_score", () => {
-    const passedCard = () => screen.getByText("Trials passed").parentElement;
+  it("reads No score on the reliability tile only when the server marks the rate no_score", () => {
+    const passedCard = () =>
+      screen.getByText("Reliability (errors excluded)").parentElement;
     const nothingYet = structuredClone(analytics);
     nothingYet.dashboard.metrics[0] = {
       ...nothingYet.dashboard.metrics[0],
@@ -463,6 +476,53 @@ describe("RunAnalytics", () => {
     });
     render(<RunAnalytics executionId="execution-1" />);
     expect(within(passedCard()).getByText("No score")).toBeInTheDocument();
+  });
+
+  it("headlines the server's pass rate, apart from the trial reliability", () => {
+    // The worked example: 2 passes, 1 environment error on the linked hosted
+    // run and 1 unlinked error. The pass rate counts the unlinked error as
+    // failed (2 of 3); the reliability leaves both errors out (2 of 2).
+    const data = structuredClone(analytics);
+    const metric = (key) =>
+      data.dashboard.metrics.find((item) => item.key === key);
+    Object.assign(metric("pass_rate"), { value: 66.67, measured: 3 });
+    Object.assign(metric("trial_pass"), { value: 100, measured: 2 });
+    Object.assign(data.summary, {
+      outcomes: { passed: 2, failed: 0, error: 2, inconclusive: 0 },
+      trials_passed: 2,
+      trials_evaluated: 2,
+      trials_inconclusive: 2,
+      trial_pass_rate: 100,
+    });
+    useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
+
+    render(<RunAnalytics executionId="execution-1" />);
+
+    const passTile = tile("Pass rate");
+    expect(within(passTile).getByText("66.7%")).toBeInTheDocument();
+    expect(within(passTile).getByText("2 / 3 passed")).toBeInTheDocument();
+    const reliabilityTile = tile("Reliability (errors excluded)");
+    expect(within(reliabilityTile).getByText("100%")).toBeInTheDocument();
+    expect(
+      within(reliabilityTile).getByText("2 / 2 evaluated · 2 inconclusive"),
+    ).toBeInTheDocument();
+  });
+
+  it("drops the pass rate tile when the server sends no pass rate", () => {
+    const data = structuredClone(analytics);
+    data.dashboard.metrics = data.dashboard.metrics.filter(
+      (item) => item.key !== "pass_rate",
+    );
+    useRunAnalytics.mockReturnValue({ data, isPending: false, isError: false });
+
+    render(<RunAnalytics executionId="execution-1" />);
+
+    expect(
+      screen.getAllByText("Pass rate").some((el) => el.tagName === "P"),
+    ).toBe(false);
+    expect(
+      screen.getByText("Reliability (errors excluded)"),
+    ).toBeInTheDocument();
   });
 
   it("headlines the goal outcome donut with the server's headline", () => {
@@ -678,7 +738,7 @@ describe("RunAnalytics", () => {
     });
   });
 
-  it("hides only the reliability section behind the details toggle", () => {
+  it("hides only the reliability section behind the details toggle", async () => {
     render(<RunAnalytics executionId="execution-1" />);
     const reliability = () =>
       screen.queryByRole("region", { name: "Reliability across trials" });
@@ -701,14 +761,24 @@ describe("RunAnalytics", () => {
       screen.getByRole("button", { name: "Show detailed analytics" }),
     );
     expect(reliability()).toBeInTheDocument();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
     expect(
       screen.getByRole("heading", { name: "Reliability" }),
     ).toBeInTheDocument();
     expectAlwaysShown();
+    // The section closes itself from where the reader is, and the top button follows.
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(
+      await screen.findByRole("button", { name: "Show detailed analytics" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(reliability()).not.toBeInTheDocument());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show detailed analytics" }),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Hide detailed analytics" }),
     );
-    expect(reliability()).not.toBeInTheDocument();
+    await waitFor(() => expect(reliability()).not.toBeInTheDocument());
     expectAlwaysShown();
   });
 

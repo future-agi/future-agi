@@ -15,10 +15,13 @@ from simulate.models import HostedHarnessJob
 # An adaptation is followed as a job; its composition is the environment. Only one in review is
 # listed, until it is done. Read as paths, not keys: a path missing at any level is NULL, so a job
 # without metadata is no adaptation, where a negated key lookup would drop it.
-LISTED = Q(payload__metadata__adaptation__isnull=True) | (
-    Q(payload__metadata__adaptation__mode="review")
-    & ~Q(state=HostedHarnessJob.State.COMPLETED)
-)
+LISTED = (
+    Q(payload__metadata__adaptation__isnull=True)
+    | (
+        Q(payload__metadata__adaptation__mode="review")
+        & ~Q(state=HostedHarnessJob.State.COMPLETED)
+    )
+) & Q(payload__metadata__benchmark_job__isnull=True)
 
 # A build holds its agent through the version it was made from until its scenarios are submitted
 # and it is linked to a test; from then on, through the test. An environment of a deleted test is

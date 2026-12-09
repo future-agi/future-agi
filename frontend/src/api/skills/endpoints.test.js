@@ -7,6 +7,7 @@ import { RUNTIME_ROUTES, endpoints, runtimeEndpoint } from './endpoints';
 const routes = [
   ['list', '', [], ['get', 'post']],
   ['templates', 'templates/', [], ['get']],
+  ['limits', 'limits/', [], ['get']],
   ['checks', 'checks/', [], ['post']],
   ['publish', 'publish/', [], ['post']],
   ['resolve', 'resolve/', [], ['get']],

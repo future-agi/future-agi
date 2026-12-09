@@ -1,15 +1,48 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { createTheme } from "@mui/material/styles";
 import { MarkerType } from "@xyflow/react";
-import { describe, expect, it } from "vitest";
-import AgentGraph, { buildFlowData } from "../AgentGraph";
+import { describe, expect, it, vi } from "vitest";
+import AgentGraph, {
+  AgentNode,
+  AggregateMemberCount,
+  buildFlowData,
+  collapsedGraphNotice,
+} from "../AgentGraph";
 import { AGGREGATION_POLLING_PAUSED_MESSAGE } from "src/utils/queryReadState";
 import { action } from "src/theme/palette";
 import {
   buildObservedOrderEdges,
   buildTraceGraph,
 } from "src/components/traceDetail/buildTraceGraph";
+
+import {
+  AGENT_NODE_HEIGHT,
+  AGENT_NODE_WIDTH,
+  SENTINEL_HEIGHT,
+  SENTINEL_WIDTH,
+  layoutRanksep,
+} from "../agentGraphLayout";
+
+// The props AgentGraph last handed React Flow.
+const reactFlowProps = vi.hoisted(() => ({ last: null }));
+
+// Handle needs a React Flow store and node id, so it is stubbed to let
+// AgentNode render on its own. ReactFlow is wrapped only to record its props
+// and still renders the real component. Everything else stays real; no test
+// here queries handles or edges in the DOM.
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { createElement } = await import("react");
+  return {
+    ...actual,
+    Handle: () => null,
+    ReactFlow: (props) => {
+      reactFlowProps.last = props;
+      return createElement(actual.ReactFlow, props);
+    },
+  };
+});
 
 const canonicalNode = (id, type = "agent", metrics = {}) => ({
   id,
@@ -151,9 +184,12 @@ describe("buildFlowData canonical graph contract", () => {
         canonicalEdge("chain:root", "retriever:lookup"),
       ],
       path_edges: [
-        canonicalEdge("chain:root", "chain:query"),
+        canonicalEdge("chain:root", "chain:query", {
+          ordering_basis: "observed_start_order",
+        }),
         canonicalEdge("chain:query", "retriever:lookup", {
           transition_count: 3,
+          ordering_basis: "observed_start_order",
         }),
       ],
     });
@@ -170,7 +206,11 @@ describe("buildFlowData canonical graph contract", () => {
         canonicalNode("tool:child", "tool"),
       ],
       edges: [],
-      path_edges: [canonicalEdge("chain:root", "tool:child")],
+      path_edges: [
+        canonicalEdge("chain:root", "tool:child", {
+          ordering_basis: "observed_start_order",
+        }),
+      ],
     });
 
     expect(graph.edges).toEqual([]);
@@ -555,6 +595,146 @@ describe("buildFlowData places Stop on dagre's rank axis", () => {
     const span = extent(flow, cross);
     expect(stop[cross]).toBeGreaterThanOrEqual(span.min);
     expect(stop[cross]).toBeLessThanOrEqual(span.max);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #1379: dagre gives box centers, and nodes render 80-144 px wide depending
+// on the label, so no fixed size turns a center into every node's top-left
+// corner. buildFlowData returns the centers and React Flow centers each node
+// on its position. Siblings in the trace detail (TB) need room for labels.
+// ---------------------------------------------------------------------------
+
+describe("AgentGraph centers every node on its dagre position (#1379)", () => {
+  // The layout boxes layoutGraph gives dagre, by node type.
+  const layoutBox = (node) =>
+    node.data.type === "start" || node.data.type === "end"
+      ? { x: SENTINEL_WIDTH, y: SENTINEL_HEIGHT }
+      : { x: AGENT_NODE_WIDTH, y: AGENT_NODE_HEIGHT };
+  const sentinel = (id, type) =>
+    canonicalNode(id, type, {
+      span_count: 0,
+      avg_latency_ms: 0,
+      total_tokens: 0,
+      total_cost: 0,
+    });
+  const linearGraph = () => ({
+    nodes: [
+      sentinel("__start__", "start"),
+      canonicalNode("agent:root"),
+      sentinel("__end__", "end"),
+    ],
+    edges: [
+      canonicalEdge("__start__", "agent:root"),
+      canonicalEdge("agent:root", "__end__"),
+    ],
+    path_edges: [],
+  });
+  const byId = (nodes) =>
+    Object.fromEntries(nodes.map((node) => [node.id, node]));
+
+  // Sizes nodes render at in the browser, which differ from the layout boxes:
+  // the Start/Stop pills are about 44-59 x 20 px; a regular node is 80 px
+  // wide with a short label, 144 px with a long one, and about 38 px tall.
+  const RENDERED = {
+    x: { start: 44, end: 59, root: [80, 144] },
+    y: { start: 20, end: 20, root: [38, 44] },
+  };
+
+  // Where React Flow draws a node's center along one axis: it puts the
+  // node's origin point (React Flow's default is the top-left) on position.
+  const drawnCenter = (node, origin, axis, size) =>
+    node.position[axis] - origin[axis === "x" ? 0 : 1] * size + size / 2;
+
+  it.each([
+    ["TB", "x"],
+    ["LR", "y"],
+  ])(
+    "draws Start and Stop centered on the flow axis at any rendered node size (%s)",
+    (direction, cross) => {
+      reactFlowProps.last = null;
+      render(
+        <AgentGraph
+          data={linearGraph()}
+          direction={direction}
+          isLoading={false}
+          isError={false}
+        />,
+      );
+      const { nodes, nodeOrigin = [0, 0] } = reactFlowProps.last;
+      const at = byId(nodes);
+      const sizes = RENDERED[cross];
+
+      sizes.root.forEach((rootSize) => {
+        const axis = drawnCenter(at["agent:root"], nodeOrigin, cross, rootSize);
+        const start = drawnCenter(at.__start__, nodeOrigin, cross, sizes.start);
+        const stop = drawnCenter(at.__end__, nodeOrigin, cross, sizes.end);
+        expect(Math.abs(start - axis)).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(stop - axis)).toBeLessThanOrEqual(0.5);
+      });
+    },
+  );
+
+  it.each([
+    ["TB", "x"],
+    ["LR", "y"],
+  ])(
+    "returns dagre centers: Start, root and Stop share one cross coordinate (%s)",
+    (direction, cross) => {
+      const flow = buildFlowData(linearGraph(), direction);
+      const at = byId(flow.nodes);
+
+      flow.nodes.forEach((node) => {
+        expect(Number.isFinite(node.position.x)).toBe(true);
+        expect(Number.isFinite(node.position.y)).toBe(true);
+      });
+      expect(at.__start__.position[cross]).toBeCloseTo(
+        at["agent:root"].position[cross],
+      );
+      expect(at.__end__.position[cross]).toBeCloseTo(
+        at["agent:root"].position[cross],
+      );
+    },
+  );
+
+  it.each([
+    ["TB", "y"],
+    ["LR", "x"],
+  ])(
+    "keeps a full rank gap on the edges into and out of the sentinels (%s)",
+    (direction, main) => {
+      const at = byId(buildFlowData(linearGraph(), direction).nodes);
+      const near = (node) => node.position[main] - layoutBox(node)[main] / 2;
+      const far = (node) => node.position[main] + layoutBox(node)[main] / 2;
+      const ranksep = layoutRanksep(direction);
+
+      expect(near(at["agent:root"]) - far(at.__start__)).toBeCloseTo(ranksep);
+      expect(near(at.__end__) - far(at["agent:root"])).toBeCloseTo(ranksep);
+    },
+  );
+
+  it("leaves at least 60 px between sibling nodes in the trace detail layout (TB)", () => {
+    const siblings = ["tool:lookup", "chain:plan", "llm:draft"];
+    const flow = buildFlowData(
+      {
+        nodes: [
+          canonicalNode("agent:root"),
+          canonicalNode("tool:lookup", "tool"),
+          canonicalNode("chain:plan", "chain"),
+          canonicalNode("llm:draft", "llm"),
+        ],
+        edges: siblings.map((id) => canonicalEdge("agent:root", id)),
+      },
+      "TB",
+    );
+    const row = flow.nodes.filter((node) => siblings.includes(node.id));
+
+    expect(new Set(row.map((node) => node.position.y)).size).toBe(1);
+    const centers = row.map((node) => node.position.x).sort((a, b) => a - b);
+    centers.slice(1).forEach((center, index) => {
+      const gap = center - centers[index] - AGENT_NODE_WIDTH;
+      expect(gap).toBeGreaterThanOrEqual(60);
+    });
   });
 });
 
@@ -1058,5 +1238,166 @@ describe("AgentGraph As it ran rendering (TH-11549)", () => {
     );
 
     expect(container.querySelector(".react-flow")).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Collapsed graphs: the producer caps visible nodes and folds the rest into
+// one "Other nodes" node carrying member_count.
+// ---------------------------------------------------------------------------
+
+const foldedNode = (memberCount = 37) =>
+  canonicalNode("aggregate:other", "aggregate", {
+    name: "Other nodes",
+    trace_count: null,
+    trace_count_exact: false,
+    is_aggregate: true,
+    member_count: memberCount,
+  });
+
+const collapsedGraph = (overrides = {}) => ({
+  nodes: [canonicalNode("agent:a"), foldedNode()],
+  edges: [
+    canonicalEdge("agent:a", "aggregate:other", {
+      trace_count: null,
+      trace_count_exact: false,
+      is_aggregate: true,
+    }),
+  ],
+  path_edges: [],
+  graph_collapsed: true,
+  graph_node_limit: 64,
+  omitted_node_count: 37,
+  ...overrides,
+});
+
+const COLLAPSED_NOTICE =
+  'This graph is incomplete. It is limited to 64 nodes, including "Other nodes", which groups 37 more nodes.';
+
+describe("AgentGraph collapsed graph notice", () => {
+  it("shows the node limit and the folded node count when collapsed", () => {
+    render(
+      <AgentGraph data={collapsedGraph()} isLoading={false} isError={false} />,
+    );
+
+    expect(screen.getByRole("note")).toHaveTextContent(COLLAPSED_NOTICE);
+  });
+
+  it.each([
+    ["the graph is not collapsed", { graph_collapsed: false }],
+    [
+      "the collapse keys are missing",
+      {
+        graph_collapsed: undefined,
+        graph_node_limit: undefined,
+        omitted_node_count: undefined,
+      },
+    ],
+  ])("shows no notice when %s", (_, overrides) => {
+    const { container } = render(
+      <AgentGraph
+        data={collapsedGraph(overrides)}
+        isLoading={false}
+        isError={false}
+      />,
+    );
+
+    expect(container.querySelector(".react-flow")).toBeInTheDocument();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("shows no notice for a graph without any collapse keys", () => {
+    render(
+      <AgentGraph
+        data={{ ...twoNodeGraph(), path_edges: [] }}
+        isLoading={false}
+        isError={false}
+      />,
+    );
+
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("builds the notice text from the limit and the folded count", () => {
+    const singular = collapsedGraph({ omitted_node_count: 1 });
+
+    expect(collapsedGraphNotice(collapsedGraph())).toBe(COLLAPSED_NOTICE);
+    expect(collapsedGraphNotice(singular)).toBe(
+      'This graph is incomplete. It is limited to 64 nodes, including "Other nodes", which groups 1 more node.',
+    );
+  });
+
+  it.each([
+    ["graph_collapsed is false", { graph_collapsed: false }],
+    ["graph_collapsed is missing", { graph_collapsed: undefined }],
+  ])("returns no notice text when %s", (_, overrides) => {
+    expect(collapsedGraphNotice(collapsedGraph(overrides))).toBeNull();
+  });
+
+  it.each([
+    ["the limit is missing", { graph_node_limit: undefined }],
+    ["the folded count is missing", { omitted_node_count: undefined }],
+    ["the folded count is zero", { omitted_node_count: 0 }],
+  ])("reports a collapsed graph as incomplete when %s", (_, overrides) => {
+    expect(collapsedGraphNotice(collapsedGraph(overrides))).toBe(
+      'This graph is incomplete. Some nodes are grouped into "Other nodes".',
+    );
+  });
+});
+
+describe("AgentGraph folded node member count", () => {
+  it("shows the member count next to the folded node name", () => {
+    render(<AgentNode data={foldedNode(37)} />);
+
+    const nameRow = screen.getByText("Other nodes").parentElement;
+    expect(
+      within(nameRow).getByText("37 nodes grouped here"),
+    ).toBeInTheDocument();
+    expect(within(nameRow).getByText("37")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+  });
+
+  it("shows no member count on an ordinary node", () => {
+    render(<AgentNode data={canonicalNode("agent:a")} />);
+
+    expect(screen.getByText("a")).toBeInTheDocument();
+    expect(screen.queryByText(/grouped here/)).not.toBeInTheDocument();
+  });
+
+  it("keeps member_count and is_aggregate on the folded node data", () => {
+    const graph = buildFlowData(collapsedGraph());
+
+    expect(dataById(graph, "aggregate:other")).toEqual(
+      expect.objectContaining({ is_aggregate: true, member_count: 37 }),
+    );
+    expect(dataById(graph, "agent:a")).not.toHaveProperty("member_count");
+    expect(dataById(graph, "agent:a")).not.toHaveProperty("is_aggregate");
+  });
+
+  it("describes the count for screen readers", () => {
+    render(<AggregateMemberCount data={foldedNode(37)} />);
+
+    expect(screen.getByText("37 nodes grouped here")).toBeInTheDocument();
+    expect(screen.getByText("37")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("uses the singular for a folded node with one member", () => {
+    render(<AggregateMemberCount data={foldedNode(1)} />);
+
+    expect(screen.getByText("1 node grouped here")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["an ordinary node", canonicalNode("agent:a")],
+    [
+      "a folded node without member_count",
+      { ...foldedNode(), member_count: undefined },
+    ],
+  ])("renders no member count for %s", (_, data) => {
+    const { container } = render(<AggregateMemberCount data={data} />);
+
+    expect(container).toBeEmptyDOMElement();
   });
 });

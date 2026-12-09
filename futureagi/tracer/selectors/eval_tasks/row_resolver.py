@@ -323,9 +323,9 @@ def _trace_any_span_filter_descriptors(
         if not isinstance(item, dict):
             continue
         column_id = item.get("column_id") or item.get("columnId")
-        if column_id in {"created_at", "start_time"}:
-            continue
         try:
+            # The compiler itself skips native windows. A raw attribute with
+            # the same name still occupies a classifier witness ordinal.
             plans = compile_trace_filter_plans([item])
         except (TypeError, ValueError):
             continue

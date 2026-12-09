@@ -17,10 +17,11 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from simulate.models.agent_definition import AgentDefinition
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
-from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
-from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
+from tracer.models.insights import InsightConfig, InsightRun
+from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
@@ -80,7 +81,7 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
     # PG response evidence only; source tombstones/privacy remain owner-owned.
     with cooperative_pg_response_writer(), transaction.atomic():
         # Match analysis materialization's project -> config/run lock order.
-        list(
+        deleted_ids = list(
             projects.order_by("pk")
             .select_for_update(no_key=True, of=("self",))
             .values_list("pk", flat=True)
@@ -124,6 +125,10 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
         )
         eval_configs.update(deleted=True, deleted_at=now)
         projects.update(deleted=True, deleted_at=now)
+        if deleted_ids:
+            AgentDefinition.no_workspace_objects.filter(
+                production_project_id__in=deleted_ids
+            ).update(production_project=None, updated_at=now)
 
     transaction.on_commit(lambda: publish_project_invalidation(project_ids))
     # A setting cached for a deleted project's name must not apply to the next
@@ -135,16 +140,21 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
 
 
 def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[str]:
-    """Stop the projects' Instant eval and Insights work and drop the text it
-    copied out of their traces.
+    """Stop the projects' Instant eval and Insights work and retire what it
+    kept, like the traces themselves.
 
-    Instant eval rows keep an excerpt of each row they read, and Insights
-    units keep the excerpt, content and reading of each unit; neither table
-    has a soft-delete flag, and the traces they copied are going, so the
-    copies are deleted outright. A report's result quotes those units, so it
-    is cleared; the report and its config are soft-deleted like the traces.
-    A run still going is cancelled (Instant eval) or failed (Insights) first,
-    so no stage reads or bills for a deleted project.
+    Instant eval rows and answers, and Insights units, have no soft-delete
+    flag of their own. They are kept, and are reachable only through their
+    parent, which is soft-deleted: the eval task (in delete_projects) and the
+    Insights run here. Every read path resolves a live parent, so a deleted
+    project's rows are never served.
+
+    Two explicit erasures stay permanent: a report's result, settings and
+    progress, which quote the units' copied trace text, are cleared, and so
+    is its config's taxonomy; and each run's stored evidence is forgotten
+    (_forget_evidence) once the deletion commits. A run still going is
+    cancelled (Instant eval) or failed (Insights) first, so no stage reads or
+    bills for a deleted project.
 
     Returns the ids of eval tasks whose workflows should be paused."""
     instant = InstantEvalRun.objects.filter(project__in=projects)
@@ -155,10 +165,6 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
         ).values_list("eval_task_id", flat=True)
     )
     instant.filter(cancelled_at__isnull=True).update(cancelled_at=now)
-    task_ids = list(instant.values_list("eval_task_id", flat=True))
-    if task_ids:
-        InstantEvalAnswer.objects.filter(task_id__in=task_ids).delete()
-        InstantEvalRow.objects.filter(task_id__in=task_ids).delete()
 
     # The base manager has no workspace or soft-delete filter: a report
     # deleted earlier still holds copied text.
@@ -169,7 +175,6 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
         finished_at=now,
         updated_at=now,
     )
-    InsightUnit.objects.filter(run__in=runs).delete()
     runs.update(
         result={},
         settings={},

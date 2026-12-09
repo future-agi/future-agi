@@ -8,6 +8,7 @@ import CheckLine from "./CheckLine";
 import FixStatusChip from "./FixStatusChip";
 import {
   checksLine,
+  displayState,
   fixName,
   headline,
   pct,
@@ -114,7 +115,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
         </Typography>
         <Box sx={{ ...table, p: 1.5, mb: 2 }}>
           <Box sx={{ display: "inline-flex" }}>
-            <FixStatusChip state={fix.state} />
+            <FixStatusChip state={displayState(fix)} />
           </Box>
           {headline(fix) && (
             <Typography sx={{ typography: "s2", fontWeight: 600, mt: 1 }}>

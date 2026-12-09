@@ -18,7 +18,13 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: () => ({
     data: {
       items: [
-        { id: "a1", name: "ShopMate", modality: "text", source: "retell" },
+        {
+          id: "a1",
+          name: "ShopMate",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-1", name: "shopmate" },
+        },
       ],
       total: 1,
     },
@@ -188,7 +194,7 @@ describe("Use with my agent", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "A case can only be graded if your agent has the tool it needs — pair each world tool with yours.",
+        "A case can only be graded if your agent has the tool it needs. Pair each world tool with yours.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("World tool")).toBeInTheDocument();
@@ -225,6 +231,30 @@ describe("Use with my agent", () => {
     ).toBeInTheDocument();
     expect(run()).toHaveTextContent("Run the 2 measurable cases");
     expect(run()).toBeEnabled();
+    expect(run()).toHaveClass("MuiButton-contained");
+  });
+
+  it("keeps Run as the main action and says how few cases count when most can't be measured", async () => {
+    useHarnessReleaseFit.mockReturnValue({
+      data: {
+        ...FIT,
+        total: 10,
+        unmeasured: Array.from({ length: 9 }, (_, i) => ({
+          key: `case-${i}`,
+          title: `Case ${i}`,
+        })),
+      },
+      isError: false,
+    });
+    render();
+
+    expect(run()).toHaveTextContent("Run the 1 measurable case");
+    expect(run()).toBeEnabled();
+    expect(run()).toHaveClass("MuiButton-contained");
+    fireEvent.mouseOver(run());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Only 1 of 10 cases can be measured.",
+    );
   });
 
   it("shows the matched pairs on request and counts a changed pairing again", () => {

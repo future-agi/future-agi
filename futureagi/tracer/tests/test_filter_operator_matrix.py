@@ -541,3 +541,205 @@ class TestDjangoFilterOperatorMatrix:
             ColType.NORMAL,
             "equals",
         ) == [{"b": True}]
+
+
+_QUOTED_VALUE = "alpha' OR '1'='1"
+_EVAL_CONFIG_ID = "2eb3795d-9234-4a0c-a5ca-2bcf56cf2291"
+
+
+_BASE_SQL = "SELECT 1 WHERE x = 1"
+
+
+def _assert_values_are_bound(sql, params):
+    assert sql.count("%s") == len(params)
+    assert "%" not in sql.replace("%s", "")
+
+
+def _system_sql(*filters):
+    return FilterEngine.get_sql_filter_conditions_for_system_metrics(
+        list(filters), _BASE_SQL
+    )
+
+
+def _eval_sql(*filters):
+    return FilterEngine.get_sql_filter_conditions_for_eval_metrics(
+        list(filters), _BASE_SQL
+    )
+
+
+def _system_filter(column_id, filter_type, filter_op, filter_value):
+    return _api_filter(column_id, "SYSTEM_METRIC", filter_type, filter_op, filter_value)
+
+
+def _eval_filter(column_id, filter_type, filter_op, filter_value):
+    return _api_filter(column_id, "EVAL_METRIC", filter_type, filter_op, filter_value)
+
+
+class TestLegacySqlFilterBuilderParameters:
+    @pytest.mark.parametrize(
+        "filter_op,sql_operator",
+        [
+            ("equals", "="),
+            ("not_equals", "!="),
+            ("greater_than", ">"),
+            ("less_than", "<"),
+            ("greater_than_or_equal", ">="),
+            ("less_than_or_equal", "<="),
+        ],
+    )
+    def test_system_scalar_values_are_passed_as_parameters(
+        self, filter_op, sql_operator
+    ):
+        sql, params = _system_sql(
+            _system_filter("node_type", "text", filter_op, _QUOTED_VALUE)
+        )
+
+        assert sql == f"{_BASE_SQL} AND os.observation_type {sql_operator} %s"
+        assert params == [_QUOTED_VALUE]
+        assert _QUOTED_VALUE not in sql
+        _assert_values_are_bound(sql, params)
+
+    def test_system_numeric_value_is_bound_as_text_like_before(self):
+        sql, params = _system_sql(
+            _system_filter("avg_latency", "number", "greater_than", 100)
+        )
+
+        assert sql == f"{_BASE_SQL} AND os.latency_ms > %s"
+        assert params == ["100"]
+
+    @pytest.mark.parametrize(
+        "filter_op,sql_operator",
+        [("between", "BETWEEN"), ("not_between", "NOT BETWEEN")],
+    )
+    def test_system_range_values_are_passed_as_parameters(
+        self, filter_op, sql_operator
+    ):
+        value = ["2026-01-01T00:00:00.000Z", _QUOTED_VALUE]
+        sql, params = _system_sql(
+            _system_filter("created_at", "datetime", filter_op, value)
+        )
+
+        assert sql == f"{_BASE_SQL} AND os.created_at {sql_operator} %s AND %s"
+        assert params == value
+        assert _QUOTED_VALUE not in sql
+        _assert_values_are_bound(sql, params)
+
+    def test_system_contains_pattern_is_built_in_parameters(self):
+        sql, params = _system_sql(
+            _system_filter("run_name", "text", "contains", _QUOTED_VALUE)
+        )
+
+        assert sql == f"{_BASE_SQL} AND t.run_name ILIKE %s"
+        assert params == [f"%{_QUOTED_VALUE}%"]
+        assert _QUOTED_VALUE not in sql
+        _assert_values_are_bound(sql, params)
+
+    def test_system_multiple_filters_keep_parameter_order(self):
+        sql, params = _system_sql(
+            _system_filter("run_name", "text", "contains", "one"),
+            _system_filter("node_type", "text", "equals", "llm"),
+        )
+
+        assert sql == (
+            f"{_BASE_SQL} AND t.run_name ILIKE %s AND os.observation_type = %s"
+        )
+        assert params == ["%one%", "llm"]
+
+    @pytest.mark.parametrize(
+        "column_id,filter_op",
+        [
+            ("os.id; SELECT 1", "equals"),
+            ("node_type", "equals; SELECT 1"),
+            ("node_type", "starts_with"),
+        ],
+    )
+    def test_system_unknown_columns_and_operators_are_refused(
+        self, column_id, filter_op
+    ):
+        sql, params = _system_sql(_system_filter(column_id, "text", filter_op, "alpha"))
+
+        assert sql == _BASE_SQL
+        assert params == []
+
+    def test_system_without_filters_returns_query_and_no_parameters(self):
+        assert FilterEngine.get_sql_filter_conditions_for_system_metrics(
+            [], "SELECT 1"
+        ) == ("SELECT 1", [])
+
+    @pytest.mark.parametrize(
+        "filter_op,value,comparison,expected_params",
+        [
+            ("equals", 0.5, "= %s", [0.5]),
+            ("not_equals", "7", "<> %s", [7.0]),
+            ("greater_than", 10, "> %s", [10.0]),
+            ("less_than", 10, "< %s", [10.0]),
+            ("between", [10, 20], "BETWEEN %s AND %s", [10.0, 20.0]),
+            ("not_between", [10, 20], "NOT BETWEEN %s AND %s", [10.0, 20.0]),
+        ],
+    )
+    def test_eval_number_values_are_passed_as_parameters(
+        self, filter_op, value, comparison, expected_params
+    ):
+        sql, params, having, having_params = _eval_sql(
+            _eval_filter(_EVAL_CONFIG_ID, "number", filter_op, value)
+        )
+
+        assert sql == (
+            f"{_BASE_SQL} AND "
+            f"(metric_{_EVAL_CONFIG_ID}->>'score')::numeric {comparison}"
+        )
+        assert params == expected_params
+        assert having is None
+        assert having_params == []
+        _assert_values_are_bound(sql, params)
+
+    @pytest.mark.parametrize(
+        "column_id,value",
+        [
+            (_EVAL_CONFIG_ID, "1; SELECT 1"),
+            (_EVAL_CONFIG_ID, [1, "2 OR 1=1"]),
+            ("abc') OR (1=1", 1),
+            ("{" + _EVAL_CONFIG_ID + "}", 1),
+        ],
+    )
+    def test_eval_number_non_numeric_values_and_columns_are_refused(
+        self, column_id, value
+    ):
+        filter_op = "between" if isinstance(value, list) else "equals"
+        sql, params, having, having_params = _eval_sql(
+            _eval_filter(column_id, "number", filter_op, value)
+        )
+
+        assert sql == _BASE_SQL
+        assert params == []
+        assert having is None
+        assert having_params == []
+
+    def test_eval_choice_key_and_values_are_passed_as_having_parameters(self):
+        sql, params, having, having_params = _eval_sql(
+            _eval_filter("cfg_ye's", "number", "between", [1, 2])
+        )
+
+        assert sql == _BASE_SQL
+        assert params == []
+        assert having.startswith("having COALESCE(")
+        assert "%s, %s, 'score'" in having
+        assert having.endswith(" BETWEEN %s AND %s;")
+        assert "ye's" not in having
+        assert having_params == ["metric_cfg", "ye's", 1.0, 2.0]
+        _assert_values_are_bound(having, having_params)
+
+    def test_eval_boolean_and_array_values_are_passed_as_parameters(self):
+        sql, params, having, having_params = _eval_sql(
+            _eval_filter(_EVAL_CONFIG_ID, "boolean", "equals", True),
+            _eval_filter(_EVAL_CONFIG_ID, "array", "contains", _QUOTED_VALUE),
+        )
+
+        assert sql == (
+            f"{_BASE_SQL} AND bool_pass_rate = %s AND str_list_values::text ILIKE %s"
+        )
+        assert params == [True, f"%{_QUOTED_VALUE}%"]
+        assert _QUOTED_VALUE not in sql
+        assert having is None
+        assert having_params == []
+        _assert_values_are_bound(sql, params)

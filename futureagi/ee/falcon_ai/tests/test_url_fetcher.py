@@ -5,6 +5,7 @@ import io
 import ipaddress
 from types import SimpleNamespace
 
+import certifi
 import httpx
 import pytest
 import urllib3
@@ -228,6 +229,52 @@ def test_public_request_pins_ip_preserves_tls_name_and_timeout(url_network, time
     assert pool.conn_kw["server_hostname"] == "public.example"
     assert pool.timeout.connect_timeout == timeout
     assert pool.timeout.read_timeout == timeout
+
+
+def _fetched_pool(url_network):
+    url = "https://public.example/page"
+
+    assert "Fetched page text" in fetch_url_content(url)
+    assert len(url_network.pools) == 1
+    pool = url_network.pools[0]
+    # Certificate and host name checks stay on whatever the trust source is.
+    assert pool.cert_reqs == "CERT_REQUIRED"
+    assert pool.assert_hostname == "public.example"
+    assert pool.conn_kw["server_hostname"] == "public.example"
+    return pool
+
+
+def test_https_fetch_trusts_configured_ca_file(url_network, monkeypatch, tmp_path):
+    ca_file = str(tmp_path / "ca.pem")
+    monkeypatch.setenv("SSL_CERT_FILE", ca_file)
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "certs"))
+
+    pool = _fetched_pool(url_network)
+
+    assert (pool.ca_certs, pool.ca_cert_dir) == (ca_file, None)
+
+
+def test_https_fetch_trusts_configured_ca_dir(url_network, monkeypatch, tmp_path):
+    ca_dir = str(tmp_path / "certs")
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.setenv("SSL_CERT_DIR", ca_dir)
+
+    pool = _fetched_pool(url_network)
+
+    assert (pool.ca_certs, pool.ca_cert_dir) == (None, ca_dir)
+
+
+@pytest.mark.parametrize("unset", ["missing", "empty"])
+def test_https_fetch_defaults_to_certifi_bundle(url_network, monkeypatch, unset):
+    for variable in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+        if unset == "empty":
+            monkeypatch.setenv(variable, "")
+        else:
+            monkeypatch.delenv(variable, raising=False)
+
+    pool = _fetched_pool(url_network)
+
+    assert (pool.ca_certs, pool.ca_cert_dir) == (certifi.where(), None)
 
 
 def test_oversized_response_is_rejected_before_extraction(url_network):

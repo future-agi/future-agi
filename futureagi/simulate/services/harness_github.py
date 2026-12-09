@@ -27,6 +27,7 @@ _REPOSITORY = HostedSourceAcquirer._REPOSITORY
 _REF = HostedSourceAcquirer._REF
 _TIMEOUT = (5, 15)
 _HOUR = 3600
+_SECONDARY_LIMIT_WAIT = 60
 _HEADROOM_SHARE = 0.2
 _HEADROOM_WARNED_FOR = 600
 
@@ -89,7 +90,15 @@ def short_ref(ref: str | None) -> str | None:
     return text if text and text != "HEAD" else None
 
 
-def _workspace_installation(organization_id: Any, workspace_id: Any) -> str | None:
+def _workspace_installation(
+    organization_id: Any, workspace_id: Any = None
+) -> str | None:
+    """Return an active GitHub App installation id for ``organization_id``.
+
+    GitHub connections are scoped to the organization (shared across all
+    workspaces); ``workspace_id`` is accepted for caller compatibility.
+    """
+    del workspace_id
     if not organization_id:
         return None
     from integrations.models import (
@@ -101,10 +110,10 @@ def _workspace_installation(organization_id: Any, workspace_id: Any) -> str | No
     installation_id = (
         IntegrationConnection.no_workspace_objects.filter(
             organization_id=organization_id,
-            workspace_id=workspace_id,
             platform=IntegrationPlatform.GITHUB,
             status=ConnectionStatus.ACTIVE,
         )
+        .order_by("-created_at", "id")
         .values_list("external_project_name", flat=True)
         .first()
     )
@@ -212,19 +221,35 @@ def _note_remaining(
         )
 
 
+def _says_rate_limited(response: requests.Response) -> bool:
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    message = body.get("message") if isinstance(body, dict) else None
+    return isinstance(message, str) and "rate limit" in message.lower()
+
+
 def _note_rate_limit(
     response: requests.Response, credential: ReadCredential, purpose: str
 ) -> float | None:
     headers = response.headers
     retry_after = headers.get("Retry-After")
-    if headers.get("X-RateLimit-Remaining") != "0" and retry_after is None:
+    exhausted = headers.get("X-RateLimit-Remaining") == "0"
+    if (
+        retry_after is None
+        and not exhausted
+        and response.status_code != 429
+        and not _says_rate_limited(response)
+    ):
         return None
     try:
-        reset_at = (
-            time.time() + float(retry_after)
-            if retry_after is not None
-            else _reset_at(headers)
-        )
+        if retry_after is not None:
+            reset_at = time.time() + float(retry_after)
+        elif exhausted:
+            reset_at = _reset_at(headers)
+        else:
+            reset_at = time.time() + _SECONDARY_LIMIT_WAIT
     except ValueError:
         reset_at = 0
     if reset_at <= time.time():

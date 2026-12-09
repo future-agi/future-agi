@@ -14,6 +14,7 @@ import {
   useAgentEnvironments,
   useAgentRuns,
   useAgentVersion,
+  useDeleteAgent,
   useSetObservability,
   useStoredAgent,
 } from "../agentDetail";
@@ -29,10 +30,11 @@ import {
 } from "../_fixtures/agentDetail";
 
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), put: vi.fn() },
+  default: { get: vi.fn(), put: vi.fn(), delete: vi.fn() },
   endpoints: {
     agentDefinitions: {
       detail: (id) => `/simulate/agent-definitions/${id}/`,
+      deleteOne: (id) => `/simulate/agent-definitions/${id}/delete/`,
       versionDetail: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/`,
       edit: (id) => `/simulate/agent-definitions/${id}/edit/`,
@@ -96,12 +98,15 @@ describe("toRun", () => {
       errored: 0,
       noScore: 0,
       skipped: 0,
-      // The trial pass the environment's runs list shows, never the older call-based rate.
-      passRate: 33.33,
+      // The run page's pass rate, as the environment's runs list now shows it: never the
+      // trial reliability (33.33) nor the receipt-based `pass_rate`.
+      passRate: 30,
+      passPassed: 3,
+      passMeasured: 10,
       trialsPassed: 3,
       trialsEvaluated: 9,
       trialsInconclusive: 1,
-      trialsExcluded: 0,
+      trialsExcluded: 1,
       scored: 10,
       startedAt: "2026-10-14T11:58:53.368130+00:00",
       completedAt: "2026-10-14T12:27:36.569945+00:00",
@@ -116,6 +121,31 @@ describe("toRun", () => {
     expect(r.partial).toBeNull();
     expect(r.passRate).toBeNull();
     expect(r.completedAt).toBeNull();
+  });
+
+  // The worked example (2 passes, 1 world error on the linked hosted run, 1
+  // unlinked error). The linked world error sits outside both bases; the
+  // unlinked error is what tells the two rates apart: counted as failed on the
+  // run page (2 of 3), left out of the trial reliability (2 of 2).
+  it("reads the run page's pass rate for the worked example, not the trial reliability", () => {
+    const r = toRun({
+      ...ENVIRONMENT_RUN,
+      outcome_passed: null,
+      outcome_failed: null,
+      pass_rate: null,
+      graded_passed: 2,
+      graded_measured: 3,
+      graded_pass_rate: 66.67,
+      trials_passed: 2,
+      trials_evaluated: 2,
+      trials_inconclusive: 2,
+      trials_excluded_not_comparable: 0,
+      trial_pass_rate: 100,
+    });
+    expect([r.passRate, r.passPassed, r.passMeasured]).toEqual([66.67, 2, 3]);
+    expect([r.trialsPassed, r.trialsEvaluated, r.trialsExcluded]).toEqual([
+      2, 2, 0,
+    ]);
   });
 });
 
@@ -138,6 +168,7 @@ describe("toVersion", () => {
       checkFailure: null,
       environmentsCount: 0,
       source: null,
+      librarySkills: [],
     });
   });
 
@@ -228,9 +259,11 @@ describe("mapVersionDetail", () => {
       preflight_status: "failed",
       check_step: null,
       check_failure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
       environments_count: 2,
     };
@@ -242,9 +275,11 @@ describe("mapVersionDetail", () => {
       isDraft: true,
       environmentsCount: 2,
       checkFailure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
     });
     expect(v).toMatchObject({ ...toVersion(failed), agentKind: "source" });
@@ -396,6 +431,41 @@ describe("hooks", () => {
       },
     );
     expect(spy).toHaveBeenCalledWith({ queryKey: ["agents", "detail", "a1"] });
+  });
+});
+
+describe("useDeleteAgent", () => {
+  it("drops every cache read for the deleted agent and keeps the others", async () => {
+    axios.delete.mockResolvedValue({ data: {} });
+    const { client, Wrapper } = makeWrapper();
+    const gone = [
+      ["agents", "detail", "a1"],
+      ["agents", "version", "a1", "v1"],
+      ["agents", "environments", "a1"],
+      ["agents", "runs", "a1", 15],
+      ["agents", "stored-agent", "a1", "v1"],
+      ["agents", "build-preflight", "a1", null],
+      ["agent-definition-versions", "a1"],
+      ["agents", "code", "tree", "a1", "v1"],
+      ["agents", "code", "file", "a1", "v1", "main.py"],
+    ];
+    const kept = [
+      ["agents", "runs", "a2", 15],
+      ["agents", "code", "tree", "a2", "v1"],
+    ];
+    [...gone, ...kept].forEach((queryKey) =>
+      client.setQueryData(queryKey, { cached: true }),
+    );
+    const { result } = renderHook(() => useDeleteAgent("a1"), {
+      wrapper: Wrapper,
+    });
+    await act(() => result.current.mutateAsync());
+    gone.forEach((queryKey) =>
+      expect(client.getQueryData(queryKey)).toBeUndefined(),
+    );
+    kept.forEach((queryKey) =>
+      expect(client.getQueryData(queryKey)).toEqual({ cached: true }),
+    );
   });
 });
 

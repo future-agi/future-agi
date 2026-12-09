@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { mapSkill, mapVersion, mapPage, mapChecks, mapDraft, mapCompare, mapLabelEvent, mapUsage, mapImportPreview, mapImportResult, mapPublish } from './mappers';
+import { mapSkill, mapVersion, mapPage, mapChecks, mapDraft, mapCompare, mapLabelEvent, mapUsage, mapImportPreview, mapImportResult, mapPublish, mapSkillLimits } from './mappers';
 
 const actor = { id: 'user-1', name: 'Reviewer' };
 const version = { id: 'version-1', number: 1, file_count: 2, total_bytes: 123, created_by: actor, created_at: '2026-11-06', labels: ['production'], files: [{ path: 'SKILL.md', size_bytes: 123, token_estimate: 30 }] };
 describe('skills wire mappers', () => {
   it('maps detail fields and other users drafts explicitly', () => {
     expect(mapSkill({ id: 'skill', latest_version: 1, has_draft: true, fetches_7d: 7, file_count: 2, updated_by: actor, latest: version, drafts: [{ user: actor, updated_at: 'today', base_version: 1, is_mine: false }] })).toMatchObject({ latestVersion: 1, hasDraft: true, fetches7d: 7, fileCount: 2, updatedBy: actor, latest: { number: 1 }, drafts: [{ baseVersion: 1, isMine: false, updatedAt: 'today' }] });
+  });
+  it('maps only the reported, valid limits so the rest keep their defaults', () => {
+    expect(mapSkillLimits({ max_zip_bytes: 2097152, max_loose_files: 20, max_files: 0, max_tags: '40', unknown_bound: 7 })).toEqual({ MAX_ZIP_BYTES: 2097152, MAX_LOOSE_FILES: 20 });
+    expect(mapSkillLimits(undefined)).toEqual({});
   });
   it('maps workspace-wide stats independently of the result page', () => {
     expect(mapPage({ results: [], count: 0, page: 1, page_size: 25, total_pages: 0, stats: { total: 10, in_production: 8, fetches_7d: 100, my_drafts: 2 } }, mapSkill)).toEqual({ results: [], count: 0, page: 1, pageSize: 25, totalPages: 0, stats: { total: 10, inProduction: 8, fetches7d: 100, myDrafts: 2 } });

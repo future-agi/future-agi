@@ -11,6 +11,43 @@ const requireValue = (value, code) => { if (!value) throw new Error(code); };
 const ROOT = '/model-hub/skills/contexts/';
 const LOCK = '.futureagi-context.lock.json';
 const INSTRUCTIONS = ['AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md', 'nested/AGENTS.md', 'AGENTS.override.md'];
+const DEFAULT_CONCURRENCY = 4;
+
+/**
+ * Start at most `limit` tasks at once, in the order they were queued. The first
+ * task to fail, or stop(), stops the pool before that task's slot is reused:
+ * queued tasks then reject without starting, and tasks already running finish.
+ * Tasks start in queue order, so every task before a failed one has started.
+ */
+function limiter(limit) {
+  let active = 0; let stopped = null; const queue = [];
+  const next = () => {
+    while (active < limit && queue.length) {
+      const { task, resolve, reject } = queue.shift();
+      if (stopped) { reject(stopped); continue; }
+      active += 1;
+      Promise.resolve().then(task).then(resolve, (error) => { stopped ??= error; reject(error); })
+        .finally(() => { active -= 1; next(); });
+    }
+  };
+  return {
+    run: (task) => new Promise((resolve, reject) => { queue.push({ task, resolve, reject }); next(); }),
+    stop: (reason) => { stopped ??= reason; },
+  };
+}
+
+/** Queue every task, then take their results strictly in queue order; the first failure in order is thrown. */
+async function inOrder(pool, tasks, consume) {
+  const pending = tasks.map((task) => pool.run(task));
+  // Results after a failure are never read; keep their rejections handled.
+  for (const promise of pending) promise.catch(() => {});
+  try {
+    for (const promise of pending) await consume(await promise);
+  } catch (error) {
+    pool.stop(error);
+    throw error;
+  }
+}
 
 /** Expose an excluded checkout's lock and local-instruction state for review, read-only. */
 export async function observeLocal(project) {
@@ -43,9 +80,12 @@ export async function lockedVersion(project) {
  * supplies a human-bound hub transport and the executor that owns the fixed Git host.
  */
 export class CampaignBatch {
-  constructor({ hub, executor, python, env = process.env, signal }) {
+  constructor({ hub, executor, python, env = process.env, signal, concurrency = DEFAULT_CONCURRENCY }) {
     requireValue(typeof hub === 'function' && executor, 'batch_transport_required');
+    // How many targets' SDK subprocesses may run at once; 1 is fully sequential.
+    requireValue(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 16, 'invalid_concurrency');
     this.hub = hub; this.executor = executor; this.python = python; this.env = env; this.signal = signal;
+    this.concurrency = concurrency;
   }
 
   async sdk(args, expected = [0]) {
@@ -107,33 +147,38 @@ export class CampaignBatch {
     const groups = new Map(); const exceptions = []; const decisions = []; const patches = new Map();
     const wanted = only === null ? targets : targets.filter((row) => only.includes(row.repository.repository_id));
     requireValue(only === null || wanted.length === only.length, 'plan_subset_not_fixed_targets');
-    for (const target of wanted) {
+    // Each target's checks, Git reads and SDK plan/inspect are independent, so up
+    // to `concurrency` targets prepare at once. Exporting and recording stay in
+    // target order: each recorded plan returns the campaign revision the next
+    // target's export and record must carry. A replan's output name uses the
+    // revision the campaign had when this call started, and every output name
+    // carries a per-call id so a retry never meets files an earlier call left.
+    // Targets that share a checkout prepare one at a time.
+    const startRevision = revision;
+    const callId = randomUUID().slice(0, 8);
+    const projects = wanted.map((target) => byId.get(target.repository.repository_id)?.project);
+    const limit = new Set(projects).size === projects.length ? this.concurrency : 1;
+    const prepare = async (target) => {
       this.signal?.throwIfAborted();
       const repositoryId = target.repository.repository_id;
       const row = byId.get(repositoryId);
       requireValue(row, 'target_not_selected');
-      const exclude = (kind, reason, observed = {}) => {
-        exceptions.push({ binding_id: target.binding_id, repository_id: repositoryId, kind, reason, observed });
-        decisions.push({ binding_id: target.binding_id, plan_digest: target.plan_digest ?? null, decision: 'exclude', reason });
-      };
+      const exclude = (kind, reason, observed = {}) => ({ target, repositoryId, exclusion: { kind, reason, observed } });
       if (target.selector && Object.hasOwn(target.selector, 'version')) {
         // A deliberate pin never advances. At its own pinned release it is
         // adopted like any target until its checkout's lock records that
         // release; afterwards it needs no write and stays an explicit exception.
         if (target.selector.version !== target.desired_version) {
-          exclude('pinned_selector', `Deliberate pin to version ${target.selector.version}; no write authorized.`);
-          continue;
+          return exclude('pinned_selector', `Deliberate pin to version ${target.selector.version}; no write authorized.`);
         }
         const installed = await lockedVersion(row.project);
         if (installed !== null && installed === target.desired_version_id) {
-          exclude('pinned_current', `Deliberate pin already installed at version ${target.selector.version}; no write needed.`,
+          return exclude('pinned_current', `Deliberate pin already installed at version ${target.selector.version}; no write needed.`,
             { lock_version_id: installed });
-          continue;
         }
       }
       if (Object.hasOwn(exclusions, repositoryId)) {
-        exclude('operator_exclusion', exclusions[repositoryId], await observeLocal(row.project));
-        continue;
+        return exclude('operator_exclusion', exclusions[repositoryId], await observeLocal(row.project));
       }
       const gitRoot = `https://api.github.com/repos/${row.repository}`;
       let base;
@@ -143,10 +188,9 @@ export class CampaignBatch {
         base = (await this.executor.request(`${gitRoot}/commits/${encodeURIComponent(metadata.default_branch)}`, { github: true, signal: this.signal })).sha;
       } catch (error) {
         if (error.status !== 404) throw error;
-        exclude('unavailable', 'Repository unavailable to the configured Git authorization; retained as an explicit exception.', { git_status: 404 });
-        continue;
+        return exclude('unavailable', 'Repository unavailable to the configured Git authorization; retained as an explicit exception.', { git_status: 404 });
       }
-      const path = join(outDir, `${mode}-${campaignId}-${repositoryId}${only === null ? '' : `-replan-${revision}`}.json`);
+      const path = join(outDir, `${mode}-${campaignId}-${repositoryId}${only === null ? '' : `-replan-${startRevision}`}-${callId}.json`);
       let planned;
       if (mode === 'restore') {
         requireValue(restoreLocks[repositoryId], 'restore_lock_required');
@@ -160,11 +204,19 @@ export class CampaignBatch {
         // SDK before any plan exists. It becomes its own reviewed exception (the
         // rest of the campaign is still planned); nothing is written or merged.
         requireValue(planned.value?.error?.code === 'local_modifications', 'sdk_unexpected_exit');
-        exclude('local_conflict', 'Managed content was edited locally; resolve it (keep a copy of the local edit) before this repository is planned.',
+        return exclude('local_conflict', 'Managed content was edited locally; resolve it (keep a copy of the local edit) before this repository is planned.',
           { error: 'local_modifications', plan_written: false });
-        continue;
       }
       const inspected = (await this.sdk(['inspect', '--plan', path, '--diff'])).value;
+      return { target, repositoryId, row, base, path, inspected };
+    };
+    const record = async ({ target, repositoryId, exclusion, row, base, path, inspected }) => {
+      this.signal?.throwIfAborted();
+      if (exclusion) {
+        exceptions.push({ binding_id: target.binding_id, repository_id: repositoryId, ...exclusion });
+        decisions.push({ binding_id: target.binding_id, plan_digest: target.plan_digest ?? null, decision: 'exclude', reason: exclusion.reason });
+        return;
+      }
       const { stdout } = await run(this.python, ['-I', exporter, path, repositoryId, base, String(target.binding_revision), String(revision)],
         { env: this.env, signal: this.signal, timeout: 65_000, maxBuffer: 16 * 1024 * 1024 });
       const exported = JSON.parse(stdout);
@@ -185,7 +237,8 @@ export class CampaignBatch {
         exceptions.push({ binding_id: target.binding_id, repository_id: repositoryId, kind: 'ungrouped',
           reason: exported.review_exception ?? 'unproven_delta', observed: { plan_digest: exported.plan.plan_digest } });
       }
-    }
+    };
+    await inOrder(limiter(limit), wanted.map((target) => () => prepare(target)), record);
     requireValue(decisions.length === wanted.length, 'incomplete_decisions');
     return { campaign_id: campaignId, revision, target_count: targets.length,
       groups: [...groups.values()], exceptions, decisions, patches };
@@ -301,15 +354,22 @@ export class CampaignBatch {
     return receipts;
   }
 
-  /** Apply reviewed merged plans to selected checkouts and verify each lock. */
+  /**
+   * Apply reviewed merged plans to selected checkouts and verify each lock.
+   * Distinct checkouts apply up to `concurrency` at once; if two plans share a
+   * checkout, every plan applies one at a time. Results keep the plans' order,
+   * and after a failure no further checkout starts.
+   */
   async applyAll({ plans }) {
     const results = [];
-    for (const row of plans) {
+    const distinct = new Set(plans.map((row) => row.project)).size === plans.length;
+    const apply = async (row) => {
       this.signal?.throwIfAborted();
       const installed = (await this.sdk(['apply', '--plan', row.path, '--quiescent'])).value;
       const verified = (await this.sdk(['verify', '--project', row.project])).value;
-      results.push({ repository_id: row.repository_id, state: installed.state, delivery: installed.delivery, verified: verified.verified });
-    }
+      return { repository_id: row.repository_id, state: installed.state, delivery: installed.delivery, verified: verified.verified };
+    };
+    await inOrder(limiter(distinct ? this.concurrency : 1), plans.map((row) => () => apply(row)), (result) => { results.push(result); });
     return results;
   }
 }

@@ -24,6 +24,10 @@ class AgentFixRun(BaseModel):
         # Even with variations of its failing cases, too few failed to prove a fix.
         TOO_FEW_CASES = "too_few_cases", "Too few failing cases"
 
+    class ClosedAs(models.TextChoices):
+        SUPERSEDED = "superseded", "Superseded"
+        DISMISSED = "dismissed", "Dismissed"
+
     ACTIVE_STATES = (State.QUEUED, State.RUNNING, State.STOPPING)
     # The endings an Epoch can reach before any check of a candidate's change: a
     # failure, the platform's or the agent's, a baseline that passed when measured
@@ -122,6 +126,27 @@ class AgentFixRun(BaseModel):
     token_hash = models.CharField(max_length=64, blank=True, default="")
     token_expires_at = models.DateTimeField(null=True, blank=True)
     heartbeat_at = models.DateTimeField(null=True, blank=True)
+    # Users who asked for an email when this epoch finishes (string UUIDs).
+    notify_user_ids = models.JSONField(default=list, db_default=[], blank=True)
+    # Stamped atomically before sending completion emails so retries never double-send.
+    notified_at = models.DateTimeField(null=True, blank=True)
+    # Orthogonal to `state`: marks an unshipped finished epoch superseded or dismissed
+    # while preserving its original ending so Reopen restores it without data loss.
+    closed_as = models.CharField(
+        max_length=16,
+        choices=ClosedAs.choices,
+        blank=True,
+        default="",
+        db_default="",
+    )
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "simulate_agent_fix_run"

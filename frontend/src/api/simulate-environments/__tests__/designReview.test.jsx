@@ -47,6 +47,22 @@ describe("useApproveDesign", () => {
     );
   });
 
+  // A row waiting for approval is polled slowly, so approving must refresh
+  // My Environments at once rather than wait for the next poll.
+  it("refreshes My Environments as soon as the design is approved", async () => {
+    axios.post.mockResolvedValue({ data: { status: "approved" } });
+    const { client, wrapper } = makeWrapper();
+    const spy = vi.spyOn(client, "invalidateQueries");
+
+    const { result } = renderHook(() => useApproveDesign("env-1"), { wrapper });
+    result.current.mutate(REVISION);
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(spy).toHaveBeenCalledWith({
+      queryKey: ["simulate-environments", "list"],
+    });
+  });
+
   it("reads the design again when the server refuses a stale one", async () => {
     axios.post.mockRejectedValue({ statusCode: 409 });
     const { client, wrapper } = makeWrapper();

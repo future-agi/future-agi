@@ -73,7 +73,9 @@ Update CI's `Real automatic latest-stable to PR and cold restore` job installs t
 latest stable release, seeds witnesses, upgrades to the PR's images through the
 real automatic path, then induces a failure after the migration and checks that
 the automatic restore brings back the previous version with every witness
-intact. A green gate is not evidence that this job passes.
+intact. It runs as two legs on separate runners, `(forward)` and `(restore)`.
+Each leg builds the PR images and qualifies them on its own, and both legs must
+pass. A green gate is not evidence that this job passes.
 
 Layout validation renders all profiles with Compose >=2.30 `config` only,
 without shell or `.env` overrides. It does not start containers or use the daemon.

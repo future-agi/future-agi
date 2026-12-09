@@ -16,7 +16,7 @@ import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEn
 // The job's phase, derived by the server: before the epoch, launched, or ended.
 const LIVE_PHASES = new Set(["drafting", "measuring"]);
 
-const ISSUE_EPOCH_PLAN = "agent-fix-issue-plan";
+export const ISSUE_EPOCH_PLAN = "agent-fix-issue-plan";
 export const issueEpochPlanKey = (projectId, clusterId, environmentId) => [
   ISSUE_EPOCH_PLAN,
   projectId,
@@ -63,6 +63,7 @@ export function issueEpochStatus(job, epoch = null) {
     evidenceImport: job.evidence_import ?? null,
     baseline: job.baseline ?? null,
     defaults: job.defaults ?? null,
+    diagnosisOverride: job.diagnosis_override ?? null,
     epoch: epoch ?? epochOfJob(job.epoch),
   };
 }
@@ -137,8 +138,14 @@ export function useIssueEpochPlan(
 
 // An epoch runs only on a code agent: one uploaded or from GitHub. The server says
 // which environments those are (`epoch_pickable`), as the plan decides it; one not
-// ready yet is listed too, and once picked the plan says what to do.
+// ready yet is listed too (and LinkProjectModal lists building code environments as
+// well), so the plan can explain that the build is in progress instead of showing an
+// empty state.
 const PICKER_PAGE = 100;
+const READY_ENV_STATUSES = new Set(["completed", "ready"]);
+
+export const isReadyEnvironment = (env) =>
+  READY_ENV_STATUSES.has(env?.status) || env?.state === "ready";
 
 export function useCodeAgentEnvironments({ enabled }) {
   return useQuery({

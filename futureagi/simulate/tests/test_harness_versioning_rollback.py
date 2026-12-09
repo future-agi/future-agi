@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
+from structlog.testing import capture_logs
 
 from accounts.models import Workspace
 from simulate.models import (
@@ -187,9 +188,17 @@ def _with_e2(environment):
     return e1, environment.environment_version
 
 
+def _combined(environment, key):
+    """The combined archive key a legacy environment was built with."""
+    return (
+        f"harness-authoring/{environment.organization_id}/{environment.id}/{key}.tar.gz"
+    )
+
+
 def _forget_legacy(storage, key):
     """Drop a backfilled environment's combined archive, so its pair can't be reused."""
-    del storage.objects[f"harness/environments/{key}.tar.gz"]
+    [combined] = [name for name in storage.objects if name.endswith(f"/{key}.tar.gz")]
+    del storage.objects[combined]
 
 
 def _run(environment, picks=None, key="r"):
@@ -342,13 +351,25 @@ class TestApi:
         s1 = _suite(environment, 1)
         HarnessSuiteVersion._base_manager.filter(id=s1.id).update(status="discarded")
 
-        response = _move(
-            auth_client, environment, "suite", s1.id, environment.suite_version_id
-        )
+        with capture_logs() as logs:
+            response = _move(
+                auth_client, environment, "suite", s1.id, environment.suite_version_id
+            )
 
         assert response.status_code == 422
         assert response.json()["error"] == "version_not_pickable"
         assert response.json()["piece"] == "suite"
+        # One server-side reason line, naming no version.
+        refusals = [one for one in logs if one["event"] == "harness_pick_refused"]
+        assert refusals == [
+            {
+                "event": "harness_pick_refused",
+                "log_level": "info",
+                "job_id": str(environment.id),
+                "piece": "suite",
+                "reason": "out_of_lineage",
+            }
+        ]
 
     def test_another_environments_version_is_not_pickable(
         self, auth_client, user, workspace, storage
@@ -437,16 +458,14 @@ class TestApi:
 
         assert response.status_code == 200, response.content
         metadata = _metadata(environment)
-        assert metadata["authoring_object_key"] == (
-            "harness/environments/rb-legacy.tar.gz"
-        )
+        assert metadata["authoring_object_key"] == _combined(environment, "rb-legacy")
         assert metadata["default_pair_sealed"] is True
 
     def test_an_edit_remembers_the_backfilled_pair_it_replaces(
         self, auth_client, user, workspace, storage
     ):
-        combined = "harness/environments/rb-legacy-edit.tar.gz"
         environment = _legacy(user, workspace, "rb-legacy-edit", storage)
+        combined = _combined(environment, "rb-legacy-edit")
         backfill_environment(environment.id)
         environment.refresh_from_db()
         name = f"{environment.environment_version_id}:{environment.suite_version_id}"
@@ -1201,7 +1220,7 @@ class TestRememberedPairs:
         _with_metadata(
             environment,
             default_pairs=None,
-            authoring_object_key="harness/environments/raced.tar.gz",
+            authoring_object_key=_combined(environment, "raced"),
             authoring_revision="sha256:" + "7" * 64,
         )
 

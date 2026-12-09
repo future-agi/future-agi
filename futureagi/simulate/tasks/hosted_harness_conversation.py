@@ -60,7 +60,7 @@ def promote_hosted_harness_conversation_checkpoint(
     conversation_id: str, turn_sequence: int
 ) -> str:
     """Publish a finished chat turn's workspace to its environment."""
-    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness import HostedHarnessError, is_harness_refusal
     from simulate.services.hosted_harness_conversation import (
         promote_turn_checkpoint,
         report_checkpoint_rejection,
@@ -72,7 +72,9 @@ def promote_hosted_harness_conversation_checkpoint(
         if exc.retryable:
             raise
         # A checkpoint that cannot be published stays unpublished; retrying cannot fix it.
-        logger.error(
+        # A 4xx refusal is an outcome of the turn, not a fault: no error event.
+        log = logger.warning if is_harness_refusal(exc) else logger.error
+        log(
             "hosted_conversation_checkpoint_rejected",
             conversation_id=conversation_id,
             code=exc.code,

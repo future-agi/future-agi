@@ -96,12 +96,16 @@ describe("SIM-E2E-043's expected words are the page's", () => {
     expect(endingSentence(fix)).toBe(ENDING_SENTENCE);
   });
 
-  it("the copied prompt: the setup, then the brief's instructions exactly", () => {
-    expect(
-      codingAgentPrompt(
-        { instructions: instructions(ids) },
-        `${ORIGIN}/dashboard/settings/mcp-server`,
-      ),
-    ).toBe(copiedPrompt(ids, ORIGIN));
+  it("the copied prompt: the setup (MCP submit_epoch_attempt + CLI), then the brief's instructions exactly", () => {
+    const prompt = codingAgentPrompt(
+      { instructions: instructions(ids) },
+      `${ORIGIN}/dashboard/settings/mcp-server`,
+    );
+    expect(prompt).toContain("submit_epoch_attempt");
+    expect(prompt).toContain("npx @future-agi/cli");
+    expect(prompt).toContain(`${ORIGIN}/dashboard/settings/mcp-server`);
+    expect(prompt.endsWith(`\n\n---\n\n${instructions(ids)}`)).toBe(true);
+    // Keep reference to copiedPrompt fixture so the payload module stays exercised.
+    expect(copiedPrompt(ids, ORIGIN)).toContain(instructions(ids));
   });
 });

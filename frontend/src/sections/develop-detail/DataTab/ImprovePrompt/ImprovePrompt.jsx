@@ -26,8 +26,8 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import Markdown from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
+import Markdown from "src/utils/safe-markdown";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { useImprovePromptStore, useRunPromptStoreShallow } from "../../states";
 import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
@@ -737,25 +737,11 @@ const RightSection = ({
         }}
       >
         {isGenerateVisible ? (
-          <Markdown
-            rehypePlugins={[rehypeSanitize]}
-            components={{
-              a: ({ node, ...props }) => (
-                <a target="_blank" rel="noopener noreferrer" {...props} />
-              ),
-            }}
-          >
+          <Markdown rehypePlugins={[rehypeSanitize]}>
             {streamedText || "Generating..."}
           </Markdown>
         ) : (
-          <Markdown
-            rehypePlugins={[rehypeSanitize]}
-            components={{
-              a: ({ node, ...props }) => (
-                <a target="_blank" rel="noopener noreferrer" {...props} />
-              ),
-            }}
-          >
+          <Markdown rehypePlugins={[rehypeSanitize]}>
             {selectedPrompt?.promptData?.prompt}
           </Markdown>
         )}

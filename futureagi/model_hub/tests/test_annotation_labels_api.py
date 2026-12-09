@@ -559,14 +559,21 @@ class TestRestoreOrganizationScoping:
         assert [str(row["id"]) for row in list_resp.data["results"]] == [str(label_id)]
 
     def test_restore_falls_back_to_active_membership(
-        self, membership_only_client_without_workspace, membership_only_user
+        self,
+        membership_only_client,
+        membership_only_client_without_workspace,
+        membership_only_user,
     ):
         """No workspace header: the org resolves from the active membership."""
         assert membership_only_user.organization_id is None
 
-        client = membership_only_client_without_workspace
-        label_id = self._create_and_archive(client, "Membership Fallback Restorable")
+        # Archive from the member's workspace. Without a workspace a member
+        # reads no workspace labels, so it could not open the label to delete it.
+        label_id = self._create_and_archive(
+            membership_only_client, "Membership Fallback Restorable"
+        )
 
+        client = membership_only_client_without_workspace
         resp = client.post(restore_url(label_id))
 
         assert resp.status_code == status.HTTP_200_OK, resp.data

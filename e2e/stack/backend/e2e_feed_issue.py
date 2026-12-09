@@ -28,7 +28,7 @@ class E2EIssueRequest(serializers.Serializer):
     title = serializers.CharField(max_length=200, required=False)
     source = serializers.ChoiceField(choices=["scanner", "eval"], required=False)
     status = serializers.ChoiceField(
-        choices=["for_review", "escalating", "acknowledged", "resolved"],
+        choices=["for_review", "reopened", "escalating", "acknowledged", "resolved"],
         required=False,
     )
     severity = serializers.ChoiceField(

@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
@@ -481,24 +483,162 @@ func TestStreamCutByTheUpstreamEndsWithAnErrorEvent(t *testing.T) {
 	}
 }
 
-// An error the upstream reports in its own stream reaches the client as the
-// upstream sent it, and the request is recorded as the failure it was.
+// assertMappedStreamError checks the entire client stream, including bytes a
+// client would discard after the last complete event.
+func assertMappedStreamError(t *testing.T, body, head, event, code, providerText string) {
+	t.Helper()
+	if strings.Contains(body, providerText) || !strings.HasPrefix(body, head) {
+		t.Fatalf("unexpected relayed bytes: %q", body)
+	}
+	rest := body[len(head):]
+	frames := sseFrames(rest)
+	if len(frames) != 1 || frames[0].event != event || !strings.HasSuffix(rest, "\n\n") {
+		t.Fatalf("want one %q error frame after the relayed events, got %q", event, rest)
+	}
+	if got, message := streamError(t, rest); got != code || message != "upstream reported an error in the stream" {
+		t.Errorf("mapped error = %q %q, want %q and the stream failure message", got, message, code)
+	}
+}
+
 func TestUpstreamErrorEventIsRecorded(t *testing.T) {
-	for _, route := range []streamRoute{nativeRoute, responsesRoute, genaiNativeRoute} {
-		t.Run(route.name, func(t *testing.T) {
+	for _, tc := range []struct {
+		route                     streamRoute
+		event, code, providerText string
+	}{
+		{nativeRoute, "error", "upstream_error", "Overloaded"},
+		{responsesRoute, "error", "upstream_error", "upstream exploded"},
+		{genaiNativeRoute, "", "INTERNAL", "backend exploded"},
+	} {
+		t.Run(tc.route.name, func(t *testing.T) {
 			capture := &capturePlugin{}
 			upstream, _ := streamingUpstream(t, upstreamSendsError)
 			gateway := streamingGateway(t, upstream.URL, capture)
 
-			_, body := postStream(t, gateway, route, nil)
+			_, body := postStream(t, gateway, tc.route, nil)
 
-			if !strings.HasSuffix(body, upstreamStreamFor(route).errorEvent) {
-				t.Errorf("upstream error event not relayed as sent:\n%s", body)
-			}
+			assertMappedStreamError(t, body, upstreamStreamFor(tc.route).head, tc.event, tc.code, tc.providerText)
 			if got := capture.status.Load(); got != http.StatusBadGateway {
 				t.Errorf("request recorded as %d, want 502", got)
 			}
 		})
+	}
+}
+
+func gatewayForEventStream(t *testing.T, stream string, plugins ...pipeline.Plugin) string {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, stream)
+	}))
+	t.Cleanup(upstream.Close)
+	return streamingGateway(t, upstream.URL, plugins...)
+}
+
+func TestNativeStreamErrorEnvelopes(t *testing.T) {
+	const safeChunk = `data: {"error":null,"candidates":[{"content":{"parts":[{"text":"an error is a possible result"},{"functionCall":{"args":{"error":"expected argument"}}}]}}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":2,"totalTokenCount":6}}` + "\n\n: keep-alive\n\n"
+	const detail = "provider-only detail"
+	for _, tc := range []struct {
+		name        string
+		route       streamRoute
+		head, frame string
+		event, code string
+		tokens      int
+	}{
+		{"partial object at EOF", genaiNativeRoute, safeChunk,
+			`data: {"error":{"message":"provider-only detail`, "", "INTERNAL", 6},
+		{"partial object with leading whitespace", genaiNativeRoute, safeChunk,
+			"data: \v" + `{"error":{"message":"provider-only detail`, "", "INTERNAL", 6},
+		{"case variant with leading whitespace at EOF", genaiNativeRoute, safeChunk,
+			"data: \v" + `{"Error":{"message":"provider-only detail`, "", "INTERNAL", 6},
+		{"final Gemini usage after an error", genaiNativeRoute, safeChunk,
+			upstreamStreams[":streamGenerateContent"].errorEvent + `data: {"candidates":[{"content":{"parts":[{"text":"provider-only detail"}]}}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":9,"totalTokenCount":13}}` + "\n\n", "", "INTERNAL", 13},
+		{"final message usage after an error", nativeRoute, upstreamStreams["/messages"].head,
+			"event: error\ndata: " + `{"type":"error","error":{"message":"provider-only detail"}}` + "\n\n" + upstreamStreams["/messages"].tail +
+				": " + strings.Repeat("x", 32<<10) + "\n\n", "error", "upstream_error", 7},
+		{"initial data field", genaiNativeRoute, "",
+			"\xef\xbb\xbfdata: {\ndata: \"error\":\"provider-only detail\"}\n\n", "", "INTERNAL", 0},
+		{"initial event name", nativeRoute, "",
+			"\xef\xbb\xbfevent: error\ndata: provider-only detail\n\n", "error", "upstream_error", 0},
+		{"case variant on message stop", nativeRoute, "",
+			"event: message_stop\ndata: " + `{"type":"message_stop","Error":["provider-only detail"]}` + "\n\n", "error", "upstream_error", 0},
+		{"failed response type", responsesRoute, "",
+			`data: {"type":"response.failed","message":"provider-only detail","response":{"error":null}}` + "\n\n", "error", "upstream_error", 0},
+		{"output item error distinct from tool argument", responsesRoute,
+			`data: {"type":"response.output_item.done","item":{"type":"function_call","arguments":{"error":"expected argument"}}}` + "\n\n",
+			`data: {"type":"response.output_item.done","item":{"type":"function_call","error":{"message":"provider-only detail"}}}` + "\n\n", "error", "upstream_error", 0},
+		{"item error on terminal response", responsesRoute, upstreamStreams["/responses"].head,
+			`data: {"type":"response.completed","response":{"output":[{"type":"message","content":[]},{"type":"function_call","error":{"message":"provider-only detail"}}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}` + "\n\n", "error", "upstream_error", 6},
+		{"terminal usage after a standalone error", responsesRoute, upstreamStreams["/responses"].head,
+			upstreamStreams["/responses"].errorEvent + `data: {"type":"response.output_text.delta","delta":"provider-only detail"}` + "\n\n" +
+				`data: {"type":"response.failed","response":{"status":"failed","error":{"message":"provider-only detail"},"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}}}` + "\n\n", "error", "upstream_error", 18},
+		{"nested on terminal response", responsesRoute, "",
+			`data: {"type":"response.completed","response":{"details":[{"error":{"message":"provider-only detail"}}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}}` + "\n\n", "error", "upstream_error", 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := &capturePlugin{}
+			gateway := gatewayForEventStream(t, tc.head+tc.frame, capture)
+			resp, body := postStream(t, gateway, tc.route, map[string]string{"x-agentcc-include-metadata": "true"})
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("stream status = %d, want 200", resp.StatusCode)
+			}
+			assertMappedStreamError(t, body, tc.head, tc.event, tc.code, detail)
+			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+				t.Errorf("post-plugins: %d runs, status %d; want one failure", capture.runs.Load(), capture.status.Load())
+			}
+			if tc.tokens > 0 {
+				if capture.estimated.Load() {
+					t.Error("provider usage marked as estimated")
+				}
+				if got := capture.usage.Load(); got == nil || got.TotalTokens != tc.tokens {
+					t.Errorf("usage = %+v, want %d tokens", got, tc.tokens)
+				}
+			}
+		})
+	}
+}
+
+// A delta mapped to an error is not relayed, so a stream that ends without
+// its usage is estimated from the deltas the client received.
+func TestAnthropicStreamEstimateCountsRelayedDeltasOnly(t *testing.T) {
+	head := upstreamStreams["/messages"].head // message_start with 5 input tokens, then "hello there"
+	const frame = "event: content_block_delta\ndata: " +
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"provider-only detail, not relayed"},"error":{"type":"overloaded_error"}}` + "\n\n"
+	capture := &capturePlugin{}
+	gateway := gatewayForEventStream(t, head+frame, capture)
+
+	_, body := postStream(t, gateway, nativeRoute, nil)
+
+	assertMappedStreamError(t, body, head, "error", "upstream_error", "provider-only detail")
+	want := estimatedTokens(len("hello there"))
+	got := capture.usage.Load()
+	if got == nil || got.PromptTokens != 5 || got.CompletionTokens != want || !capture.estimated.Load() {
+		t.Errorf("usage = %+v, estimated = %t; want 5 in and %d out, estimated from the relayed deltas",
+			got, capture.estimated.Load(), want)
+	}
+}
+
+func TestResponsesRelaysPromptVariables(t *testing.T) {
+	const created = `data: {"type":"response.created","response":{"prompt":{"id":"pmpt_1","variables":{"error":"validation message"}}}}` + "\n\n"
+	stream := created + upstreamStreams["/responses"].tail
+	gateway := gatewayForEventStream(t, stream)
+	_, body := postStream(t, gateway, responsesRoute, nil)
+	if body != stream {
+		t.Errorf("relayed prompt stream = %q, want %q", body, stream)
+	}
+}
+
+func TestResponsesRelaysFileSearchAttributes(t *testing.T) {
+	const item = `{"type":"file_search_call","id":"fs_1","status":"completed","results":[{"file_id":"file_1","attributes":{"error":"category"}}]}`
+	const stream = `data: {"type":"response.output_item.done","item":` + item + `}` + "\n\n" +
+		`data: {"type":"response.completed","response":{"output":[` + item + `]}}` + "\n\n"
+	gateway := gatewayForEventStream(t, stream)
+	_, body := postStream(t, gateway, responsesRoute, nil)
+	if body != stream {
+		t.Errorf("relayed file-search stream = %q, want %q", body, stream)
 	}
 }
 
@@ -789,6 +929,34 @@ func TestStreamRelayKeepsTheUpstreamConnection(t *testing.T) {
 	}
 }
 
+func TestResponsesTerminalErrorKeepsTheUpstreamConnection(t *testing.T) {
+	const failed = `data: {"type":"response.failed","response":{"error":{"message":"provider-only detail"}}}` + "\n\n"
+	// Keep more bytes after the terminal event than the relay reads ahead.
+	tail := ": " + strings.Repeat("x", 64<<10) + "\n\n"
+	var peers sync.Map
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/responses") {
+			io.WriteString(w, `{"data":[]}`)
+			return
+		}
+		peers.Store(r.RemoteAddr, true)
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, failed+tail)
+	}))
+	t.Cleanup(upstream.Close)
+	capture := &capturePlugin{}
+	gateway := streamingGateway(t, upstream.URL, capture)
+	for range 2 {
+		_, body := postStream(t, gateway, responsesRoute, nil)
+		assertMappedStreamError(t, body, "", "error", "upstream_error", "provider-only detail")
+	}
+	count := 0
+	peers.Range(func(any, any) bool { count++; return true })
+	if count != 1 || capture.runs.Load() != 2 {
+		t.Errorf("two streams used %d connections and ran post-plugins %d times, want 1 and 2", count, capture.runs.Load())
+	}
+}
+
 // /v1/messages reports the timeout it applied, as every other route does.
 func TestAnthropicMessagesReportsTheAppliedTimeout(t *testing.T) {
 	upstream, _ := streamingUpstream(t, upstreamFinishes)
@@ -934,6 +1102,98 @@ func TestStreamCutShortIsPricedFromItsOutput(t *testing.T) {
 				}
 				if capture.estimated.Load() != tc.estimated {
 					t.Errorf("usage_estimated = %v, want %v", capture.estimated.Load(), tc.estimated)
+				}
+			})
+		}
+	}
+}
+
+type chargeCapture struct {
+	capturePlugin
+	charge atomic.Value
+}
+
+func (p *chargeCapture) PostPriority() int { return 501 } // after cost
+func (p *chargeCapture) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p.charge.Store(rc.Metadata["cost"])
+	return p.capturePlugin.ProcessResponse(ctx, rc)
+}
+
+func TestAnthropicStreamCacheAccounting(t *testing.T) {
+	const model = "claude-sonnet-5-5"
+	claude := func(r streamRoute) streamRoute {
+		r.path = strings.ReplaceAll(r.path, "gpt-4o", model)
+		r.body = strings.ReplaceAll(r.body, "gpt-4o", model)
+		return r
+	}
+	chat := claude(chatRoute)
+	both := []streamRoute{nativeRoute, chat}
+	db := modeldb.New(map[string]*modeldb.ModelInfo{model: modeldb.BundledModels["claude-sonnet-4-20250514"]}, nil)
+	const start = `{"input_tokens":10,"cache_read_input_tokens":900,"output_tokens":1}`
+	hiPrompt := chatPromptTokens(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}})
+	for _, tc := range []struct {
+		name                          string
+		routes                        []streamRoute
+		start, text                   string
+		deltas                        []string // usage objects, deliberately independent of stop_reason
+		prompt, output, reads, writes int
+		estimated                     bool
+		charge                        string
+	}{
+		{"late counts", both, `{"input_tokens":10,"cache_read_input_tokens":0}`, strings.Repeat("x", 17<<10), []string{`{"output_tokens":5,"cache_read_input_tokens":900,"cache_creation_input_tokens":100}`}, 1010, 5, 900, 100, false, ""},
+		{"final zero retains reads", both, start, "hi", []string{`{"input_tokens":0,"output_tokens":87,"cache_creation_input_tokens":100}`}, 1000, 87, 900, 100, false, ""},
+		{"cache revision after output", both, `{"input_tokens":10}`, "hi", []string{`{"output_tokens":5}`, `{"cache_read_input_tokens":900}`}, 910, 5, 900, 0, false, ""},
+		{"cut after start", both, start, "", nil, 910, 0, 900, 0, true, ""},
+		{"cut after text", []streamRoute{chat}, start, "hello there", nil, 910, 3, 900, 0, true, ""},
+		{"deferred prompt cut", []streamRoute{chat}, `{"input_tokens":0,"output_tokens":1}`, "hello there", nil, hiPrompt, 3, 0, 0, true, ""},
+		{"confirmed zero", []streamRoute{chat}, `{"input_tokens":10}`, "hi", []string{`{"input_tokens":0,"output_tokens":0}`}, 0, 0, 0, 0, false, ""},
+		{"input-only revision cut", []streamRoute{claude(completionsRoute), claude(genaiTranslatedRoute)}, start, "hello there", []string{`{"cache_creation_input_tokens":100}`}, 1010, 3, 900, 100, true, ""},
+		{"lifetime-only revision cut", []streamRoute{chat}, `{"input_tokens":10,"cache_creation_input_tokens":100}`, "hello there", []string{`{"cache_creation":{"ephemeral_1h_input_tokens":100}}`}, 110, 3, 0, 100, true, "0.000675"},
+	} {
+		for _, route := range tc.routes {
+			t.Run(tc.name+"/"+route.name, func(t *testing.T) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if !strings.HasSuffix(r.URL.Path, "/messages") {
+						io.WriteString(w, `{"data":[]}`)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "event: message_start\ndata: "+`{"type":"message_start","message":{"id":"msg_1","model":%q,"usage":%s}}`+"\n\n", model, tc.start)
+					if tc.text != "" {
+						fmt.Fprintf(w, "event: content_block_delta\ndata: "+`{"type":"content_block_delta","delta":{"type":"text_delta","text":%q}}`+"\n\n", tc.text)
+					}
+					for _, delta := range tc.deltas {
+						fmt.Fprintf(w, "event: message_delta\ndata: "+`{"type":"message_delta","usage":%s}`+"\n\n", delta)
+					}
+					if !tc.estimated {
+						io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+					}
+				}))
+				defer upstream.Close()
+				capture := &chargeCapture{}
+				price := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+				_, body := postStream(t, streamingGateway(t, upstream.URL, price, capture), route, nil)
+				if route == chat && !tc.estimated {
+					var final *models.Usage
+					for _, frame := range sseFrames(body) {
+						var c models.StreamChunk
+						if json.Unmarshal([]byte(frame.data), &c) == nil && c.Usage != nil {
+							if len(c.Choices) != 0 {
+								t.Fatal("usage-only message_delta produced a choice")
+							}
+							final = c.Usage
+						}
+					}
+					if final == nil || final.PromptTokens != tc.prompt || final.CachedTokens() != tc.reads || final.CacheCreationInputTokens != tc.writes || final.CompletionTokens != tc.output {
+						t.Fatalf("final chat chunk usage=%+v", final)
+					}
+				}
+				u := capture.usage.Load()
+				if u == nil || u.PromptTokens != tc.prompt || u.CompletionTokens != tc.output || u.TotalTokens != tc.prompt+tc.output || u.CachedTokens() != tc.reads || u.CacheCreationInputTokens != tc.writes || capture.estimated.Load() != tc.estimated {
+					t.Fatalf("accounted usage=%+v estimated=%t", u, capture.estimated.Load())
+				}
+				if tc.charge != "" && capture.charge.Load() != tc.charge {
+					t.Errorf("cost=%v, want %s", capture.charge.Load(), tc.charge)
 				}
 			})
 		}

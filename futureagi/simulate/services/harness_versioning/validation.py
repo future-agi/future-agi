@@ -798,13 +798,17 @@ def _record_dropped(locked: HostedHarnessJob, move: Any, agent_version_id: Any) 
     """Record that a move was dropped for one to ``agent_version_id``. Where that is the
     default kept, production's values are not made, so they are offered."""
     from simulate.services.harness_agent_versions import _record_activation
-    from simulate.services.harness_versioning.nudges import schedule_reconcile
+    from simulate.services.harness_versioning.nudges import (
+        offer_quietly,
+        schedule_reconcile,
+    )
 
     kept = str(locked.agent_version_id) == str(agent_version_id)
     offered = kept and move.get("quiet")
     outcome = "not_requested" if offered else "superseded"
     _record_activation(move["agent_version_id"], {str(locked.id): outcome})
     if offered:
+        offer_quietly(locked.id, move["agent_version_id"], outcome=outcome)
         schedule_reconcile(locked.id)
 
 
@@ -1191,6 +1195,12 @@ def _after_move_validated(
         result = _restart(environment, job, move)
     else:
         result = "pair_failed" if outcome == "failed" else "validation_retry"
+        if not (move["caller"] == "hand" or move["explicit"]):
+            # Production may be offered below, under the environment's lock: taken
+            # before any version's row, in the order a hand pick takes them.
+            HostedHarnessJob.no_workspace_objects.select_for_update().filter(
+                id=environment.id
+            ).first()
         if move["caller"] == "land":
             _put_back_landing(environment, job, move)
     if result != "activated" and (tries == 1 or result == "failed"):
@@ -1220,7 +1230,10 @@ def _offer_production(environment: HostedHarnessJob, version: Any) -> None:
         production_of,
     )
     from simulate.services.harness_versioning import read as reads
-    from simulate.services.harness_versioning.nudges import schedule_reconcile
+    from simulate.services.harness_versioning.nudges import (
+        offer_quietly,
+        schedule_reconcile,
+    )
 
     production = production_of(version.agent_definition_id)
     if production is None:
@@ -1229,6 +1242,8 @@ def _offer_production(environment: HostedHarnessJob, version: Any) -> None:
     outcome = reads._activation_outcome(report, environment.id)
     if outcome == "superseded" and production.id != version.id:
         _record_activation(production.id, {str(environment.id): "not_requested"})
+        outcome = "not_requested"
+    offer_quietly(environment.id, production.id, outcome=outcome)
     schedule_reconcile(environment.id)
 
 
@@ -1337,6 +1352,7 @@ def complete_move(
         takes_values_back,
     )
     from simulate.services.harness_versioning.nudges import (
+        offer_quietly,
         replace_offer,
         schedule_environment_nudge,
         schedule_reconcile,
@@ -1393,7 +1409,10 @@ def complete_move(
         if (locked.environment_version_id, locked.suite_version_id) != tuple(pair):
             result = _revalidate(locked, version, move)
             if result == "superseded" and move.get("quiet"):
-                # Nobody chose this: production's version is offered.
+                # Nobody chose this: production's version is offered. The word given
+                # is the one returned here, which _after_move_validated records as
+                # the environment's activation on the move's first try.
+                offer_quietly(locked.id, version.id, outcome="not_requested")
                 schedule_reconcile(locked.id)
                 return "not_requested"
             return result

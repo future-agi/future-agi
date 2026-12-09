@@ -1,4 +1,6 @@
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status as http_status
 
 from accounts.models.workspace import Workspace
@@ -160,6 +162,190 @@ def test_prompt_history_and_execution_scope_to_active_workspace(
     assert other_execution_version_detail.status_code == http_status.HTTP_404_NOT_FOUND
 
 
+def _create_versions(template, numbers, *, default=None, draft=()):
+    ids = {}
+    for number in numbers:
+        name = f"v{number}"
+        version = PromptVersion.no_workspace_objects.create(
+            original_template=template,
+            template_version=name,
+            prompt_config_snapshot=_prompt_config(),
+            is_default=name == default,
+            is_draft=name in draft,
+            commit_message="" if name in draft else f"Commit {name}",
+        )
+        ids[name] = str(version.id)
+    return ids
+
+
+def _history_default_flags(auth_client, template, limit, **params):
+    """Collect id -> is_default over every page of a template's history."""
+    flags = {}
+    page = 1
+    while True:
+        response = auth_client.get(
+            "/model-hub/prompt-history-executions/",
+            {"template_id": str(template.id), "limit": limit, "page": page, **params},
+        )
+        assert response.status_code == http_status.HTTP_200_OK
+        payload = response.json()
+        payload = payload.get("result", payload)
+        flags.update({row["id"]: row["is_default"] for row in payload["results"]})
+        if not payload.get("next"):
+            return flags
+        page += 1
+
+
+@pytest.mark.django_db
+def test_prompt_history_search_hiding_saved_default_marks_no_version(
+    auth_client, organization, workspace, user
+):
+    template, v1 = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Prompt history saved default template",
+        is_default=False,
+    )
+    ids = {"v1": str(v1.id), **_create_versions(template, range(2, 11), default="v2")}
+
+    # "v1" matches v1 and v10, but not the saved default v2.
+    expected = {ids["v1"]: False, ids["v10"]: False}
+    for limit in (1, 2):
+        flags = _history_default_flags(auth_client, template, limit, search="v1")
+        assert flags == expected
+
+    unfiltered = _history_default_flags(auth_client, template, 25)
+    assert set(unfiltered) == set(ids.values())
+    assert [pk for pk, is_default in unfiltered.items() if is_default] == [ids["v2"]]
+
+
+@pytest.mark.django_db
+def test_prompt_history_fallback_default_is_chosen_once_per_template(
+    auth_client, organization, workspace, user
+):
+    template, v1 = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Prompt history fallback default template",
+        is_default=False,
+    )
+    ids = {"v1": str(v1.id), **_create_versions(template, range(2, 5), draft=("v4",))}
+
+    for limit in (1, 4):
+        flags = _history_default_flags(auth_client, template, limit)
+        assert set(flags) == set(ids.values())
+        assert [pk for pk, is_default in flags.items() if is_default] == [ids["v3"]]
+
+    # On a single page the fallback default stays ahead of the newer draft.
+    flags = _history_default_flags(auth_client, template, 4)
+    assert list(flags) == [ids["v3"], ids["v4"], ids["v2"], ids["v1"]]
+
+    flags = _history_default_flags(auth_client, template, 1, search="v1")
+    assert flags == {ids["v1"]: False}
+
+
+@pytest.mark.django_db
+def test_prompt_history_resolves_workspace_defaults_in_the_page_query(
+    auth_client, organization, workspace, user
+):
+    saved_template, older = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Template with hidden default",
+        is_default=False,
+    )
+    _create_versions(saved_template, [2], default="v2")
+    _, fallback = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Template without saved default",
+        is_default=False,
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        response = auth_client.get(
+            "/model-hub/prompt-history-executions/", {"search": "v1"}
+        )
+    assert response.status_code == http_status.HTTP_200_OK
+    flags = {row["id"]: row["is_default"] for row in _results(response)}
+    assert flags[str(older.id)] is False
+    assert flags[str(fallback.id)] is True
+
+    # Pagination counts rows separately; reading the versions and their badges
+    # must take one statement so a promotion cannot land between those reads.
+    table = connection.ops.quote_name(PromptVersion._meta.db_table)
+    version_reads = [
+        query["sql"]
+        for query in queries
+        if f"FROM {table}" in query["sql"]
+        and not query["sql"].startswith("SELECT COUNT(")
+    ]
+    assert len(version_reads) == 1
+
+
+@pytest.mark.django_db
+def test_prompt_history_explicit_creation_order_keeps_fallback_in_place(
+    auth_client, organization, workspace, user
+):
+    template, v1 = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Chronological history",
+        is_default=False,
+    )
+    ids = _create_versions(template, [2, 3])
+
+    flags = _history_default_flags(auth_client, template, 3, ordering="created_at")
+    assert list(flags.items()) == [
+        (str(v1.id), False),
+        (ids["v2"], False),
+        (ids["v3"], True),
+    ]
+
+
+@pytest.mark.django_db
+def test_prompt_history_unsupported_ordering_still_pins_the_fallback_first(
+    auth_client, organization, workspace, user
+):
+    template, v1 = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Unsupported ordering",
+        is_default=False,
+    )
+    ids = _create_versions(template, [2, 3], draft=("v3",))
+
+    plain = _history_default_flags(auth_client, template, 3)
+    ignored = _history_default_flags(auth_client, template, 3, ordering="name")
+    assert list(ignored.items()) == list(plain.items())
+    assert next(iter(ignored)) == ids["v2"]
+
+
+@pytest.mark.django_db
+def test_prompt_history_hidden_modality_default_prefers_committed_version(
+    auth_client, organization, workspace, user
+):
+    template, saved = _create_prompt_template(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        name="Mixed modality history",
+    )
+    saved.prompt_config_snapshot["configuration"]["model_detail"]["type"] = "audio"
+    saved.save(update_fields=["prompt_config_snapshot"])
+    ids = _create_versions(template, [2, 3], draft=("v3",))
+
+    for limit in (1, 2):
+        flags = _history_default_flags(auth_client, template, limit, modality="chat")
+        assert list(flags.items()) == [(ids["v2"], False), (ids["v3"], False)]
+
+
 @pytest.mark.django_db
 def test_prompt_execution_list_tolerates_empty_prompt_config_snapshot(
     auth_client, organization, workspace, user
@@ -188,6 +374,76 @@ def test_prompt_execution_list_tolerates_empty_prompt_config_snapshot(
     created_row = next(row for row in rows if row["id"] == str(template.id))
     assert created_row["model"] is None
     assert created_row["model_detail"] is None
+
+
+@pytest.mark.django_db
+def test_prompt_folder_list_matches_published_schema(
+    auth_client, organization, workspace, user
+):
+    folder = PromptFolder.no_workspace_objects.create(
+        name="Prompt folder contract fixture",
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    clear_workspace_context()
+    sample = PromptFolder.no_workspace_objects.create(
+        name="Prompt folder contract global sample",
+        organization=None,
+        workspace=None,
+        is_sample=True,
+        created_by=None,
+    )
+    path = "/model-hub/prompt-folders/"
+    response = auth_client.get(path)
+    assert response.status_code == http_status.HTTP_200_OK
+    payload = response.json()
+    assert set(payload) == {"status", "result"}
+    assert payload["status"] is True
+    assert isinstance(payload["result"], list)
+    row = next(row for row in payload["result"] if row["id"] == str(folder.id))
+    assert row["name"] == folder.name
+
+    swagger_response = auth_client.get("/swagger.json")
+    assert swagger_response.status_code == http_status.HTTP_200_OK
+    swagger = swagger_response.json()
+    operation = swagger["paths"][path]["get"]
+    response_schema = operation["responses"][str(response.status_code)]["schema"]
+    if "$ref" in response_schema:
+        definition = response_schema["$ref"].rsplit("/", 1)[-1]
+        response_schema = swagger["definitions"][definition]
+
+    assert response_schema["type"] == "object"
+    assert set(response_schema["required"]) == set(payload)
+    properties = response_schema["properties"]
+    assert set(properties) == set(payload)
+    assert properties["status"]["type"] == "boolean"
+    assert properties["result"]["type"] == "array"
+    assert properties["result"]["items"]["$ref"] == "#/definitions/PromptFolder"
+    folder_properties = swagger["definitions"]["PromptFolder"]["properties"]
+    assert set(folder_properties) == set(row)
+    sample_row = next(r for r in payload["result"] if r["id"] == str(sample.id))
+    assert sample_row["created_by"] is None
+    json_types = {
+        "string": str,
+        "boolean": bool,
+        "integer": int,
+        "number": (int, float),
+        "array": list,
+        "object": dict,
+    }
+    for checked in (row, sample_row):
+        for name, value in checked.items():
+            prop = folder_properties[name]
+            if value is None:
+                assert prop.get("x-nullable") is True, name
+            elif "type" in prop:
+                assert isinstance(value, json_types[prop["type"]]), name
+    assert not {"page", "limit"}.intersection(
+        parameter["name"]
+        for parameter in operation["parameters"]
+        if parameter["in"] == "query"
+    )
 
 
 @pytest.mark.django_db

@@ -201,7 +201,9 @@ test(
       // what the run was pinned to: scenarios version, lock and split (RunDetail.jsx, runDetails).
       const title = page.getByText(/^Run \d+$/);
       await expect(title).toBeVisible({ timeout: UI_READY });
-      const subLine = page.getByText(new RegExp(`^agent ${escape(agentLabel)} · env ${environmentLabel}(?: · |$)`));
+      const subLine = page.getByText(
+        new RegExp(`^agent ${escape(agentLabel)}(?: · [^·]+)? · env ${environmentLabel}(?: · |$)`),
+      );
       await subLine.hover();
       await expect(page.getByRole('tooltip')).toContainText(
         `scenarios ${suiteLabel} · lock ${lockedVersion.label} · test`,
