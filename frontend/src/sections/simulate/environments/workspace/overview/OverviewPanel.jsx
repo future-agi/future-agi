@@ -38,6 +38,10 @@ import {
   PARALLELISM_COPY,
   degradeReasonCopy,
 } from "../../parallelism.constants";
+import {
+  BENCHMARK_COPY,
+  isUnconnectedBenchmarkEnv,
+} from "../../benchmarks/benchmarkCopy";
 import SideDrawer from "../../components/SideDrawer";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { useReadyEnvironments } from "../../buildDrawer/readyEnvironments";
@@ -237,24 +241,15 @@ export default function OverviewPanel({
     setUseAgentBusy(false);
   }, [env?.id]);
   const benchmarkRelease = env.benchmarkRelease || null;
-  const isSyntheticBenchmarkRunner =
-    Boolean(benchmarkRelease?.isLocked) &&
-    env.source?.kind === "public_benchmark";
+  const isSyntheticBenchmarkRunner = isUnconnectedBenchmarkEnv(env);
   const benchmarkSourcePending =
     Boolean(benchmarkRelease?.isLocked) && !env.source;
   const canUseBenchmarkWithAgent = Boolean(
-    benchmarkRelease?.isLocked &&
-      (benchmarkRelease.environmentReleaseId ||
-        benchmarkRelease.environmentReleaseDigest ||
-        benchmarkRelease.suiteReleaseId ||
-        benchmarkRelease.releaseId),
-  );
-  const hasUserAgentOnBenchmark = Boolean(
-    benchmarkRelease?.isLocked &&
-      env.testSubject &&
-      !isSyntheticBenchmarkRunner &&
-      (env.composition ||
-        (env.source?.kind && env.source.kind !== "public_benchmark")),
+    (isSyntheticBenchmarkRunner || benchmarkSourcePending) &&
+      (benchmarkRelease?.environmentReleaseId ||
+        benchmarkRelease?.environmentReleaseDigest ||
+        benchmarkRelease?.suiteReleaseId ||
+        benchmarkRelease?.releaseId),
   );
   // An environment built from a design connects its agent once it's saved:
   // the browser-only design stub, or one the builder made on the server.
@@ -423,7 +418,13 @@ export default function OverviewPanel({
         alignItems={{ sm: "flex-start" }}
         spacing={2}
       >
-        <OverflowTooltip title={env.description || ""}>
+        <OverflowTooltip
+          title={
+            isSyntheticBenchmarkRunner
+              ? BENCHMARK_COPY.unconnectedDescription
+              : env.description || ""
+          }
+        >
           <Typography
             noWrap
             sx={{
@@ -433,7 +434,9 @@ export default function OverviewPanel({
               flex: 1,
             }}
           >
-            {env.description}
+            {isSyntheticBenchmarkRunner
+              ? BENCHMARK_COPY.unconnectedDescription
+              : env.description}
           </Typography>
         </OverflowTooltip>
       </Stack>
@@ -464,9 +467,11 @@ export default function OverviewPanel({
             )
           }
         />
-        {connectorLabel && !isCodeSource(env.source) && (
-          <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />
-        )}
+        {connectorLabel &&
+          !isCodeSource(env.source) &&
+          !isSyntheticBenchmarkRunner && (
+            <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />
+          )}
         {/* Domain, direction, source and mode are real §6 fields; a client-only
             env (template, fork) carries sample values for them, so they show
             for a backed env only. */}
@@ -576,13 +581,28 @@ export default function OverviewPanel({
       )}
 
       <AgentSummarySection
-        subject={env.testSubject}
+        subject={isSyntheticBenchmarkRunner ? null : env.testSubject}
         source={env.source}
-        connector={connector}
+        connector={isSyntheticBenchmarkRunner ? null : connector}
         policy={env.agentPolicy}
         noWorld={worldKnown ? noWorld : null}
-        systemPrompt={env.systemPrompt}
-        systemPromptOrigin={env.systemPromptOrigin}
+        systemPrompt={isSyntheticBenchmarkRunner ? null : env.systemPrompt}
+        systemPromptOrigin={
+          isSyntheticBenchmarkRunner ? null : env.systemPromptOrigin
+        }
+        unconnectedBody={
+          isSyntheticBenchmarkRunner
+            ? BENCHMARK_COPY.unconnectedAgentBody
+            : undefined
+        }
+        onConnectAgent={
+          isSyntheticBenchmarkRunner && canUseBenchmarkWithAgent
+            ? () => setUseAgentOpen(true)
+            : undefined
+        }
+        connectActionLabel={BENCHMARK_COPY.connectAgentCta}
+        connectDisabled={!canEdit}
+        connectTooltip={!canEdit ? BENCHMARK_COPY.viewerConnect : undefined}
         onManageVersions={
           canManageVersions ? () => setAgentDrawerOpen(true) : undefined
         }
@@ -605,18 +625,7 @@ export default function OverviewPanel({
       {/* Locked public benchmark release card (T26, Screen 8): shows frozen
           release metadata and explicit Test-only / RL state. */}
       {env.benchmarkRelease && (
-        <BenchmarkReleaseCard
-          release={env.benchmarkRelease}
-          canEdit={canEdit}
-          onUseWithMyAgent={
-            canUseBenchmarkWithAgent ? () => setUseAgentOpen(true) : undefined
-          }
-          actionLabel={
-            hasUserAgentOnBenchmark
-              ? "Use with another agent"
-              : "Use with my agent"
-          }
-        />
+        <BenchmarkReleaseCard release={env.benchmarkRelease} />
       )}
 
       {/* The locked-version card: lock the default versions so scores on

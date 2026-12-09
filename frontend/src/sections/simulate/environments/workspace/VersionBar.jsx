@@ -9,6 +9,7 @@ import {
 } from "src/api/simulate-environments/versions";
 import { named } from "./agents/agentVersionStatus";
 import { WORKSPACE_COPY } from "./workspace.constants";
+import { isUnconnectedBenchmarkEnv } from "../benchmarks/benchmarkCopy";
 
 // A version label; a long version name is cut off.
 const strongSx = {
@@ -87,8 +88,9 @@ export default function VersionBar({
   action = null,
   building = false,
 }) {
-  const subject = env?.testSubject;
-  const enabled = Boolean(env?.versioning?.enabled);
+  const unconnectedBenchmark = isUnconnectedBenchmarkEnv(env);
+  const subject = unconnectedBenchmark ? null : env?.testSubject;
+  const enabled = !unconnectedBenchmark && Boolean(env?.versioning?.enabled);
   const { data, error } = useEnvironmentVersions(env?.id, {
     enabled,
   });

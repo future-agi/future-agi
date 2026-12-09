@@ -2030,7 +2030,7 @@ def create_public_benchmark_adaptation(
 
     chain = _chain(suite)
     world_tools = harness_fit._world_tools(suite)
-    allow_empty_tools = not world_tools
+    allow_empty_tools = True
 
     resolved = resolve_adaptation_agent(
         organization,

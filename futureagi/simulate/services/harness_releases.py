@@ -1284,6 +1284,20 @@ _DECLARED_DERIVED = ("provider", "source_target_id", "modality")
 _EMPTY_TOOL_PARAMETERS: dict[str, Any] = {"type": "object", "properties": {}}
 
 
+_MANIFEST_RELEASE_SLUG = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _manifest_release_name(name: Any) -> str:
+    """Normalize an environment release name to ALK `RunManifestV1`'s `^[a-z][a-z0-9_]*$` slug."""
+    raw = str(name or "").strip()
+    if _MANIFEST_RELEASE_SLUG.fullmatch(raw):
+        return raw
+    slug = re.sub(r"[^a-z0-9_]+", "_", raw.lower()).strip("_")
+    if not slug or not slug[0].isalpha():
+        slug = f"env_{slug}" if slug else "env"
+    return slug
+
+
 def _declared_slug(text: str) -> str:
     """Slug helper matching ALK `fi.alk.harness.adaptation.declared._slug`."""
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "agent"
@@ -1634,7 +1648,10 @@ def freeze_run_manifest(
         {
             "schema_version": RUN_MANIFEST_SCHEMA,
             "environment": [
-                {"digest": entry["digest"], "name": entry["name"]}
+                {
+                    "digest": entry["digest"],
+                    "name": _manifest_release_name(entry["name"]),
+                }
                 for entry in composition["environment"]
             ],
             "suite": {"digest": composition["suite"]["digest"]},

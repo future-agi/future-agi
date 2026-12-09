@@ -11,6 +11,7 @@ import {
 } from "src/api/harness/publicBenchmarks.adapters";
 import WorkspaceHeader from "../../workspace/WorkspaceHeader";
 import VersionsPanel from "../../workspace/versions/VersionsPanel";
+import AgentSummarySection from "../../workspace/overview/AgentSummarySection";
 import BenchmarkReleaseCard from "../../workspace/overview/BenchmarkReleaseCard";
 import OverviewPanel from "../../workspace/overview/OverviewPanel";
 import OfficialBenchmarkScoreCard from "../../workspace/runs/detail/OfficialBenchmarkScoreCard";
@@ -18,7 +19,6 @@ import RunDetail from "../../workspace/runs/detail/RunDetail";
 import RunDialog from "../../workspace/run/RunDialog";
 import SelectionBar from "../../workspace/scenarios/SelectionBar";
 import SettingsPanel from "../../workspace/settings/SettingsPanel";
-import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import VerificationModeValue from "../VerificationModeValue";
 
 const axiosGet = vi.fn();
@@ -1140,22 +1140,25 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     });
   });
 
-  it("BenchmarkReleaseCard renders 'Use with my agent' on a locked benchmark and respects viewer RBAC (ViewerLock)", async () => {
+  it("AgentSummarySection renders 'Connect your agent' on an unconnected benchmark and respects viewer RBAC", async () => {
     const user = userEvent.setup();
-    const onUseWithMyAgent = vi.fn();
+    const onConnect = vi.fn();
 
     const { rerender } = wrap(
-      <BenchmarkReleaseCard
-        release={TAU2_RELEASE}
-        canEdit
-        onUseWithMyAgent={onUseWithMyAgent}
+      <AgentSummarySection
+        subject={null}
+        source={{ kind: "public_benchmark" }}
+        unconnectedBody="Connect your agent to run and score it on this benchmark."
+        onConnectAgent={onConnect}
+        connectActionLabel="Connect your agent"
+        connectDisabled={false}
       />,
     );
 
-    const cta = screen.getByRole("button", { name: "Use with my agent" });
+    const cta = screen.getByRole("button", { name: "Connect your agent" });
     expect(cta).toBeEnabled();
     await user.click(cta);
-    expect(onUseWithMyAgent).toHaveBeenCalledTimes(1);
+    expect(onConnect).toHaveBeenCalledTimes(1);
 
     rerender(
       <QueryClientProvider
@@ -1163,23 +1166,31 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
           new QueryClient({ defaultOptions: { queries: { retry: false } } })
         }
       >
-        <BenchmarkReleaseCard
-          release={TAU2_RELEASE}
-          canEdit={false}
-          onUseWithMyAgent={onUseWithMyAgent}
+        <AgentSummarySection
+          subject={null}
+          source={{ kind: "public_benchmark" }}
+          unconnectedBody="Connect your agent to run and score it on this benchmark."
+          onConnectAgent={onConnect}
+          connectActionLabel="Connect your agent"
+          connectDisabled
+          connectTooltip="Viewers can't attach an agent to this benchmark."
         />
       </QueryClientProvider>,
     );
 
-    const lockedCta = screen.getByRole("button", { name: "Use with my agent" });
+    const lockedCta = screen.getByRole("button", {
+      name: "Connect your agent",
+    });
     expect(lockedCta).toBeDisabled();
     await user.hover(lockedCta.parentElement);
     expect(
-      await screen.findByText(WORKSPACE_COPY.viewer.create),
+      await screen.findByText(
+        "Viewers can't attach an agent to this benchmark.",
+      ),
     ).toBeInTheDocument();
   });
 
-  it("OverviewPanel on a locked benchmark opens SideDrawer with ReadyEnvironmentPanel on 'Use with my agent' and gates Manage versions only on synthetic runner", async () => {
+  it("OverviewPanel & WorkspaceHeader on an unconnected locked benchmark show 'Connect your agent' (not 'View agent'), disable Run simulation with tooltip, and switch to 'View agent' once connected", async () => {
     const user = userEvent.setup();
     const lockedWithIds = benchmarkReleaseFromApi({
       ...RAW_TAU2_RELEASE,
@@ -1227,33 +1238,76 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       refetch: vi.fn(),
     });
 
+    const unconnectedEnv = {
+      id: "env-tau2-synthetic",
+      name: "τ²-bench",
+      description: "Our agent on tau2",
+      surface: "chat",
+      source: { kind: "public_benchmark" },
+      connector: "hosted_agent",
+      testSubject: {
+        id: "stub-agent-id",
+        name: "τ²-bench",
+        active_version: "v1",
+      },
+      composition: {
+        agent: { name: "τ²-bench", version_name: "v1" },
+      },
+      versioning: { enabled: true },
+      benchmarkRelease: lockedWithIds,
+      tools: [],
+      rules: [],
+    };
+
     const { rerender } = wrap(
-      <OverviewPanel
-        env={{
-          id: "env-tau2-synthetic",
-          name: "τ²-bench",
-          description: "Locked benchmark workspace",
-          surface: "chat",
-          source: { kind: "public_benchmark" },
-          versioning: { enabled: true },
-          benchmarkRelease: lockedWithIds,
-          tools: [],
-          rules: [],
-        }}
-        envState={{ scenarios: [] }}
-        onGo={vi.fn()}
-        agentConnected
-      />,
+      <>
+        <WorkspaceHeader
+          env={unconnectedEnv}
+          envState={{ scenarios: [] }}
+          canRun
+          backed
+          onStartRun={vi.fn()}
+        />
+        <OverviewPanel
+          env={unconnectedEnv}
+          envState={{ scenarios: [] }}
+          onGo={vi.fn()}
+          agentConnected
+        />
+      </>,
     );
 
-    // Synthetic benchmark runner hides Manage versions (no More agent actions menu).
+    // Header disables Run simulation with tooltip and hides fake synthetic composition subtitle.
+    const disabledRunBtn = screen.getByRole("button", {
+      name: /Run simulation/i,
+    });
+    expect(disabledRunBtn).toBeDisabled();
+    await user.hover(disabledRunBtn.parentElement);
+    expect(
+      await screen.findByText(
+        "Connect your agent first to run this benchmark.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Public benchmark environment · Connect your agent to run",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Tests τ²-bench/i)).toBeNull();
+
+    // Agent card shows "No agent attached" + "Connect your agent" instead of "View agent" or "More agent actions".
+    expect(screen.getByText("No agent attached")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /View agent/i })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "More agent actions" }),
     ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Use with my agent" }),
+    ).toBeNull();
 
-    // Clicking "Use with my agent" opens the SideDrawer on ReadyEnvironmentPanel's start tab.
+    // Clicking "Connect your agent" opens the SideDrawer on ReadyEnvironmentPanel's start tab.
     await user.click(
-      screen.getByRole("button", { name: "Use with my agent" }),
+      screen.getByRole("button", { name: "Connect your agent" }),
     );
 
     const startTab = await screen.findByRole("tab", {
@@ -1265,42 +1319,69 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       screen.getByText(/4 \(pass\^4\) · locked by benchmark release/),
     ).toBeInTheDocument();
 
-    // On a composed user-agent benchmark workspace, Manage versions stays enabled
-    // and the CTA lets the user benchmark another agent on the same locked release.
+    // On a composed user-agent benchmark workspace, "Connect your agent" becomes
+    // "View agent", Run simulation is enabled, Manage versions stays enabled,
+    // and no "Use with another agent" CTA is shown (once connected is done).
+    const connectedEnv = {
+      id: "env-tau2-user-agent",
+      name: "τ²-bench · Priya Verify Dec08",
+      description: "User agent on locked benchmark",
+      surface: "chat",
+      source: { kind: "provider" },
+      testSubject: {
+        id: "agent-priya-1",
+        name: "Priya Verify Dec08",
+      },
+      composition: {
+        agent: { name: "Priya Verify Dec08", version_name: "v1" },
+      },
+      versioning: { enabled: true },
+      benchmarkRelease: lockedWithIds,
+      tools: [],
+      rules: [],
+    };
     rerender(
       <QueryClientProvider
         client={
           new QueryClient({ defaultOptions: { queries: { retry: false } } })
         }
       >
-        <OverviewPanel
-          env={{
-            id: "env-tau2-user-agent",
-            name: "τ²-bench · Priya Verify Dec08",
-            description: "User agent on locked benchmark",
-            surface: "chat",
-            source: { kind: "provider" },
-            testSubject: {
-              id: "agent-priya-1",
-              name: "Priya Verify Dec08",
-            },
-            versioning: { enabled: true },
-            benchmarkRelease: lockedWithIds,
-            tools: [],
-            rules: [],
-          }}
-          envState={{ scenarios: [] }}
-          onGo={vi.fn()}
-          agentConnected
-        />
+        <>
+          <WorkspaceHeader
+            env={connectedEnv}
+            envState={{ scenarios: [] }}
+            canRun
+            backed
+            onStartRun={vi.fn()}
+          />
+          <OverviewPanel
+            env={connectedEnv}
+            envState={{ scenarios: [] }}
+            onGo={vi.fn()}
+            agentConnected
+          />
+        </>
       </QueryClientProvider>,
     );
 
     expect(
+      screen.getByRole("button", { name: /Run simulation/i }),
+    ).toBeEnabled();
+    expect(screen.getByRole("link", { name: /View agent/i })).toHaveAttribute(
+      "href",
+      expect.stringContaining("agent-priya-1"),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Connect your agent" }),
+    ).toBeNull();
+    expect(
       screen.getByRole("button", { name: "More agent actions" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Use with another agent" }),
-    ).toBeEnabled();
+      screen.queryByRole("button", { name: "Use with another agent" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Use with my agent" }),
+    ).toBeNull();
   });
 });

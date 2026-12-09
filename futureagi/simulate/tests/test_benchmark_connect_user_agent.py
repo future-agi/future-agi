@@ -1340,3 +1340,92 @@ class TestBenchmarkAdaptationSecurityAndParity:
         result = updated.payload["metadata"]["adaptation_result"]
         assert result["run"] == recorded_run
         assert "run_failure" not in result
+
+    def test_manifest_release_name_normalizes_hyphenated_benchmark_slugs(self):
+        assert (
+            harness_releases._manifest_release_name("tau-59a200c-retail-2")
+            == "tau_59a200c_retail_2"
+        )
+        assert harness_releases._manifest_release_name("gsm8k-v1") == "gsm8k_v1"
+        assert harness_releases._manifest_release_name("retail_world") == "retail_world"
+        assert (
+            harness_releases._manifest_release_name("123-bench") == "env_123_bench"
+        )
+
+    def test_zero_tool_agent_fits_and_adapts_on_benchmark_with_world_tools(
+        self, auth_client, organization, workspace, user, storage, monkeypatch
+    ):
+        locked_import = _create_locked_benchmark_release(
+            organization,
+            workspace,
+            user,
+            storage,
+            benchmark_id="gsm8k",
+            repeats=1,
+            tools_doc=[
+                {
+                    "name": "submit_answer",
+                    "description": "Submit numeric answer",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"answer": {"type": "string"}},
+                    },
+                }
+            ],
+            use_file_path_in_manifest=True,
+        )
+        suite = locked_import.locked_suite_release
+        zero_tool_agent = _make_code_agent(
+            organization,
+            workspace,
+            monkeypatch,
+            name="Zero-Tool Reasoning Agent",
+            contract=TOOLLESS_AGENT_CONTRACT,
+        )
+
+        fit_resp = auth_client.post(
+            FIT_URL,
+            {"suite_id": str(suite.id), "agent_version_id": str(zero_tool_agent.id)},
+            format="json",
+        )
+        assert fit_resp.status_code == 200, fit_resp.content
+
+        adapt_resp = auth_client.post(
+            ADAPTATIONS_URL,
+            {
+                "suite_id": str(suite.id),
+                "agent_version_id": str(zero_tool_agent.id),
+                "name": "GSM8K · Zero-Tool Agent",
+                "idempotency_key": "bench-zero-tool-1",
+                "mode": "review",
+            },
+            format="json",
+        )
+        assert adapt_resp.status_code == 202, adapt_resp.content
+
+    def test_benchmark_job_payload_includes_subset_size_for_subsets(
+        self, organization, workspace, user
+    ):
+        from simulate.services.public_benchmark_runtime.e2b_jobs import (
+            benchmark_job_payload,
+        )
+        from simulate.services.public_benchmarks import (
+            create_benchmark_import,
+            get_benchmark_spec,
+        )
+
+        spec = get_benchmark_spec("gsm8k", organization=organization)
+        imp = create_benchmark_import(
+            organization,
+            workspace,
+            user,
+            benchmark_id="gsm8k",
+            upstream_revision=spec.default_revision,
+            task_selection_mode="subset",
+            selected_task_ids=["gsm8k-1", "gsm8k-2"],
+            repeats=1,
+        )
+        payload = benchmark_job_payload(
+            organization, benchmark_import=imp, spec=spec, action="seal"
+        )
+        assert payload["metadata"]["benchmark_job"]["subset_size"] == 2

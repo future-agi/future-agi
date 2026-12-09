@@ -494,7 +494,7 @@ def release_fit(
     is the person's edits over the suggestion (`resolved_pairing`), or, with `frozen`, the
     complete map an adaptation stored, shown as it was reviewed and never suggested again."""
     world_tools = _world_tools(suite)
-    allow_empty_tools = is_public_benchmark_suite(suite) and not world_tools
+    allow_empty_tools = is_public_benchmark_suite(suite)
     agent = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
     agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
     names = {tool["name"] for tool in agent_tools}

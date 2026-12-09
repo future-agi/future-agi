@@ -45,7 +45,27 @@ export const BENCHMARK_COPY = {
     "Timed out waiting for the sandbox to report back. The job may still be running — click Retry to check again.",
   selectedHiddenByFilter: "Selected · hidden by filter",
   emptyFilterNotice: "No benchmarks match your current filter.",
+  connectAgentCta: "Connect your agent",
+  connectAgentToRun: "Connect your agent first to run this benchmark.",
+  unconnectedSubtitle:
+    "Public benchmark environment · Connect your agent to run",
+  unconnectedAgentBody:
+    "Connect your agent to run and score it on this benchmark.",
+  unconnectedDescription:
+    "Locked public benchmark environment. Connect your agent to measure it against the benchmark's own grader.",
+  viewerConnect: "Viewers can't attach an agent to this benchmark.",
 };
+
+/**
+ * Whether an environment is an imported public benchmark release still on its
+ * synthetic placeholder runner (no real user agent has been connected yet).
+ */
+export function isUnconnectedBenchmarkEnv(env) {
+  return (
+    Boolean(env?.benchmarkRelease?.isLocked) &&
+    env?.source?.kind === "public_benchmark"
+  );
+}
 
 export function metricLabelForRepeats(repeats) {
   return repeats === 1 ? "pass@1" : `pass^${repeats}`;

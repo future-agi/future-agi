@@ -55,6 +55,10 @@ import {
 import { useEnvironmentsStore } from "../store/useEnvironmentsStore";
 import { useEnvState } from "../store/envState";
 import {
+  BENCHMARK_COPY,
+  isUnconnectedBenchmarkEnv,
+} from "../benchmarks/benchmarkCopy";
+import {
   BUILD_STATUS,
   DESIGN_STATE,
   STATUS_META,
@@ -1038,7 +1042,9 @@ export default function EnvironmentWorkspace() {
     backedScenarioCount != null
       ? Math.max(0, backedScenarioCount - unscorable.size)
       : null;
+  const unconnectedBenchmark = isUnconnectedBenchmarkEnv(env);
   const runnable =
+    !unconnectedBenchmark &&
     roleCanRun &&
     canRunHeader(
       source,
@@ -1208,6 +1214,7 @@ export default function EnvironmentWorkspace() {
             (building && WORKSPACE_COPY.buildingTooltip) ||
             (buildFailed && WORKSPACE_COPY.failedTooltip) ||
             detailBlock ||
+            (unconnectedBenchmark && BENCHMARK_COPY.connectAgentToRun) ||
             blockedReason(
               envState,
               env,
@@ -1406,13 +1413,14 @@ export default function EnvironmentWorkspace() {
               onRunPlanKeysChange={setRunPlanKeys}
               canRun={runnable && !runMutation.isPending}
               runBlockedReason={runReason(
-                blockedReason(
-                  envState,
-                  env,
-                  backed,
-                  runMutation.isPending,
-                  backedScenarioCount,
-                ),
+                (unconnectedBenchmark && BENCHMARK_COPY.connectAgentToRun) ||
+                  blockedReason(
+                    envState,
+                    env,
+                    backed,
+                    runMutation.isPending,
+                    backedScenarioCount,
+                  ),
               )}
             />
           )}
