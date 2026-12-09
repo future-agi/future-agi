@@ -79,7 +79,11 @@ export default function BuildStrip({
             {step && (
               <Box
                 component="span"
-                sx={{ color: "text.tertiary", fontWeight: 500 }}
+                sx={{
+                  color: "text.tertiary",
+                  fontWeight: 500,
+                  whiteSpace: "nowrap",
+                }}
               >
                 {BUILD_COPY.count(step.no, stepTotal(step))}
               </Box>
