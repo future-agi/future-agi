@@ -48,7 +48,10 @@ const MultiTrackAudioPlayer = ({
   const mtRef = useRef(null);
   const mediasRef = useRef([]);
   const onInstanceRef = useRef(onInstance);
-  const reportedInstanceRef = useRef(null);
+  // The instance handed to onInstance, with the dispose function it returned,
+  // so tearing that instance down can let the subscriber release it first.
+  const reportedRef = useRef(null);
+  // Set once every track of a load is ready: { load, multitrack }.
   const [loaded, setLoaded] = useState(null);
   const [failure, setFailure] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -59,7 +62,14 @@ const MultiTrackAudioPlayer = ({
     () => trackUrls.filter(({ url }) => url),
     [trackUrls],
   );
-  const isReady = loaded?.playable === playable && !failure;
+  // Everything the tracks are built from. A new object means a new load, and
+  // readiness only counts for the load that recorded it, so a rebuild shows
+  // the loader in the same render that asks for it.
+  const load = useMemo(
+    () => ({ playable, height, cursorColor, trackBackground, attempt }),
+    [playable, height, cursorColor, trackBackground, attempt],
+  );
+  const isReady = loaded?.load === load && !failure;
 
   // Keep latest onInstance in a ref so the instance callback fires with the
   // freshest handler without re-running the WaveSurfer init effect.
@@ -73,6 +83,9 @@ const MultiTrackAudioPlayer = ({
     // over a set with no URL at all: AudioPlayerCustom says "No recording
     // found" for a call without one, and StereoMultiTrackPlayer reports a
     // failed stereo split itself.
+    //
+    // A new load starts out neither ready nor playing, whatever the last one
+    // was doing, so the first click on the rebuilt tracks plays them.
     setLoaded(null);
     setIsPlaying(false);
     if (!multiTrackAudioRef.current || playable.length === 0) return;
@@ -161,8 +174,17 @@ const MultiTrackAudioPlayer = ({
     // success path has to wait for it. A track whose media never loads never
     // gets this far — that is what the media listeners above are for.
     //
-    // Each load tracks its own wavesurfers. The library can emit canplay and
-    // ready after destroy(), so both listeners check for cancellation.
+    // Bound to `multitrack`, never `mtRef.current`: destroy() leaves its own
+    // listeners attached, so a torn-down instance can still emit canplay and
+    // must not subscribe "ready" handlers to whatever instance is current. In
+    // wavesurfer-multitrack 0.4.12 destroy() mid-load is a no-op — its async
+    // init chain has no cancellation and keeps resolving after teardown — so
+    // `cancelled` is checked in every handler this chain can still reach, not
+    // just here.
+    //
+    // Readiness belongs to this load alone. Each track counts once, however
+    // many times it reports ready, and the load is complete when every one of
+    // its own tracks has.
     const readyTracks = new Set();
     multitrack.on("canplay", () => {
       if (cancelled) return;
@@ -172,7 +194,7 @@ const MultiTrackAudioPlayer = ({
           if (cancelled || readyTracks.has(index)) return;
           readyTracks.add(index);
           if (readyTracks.size === playable.length) {
-            setLoaded({ playable, multitrack });
+            setLoaded({ load, multitrack });
           }
         });
       });
@@ -189,34 +211,43 @@ const MultiTrackAudioPlayer = ({
         media.removeEventListener("error", mediaErrorHandlers[index]);
         media.removeEventListener("pause", onMediaPause);
       });
-      // Let the subscriber release this player before its media is destroyed.
-      const dispose = reportedInstanceRef.current?.dispose;
-      reportedInstanceRef.current = null;
-      if (typeof dispose === "function") dispose();
+      // Whoever was handed this instance lets go of it while it still works.
+      const reported = reportedRef.current;
+      if (reported?.multitrack === multitrack) {
+        reportedRef.current = null;
+        if (typeof reported.dispose === "function") reported.dispose();
+      }
       multitrack.destroy();
       mtRef.current = null;
     };
-    // `attempt` is the retry lever: bumping it tears the tracks down and
-    // rebuilds them from scratch.
-  }, [playable, height, cursorColor, trackBackground, attempt]);
+    // `load` changes with every input above and with `attempt`, the retry
+    // lever: bumping it tears the tracks down and rebuilds them from scratch.
+  }, [load, playable, height, cursorColor, trackBackground]);
 
   useEffect(() => {
+    if (!isReady) return;
+    const { multitrack } = loaded;
+    // Only the instance this load built, while it is still the live one, and
+    // only once. The build effect above runs first in a commit, so a rebuild
+    // has already replaced `mtRef.current` by the time this reads it.
     if (
-      !isReady ||
-      reportedInstanceRef.current ||
-      loaded.multitrack !== mtRef.current
+      multitrack !== mtRef.current ||
+      reportedRef.current?.multitrack === multitrack
     ) {
       return;
     }
+
     // Hand the instance up to parents once every track is loaded. This runs
     // after render so parents can subscribe/seek without triggering React's
-    // "setState while rendering another component" warning.
-    const { multitrack } = loaded;
+    // "setState while rendering another component" warning. What the parent
+    // returns is called when this instance is torn down.
     const dispose = onInstanceRef.current?.({
       multitrack,
-      wavesurfers: multitrack.wavesurfers.slice(0, loaded.playable.length),
+      wavesurfers: loaded.load.playable.map(
+        (__, index) => multitrack.wavesurfers?.[index],
+      ),
     });
-    reportedInstanceRef.current = { dispose };
+    reportedRef.current = { multitrack, dispose };
   }, [isReady, loaded]);
 
   const togglePlay = useCallback(() => {
