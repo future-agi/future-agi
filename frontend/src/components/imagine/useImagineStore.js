@@ -1,5 +1,8 @@
 import { create } from "src/utils/zustand";
 
+// Matches the WidgetPosition defaults of the render_widget tool.
+const DEFAULT_WIDGET_POSITION = { row: 0, col: 0, colSpan: 6, rowSpan: 1 };
+
 const useImagineStore = create((set, get) => ({
   widgets: [],
   isLoading: false,
@@ -23,7 +26,21 @@ const useImagineStore = create((set, get) => ({
 
   updateWidget: (id, updates) =>
     set((s) => ({
-      widgets: s.widgets.map((w) => (w.id === id ? { ...w, ...updates } : w)),
+      widgets: s.widgets.map((w) => {
+        if (w.id !== id) return w;
+        // An update changes only the fields it carries, so an absent position
+        // keeps the stored one and a null position clears it. A position
+        // update merges per key: the keys it does not send keep their stored
+        // values, or take the tool's defaults when no position is stored.
+        const next = { ...w, ...updates };
+        if (updates.position) {
+          next.position = {
+            ...(w.position ?? DEFAULT_WIDGET_POSITION),
+            ...updates.position,
+          };
+        }
+        return next;
+      }),
     })),
 
   removeWidget: (id) =>
