@@ -120,14 +120,16 @@ async function signUpSelfHosted() {
 
 async function signUpCloud() {
   const user = userEvent.setup();
-  await user.type(screen.getByLabelText("Full Name"), "Test User");
+  await user.type(screen.getByLabelText("Full name"), "Test User");
   // Cloud asks for a work address, so the domain is not a public mail one.
+  // The field reads "Work email" once cloud mode is confirmed, and "Email
+  // address" before that.
   await user.type(
-    screen.getByLabelText(/Email ID/),
+    screen.getByLabelText(/^(Work email|Email address)$/),
     "person@northwind-labs.dev",
   );
   await user.click(
-    screen.getByRole("button", { name: "Continue", exact: true }),
+    screen.getByRole("button", { name: "Create account", exact: true }),
   );
 }
 
