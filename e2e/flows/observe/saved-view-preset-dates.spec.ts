@@ -34,6 +34,19 @@ const PRESETS = ['Today', 'Yesterday', '7D', '30D', '3M', '6M', '12M'] as const;
 type Preset = (typeof PRESETS)[number];
 type Option = Preset | 'Custom';
 const OPTIONS: Option[] = [...PRESETS, 'Custom'];
+// A bookmark costs a full page load (5-14 s on CI), a saved-view tab click 2-3 s.
+// Every surface resolves a linked or saved date through one hook
+// (useLLMTracingFilters -> resolvePresetDateFilter), and timeWindowPresets.test.js
+// pins each preset's window. So the trace list (OBS-E2E-043) loads a bookmark
+// for every option, and each other surface loads one day preset, one rolling
+// preset and Custom. Both rotate across surfaces, and every saved-view tab
+// loop still opens all eight options.
+type Spot = { day: 'Today' | 'Yesterday'; rolling: Preset } | null;
+const bookmarkOptions = (spot: Spot): Option[] =>
+  spot === null ? OPTIONS : [spot.day, spot.rolling, 'Custom'];
+// Annotation wording for which presets a surface's bookmarks load.
+const bookmarkedPresets = (spot: Spot) =>
+  spot === null ? 'each preset and Custom' : `${spot.day}, ${spot.rolling} and Custom`;
 type DateFilter = { dateFilter: string[]; dateOption: string };
 type Window = { local: string[]; iso: string[] };
 type View = { option: Option; name: string; id: string };
@@ -708,47 +721,52 @@ const bookmark = (base: string, params: Record<string, unknown>) => {
 for (const surface of [
   {
     id: 'OBS-E2E-043', noun: 'trace', kind: 'list', path: 'llm-tracing?tab=traces&selectedTab=trace',
-    dateKey: 'primaryTraceDateFilter', listPath: TRACE_LIST_PATH, colId: 'trace_name',
+    dateKey: 'primaryTraceDateFilter', listPath: TRACE_LIST_PATH, colId: 'trace_name', spot: null,
   },
   {
     id: 'OBS-E2E-044', noun: 'span', kind: 'list', path: 'llm-tracing?tab=traces&selectedTab=spans',
-    dateKey: 'primarySpanDateFilter', listPath: SPAN_LIST_PATH, colId: 'span_name',
+    dateKey: 'primarySpanDateFilter', listPath: SPAN_LIST_PATH, colId: 'span_name', spot: { day: 'Today', rolling: '30D' },
   },
   {
     id: 'OBS-E2E-045', noun: 'session', kind: 'list', path: 'sessions?tab=sessions',
-    dateKey: 'sessionDateFilter', listPath: SESSION_LIST_PATH, colId: null,
+    dateKey: 'sessionDateFilter', listPath: SESSION_LIST_PATH, colId: null, spot: { day: 'Yesterday', rolling: '3M' },
   },
   {
     id: 'OBS-E2E-046', noun: 'user', kind: 'list', path: 'users?tab=users',
-    dateKey: 'userDateFilter', listPath: USER_LIST_PATH, colId: 'user_id',
+    dateKey: 'userDateFilter', listPath: USER_LIST_PATH, colId: 'user_id', spot: { day: 'Today', rolling: '6M' },
   },
   {
     id: 'OBS-E2E-047', noun: 'compare', kind: 'compare',
     path: 'llm-tracing?tab=traces&selectedTab=trace&showCompare=true',
-    dateKey: 'compareTraceDateFilter', listPath: TRACE_GRAPH_PATH, colId: null,
+    dateKey: 'compareTraceDateFilter', listPath: TRACE_GRAPH_PATH, colId: null, spot: { day: 'Yesterday', rolling: '12M' },
   },
 ] as const) {
   const what = surface.kind === 'compare' ? 'compare date' : `${surface.noun} list`;
+  const linked = bookmarkOptions(surface.spot);
+  // Rows the loaded options select: Today and Yesterday one day each, the
+  // rolling presets both days.
+  const rowsClaim = surface.spot === null
+    ? `Today lists only the today ${surface.noun}, Yesterday only the yesterday ${surface.noun}, and 7D–12M exactly both`
+    : `${surface.spot.day} lists only the ${surface.spot.day.toLowerCase()} ${surface.noun}, and ${surface.spot.rolling} exactly both`;
   test(`${surface.id}: a bookmarked ${what} link loads its preset date fresh, and a Custom range as bookmarked`, {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: surface.id, area: 'observe',
       userGoal: `A user who opens a ${what} bookmark made days ago with a preset date (Today, Yesterday, 7D…12M) sees that preset as of now, while a bookmark with a Custom range shows exactly that range`,
       steps: ['send one trace now and one yesterday at noon so a project auto-creates',
-              `for each preset and Custom, open a ${what} link carrying that option with a range from ~400 days ago`,
+              `for ${bookmarkedPresets(surface.spot)}, open a ${what} link carrying that option with a range from ~400 days ago`,
               'open a stale Today link from another page, then go Back'],
       backendChecks: ['both traces have all their spans in ClickHouse spans (FINAL)',
                       surface.kind === 'compare'
                         ? 'each preset link sends the compare graph request with the preset window as of now, never the bookmarked one, from the first request of the page load, and the URL compare date param is rewritten to it'
                         : `each preset link sends every ${surface.noun}-list request with the preset window as of now, never the bookmarked one, from the first request of the page load, and the URL date param is rewritten to it`,
-                      ...(surface.kind === 'compare' ? [] : [
-                        `Today lists only the today ${surface.noun}, Yesterday only the yesterday ${surface.noun}, and 7D–12M exactly both`]),
+                      ...(surface.kind === 'compare' ? [] : [rowsClaim]),
                       'a Custom link keeps its range in the URL and sends it verbatim',
                       'the rewrite replaces the history entry: Back from the rewritten link returns to the previous page, not to the bookmarked dates'],
     }),
   }, async ({ page, actor, probe }, testInfo) => {
-    // SPAN_VISIBLE (15s) + 8 page loads and the Back step, each bounded by
-    // UI_READY (10 × 60s = 600s), past the 120s default; the rest is headroom.
+    // SPAN_VISIBLE (15s) + up to 8 page loads and the Back step, each bounded
+    // by UI_READY (10 × 60s = 600s), past the 120s default; the rest is headroom.
     test.setTimeout(700_000);
     const req = await request.newContext();
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -783,7 +801,7 @@ for (const surface of [
     const requests = captureRequests(page, surface.listPath, seeded.projectId);
     const sent = () => requests.map(requestWindow);
 
-    for (const option of OPTIONS) {
+    for (const option of linked) {
       await test.step(`${option}: open the bookmarked link`, async () => {
         const before = await presetWindows(page);
         requests.length = 0;
@@ -852,7 +870,7 @@ scopeTest('OBS-E2E-048: the workspace Users list opens a preset date fresh from 
     id: 'OBS-E2E-048', area: 'observe',
     userGoal: 'A user who reopens the workspace Users list days later, from a bookmark or a saved view set to a preset date (Today, Yesterday, 7D…12M), sees that preset as of now, while Custom keeps its exact range',
     steps: ['send one trace now and one yesterday at noon, each from its own user, so a project auto-creates',
-            'for each preset and Custom, open a /dashboard/users link carrying that option with a range from ~400 days ago',
+            `for ${bookmarkedPresets({ day: 'Today', rolling: '7D' })}, open a /dashboard/users link carrying that option with a range from ~400 days ago`,
             'save one workspace Users view per preset and Custom, all storing that range',
             'open /dashboard/users and click each saved view tab in turn',
             'wheel-scroll each nonempty complete Users API page, including a target beyond the first virtualized viewport; verify the confirmed empty Users screen for Custom'],
@@ -864,8 +882,8 @@ scopeTest('OBS-E2E-048: the workspace Users list opens a preset date fresh from 
                     'opening the views writes nothing back: every tracer_saved_view row in PG still holds its stored range'],
   }),
 }, async ({ browser, scopeActors, scopeProbe: probe }, testInfo) => {
-  // SPAN_VISIBLE (15s) + 8 bookmark loads + the list load + 8 tab steps, each
-  // bounded by UI_READY (17 × 60s = 1020s); the rest is headroom.
+  // SPAN_VISIBLE (15s) + 3 bookmark loads + the list load + 8 tab steps, each
+  // bounded by UI_READY (12 × 60s = 720s); the rest is headroom.
   test.setTimeout(1_100_000);
   // The workspace-wide list must not inherit a previous flow's user pages.
   // Use the already-qualified test-scoped actor fixture, then reproduce the
@@ -922,7 +940,7 @@ scopeTest('OBS-E2E-048: the workspace Users list opens a preset date fresh from 
   const keep = (row: string) => row.endsWith(suffix);
   const requests = captureRequests(page, USER_LIST_PATH, null);
 
-  for (const option of OPTIONS) {
+  for (const option of bookmarkOptions({ day: 'Today', rolling: '7D' })) {
     await test.step(`${option}: open the bookmarked Users link`, () => openBookmark(page, {
       option, stored, requests, rows, keep, listPath: USER_LIST_PATH, colId: 'user_id',
       dateKey: 'userDateFilter',
@@ -951,15 +969,15 @@ scopeTest('OBS-E2E-048: the workspace Users list opens a preset date fresh from 
 for (const sub of [
   {
     id: 'OBS-E2E-049', subTab: 'sessions', noun: 'session', listPath: SESSION_LIST_PATH,
-    query: 'userTab=sessions', dateKey: 'sessionDateFilter', colId: null,
+    query: 'userTab=sessions', dateKey: 'sessionDateFilter', colId: null, spot: { day: 'Yesterday', rolling: '30D' },
   },
   {
     id: 'OBS-E2E-050', subTab: 'traces', noun: 'trace', listPath: TRACE_LIST_PATH,
-    query: 'userTab=traces&selectedTab=trace', dateKey: 'primaryTraceDateFilter', colId: 'trace_name',
+    query: 'userTab=traces&selectedTab=trace', dateKey: 'primaryTraceDateFilter', colId: 'trace_name', spot: { day: 'Today', rolling: '3M' },
   },
   {
     id: 'OBS-E2E-051', subTab: 'spans', noun: 'span', listPath: SPAN_LIST_PATH,
-    query: 'userTab=traces&selectedTab=spans', dateKey: 'primarySpanDateFilter', colId: 'span_name',
+    query: 'userTab=traces&selectedTab=spans', dateKey: 'primarySpanDateFilter', colId: 'span_name', spot: { day: 'Yesterday', rolling: '6M' },
   },
 ] as const) {
   test(`${sub.id}: a user's ${sub.noun} tab opens a preset date fresh from a bookmark or a saved view, and Custom as stored`, {
@@ -968,7 +986,7 @@ for (const sub of [
       id: sub.id, area: 'observe',
       userGoal: `A user who reopens one end user's ${sub.noun} tab days later, from a bookmark or a saved view set to a preset date (Today, Yesterday, 7D…12M), sees that preset as of now, while Custom keeps its exact range`,
       steps: ['send one trace now and one yesterday at noon from the same end user, so a project auto-creates',
-              `for each preset and Custom, open that user's ${sub.noun} tab by a link carrying that option with a range from ~400 days ago`,
+              `for ${bookmarkedPresets(sub.spot)}, open that user's ${sub.noun} tab by a link carrying that option with a range from ~400 days ago`,
               `save one user-detail ${sub.noun} view per preset and Custom, all storing that range`,
               `open the user's ${sub.noun} tab and click each saved view tab in turn`],
       backendChecks: ['both traces have all their spans in ClickHouse spans (FINAL)',
@@ -978,7 +996,7 @@ for (const sub of [
                       'opening the views writes nothing back: every tracer_saved_view row in PG still holds its stored range'],
     }),
   }, async ({ page, actor, probe }, testInfo) => {
-    // Same budget as OBS-E2E-048: SPAN_VISIBLE + 17 × UI_READY + headroom.
+    // Same budget as OBS-E2E-048: SPAN_VISIBLE + 12 × UI_READY + headroom.
     test.setTimeout(1_100_000);
     const req = await request.newContext();
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
@@ -1010,7 +1028,7 @@ for (const sub of [
     // The user detail page reads across projects, so its lists send no project_id.
     const requests = captureRequests(page, sub.listPath, null);
 
-    for (const option of OPTIONS) {
+    for (const option of bookmarkOptions(sub.spot)) {
       await test.step(`${option}: open the bookmarked ${sub.noun} tab`, () => openBookmark(page, {
         option, stored, requests, rows, listPath: sub.listPath, colId: sub.colId,
         dateKey: sub.dateKey,

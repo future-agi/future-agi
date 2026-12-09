@@ -10,7 +10,16 @@ from simulate.models import (
     HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessStageOutput,
+    TestExecution,
 )
+from simulate.services.harness_environment import (
+    _run_link,
+    annotate_for_list,
+    environment_row,
+    environment_run_counts,
+    filter_for_list,
+)
+from simulate.services.hosted_harness_conversation import conversation_runs
 from simulate.tests.test_agent_overview_api import (
     AGENTS,
     ENVIRONMENTS,
@@ -296,6 +305,28 @@ def test_a_design_is_filtered_by_its_recorded_type(
     assert _ids(_get(auth_client, workspace, agent_type="chat")) == {str(chat.id)}
     rows = _get(auth_client, workspace)["results"]
     assert {row["id"]: row["agent_type"] for row in rows}[str(undecided.id)] is None
+
+
+@pytest.mark.django_db
+def test_filter_for_list_filters_on_the_projected_agent_type(organization, workspace):
+    agent = _agent(organization, workspace, "Northwind")
+    voice = _payload(_environment(agent, 1), agent={"connector": "vapi"})
+    chat = _payload(_environment(agent, 2), agent={"connector": "http"})
+    undecided = _payload(
+        _environment(agent, 3), metadata={"design": {"modality": None}}
+    )
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        id__in=[voice.id, chat.id, undecided.id]
+    )
+
+    def filtered(agent_type):
+        # Evaluated, so a lookup the ORM cannot resolve fails here.
+        return set(
+            filter_for_list(jobs, agent_type=agent_type).values_list("id", flat=True)
+        )
+
+    assert filtered("voice") == {voice.id}
+    assert filtered("chat") == {chat.id}
 
 
 @pytest.mark.django_db
@@ -660,3 +691,74 @@ def test_a_listed_row_reads_what_every_other_reader_reads(
         listed.tools_count,
         listed.sub_goals_count,
     ) == read
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bulk", [False, True], ids=["delete", "bulk-delete"])
+def test_a_deleted_run_leaves_the_run_counts_the_chat_runs_and_the_run_link(
+    auth_client, organization, workspace, bulk
+):
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    # Not begun yet: no execution, and it still counts.
+    queued = _job(environment.run_test, minutes=2, environment=environment)
+    older, older_run = _run_of(environment, 10, ["s1"])
+    newer, newer_run = _run_of(environment, 20, ["s1"])
+    for run in (older_run, newer_run):
+        _set(run, state=State.COMPLETED)
+
+    if bulk:
+        response = auth_client.post(
+            f"/simulate/run-tests/{environment.run_test_id}/delete-test-executions/",
+            {"test_execution_ids": [str(newer.id)]},
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+    else:
+        response = auth_client.delete(
+            f"/simulate/test-executions/{newer.id}/delete/",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+    annotated = annotate_for_list(
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
+    ).get()
+    assert annotated.simulation_run_count == 2
+    assert environment_run_counts([environment.id]) == {environment.id: 2}
+    assert environment_row(environment)["runs_count"] == 2
+    conversation = HostedHarnessConversation.no_workspace_objects.create(
+        job=environment, organization=organization, workspace=workspace
+    )
+    assert {row["run_id"] for row in conversation_runs(conversation)["runs"]} == {
+        str(queued.id),
+        str(older_run.id),
+    }
+    assert _run_link(environment)["test_execution_id"] == str(older.id)
+
+
+@pytest.mark.django_db
+def test_a_bulk_delete_waits_for_a_run_still_finishing(
+    auth_client, organization, workspace
+):
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    older, older_run = _run_of(environment, 10, ["s1"])
+    newer, newer_run = _run_of(environment, 20, ["s1"])
+    _set(older_run, state=State.COMPLETED)
+    # Its calls ended, so its execution reads as done, while the job still winds down.
+    _set(newer_run, state=State.FINALIZING)
+
+    response = auth_client.post(
+        f"/simulate/run-tests/{environment.run_test_id}/delete-test-executions/",
+        {"test_execution_ids": [str(older.id), str(newer.id)]},
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert str(newer.id) in response.content.decode()
+    # Nothing was deleted: both runs still count, and the newest is still linked.
+    assert TestExecution.objects.filter(id__in=[older.id, newer.id]).count() == 2
+    newer_run.refresh_from_db()
+    assert (newer_run.test_execution_id, newer_run.deleted) == (newer.id, False)
+    assert environment_run_counts([environment.id]) == {environment.id: 2}
+    assert _run_link(environment)["test_execution_id"] == str(newer.id)
