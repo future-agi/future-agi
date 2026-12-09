@@ -34,7 +34,11 @@ export const getContent = (item) => {
   if (typeof raw === "string") return raw;
   if (Array.isArray(raw)) {
     return raw
-      .map((c) => (typeof c === "string" ? c : c?.text || ""))
+      .map((c) => {
+        if (typeof c === "string") return c;
+        // A chat turn's parts are `{ role, content }`.
+        return c?.text || (typeof c?.content === "string" ? c.content : "");
+      })
       .filter(Boolean)
       .join(" ");
   }

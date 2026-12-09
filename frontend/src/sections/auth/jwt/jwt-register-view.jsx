@@ -33,19 +33,91 @@ import SvgColor from "src/components/svg-color";
 import { RouterLink } from "src/routes/components";
 import RegionSelect from "src/components/RegionSelect";
 import RightSectionAuth from "./RightSectionAuth";
+import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
 import { isWorkEmail } from "src/utils/workEmail";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
+import {
+  CONTACT_US_URL,
+  MARKETPLACE_OTHER_ACCOUNT_NOTICE,
+  MARKETPLACE_RESUME_NOTICE,
+  MARKETPLACE_SIGN_IN_NOTICE,
+  MARKETPLACE_UNVERIFIED_NOTICE,
+  OAUTH_DENIAL,
+  WORK_ACCOUNT_SOCIAL_NOTICE,
+  getOAuthDenial,
+  rememberMarketplaceSignup,
+  rememberSocialProvider,
+  signInSearch,
+} from "./social-signup";
+import RecaptchaAlert, { RECAPTCHA_UNAVAILABLE_MESSAGE } from "./recaptcha-alert";
+
+// Why a sign-up submit did not go through. Sent with no email, name or
+// server text.
+const SIGNUP_FAILURE = {
+  recaptchaFailed: "recaptcha_failed",
+  workEmailRequired: "work_email_required",
+  serverError: "server_error",
+};
+
+// Fixed texts of the sign-up endpoint (futureagi/accounts/views/signup.py and
+// accounts/utils.py), used only to tell these refusals apart.
+const RECAPTCHA_REJECTED_MESSAGE = "reCAPTCHA verification failed";
+const WORK_EMAIL_SERVER_MESSAGE =
+  "Please sign up with your work email address.";
+
+const trackSignupFailed = (reason, statusCode) => {
+  trackEvent(Events.signupSubmitFailed, {
+    reason,
+    ...(reason === SIGNUP_FAILURE.serverError && Number.isFinite(statusCode)
+      ? { [PropertyName.status]: statusCode }
+      : {}),
+  });
+};
+
+const isRecaptchaRejection = (error) =>
+  error?.statusCode === 400 &&
+  [error?.error, error?.result].includes(RECAPTCHA_REJECTED_MESSAGE);
+
+// Refusals tied to the account that was used, so finishing the Marketplace
+// sign-up needs a different one.
+const OTHER_ACCOUNT_DENIALS = new Set([
+  OAUTH_DENIAL.accountExists,
+  OAUTH_DENIAL.accountInactive,
+]);
+
+// The next step for a refused Marketplace sign-up. An unverified address must
+// be verified before the same account can finish it; any other refusal can be
+// tried again as it was.
+const marketplaceNextStep = (kind) => {
+  if (OTHER_ACCOUNT_DENIALS.has(kind)) return MARKETPLACE_OTHER_ACCOUNT_NOTICE;
+  if (kind === OAUTH_DENIAL.emailUnverified) {
+    return MARKETPLACE_UNVERIFIED_NOTICE;
+  }
+  return MARKETPLACE_RESUME_NOTICE;
+};
+
+// A refused Google Marketplace sign-up comes back to this page with its
+// onboarding token while the sign-up can still finish here. No other refusal
+// is shown on this page.
+const readMarketplaceDenial = () => {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("onboarding_gcp_token") ? getOAuthDenial(params) : null;
+};
 
 export default function JwtRegisterView() {
   const { register, login, marketplaceRegister } = useAuthContext();
-  const [errorMsg, setErrorMsg] = useState("");
+  const [marketplaceDenial] = useState(readMarketplaceDenial);
+  const [errorMsg, setErrorMsg] = useState(marketplaceDenial?.message || "");
   const [registerSuccess, setRegisterSuccess] = useState(false);
+  // reCAPTCHA failed to load or the server rejected its token.
+  const [recaptchaFailed, setRecaptchaFailed] = useState(false);
   // Confirmed read only: the hook falls back to "oss" when deployment-info
   // errors, and a cloud user must never be shown the password fields.
   const {
@@ -61,9 +133,28 @@ export default function JwtRegisterView() {
   const navigate = useNavigate();
   const { search } = useLocation();
   const [loading, setLoading] = useState(false);
+  // Provider whose redirect is in progress; the social buttons stay disabled
+  // until the browser leaves the page.
+  const [socialLoading, setSocialLoading] = useState("");
+
+  useEffect(() => {
+    // Back from the provider can restore this page from the bfcache with the
+    // buttons still disabled.
+    const resetSocialLoading = (event) => {
+      if (event.persisted) setSocialLoading("");
+    };
+    window.addEventListener("pageshow", resetSocialLoading);
+    return () => window.removeEventListener("pageshow", resetSocialLoading);
+  }, []);
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  // The banner offers the Marketplace next step only while it shows the
+  // refusal itself.
+  const shownMarketplaceDenial =
+    marketplaceDenial && errorMsg === marketplaceDenial.message
+      ? marketplaceDenial.kind
+      : null;
 
   const RegisterSchema = Yup.object().shape({
     fullName: Yup.string().required("Full name required"),
@@ -156,27 +247,37 @@ export default function JwtRegisterView() {
     context: { registerSuccess },
   });
 
-  const { handleSubmit, watch, setError } = methods;
+  const {
+    handleSubmit,
+    watch,
+    setError,
+    formState: { errors },
+  } = methods;
   const email = watch("email");
+  // Client rule or server refusal: either way the next step is the same.
+  const workEmailRejected =
+    errors.email?.type === "work-email" ||
+    errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
 
   const handleSignup = async (data) => {
     persistReturnTo();
+    setErrorMsg("");
+    setRecaptchaFailed(false);
+    // Progress shows at once: reCAPTCHA can take seconds to load.
+    setLoading(true);
     // No site key on self-hosted, and the backend skips verification there.
     let token = "";
     if (!isOSS) {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {
-        enqueueSnackbar({
-          message: "reCAPTCHA not ready. Please try again",
-          variant: "error",
-        });
+        setLoading(false);
+        setRecaptchaFailed(true);
+        trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
         return;
       }
     }
-    setErrorMsg("");
     try {
-      setLoading(true);
       const payload = {
         email: data?.email,
         full_name: data?.fullName,
@@ -285,8 +386,23 @@ export default function JwtRegisterView() {
       } else {
         logger.error("Registration Error:", error);
       }
+      if (isRecaptchaRejection(error)) {
+        setRecaptchaFailed(true);
+        trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
+        return;
+      }
       const signupErrors = getSignupFieldErrors(error);
       if (signupErrors) {
+        const workEmail = signupErrors.fields.some(
+          ({ name, message }) =>
+            name === "email" && message === WORK_EMAIL_SERVER_MESSAGE,
+        );
+        trackSignupFailed(
+          workEmail
+            ? SIGNUP_FAILURE.workEmailRequired
+            : SIGNUP_FAILURE.serverError,
+          error?.statusCode,
+        );
         signupErrors.fields.forEach(({ name, message }) =>
           setError(name, { type: "server", message }, { shouldFocus: true }),
         );
@@ -294,6 +410,7 @@ export default function JwtRegisterView() {
         return;
       }
 
+      trackSignupFailed(SIGNUP_FAILURE.serverError, error?.statusCode);
       setErrorMsg(
         typeof error === "string"
           ? error
@@ -311,12 +428,16 @@ export default function JwtRegisterView() {
 
   const handleLogin = async (data) => {
     persistReturnTo();
+    // Progress shows at once: reCAPTCHA can take seconds to load.
+    setLoading(true);
     let token;
     try {
       token = await getRecaptchaToken("login");
     } catch (err) {
+      setLoading(false);
+      // This step's form has no place for an inline message.
       enqueueSnackbar({
-        message: "reCAPTCHA not ready. Please try again",
+        message: RECAPTCHA_UNAVAILABLE_MESSAGE,
         variant: "error",
       });
       return;
@@ -371,32 +492,55 @@ export default function JwtRegisterView() {
     }
   };
 
-  const onSubmit = handleSubmit(async (data) => {
-    (await registerSuccess) ? handleLogin(data) : handleSignup(data);
-  });
+  const onSubmit = handleSubmit(
+    async (data) => {
+      (await registerSuccess) ? handleLogin(data) : handleSignup(data);
+    },
+    (formErrors) => {
+      // The work-email rule runs in the browser, before handleSignup.
+      if (!registerSuccess && formErrors?.email?.type === "work-email") {
+        trackSignupFailed(SIGNUP_FAILURE.workEmailRequired);
+      }
+    },
+  );
 
   const handleServiceProvider = async (provider) => {
+    if (socialLoading) return;
+    setSocialLoading(provider);
     persistReturnTo();
     try {
+      // withCredentials keeps the cookie that ties the provider's callback to
+      // this browser.
       const response = await axios.get(
         endpoints.auth.service(provider, onboarding_gcp_token),
+        { withCredentials: true },
       );
+      // The URL's query carries the sign-in's state, so log the host only.
       logger.debug("Service provider response:", {
         provider,
-        response: response.data,
-        url: response.data?.result?.url,
+        host: redirectHostForLog(response.data?.result?.url),
       });
       localStorage.setItem("signupProvider", provider);
 
       if (response.data?.result?.url) {
+        // A retry from the login page cannot send the Marketplace token, so a
+        // Marketplace sign-up leaves no provider to retry; it leaves only the
+        // fact that a Marketplace sign-up started, never the token.
+        if (onboarding_gcp_token) {
+          rememberMarketplaceSignup();
+        } else {
+          rememberSocialProvider(provider);
+        }
         window.location.href = response.data.result.url;
       } else {
+        setSocialLoading("");
         logger.error("Missing URL in response:", response.data);
         enqueueSnackbar("Invalid response from authentication service", {
           variant: "error",
         });
       }
     } catch (error) {
+      setSocialLoading("");
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
         error?.name === "NotAllowedError"
@@ -458,6 +602,19 @@ export default function JwtRegisterView() {
         name="email"
         label={requireWorkEmail ? "Business Email ID" : "Email ID"}
       />
+      {workEmailRejected && (
+        <Typography
+          variant="body2"
+          sx={{ color: "text.secondary", marginTop: -1 }}
+        >
+          Personal addresses such as Gmail or Outlook can&apos;t be used to
+          create an account. No work email?{" "}
+          <Link href={CONTACT_US_URL} target="_blank" rel="noopener noreferrer">
+            Contact us
+          </Link>
+          .
+        </Typography>
+      )}
       {isOSS && (
         <>
           <RHFTextField
@@ -520,8 +677,18 @@ export default function JwtRegisterView() {
           }
           severity="error"
         >
-          {errorMsg}
+          {/* Own element, so the refusal text stays a whole match apart from
+              the next-step line below it. */}
+          <Box>{errorMsg}</Box>
+          {shownMarketplaceDenial && (
+            <Typography variant="body2" sx={{ mt: 0.5 }}>
+              {marketplaceNextStep(shownMarketplaceDenial)}
+            </Typography>
+          )}
         </Alert>
+      )}
+      {recaptchaFailed && (
+        <RecaptchaAlert onRetry={onSubmit} disabled={loading} />
       )}
 
       <LoadingButton
@@ -584,10 +751,22 @@ export default function JwtRegisterView() {
       <Stack spacing={1.5}>
         {!isOSS && (
           <>
-            <Button
+            {/* A Google Marketplace sign-up joins the purchasing organization
+                and has no work-email rule, so the notice would be wrong. */}
+            {requireWorkEmail && !onboarding_gcp_token && (
+              <Typography
+                variant="body2"
+                sx={{ color: "text.secondary", textAlign: "center" }}
+              >
+                {WORK_ACCOUNT_SOCIAL_NOTICE}
+              </Typography>
+            )}
+            <LoadingButton
               size="large"
               variant="outlined"
               color="inherit"
+              loading={socialLoading === "google"}
+              disabled={!!socialLoading}
               onClick={() => handleServiceProvider("google")}
               startIcon={<Iconify icon="logos:google-icon" width={20} />}
             >
@@ -597,7 +776,7 @@ export default function JwtRegisterView() {
               >
                 Continue with Google
               </Typography>
-            </Button>
+            </LoadingButton>
             {/*
       <Button
         sx={{
@@ -628,10 +807,12 @@ export default function JwtRegisterView() {
           Continue with Microsoft
         </Typography>
       </Button> */}
-            <Button
+            <LoadingButton
               size="large"
               variant="outlined"
               color="inherit"
+              loading={socialLoading === "github"}
+              disabled={!!socialLoading}
               onClick={() => handleServiceProvider("github")}
               startIcon={
                 <Iconify
@@ -647,12 +828,13 @@ export default function JwtRegisterView() {
               >
                 Continue with Github
               </Typography>
-            </Button>
+            </LoadingButton>
             {!onboarding_gcp_token && (
               <Button
                 size="large"
                 variant="outlined"
                 color="inherit"
+                disabled={!!socialLoading}
                 onClick={handleSsoLogin}
                 startIcon={
                   <SvgColor
@@ -672,6 +854,16 @@ export default function JwtRegisterView() {
           </>
         )}
 
+        {/* The sign-in link leaves a Google Marketplace onboarding token
+            behind, so leaving this page for it is never silent. */}
+        {onboarding_gcp_token && (
+          <Typography
+            variant="s1"
+            sx={{ color: "text.secondary", textAlign: "center" }}
+          >
+            {MARKETPLACE_SIGN_IN_NOTICE}
+          </Typography>
+        )}
         <Typography
           fontSize={"12px"}
           fontWeight={"fontWeightMedium"}
@@ -682,7 +874,7 @@ export default function JwtRegisterView() {
           <Link
             variant="subtitle2"
             component={RouterLink}
-            to={paths.auth.jwt.login + search}
+            to={paths.auth.jwt.login + signInSearch(search)}
             sx={{ color: "primary.main" }}
           >
             {" "}
@@ -694,7 +886,11 @@ export default function JwtRegisterView() {
   );
 
   return (
-    <Box sx={{ display: "flex", width: "100%", height: "100vh" }}>
+    // Session replay masks text and input values inside this root.
+    <Box
+      className={AUTH_REPLAY_MASK_CLASS}
+      sx={{ display: "flex", width: "100%", height: "100vh" }}
+    >
       <Box
         sx={{
           width: "50%",
