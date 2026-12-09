@@ -170,3 +170,150 @@ def test_the_readiness_report_reads_the_watched_tools_from_the_pairing():
 
     assert rules._structural(pairing) is None
     assert rules._structural(unwatched) is not None
+
+
+@pytest.mark.parametrize("probe_mode", ["runtime_only", None])
+def test_certification_evidence_fallback_passes_for_fresh_watched_tools(probe_mode):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_readiness import rules
+    from simulate.services.harness_readiness.evidence import Evidence
+
+    entries = [_entry("get_order")]
+    pairing = SimpleNamespace(
+        environment_version=SimpleNamespace(documents=_documents(entries))
+    )
+    tool_row = {
+        "tool": "get_order",
+        "entrypoint_mode": "unreachable",
+        "availability": "runtime_only",
+    }
+    if probe_mode is not None:
+        tool_row["probe_mode"] = probe_mode
+    evidence = Evidence(
+        source="pair_certificate",
+        checks={},
+        tools=[tool_row],
+        actions=[],
+        checked_at=None,
+    )
+
+    assert rules._structural(pairing, evidence=evidence) is None
+
+
+@pytest.mark.parametrize(
+    ("entrypoint_mode", "availability", "probe_mode"),
+    [
+        ("unreachable", "rejected", "runtime_only"),
+        ("unreachable", "rejected", None),
+        ("orphan", "rejected", "runtime_only"),
+        ("missing", "rejected", "runtime_only"),
+        ("ambiguous", "rejected", "runtime_only"),
+        ("provider", "runtime_only", "runtime_only"),
+        ("runtime", "runtime_only", "runtime_only"),
+        ("service", "runtime_only", "runtime_only"),
+        ("import", "certified", "disposable_world"),
+    ],
+)
+def test_certification_evidence_fallback_excludes_rejected_and_non_watched_modes(
+    entrypoint_mode, availability, probe_mode
+):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_readiness import rules
+    from simulate.services.harness_readiness.evidence import Evidence
+
+    entries = [_entry("get_order")]
+    pairing = SimpleNamespace(
+        environment_version=SimpleNamespace(documents=_documents(entries))
+    )
+    tool_row = {
+        "tool": "get_order",
+        "entrypoint_mode": entrypoint_mode,
+        "availability": availability,
+    }
+    if probe_mode is not None:
+        tool_row["probe_mode"] = probe_mode
+    evidence = Evidence(
+        source="pair_certificate",
+        checks={},
+        tools=[tool_row],
+        actions=[],
+        checked_at=None,
+    )
+
+    finding = rules._structural(pairing, evidence=evidence)
+    assert finding is not None
+    assert finding.reason_code == "tool_unreachable"
+
+
+def test_certification_evidence_fallback_excludes_stale_ancestor_certificate():
+    from types import SimpleNamespace
+
+    from simulate.services.harness_readiness import rules
+    from simulate.services.harness_readiness.evidence import Evidence
+
+    entries = [_entry("get_order")]
+    pairing = SimpleNamespace(
+        environment_version=SimpleNamespace(documents=_documents(entries))
+    )
+    evidence = Evidence(
+        source="build_certificate",
+        checks={},
+        tools=[
+            {
+                "tool": "get_order",
+                "entrypoint_mode": "unreachable",
+                "availability": "runtime_only",
+                "probe_mode": "runtime_only",
+            }
+        ],
+        actions=[],
+        checked_at=None,
+        made_for=SimpleNamespace(id=123),
+    )
+
+    finding = rules._structural(pairing, evidence=evidence)
+    assert finding is not None
+    assert finding.reason_code == "tool_unreachable"
+
+
+@pytest.mark.parametrize(
+    ("source", "unreadable"),
+    [
+        ("pair_certificate", True),
+        ("build_certificate", True),
+        ("none", False),
+    ],
+)
+def test_certification_evidence_fallback_fails_closed_when_unreadable_or_absent(
+    source, unreadable
+):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_readiness import rules
+    from simulate.services.harness_readiness.evidence import Evidence
+
+    entries = [_entry("get_order")]
+    pairing = SimpleNamespace(
+        environment_version=SimpleNamespace(documents=_documents(entries))
+    )
+    evidence = Evidence(
+        source=source,
+        checks={},
+        tools=[
+            {
+                "tool": "get_order",
+                "entrypoint_mode": "unreachable",
+                "availability": "runtime_only",
+                "probe_mode": "runtime_only",
+            }
+        ],
+        actions=[],
+        checked_at=None,
+        unreadable=unreadable,
+    )
+
+    finding = rules._structural(pairing, evidence=evidence)
+    assert finding is not None
+    assert finding.reason_code == "tool_unreachable"

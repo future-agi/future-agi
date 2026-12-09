@@ -4,7 +4,7 @@ contract's."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -24,6 +24,21 @@ class StructuralFinding:
     targets: list[Target]
 
 
+def _watched_tools(tools: Iterable[Any] | None) -> frozenset[str]:
+    """Tool names from certification rows that are positively certified as watched in the run."""
+    names: set[str] = set()
+    for tool in tools or ():
+        if (
+            isinstance(tool, Mapping)
+            and tool.get("availability") == "runtime_only"
+            and tool.get("entrypoint_mode") == "unreachable"
+            and tool.get("probe_mode") in (None, "runtime_only")
+            and tool.get("tool")
+        ):
+            names.add(str(tool["tool"]))
+    return frozenset(names)
+
+
 def watched_in_run(documents: Mapping[str, Any] | None) -> frozenset[str]:
     """Tools the build certified as running inside the agent, with their calls watched in the run.
 
@@ -39,14 +54,9 @@ def watched_in_run(documents: Mapping[str, Any] | None) -> frozenset[str]:
         ):
             continue
         data = output.get("data")
-        for tool in (data.get("tools") if isinstance(data, Mapping) else None) or []:
-            if (
-                isinstance(tool, Mapping)
-                and tool.get("availability") == "runtime_only"
-                and tool.get("entrypoint_mode") == "unreachable"
-                and tool.get("tool")
-            ):
-                names.add(str(tool["tool"]))
+        tools = data.get("tools") if isinstance(data, Mapping) else None
+        if isinstance(tools, Iterable) and not isinstance(tools, (str, bytes, Mapping)):
+            names.update(_watched_tools(tools))
     return frozenset(names)
 
 
