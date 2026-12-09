@@ -5145,8 +5145,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/agentcc/api-keys/bulk/": {
       get: {
         operationId: "agentcc_api-keys_bulk_list",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {
           page_size: {
