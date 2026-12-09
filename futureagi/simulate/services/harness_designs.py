@@ -708,11 +708,11 @@ def restorable_design_checkpoint(checkpoint: bytes) -> bytes:
     return raw.getvalue()
 
 
-def reviewed_design_sources(job):
+def reviewed_design_sources(job: HostedHarnessJob):
     """Stage the approved private source snapshot for a design or a ready copy."""
     metadata = job.payload["metadata"]
-    uploads = []
-    prepare = []
+    uploads: list[tuple[str, bytes]] = []
+    prepare: list[str] = []
     receipt = None
     if metadata.get("design_source_selection"):
         from simulate.services.harness_source_reviews import accepted_source_snapshot
