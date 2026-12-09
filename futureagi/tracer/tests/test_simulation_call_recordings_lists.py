@@ -120,9 +120,11 @@ class _Seeded:
         metadata=None,
         child_types=(),
         children_started=None,
+        resource_attributes=None,
     ):
-        """Seed a trace whose root span has ``attributes`` (and ``metadata``),
-        with one child span of each of ``children``, of the type at its
+        """Seed a trace with the given attributes, metadata and resources on its root.
+
+        Add one child span for each of ``children``, of the type at its
         place in ``child_types`` (``tts`` where none is given), started with
         the root unless ``children_started`` is given."""
         index = len(self.trace_ids)
@@ -132,6 +134,7 @@ class _Seeded:
         root = self._span(
             trace_id, None, observation_type, attributes, started, metadata
         )
+        root["resource_attributes"] = resource_attributes or {}
         spans = [root]
         types = list(child_types) + ["tts"] * len(children)
         child_started = started if children_started is None else children_started

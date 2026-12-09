@@ -1283,6 +1283,11 @@ def _named(name: str) -> str:
     )
 
 
+def recording_resource_path_sql() -> str:
+    """Whether a resource path selects this span's resource attributes to read."""
+    return f"arrayExists(ev_path -> {_named('ev_path')}, JSONAllPaths(resource_attrs))"
+
+
 # Tokens that select a JSON text value to decode: each link spelling, bare,
 # and the nested ``"simulator"`` and ``"simulation"`` object keys.
 _TEXT_TOKENS = tuple(
@@ -1530,10 +1535,7 @@ def evidence_aliases_sql() -> str:
     alias("ev_c_s_raw", f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})")
     path_test = _named("ev_path")
     alias("ev_c_m", f"arrayExists(ev_path -> {path_test}, JSONAllPaths(metadata))")
-    alias(
-        "ev_c_r",
-        f"arrayExists(ev_path -> {path_test}, JSONAllPaths(resource_attrs))",
-    )
+    alias("ev_c_r", recording_resource_path_sql())
     alias(
         "ev_a_cand",
         "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw",

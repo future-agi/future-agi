@@ -14,10 +14,8 @@ the gate on the request thread is the one that runs.
 A fixture sits on a page row, or in an organization with a call, so the
 evidence read runs on every list; a link or mark held only by a span off the
 page of an organization with no call is not read there, and is not compared.
-The trace detail reads no resource attributes, so a fixture whose only mark or
-run reference is held there is left out of this comparison. None below is:
-each holds its mark and its run references in span attributes. Those cases are
-covered by the recorded base verdicts.
+Marks and run references held only in resource attributes are compared too.
+The trace detail reads those attributes beside the span, not as served content.
 
 Every withheld row is served in strict mode: no ``://`` anywhere in it, and no
 URL under any recording-named key.
@@ -119,14 +117,14 @@ JUDGE_RESULT: dict[str, Any] = {
 
 @dataclass(frozen=True)
 class _Fixture:
-    """One gate fixture: a trace whose root span holds ``attributes`` and, in
-    its metadata column, ``metadata``, with one child span holding ``child``
-    where given."""
+    """A trace with the given attributes, metadata and resources on its root,
+    and one child span holding ``child`` where given."""
 
     name: str
     attributes: dict[str, Any]
     metadata: dict[str, Any] | None = None
     child: dict[str, Any] | None = None
+    resources: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -224,6 +222,17 @@ def _with_calls(organization: Any, workspace: Any, user: Any) -> list[_Fixture]:
     _, unowned_execution = _run(organization, workspace, None)
     return [
         _Fixture(CONTROL, _content()),
+        _Fixture("resource-mark-only", _content(), resources=_marked({})),
+        _Fixture(
+            "resource-run-without-recordings",
+            _content(),
+            resources=_marked({}, {SIMULATION_RUN_ID_KEY: unkept_execution.id}),
+        ),
+        _Fixture(
+            "resource-run-with-recordings",
+            _content(),
+            resources=_marked({}, {RUN_TEST_ID_KEY: kept_run.id}),
+        ),
         _Fixture("call-without-recordings", _linking(without.id)),
         _Fixture("call-with-recordings", _linking(kept.id)),
         _Fixture("call-of-unowned-run", _linking(unowned.id)),
@@ -357,6 +366,7 @@ def _seeded(
             root_type,
             children=() if fixture.child is None else (fixture.child,),
             metadata=fixture.metadata,
+            resource_attributes=fixture.resources,
         )
     return seeded
 
@@ -514,10 +524,13 @@ def _span_detail(context: _Context, fixture: _Fixture) -> Any:
     spans."""
     row = span_row(context.observe_project, fixture.attributes)
     row["metadata_json"] = json.dumps(fixture.metadata or {})
+    row["resource_attrs"] = json.dumps(fixture.resources or {})
     trace_id = row["trace_id"]
     # The trace is decided by the evidence read of its rows, which answers from
     # the fixture's spans.
-    spans: list[tuple[Any, ...]] = [(fixture.attributes, row["metadata_json"])]
+    spans: list[tuple[Any, ...]] = [
+        (fixture.attributes, row["metadata_json"], row["resource_attrs"])
+    ]
     if fixture.child is not None:
         spans.append((fixture.child, "{}"))
     context.monkeypatch.setattr(
@@ -558,6 +571,7 @@ def _reader_span(
     metadata: dict[str, Any] | None,
     trace_id: str,
     observation_type: str,
+    resources: dict[str, Any] | None = None,
 ) -> SimpleNamespace:
     """A span as the stand-in reader of the playground's tests returns it."""
     return SimpleNamespace(
@@ -569,7 +583,7 @@ def _reader_span(
         input=None,
         output=None,
         span_attributes=dict(attributes),
-        resource_attributes={},
+        resource_attributes=dict(resources or {}),
         status="OK",
         status_message=None,
         model=None,
@@ -592,7 +606,12 @@ def _handed_span_context(context: _Context, judge: Mock, fixture: _Fixture) -> A
     project = context.observe_project
     trace_id = str(uuid.uuid4())
     span = _reader_span(
-        project, fixture.attributes, fixture.metadata, trace_id, "conversation"
+        project,
+        fixture.attributes,
+        fixture.metadata,
+        trace_id,
+        "conversation",
+        resources=fixture.resources,
     )
     trace_spans = [span]
     if fixture.child is not None:
@@ -727,6 +746,9 @@ def _trace_detail(context: _Context, fixtures: list[_Fixture]) -> dict[str, str]
         detail = TraceDetailRead(
             project_id=str(project.id),
             spans=tuple(spans),
+            resource_json_by_span=(
+                {root["id"]: json.dumps(fixture.resources)} if fixture.resources else {}
+            ),
             eval_config_ids=(),
             evals=(),
             annotations=(),

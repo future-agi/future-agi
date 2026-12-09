@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Any, Protocol
@@ -26,6 +26,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_unknown_identifier,
     is_read_budget_error,
 )
+from tracer.services.simulation_recordings import recording_resource_path_sql
 
 logger = structlog.get_logger(__name__)
 
@@ -107,6 +108,8 @@ class TraceDetailRead:
     # Bounds, deadline and core content failures never return a partial read.
     eval_unavailable: bool = False
     annotation_unavailable: bool = False
+    # Only the recording gate reads these objects; they are not span payloads.
+    resource_json_by_span: dict[str, str] = field(default_factory=dict)
 
 
 class TraceDetailReadBuilder:
@@ -270,6 +273,7 @@ class TraceDetailReadBuilder:
                 latest_custom_eval_config_id AS custom_eval_config_id,
                 toString(latest_trace_session_id) AS trace_session_id,
                 toJSONString(latest_metadata) AS metadata_json,
+                latest_resource_json AS recording_resource_json,
                 latest_attrs_string AS attrs_string,
                 latest_attrs_number AS attrs_number,
                 latest_attrs_bool AS attrs_bool{traj_outer}
@@ -307,6 +311,9 @@ class TraceDetailReadBuilder:
                     argMax(tuple(trace_session_id), _version).1
                         AS latest_trace_session_id,
                     argMax(metadata, _version) AS latest_metadata,
+                    argMax(if({recording_resource_path_sql()},
+                              toJSONString(resource_attrs), '{{}}'), _version)
+                        AS latest_resource_json,
                     argMax(attrs_string, _version) AS latest_attrs_string,
                     argMax(attrs_number, _version) AS latest_attrs_number,
                     argMax(attrs_bool, _version) AS latest_attrs_bool,{traj_inner}
@@ -325,7 +332,7 @@ class TraceDetailReadBuilder:
             WHERE latest_is_deleted = 0
             ORDER BY grouped_start_time ASC, grouped_id ASC
             LIMIT %(detail_content_limit)s
-            """,
+            """,  # noqa: S608 - Only internal SQL fragments are interpolated.
             params,
         )
 
@@ -564,12 +571,18 @@ def read_trace_detail(
         raise TraceDetailReadUnavailable("ambiguous_span_identity")
 
     content_rows: list[dict[str, Any]] = []
+    resource_json_by_span: dict[str, str] = {}
     for offset in range(0, len(identities), _CONTENT_BATCH_SIZE):
         batch = identities[offset : offset + _CONTENT_BATCH_SIZE]
         query, params = builder.build_content_query(batch)
         rows = execute(query, params, max_result_rows=len(batch) + 1)
         if len(rows) != len(batch):
             raise TraceDetailReadUnavailable("incomplete_content_replay")
+        for row in rows:
+            # The recording gate reads the resource; the span never serves it.
+            resource = row.pop("recording_resource_json", None)
+            if resource and resource != "{}":
+                resource_json_by_span[str(row["id"])] = resource
         content_rows.extend(rows)
 
     from tracer.services.clickhouse.v2.trajectory_hydration import hydrate_span_dicts
@@ -657,6 +670,7 @@ def read_trace_detail(
     return TraceDetailRead(
         project_id=project_id,
         spans=tuple(content_rows),
+        resource_json_by_span=resource_json_by_span,
         eval_config_ids=eval_config_ids,
         evals=tuple(eval_rows),
         eval_unavailable=eval_unavailable,
