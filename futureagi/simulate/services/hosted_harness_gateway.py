@@ -10,6 +10,7 @@ import ipaddress
 import json
 import logging
 import os
+import posixpath
 import re
 import secrets
 import shlex
@@ -25,6 +26,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote, urlparse
@@ -56,6 +58,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
+from simulate.services import harness_capacity
 from simulate.services import harness_reviewed_builds as reviewed_builds
 from simulate.services.agent_contracts import (
     approved_design_ignored,
@@ -88,13 +91,18 @@ from simulate.services.hosted_harness import (
     APPROVED_DESIGN_NOT_USED,
     APPROVED_DESIGN_NOT_USED_MESSAGE,
     HostedHarnessError,
+    LaunchStopped,
     NothingToLaunch,
     activate_attempt_capability,
+    build_lost,
     current_run_receipts,
     design_ignored,
+    ensure_launch_not_stopped,
     executions_without_result,
+    fail_build_request_not_sent,
     fail_ignored_design,
     fail_lost_attempt,
+    fail_seed_not_accepted,
     finish_deferred_delete,
     hash_secret,
     keep_delivered_attempt,
@@ -105,7 +113,6 @@ from simulate.services.hosted_harness import (
     request_cancellation,
     scope_dispatch_to_registered,
     scope_dispatch_to_rerun,
-    validate_cancellation_reason,
 )
 from simulate.services.hosted_harness_conversation import (
     _unacked_commands,
@@ -216,6 +223,18 @@ _CHAT_RUNTIME_PATH = (
     "/usr/sbin:/usr/bin:/sbin:/bin"
 )
 _CHAT_POLICY_PATH = "/run/futureagi/chat-capabilities.yaml"
+# The platform model routing a long-lived ALK process in a sandbox runs with.
+MODEL_ROUTING_EXPORTS = frozenset(
+    {
+        "ALK_HARNESS",
+        "ALK_HARNESS_MODEL",
+        "AGENTCC_BASE_URL",
+        "AGENTCC_API_KEY",
+        "ALK_CLAUDE_GATEWAY_URL",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+        "CLAUDE_CODE_USE_VERTEX",
+    }
+)
 # Where the builder chat keeps its spend ledger (ALK reads ALK_SPEND_JOURNAL); a build runs
 # as a chat turn, so its spend is here. Outside /work/authoring: a chat beside a CLI build
 # would otherwise overwrite that build's cost.json, and checkpoints of that directory would
@@ -234,6 +253,74 @@ _FAILURE_CAUSE_MAX_BYTES = 512
 # The raw contract a version was read into, handed to a build so it starts at the
 # world stage instead of reading the agent again.
 _SEED_CONTRACT_PATH = "/work/seed/contract.json"
+# The build command marks the handed reading accepted only after its cold start and checks,
+# and the builder decides on the reading once, at its first opening: it is asked to build
+# only once the mark is there. Only a build from an approved design waits for it; any
+# other build is asked at once. Bounded so a command that never marks it ends the
+# attempt instead of holding the launch. The bound runs from the command's submission
+# and is strict: it is checked before every provider call, and no call is given longer
+# than what is left of it. A command poll, which E2B answers with two calls, gives each
+# half of what is left.
+_SEED_ACCEPTED_PATH = "/work/authoring/.futureagi-seed-accepted"
+_SEED_ACCEPT_WAIT_SECONDS = 60
+_SEED_ACCEPT_POLL_SECONDS = 0.5
+# Until then chat does not start in the build's sandbox, so no message opens the builder
+# first. The hold is stored with its own end, past the bound by this margin.
+_CHAT_HELD_UNTIL = "chat_held_until"
+_CHAT_HOLD_MARGIN_SECONDS = 30
+# The build's dispatch, kept on the attempt from before the command is submitted until
+# it is decided, with the base URL the build request is sent with. While it waits, chat
+# stays out even past the hold's end; a launch that did not get as far as deciding it,
+# or whose wait could not tell, leaves it to the next poll, which decides it as the
+# launch would have, and times the wait out only once the hold's end has passed, from
+# a pass that found the mark, the refusal and the receipt absent; a pass that could not
+# tell leaves it waiting, until the hold's end and the grace below have passed. A
+# decision to build keeps it as a request still owed, which no longer holds chat, until
+# the request is sent. A request that cannot be sent ends the attempt with its own
+# failure.
+_SEED_DISPATCH = "seed_dispatch"
+# How long past the hold's end a dispatch whose probes still cannot tell keeps waiting;
+# then its poll times the wait out, naming the probes as unknown.
+_SEED_UNKNOWN_GRACE_SECONDS = 600
+_DISPATCH_WAITING = "waiting"
+_DISPATCH_ASK_OWED = "ask_owed"
+# What a seeded build's sandbox held when the wait ended, as booleans and the wait's
+# outcome only: which kind of job the builder would open as, and which of its files
+# were there. Read within this many seconds, inside the hold's margin.
+_BUILD_START = "build_start"
+_BUILD_START_READ_SECONDS = 10
+# The outcome of a receipt a poll read as unreadable while the dispatch waits, kept for
+# the poll that times the wait out.
+_SEED_LAST_RECEIPT = "seed_last_receipt"
+_COMPOSITION_PATH = "/work/authoring/composition.json"
+_WORLD_SAVED_PATH = "/work/authoring/manifest.json"
+_AUTHORING_CONTRACT_PATH = "/work/authoring/contract.json"
+# What the builder did with the handed reading: {"seed": <outcome>, "differs": [<names>]}.
+_SEED_RESULT_PATH = "/work/authoring/generic-harness/seed-result.json"
+_SEED_RESULT_MAX_BYTES = 4096
+# The outcomes the builder writes there, and the only names it can list as differing.
+_SEED_OUTCOMES = frozenset(
+    {
+        "used",
+        "mismatch",
+        "rejected",
+        "unreadable",
+        "setup_failed",
+        "error",
+        "not_accepted",
+    }
+)
+_SEED_DIFFERS = frozenset(
+    {
+        "reading_inputs",
+        "version",
+        "source",
+        "subfolder",
+        "evals_sha256",
+        "generic_harness_v1",
+        "contract_subfolder",
+    }
+)
 # The provider's definition of a Vapi or Retell agent, as the sandbox's
 # agent-learning-kit caches it; a rebuild onto a version reads that version's.
 _PROVIDER_PROFILE_PATH = "/work/provider-import-profile.json"
@@ -265,7 +352,32 @@ _ATTEMPT_ENDING_FIELDS = (
     "terminal_failure",
     "state",
 )
-# Capped so pkill 10 + seal 45 + provider get about 30 + delete 120 stays inside the cancel activity's 4-minute timeout.
+# The seal is one step of the cancel activity (4-minute start_to_close_timeout, up to
+# 3 attempts). The activity's bounded steps, in order:
+# - guest signal exec, 10 s; the seal, up to 45 s. For a completed guest the seal
+#   includes the spool recovery, whose lookup, tar and download each get at most
+#   what is left of the window;
+# - the delete: sandbox lookup 15 s; the final diagnostics, only when not already
+#   final (command-id download, command status, command logs and two execs, up to
+#   30 s each: at most 150 s; some failures skip later calls); usage read 5 s;
+#   delete 120 s; a second lookup 15 s when the delete does not confirm absence;
+# - after every delete, the conversation-runtime cleanup when a chat lease is live:
+#   lookup 15 s, delete 120 s, lookup 15 s;
+# - for platform phone telephony, a phone-room cleanup before and after the delete:
+#   each is a room list, one delete per matching room and a second list, 10 s per
+#   request, so at least 20 s each.
+# Provider defaults only: the first sandbox lookup, the cancel-file upload and the
+# two spend-ledger downloads. Not sized here: the diagnostics' secret lookup and
+# storage write. Not bounded: a spool entry whose replay started before the seal
+# ended (an artifact can be up to the job's byte budget) and the reading of the
+# archive's file list.
+# Worst case of the bounded steps: 210 s with neither diagnostics, a chat lease nor
+# phone telephony (30 s spare for everything else); phone telephony alone adds at
+# least 40 s, and diagnostics or a chat lease add 150 s each, so any of them takes
+# the activity past the 4-minute timeout.
+# A timed-out activity is retried; the retry returns at the seal's cache check and
+# skips the spool recovery and the wait: a result kept only in the spool is then
+# lost, and the Run ends canceled.
 _CANCEL_SEAL_CAP_SECONDS = 45
 _CANCEL_SEAL_POLL_SECONDS = 2
 _CANCEL_SIGNAL_TIMEOUT_SECONDS = 10
@@ -419,10 +531,21 @@ def chat_workspace_for(
     return body
 
 
+def _build_request_id(attempt: HostedHarnessAttempt) -> str:
+    return f"build-{attempt.id}"
+
+
 def _ask_harness_to_build(
-    job: HostedHarnessJob, attempt: HostedHarnessAttempt, endpoint_base_url: str
+    job: HostedHarnessJob,
+    attempt: HostedHarnessAttempt,
+    endpoint_base_url: str,
+    *,
+    wake_on_commit: bool = False,
+    expected_revision: str | None = None,
 ) -> None:
-    """Put the build request into the environment's conversation; its harness does the build."""
+    """Put the build request into the environment's conversation; its harness does
+    the build. ``expected_revision`` is the environment revision read before the
+    caller's locks."""
     from simulate.services.hosted_harness_conversation import send_to_harness
 
     content = f"Build the test environment for this agent, with {job.scenario_count} scenarios."
@@ -431,9 +554,799 @@ def _ask_harness_to_build(
     send_to_harness(
         job,
         content=content,
-        client_request_id=f"build-{attempt.id}",
+        client_request_id=_build_request_id(attempt),
         endpoint_base_url=endpoint_base_url,
+        wake_on_commit=wake_on_commit,
+        expected_revision=expected_revision,
     )
+
+
+_SEED_ACCEPTED = "accepted"
+_SEED_REFUSED = "refused"
+# The command ended, or the sandbox or the command in it is gone.
+_SEED_ENDED = "ended"
+_SEED_TIMED_OUT = "timed_out"
+# An opening already decided on the reading: it used it, or it did not.
+_SEED_DECIDED_USED = "decided_used"
+_SEED_DECIDED_OTHER = "decided_other"
+# The job was asked to stop: its cancel ends the attempt, and nothing is asked.
+_SEED_CANCELED = "canceled"
+# A wait that could not tell whether a file is there: it decides nothing, and the
+# dispatch keeps waiting for the next poll.
+_SEED_UNKNOWN = "unknown"
+# What the existence probe prints for a path that is not there, so that an exit code
+# alone is never taken for absence.
+_PROBE_ABSENT = "futureagi-path-absent"
+# How E2B reports a command that ended without writing its exit code.
+_COMMAND_DISAPPEARED = "disappeared without an exit marker"
+
+
+def _seed_hold_end() -> datetime:
+    return timezone.now() + timedelta(
+        seconds=_SEED_ACCEPT_WAIT_SECONDS + _CHAT_HOLD_MARGIN_SECONDS
+    )
+
+
+def _hold_chat(
+    attempt: HostedHarnessAttempt, until: datetime, *, dispatch_to: str | None = None
+) -> None:
+    """Keep chat out of the attempt's sandbox until ``until``. With ``dispatch_to``, the
+    build's dispatch is kept pending too, in the same write, to be sent there once it is
+    decided; without it, a dispatch already pending is left as it is."""
+    with transaction.atomic():
+        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+            id=attempt.id
+        )
+        runtime = dict(current.sandbox_runtime or {})
+        runtime[_CHAT_HELD_UNTIL] = until.isoformat()
+        if dispatch_to is not None:
+            runtime[_SEED_DISPATCH] = {
+                "state": _DISPATCH_WAITING,
+                "endpoint_base_url": dispatch_to,
+            }
+        current.sandbox_runtime = runtime
+        current.save(update_fields=["sandbox_runtime", "updated_at"])
+    attempt.sandbox_runtime = runtime
+
+
+def chat_held(attempt: HostedHarnessAttempt, *, now: datetime | None = None) -> bool:
+    """Whether a seeded build's hold still keeps chat out of the attempt's sandbox, by
+    its own end. A dispatch still waiting for its decision, or a build request decided
+    on and not yet sent, keeps chat out as well: see seed_decision_pending."""
+    held = (attempt.sandbox_runtime or {}).get(_CHAT_HELD_UNTIL)
+    if not isinstance(held, str):
+        return False
+    try:
+        until = datetime.fromisoformat(held)
+    except ValueError:
+        return False
+    return until > (now or timezone.now())
+
+
+def _pending_dispatch(attempt: HostedHarnessAttempt) -> dict[str, Any] | None:
+    pending = (attempt.sandbox_runtime or {}).get(_SEED_DISPATCH)
+    return pending if isinstance(pending, dict) else None
+
+
+def seed_decision_pending(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a seeded build's dispatch still waits for its decision, or still owes the
+    build request it decided on, which keeps chat out of the attempt's sandbox whatever
+    the hold's end. The request is cleared in the write that sends it, finds it sent
+    before, or drops it (see _send_owed_build); once a write that sends it or finds it
+    sent commits, the harness is woken."""
+    return (_pending_dispatch(attempt) or {}).get("state") in (
+        _DISPATCH_WAITING,
+        _DISPATCH_ASK_OWED,
+    )
+
+
+def _take_seed_dispatch(
+    attempt: HostedHarnessAttempt,
+    *,
+    fail: Callable[[HostedHarnessAttempt], None] | None = None,
+    ask: bool = False,
+    let_chat_in: bool = True,
+    end_attempt: bool = False,
+    build_start: dict[str, Any] | None = None,
+) -> bool:
+    """Take a seeded build's waiting dispatch, so it is decided once: by the launch, or
+    by a poll when the launch did not get that far. False when it was taken already,
+    the platform has already failed the attempt, a later attempt has replaced it, or
+    the job is stopping. ``fail`` records the attempt's failure in the same
+    transaction. With ``ask``, the dispatch is kept as a build request still owed,
+    until _send_owed_build sends it. Without ``let_chat_in``, chat stays out a little
+    longer: see _keep_chat_out_briefly. With ``end_attempt``, for a command seen to
+    refuse the reading or end, the attempt's terminal stage is set to failed in the
+    same write, unless the guest's own ending is in already: chat never starts in it
+    whatever the hold's end, and its next poll records how it ended. ``build_start``
+    is kept on the attempt by the write that takes the dispatch, unless one is there
+    already: the first one written stands."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        runtime = dict(current.sandbox_runtime or {})
+        pending = runtime.get(_SEED_DISPATCH)
+        if not isinstance(pending, dict) or pending.get("state") != _DISPATCH_WAITING:
+            return False
+        # Read under the attempt's lock and the job's: a cancel committed before this
+        # decision is seen here, and the dispatch is taken with no request and no
+        # failure over it; one requested after it waits for this write.
+        stopping = _job_stopping(current.job_id)
+        taken = (
+            not stopping
+            and not _superseded(current)
+            and platform_set_failure(current) is None
+        )
+        if taken and ask:
+            runtime[_SEED_DISPATCH] = {**pending, "state": _DISPATCH_ASK_OWED}
+        else:
+            runtime.pop(_SEED_DISPATCH)
+        runtime.pop(_SEED_LAST_RECEIPT, None)
+        if build_start is not None and not isinstance(runtime.get(_BUILD_START), dict):
+            runtime[_BUILD_START] = build_start
+        if stopping or not let_chat_in:
+            _keep_chat_out_briefly(runtime)
+        else:
+            runtime.pop(_CHAT_HELD_UNTIL, None)
+        current.sandbox_runtime = runtime
+        fields = ["sandbox_runtime", "updated_at"]
+        if (
+            taken
+            and end_attempt
+            and not current.terminal_stage
+            and not current.terminal_event_received
+        ):
+            current.terminal_stage = "failed"
+            fields.append("terminal_stage")
+        current.save(update_fields=fields)
+        if taken and fail is not None:
+            fail(current)
+    attempt.sandbox_runtime = runtime
+    attempt.terminal_stage = current.terminal_stage
+    attempt.terminal_failure = current.terminal_failure
+    return taken
+
+
+def _keep_chat_out_briefly(runtime: dict[str, Any]) -> None:
+    """Hold chat until at least the margin from now, in a write already under the
+    attempt's lock; a later end already there stands. A job that is stopping is ended
+    by its cancel, and chat is not started into its sandbox before then. A command
+    seen to refuse or end is ended by its next poll; its terminal stage keeps chat out
+    past this hold (see _take_seed_dispatch)."""
+    until = timezone.now() + timedelta(seconds=_CHAT_HOLD_MARGIN_SECONDS)
+    held = runtime.get(_CHAT_HELD_UNTIL)
+    try:
+        current = datetime.fromisoformat(held) if isinstance(held, str) else None
+    except ValueError:
+        current = None
+    if current is None or current < until:
+        runtime[_CHAT_HELD_UNTIL] = until.isoformat()
+
+
+def _lock_job_and_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt:
+    """The attempt, read under its own lock and then its job's, in the caller's
+    transaction: attempt first, then job, the order record_cleanup takes them in. A
+    cancel requested meanwhile waits for the caller's write, so what the write reads of
+    the job once both are locked holds until it commits; callers read it only then."""
+    current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+        id=attempt.id
+    )
+    HostedHarnessJob.no_workspace_objects.select_for_update().only("id").get(
+        id=current.job_id
+    )
+    return current
+
+
+def _superseded(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a later attempt of the job has replaced ``attempt``: it was marked
+    superseded, or the job's current attempt number has moved past it. Read under the
+    job's lock, under which registration moves the number."""
+    return (
+        attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        or HostedHarnessJob.no_workspace_objects.filter(
+            id=attempt.job_id, current_attempt_number__gt=attempt.attempt_number
+        ).exists()
+    )
+
+
+def _mark_running_after_submission(
+    attempt: HostedHarnessAttempt, *, hold: bool
+) -> bool:
+    """The launch's own write once the build command is submitted and its id kept:
+    the attempt is marked running only while it is still provisioning, so a state the
+    guest's own events or a retry wrote meanwhile stands. With ``hold``, the hold is
+    renewed from now in the same write. False when a later attempt has replaced it or
+    it has ended: the launch then asks nothing more of its sandbox."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        live = current.state not in _ENDED_ATTEMPT_STATES and not _superseded(current)
+        if live and current.state == HostedHarnessAttempt.State.PROVISIONING:
+            current.state = HostedHarnessAttempt.State.RUNNING
+            current.heartbeat_at = timezone.now()
+            current.save(update_fields=["state", "heartbeat_at", "updated_at"])
+            if hold:
+                _hold_chat(current, _seed_hold_end())
+    attempt.state = current.state
+    attempt.heartbeat_at = current.heartbeat_at
+    attempt.sandbox_runtime = current.sandbox_runtime
+    return live
+
+
+def _seed_dispatch_left_to_poll(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a seeded build whose launch raised while it settled the dispatch is left
+    to the poll and to the cancel instead of being ended by the launch, read under the
+    attempt's lock and then its job's: its dispatch is still pending (the poll decides
+    or sends it), its request is in the conversation already, the job is stopping, a
+    later attempt has replaced it, or the attempt has its terminal stage already. A
+    launch ends the attempt itself only otherwise."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        left = (
+            seed_decision_pending(current)
+            or bool(current.terminal_stage)
+            or _job_stopping(current.job_id)
+            or _superseded(current)
+            or _build_request_sent(current)
+        )
+    for name in _ATTEMPT_ENDING_FIELDS:
+        setattr(attempt, name, getattr(current, name))
+    attempt.sandbox_runtime = current.sandbox_runtime
+    return left
+
+
+def _keep_unreadable_receipt(
+    attempt: HostedHarnessAttempt, receipt: dict[str, Any]
+) -> None:
+    """Keep on the attempt the outcome of a receipt read as unreadable, while its
+    dispatch still waits, so the poll that times the wait out names it even when that
+    poll could not read it. Only the outcome word is kept."""
+    with transaction.atomic():
+        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+            id=attempt.id
+        )
+        runtime = dict(current.sandbox_runtime or {})
+        pending = runtime.get(_SEED_DISPATCH)
+        if not isinstance(pending, dict) or pending.get("state") != _DISPATCH_WAITING:
+            return
+        runtime[_SEED_LAST_RECEIPT] = receipt["seed_outcome"]
+        current.sandbox_runtime = runtime
+        current.save(update_fields=["sandbox_runtime", "updated_at"])
+    attempt.sandbox_runtime = runtime
+
+
+def _mark_running_once_submitted(attempt: HostedHarnessAttempt, *, hold: bool) -> bool:
+    """Mark running an attempt still provisioning whose build command was submitted and
+    its id kept, as the launch does once it has kept the id: the launch stopped before
+    its own write. With ``hold``, the hold is renewed from now in the same write, as
+    the launch's is. An attempt in any other state, one the platform has failed, one a
+    later attempt has replaced, or one whose job was asked to stop is left as it is,
+    for its own end. True when the attempt is running now."""
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        if (
+            current.state == HostedHarnessAttempt.State.PROVISIONING
+            and platform_set_failure(current) is None
+            and not _job_stopping(current.job_id)
+            and not _superseded(current)
+        ):
+            current.state = HostedHarnessAttempt.State.RUNNING
+            current.heartbeat_at = timezone.now()
+            current.save(update_fields=["state", "heartbeat_at", "updated_at"])
+            if hold:
+                _hold_chat(current, _seed_hold_end())
+    attempt.state = current.state
+    attempt.heartbeat_at = current.heartbeat_at
+    attempt.sandbox_runtime = current.sandbox_runtime
+    return current.state == HostedHarnessAttempt.State.RUNNING
+
+
+def _build_request_sent(attempt: HostedHarnessAttempt) -> bool:
+    """Whether the job's conversation already holds the attempt's build request: a
+    message the platform sent (see send_to_harness) under the attempt's request id. A
+    message under that id that the platform did not send is not the request."""
+    return HostedHarnessConversationMessage.no_workspace_objects.filter(
+        conversation__job_id=attempt.job_id,
+        client_request_id=_build_request_id(attempt),
+        payload__from_platform=True,
+    ).exists()
+
+
+def _send_owed_build(
+    job: HostedHarnessJob,
+    attempt: HostedHarnessAttempt,
+    endpoint_base_url: str,
+    *,
+    fail_unsent: bool = False,
+) -> bool:
+    """Send the build request a seeded build owes and clear it, in one transaction
+    under the attempt's lock and the job's: it is never cleared unsent, and never sent
+    and left owed. A request the platform already put into the conversation under the
+    attempt's request id was sent before, whatever its content: it is cleared and not
+    asked again. For a job that is stopping, or an attempt that has ended, that the
+    platform has failed or that a later attempt has replaced, it is dropped and nothing
+    is asked or recorded; chat is held briefly for a job that is stopping. An attempt
+    that is not running yet, or no longer, is sent nothing and the request stays owed,
+    for the poll that marks the attempt running (see _finish_seed_dispatch) or ends it.
+    A request that cannot be put into the conversation raises and stays owed; with
+    ``fail_unsent``, it is dropped and the attempt failed in the same write instead.
+    Once a write that sends the request, or finds it sent before, commits, the harness
+    is woken. False when no request was owed, or when it stays owed for an attempt that
+    is not running. The environment's revision, which may read an archive, is read
+    before the locks are taken, and the request is queued with it."""
+    from simulate.services.hosted_harness_conversation import (
+        environment_authoring_revision,
+    )
+
+    revision = environment_authoring_revision(job)
+    error: HostedHarnessError | None = None
+    with transaction.atomic():
+        current = _lock_job_and_attempt(attempt)
+        runtime = dict(current.sandbox_runtime or {})
+        pending = runtime.get(_SEED_DISPATCH)
+        if not isinstance(pending, dict) or pending.get("state") != _DISPATCH_ASK_OWED:
+            return False
+        ended = (
+            current.state in _ENDED_ATTEMPT_STATES
+            or platform_set_failure(current) is not None
+            or _superseded(current)
+        )
+        stopping = _job_stopping(current.job_id)
+        if (
+            not stopping
+            and not ended
+            and current.state != HostedHarnessAttempt.State.RUNNING
+        ):
+            # Chat starts only in a running attempt: the request is kept as it is,
+            # for the poll that marks the attempt running or ends it.
+            return False
+        runtime.pop(_SEED_DISPATCH)
+        if stopping:
+            _keep_chat_out_briefly(runtime)
+        elif not ended and _build_request_sent(current):
+            # Sent before: chat was kept out while it was owed, so the harness is
+            # woken for what waits in the conversation once this write commits.
+            _wake_harness_on_commit(current.job_id, endpoint_base_url)
+        elif not ended:
+            try:
+                with transaction.atomic():
+                    _ask_harness_to_build(
+                        job,
+                        current,
+                        endpoint_base_url,
+                        wake_on_commit=True,
+                        expected_revision=revision,
+                    )
+            except HostedHarnessError as exc:
+                if not fail_unsent:
+                    raise
+                error = exc
+        current.sandbox_runtime = runtime
+        current.save(update_fields=["sandbox_runtime", "updated_at"])
+        if error is not None:
+            fail_build_request_not_sent(current, error)
+    attempt.sandbox_runtime = runtime
+    attempt.terminal_stage = current.terminal_stage
+    attempt.terminal_failure = current.terminal_failure
+    if error is not None:
+        structlog_logger.warning(
+            "hosted_build_request_not_sent", job_id=str(job.id), cause=error.code
+        )
+    return True
+
+
+def _wake_harness_on_commit(job_id: Any, endpoint_base_url: str) -> None:
+    """Wake the job's harness once the caller's transaction commits, as a build request
+    sent in it would; a wake that fails leaves what is queued to the conversation
+    recovery."""
+    from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
+
+    conversation_id = str(
+        HostedHarnessConversation.no_workspace_objects.only("id").get(job_id=job_id).id
+    )
+
+    def wake() -> None:
+        try:
+            schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        except Exception:  # noqa: BLE001 - the queued messages wait for recovery
+            logger.exception(
+                "could not wake the harness conversation=%s", conversation_id
+            )
+
+    transaction.on_commit(wake)
+
+
+def _job_stopping(job_id: Any) -> bool:
+    """Whether the job was asked to stop or is already cleaning up, read inside the
+    write that decides a dispatch, under the job's lock."""
+    return HostedHarnessJob.no_workspace_objects.filter(
+        Q(cancel_requested_at__isnull=False)
+        | Q(state=HostedHarnessJob.State.CLEANING_UP),
+        id=job_id,
+    ).exists()
+
+
+def _cancel_requested(job_id: Any) -> bool:
+    """Whether the job was asked to stop, read afresh: a cancel can land while a launch
+    waits for the seed."""
+    return HostedHarnessJob.no_workspace_objects.filter(
+        id=job_id, cancel_requested_at__isnull=False
+    ).exists()
+
+
+def _time_left(deadline: float, cap: int) -> int:
+    """Whole seconds left before ``deadline``, at most ``cap``; 0 once less than one is."""
+    return max(0, min(cap, int(deadline - time.monotonic())))
+
+
+def _file_probe(path: str) -> str:
+    """A shell test that passes when ``path`` is a regular file. Otherwise it prints
+    the absence word and exits 1 only when nothing is at ``path``, the nearest
+    directory above it that is there can be searched, and looking the path up fails
+    with "No such file or directory" (ENOENT, in the C locale's words), so nothing can
+    be at the path; anything else at the path, a directory above it that cannot be
+    searched, or a lookup that fails for another reason (an I/O error or a stale
+    handle) exits 2: not known. Nothing of any file is read."""
+    quoted = shlex.quote(path)
+    parent = shlex.quote(posixpath.dirname(path) or ".")
+    return (
+        f"test -f {quoted} || {{ test -e {quoted} || test -L {quoted} || {{ "
+        f"d={parent}; "
+        'while ! test -e "$d" && ! test -L "$d"; do d=$(dirname "$d"); done; '
+        'test -d "$d" && test -x "$d" && { '
+        f"e=$(LC_ALL=C ls -d -- {quoted} 2>&1 >/dev/null); "
+        "case \"$e\" in *': No such file or directory') "
+        f"echo {_PROBE_ABSENT}; exit 1;; esac; }}; "
+        "}; exit 2; }"
+    )
+
+
+def _sandbox_file_head(
+    sandbox: Any, path: str, timeout: int, limit: int
+) -> bytes | None:
+    """The first ``limit`` bytes of ``path``, or None when the file is longer, read with
+    head in the sandbox on every provider, so no more than ``limit`` and one byte is
+    taken. The sandbox prints the byte count of that cut on the first line, then the
+    cut in base64: the length is told by the count, and the bytes by the decoded text,
+    whose line breaks a provider may rewrite without changing what it decodes to. Raises
+    FileNotFoundError when the probe reports the file absent, and SandboxProviderError
+    for any other exit (a sandbox without base64 among them), a first line that is not
+    a count, more text than a cut within the cap can be printed as, or text that does
+    not decode to as many bytes as counted, so a read that
+    failed is never taken for a missing file or for what the file holds; raises as exec
+    does otherwise. Only the command's standard output is taken; its result is used
+    only when the provider's answer has no stdout field."""
+    # One cut into a file in the sandbox, counted and printed from that same file, so
+    # a receipt still being written is never counted at one length, printed at another.
+    read = sandbox.process.exec(
+        f"{_file_probe(path)}; t=$(mktemp); "
+        f'head -c {limit + 1} {shlex.quote(path)} >"$t" 2>/dev/null; s=$?; '
+        f'wc -c <"$t"; base64 <"$t"; b=$?; rm -f "$t"; '
+        'test "$s" -eq 0 && test "$b" -eq 0 || exit 2',
+        timeout=timeout,
+    )
+    stdout = getattr(read, "stdout", None)
+    output = str((read.result if stdout is None else stdout) or "")
+    if read.exit_code == 1 and output.split() == [_PROBE_ABSENT]:
+        raise FileNotFoundError(path)
+    if read.exit_code != 0:
+        raise SandboxProviderError(f"reading {path} exited {read.exit_code}")
+    count, _newline, encoded = output.partition("\n")
+    if not re.fullmatch(r"[0-9]+", count.strip()):
+        raise SandboxProviderError(f"reading {path} printed no byte count")
+    if int(count.strip()) > limit:
+        return None
+    # Twice the text base64 makes of the cap, room for any line breaks a provider
+    # writes: longer text is not decoded, or even split.
+    if len(encoded) > 8 * (limit // 3 + 1):
+        raise SandboxProviderError(f"reading {path} printed too much text")
+    try:
+        body = base64.b64decode("".join(encoded.split()), validate=True)
+    except ValueError as exc:
+        raise SandboxProviderError(f"reading {path} printed no base64 cut") from exc
+    if len(body) != int(count.strip()):
+        raise SandboxProviderError(f"reading {path} printed a cut of another length")
+    return body
+
+
+def _sandbox_has_file(sandbox: Any, path: str, timeout: int) -> bool | None:
+    """Whether ``path`` is a file in the sandbox, asked of its metadata only: nothing
+    of the file is read. True when a regular file is there, False when the probe
+    reports nothing there, and None when that is not known: something other than a
+    regular file is there, the probe failed, ran out of time, or did not report
+    absence plainly (see _file_probe). None is never taken for absent. Never raises."""
+    try:
+        probe = sandbox.process.exec(_file_probe(path), timeout=timeout)
+    except Exception:  # noqa: BLE001 - not known yet: asked again on the next pass
+        return None
+    if probe.exit_code == 0:
+        return True
+    if probe.exit_code == 1 and _PROBE_ABSENT in str(probe.result or "").split():
+        return False
+    return None
+
+
+def _command_ended(sandbox: Any, command_id: str, timeout: int) -> bool:
+    """Raises SandboxNotFoundError once the sandbox, or the command in it, is gone.
+    Takes at most ``timeout``: E2B asks its provider twice, so each call gets half."""
+    try:
+        command = sandbox.process.get_session_command(
+            _ENTRYPOINT_SESSION,
+            command_id,
+            request_timeout=max(1, timeout // 2),
+        )
+    except SandboxNotFoundError:
+        raise
+    except SandboxProviderError as exc:
+        # Anything else is not known yet: asked again on the next poll.
+        return _COMMAND_DISAPPEARED in str(exc)
+    except Exception:  # noqa: BLE001 - not known yet: asked again on the next poll
+        return False
+    return command.exit_code is not None
+
+
+def _seed_receipt_read(
+    sandbox: Any, timeout: int
+) -> tuple[bool | None, dict[str, Any] | None]:
+    """The builder's receipt as read now: an opening that decided on the handed reading
+    wrote it, which consumes the mark. (True, receipt) when it was read, (False, None)
+    when the sandbox reports it not found, and (None, None) when the read failed for any
+    other reason: not known yet, and never taken for absent. A receipt read as
+    unreadable decides nothing either: it may be read while it is being written, or
+    carry an outcome this code does not know, so the wait asks again and keeps it for
+    its timeout's details. It is known, though, so the wait still times out at its
+    bound (see _await_seed_accepted)."""
+    try:
+        body = _sandbox_file_head(
+            sandbox, _SEED_RESULT_PATH, timeout, _SEED_RESULT_MAX_BYTES
+        )
+    except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
+        return False, None
+    except Exception:  # noqa: BLE001 - not known yet: asked again on the next pass
+        return None, None
+    return True, _parsed_seed_receipt(body)
+
+
+def _await_seed_accepted(
+    sandbox: Any,
+    command_id: str,
+    *,
+    deadline: float | None = None,
+    job_id: Any = None,
+    once: bool = False,
+) -> tuple[str, dict[str, Any] | None]:
+    """Wait until the build command has accepted the handed reading, refused it, or ended,
+    or until ``deadline`` (by default the bound from now). An opening that already decided
+    on the reading ends the wait too, with the builder's receipt. A sandbox or command
+    that is gone ends it as ended, for the poll to record. With ``job_id``, a cancel of
+    the job ends it as canceled, checked before every pass. With ``once``, it ends after
+    one pass. A wait that ends with nothing decided times out only when its last full
+    pass found the mark and the refusal absent and the receipt absent or unreadable,
+    and no probe or read since came back not known; otherwise it ends as unknown, which
+    decides nothing. Either comes back with the last receipt read as unreadable, if
+    any. Never raises a provider error and never runs past ``deadline``."""
+    if deadline is None:
+        deadline = time.monotonic() + _SEED_ACCEPT_WAIT_SECONDS
+    unreadable: dict[str, Any] | None = None
+    seen_absent = False
+    try:
+        while True:
+            if job_id is not None and _cancel_requested(job_id):
+                return _SEED_CANCELED, None
+            if not (timeout := _time_left(deadline, _PROGRESS_FILE_TIMEOUT_SECONDS)):
+                break
+            # Only True decides; a probe not known yet is asked again on the next pass.
+            marked = _sandbox_has_file(sandbox, _SEED_ACCEPTED_PATH, timeout)
+            if marked is True:
+                return _SEED_ACCEPTED, None
+            seen_absent = seen_absent and marked is False
+            if not (timeout := _time_left(deadline, _PROGRESS_FILE_TIMEOUT_SECONDS)):
+                break
+            found, receipt = _seed_receipt_read(sandbox, timeout)
+            if receipt is not None:
+                if receipt["seed_outcome"] == "used":
+                    return _SEED_DECIDED_USED, receipt
+                if receipt["seed_outcome"] != "receipt_unreadable":
+                    return _SEED_DECIDED_OTHER, receipt
+                unreadable = receipt
+            # A receipt read as unreadable on this pass is known, as one not there is:
+            # neither decides, and the wait still times out at its bound.
+            receipt_known = found is False or receipt is not None
+            seen_absent = seen_absent and receipt_known
+            if not (timeout := _time_left(deadline, _PROGRESS_FILE_TIMEOUT_SECONDS)):
+                break
+            refused = _sandbox_has_file(sandbox, _REFUSAL_FILE, timeout)
+            if refused is True:
+                return _SEED_REFUSED, None
+            seen_absent = seen_absent and refused is False
+            # Under two seconds, half of it is not a whole second for each E2B call.
+            if (timeout := _time_left(deadline, _PROVIDER_POLL_TIMEOUT_SECONDS)) < 2:
+                break
+            if _command_ended(sandbox, command_id, timeout):
+                return _SEED_ENDED, None
+            seen_absent = marked is False and receipt_known and refused is False
+            if once:
+                break
+            pause = min(_SEED_ACCEPT_POLL_SECONDS, deadline - time.monotonic())
+            if pause > 0:
+                time.sleep(pause)
+    except SandboxNotFoundError:
+        # Only the command poll raises it: the sandbox, or the command in it, is gone.
+        return _SEED_ENDED, None
+    if not seen_absent:
+        return _SEED_UNKNOWN, unreadable
+    return _SEED_TIMED_OUT, unreadable
+
+
+def _build_start(
+    sandbox: Any, dispatch_payload: dict[str, Any], wait_outcome: str
+) -> dict[str, Any]:
+    """What a seeded build's sandbox held when the wait ended: the kind of job the builder
+    would open as and which of its files were there, as booleans, never their content.
+    Each file is asked of its metadata only; a probe that failed, was not known or ran
+    out of time counts as absent here, as this only describes. Without a sandbox, no
+    file is asked and each counts as absent. Never raises."""
+    deadline = time.monotonic() + _BUILD_START_READ_SECONDS
+
+    def has(path: str) -> bool:
+        if sandbox is None:
+            return False
+        timeout = _time_left(deadline, _PROGRESS_FILE_TIMEOUT_SECONDS)
+        return bool(timeout) and _sandbox_has_file(sandbox, path, timeout) is True
+
+    metadata = dispatch_payload.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    return {
+        "job_kinds": {
+            "design": isinstance(metadata.get("design"), dict),
+            "adaptation": isinstance(metadata.get("adaptation"), dict),
+            "composition": has(_COMPOSITION_PATH),
+        },
+        "workspace_had": {
+            "contract": has(_AUTHORING_CONTRACT_PATH),
+            "world": has(_WORLD_SAVED_PATH),
+            "failure": has(_REFUSAL_FILE),
+        },
+        "seed_mark_seen": wait_outcome == _SEED_ACCEPTED,
+        "wait_outcome": wait_outcome,
+    }
+
+
+def _recorded_build_start(attempt: HostedHarnessAttempt) -> dict[str, Any]:
+    """The snapshot taken when a seeded build's wait ended, as failure details; empty
+    for a build that took none."""
+    snapshot = (attempt.sandbox_runtime or {}).get(_BUILD_START)
+    return {_BUILD_START: snapshot} if isinstance(snapshot, dict) else {}
+
+
+def _settle_seed_wait(
+    job: HostedHarnessJob,
+    attempt: HostedHarnessAttempt,
+    sandbox: Any,
+    dispatch_payload: dict[str, Any],
+    wait: str,
+    receipt: dict[str, Any] | None,
+    endpoint_base_url: str,
+    *,
+    probe_unknown: bool = False,
+    fail_unsent: bool = False,
+) -> None:
+    """Record how a seeded build's wait ended and act on it: from the launch, or from a
+    poll when the launch did not get that far. The dispatch is taken once, so only one
+    of them records a failure or asks to build. Until it is taken, chat stays out. A
+    wait that could not tell records nothing and leaves the dispatch waiting, for the
+    next poll. ``probe_unknown`` marks a timeout recorded while the probes still could
+    not tell. ``sandbox`` is None for a timeout recorded without asking the sandbox.
+    ``fail_unsent`` is passed to _send_owed_build. What the sandbox held is kept by the
+    write that takes the dispatch, so a wait that loses the dispatch to another writes
+    nothing over it. A timeout with no receipt read names the one an earlier poll read
+    as unreadable, if any (see _keep_unreadable_receipt)."""
+    if wait == _SEED_UNKNOWN:
+        return
+    build_start = _build_start(sandbox, dispatch_payload, wait)
+    # A cancel since the last pass: nothing is asked and no failure is recorded over it.
+    if wait != _SEED_CANCELED and _cancel_requested(job.id):
+        wait = _SEED_CANCELED
+    if wait in (_SEED_ACCEPTED, _SEED_DECIDED_USED):
+        # The hold goes when the request is owed, before it is sent: sending it starts
+        # chat, which a hold would turn away. The owed request keeps chat out until it
+        # is sent. A poll sends it again if this does not.
+        if _take_seed_dispatch(attempt, ask=True, build_start=build_start):
+            _send_owed_build(job, attempt, endpoint_base_url, fail_unsent=fail_unsent)
+    elif wait == _SEED_TIMED_OUT:
+        details: dict[str, Any] = {_BUILD_START: build_start}
+        last_receipt = (
+            receipt["seed_outcome"]
+            if receipt is not None
+            else (attempt.sandbox_runtime or {}).get(_SEED_LAST_RECEIPT)
+        )
+        if isinstance(last_receipt, str):
+            details["last_receipt"] = last_receipt
+        if probe_unknown:
+            details["probe"] = "unknown"
+        # Recorded in the write that lets chat in, so no message reaches an attempt
+        # that is already ending.
+        if _take_seed_dispatch(
+            attempt,
+            fail=lambda current: fail_seed_not_accepted(current, details),
+            build_start=build_start,
+        ):
+            structlog_logger.warning(
+                "hosted_build_seed_not_accepted_in_time",
+                job_id=str(job.id),
+                last_receipt=details.get("last_receipt"),
+                probe=details.get("probe"),
+            )
+    elif wait == _SEED_DECIDED_OTHER and receipt is not None:
+        decided = {**receipt, _BUILD_START: build_start}
+        if _take_seed_dispatch(
+            attempt,
+            fail=lambda current: fail_ignored_design(current, decided),
+            build_start=build_start,
+        ):
+            structlog_logger.warning(
+                "hosted_build_approved_design_ignored",
+                job_id=str(job.id),
+                **receipt,
+            )
+    else:
+        # A command that refused, ended or was lost is recorded by the next poll, and a
+        # stopped build by its cancel. Its hold is not let go here: it is kept until at
+        # least the margin from now. A command that refused or ended has its terminal
+        # stage set in the same write, so chat is never started into it, even from a
+        # poll that comes after the hold's own end.
+        _take_seed_dispatch(
+            attempt,
+            let_chat_in=False,
+            end_attempt=wait != _SEED_CANCELED,
+            build_start=build_start,
+        )
+
+
+def _seed_wait_limit_passed(attempt: HostedHarnessAttempt) -> bool:
+    """Whether a dispatch its probes still cannot decide has waited past the hold's own
+    end and the grace after it. A hold with no readable end counts as passed."""
+    grace = timedelta(seconds=_SEED_UNKNOWN_GRACE_SECONDS)
+    return not chat_held(attempt, now=timezone.now() - grace)
+
+
+def _seed_receipt(sandbox: Any) -> dict[str, Any]:
+    """What the builder said it did with the handed reading: its outcome and the names of
+    the fields that differed, never anything of the reading itself. Read capped in the
+    sandbox. Never raises. A missing file reads as missing; a read that fails for
+    another reason reads as unreadable."""
+    try:
+        body = _sandbox_file_head(
+            sandbox,
+            _SEED_RESULT_PATH,
+            _PROGRESS_FILE_TIMEOUT_SECONDS,
+            _SEED_RESULT_MAX_BYTES,
+        )
+    except (SandboxNotFoundError, SandboxFileNotFoundError, FileNotFoundError):
+        return {"seed_outcome": "receipt_missing", "seed_differs": []}
+    except Exception:  # noqa: BLE001 - the failure is recorded without it
+        return {"seed_outcome": "receipt_unreadable", "seed_differs": []}
+    return _parsed_seed_receipt(body)
+
+
+def _parsed_seed_receipt(body: Any) -> dict[str, Any]:
+    """The receipt as read; None is one the sandbox counted past the cap."""
+    try:
+        if body is None or len(body) > _SEED_RESULT_MAX_BYTES:
+            raise ValueError("seed result too large")
+        receipt = json.loads(bytes(body).decode("utf-8"))
+        seed = receipt.get("seed")
+        differs = receipt.get("differs")
+        if not isinstance(seed, str) or seed not in _SEED_OUTCOMES:
+            raise ValueError("unknown seed outcome")
+    except Exception:  # noqa: BLE001 - the failure is recorded without it
+        return {"seed_outcome": "receipt_unreadable", "seed_differs": []}
+    return {
+        "seed_outcome": seed,
+        "seed_differs": [
+            name
+            for name in (differs if isinstance(differs, list) else [])
+            if isinstance(name, str) and name in _SEED_DIFFERS
+        ],
+    }
 
 
 def _ask_harness_to_customize(
@@ -1142,9 +2055,9 @@ _VERTEX_ADC_SIGNATURES = (
     ),
     re.compile(r"google\.auth\.default\s*\(", re.IGNORECASE),
     re.compile(r"from_service_account_file\s*\(", re.IGNORECASE),
-    re.compile(
-        r"genai\.Client\s*\([^)]*vertexai\s*=\s*True", re.IGNORECASE | re.DOTALL
-    ),
+    # Any constructor switched to Vertex: genai.Client(vertexai=True), LiveKit's
+    # google.LLM(vertexai=True), langchain's ChatGoogleGenerativeAI(vertexai=True).
+    re.compile(r"\bvertexai\s*=\s*True\b"),
 )
 
 TARGET_GOOGLE_ADC_ALIAS = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
@@ -1199,7 +2112,8 @@ def detect_source_credentials(
         for name, text in _source_texts(archive, subfolder):
             scanned += 1
             found |= _connectors_in(name, text)
-            if any(signature.search(text) for signature in _VERTEX_ADC_SIGNATURES):
+            code = _code_only(name, text)
+            if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES):
                 required_files.add(TARGET_GOOGLE_ADC_ALIAS)
     except (tarfile.TarError, OSError, EOFError):
         return [], [], scanned
@@ -1207,14 +2121,16 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
+# A read that fails without the key: ``os.environ["X"]``. These keys are required.
 _API_KEY_READS = (
-    re.compile(
-        r"""\b(?:environ(?:\.get\s*\(|\s*\[)|getenv\s*\()\s*["']"""
-        + _API_KEY
-        + r"""["']"""
-    ),
+    re.compile(r"""\benviron\s*\[\s*["']""" + _API_KEY + r"""["']"""),
     re.compile(r"""\bprocess\.env\.""" + _API_KEY + r"\b"),
     re.compile(r"""\bprocess\.env\[\s*["'`]""" + _API_KEY + r"""["'`]\s*\]"""),
+)
+# A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
+# is listed as optional: asked for, never required.
+_OPTIONAL_API_KEY_READS = (
+    re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
@@ -1227,7 +2143,11 @@ def _code_only(name: str, text: str) -> str:
         return _python_code_only(text)
     if name.endswith(_SCRIPT_SUFFIXES):
         return _script_code_only(text)
-    return text
+    if name.endswith(".json"):
+        return text
+    # .env, TOML, YAML, cfg, requirements and Dockerfiles comment with ``#``, on a line of its
+    # own or after whitespace: a commented-out ``# GOOGLE_APPLICATION_CREDENTIALS=`` declares nothing.
+    return re.sub(r"(?m)(?:^|(?<=[ \t]))#.*$", "", text)
 
 
 def _python_code_only(text: str) -> str:
@@ -1305,15 +2225,26 @@ def _script_code_only(text: str) -> str:
 def detect_source_api_keys(
     archive: bytes, *, subfolder: str | None = None
 ) -> list[str]:
-    names: set[str] = set()
+    """The API keys the code cannot run without."""
+    return detect_source_api_key_reads(archive, subfolder=subfolder)[0]
+
+
+def detect_source_api_key_reads(
+    archive: bytes, *, subfolder: str | None = None
+) -> tuple[list[str], list[str]]:
+    """The API keys the code reads: required ones, then optional ones read only nullably."""
+    required: set[str] = set()
+    optional: set[str] = set()
     try:
         for name, text in _source_texts(archive, subfolder):
             code = _code_only(name, text)
             for read in _API_KEY_READS:
-                names.update(read.findall(code))
+                required.update(read.findall(code))
+            for read in _OPTIONAL_API_KEY_READS:
+                optional.update(read.findall(code))
     except (tarfile.TarError, OSError, EOFError):
-        return []
-    return sorted(names)
+        return [], []
+    return sorted(required), sorted(optional - required)
 
 
 def detect_source_connectors(archive: bytes) -> tuple[list[str], int]:
@@ -1339,18 +2270,20 @@ _GUEST_INNER_EXCEPTION = re.compile(
 RUNTIME_VALIDATION_FAILED = "We couldn't run this agent version in its environment"
 AUTHORING_FAILED = "Environment authoring failed before a runnable world was saved"
 
+
+class FailureCause(StrEnum):
+    AGENT_EXITED_BEFORE_READY = "agent_exited_before_ready"
+    AGENT_NOT_READY_IN_TIME = "agent_not_ready_in_time"
+    DEPENDENCY_NOT_READY_IN_TIME = "dependency_not_ready_in_time"
+    CHAT_TARGET_TIMEOUT = "chat_target_timeout"
+    CHAT_TARGET_REFUSED = "chat_target_refused"
+    CHAT_TARGET_FAILED = "chat_target_failed"
+    CHAT_INGRESS_UNSUPPORTED = "chat_ingress_unsupported"
+
+
 # Why a candidate failed real-runtime validation, as the harness names it. The only failure
 # fact a coding agent's key reads beyond the label: guest text can quote a held-back case.
-FAILURE_CAUSES = frozenset(
-    {
-        "agent_exited_before_ready",
-        "agent_not_ready_in_time",
-        "dependency_not_ready_in_time",
-        "chat_target_timeout",
-        "chat_target_refused",
-        "chat_target_failed",
-    }
-)
+FAILURE_CAUSES = frozenset(FailureCause)
 UNKNOWN_FAILURE_CAUSE = "unknown"
 
 
@@ -2219,6 +3152,28 @@ def attach_observability_export_secret_refs(
     return dispatched
 
 
+def _with_policy_endpoint(payload: Mapping[str, Any], base_url: str) -> dict[str, Any]:
+    """A copy of the document naming the trainer's endpoint and a value-free ref for its key,
+    which ALK hands only to the relay in front of the agent (RL path B)."""
+    from simulate.services.rl_runs import POLICY_SECRET_ALIAS, POLICY_SECRET_PURPOSE
+
+    document = dict(payload)
+    metadata = dict(document.get("metadata") or {})
+    metadata["policy_endpoint"] = {"base_url": base_url}
+    document["metadata"] = metadata
+    agent = dict(document.get("agent") or {})
+    agent["secret_refs"] = {
+        **(agent.get("secret_refs") or {}),
+        POLICY_SECRET_ALIAS: {
+            "manager": "platform-config",
+            "key": POLICY_SECRET_ALIAS,
+            "purpose": POLICY_SECRET_PURPOSE,
+        },
+    }
+    document["agent"] = agent
+    return document
+
+
 def _ingest_key_values(organization_id: Any) -> tuple[str, ...]:
     """Every ingest key's two values, switched off, deleted or not; read and never created."""
     from accounts.models.user import OrgApiKey
@@ -2639,6 +3594,29 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             # A configured-but-refused base (e.g. self-hosted private URL) must fail
             # closed rather than falling back to the cloud gateway.
             domains.add(AGENTCC_DEFAULT_HOST)
+    # A base URL the agent sets under a name of its own (LLM_BASE_URL) is a host it calls. Only a
+    # public https host named by a domain opens. The names above keep their own rules, and the
+    # collector's host (FI_BASE_URL) stays closed.
+    owned = {
+        *OPENAI_BASE_ALIASES,
+        *ANTHROPIC_BASE_ALIASES,
+        *AGENTCC_BASE_ALIASES,
+        "FI_BASE_URL",
+    }
+    for name, value in values.items():
+        if (
+            not name.endswith("_BASE_URL")
+            or name.removeprefix("SIMULATOR_") in owned
+            or not str(value or "").strip().lower().startswith("https://")
+        ):
+            continue
+        host = _base_url_host(values, (name,))
+        if not host:
+            continue
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            domains.add(host)
     return domains
 
 
@@ -3006,6 +3984,54 @@ def _load_bundle_scenarios(manifest: dict, job: HostedHarnessJob) -> list[dict]:
     return results
 
 
+# The payload sections launch and authoring may change; they merge key by key.
+_LAUNCH_PAYLOAD_SECTIONS = ("source", "agent", "metadata")
+
+
+def _save_launch_payload(job: HostedHarnessJob, payload: dict[str, Any]) -> None:
+    """Merge fields set during launch without writing back the rest of its snapshot."""
+    # Anything outside the merged sections would be silently dropped, so refuse it.
+    other = {
+        key
+        for key in set(job.payload) | set(payload)
+        if key not in _LAUNCH_PAYLOAD_SECTIONS
+        and payload.get(key) != job.payload.get(key)
+    }
+    if other:
+        raise RuntimeError(f"launch changed unmerged payload keys: {sorted(other)}")
+    changes: dict[str, dict[str, Any]] = {}
+    for section in _LAUNCH_PAYLOAD_SECTIONS:
+        before = job.payload.get(section) or {}
+        after = payload.get(section) or {}
+        if after is before:
+            continue
+        removed = set(before) - set(after)
+        if removed:
+            raise RuntimeError(
+                f"launch removed payload {section} keys: {sorted(removed)}"
+            )
+        edits = {
+            key: value
+            for key, value in after.items()
+            if key not in before or value != before[key]
+        }
+        if edits:
+            changes[section] = edits
+    if not changes:
+        return
+
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        for section, edits in changes.items():
+            locked.payload[section] = {**(locked.payload.get(section) or {}), **edits}
+        locked.save(update_fields=["payload", "updated_at"])
+    # Finish staging from the same inputs used to acquire source and prepare the launch.
+    job.payload = payload
+    job.updated_at = locked.updated_at
+
+
 class HostedHarnessGateway:
     # Set instead of a client when none is configured: raised on first sandbox use.
     _provider_error: HostedHarnessError | None = None
@@ -3054,9 +4080,7 @@ class HostedHarnessGateway:
         if source["kind"] == "github":
             source["commit_sha"] = commit_sha
             payload["source"] = source
-        if payload != job.payload:
-            job.payload = payload
-            job.save(update_fields=["payload", "updated_at"])
+        _save_launch_payload(job, payload)
         from simulate.services.harness_agent_versions import stamp_built_commit
 
         stamp_built_commit(job, commit_sha)
@@ -3100,12 +4124,15 @@ class HostedHarnessGateway:
         }
 
         ttl_seconds = _authoring_ttl_seconds(self.client.name)
+        cpu_units, memory_mb, disk_gb = (
+            harness_capacity.resolve_fixed_runtime_resources(payload["runtime"])
+        )
         sandbox = None
         try:
             launch_spec = SandboxLaunchSpec(
-                cpu_units=payload["runtime"]["cpu_units"],
-                memory_mb=payload["runtime"]["memory_mb"],
-                disk_gb=10,
+                cpu_units=cpu_units,
+                memory_mb=memory_mb,
+                disk_gb=disk_gb,
                 ttl_seconds=ttl_seconds,
                 os_user=getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control"),
                 labels={
@@ -3414,9 +4441,7 @@ class HostedHarnessGateway:
         if authoring_archive is None:
             _read_connected_profile(job)
         seed_profile = _seed_profile_for(job) if seed_contract is not None else None
-        if payload != job.payload:
-            job.payload = payload
-            job.save(update_fields=["payload", "updated_at"])
+        _save_launch_payload(job, payload)
         from simulate.services.harness_agent_versions import stamp_built_commit
 
         # An environment's build pins the versions naming only its branch to this commit.
@@ -3424,6 +4449,13 @@ class HostedHarnessGateway:
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
         secrets_map = PlatformSecretResolver().resolve(job)
+        from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
+        # RL path B: the trainer's key rides secrets.json beside the agent's own, and only
+        # the relay in front of the agent reads it.
+        policy = policy_launch(job)
+        if policy is not None:
+            secrets_map = {**secrets_map, POLICY_SECRET_ALIAS: policy[1]}
         # A job still stored on ``auto`` with Vapi or Retell keys is refused below,
         # before any sandbox exists: no launch reads a connector from key names.
         connector_error = _explicit_connector_refusal(payload, secrets_map)
@@ -3483,11 +4515,18 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
-        if release is not None and isinstance(
-            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        if (
+            (payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS
+            and not (payload.get("metadata") or {}).get("simulation_only")
+        ) or (
+            release is not None
+            and isinstance((payload.get("metadata") or {}).get(CODE_AGENT), dict)
         ):
-            # A code agent's run installs and starts its own code beside the world, so it
-            # reaches the package indexes and source hosts a build does.
+            # A build of a code agent's environment installs and starts the agent's own code to
+            # check what it builds, and a code agent's run starts it beside the world, so both
+            # reach the package indexes and source hosts authoring does.
+            # Existing simulation-only bundles keep their run policy. A cache miss adds
+            # certification's hosts separately, with its own domain-limit failure handling.
             allowed_domains = _normalize_egress_domains(
                 [
                     *allowed_domains,
@@ -3500,6 +4539,31 @@ class HostedHarnessGateway:
             allowed_domains = _normalize_egress_domains(
                 [*allowed_domains, *benchmark_job_egress_domains(job)]
             )
+        if policy is not None:
+            # The agent's model is the trainer's: the provider hosts its own keys and model base
+            # URLs would open stay closed, even when the customer lists one, so it cannot answer
+            # without the trainer. A tool's base URL (CRM_BASE_URL) and any other customer-listed
+            # host stay open, as do hosts the run itself needs (the trainer's, the simulator's
+            # providers and gateway, Platform).
+            # shortcut: exact hosts only, so a provider host the simulator shares (Vertex),
+            # a customer wildcard covering one, or unrestricted egress leaves it reachable;
+            # policy_not_called still leaves such an episode unlabelled.
+            policy_host = _hostname_from_url(policy[0])
+            needed = _provider_egress_domains(simulator_env) | {
+                policy_host,
+                platform_host,
+                _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
+            }
+            model_secrets = {
+                name: value
+                for name, value in secrets_map.items()
+                if not str(name).upper().endswith("_BASE_URL")
+                or str(name).upper().removeprefix("SIMULATOR_") in AGENTCC_BASE_ALIASES
+                or _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+            }
+            allowed_domains -= _provider_egress_domains(model_secrets) - needed
+            if policy_host:
+                allowed_domains.add(policy_host)
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -3539,6 +4603,8 @@ class HostedHarnessGateway:
         dispatch_payload = _with_used_scenario_keys(
             _with_simulation_mark(dispatch_payload, simulation_mark), job
         )
+        if policy is not None:
+            dispatch_payload = _with_policy_endpoint(dispatch_payload, policy[0])
         registered_snapshot_digest = (
             capacity.snapshot_digest or self.client.runtime_digest
         )
@@ -3577,7 +4643,11 @@ class HostedHarnessGateway:
         except NothingToLaunch as settled:
             # Every call this retry was for delivered its result after cleanup, or an
             # earlier launch of this step already settled the job or started its guest:
-            # nothing is launched, and the workflow polls the attempt handed back.
+            # nothing is launched, and the workflow polls the attempt handed back. A
+            # stopped job with no attempt has none to hand back: the launch fails
+            # (non-retryable) and the workflow's recovery finishes the stop.
+            if settled.attempt is None:
+                raise
             return settled.attempt
         attempt = capability.attempt
         # The document was built before registration, which may have dropped calls whose
@@ -3597,6 +4667,8 @@ class HostedHarnessGateway:
         dispatch_runtime["parallelism"] = capability.admitted_parallelism
         dispatch_runtime["cpu_units"] = capacity.cpu_units
         dispatch_runtime["memory_mb"] = capacity.memory_mb
+        if "disk_gb" in dispatch_runtime:
+            dispatch_runtime["disk_gb"] = capacity.disk_gb
         dispatch_payload["runtime"] = dispatch_runtime
         cache_attempt_redaction_values(
             attempt.id,
@@ -3611,7 +4683,9 @@ class HostedHarnessGateway:
                 f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
             )
         attempt.save(update_fields=["source_digest", "bundle_digest", "updated_at"])
-        ttl_seconds = _execution_ttl_seconds(payload["runtime"], self.client.name)
+        ttl_seconds = _execution_ttl_seconds(
+            attempt.job.payload["runtime"], self.client.name
+        )
         # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
         # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
         unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))
@@ -3652,9 +4726,9 @@ class HostedHarnessGateway:
             sandbox = self.client.create(
                 launch_spec, timeout=self.client.create_timeout_seconds
             )
-            attempt.provider_ref = sandbox.id
-            attempt.state = HostedHarnessAttempt.State.PROVISIONING
-            attempt.save(update_fields=["provider_ref", "state", "updated_at"])
+            if not self._record_created_sandbox(attempt, sandbox):
+                # A Stop landed (or the job settled) while the sandbox was created.
+                return self._end_stopped_launch(attempt, sandbox)
             conversation = ensure_conversation(job)
             # A new attempt is chat's new home. Fence out whatever process held the previous
             # lease; chat starts here on demand once this attempt is running.
@@ -3732,6 +4806,7 @@ class HostedHarnessGateway:
             # The guest has not received its token yet. Start the runnable deadline here,
             # after E2B/Daytona creation and source/secret uploads, which can consume many
             # minutes without any guest work. Never refresh it after the guest starts.
+            # A Stop that landed during the uploads refuses it (LaunchStopped).
             capability = activate_attempt_capability(capability)
             sandbox.fs.upload_file(
                 json.dumps(
@@ -3978,6 +5053,23 @@ class HostedHarnessGateway:
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
+            from simulate.services.harness_design_review import approved_seed_key
+
+            # Only a build from an approved design waits for its seed to be accepted;
+            # any other build, seeded or not, is asked to build at once.
+            seeded_build = (
+                harness_builds
+                and seed_contract is not None
+                and bool(approved_seed_key(job))
+            )
+            if seeded_build:
+                # Chat stays out of the sandbox until the build's dispatch is decided: any
+                # message it delivered would open the builder before the mark. Kept on
+                # the attempt before the command exists, so that a poll decides it when
+                # this launch does not.
+                _hold_chat(attempt, _seed_hold_end(), dispatch_to=endpoint_base_url)
+            # The last point a Stop can keep the guest from starting at all.
+            ensure_launch_not_stopped(attempt)
             command = sandbox.process.execute_session_command(
                 _ENTRYPOINT_SESSION,
                 SandboxCommandRequest(
@@ -3992,11 +5084,53 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(
                 str(command.cmd_id).encode(), _ENTRYPOINT_COMMAND_ID_FILE
             )
-            attempt.state = HostedHarnessAttempt.State.RUNNING
-            attempt.heartbeat_at = timezone.now()
-            attempt.save(update_fields=["state", "heartbeat_at", "updated_at"])
+            # The bound runs from here, once the command is in and its id kept, so a
+            # slow submission does not use it up; the hold ends the margin past it and
+            # is written with RUNNING, so a poll never sees RUNNING with the hold kept
+            # from before the submission.
+            if seeded_build:
+                seed_deadline = time.monotonic() + _SEED_ACCEPT_WAIT_SECONDS
+            if not _mark_running_after_submission(attempt, hold=seeded_build):
+                # A retry replaced this attempt, or it ended, while the command was
+                # submitted: that stands, and nothing more is asked of its sandbox.
+                structlog_logger.warning(
+                    "hosted_launch_attempt_replaced",
+                    job_id=str(job.id),
+                    attempt_id=str(attempt.id),
+                    state=str(attempt.state),
+                )
+                return attempt
+            if seeded_build:
+                seed_wait, seed_receipt = _await_seed_accepted(
+                    sandbox, str(command.cmd_id), deadline=seed_deadline, job_id=job.id
+                )
+                try:
+                    _settle_seed_wait(
+                        job,
+                        attempt,
+                        sandbox,
+                        dispatch_payload,
+                        seed_wait,
+                        seed_receipt,
+                        endpoint_base_url,
+                    )
+                except Exception as exc:
+                    # Read again under the attempt's lock and its job's: a request
+                    # still owed is sent by the poll, one another worker sent stands,
+                    # and a cancel ends the attempt; the launch fails it only when none
+                    # of them can.
+                    if not _seed_dispatch_left_to_poll(attempt):
+                        raise
+                    structlog_logger.warning(
+                        "hosted_build_dispatch_left_to_poll",
+                        job_id=str(job.id),
+                        exception_type=type(exc).__name__,
+                    )
+                    return attempt
             if harness_builds:
-                _ask_harness_to_build(job, attempt, endpoint_base_url)
+                # A build from an approved design was asked for above, once decided.
+                if not seeded_build:
+                    _ask_harness_to_build(job, attempt, endpoint_base_url)
             elif (
                 adaptation is not None
                 and (adaptation_of(job) or {}).get("mode") != "run"
@@ -4008,6 +5142,10 @@ class HostedHarnessGateway:
             elif customization is not None:
                 _ask_harness_to_customize(job, attempt, endpoint_base_url)
             return attempt
+        except LaunchStopped:
+            # A Stop landed (or the job settled) during the uploads, before the guest
+            # started: the launch ends as one stopped during creation does.
+            return self._end_stopped_launch(attempt, sandbox)
         except Exception as exc:
             provider_status_code = getattr(exc, "status_code", None)
             provider_reason = None
@@ -4089,6 +5227,62 @@ class HostedHarnessGateway:
             # already been marked terminal and leave the job in a poisoned state.
             attempt.job = job
             return attempt
+
+    @staticmethod
+    def _record_created_sandbox(attempt: HostedHarnessAttempt, sandbox: Any) -> bool:
+        """Record a just-created sandbox on its attempt, under the attempt's and job's
+        locks. The reference is always written, so a Stop whose cleanup has not run yet
+        finds the sandbox, but a stopped or settled job is never moved on: the attempt
+        only becomes PROVISIONING when no Stop was requested.
+
+        Returns whether the launch may go on.
+        """
+        with transaction.atomic():
+            locked = (
+                HostedHarnessAttempt.no_workspace_objects.select_for_update()
+                .select_related("job")
+                .get(id=attempt.id)
+            )
+            job = locked.job
+            proceed = (
+                job.cancel_requested_at is None
+                and job.state not in _ENDED_JOB_STATES
+                and locked.cleanup_verified_at is None
+            )
+            locked.provider_ref = sandbox.id
+            fields = ["provider_ref", "updated_at"]
+            if proceed and locked.state == HostedHarnessAttempt.State.REGISTERED:
+                locked.state = HostedHarnessAttempt.State.PROVISIONING
+                fields.append("state")
+            locked.save(update_fields=fields)
+        attempt.provider_ref = locked.provider_ref
+        attempt.state = locked.state
+        attempt.job = job
+        return proceed
+
+    def _end_stopped_launch(
+        self, attempt: HostedHarnessAttempt, sandbox: Any
+    ) -> HostedHarnessAttempt:
+        """End a launch whose job had a Stop requested (or settled) between creating its
+        sandbox and starting its guest: nothing more starts in the sandbox, and it is
+        deleted here. The attempt is handed back for the workflow's stop to finish.
+
+        If this delete fails, a Stop whose cleanup has not run yet finds the recorded
+        sandbox and deletes it. A Stop whose cleanup already settled the job before the
+        sandbox was recorded (as the direct fallback cancel can) does not run again, and
+        nothing else deletes it: the sandbox then lasts until its launch TTL ends.
+        """
+        try:
+            self.client.delete(sandbox, timeout=120, wait=True)
+        except Exception:  # noqa: BLE001 - logged with the sandbox to find
+            logger.exception(
+                "hosted stopped launch could not delete sandbox "
+                "attempt=%s provider_ref=%s",
+                attempt.id,
+                sandbox.id,
+            )
+        attempt.job.refresh_from_db()
+        return attempt
 
     def _complete_without_sandbox(
         self, job: HostedHarnessJob, endpoint_base_url: str
@@ -4280,6 +5474,15 @@ class HostedHarnessGateway:
                 .first()
             )
             if attempt is None:
+                return None
+            if chat_held(attempt) or seed_decision_pending(attempt):
+                # A seeded build's builder opens only once the build command has accepted
+                # the handed design; messages stay queued until its dispatch is decided,
+                # by the launch or by a later poll.
+                return None
+            if attempt.terminal_stage == "failed":
+                # Already failed and ended by its next poll: chat waits for the attempt
+                # after it, so no message is taken by this one.
                 return None
         now = timezone.now()
         claim_ref = f"pending:{uuid.uuid4()}"
@@ -4712,16 +5915,7 @@ class HostedHarnessGateway:
             chat_exports = {
                 name: value
                 for name, value in simulator_env.items()
-                if name
-                in {
-                    "ALK_HARNESS",
-                    "ALK_HARNESS_MODEL",
-                    "AGENTCC_BASE_URL",
-                    "AGENTCC_API_KEY",
-                    "ALK_CLAUDE_GATEWAY_URL",
-                    "ALK_CLAUDE_GATEWAY_API_KEY",
-                    "CLAUDE_CODE_USE_VERTEX",
-                }
+                if name in MODEL_ROUTING_EXPORTS
             }
             chat_exports["PATH"] = _CHAT_RUNTIME_PATH
             chat_exports["ALK_SPEND_JOURNAL"] = _BUILDER_SPEND_PATH
@@ -4775,7 +5969,13 @@ class HostedHarnessGateway:
         secret_values = cached_attempt_redaction_values(attempt.id)
         if secret_values is None:
             try:
+                from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+
                 target_secrets = PlatformSecretResolver().resolve(attempt.job)
+                # A path-B run's trainer key is scrubbed from the sandbox's logs too.
+                policy = policy_launch(attempt.job)
+                if policy is not None:
+                    target_secrets = {**target_secrets, POLICY_SECRET_ALIAS: policy[1]}
                 simulator_secrets = resolve_platform_simulator_secrets()
                 secret_values = cache_attempt_redaction_values(
                     attempt.id,
@@ -5178,10 +6378,12 @@ class HostedHarnessGateway:
             and approved_design_ignored(job, contract)
             and platform_set_failure(attempt) is None
         ):
+            # Read now: the sandbox, and what the builder left in it, is deleted next.
+            receipt = _seed_receipt(sandbox)
             structlog_logger.warning(
-                "hosted_build_approved_design_ignored", job_id=str(job.id)
+                "hosted_build_approved_design_ignored", job_id=str(job.id), **receipt
             )
-            fail_ignored_design(attempt)
+            fail_ignored_design(attempt, {**receipt, **_recorded_build_start(attempt)})
             return
         environment = _json("/work/authoring/environment.json")
         # The current hosted authoring pipeline writes the deterministic environment compiler
@@ -5410,7 +6612,9 @@ class HostedHarnessGateway:
         job.payload = locked.payload
         job.updated_at = locked.updated_at
 
-    def _recover_offline_delivery(self, attempt: HostedHarnessAttempt) -> bool:
+    def _recover_offline_delivery(
+        self, attempt: HostedHarnessAttempt, *, within: float | None = None
+    ) -> bool:
         """Replay the guest's durable outbound mirror through normal ingestion.
 
         Some Daytona organizations enforce their own outbound allow-list and reject a
@@ -5418,15 +6622,33 @@ class HostedHarnessGateway:
         cannot POST results to the platform.  Because the control plane owns the sandbox, recover
         the signed, redacted wire records before cleanup instead of converting a completed run
         into ``evidence_undeliverable``.
+
+        ``within`` bounds recovery by that many seconds (a Stop's seal window): the
+        sandbox lookup, the tar exec and the download each get a timeout of at most
+        what is left, and a provider call or a downloaded chunk with under a second
+        left raises ``TimeoutError``. Replay then stops before the next spool entry
+        once the window has passed and returns ``False``; an ingestion already
+        started runs to its end.
         """
 
+        stop_at = None if within is None else time.monotonic() + within
+
+        def bounded(cap: int) -> int:
+            if stop_at is None:
+                return cap
+            left = int(stop_at - time.monotonic())
+            if left < 1:
+                raise TimeoutError("offline delivery recovery window ended")
+            return min(cap, left)
+
         sandbox = self.client.get(
-            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+            str(attempt.provider_ref),
+            request_timeout=bounded(_PROVIDER_POLL_TIMEOUT_SECONDS),
         )
         packed = sandbox.process.exec(
             "umask 077; test -d /work/outbound-spool && "
             "tar -czf /tmp/offline-outbound.tar.gz -C /work outbound-spool",
-            timeout=120,
+            timeout=bounded(120),
         )
         if packed.exit_code:
             return False
@@ -5436,13 +6658,14 @@ class HostedHarnessGateway:
         # seek in a gzip stream would re-inflate it from the first byte.
         with tempfile.TemporaryFile() as tar:
             chunks = sandbox.fs.download_file_stream(
-                "/tmp/offline-outbound.tar.gz", 180
+                "/tmp/offline-outbound.tar.gz", bounded(180)
             )
             inflater = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16)
             received = 0
             inflated = 0
             try:
                 for chunk in chunks:
+                    bounded(1)  # A stream still running past the window stops here.
                     received += len(chunk)
                     if received > max_bytes:
                         raise HostedHarnessError(
@@ -5477,11 +6700,24 @@ class HostedHarnessGateway:
                 raise EOFError("offline outbound archive is truncated")
             tar.seek(0)
             with tarfile.open(fileobj=tar, mode="r:") as archive:
-                return self._replay_offline_spool(attempt, archive, max_bytes)
+                return self._replay_offline_spool(
+                    attempt, archive, max_bytes, stop_at=stop_at
+                )
 
     def _replay_offline_spool(
-        self, attempt: HostedHarnessAttempt, archive: tarfile.TarFile, max_bytes: int
+        self,
+        attempt: HostedHarnessAttempt,
+        archive: tarfile.TarFile,
+        max_bytes: int,
+        *,
+        stop_at: float | None = None,
     ) -> bool:
+        """Ingest the spool's artifacts, events, receipts and manifest, in that order.
+
+        With ``stop_at`` (a ``time.monotonic()`` deadline) no further entry starts once
+        it has passed: what was replayed stays, the rest (the manifest included) is
+        left out, and this returns ``False``.
+        """
         from simulate.services.hosted_harness_ingestion import (
             ingest_artifact,
             ingest_event_batch,
@@ -5521,11 +6757,27 @@ class HostedHarnessGateway:
                 raise ValueError(f"{name} must contain an object")
             return value
 
+        def window_ended(entry: str) -> bool:
+            if stop_at is None or time.monotonic() < stop_at:
+                return False
+            # The end state is decided from the persisted results: a receipt not
+            # replayed leaves its result missing, and the Run canceled, only if that
+            # result did not already arrive live. Cutting only the manifest leaves no
+            # result missing, so the Run stays completed when every result is in.
+            logger.warning(
+                "hosted offline replay stopped at its window attempt=%s before=%s",
+                attempt.id,
+                entry,
+            )
+            return True
+
         artifact_prefix = "outbound-spool/artifacts/"
         recovered_by_scenario: dict[str, list[str]] = {}
         for name in sorted(members):
             if not name.startswith(artifact_prefix) or not name.endswith(".json"):
                 continue
+            if window_ended(name):
+                return False
             metadata = json_file(name)
             digest = str(metadata["digest"])
             ingest_artifact(
@@ -5542,6 +6794,8 @@ class HostedHarnessGateway:
             )
 
         events_name = "outbound-spool/events.spool.jsonl"
+        if events_name in members and window_ended(events_name):
+            return False
         events_body = read(events_name) if events_name in members else b""
         events = [
             json.loads(line)
@@ -5549,6 +6803,8 @@ class HostedHarnessGateway:
             if line.strip()
         ]
         for offset in range(0, len(events), 100):
+            if window_ended(f"{events_name}@{offset}"):
+                return False
             ingest_event_batch(attempt, events[offset : offset + 100])
 
         receipt_prefix = "outbound-spool/receipts/"
@@ -5558,6 +6814,8 @@ class HostedHarnessGateway:
             if name.startswith(receipt_prefix) and name.endswith(".json")
         ]
         for name in receipts:
+            if window_ended(name):
+                return False
             receipt = json_file(name)
             ingest_result_receipt(
                 attempt,
@@ -5570,7 +6828,7 @@ class HostedHarnessGateway:
             )
 
         manifest_name = "outbound-spool/manifest.json"
-        if manifest_name not in members:
+        if manifest_name not in members or window_ended(manifest_name):
             return False
         manifest = json_file(manifest_name)
         ingest_manifest(attempt, manifest, digest_body=manifest)
@@ -5591,49 +6849,64 @@ class HostedHarnessGateway:
     ) -> HostedHarnessJob:
         """Stop the job and remove its sandbox; `await_seal` (the cancel activity only, never a request) first waits,
         bounded, for the guest to seal the call in flight."""
-        from simulate.services.harness_cancel import confirm_cancel
+        from simulate.services.harness_cancel import (
+            Confirmation,
+            confirm_cancel,
+            record_confirmation,
+            stop_pending,
+        )
 
-        job = self._cancel(job, reason=reason, await_seal=await_seal)
-        confirm_cancel(job)
+        job, hang_up_failed = self._cancel(job, reason=reason, await_seal=await_seal)
+        if not hang_up_failed:
+            confirm_cancel(job)
+        elif stop_pending(job):
+            # The phone rooms may still be open: the stop is not confirmed as ended.
+            # A later Stop whose hang-up succeeds confirms it.
+            record_confirmation(job.id, Confirmation.CLEANUP_FAILED)
         return job
 
     def _cancel(
         self, job: HostedHarnessJob, *, reason: str, await_seal: bool = False
-    ) -> HostedHarnessJob:
+    ) -> tuple[HostedHarnessJob, bool]:
+        """Stop the job; also say whether a best-effort phone hang-up failed."""
         from simulate.services.phone_telephony import cleanup_hosted_phone_rooms
 
-        validate_cancellation_reason(reason)
-        settled = HostedHarnessAttempt.no_workspace_objects.filter(
-            job=job,
-            attempt_number=job.current_attempt_number,
-            cleanup_verified_at__isnull=False,
-        ).exists()
-        if settled:
-            # A prior platform version considered sandbox absence sufficient cleanup.
-            # Re-run the idempotent telephony backstop so cancelling such a job again
-            # also repairs an orphaned SIP call.
-            cleanup_hosted_phone_rooms(job)
-            return job
         job = request_cancellation(job, reason)
         attempt = HostedHarnessAttempt.no_workspace_objects.filter(
             job=job, attempt_number=job.current_attempt_number
         ).first()
-        if attempt is None or not attempt.provider_ref:
-            cleanup_hosted_phone_rooms(job)
-            if attempt is not None:
-                attempt.terminal_stage = "canceled"
-                attempt.terminal_reason = reason
-                attempt.terminal_failure = None
-                attempt.save(
-                    update_fields=[
-                        "terminal_stage",
-                        "terminal_reason",
-                        "terminal_failure",
-                        "updated_at",
-                    ]
+
+        # Where no sandbox is left to hold the stop open, the job is settled first and
+        # the phone rooms are closed best effort after, so a failing hangup can never
+        # leave the job stuck in cleaning_up. A failed hangup is reported back, so the
+        # stop is recorded as a failed cleanup, not as ended.
+        def hang_up_best_effort() -> bool:
+            try:
+                cleanup_hosted_phone_rooms(job)
+            except Exception:
+                logger.exception(
+                    "hosted phone cleanup failed after stop job=%s", job.id
                 )
+                return True
+            return False
+
+        if attempt is not None and attempt.cleanup_verified_at is not None:
+            # Sandbox absence does not prove the phone call or the job ended. A Stop
+            # during retry backoff lands here, with the last attempt already cleaned.
+            if job.state not in _ENDED_JOB_STATES:
+                job = record_cleanup(
+                    attempt.id,
+                    provider_ref=attempt.provider_ref or "",
+                    verified_absent=True,
+                )
+            return job, hang_up_best_effort()
+        if attempt is None or not attempt.provider_ref:
+            if attempt is None and job.state in _ENDED_JOB_STATES:
+                return job, hang_up_best_effort()
+            if attempt is not None:
+                self._mark_attempt_canceled(attempt, reason, clear_failure=True)
                 forget_attempt_redaction_values(attempt.id)
-                return record_cleanup(
+                settled = record_cleanup(
                     attempt.id,
                     provider_ref="",
                     verified_absent=True,
@@ -5643,6 +6916,7 @@ class HostedHarnessGateway:
                         "sandbox_created": False,
                     },
                 )
+                return settled, hang_up_best_effort()
             job.state = HostedHarnessJob.State.CANCELED
             job.current_stage = HostedHarnessJob.State.CANCELED
             job.terminal_at = timezone.now()
@@ -5676,7 +6950,7 @@ class HostedHarnessGateway:
             from simulate.services.harness_versioning.validation import on_terminal
 
             on_terminal(job)
-            return job
+            return job, hang_up_best_effort()
 
         if self._provider_error is not None:
             raise self._provider_error
@@ -5698,17 +6972,16 @@ class HostedHarnessGateway:
             # Sandbox deletion and SIP hangup are separate provider boundaries.
             # A missing sandbox therefore does not prove that the call ended.
             cleanup_hosted_phone_rooms(job)
-            attempt.terminal_stage = "canceled"
-            attempt.terminal_reason = reason
-            attempt.save(
-                update_fields=["terminal_stage", "terminal_reason", "updated_at"]
-            )
+            self._mark_attempt_canceled(attempt, reason, clear_failure=False)
             forget_attempt_redaction_values(attempt.id)
-            return record_cleanup(
-                attempt.id,
-                provider_ref=str(attempt.provider_ref),
-                verified_absent=True,
-                details={"provider": self.client.name, "already_absent": True},
+            return (
+                record_cleanup(
+                    attempt.id,
+                    provider_ref=str(attempt.provider_ref),
+                    verified_absent=True,
+                    details={"provider": self.client.name, "already_absent": True},
+                ),
+                False,
             )
         try:
             try:
@@ -5731,32 +7004,42 @@ class HostedHarnessGateway:
         finally:
             # Guest signaling is best effort. Provider deletion is the cleanup
             # contract and must still run when the guest control channel is gone.
-            attempt.terminal_stage = "canceled"
-            attempt.terminal_reason = reason
-            attempt.terminal_failure = None
-            attempt.save(
-                update_fields=[
-                    "terminal_stage",
-                    "terminal_reason",
-                    "terminal_failure",
-                    "updated_at",
-                ]
-            )
+            self._mark_attempt_canceled(attempt, reason, clear_failure=True)
 
         # The guest seals the call in flight with what it kept before its sandbox goes; off the request path only.
         if await_seal:
             self._await_guest_seal(attempt)
-        return self._delete_and_record(
+        deleted = self._delete_and_record(
             attempt,
             # Re-run after sandbox termination to close the create/delete race. Do
             # not record cleanup complete until room absence is independently
             # verified. A transient failure is retried through SandboxNotFound.
             after_provider_cleanup=lambda: cleanup_hosted_phone_rooms(job),
         )
+        return deleted, False
+
+    @staticmethod
+    def _mark_attempt_canceled(
+        attempt: HostedHarnessAttempt, reason: str, *, clear_failure: bool
+    ) -> None:
+        """Record a Stop on an unfinished attempt. One that already completed (only its
+        sandbox is being torn down) keeps its ending, so the job stays COMPLETED."""
+        if attempt.terminal_stage == "completed":
+            return
+        attempt.terminal_stage = "canceled"
+        attempt.terminal_reason = reason
+        fields = ["terminal_stage", "terminal_reason", "updated_at"]
+        if clear_failure:
+            attempt.terminal_failure = None
+            fields.append("terminal_failure")
+        attempt.save(update_fields=fields)
 
     def _await_guest_seal(self, attempt: HostedHarnessAttempt) -> None:
         """Wait, bounded, until every call of this job still in flight has its receipt or the attempt's terminal
-        event arrived. Never raises; a retried cancel never waits twice."""
+        event arrived. Never raises; a retried cancel never waits twice.
+
+        A guest that completed is waited on until every result it sent is in, its
+        offline spool replayed first in the same window."""
 
         def in_flight() -> bool:
             # Pending too: a call under way may read pending until its "scenario started" event arrives with the receipt.
@@ -5772,8 +7055,16 @@ class HostedHarnessGateway:
                 ),
             ).exists()
 
+        # A guest that already reported completed (a Stop during its teardown) is
+        # waited on for the results it sent, not for its ending: the Run then ends
+        # COMPLETED only with every result in (see record_cleanup).
+        completed = attempt.terminal_stage == "completed"
+
+        def results_missing() -> bool:
+            return bool(executions_without_result(attempt.job, attempt.attempt_number))
+
         try:
-            if not in_flight():
+            if not (results_missing() if completed else in_flight()):
                 return
             key = f"hosted-cancel-seal:{attempt.id}"
             try:
@@ -5786,15 +7077,48 @@ class HostedHarnessGateway:
                     "hosted_cancel_seal_cache_unavailable attempt=%s", attempt.id
                 )
             deadline = time.monotonic() + _cancel_seal_seconds()
+            if completed:
+                self._recover_spool_on_stop(attempt, deadline)
             while time.monotonic() < deadline:
+                if completed:
+                    if not results_missing():
+                        return
+                    time.sleep(_CANCEL_SEAL_POLL_SECONDS)
+                    continue
                 attempt.refresh_from_db(fields=["terminal_event_received"])
                 # Not `terminal_stage`: cancel itself sets it to "canceled" before this wait.
                 if attempt.terminal_event_received or not in_flight():
                     return
                 time.sleep(_CANCEL_SEAL_POLL_SECONDS)
+            if completed and not results_missing():
+                return  # The spool recovery spent the window but left nothing missing.
             logger.warning("hosted_cancel_seal_timeout attempt=%s", attempt.id)
         except Exception:
             logger.exception("hosted cancel seal wait failed attempt=%s", attempt.id)
+
+    def _recover_spool_on_stop(
+        self, attempt: HostedHarnessAttempt, deadline: float
+    ) -> None:
+        """Replay a completed guest's offline spool before its sandbox is deleted,
+        bounded by the seal window ending at ``deadline`` as
+        ``_recover_offline_delivery`` describes for ``within``. Never raises.
+
+        A Stop signals the guest before this wait, so results it kept only in the
+        spool would otherwise go with the sandbox and the Run would end canceled."""
+        window = deadline - time.monotonic()
+        if window < 1:
+            return
+        try:
+            self._recover_offline_delivery(attempt, within=window)
+        except Exception as error:  # noqa: BLE001 - the live wait below still runs
+            # The error type only, no message or traceback: a provider or ingestion
+            # error can carry a URL, a token or the guest's data.
+            logger.warning(
+                "hosted stop spool recovery failed attempt=%s provider_ref=%s error=%s",
+                attempt.id,
+                attempt.provider_ref,
+                type(error).__name__,
+            )
 
     def _should_retry(self, attempt: HostedHarnessAttempt, domain: str) -> bool:
         # An infrastructure/connectivity failure is worth a fresh attempt while
@@ -5853,6 +7177,102 @@ class HostedHarnessGateway:
         for name in _ATTEMPT_ENDING_FIELDS:
             setattr(attempt, name, getattr(current, name))
         return kept
+
+    def _finish_seed_dispatch(
+        self, attempt: HostedHarnessAttempt, job: HostedHarnessJob
+    ) -> None:
+        """Decide the dispatch a seeded build's launch left pending, as the launch would
+        have, from one pass over the sandbox. While nothing decides it, it waits until
+        the hold's end and then times out; a pass that could not tell whether a file is
+        there decides nothing, until the hold's end and the grace after it have passed,
+        when it times out too. A build request still owed is sent again, and taken as
+        sent when the conversation already holds it: see _send_owed_build. A request
+        that cannot be put into the conversation fails the attempt, for the poll to
+        end. A read that fails is asked again on the next poll, until the hold's end
+        and the grace have passed: then the wait times out without the sandbox. An
+        attempt still provisioning is marked running first, as its launch would have
+        been: this poll read the command id the launch kept and found the command
+        running. One that is no longer provisioning by then is left to its own end."""
+        pending = _pending_dispatch(attempt) or {}
+        endpoint_base_url = str(pending.get("endpoint_base_url") or "")
+        if (
+            attempt.state == HostedHarnessAttempt.State.PROVISIONING
+            and not _mark_running_once_submitted(
+                attempt, hold=pending.get("state") == _DISPATCH_WAITING
+            )
+        ):
+            return
+        if pending.get("state") == _DISPATCH_ASK_OWED:
+            _send_owed_build(job, attempt, endpoint_base_url, fail_unsent=True)
+            return
+        if pending.get("state") != _DISPATCH_WAITING:
+            return
+        try:
+            sandbox = self.client.get(
+                str(attempt.provider_ref),
+                request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS,
+            )
+            command_id = (
+                sandbox.fs.download_file(
+                    _ENTRYPOINT_COMMAND_ID_FILE, _PROVIDER_POLL_TIMEOUT_SECONDS
+                )
+                .decode()
+                .strip()
+            )
+        except Exception:  # noqa: BLE001 - asked again on the next poll until the limit
+            self._end_seed_wait_unseen(attempt, job)
+            return
+        wait, receipt = _await_seed_accepted(
+            sandbox,
+            command_id,
+            deadline=time.monotonic() + _PROVIDER_POLL_TIMEOUT_SECONDS,
+            job_id=job.id,
+            once=True,
+        )
+        unknown = wait == _SEED_UNKNOWN
+        if unknown and _seed_wait_limit_passed(attempt):
+            wait = _SEED_TIMED_OUT
+        elif unknown or (wait == _SEED_TIMED_OUT and chat_held(attempt)):
+            if receipt is not None:
+                # Kept for the poll that times the wait out, which may not read it.
+                _keep_unreadable_receipt(attempt, receipt)
+            return
+        _settle_seed_wait(
+            job,
+            attempt,
+            sandbox,
+            job.payload or {},
+            wait,
+            receipt,
+            endpoint_base_url,
+            # An unreadable receipt is named by itself, not as a probe unknown.
+            probe_unknown=unknown and receipt is None,
+            fail_unsent=True,
+        )
+
+    @staticmethod
+    def _end_seed_wait_unseen(
+        attempt: HostedHarnessAttempt, job: HostedHarnessJob
+    ) -> None:
+        """Time out a seeded build's dispatch still waiting once the hold's end and the
+        grace after it have passed, without the sandbox: for a poll that could not look
+        up the sandbox or the build command's id, so that the wait still ends at its
+        limit."""
+        pending = _pending_dispatch(attempt) or {}
+        if pending.get("state") != _DISPATCH_WAITING or not _seed_wait_limit_passed(
+            attempt
+        ):
+            return
+        _settle_seed_wait(
+            job,
+            attempt,
+            None,
+            job.payload or {},
+            _SEED_TIMED_OUT,
+            None,
+            str(pending.get("endpoint_base_url") or ""),
+            probe_unknown=True,
+        )
 
     def reconcile_completed(
         self, attempt: HostedHarnessAttempt
@@ -5953,6 +7373,9 @@ class HostedHarnessGateway:
                 details={"provider": self.client.name, "already_absent": True},
             )
         except SandboxProviderError as exc:
+            # A seeded build's wait still ends at its own limit, whatever the
+            # grace below.
+            self._end_seed_wait_unseen(attempt, job)
             # A provider may still report the sandbox as running while its control channel is
             # unavailable. Tolerate a short wobble, then replace it using the infrastructure
             # retry budget.
@@ -6011,8 +7434,19 @@ class HostedHarnessGateway:
                     attempt.provider_ref,
                 )
                 return None
+        except Exception:
+            # A command id that cannot be read: a seeded build's wait still ends at
+            # its own limit, and the build it failed is ended; anything else raises
+            # as before.
+            self._end_seed_wait_unseen(attempt, job)
+            if design_ignored(attempt):
+                return self._delete_and_record(attempt)
+            raise
         exit_code = observation["exit_code"]
-        if exit_code is None and design_ignored(attempt):
+        if exit_code is None and _pending_dispatch(attempt) is not None:
+            # A seeded build's launch that did not get as far as deciding its dispatch.
+            self._finish_seed_dispatch(attempt, job)
+        if exit_code is None and (design_ignored(attempt) or build_lost(attempt)):
             return self._delete_and_record(attempt)
         if exit_code is None:
             attempt.heartbeat_at = timezone.now()
@@ -6463,6 +7897,7 @@ class HostedHarnessGateway:
         then clean up through the normal attempt protocol, which reads its spend first."""
         from simulate.services.harness_designs import (
             DESIGN_OUTPUT,
+            DESIGN_OUTPUT_MAX_BYTES,
             complete_design,
             unpack_output,
         )
@@ -6471,24 +7906,32 @@ class HostedHarnessGateway:
             str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
         )
         packed = sandbox.process.exec(
-            f"mkdir -p {DESIGN_OUTPUT} && tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} .",
+            f"mkdir -p {DESIGN_OUTPUT} && "
+            f"tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/design.tar.gz)" '
+            f"-le {DESIGN_OUTPUT_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
             timeout=180,
         )
-        if packed.exit_code:
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
             raise HostedHarnessError(
                 "design_pack_failed",
                 str(packed.result or "")[-500:],
                 status_code=502,
                 retryable=True,
             )
-        body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
-        try:
-            scratch = unpack_output(body)
-        except tarfile.TarError:
+        if packed.exit_code:
+            # Packing again would find it as large: the design ends without an output.
             job = complete_design(attempt, None)
         else:
-            with scratch:
-                job = complete_design(attempt, Path(scratch.name))
+            body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
+            try:
+                scratch = unpack_output(body)
+            except (tarfile.TarError, OSError, EOFError, zlib.error):
+                # Too large, or unreadable: reading it again would end the same way.
+                job = complete_design(attempt, None)
+            else:
+                with scratch:
+                    job = complete_design(attempt, Path(scratch.name))
         attempt.terminal_stage = (
             "completed" if job.state == HostedHarnessJob.State.COMPLETED else "failed"
         )
@@ -7227,6 +8670,8 @@ _SERVER_ONLY_METADATA = (
     "source_review_basis",
     "source_review_receipt",
     "assigned_source_cases",
+    # Names the stored key; the launch sends the sandbox its own view (``_with_policy_endpoint``).
+    "policy_endpoint",
 )
 
 
@@ -7307,7 +8752,7 @@ def prepare_dispatch_payload(
         # Phone targets read the platform URL from simulator secrets. Mirroring
         # it into target config would violate ALK's platform-owned dialer guard.
         and not (connector in {"vapi", "retell"} and config.get("phone_number"))
-        and not config.get("livekit_url")
+        and (connector == "livekit" or not config.get("livekit_url"))
         and livekit_url
     ):
         config["livekit_url"] = livekit_url
@@ -7343,7 +8788,8 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
         return briefing_evals(
             job.organization,
             job.workspace,
-            "" if seeded else _authored_modality(job),
+            "" if seeded else authored_modality(job),
+            artifact_level=getattr(job, "artifact_level", None),
         )
     except Exception:  # noqa: BLE001 - a catalogue is an offer; never fail a launch over it
         structlog_logger.exception(
@@ -7353,20 +8799,34 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
         return []
 
 
-def _authored_modality(job: Any) -> str:
-    """Voice or text where a contract has been authored, empty where none exists yet.
-
-    Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
-    contract that really says text, or a voice run is filtered down to the wrong catalogue.
-    """
+def _contract_modalities(job: Any) -> Iterator[str]:
+    """The modality each of a job's authored contracts states, lowercased as written."""
     for output in job.stage_outputs or []:
         if not isinstance(output, dict) or output.get("kind") != "contract":
             continue
         data = output.get("data")
-        if isinstance(data, dict):
-            authored = str(data.get("modality") or "").lower()
-            if authored in {"text", "voice"}:
-                return authored
+        if isinstance(data, dict) and (authored := str(data.get("modality") or "")):
+            yield authored.lower()
+
+
+def contract_modality(job: Any) -> str:
+    """The modality a job's authored contract states, as written (a build writes ``chat``
+    for a text agent); empty where none exists yet."""
+    return next(_contract_modalities(job), "")
+
+
+def authored_modality(job: Any) -> str:
+    """Voice or text where a contract has been authored, empty where none exists yet.
+
+    Builds write "chat" for a chat agent; it is the same modality as "text" and reads as text.
+    Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
+    contract that really says text, or a voice run is filtered down to the wrong catalogue.
+    """
+    for authored in _contract_modalities(job):
+        if authored in {"chat", "text"}:
+            return "text"
+        if authored == "voice":
+            return authored
     return ""
 
 
@@ -8227,9 +9687,9 @@ def push_scenarios_into_live_sandbox(job: HostedHarnessJob, suite: list[dict]) -
     environment = job.environment or job
     job_ids = [
         environment.id,
-        *environment.simulation_runs.filter(evidence_drafting__isnull=True).values_list(
-            "id", flat=True
-        ),
+        *environment.simulation_runs.filter(
+            evidence_drafting__isnull=True, evidence_reproducing__isnull=True
+        ).values_list("id", flat=True),
     ]
     refs = set(
         HostedHarnessConversationLease.no_workspace_objects.filter(
@@ -8437,7 +9897,8 @@ def rewrite_conversation_scenarios(job: HostedHarnessJob, suite: list[dict]) -> 
             job_id__in=[
                 environment.id,
                 *environment.simulation_runs.filter(
-                    evidence_drafting__isnull=True
+                    evidence_drafting__isnull=True,
+                    evidence_reproducing__isnull=True,
                 ).values_list("id", flat=True),
             ],
             latest_workspace_object_key__isnull=False,

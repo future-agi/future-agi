@@ -800,6 +800,18 @@ describe("VersionBar", () => {
     expect(screen.queryByText("before versioning")).toBeNull();
   });
 
+  it("shows the target building scenario count from env.counts while building", () => {
+    versionsResponse.current = { agent: [], environment: [], suite: [] };
+    render(
+      <VersionBar
+        env={{ ...VERSIONED_ENV, counts: { scenarios: 30 } }}
+        envState={{ scenarios: [] }}
+        building
+      />,
+    );
+    expect(screen.getByText("Building 30 scenarios")).toBeInTheDocument();
+  });
+
   it("says none, not before versioning, when there is no default agent", () => {
     versionsResponse.current = { ...VERSIONS, agent: [] };
     render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1] }} />);
