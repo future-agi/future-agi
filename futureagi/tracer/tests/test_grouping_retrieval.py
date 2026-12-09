@@ -270,15 +270,32 @@ def test_nearest_candidates_name_an_oversized_statement():
 
 
 def test_lsh_probe_expansion_generates_exact_and_1bit_hamming_neighbors():
-    keys = [f"semantics:{t}:0" for t in range(8)]
-    expanded = expand_lsh_probe_keys("semantics", keys)
+    dict_buckets = [{"table": t, "signature": 0} for t in range(8)]
+    expanded_from_dicts = expand_lsh_probe_keys("semantics", dict_buckets)
     # 8 tables * (1 exact + 8 1-bit flips) = 72 unique keys
-    assert len(expanded) == 72
-    assert "semantics:0:0" in expanded
-    assert "semantics:0:1" in expanded
-    assert "semantics:0:128" in expanded
-    # Ignores keys from other views or malformed inputs
-    assert expand_lsh_probe_keys("task", [*keys, "bad:key", 123]) == []
+    assert len(expanded_from_dicts) == 72
+    assert "semantics:0:0" in expanded_from_dicts
+    assert "semantics:0:1" in expanded_from_dicts
+    assert "semantics:0:128" in expanded_from_dicts
+
+    keys = [f"semantics:{t}:0" for t in range(8)]
+    assert expand_lsh_probe_keys("semantics", keys) == expanded_from_dicts
+    # Ignores malformed dict/string entries and mismatched string views
+    assert (
+        expand_lsh_probe_keys(
+            "task",
+            [
+                *keys,
+                "bad:key",
+                123,
+                {"table": 9, "signature": 0},
+                {"table": 0, "signature": 300},
+                {"table": True, "signature": 1},
+            ],
+        )
+        == []
+    )
+    assert expand_lsh_probe_keys("lexical", dict_buckets) == []
 
 
 def test_large_project_narrows_candidates_via_f6_grouping_buckets():
@@ -313,7 +330,8 @@ def test_large_project_narrows_candidates_via_f6_grouping_buckets():
             {
                 "view": "semantics",
                 "feature_digest": seed_digest,
-                "bucket_keys": [f"semantics:{t}:42" for t in range(8)],
+                # Production TraceGroupingFeature.bucket_keys stores index_buckets dicts.
+                "bucket_keys": [{"table": t, "signature": 42} for t in range(8)],
             }
         ],
         candidates=candidates,
@@ -322,9 +340,10 @@ def test_large_project_narrows_candidates_via_f6_grouping_buckets():
     assert [row["feature_digest"] for row in narrowed] == [near_digest, mid_digest]
     assert len(client.calls) == 1
     assert len(client.calls[0][1]["buckets"]) == 72
+    assert "semantics:0:42" in client.calls[0][1]["buckets"]
 
 
-def test_huge_project_stays_bounded_even_when_bucket_hits_are_sparse():
+def test_huge_project_falls_back_to_full_candidates_when_bucket_hits_below_limit():
     seed_digest = _digest("seed:semantics")
     near_digest = _digest("near:semantics")
     candidates = [{"view": "semantics", "feature_digest": near_digest}] + [
@@ -350,11 +369,11 @@ def test_huge_project_stays_bounded_even_when_bucket_hits_are_sparse():
             {
                 "view": "semantics",
                 "feature_digest": seed_digest,
-                "bucket_keys": [f"semantics:{t}:7" for t in range(8)],
+                "bucket_keys": [{"table": t, "signature": 7} for t in range(8)],
             }
         ],
         candidates=candidates,
         limit=40,
     )
-    assert [row["feature_digest"] for row in narrowed] == [near_digest]
+    assert len(narrowed) == len(candidates)
     assert len(client.calls) == 1

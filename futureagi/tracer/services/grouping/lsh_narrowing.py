@@ -17,26 +17,48 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from tracer.services.clickhouse.client import ClickHouseClient
-from tracer.services.grouping.feature_store import BUCKET_TABLE, MAX_QUERY_BYTES
+from tracer.services.grouping.feature_store import (
+    BUCKET_TABLE,
+    MAX_QUERY_BYTES,
+    _bucket_key,
+)
 
 LSH_EXACT_FALLBACK_THRESHOLD = 2000
 MAX_LSH_CANDIDATES = 20000
+VALID_LSH_VIEWS = frozenset({"semantics", "task"})
 BUCKET_KEY_RE = re.compile(r"^(semantics|task):([0-7]):(\d{1,3})$")
+
+
+def _parse_bucket_entry(view: str, raw: object) -> tuple[int, int] | None:
+    if isinstance(raw, Mapping):
+        try:
+            key = _bucket_key(view, dict(raw))
+        except (ValueError, TypeError, KeyError):
+            return None
+        _, table_str, sig_str = key.split(":")
+        return int(table_str), int(sig_str)
+    if isinstance(raw, str):
+        match = BUCKET_KEY_RE.fullmatch(raw)
+        if not match or match.group(1) != view:
+            return None
+        table = int(match.group(2))
+        sig = int(match.group(3))
+        if not 0 <= sig <= 255:
+            return None
+        return table, sig
+    return None
 
 
 def expand_lsh_probe_keys(view: str, bucket_keys: Sequence[object]) -> list[str]:
     """Return exact + 1-bit Hamming neighbor LSH bucket keys for multi-probe recall."""
+    if view not in VALID_LSH_VIEWS:
+        return []
     probes: set[str] = set()
     for raw in bucket_keys:
-        if not isinstance(raw, str):
+        parsed = _parse_bucket_entry(view, raw)
+        if parsed is None:
             continue
-        match = BUCKET_KEY_RE.fullmatch(raw)
-        if not match or match.group(1) != view:
-            continue
-        table = int(match.group(2))
-        sig = int(match.group(3))
-        if not 0 <= sig <= 255:
-            continue
+        table, sig = parsed
         probes.add(f"{view}:{table}:{sig}")
         for bit in range(8):
             probes.add(f"{view}:{table}:{sig ^ (1 << bit)}")
@@ -121,7 +143,7 @@ def narrow_candidates_with_lsh(
             if len(seen_digests) >= MAX_LSH_CANDIDATES:
                 break
 
-        if len(matched) >= limit or len(view_candidates) > MAX_LSH_CANDIDATES:
+        if len(matched) >= limit:
             narrowed_all.extend(matched)
         else:
             narrowed_all.extend(view_candidates)

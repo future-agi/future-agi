@@ -174,7 +174,7 @@ class InvestigationRcaSerializer(StrictInputSerializer):
     """Structured root-cause summary emitted by the Omega v20.9 engine."""
 
     title = serializers.CharField(
-        max_length=256, required=False, allow_null=True, allow_blank=True
+        max_length=512, required=False, allow_null=True, allow_blank=True
     )
     severity = serializers.ChoiceField(
         choices=("critical", "high", "medium", "low"),
@@ -185,7 +185,7 @@ class InvestigationRcaSerializer(StrictInputSerializer):
         max_length=64, required=False, allow_null=True, allow_blank=True
     )
     root_cause = serializers.CharField(
-        max_length=4000, required=False, allow_null=True, allow_blank=True
+        max_length=32000, required=False, allow_null=True, allow_blank=True
     )
     trigger_span_id = serializers.CharField(
         max_length=128, required=False, allow_null=True, allow_blank=True
@@ -197,29 +197,29 @@ class InvestigationRcaSerializer(StrictInputSerializer):
         max_length=128, required=False, allow_null=True, allow_blank=True
     )
     causal_chain = serializers.ListField(
-        child=serializers.CharField(max_length=400),
-        max_length=20,
+        child=serializers.CharField(max_length=2000),
+        max_length=50,
         required=False,
     )
     user_impact = serializers.CharField(
-        max_length=2000, required=False, allow_null=True, allow_blank=True
+        max_length=16000, required=False, allow_null=True, allow_blank=True
     )
     suggested_fix = serializers.CharField(
-        max_length=2000, required=False, allow_null=True, allow_blank=True
+        max_length=16000, required=False, allow_null=True, allow_blank=True
     )
     evidence_refs = serializers.ListField(
         child=serializers.CharField(max_length=128),
-        max_length=50,
+        max_length=200,
         required=False,
     )
     linked_traces = serializers.ListField(
         child=serializers.CharField(max_length=128),
-        max_length=50,
+        max_length=200,
         required=False,
     )
     media_ids = serializers.ListField(
         child=serializers.CharField(max_length=128),
-        max_length=50,
+        max_length=200,
         required=False,
     )
 
@@ -245,7 +245,7 @@ class InvestigationFindingSerializer(StrictInputSerializer):
         allow_null=True,
     )
     title = serializers.CharField(
-        max_length=256, required=False, allow_null=True, allow_blank=True
+        max_length=512, required=False, allow_null=True, allow_blank=True
     )
     rca = InvestigationRcaSerializer(required=False, allow_null=True)
     attribution = FindingAttributionSerializer()

@@ -215,3 +215,168 @@ def test_publish_serializer_hashes_raw_wire_before_datetime_normalization():
     assert serializer.validated_data["wire_result_digest"] == (
         canonical_wire_result_digest(serializer.initial_data["result"])
     )
+
+
+def test_finding_serializer_accepts_extended_omega_rca_fields():
+    unknown_role = {"status": "unknown", "span_id": None, "evidence_ids": []}
+    finding = InvestigationFindingSerializer(
+        data={
+            "finding_id": "finding-rca-1",
+            "kind": "tool_failure",
+            "statement": "Checkout tool returned 500",
+            "evidence_ids": ["ev-1"],
+            "recovery": "not_recovered",
+            "severity": "critical",
+            "title": "Checkout API 500 during payment confirmation",
+            "rca": {
+                "title": "Checkout API 500 during payment confirmation",
+                "severity": "critical",
+                "workflow_type": "tool_calling",
+                "root_cause": "x" * 5000,
+                "trigger_span_id": "span-origin",
+                "trigger_span_alias": "S4",
+                "symptom_span_id": "span-symptom",
+                "causal_chain": ["S4 tool call timed out", "S7 LLM hallucinated"],
+                "user_impact": "y" * 2500,
+                "suggested_fix": "z" * 2500,
+                "evidence_refs": [f"ev-{i}" for i in range(60)],
+                "linked_traces": ["trace-1"],
+                "media_ids": [],
+            },
+            "attribution": {
+                "origin": unknown_role,
+                "decisive": unknown_role,
+                "symptom": unknown_role,
+            },
+        }
+    )
+    assert finding.is_valid(), finding.errors
+    assert finding.validated_data["severity"] == "critical"
+    assert (
+        finding.validated_data["title"]
+        == "Checkout API 500 during payment confirmation"
+    )
+    assert len(finding.validated_data["rca"]["root_cause"]) == 5000
+    assert len(finding.validated_data["rca"]["evidence_refs"]) == 60
+
+
+def test_persist_investigation_details_stores_omega_severity_title_and_rca(
+    db, organization, workspace, observe_project
+):
+    from django.utils import timezone
+
+    from tracer.models.trace_investigation import (
+        TraceInvestigationAttempt,
+        TraceInvestigationFinding,
+        TraceInvestigationGroupingStatus,
+        TraceInvestigationJob,
+        TraceInvestigationReport,
+        TraceInvestigationSource,
+    )
+    from tracer.services.trace_investigation import _persist_investigation_details
+
+    now = timezone.now()
+    trace_id = uuid.uuid4()
+    job = TraceInvestigationJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        project=observe_project,
+        trace_id=trace_id,
+        not_before=now,
+    )
+    attempt = TraceInvestigationAttempt.no_workspace_objects.create(
+        job=job,
+        generation=1,
+        worker_id="worker-1",
+        engine_version="omega-v1",
+        lease_token_digest="a" * 64,
+        lease_expires_at=now,
+        read_cutoff=now,
+        memory_snapshot_id="snap-1",
+        memory_digest="sha256:" + "b" * 64,
+    )
+    report = TraceInvestigationReport.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        project=observe_project,
+        source=TraceInvestigationSource.OMEGA,
+        trace_id=trace_id,
+        recorded_at=now,
+        is_current=True,
+        job=job,
+        attempt=attempt,
+        idempotency_key=f"idem:{attempt.id}",
+        result_digest="sha256:" + "c" * 64,
+        contract_version="omega-investigation/v1",
+        evidence_digest="sha256:" + "d" * 64,
+        execution_status="completed",
+        outcome="failure",
+        coverage_scope="full",
+        observed_span_count=3,
+        read_complete=True,
+        future_arrivals_known=False,
+        model_calls=1,
+        input_tokens=10,
+        output_tokens=5,
+        cost_status="priced",
+        grouping_status=TraceInvestigationGroupingStatus.PENDING,
+    )
+    rca = {
+        "title": "Payment gateway timeout",
+        "severity": "high",
+        "root_cause": "Stripe call timed out after 30s",
+        "suggested_fix": "Add retry with idempotency key",
+        "user_impact": "Order confirmation failed",
+    }
+    _persist_investigation_details(
+        report,
+        {
+            "requirement_checks": [],
+            "evidence_receipts": [
+                {
+                    "evidence_id": "ev-1",
+                    "span_id": "span-1",
+                    "excerpt": "504 Gateway Timeout",
+                }
+            ],
+            "findings": [
+                {
+                    "finding_id": "f-1",
+                    "kind": "tool_failure",
+                    "statement": "Payment gateway timed out",
+                    "evidence_ids": ["ev-1"],
+                    "recovery": "not_recovered",
+                    "severity": "high",
+                    "title": "Payment gateway timeout",
+                    "rca": rca,
+                    "attribution": {
+                        "origin": {
+                            "status": "supported",
+                            "span_id": "span-1",
+                            "evidence_ids": ["ev-1"],
+                            "explanation": "Timeout occurred on payment tool span",
+                        },
+                        "decisive": {
+                            "status": "unknown",
+                            "span_id": None,
+                            "evidence_ids": [],
+                        },
+                        "symptom": {
+                            "status": "unknown",
+                            "span_id": None,
+                            "evidence_ids": [],
+                        },
+                    },
+                }
+            ],
+            "verification_receipts": [],
+            "gateway_accounting": [],
+        },
+    )
+
+    stored = TraceInvestigationFinding.no_workspace_objects.get(
+        report=report, finding_id="f-1"
+    )
+    assert stored.severity == "high"
+    assert stored.title == "Payment gateway timeout"
+    assert stored.rca == rca

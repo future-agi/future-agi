@@ -106,6 +106,7 @@ def get_default_trace_config():
         FieldConfig(id="output", name="Output", is_visible=True, group_by=None),
         FieldConfig(id="start_time", name="Timestamp", is_visible=True, group_by=None),
         FieldConfig(id="status", name="Status", is_visible=True, group_by=None),
+        FieldConfig(id="issues", name="Issues", is_visible=True, group_by=None),
         FieldConfig(id="latency", name="Latency", is_visible=True, group_by=None),
         FieldConfig(id="total_tokens", name="Tokens", is_visible=True, group_by=None),
         FieldConfig(id="cost", name="Total Cost", is_visible=True, group_by=None),

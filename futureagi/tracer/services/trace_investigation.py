@@ -951,6 +951,13 @@ def _persist_investigation_details(
         requirement_id = row.get("requirement_id")
         if requirement_id is not None and requirement_id not in checks:
             raise InvestigationConflict("unknown finding requirement_id")
+        rca_payload = row.get("rca") or None
+        finding_severity = row.get("severity") or (
+            rca_payload.get("severity") if isinstance(rca_payload, dict) else None
+        )
+        finding_title = row.get("title") or (
+            rca_payload.get("title") if isinstance(rca_payload, dict) else None
+        )
         findings[finding_id] = TraceInvestigationFinding(
             id=uuid.uuid5(report.id, finding_id),
             report=report,
@@ -963,6 +970,9 @@ def _persist_investigation_details(
             group_label=row.get("group_label"),
             fix_layer=row.get("fix_layer"),
             confidence=row.get("confidence"),
+            severity=finding_severity or None,
+            title=finding_title or None,
+            rca=rca_payload,
             requirement=checks.get(requirement_id),
         )
     TraceInvestigationFinding.objects.bulk_create(findings.values())

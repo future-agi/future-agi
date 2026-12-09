@@ -442,7 +442,9 @@ class TraceObserveListResultSerializer(serializers.Serializer):
         child=serializers.DictField(child=JsonValueField(allow_null=True)),
         help_text=(
             "Observe eval bool and choice cells are counts of completed attempts; "
-            "a detail eval_rollup separately selects the latest completed row per span."
+            "a detail eval_rollup separately selects the latest completed row per span. "
+            "Rows also include an `issues` list of linked Error Feed issue summaries "
+            "(cluster_id, title, severity, status, origin_span_id, symptom_span_id)."
         ),
     )
     config = TraceObserveColumnConfigSerializer(many=True)
