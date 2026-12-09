@@ -4805,13 +4805,13 @@ class TestRefPortScope:
     def test_accessible_ref_port_resolves(
         self, db, request, graph_version, ref_version_fixture
     ):
-        ref_port = _make_ref_port(
-            request.getfixturevalue(ref_version_fixture), PortDirection.OUTPUT, "out"
-        )
+        ref_version = request.getfixturevalue(ref_version_fixture)
+        ref_port = _make_ref_port(ref_version, PortDirection.OUTPUT, "out")
 
         sub = Node(
             graph_version=graph_version,
             type=NodeType.SUBGRAPH,
+            ref_graph_version=ref_version,
             name="S",
             config={},
         )

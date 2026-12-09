@@ -226,6 +226,8 @@ class FailureSummaryTests(unittest.TestCase):
             'list method=GET filters=none matched=false outcome=status-200 elapsed_ms=812',
             'list method=GET filters=created_at/between/0 matched=false outcome=failed-net__err_aborted elapsed_ms=40',
             'list method=POST filters=unreadable matched=false outcome=pending elapsed_ms=60000',
+            'list endpoint=spans method=GET filters=skill.in_scope/equals/0 matched=true '
+            'outcome=failed-net__err_aborted elapsed_ms=30012',
         ]
         rejected = [
             # A filter value (an id) instead of a group.
@@ -238,6 +240,9 @@ class FailureSummaryTests(unittest.TestCase):
             'outcome=status-200 elapsed_ms=1',
             'list method=GET filters=skill.version_id/equals/0 matched=maybe outcome=status-200 elapsed_ms=1',
             'list method=GET filters=skill.version_id/equals/0 matched=true outcome=Bearer sk-live-x elapsed_ms=1',
+            # Only spans is a known endpoint, and it comes before the method.
+            'list endpoint=traces method=GET filters=none matched=false outcome=status-200 elapsed_ms=1',
+            'list method=GET endpoint=spans filters=none matched=false outcome=status-200 elapsed_ms=1',
         ]
         report = {'suites': [{'specs': [{'title': 'OBS-E2E-070: reconcile', 'file': 'f.ts', 'tests': [{
             'status': 'unexpected', 'results': [{'status': 'failed', 'annotations': [

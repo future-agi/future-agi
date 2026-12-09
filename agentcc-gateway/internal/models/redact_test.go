@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -48,6 +49,9 @@ func TestRedactCredentials(t *testing.T) {
 		{"a GCS signed URL", `Get https://storage.googleapis.com/c.json?X-Goog-Credential=` + liveKey + `&X-Goog-Signature=` + liveKey + `: boom`, liveKey, "storage.googleapis.com"},
 		{"a password in an unparseable URL", `parse "http://bob:` + liveKey + `@host:badport/x": invalid port`, liveKey, "invalid port"},
 		{"a password in an unparseable URL with a query", `parse "http://bob:` + liveKey + `@host:badport/x?alt=sse": invalid port`, liveKey, "invalid port"},
+		{"a password holding a slash", `parse "http://bob:` + liveKey + `/rest@host:8080/x": invalid port`, liveKey, "host:8080/x"},
+		{"a password holding a question mark", `parse "http://bob:` + liveKey + `?rest@host:8080/x": invalid port`, liveKey, "invalid port"},
+		{"a password holding a hash", `parse "http://bob:` + liveKey + `#rest@host:8080/x": invalid port`, liveKey, "invalid port"},
 		{"two URLs in one message", `tried https://a/v1?key=` + liveKey + ` then https://b/v1?key=` + liveKey, liveKey, "https://b/v1"},
 	}
 
@@ -70,7 +74,11 @@ func TestRedactCredentials_DiagnosticURLs(t *testing.T) {
 		{"https://sample-user:sample-pass@host/v1", "https://REDACTED@host/v1"},
 		{"https://host/v1?auth=first&other=second&auth=third", "https://host/v1?auth=REDACTED&auth=REDACTED&other=REDACTED"},
 		{"https://host/v1#sample-fragment", "https://host/v1"},
-		{"https://host:bad/v1#sample-fragment", "https://host:bad/v1"},
+		{"https://host:bad/v1#sample-fragment", "https://REDACTED/v1"},
+		{"https://sample-user:sample/pass@host/v1", "https://REDACTED@host/v1"},
+		{"https://sample-user:sample?pass@host/v1", "https://REDACTED"},
+		{"https://sample-user:sample#pass@host/v1", "https://REDACTED"},
+		{"https://sample-user:sample/pass@host/v1?alt=sse#frag", "https://REDACTED@host/v1?REDACTED"},
 		{"https://sample,user@host/v1", "https://REDACTED@host/v1"},
 		{"https://sample'user@host/v1", "https://REDACTED@host/v1"},
 		{"Get 'https://host/v1?mode=one,two'three': retry", "Get 'https://host/v1?mode=REDACTED': retry"},
@@ -157,6 +165,292 @@ func TestRedactCredentials_HostileTrailingPunctuation(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Errorf("took %s, want well under 2s", elapsed)
+	}
+}
+
+// orgKey has no common key shape, so only its being named removes it.
+var orgKey = "org-provider-credential-" + strings.Repeat("7", 16)
+
+// A provider's error text can quote the caller's key outside any URL.
+func TestRedactSecrets_RemovesANamedKey(t *testing.T) {
+	for name, message := range map[string]string{
+		"plain":          "anthropic error (HTTP 401): invalid x-api-key " + orgKey + " for this workspace",
+		"in a JSON body": `{"error":{"message":"bad key \"` + orgKey + `\""}}`,
+		"padded":         "key rejected: " + orgKey,
+	} {
+		got := RedactSecrets(message, " "+orgKey+"\n")
+		if strings.Contains(got, orgKey) {
+			t.Errorf("%s: the named key survived redaction", name)
+		}
+		if !strings.Contains(got, redacted) {
+			t.Errorf("%s: no redaction marker in %q", name, strings.ReplaceAll(got, orgKey, "<key>"))
+		}
+	}
+	// Without the name, nothing marks it as a credential.
+	if got := RedactSecrets("key rejected: " + orgKey); !strings.Contains(got, orgKey) {
+		t.Error("an unnamed value with no key shape was rewritten")
+	}
+}
+
+func TestRedactSecrets_RemovesKeyShapedTokens(t *testing.T) {
+	tail := strings.Repeat("Ab3", 12)
+	for _, token := range []string{
+		"sk-" + tail,
+		"sk-proj-" + tail,
+		"sk-ant-api03-" + tail,
+		"AIza" + tail,
+		"gsk_" + tail,
+		"xai-" + tail,
+		"pplx-" + tail,
+		"hf_" + tail,
+		"r8_" + tail,
+		"nvapi-" + tail,
+		"AKIA" + strings.Repeat("Z7", 8),
+	} {
+		got := RedactSecrets("provider error (HTTP 401): Incorrect API key provided: " + token + ". Check your key.")
+		if strings.Contains(got, token) {
+			t.Errorf("a token with prefix %q survived redaction", token[:4])
+		}
+		if !strings.Contains(got, "Incorrect API key provided") || !strings.Contains(got, "Check your key.") {
+			t.Errorf("prefix %q: the diagnosis was lost: %q", token[:4], strings.ReplaceAll(got, token, "<key>"))
+		}
+	}
+
+	bearer := "Bearer " + tail
+	if got := RedactSecrets("upstream echoed Authorization: " + bearer); strings.Contains(got, tail) || !strings.Contains(got, "Bearer "+redacted) {
+		t.Errorf("a bearer token survived redaction: %q", strings.ReplaceAll(got, tail, "<token>"))
+	}
+}
+
+// A credential from the gateway's own provider config is removed from every
+// message, with or without the request's own secrets named.
+func TestRedactSecrets_RemovesConfiguredSecrets(t *testing.T) {
+	configKey := "models-config-credential-" + strings.Repeat("4", 16)
+	AddConfigSecrets(" "+configKey+"\n", "short", "")
+
+	message := "azure error (HTTP 401): access denied due to invalid subscription key " + configKey
+	for name, got := range map[string]string{
+		"no named secrets": RedactSecrets(message),
+		"named secrets":    RedactSecrets(message, orgKey),
+	} {
+		if strings.Contains(got, configKey) {
+			t.Errorf("%s: the configured credential survived redaction", name)
+		}
+		if !strings.Contains(got, "invalid subscription key "+redacted) {
+			t.Errorf("%s: the diagnosis was lost: %q", name, strings.ReplaceAll(got, configKey, "<key>"))
+		}
+	}
+	if got := RedactSecrets("message about something short"); got != "message about something short" {
+		t.Errorf("a too-short configured value was registered: %q", got)
+	}
+}
+
+// Registration works out each configured secret's JSON-escaped form once, so
+// redacting a message only replaces strings; a secret JSON leaves unchanged
+// has no second form to look for.
+func TestAddConfigSecrets_StoresTheEscapedFormOnce(t *testing.T) {
+	plain := "registered-plain-credential-" + strings.Repeat("5", 16)
+	quoted := `registered"quoted\credential-` + strings.Repeat("5", 16)
+	AddConfigSecrets(plain, quoted)
+
+	escaped, err := json.Marshal(quoted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEscaped := string(escaped[1 : len(escaped)-1])
+	found := map[string]namedSecret{}
+	for _, s := range registeredSecrets() {
+		if s.raw == plain || s.raw == quoted {
+			found[s.raw] = s
+		}
+	}
+	if s, ok := found[plain]; !ok || s.escaped != "" {
+		t.Errorf("plain secret registered=%v with a second form=%v", ok, s.escaped != "")
+	}
+	if s, ok := found[quoted]; !ok || s.escaped != wantEscaped {
+		t.Errorf("quoted secret registered=%v with its escaped form=%v", ok, s.escaped == wantEscaped)
+	}
+	if got := RedactForCaller("body " + wantEscaped + " and " + plain); got != "body "+redacted+" and "+redacted {
+		t.Errorf("RedactForCaller = %q", strings.NewReplacer(wantEscaped, "<quoted>", plain, "<plain>").Replace(got))
+	}
+}
+
+// Of two secrets where one begins the other, the longer is removed whole,
+// whichever order they are named in.
+func TestRedactSecrets_LongerSecretFirst(t *testing.T) {
+	short := "shared-prefix-credential-" + strings.Repeat("1", 8)
+	long := short + "-tail-" + strings.Repeat("2", 8)
+
+	got := RedactSecrets("tried "+long+" then "+short, short, long)
+	if strings.Contains(got, "-tail-") {
+		t.Errorf("the longer secret's tail survived redaction: %q", got)
+	}
+	if got != "tried "+redacted+" then "+redacted {
+		t.Errorf("RedactSecrets = %q", got)
+	}
+}
+
+// A secret quoted inside a JSON body appears in its escaped form.
+func TestRedactSecrets_RemovesAJSONEscapedSecret(t *testing.T) {
+	secret := `quote"and\backslash-credential-` + strings.Repeat("3", 8)
+	body, err := json.Marshal(map[string]string{"message": "bad key " + secret})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), secret) {
+		t.Fatal("the test secret is not escaped in JSON")
+	}
+
+	got := RedactSecrets(string(body), secret)
+	if strings.Contains(got, `quote\"and\\backslash-credential`) {
+		t.Errorf("the escaped secret survived redaction: %s", got)
+	}
+	if !strings.Contains(got, "bad key "+redacted) {
+		t.Errorf("the diagnosis was lost: %s", got)
+	}
+}
+
+// In an upstream's JSON-escaped text a key can follow an escape such as \n,
+// whose letter would otherwise read as part of the key.
+func TestRedactSecrets_KeyAfterAJSONEscape(t *testing.T) {
+	tail := strings.Repeat("Ab3", 12)
+	// A double quote as JSON writes it in escaped form: backslash, u, 0022.
+	unicodeQuote := `\` + "u" + "0022"
+	for _, message := range []string{
+		`{"error":"invalid key:\nsk-proj-` + tail + `"}`,
+		`{"error":"invalid key:\tsk-proj-` + tail + `"}`,
+		`{"error":"invalid key ` + unicodeQuote + `sk-proj-` + tail + unicodeQuote + `"}`,
+		`{"error":"echoed:\nBearer ` + tail + `"}`,
+	} {
+		got := RedactSecrets(message)
+		if strings.Contains(got, tail) {
+			t.Errorf("a token after an escape survived redaction: %q", strings.ReplaceAll(got, tail, "<key>"))
+		}
+		if !strings.Contains(got, redacted) {
+			t.Errorf("no redaction marker in %q", got)
+		}
+	}
+	// The character before the key is kept.
+	if got := RedactSecrets(`(sk-proj-` + tail + `)`); got != "("+redacted+")" {
+		t.Errorf("RedactSecrets = %q, want the surrounding characters kept", got)
+	}
+}
+
+// Bearer tokens in base64url, JWTs included, are removed whole wherever
+// their underscores fall.
+func TestRedactSecrets_BearerTokenWithUnderscores(t *testing.T) {
+	for _, token := range []string{
+		"ab_" + strings.Repeat("Cd3", 8),
+		strings.Repeat("Ef4", 8) + "_" + strings.Repeat("Gh5", 4),
+		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJl_dGVzdA-x",
+		"ya29.a0AfB_" + strings.Repeat("Jk6", 10),
+		strings.Repeat("Mn7", 6) + "_" + strings.Repeat("Pq8", 6) + "_x",
+	} {
+		got := RedactSecrets("upstream echoed Authorization: Bearer " + token + " back")
+		if got != "upstream echoed Authorization: Bearer "+redacted+" back" {
+			t.Errorf("RedactSecrets = %q", strings.ReplaceAll(got, token, "<token>"))
+		}
+	}
+}
+
+// RedactSecrets keeps what RedactCredentials removes from URLs.
+func TestRedactSecrets_StillRedactsURLs(t *testing.T) {
+	got := RedactSecrets(`Post https://host/v1?key=` + liveKey + `: boom`)
+	if strings.Contains(got, liveKey) {
+		t.Error("the URL credential survived")
+	}
+	if !strings.Contains(got, "host/v1") {
+		t.Errorf("the URL was lost: %s", got)
+	}
+}
+
+func TestRedactSecrets_LeavesOrdinaryMessagesAlone(t *testing.T) {
+	for _, in := range []string{
+		"provider error (HTTP 429): rate limit reached, retry in 30s",
+		"model gpt-4o is not configured for this provider",
+		"anthropic error (HTTP 400): messages.0.content: field required",
+		"task-scheduler-component-for-the-batch-queue failed",
+		"Incorrect API key provided: sk-proj-****abcd",
+	} {
+		if got := RedactSecrets(in, "short"); got != in {
+			t.Errorf("message was rewritten:\n  in:  %s\n  out: %s", in, got)
+		}
+	}
+}
+
+// A request's recorded error drops the provider credentials registered for
+// it; a decision's stays code and status only; a pooled context forgets them.
+func TestRequestContext_LoggedErrorRemovesRegisteredSecrets(t *testing.T) {
+	rc := AcquireRequestContext()
+	rc.AddLogSecrets(orgKey, orgKey, "short", "")
+	if len(rc.logSecrets) != 1 {
+		t.Fatalf("registered %d secrets, want 1", len(rc.logSecrets))
+	}
+
+	err := &APIError{Status: 401, Type: ErrTypeAuthentication, Code: "provider_authentication_error", Message: "invalid x-api-key " + orgKey}
+	got := rc.LoggedError(err)
+	if strings.Contains(got, orgKey) {
+		t.Error("the registered key reached the logged error")
+	}
+	if !strings.Contains(got, "provider_authentication_error") || !strings.Contains(got, "invalid x-api-key") {
+		t.Errorf("the logged error lost its detail: %q", strings.ReplaceAll(got, orgKey, "<key>"))
+	}
+	if got := rc.RedactForLog(err.Message); strings.Contains(got, orgKey) {
+		t.Error("the registered key reached the redacted message")
+	}
+
+	rc.EndpointType = "decision"
+	if got := rc.LoggedError(err); got != "provider_authentication_error: Unauthorized" {
+		t.Errorf("decision logged error = %q", strings.ReplaceAll(got, orgKey, "<key>"))
+	}
+
+	buf := rc.logSecrets
+	rc.Release()
+	if buf[0] != "" {
+		t.Error("a released context's buffer still holds a secret")
+	}
+	next := AcquireRequestContext()
+	defer next.Release()
+	if len(next.logSecrets) != 0 {
+		t.Error("a reused context starts with secrets")
+	}
+}
+
+// An error body never carries a credential from the gateway's own provider
+// config, verbatim or JSON-escaped, while the rest of the upstream's text,
+// a key-shaped token of the caller's included, reaches the caller unchanged.
+func TestWriteError_RemovesConfiguredCredential(t *testing.T) {
+	configKey := "caller-facing-config-credential-" + strings.Repeat("6", 16)
+	escapedKey := `config"credential\` + strings.Repeat("7", 16)
+	AddConfigSecrets(configKey, escapedKey)
+	callerKey := "sk-proj-" + strings.Repeat("Cd8", 10)
+
+	escapedJSON, err := json.Marshal(escapedKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	escapedForm := string(escapedJSON[1 : len(escapedJSON)-1])
+	upstream := "azure error (HTTP 401): invalid subscription key " + configKey +
+		"; body " + escapedForm + "; request key " + callerKey
+
+	w := httptest.NewRecorder()
+	WriteError(w, &APIError{Status: http.StatusUnauthorized, Type: ErrTypeAuthentication, Code: "provider_401", Message: upstream})
+
+	var resp ErrorResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decoding the error body: %v", err)
+	}
+	want := "azure error (HTTP 401): invalid subscription key " + redacted +
+		"; body " + redacted + "; request key " + callerKey
+	if got := resp.Error.Message; got != want {
+		t.Errorf("message = %q, want %q", strings.NewReplacer(configKey, "<config>", escapedForm, "<config>").Replace(got), want)
+	}
+
+	if got := RedactForCaller(upstream); got != want {
+		t.Errorf("RedactForCaller = %q, want %q", strings.NewReplacer(configKey, "<config>", escapedForm, "<config>").Replace(got), want)
+	}
+	if got := newAPIError(http.StatusBadGateway, ErrTypeUpstream, "provider_502", upstream).Message; got != want {
+		t.Errorf("constructed message = %q, want %q", strings.NewReplacer(configKey, "<config>", escapedForm, "<config>").Replace(got), want)
 	}
 }
 

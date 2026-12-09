@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from "react";
 import { useMemo } from "react";
+import Box from "@mui/material/Box";
 import {
   useWorkspaceFromList,
   useWorkspacesList,
@@ -19,7 +20,13 @@ import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { useMetricsEnabled } from "src/sections/derived-metrics/useMetricsEnabled";
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
-import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import {
+  CAPABILITY,
+  useFeatureAllowed,
+  useFeatureDenied,
+} from "src/hooks/useCapabilities";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
+import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
 import {
   ROLES,
   showRoleSpecific,
@@ -115,6 +122,14 @@ export function useNavData() {
   const { enabled: metricsEnabled } = useMetricsEnabled();
   // Fails closed: hidden while capabilities load, as Metrics is.
   const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
+  // The Insights hub item shows only with the insightsHub flag on. Its mark
+  // means a confirmed denial of both features the hub hosts (Ask needs
+  // Instant eval, Reports needs Insights): never while capabilities load or
+  // after a failed read, and not when one of them still works.
+  const insightsHubEnabled = useInsightsHubEnabled();
+  const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
+  const insightsHubLocked = insightsDenied && instantEvalDenied;
   const data = useMemo(() => {
     const buildItems = [
       {
@@ -214,6 +229,16 @@ export function useNavData() {
             path: paths.dashboard.errorFeed.root,
             icon: <Iconify icon="solar:bug-linear" />,
           },
+          ...(insightsHubEnabled
+            ? [
+                {
+                  title: "Insights",
+                  path: paths.dashboard.insightsHub.root,
+                  icon: <Iconify icon="solar:chart-2-linear" />,
+                  ...(insightsHubLocked && { info: <EnterpriseMark /> }),
+                },
+              ]
+            : []),
           {
             title: "Tasks",
             path: paths.dashboard.tasks,
@@ -345,6 +370,8 @@ export function useNavData() {
     restrictSimulateToEnvironments,
     metricsEnabled,
     epochsAllowed,
+    insightsHubEnabled,
+    insightsHubLocked,
   ]);
   return data;
 }
@@ -418,11 +445,33 @@ const SettingsIcons = {
   Security: settingsIcon("Security"),
 };
 
+function CurrentWorkspaceMark() {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        px: 0.5,
+        py: 0.125,
+        borderRadius: 0.5,
+        bgcolor: "action.selected",
+        color: "text.primary",
+        typography: "s3",
+        fontWeight: "fontWeightMedium",
+        whiteSpace: "nowrap",
+      }}
+    >
+      Current
+    </Box>
+  );
+}
+
 export function useNavSettingsData() {
   const { user } = useAuthContext();
   const { isCloud } = useDeploymentMode();
   const { allowed: hostUpdatesAllowed } = useHostUpdateAccess();
-  const { currentWorkspaceRole } = useWorkspace();
+  const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
 
   const { data: workspaces = [] } = useWorkspacesList({
     enabled: !!user?.ws_enabled,
@@ -462,7 +511,7 @@ export function useNavSettingsData() {
 
     const result = [];
 
-    // Section 1: Profile (all roles)
+    // Section 1: Profile and Developer (all roles)
     if (canAccess(RoutesName.profile)) {
       result.push({
         items: [
@@ -470,6 +519,11 @@ export function useNavSettingsData() {
             title: "Profile",
             path: "/dashboard/settings/profile-settings",
             icon: SettingsIcons.Profile,
+          },
+          {
+            title: "Developer",
+            path: paths.dashboard.settings.developer,
+            icon: <Iconify icon="solar:code-linear" width={20} />,
           },
         ],
       });
@@ -589,12 +643,17 @@ export function useNavSettingsData() {
           title: ws.display_name || ws.name,
           path: `/dashboard/settings/workspace/${ws.id}`,
           icon: SettingsIcons.Workspaces,
+          ...(currentWorkspaceId &&
+            String(ws.id) === String(currentWorkspaceId) && {
+              info: <CurrentWorkspaceMark />,
+            }),
         })),
       });
     }
 
     return result;
   }, [
+    currentWorkspaceId,
     effectiveRole,
     isOrgAdminPlus,
     isWsAdmin,

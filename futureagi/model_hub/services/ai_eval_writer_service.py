@@ -27,6 +27,10 @@ from agentic_eval.core.utils.json_utils import (
 logger = structlog.get_logger(__name__)
 
 
+class InvalidWriterRequest(ValueError):
+    """The request is not valid for the requested output format (a 400)."""
+
+
 class MalformedModelOutput(RuntimeError):
     """The model returned output that couldn't be parsed into the expected shape.
 
@@ -199,9 +203,9 @@ def generate_eval_prompt(
           - "code"      -> {"code": str}
 
     Raises:
-        ValueError: description is blank, output_format is unknown, or for
-            "code": code nodes are not enabled, or the language is missing or
-            unknown (400).
+        ValueError: description is blank or output_format is unknown.
+        InvalidWriterRequest (a ValueError): for "code", code nodes are not
+            enabled or the language is missing or unknown (400).
         MalformedModelOutput: the model's response couldn't be parsed (5xx).
     """
     description = (description or "").strip()
@@ -218,9 +222,9 @@ def generate_eval_prompt(
     user_content = description
     if output_format == "code":
         if not code_node_enabled():
-            raise ValueError(CODE_NODE_DISABLED_MESSAGE)
+            raise InvalidWriterRequest(CODE_NODE_DISABLED_MESSAGE)
         if language is None or language not in CODE_LANGUAGES:
-            raise ValueError(
+            raise InvalidWriterRequest(
                 f"Invalid language: {language}. Expected one of: {list(CODE_LANGUAGES)}"
             )
         user_content = _code_request(
@@ -249,6 +253,12 @@ def generate_eval_prompt(
 
     # strip_code_fence tolerates None and unwraps any ```...``` the model adds.
     text = strip_code_fence(content)
+    if not text:
+        raise MalformedModelOutput(
+            "Model returned no code"
+            if output_format == "code"
+            else "Model returned no prompt content"
+        )
 
     # Parse + validate backend-side so the response is a typed object per
     # format, not an unvalidated string the client has to re-parse.
@@ -257,7 +267,5 @@ def generate_eval_prompt(
     if output_format == "test_data":
         return {"test_data": _parse_object(text)}
     if output_format == "code":
-        if not text:
-            raise MalformedModelOutput("Model returned no code")
         return {"code": text}
     return {"prompt": text}

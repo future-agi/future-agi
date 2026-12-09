@@ -19,7 +19,10 @@ from model_hub.serializers.contracts import (
     AIEvalWriterRequestSerializer,
     AIEvalWriterResponseSerializer,
 )
-from model_hub.services.ai_eval_writer_service import generate_eval_prompt
+from model_hub.services.ai_eval_writer_service import (
+    InvalidWriterRequest,
+    generate_eval_prompt,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -70,8 +73,7 @@ class AIEvalWriterView(APIView):
             )
             return self._gm.success_response(result)
 
-        except ValueError as e:
-            # Bad input (blank description / unknown output_format) — 400.
+        except InvalidWriterRequest as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
             # Upstream/LLM/gateway failure — not the client's fault, so 5xx so

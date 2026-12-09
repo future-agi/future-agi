@@ -102,6 +102,7 @@ const errorFor = (mutation, version, fallback) =>
     : null;
 
 function AgentVersionRow({
+  agentId = null,
   version,
   busy,
   canEdit = true,
@@ -125,7 +126,14 @@ function AgentVersionRow({
       <Stack direction="row" spacing={1} alignItems="flex-start">
         <Box flex={1} minWidth={0}>
           <VersionHeader version={version} />
-          <PreflightReport report={version.preflightReport} />
+          <PreflightReport
+            report={version.preflightReport}
+            agentId={agentId}
+            versionId={version.id}
+            status={version.preflightStatus}
+            versionLabel={label}
+            fetchExcerpt={Boolean(version.isDefault)}
+          />
           {activation && (
             <Typography
               sx={{ typography: "s3", color: "status.warning.fg", mt: 0.5 }}
@@ -192,6 +200,7 @@ function AgentVersionRow({
   );
 }
 AgentVersionRow.propTypes = {
+  agentId: PropTypes.string,
   version: PropTypes.object.isRequired,
   busy: PropTypes.bool,
   canEdit: PropTypes.bool,
@@ -244,6 +253,7 @@ DiscardConfirm.propTypes = {
 // environment nudge on the version that raised it.
 export default function AgentVersionsPanel({ env }) {
   const envId = env?.id;
+  const agentId = env?.testSubject?.id || null;
   const enabled = Boolean(env?.versioning?.enabled);
   const { data, isLoading, error } = useEnvironmentVersions(envId, {
     enabled,
@@ -316,6 +326,7 @@ export default function AgentVersionsPanel({ env }) {
       />
       <AgentCredentials
         envId={envId}
+        agentId={agentId}
         defaultVersion={defaultVersion}
         versions={versions}
       />
@@ -337,6 +348,7 @@ export default function AgentVersionsPanel({ env }) {
               return (
                 <Box key={version.id}>
                   <AgentVersionRow
+                    agentId={agentId}
                     version={version}
                     busy={busy}
                     canEdit={canEdit}
@@ -417,6 +429,9 @@ export default function AgentVersionsPanel({ env }) {
 AgentVersionsPanel.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
+    testSubject: PropTypes.shape({
+      id: PropTypes.string,
+    }),
     versioning: PropTypes.shape({
       enabled: PropTypes.bool,
       nudges_enabled: PropTypes.bool,

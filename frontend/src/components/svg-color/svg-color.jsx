@@ -3,7 +3,19 @@ import { forwardRef, useEffect, useRef } from "react";
 import { mergeRefs } from "src/utils/mergeRefs";
 import PropTypes from "prop-types";
 
+/**
+ * Other props go to the underlying span.
+ * @typedef {{
+ *   src?: string,
+ *   width?: number | string,
+ *   sx?: object,
+ *   className?: string,
+ *   [key: string]: any,
+ * }} SvgColorProps
+ */
+
 // Design system: icons default to 16px. Illustrations pass their own size.
+/** @type {import("react").ForwardRefExoticComponent<SvgColorProps & import("react").RefAttributes<HTMLSpanElement>>} */
 const SvgColor = forwardRef(({ src, width = 16, sx, className, ...other }, ref) => {
   const nodeRef = useRef(null);
 

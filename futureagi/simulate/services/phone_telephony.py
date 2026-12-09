@@ -67,6 +67,53 @@ def uses_platform_phone_telephony(payload: Mapping[str, Any]) -> bool:
     )
 
 
+# Connectors whose simulated caller joins the platform LiveKit project: a phone target
+# is dialled over its SIP trunk, and a Vapi or Retell voice agent is reached from a
+# room on it. A LiveKit target brings its own server; chat connectors place no call.
+_PLATFORM_TELEPHONY_CONNECTORS = frozenset({"phone", "vapi", "retell"})
+PLATFORM_TELEPHONY_PAUSED = "platform_telephony_paused"
+PLATFORM_TELEPHONY_PAUSED_MESSAGE = (
+    "Phone and voice-provider simulations are paused for maintenance; try again later."
+)
+
+
+def needs_platform_telephony(
+    payload: Mapping[str, Any], connector: str | None = None
+) -> bool:
+    """Return whether a hosted job's calls would use the platform LiveKit project.
+
+    ``connector`` is the job's resolved connector (``auto`` already resolved from its
+    credential names); without one, the payload's own connector is read.
+    """
+
+    if connector is None:
+        agent = payload.get("agent")
+        connector = agent.get("connector") if isinstance(agent, Mapping) else None
+    if str(connector or "").strip().lower() in _PLATFORM_TELEPHONY_CONNECTORS:
+        return True
+    # A Vapi or Retell number is dialled like a phone target; covered above by its
+    # connector, and kept here so the two rules cannot drift apart.
+    return uses_platform_phone_telephony(payload)
+
+
+def refuse_while_platform_telephony_paused(
+    payload: Mapping[str, Any], connector: str | None = None
+) -> None:
+    """Refuse a job that needs platform telephony while the operator has paused it."""
+
+    if not getattr(settings, "HARNESS_PLATFORM_TELEPHONY_PAUSED", False):
+        return
+    if not needs_platform_telephony(payload, connector):
+        return
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    raise HostedHarnessError(
+        PLATFORM_TELEPHONY_PAUSED,
+        PLATFORM_TELEPHONY_PAUSED_MESSAGE,
+        status_code=503,
+    )
+
+
 def sandbox_phone_telephony(payload: Mapping[str, Any]) -> dict[str, str]:
     """The platform telephony values one hosted job's sandbox needs, and no others.
 

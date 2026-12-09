@@ -1048,7 +1048,8 @@ def validate_github_source(
     if found is None or found.status == "not_found":
         raise HostedHarnessError(
             "github_repository_not_found",
-            "That GitHub repository wasn't found; check its name and that it's public",
+            "That GitHub repository wasn't found. Check the name, and for private"
+            " repositories confirm the Future AGI GitHub App has access to it.",
             status_code=422,
         )
     if found.status != "ok":

@@ -13,11 +13,14 @@ differ.
 """
 
 import faulthandler
+import fcntl
 import hashlib
 import json
 import os
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
@@ -36,6 +39,24 @@ def receipt_nodeid(nodeid, full_nodeids):
     return nodeid if full_nodeids else nodeid[:SHOWN_ID_LENGTH]
 
 
+# tfc/settings/xdist_isolation.py gives pytest-xdist worker gwN the ClickHouse
+# database <base>_gwN and records <base> in this variable.
+XDIST_BASE_CH_DATABASE = "FI_XDIST_BASE_CH_DATABASE"
+
+
+def worker_neutral_reason(reason, environ=os.environ):
+    """A skip reason as one process words it: <base>, not the worker's <base>_gwN.
+
+    A runtime-skip rule (runtime-skips.json) then matches the same exact text in
+    both modes. Outside xdist no base is recorded and the reason is unchanged.
+    """
+    base = environ.get(XDIST_BASE_CH_DATABASE)
+    database = environ.get("CH25_DATABASE")
+    if base and database and database != base:
+        return reason.replace(database, base)
+    return reason
+
+
 def record(nodeids, path, *, full_nodeids=False):
     """One line per collected test, in collection order; no line for no test."""
     with open(path, "w", encoding="utf-8", errors="surrogateescape") as out:
@@ -50,6 +71,8 @@ def pytest_addoption(parser):
     parser.addoption("--ci-collected-ids", metavar="PATH")
     parser.addoption("--ci-eligible-ids", metavar="PATH")
     parser.addoption("--ci-terminal-ids", metavar="PATH")
+    # Full ids of the tests that failed, for the shard's one retry.
+    parser.addoption("--ci-failed-ids", metavar="PATH")
     # The overlay hashes complete IDs from private local receipts. The shared
     # shard receipts retain their bounded display text and existing format.
     parser.addoption("--ci-full-nodeids", action="store_true")
@@ -61,6 +84,13 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
+    # workerinput, not PYTEST_XDIST_WORKER: a pytest a test starts inherits the
+    # variable, and must not wait for the lock its parent holds.
+    if workerinput := getattr(config, "workerinput", None):
+        config.pluginmanager.register(
+            ExclusiveTests(xdist_lock_path(workerinput["testrunuid"])),
+            "ci-exclusive-tests",
+        )
     if (timeout := config.getoption("--ci-test-timeout")) is not None:
         config.pluginmanager.register(
             HangWatchdog(
@@ -79,13 +109,18 @@ def pytest_configure(config):
         config.pluginmanager.register(
             TerminalRecorder(path, full_nodeids=config.getoption("--ci-full-nodeids"))
         )
+    if path := config.getoption("--ci-failed-ids"):
+        config.pluginmanager.register(FailedIds(path))
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
     # tryfirst: before -m and pytest-split deselect anything.
     path = config.getoption("--ci-collected-ids")
-    if path:
+    # Under pytest-xdist every worker collects the same ids (xdist checks);
+    # worker gw0 alone writes them.
+    worker = getattr(config, "workerinput", {}).get("workerid", "gw0")
+    if path and worker == "gw0":
         record(
             (item.nodeid for item in items),
             path,
@@ -220,6 +255,51 @@ def load_timeout_overrides(path):
     return {nodeid: float(seconds) for nodeid, seconds in data.items()}
 
 
+def xdist_lock_path(testrunuid):
+    """The lock file the workers of one pytest-xdist run share."""
+    return os.path.join(tempfile.gettempdir(), f"ci-xdist-{testrunuid}.lock")
+
+
+@contextmanager
+def hold_test_lock(path, *, exclusive):
+    """Hold the run's test lock while one test runs on this xdist worker.
+
+    Every test holds it shared; an exclusive test holds it alone, so it runs
+    while no other worker runs a test. flock gives a waiting exclusive lock no
+    priority over new shared ones, so each test first passes a gate: an
+    exclusive test keeps the gate while it waits and runs, and the other
+    workers finish their current test, then wait at the gate. Closing the files
+    releases both locks, also when the process dies.
+    """
+    with open(f"{path}.gate", "a") as gate, open(path, "a") as tests:
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        fcntl.flock(tests, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        if not exclusive:
+            fcntl.flock(gate, fcntl.LOCK_UN)
+        yield
+
+
+class ExclusiveTests:
+    """Under pytest-xdist, runs each `exclusive` test while no other worker runs one.
+
+    For tests whose deadlines or page budgets do not hold under the CPU and
+    ClickHouse load of the other workers. The `serial` xdist group only keeps
+    tests on one worker, and needs --dist loadgroup. Registered on xdist
+    workers only, so one process and the shard's -n 0 retry never wait.
+    """
+
+    def __init__(self, path):
+        self.path = path
+
+    # Outermost: the wait is outside the HangWatchdog's limit and outside the
+    # setup, call and teardown durations.
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_protocol(self, item, nextitem):
+        exclusive = item.get_closest_marker("exclusive") is not None
+        with hold_test_lock(self.path, exclusive=exclusive):
+            return (yield)
+
+
 class HangWatchdog:
     """Ends the process, with every thread's stack, when one test runs too long.
 
@@ -314,6 +394,7 @@ class TerminalRecorder:
         self.path = path
         self.full_nodeids = full_nodeids
         self.phases = {}
+        self.worker = False
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_makereport(self, item, call):
@@ -335,15 +416,28 @@ class TerminalRecorder:
                 else "runtime-skip"
             )
         report.ci_terminal_status = status
+        if status == "runtime-skip":
+            # Worded here, in the process that ran the test: under xdist the
+            # controller does not know the worker's database.
+            reason = report.longrepr
+            report.ci_skip_reason = worker_neutral_reason(
+                str(reason[-1] if isinstance(reason, tuple) else reason)
+            )
+
+    def pytest_sessionstart(self, session):
+        # Under pytest-xdist the controller receives every worker's reports,
+        # with ci_terminal_status set by the worker; only the controller writes.
+        self.worker = hasattr(session.config, "workerinput")
 
     def pytest_runtest_logreport(self, report):
+        if self.worker:
+            return
         # Pytest 9 emits a call report for each unittest.subTest as well as
         # the item's own call. Only the latter completes the item's protocol.
         phases = self.phases.setdefault(report.nodeid, [])
         phase = [report.when, report.ci_terminal_status]
         if report.ci_terminal_status == "runtime-skip":
-            reason = report.longrepr
-            phase.append(str(reason[-1] if isinstance(reason, tuple) else reason))
+            phase.append(report.ci_skip_reason)
         if isinstance(report, SubtestReport):
             if report.ci_terminal_status != "passed":
                 phase[0] = "subtest"
@@ -363,3 +457,28 @@ class TerminalRecorder:
                     + "\n"
                 )
             del self.phases[report.nodeid]
+
+
+class FailedIds:
+    """Writes the full id of every test with a failed phase, once the session ends.
+
+    Backend CI re-runs these tests once in a new process (backend-ci.yml, Run
+    shard). The receipts cut long ids short, so they cannot name the tests to
+    re-run. A process the HangWatchdog ended never reaches the session's end and
+    writes no file, so a shard with tests that never ran is not retried.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self.failed = {}
+
+    def pytest_runtest_logreport(self, report):
+        if report.failed:
+            self.failed[report.nodeid] = None
+
+    def pytest_sessionfinish(self, session, exitstatus):
+        # Under pytest-xdist only the controller holds every worker's reports.
+        if hasattr(session.config, "workerinput"):
+            return
+        with open(self.path, "w", encoding="utf-8", errors="surrogateescape") as out:
+            out.writelines(f"{nodeid}\n" for nodeid in self.failed)

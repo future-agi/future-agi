@@ -384,10 +384,11 @@ eval is trusted with the data, such as a laptop or a single team. For installs
 shared by people who must not trust one another, set
 `COMPOSE_PROFILES=sandbox` in `.env` and run `./bin/install` again: every run
 then gets its own nsjail jail, with its own processes and a read-only view of
-the filesystem. It needs privileged containers. Like Distributed's
-`code-executor`, nsjail still allows network access, so keep code-eval
-authorship to people you trust with the databases on any install that holds
-sensitive data.
+the filesystem. It needs privileged containers. nsjail still allows network
+access, and in Standalone the sandbox shares the Compose network with Postgres
+and ClickHouse, so keep code-eval authorship to people you trust with the
+databases on any install that holds sensitive data. (Distributed's
+`code-executor` is on a network of its own; see below.)
 
 ### Distributed (at scale)
 
@@ -414,6 +415,31 @@ code-executor and the data stores on `127.0.0.1` (see
 [Host ports](https://docs.futureagi.com/docs/self-hosting/configuration/reference#host-ports)). Put a reverse proxy in front for HTTPS in
 any non-laptop deployment. For production on Compose, layer the
 [production overlay](deploy/README.md) on this file.
+
+`code-executor` runs on its own Compose network, `executor`
+(`<project>_executor`), which only the backend and the Temporal workers join
+besides it. Temporal and the data stores are only on the default network,
+which `code-executor` is not on. Code evals keep outbound access, so they can
+still fetch URLs, and reach whatever is published on the host's interfaces
+(the UI, API and gateway ports) as any other client would. On Linux Docker
+Engine the loopback-only ports (Temporal and the data stores) are not
+reachable from containers. On Docker Desktop and Colima the host can be
+reached from containers. `code-executor` maps `host.docker.internal` and
+`gateway.docker.internal` to itself, which only stops those names resolving
+to the host; it does not block the host's address, so Docker Desktop and
+Colima installs are not isolated this way. Run production on Linux Docker
+Engine, where the loopback ports stay host-only.
+
+Outbound access from code evals is not restricted: they can reach cloud
+metadata endpoints, listeners the host publishes on all interfaces
+(`0.0.0.0`), and anything else on the host's LAN or VPC. Restrict egress at the
+host or network level if your environment needs it.
+
+Upgrade note: code evals that called `host.docker.internal` (for example a
+model server on the host) now reach the `code-executor` container itself and
+fail; give them the host's address explicitly if they need it. A service you add
+in `docker-compose.override.yml` that sends code evals to `code-executor` must
+list `networks: [default, executor]`.
 
 An install made before Standalone existed ran this stack from
 `docker-compose.yml`. `./bin/install` recognises one by its volumes (MinIO,
@@ -1666,9 +1692,9 @@ The app then sends every code eval to it. See
 
 ### Code evals fail with `Code executor unavailable`
 
-Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
+Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`, or a worker added in `docker-compose.override.yml` that is not on the `executor` network), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
 
-If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
+If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted: code evals that fall back run inside the worker, with the worker's access to Temporal and the data stores, and without the `executor` network isolation. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
 
 ### `temporal-server` keeps restarting
 

@@ -459,6 +459,23 @@ def get_transcripts(
     }
 
 
+def _simulator_trace_ids(traces: list[dict]) -> set[str]:
+    """Ids of the trace rows whose spans carry a simulator call execution id.
+
+    Looked up per project, from each row's own ``project_id``: the same trace
+    id can exist in another project, whose spans must not decide this row. A
+    row without a project is not looked up.
+    """
+    by_project: dict[str, list[str]] = {}
+    for t in traces:
+        if t.get("project_id") is not None:
+            by_project.setdefault(str(t["project_id"]), []).append(str(t["id"]))
+    found: set[str] = set()
+    for project_id, trace_ids in sorted(by_project.items()):
+        found |= trace_ids_with_simulator_call_execution_id(project_id, trace_ids)
+    return found
+
+
 def _get_transcripts_from_trace_query(trace_query: QuerySet) -> dict[str, list[dict]]:
     """
     Get transcripts from a trace queryset.
@@ -471,13 +488,11 @@ def _get_transcripts_from_trace_query(trace_query: QuerySet) -> dict[str, list[d
     # ``span_attributes`` (PG JSONB). The 77 GB GIN that backed it was
     # dropped (see migration 0074); the lookup now goes to ClickHouse which
     # has the same data shredded into ``span_attr_str`` maps.
-    traces = list(trace_query.values("id", "input", "output"))
+    traces = list(trace_query.values("id", "input", "output", "project_id"))
     if not traces:
         return {}
 
-    simulator_trace_ids = trace_ids_with_simulator_call_execution_id(
-        str(t["id"]) for t in traces
-    )
+    simulator_trace_ids = _simulator_trace_ids(traces)
 
     return {
         str(t["id"]): [
@@ -563,18 +578,29 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
     # ``created_at`` so we can preserve the Coalesce fallback for traces
     # whose root span hasn't landed in CH yet (or never existed).
     traces = list(
-        trace_query.values("id", "session_id", "input", "output", "created_at")
+        trace_query.values(
+            "id", "session_id", "input", "output", "created_at", "project_id"
+        )
     )
 
     # Step 2 — bulk root-span start_time lookup in one CH query. Returns
     # {trace_id: start_time or None} — empty dict iff trace_ids is empty
-    # (per-trace None when the trace has no CH root span yet).
+    # (per-trace None when the trace has no CH root span yet). Pinned to the
+    # traces' own projects: the same trace id can exist in another project,
+    # whose earlier root span would otherwise decide this session's order.
+    # With no project to pin (an empty list reads every project), skip the
+    # CH read and keep the ``created_at`` fallback ordering.
     from tracer.services.clickhouse.v2 import get_reader
 
     trace_ids = [str(t["id"]) for t in traces]
-    if trace_ids:
+    project_ids = sorted(
+        {str(t["project_id"]) for t in traces if t.get("project_id") is not None}
+    )
+    if trace_ids and project_ids:
         with get_reader() as reader:
-            root_starts = reader.per_trace_root_span_start_times(trace_ids)
+            root_starts = reader.per_trace_root_span_start_times(
+                trace_ids, project_ids=project_ids
+            )
     else:
         root_starts = {}
 
@@ -605,9 +631,7 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
     # The has-key check used to run as a Django Exists() subquery against
     # ``span_attributes`` (PG JSONB). Now sourced from ClickHouse — see
     # migration 0074 / span_attribute_lookups.
-    simulator_trace_ids = trace_ids_with_simulator_call_execution_id(
-        str(t["id"]) for t in traces
-    )
+    simulator_trace_ids = _simulator_trace_ids(traces)
 
     sessions_map: dict[str, list[dict]] = {}
 
