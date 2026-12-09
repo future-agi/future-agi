@@ -200,8 +200,7 @@ from simulate.services.run_regrade import (
 )
 
 # Import Temporal activities (using @temporal_activity drop-in decorator)
-from simulate.services.run_reliability_v3 import scenario_summaries, trial_passes
-from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
+from simulate.services.run_reliability_v3 import run_verdict_summaries
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -6222,15 +6221,9 @@ class RunTestExecutionsView(APIView):
             receipt_outcomes = hosted_receipt_outcomes(
                 execution_ids, organization_id=user_organization.id
             )
-            specs = live_eval_specs_by_run_test(
-                {one.run_test_id for one in result_page or []}
+            trials, scenario_rollups, graded, _ = run_verdict_summaries(
+                list(result_page or [])
             )
-            trials = trial_passes(result_page or [], specs)
-            scenario_rollups = scenario_summaries(result_page or [], trials, specs)
-            # The pass rate the run's own page and compare show, so the list reads the same number.
-            from simulate.services.run_results_v3_page import graded_passes
-
-            graded = graded_passes(list(result_page or []))
             agent_turn_counts = {}
             chat_duration_map = {}
             if execution_ids:
