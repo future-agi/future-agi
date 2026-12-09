@@ -35,6 +35,7 @@ import {
   WORLD_ACTOR_SERIES,
 } from "./constants";
 import FunctionCallContent from "./FunctionCallContent";
+import { ACTIVITY_SHAPE, ActivityGroup, ActivityRow } from "./ActivityRow";
 import OtherPartyName from "./OtherPartyName";
 import CallParticipants from "./CallParticipants";
 import WorldActorAction from "./WorldActorAction";
@@ -634,6 +635,12 @@ const TranscriptView = ({
   enableTemporalFeatures = true,
   errorTurns = null,
   onOpenLogLine = null,
+  // Background activity (tool calls) of a traced call, if the host has any.
+  // It shows only under the All filter with an empty search, as rows beside
+  // the speech; it never becomes a turn, so metrics, filters, focus and
+  // playback ignore it. Without it the view renders exactly as before.
+  activity,
+  onSelectActivity,
 }) => {
   const colors = useSpeakerColors();
 
@@ -676,6 +683,42 @@ const TranscriptView = ({
       return true;
     });
   }, [turns, query, activeFilter]);
+
+  const showActivity =
+    !!activity?.length && activeFilter === "all" && !query.trim();
+
+  // Sort each activity row into one of three places:
+  //   - beforeTurn: index of a shown turn → rows placed just above it
+  //   - afterTurns: interleaved rows with no anchor, i.e. after the last turn
+  //   - ungrouped: rows that cannot sit between utterances, including any
+  //     whose anchor turn the list does not show, so none is dropped.
+  const { beforeTurn, afterTurns, ungrouped } = useMemo(() => {
+    const indexById = new Map();
+    filteredTurns.forEach((turn, i) => {
+      const id = String(turn.id);
+      if (!indexById.has(id)) indexById.set(id, i);
+    });
+    const placed = new Map();
+    const trailing = [];
+    const separate = [];
+    (activity || []).forEach((item) => {
+      if (!item.interleaved) {
+        separate.push(item);
+        return;
+      }
+      if (item.anchorTurnId == null) {
+        trailing.push(item);
+        return;
+      }
+      const at = indexById.get(String(item.anchorTurnId));
+      if (at === undefined) {
+        separate.push(item);
+        return;
+      }
+      placed.set(at, [...(placed.get(at) || []), item]);
+    });
+    return { beforeTurn: placed, afterTurns: trailing, ungrouped: separate };
+  }, [activity, filteredTurns]);
 
   // Which turn is currently playing based on currentTime?
   //
@@ -1036,6 +1079,16 @@ const TranscriptView = ({
         ) : (
           filteredTurns.map((turn, i) => (
             <React.Fragment key={turn.id}>
+              {showActivity &&
+                beforeTurn
+                  .get(i)
+                  ?.map((item) => (
+                    <ActivityRow
+                      key={item.key}
+                      item={item}
+                      onSelect={onSelectActivity}
+                    />
+                  ))}
               {!hideSilenceMarkers &&
                 turn.silenceBefore != null &&
                 turn.silenceBefore > 0.3 && (
@@ -1061,6 +1114,17 @@ const TranscriptView = ({
               />
             </React.Fragment>
           ))
+        )}
+        {showActivity &&
+          afterTurns.map((item) => (
+            <ActivityRow
+              key={item.key}
+              item={item}
+              onSelect={onSelectActivity}
+            />
+          ))}
+        {showActivity && (
+          <ActivityGroup items={ungrouped} onSelect={onSelectActivity} />
         )}
 
         {/* Follow playback pill — floats over the list when auto-scroll is
@@ -1124,6 +1188,8 @@ TranscriptView.propTypes = {
   embedded: PropTypes.bool,
   errorTurns: PropTypes.object,
   onOpenLogLine: PropTypes.func,
+  activity: PropTypes.arrayOf(ACTIVITY_SHAPE),
+  onSelectActivity: PropTypes.func,
 };
 
 export default TranscriptView;
