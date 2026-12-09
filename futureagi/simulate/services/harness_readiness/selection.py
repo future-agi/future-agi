@@ -71,7 +71,10 @@ from simulate.services.harness_scenario_needs import (
 from simulate.services.harness_starting_records import scenario_token
 from simulate.services.harness_versioning import validation
 from simulate.services.harness_versioning.read import version_refs
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    WORKER_ONLY_UNGRADABLE_MESSAGE,
+    HostedHarnessError,
+)
 
 Bucket = Literal["eligible", "blocked", "stale", "untested"]
 BUCKETS: tuple[Bucket, ...] = ("eligible", "blocked", "stale", "untested")
@@ -858,7 +861,11 @@ def _place_all(
                 {
                     "key": one.key,
                     "code": "scenario_ungradable",
-                    "reason": UNGRADABLE_REASON,
+                    "reason": (
+                        WORKER_ONLY_UNGRADABLE_MESSAGE
+                        if one.worker_only
+                        else UNGRADABLE_REASON
+                    ),
                 }
             )
         else:

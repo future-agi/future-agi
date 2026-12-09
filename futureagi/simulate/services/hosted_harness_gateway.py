@@ -139,10 +139,12 @@ from simulate.services.hosted_harness_diagnostics import (
     redaction_values,
 )
 from simulate.services.hosted_sandbox import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxProviderConfigurationError,
@@ -3175,13 +3177,22 @@ def _with_used_scenario_keys(
     document = dict(payload)
     if not isinstance(job, HostedHarnessJob):
         return document
+    owner = job.environment or job
+    rows = HostedHarnessScenario.all_objects.filter(job_id=owner.id).exclude(
+        scenario_key=""
+    )
+    if owner.environment_id is None and owner.state != HostedHarnessJob.State.COMPLETED:
+        # A build that never finished: an earlier attempt indexed these as it wrote them, and
+        # nothing ran them. The attempt starting now writes the suite again, so a case it writes
+        # under the same name is that case under its own key, not a copy under a numbered one.
+        rows = rows.exclude(
+            scenario__isnull=True,
+            dataset_row__isnull=True,
+            call_execution__isnull=True,
+        )
     metadata = dict(document.get("metadata") or {})
     metadata["used_scenario_keys"] = sorted(
-        set(
-            HostedHarnessScenario.all_objects.filter(job_id=(job.environment or job).id)
-            .exclude(scenario_key="")
-            .values_list("scenario_key", flat=True)
-        )
+        set(rows.values_list("scenario_key", flat=True))
     )
     document["metadata"] = metadata
     return document
@@ -5192,17 +5203,28 @@ class HostedHarnessGateway:
                 _hold_chat(attempt, _seed_hold_end(), dispatch_to=endpoint_base_url)
             # The last point a Stop can keep the guest from starting at all.
             ensure_launch_not_stopped(attempt)
-            command = sandbox.process.execute_session_command(
-                _ENTRYPOINT_SESSION,
-                SandboxCommandRequest(
-                    command=" && ".join(step.command for step in steps),
-                    env=authoring_exports,
-                    run_async=True,
-                    suppress_input_echo=True,
-                    # The suite's held-back cases sit in this sandbox; the agent must not read them.
-                    steps=tuple(steps),
-                ),
-            )
+            require_isolation = bool(
+                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
+            ) and any(step.harness for step in steps)
+            try:
+                command = sandbox.process.execute_session_command(
+                    _ENTRYPOINT_SESSION,
+                    SandboxCommandRequest(
+                        command=" && ".join(step.command for step in steps),
+                        env=authoring_exports,
+                        run_async=True,
+                        suppress_input_echo=True,
+                        # The suite's held-back cases sit in this sandbox; the agent must not read them.
+                        steps=tuple(steps),
+                        require_isolation=require_isolation,
+                    ),
+                )
+            except SandboxIsolationUnavailable as exc:
+                raise HostedHarnessError(
+                    SANDBOX_ISOLATION_UNAVAILABLE,
+                    "Sandbox isolation is unavailable on this runtime.",
+                    retryable=False,
+                ) from exc
             sandbox.fs.upload_file(
                 str(command.cmd_id).encode(), _ENTRYPOINT_COMMAND_ID_FILE
             )
