@@ -295,6 +295,7 @@ export default function ErrorFeedView() {
       >
         {/* Unmissable but calm Slack & email alert setup strip when no alerts are active */}
         {!alertsQuery.isLoading &&
+          !alertsQuery.isError &&
           activeAlertCount === 0 &&
           !alertBannerDismissed && (
             <Stack

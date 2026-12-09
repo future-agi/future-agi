@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 
+from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
 from django.db import transaction
@@ -549,17 +550,24 @@ def test_rule(*, rule_id, organization, workspace, user) -> dict:
         from tfc.utils.email import email_helper
         from tfc.utils.email_unsubscribe import ERROR_FEED_ALERTS
 
+        frontend_base = (
+            getattr(settings, "FRONTEND_BASE_URL", "")
+            or getattr(settings, "APP_BASE_URL", "")
+        ).rstrip("/")
+        template_data = {
+            "alert_name": rule.name,
+            "alert_message": (
+                f"This is a test notification for Error Feed alert rule '{rule.name}'."
+            ),
+            "alert_type": "Error Feed",
+        }
+        if frontend_base:
+            template_data["base_url"] = frontend_base
         try:
             email_helper(
                 mail_subject=f"[Test] Error Feed alert: {rule.name}",
                 template_name="alert_user.html",
-                template_data={
-                    "alert_name": rule.name,
-                    "alert_message": (
-                        f"This is a test notification for Error Feed alert rule '{rule.name}'."
-                    ),
-                    "alert_type": "Error Feed",
-                },
+                template_data=template_data,
                 to_email_list=email_recipients,
                 notification_category=ERROR_FEED_ALERTS,
                 unsubscribe_scope=str(rule.id),

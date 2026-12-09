@@ -126,13 +126,17 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
     latestSelectedRef.current = selectedValues;
   }, [selectedValues]);
 
+  const commitSelection = (next) => {
+    latestSelectedRef.current = next;
+    onChange(next);
+  };
+
   const toggleProject = (val) => {
     const current = latestSelectedRef.current;
     const next = current.includes(val)
       ? current.filter((v) => v !== val)
       : [...current, val];
-    latestSelectedRef.current = next;
-    onChange(next);
+    commitSelection(next);
   };
 
   const buttonLabel = useMemo(() => {
@@ -284,7 +288,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
               size="small"
               variant="text"
               onClick={() =>
-                onChange(filteredItems.map((opt) => opt.value))
+                commitSelection(filteredItems.map((opt) => opt.value))
               }
               sx={{ minWidth: 0, px: 0.5, py: 0, color: "primary.main" }}
             >
@@ -294,7 +298,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
               <Button
                 size="small"
                 variant="text"
-                onClick={() => onChange([])}
+                onClick={() => commitSelection([])}
                 sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
               >
                 Clear
@@ -339,7 +343,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
                     sx={{ p: 0.35 }}
                     tabIndex={-1}
                     disableRipple
-                    inputProps={{ "aria-hidden": true }}
+                    inputProps={{ "aria-hidden": true, tabIndex: -1 }}
                     onClick={(e) => {
                       e.stopPropagation();
                       toggleProject(opt.value);

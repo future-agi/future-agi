@@ -1,14 +1,16 @@
 """Unit coverage for Error Feed email + optional Slack alert destinations."""
 
-from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 import pytest
+from django.core import mail
 
 from integrations.models import (
     ConnectionStatus,
     IntegrationConnection,
     IntegrationPlatform,
 )
+from tfc.utils import email_unsubscribe as eu
 from tracer.models.feed_alert import (
     ErrorFeedAlertDelivery,
     ErrorFeedAlertRule,
@@ -129,9 +131,12 @@ class TestErrorFeedEmailAlerts:
             )
 
     def test_test_rule_sends_email_only_notification(
-        self, monkeypatch, organization, workspace, user, observe_project
+        self, monkeypatch, settings, organization, workspace, user, observe_project
     ):
         monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
+        settings.FRONTEND_BASE_URL = "https://ui.example.test"
+        settings.APP_BASE_URL = "https://api-fallback.example.test"
+        mail.outbox = []
         rule = ErrorFeedAlertRule.no_workspace_objects.create(
             organization=organization,
             workspace=workspace,
@@ -145,20 +150,31 @@ class TestErrorFeedEmailAlerts:
             slack_channel_name="",
             email_enabled=True,
             email_recipients=["alerts@example.com"],
+            cooldown_seconds=300,
         )
 
-        with patch("tfc.utils.email.email_helper") as send_email:
-            result = rules.test_rule(
-                rule_id=rule.id,
-                organization=organization,
-                workspace=workspace,
-                user=user,
-            )
+        result = rules.test_rule(
+            rule_id=rule.id,
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
 
         assert result == {"sent": True, "slack_ts": ""}
-        send_email.assert_called_once()
-        assert send_email.call_args.kwargs["to_email_list"] == ["alerts@example.com"]
-        assert send_email.call_args.kwargs["template_name"] == "alert_user.html"
+        assert len(mail.outbox) == 1
+        message = mail.outbox[0]
+        assert message.to == ["alerts@example.com"]
+        assert "[Test] Error Feed alert: Email test rule" in message.subject
+        html_body = message.alternatives[0][0]
+        assert "https://ui.example.test/dashboard/alerts" in html_body
+        assert "https://api-fallback.example.test" not in html_body
+        token = parse_qs(
+            urlparse(message.extra_headers["List-Unsubscribe"].strip("<>")).query
+        )["token"][0]
+        link = eu.read_token(token)
+        assert link is not None
+        assert link.category == eu.ERROR_FEED_ALERTS
+        assert link.scope == str(rule.id)
 
     def test_queue_and_deliver_both_slack_and_email(
         self,
@@ -169,6 +185,7 @@ class TestErrorFeedEmailAlerts:
         slack_connection,
         issue,
     ):
+        mail.outbox = []
         rule = ErrorFeedAlertRule.no_workspace_objects.create(
             organization=organization,
             workspace=workspace,
@@ -182,6 +199,7 @@ class TestErrorFeedEmailAlerts:
             slack_channel_name="incidents",
             email_enabled=True,
             email_recipients=["sre@example.com"],
+            cooldown_seconds=300,
         )
         events.record_issue_event(
             cluster=issue,
@@ -201,18 +219,21 @@ class TestErrorFeedEmailAlerts:
         assert {d.channel_id for d in deliveries} == {"C99999999", "email"}
 
         email_delivery = next(d for d in deliveries if d.channel_id == "email")
-        with patch("tfc.utils.email.email_helper") as send_email:
-            events._send_delivery(email_delivery.id)
+        events._send_delivery(email_delivery.id)
 
         email_delivery.refresh_from_db()
         assert email_delivery.status == FeedAlertDeliveryStatus.SENT
         assert email_delivery.sent_at is not None
-        send_email.assert_called_once()
-        assert send_email.call_args.kwargs["to_email_list"] == ["sre@example.com"]
-        assert (
-            send_email.call_args.kwargs["notification_category"] == "error_feed_alerts"
-        )
-        assert send_email.call_args.kwargs["unsubscribe_scope"] == str(rule.id)
+        assert len(mail.outbox) == 1
+        message = mail.outbox[0]
+        assert message.to == ["sre@example.com"]
+        token = parse_qs(
+            urlparse(message.extra_headers["List-Unsubscribe"].strip("<>")).query
+        )["token"][0]
+        link = eu.read_token(token)
+        assert link is not None
+        assert link.category == eu.ERROR_FEED_ALERTS
+        assert link.scope == str(rule.id)
 
     def test_create_rejects_over_recipient_cap_and_low_email_cooldown(
         self, monkeypatch, organization, workspace, user
@@ -251,14 +272,15 @@ class TestErrorFeedEmailAlerts:
             )
 
     def test_email_delivery_uses_frontend_base_url_and_rule_scoped_unsubscribe(
-        self, settings, organization, workspace, user, observe_project, issue
+        self,
+        api_client,
+        settings,
+        organization,
+        workspace,
+        user,
+        observe_project,
+        issue,
     ):
-        from urllib.parse import parse_qs, urlparse
-
-        from django.core import mail
-
-        from tfc.utils import email_unsubscribe as eu
-
         settings.FRONTEND_BASE_URL = "https://ui.example.test"
         settings.APP_BASE_URL = "https://api-fallback.example.test"
         mail.outbox = []
@@ -301,6 +323,9 @@ class TestErrorFeedEmailAlerts:
                 "https://ui.example.test/dashboard/error-feed/EMAIL-ALERT-1"
                 in message.body
             )
+            html_body = message.alternatives[0][0]
+            assert "https://ui.example.test/dashboard/alerts" in html_body
+            assert "https://api-fallback.example.test" not in html_body
             header = message.extra_headers["List-Unsubscribe"]
             token = parse_qs(urlparse(header.strip("<>")).query)["token"][0]
             link = eu.read_token(token)
@@ -313,19 +338,54 @@ class TestErrorFeedEmailAlerts:
             urlparse(first_msg.extra_headers["List-Unsubscribe"].strip("<>")).query
         )["token"][0]
         link = eu.read_token(token)
+        assert link is not None
         assert eu.is_subscribed(link) is True
-        assert eu.set_subscribed(link, False) == eu.CHANGED
+
+        confirm = api_client.get(eu.PAGE_PATH, {"token": token})
+        assert confirm.status_code == 200
+        assert b"Frontend URL + Unsubscribe" in confirm.content
+
+        unsub = api_client.post(
+            f"{eu.PAGE_PATH}?token={token}",
+            {"List-Unsubscribe": "One-Click"},
+            format="multipart",
+        )
+        assert unsub.status_code == 200
         assert eu.is_subscribed(link) is False
-        assert eu.set_subscribed(link, True) == eu.REFUSED
         rule.refresh_from_db()
         assert rule.email_recipients == ["b@example.com"]
 
+        resub = api_client.post(
+            f"{eu.PAGE_PATH}?token={token}",
+            {"action": "resubscribe"},
+            format="multipart",
+        )
+        assert resub.status_code == 200
+        assert b"Can't resubscribe" in resub.content
+        rule.refresh_from_db()
+        assert rule.email_recipients == ["b@example.com"]
+
+        rule.deleted = True
+        rule.save(update_fields=["deleted"])
+        gone = api_client.get(eu.PAGE_PATH, {"token": token})
+        assert gone.status_code == 200
+        assert b"Alert rule deleted" in gone.content
+
     def test_test_endpoint_is_rate_throttled(
-        self, monkeypatch, auth_client, organization, workspace, user, observe_project
+        self,
+        monkeypatch,
+        settings,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        observe_project,
     ):
         from django.core.cache import cache
 
         cache.clear()
+        mail.outbox = []
+        settings.FRONTEND_BASE_URL = "https://ui.example.test"
         monkeypatch.setattr(rules, "check_ee_feature", lambda *args, **kwargs: None)
         rule = ErrorFeedAlertRule.no_workspace_objects.create(
             organization=organization,
@@ -342,17 +402,20 @@ class TestErrorFeedEmailAlerts:
             email_recipients=["alerts@example.com"],
             cooldown_seconds=300,
         )
-        with patch("tfc.utils.email.email_helper") as send_email:
-            statuses = [
-                auth_client.post(
-                    f"/tracer/alerts/error_feed/{rule.id}/test/", {}, format="json"
-                ).status_code
-                for _ in range(6)
-            ]
+        statuses = [
+            auth_client.post(
+                f"/tracer/alerts/error_feed/{rule.id}/test/", {}, format="json"
+            ).status_code
+            for _ in range(6)
+        ]
         assert statuses[:5] == [200, 200, 200, 200, 200]
         assert statuses[5] == 429
-        assert send_email.call_count == 5
-        assert (
-            send_email.call_args.kwargs["notification_category"] == "error_feed_alerts"
-        )
-        assert send_email.call_args.kwargs["unsubscribe_scope"] == str(rule.id)
+        assert len(mail.outbox) == 5
+        last_msg = mail.outbox[-1]
+        token = parse_qs(
+            urlparse(last_msg.extra_headers["List-Unsubscribe"].strip("<>")).query
+        )["token"][0]
+        link = eu.read_token(token)
+        assert link is not None
+        assert link.category == eu.ERROR_FEED_ALERTS
+        assert link.scope == str(rule.id)

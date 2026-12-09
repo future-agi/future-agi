@@ -325,14 +325,17 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
                 + (f" · Inspect: {issue_url}" if issue_url else "")
             )
             try:
+                template_data = {
+                    "alert_name": rule.name,
+                    "alert_message": alert_message,
+                    "alert_type": "Error Feed",
+                }
+                if frontend_base:
+                    template_data["base_url"] = frontend_base
                 email_helper(
                     mail_subject=f"[Error Feed · {severity.upper()}] {title}",
                     template_name="alert_user.html",
-                    template_data={
-                        "alert_name": rule.name,
-                        "alert_message": alert_message,
-                        "alert_type": "Error Feed",
-                    },
+                    template_data=template_data,
                     to_email_list=recipients,
                     notification_category=ERROR_FEED_ALERTS,
                     unsubscribe_scope=str(rule.id),

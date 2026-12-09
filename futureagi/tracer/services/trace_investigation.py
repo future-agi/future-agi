@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.conf import settings
@@ -871,6 +872,24 @@ def _publication_receipt(
     }
 
 
+def _extract_finding_omega_fields(
+    row: Mapping[str, Any],
+) -> tuple[str | None, str | None, dict[str, Any] | None]:
+    raw_rca = row.get("rca")
+    rca_payload = dict(raw_rca) if isinstance(raw_rca, Mapping) and raw_rca else None
+    raw_severity = row.get("severity")
+    if not raw_severity and rca_payload is not None:
+        raw_severity = rca_payload.get("severity")
+    finding_severity = (
+        raw_severity if isinstance(raw_severity, str) and raw_severity else None
+    )
+    raw_title = row.get("title")
+    if not raw_title and rca_payload is not None:
+        raw_title = rca_payload.get("title")
+    finding_title = raw_title if isinstance(raw_title, str) and raw_title else None
+    return finding_severity, finding_title, rca_payload
+
+
 def _persist_investigation_details(
     report: TraceInvestigationReport, result: Mapping[str, object]
 ) -> None:
@@ -951,12 +970,8 @@ def _persist_investigation_details(
         requirement_id = row.get("requirement_id")
         if requirement_id is not None and requirement_id not in checks:
             raise InvestigationConflict("unknown finding requirement_id")
-        rca_payload = row.get("rca") or None
-        finding_severity = row.get("severity") or (
-            rca_payload.get("severity") if isinstance(rca_payload, dict) else None
-        )
-        finding_title = row.get("title") or (
-            rca_payload.get("title") if isinstance(rca_payload, dict) else None
+        finding_severity, finding_title, rca_payload = _extract_finding_omega_fields(
+            row
         )
         findings[finding_id] = TraceInvestigationFinding(
             id=uuid.uuid5(report.id, finding_id),
@@ -970,8 +985,8 @@ def _persist_investigation_details(
             group_label=row.get("group_label"),
             fix_layer=row.get("fix_layer"),
             confidence=row.get("confidence"),
-            severity=finding_severity or None,
-            title=finding_title or None,
+            severity=finding_severity,
+            title=finding_title,
             rca=rca_payload,
             requirement=checks.get(requirement_id),
         )

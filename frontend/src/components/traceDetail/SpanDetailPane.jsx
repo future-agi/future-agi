@@ -2199,28 +2199,19 @@ const SpanDetailPane = ({
               spacing={0.25}
               sx={{ minWidth: 0 }}
             >
-              <CustomTooltip
-                show={Boolean(span.id)}
-                title={span.id || ""}
-                placement="bottom"
-                arrow
-                size="small"
-                type="black"
+              <Typography
+                variant="caption"
+                noWrap
+                title={span.id || undefined}
+                sx={{
+                  fontFamily: "monospace",
+                  color: "text.secondary",
+                  fontSize: 12,
+                  minWidth: 0,
+                }}
               >
-                <Typography
-                  variant="caption"
-                  noWrap
-                  title={span.id || undefined}
-                  sx={{
-                    fontFamily: "monospace",
-                    color: "text.secondary",
-                    fontSize: 12,
-                    minWidth: 0,
-                  }}
-                >
-                  {compactSpanId(span.id)}
-                </Typography>
-              </CustomTooltip>
+                {compactSpanId(span.id)}
+              </Typography>
               <IconButton
                 size="small"
                 aria-label="Copy span ID"
