@@ -589,7 +589,9 @@ def test_a_bucket_with_an_unknown_session_cost_is_unknown(metric_id, aggregate):
         f"CAST(NULL, 'Nullable(Float64)'), {aggregate}(session_total_cost)) AS value"
         in call.query
     )
-    points = {point["timestamp"]: point for point in result["data"]}
+    points = {
+        point["timestamp"].removesuffix("+00:00"): point for point in result["data"]
+    }
     assert points[day.isoformat()]["value"] is None
     assert points[day.isoformat()]["primary_traffic"] == 2
     assert points[(day + timedelta(days=1)).isoformat()]["value"] == 0.75
@@ -605,7 +607,9 @@ def test_a_null_token_value_is_never_published_as_unknown():
 
     result = _read(analytics, "total_tokens")
 
-    points = {point["timestamp"]: point for point in result["data"]}
+    points = {
+        point["timestamp"].removesuffix("+00:00"): point for point in result["data"]
+    }
     assert points[day.isoformat()]["value"] == 0.0
 
 
