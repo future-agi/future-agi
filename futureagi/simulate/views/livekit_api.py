@@ -1008,7 +1008,9 @@ class LiveCallListenerTokenView(APIView):
         # and the scope of the lookup.
         user_organization = getattr(request, "organization", None)
         if user_organization is None:
-            refused: Response = self.gm.not_found("Call not found")
+            refused: Response = self.gm.forbidden_response(
+                "No organization for this request."
+            )
             return refused
         denial = voice_sim_gate_response(user_organization)
         if denial is not None:

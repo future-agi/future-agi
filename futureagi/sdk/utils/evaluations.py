@@ -696,9 +696,11 @@ def _run_protect(
         from model_hub.services.eval_template_as_of import template_as_of_version
 
         eval_template = EvalTemplate.no_workspace_objects.get(eval_id=eval_id)
+        # One organization resolves the version, runs and bills the check.
+        organization = _evaluation_organization(user)
         if build_from_version_enabled():
             resolved_version = eval_instance_module.resolve_version(
-                eval_template, organization=getattr(user, "organization", None)
+                eval_template, organization=organization
             )
             eval_template = template_as_of_version(eval_template, resolved_version)
 
@@ -711,7 +713,6 @@ def _run_protect(
                 protect_inputs[rk] = input_text
         protect_inputs["call_type"] = "protect_flash" if protect_flash else "protect"
 
-        organization = _evaluation_organization(user)
         api_call_log_row = _log_and_deduct_cost_for_standalone_eval(
             user,
             eval_template,
