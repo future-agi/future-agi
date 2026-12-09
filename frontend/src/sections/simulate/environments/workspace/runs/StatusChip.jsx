@@ -25,9 +25,9 @@ function SquareDot() {
       component="span"
       data-testid="square-dot"
       sx={{
-        width: 8,
-        height: 8,
-        borderRadius: "2px",
+        width: 6,
+        height: 6,
+        borderRadius: "1.5px",
         flexShrink: 0,
         bgcolor: "status.neutral.solid",
       }}
@@ -46,6 +46,10 @@ export default function StatusChip({ status, label, tip, attention }) {
   const badge = (
     <StatusBadge
       status={key}
+      // Every status sits in a tinted box. The badge's own default draws grey
+      // states as a bare dot, which left Completed, Queued and Cancelled
+      // looking unlike Running or Failed in the same column.
+      variant="badge"
       label={label ?? known?.label}
       icon={SQUARE_DOT_STATUSES.has(status) ? <SquareDot /> : undefined}
       role={

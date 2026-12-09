@@ -34,7 +34,7 @@ describe("StatusChip", () => {
 
   it("keeps a clean finished run grey and tints one with unfinished calls amber", () => {
     const { rerender } = renderChip({ status: "finished" });
-    const dotOf = () => screen.getByText("Completed").closest("span");
+    const dotOf = () => screen.getByText("Completed").parentElement;
     const clean = getComputedStyle(dotOf()).color;
     rerender(
       <ThemeProvider theme={createTheme()}>
