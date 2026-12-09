@@ -150,11 +150,12 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		}
 	}
 
-	// Note: provider ACL (CanAccessProvider) is not checked here because
-	// the auth plugin runs before provider resolution. Provider-level access
-	// control is enforced after routing resolves the provider.
+	// Check the routed provider ID. Internal service keys may use any routed provider.
+	if rc.Provider != "" && apiKey.KeyType != "internal" && !apiKey.CanAccessProvider(rc.Provider) {
+		return pipeline.ResultError(models.ErrForbidden("API key does not have access to provider: " + rc.Provider))
+	}
 
-	// Store allowed providers for downstream enforcement after routing.
+	// Keep the list for provider choices made later in the request.
 	if len(apiKey.AllowedProviders) > 0 {
 		rc.Metadata["auth_allowed_providers"] = strings.Join(apiKey.AllowedProviders, ",")
 	}
