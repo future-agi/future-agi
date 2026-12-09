@@ -2,7 +2,130 @@ import { getExactAggregationReadState } from "src/utils/queryReadState";
 
 export const DEFAULT_DECIMALS = 2;
 
-export const getDashboardMetricSeriesState = (metrics = []) => {
+// Eval score distribution. The query returns equal-width score buckets for one
+// numeric trace eval; these helpers mirror the backend's rules for that query.
+export const DISTRIBUTION_CHART_TYPE = "distribution";
+export const DISTRIBUTION_QUERY_MODE = "distribution";
+
+const DISTRIBUTION_OUTPUT_TYPES = new Set(["SCORE", "NUMERIC"]);
+const DISTRIBUTION_SOURCES = new Set(["traces", "both", "all"]);
+
+export const isDistributionQuery = (queryConfig) =>
+  queryConfig?.query_mode === DISTRIBUTION_QUERY_MODE;
+
+export const isDistributionMetric = (metric) => {
+  const type = metric?.type || metric?.category;
+  // A missing output type is read as a score, as the backend does.
+  const outputType = String(
+    metric?.output_type || metric?.outputType || "SCORE",
+  ).toUpperCase();
+  return (
+    ["eval_metric", "evalMetric"].includes(type) &&
+    DISTRIBUTION_SOURCES.has(metric?.source || "traces") &&
+    DISTRIBUTION_OUTPUT_TYPES.has(outputType)
+  );
+};
+
+// Breakdowns count only once they have an id, as in the query that is sent.
+export const getDistributionConfigError = (metrics = [], breakdowns = []) => {
+  if (metrics.length !== 1) {
+    return "A score distribution needs exactly one eval metric.";
+  }
+  if (!isDistributionMetric(metrics[0])) {
+    return "A score distribution needs a trace eval with a numeric score.";
+  }
+  if (breakdowns.some((breakdown) => breakdown?.id)) {
+    return "A score distribution cannot be broken down. Remove the breakdown.";
+  }
+  return null;
+};
+
+// Buckets hold row counts, so the query always counts. A histogram covers the
+// whole time range in one, so it sends no granularity.
+export const buildDistributionQueryConfig = ({
+  granularity: _granularity,
+  ...queryConfig
+}) => ({
+  ...queryConfig,
+  query_mode: DISTRIBUTION_QUERY_MODE,
+  metrics: (queryConfig.metrics || []).map((metric) => ({
+    ...metric,
+    aggregation: "count",
+  })),
+});
+
+// Bucket edges arrive unrounded. Keep enough decimals to tell neighbouring
+// edges apart and drop the float noise past that.
+const formatBucketEdge = (value, width) => {
+  const decimals =
+    width > 0
+      ? Math.min(6, Math.max(0, Math.ceil(-Math.log10(width)) + 1))
+      : 6;
+  return String(Number(value.toFixed(decimals)));
+};
+
+export const formatDistributionBucketLabel = (point) => {
+  const start = Number(point?.bucket_start);
+  const end = Number(point?.bucket_end);
+  if (
+    point?.bucket_start == null ||
+    point?.bucket_end == null ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end)
+  ) {
+    return "Unknown range";
+  }
+  const width = end - start;
+  const from = formatBucketEdge(start, width);
+  return width > 0 ? `${from}–${formatBucketEdge(end, width)}` : from;
+};
+
+export const formatDistributionCount = (value) => {
+  const count = Number(value);
+  return Number.isFinite(count)
+    ? count.toLocaleString(undefined, { maximumFractionDigits: 0 })
+    : "-";
+};
+
+export const describeUnscoredEvaluations = (count) => {
+  const total = Number(count) || 0;
+  if (total <= 0) return null;
+  return total === 1
+    ? "1 evaluation without a numeric score is not shown."
+    : `${formatDistributionCount(total)} evaluations without a numeric score are not shown.`;
+};
+
+// When every score is equal the backend returns ten zero-width buckets with
+// all rows in the first. One bar at that score says the same thing without
+// ten identical labels.
+const toDistributionPoints = (data) => {
+  const points = data.map((point) => ({
+    x: formatDistributionBucketLabel(point),
+    y: point.value != null ? Number(point.value) : null,
+    bucketStart: point.bucket_start,
+    bucketEnd: point.bucket_end,
+  }));
+  const [first] = points;
+  const allAtOneScore =
+    points.length > 1 &&
+    points.every(
+      (point) =>
+        point.bucketStart === first.bucketStart &&
+        point.bucketEnd === first.bucketStart,
+    );
+  if (!allAtOneScore) return points;
+  return [
+    {
+      ...first,
+      y: points.reduce((total, point) => total + (point.y || 0), 0),
+    },
+  ];
+};
+
+export const getDashboardMetricSeriesState = (
+  metrics = [],
+  { distribution = false } = {},
+) => {
   const metricReadStates = (Array.isArray(metrics) ? metrics : []).map(
     (metric) => ({
       metric,
@@ -44,20 +167,24 @@ export const getDashboardMetricSeriesState = (metrics = []) => {
         aggregation: metric.aggregation,
         unit: metric.unit ?? "",
         breakdownName: metricSeries.name,
-        data: (metricSeries.data || []).map((point) => ({
-          x: new Date(point.timestamp).getTime(),
-          y: point.value != null ? Number(point.value) : null,
-          // Preserve advisory metadata only when present. Ordinary chart point
-          // shapes stay unchanged; persisted metric cards use the same series.
-          ...(Object.hasOwn(point, "ci_low") ||
-          Object.hasOwn(point, "ci_reason")
-            ? {
-                ci_low: point.ci_low,
-                ci_high: point.ci_high,
-                ci_reason: point.ci_reason,
-              }
-            : {}),
-        })),
+        // Distribution points carry score bucket bounds, not a timestamp.
+        data: distribution
+          ? toDistributionPoints(metricSeries.data || [])
+          : (metricSeries.data || []).map((point) => ({
+              x: new Date(point.timestamp).getTime(),
+              y: point.value != null ? Number(point.value) : null,
+              // Preserve advisory metadata only when present. Ordinary chart
+              // point shapes stay unchanged; persisted metric cards use the
+              // same series.
+              ...(Object.hasOwn(point, "ci_low") ||
+              Object.hasOwn(point, "ci_reason")
+                ? {
+                    ci_low: point.ci_low,
+                    ci_high: point.ci_high,
+                    ci_reason: point.ci_reason,
+                  }
+                : {}),
+            })),
       });
     }
   }

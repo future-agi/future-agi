@@ -383,7 +383,8 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                 "help_text": (
                     "Chart presentation. chart_type must be one of line, "
                     "stacked_line, column, stacked_column, bar, stacked_bar, pie, "
-                    "table, or metric."
+                    "table, metric, or distribution (a score histogram for a "
+                    "query_config with query_mode distribution)."
                 ),
             },
         }
@@ -401,10 +402,6 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
     def validate_query_config(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("query_config must be a JSON object.")
-        if value.get("query_mode") == "distribution":
-            raise serializers.ValidationError(
-                "query_mode distribution is preview-only until widgets can chart it."
-            )
         if value.get("metrics"):
             serializer = DashboardQuerySerializer(data=value)
             if not serializer.is_valid():
@@ -424,6 +421,7 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
             "pie",
             "table",
             "metric",
+            "distribution",
         )
         if "chart_type" in value and value["chart_type"] not in valid_types:
             raise serializers.ValidationError(

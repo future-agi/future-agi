@@ -223,26 +223,48 @@ class TestDistributionValidation:
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["query_mode"] == "distribution"
 
-    def test_saved_widgets_refuse_distribution_mode_but_preview_accepts_it(self):
+    def test_saved_widgets_and_preview_accept_a_distribution_chart(self):
         widget = {
             "name": "Scores",
             "position": 0,
             "width": 6,
             "height": 4,
             "query_config": self._QUERY,
-            "chart_config": {"chart_type": "column"},
+            "chart_config": {"chart_type": "distribution"},
         }
-        refused = DashboardWidgetSerializer(data=widget)
-        assert not refused.is_valid()
-        assert "distribution" in str(refused.errors["query_config"])
+        saved = DashboardWidgetSerializer(data=widget)
+        assert saved.is_valid(), saved.errors
+        assert saved.validated_data["query_config"]["query_mode"] == "distribution"
+        assert saved.validated_data["chart_config"]["chart_type"] == "distribution"
 
         time_series = {k: v for k, v in self._QUERY.items() if k != "query_mode"}
-        saved = DashboardWidgetSerializer(data={**widget, "query_config": time_series})
-        assert saved.is_valid(), saved.errors
+        unchanged = DashboardWidgetSerializer(
+            data={
+                **widget,
+                "query_config": time_series,
+                "chart_config": {"chart_type": "column"},
+            }
+        )
+        assert unchanged.is_valid(), unchanged.errors
 
         preview = DashboardPreviewQuerySerializer(data={"query_config": self._QUERY})
         assert preview.is_valid(), preview.errors
         assert preview.validated_data["query_config"]["query_mode"] == "distribution"
+
+    def test_saved_widgets_still_validate_the_distribution_query(self):
+        averaged = {**self._METRIC, "aggregation": "avg"}
+        widget = {
+            "name": "Scores",
+            "position": 0,
+            "width": 6,
+            "height": 4,
+            "query_config": {**self._QUERY, "metrics": [averaged]},
+            "chart_config": {"chart_type": "distribution"},
+        }
+        refused = DashboardWidgetSerializer(data=widget)
+
+        assert not refused.is_valid()
+        assert "query_mode" in str(refused.errors["query_config"])
 
     def test_omitted_mode_adds_no_key_to_the_validated_config(self):
         data = dict(self._QUERY)
