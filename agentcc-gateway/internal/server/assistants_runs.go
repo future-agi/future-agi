@@ -75,7 +75,7 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 	defer stream.Close()
 
 	h.setAgentccHeaders(w, rc)
-	forwardAssistantsHeaders(w, respHeaders)
+	forwardAssistantsHeaders(w, rc, respHeaders)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -171,6 +171,20 @@ func (h *Handlers) observeRun(ctx context.Context, rc *models.RequestContext, da
 		delete(rc.Metadata, key)
 	}
 	for key, value := range charge.Metadata {
+		switch key {
+		case models.MetadataVideoID, models.MetadataVideoSettlement, models.MetadataVideoCostUSD,
+			models.MetadataVideoGlobalScopes, models.MetadataVideoWire:
+			// A run is not a video request, so it carries none of the video
+			// lifecycle's keys: its spend is recorded as usual, whatever the
+			// stored charge holds.
+			continue
+		case "model_alias", "rbac_team":
+			// Neither belongs to a run: aliases are resolved only on the chat
+			// and Anthropic paths, and the team comes from key_team, which the
+			// budget prefers. A stored value cannot discount the run or move
+			// its spend to another team.
+			continue
+		}
 		rc.Metadata[key] = value
 	}
 	rc.UserID = charge.UserID
@@ -219,7 +233,7 @@ func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 // writeAssistantsResponse writes a relayed Assistants response.
 func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.RequestContext, respBody []byte, statusCode int, respHeaders http.Header) {
 	h.setAgentccHeaders(w, rc)
-	forwardAssistantsHeaders(w, respHeaders)
+	forwardAssistantsHeaders(w, rc, respHeaders)
 	w.Header().Set("Content-Type", "application/json")
 	if statusCode == 0 {
 		statusCode = http.StatusOK
@@ -228,10 +242,22 @@ func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.Req
 	w.Write(respBody)
 }
 
-func forwardAssistantsHeaders(w http.ResponseWriter, respHeaders http.Header) {
-	for _, key := range []string{"openai-organization", "openai-processing-ms", "openai-version", "x-request-id"} {
+// forwardAssistantsHeaders copies the upstream headers a client may see onto
+// a relayed Assistants or Vector Stores response. Headers that describe the
+// provider account (such as its organization) stay behind. The client gets
+// the gateway's request id as x-request-id; the upstream one is logged.
+func forwardAssistantsHeaders(w http.ResponseWriter, rc *models.RequestContext, respHeaders http.Header) {
+	for _, key := range []string{"openai-processing-ms", "openai-version"} {
 		if v := respHeaders.Get(key); v != "" {
 			w.Header().Set(key, v)
 		}
+	}
+	if upstreamID := respHeaders.Get("x-request-id"); upstreamID != "" {
+		slog.Debug("assistants upstream request id", "request_id", rc.RequestID, "upstream_request_id", upstreamID)
+	}
+	if rc.RequestID != "" {
+		w.Header().Set("x-request-id", rc.RequestID)
+	} else {
+		w.Header().Del("x-request-id")
 	}
 }

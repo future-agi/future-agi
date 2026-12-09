@@ -2382,6 +2382,26 @@ class TestFailureRecord:
             "Reported by the sandbox's failure record: spawn/spawn_failed (agent): exited 1"
         )
 
+    def test_unsupported_chat_ingress_settles_pairing_as_failed_not_unavailable(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness_gateway import FailureCause
+
+        environment = _pending(user, workspace, storage, "pv-chat-ingress-unsupported")
+        job = _start(environment).job
+        failure = _failure(
+            "runtime validation: environment: unsupported_chat_ingress: "
+            "interactive console REPL detected"
+        )
+        failure["cause"] = FailureCause.CHAT_INGRESS_UNSUPPORTED
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state="failed", failure=failure
+        )
+
+        assert validation.platform_failure(failure) is None
+        assert validation.finish_validation(job.id) == "failed"
+        assert _row(environment).state == "failed"
+
 
 class TestToolRoutingKept:
     def test_a_completed_check_keeps_the_observed_routing_on_its_bundle(
