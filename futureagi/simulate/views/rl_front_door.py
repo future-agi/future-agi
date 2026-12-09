@@ -67,10 +67,7 @@ def _playable(request, env_name: str | None) -> rl_sessions.Playable:
         session = rl_sessions.live_session(request, _sid(request))
         _session_environment(request, session, env_name)
         playable = rl_sessions.Playable.of_session(session)
-        lock_id, release_digest = rl_sessions.pin_from_request(request)
-        rl_sessions.verify_playable_pin(
-            playable, lock_id=lock_id, release_digest=release_digest
-        )
+        rl_sessions.verify_request_pin(request, playable)
         return playable
     return rl_sessions.resolve_playable(request, _named(request, env_name))
 
@@ -151,44 +148,19 @@ class TasksView(_OrsView):
 
 
 class ToolsView(_OrsView):
-    """The environment's tools: built locks answer from Platform before READY; ready
-    releases keep pure-relay behaviour until READY, when both relay to the sandbox."""
+    """The environment's tools: built locks answer from Platform before READY (falling back
+    to base relay semantics for legacy built locks with a live session); ready releases
+    keep pure-relay behaviour until READY, when both relay to the sandbox."""
 
     def get(self, request, env_name=None):
-        sid = _sid(request)
-        if sid:
-            session = rl_sessions.live_session(request, sid)
-            _session_environment(request, session, env_name)
-            playable = rl_sessions.Playable.of_session(session)
-            lock_id, release_digest = rl_sessions.pin_from_request(request)
-            rl_sessions.verify_playable_pin(
-                playable, lock_id=lock_id, release_digest=release_digest
-            )
-            if session.state == RlSession.State.READY:
-                fmt = request.GET.get("format")
-                return rl_sessions.relay(
-                    session,
-                    "GET",
-                    f"{playable.name}/tools",
-                    b"",
-                    accept=request.headers.get("Accept", "*/*"),
-                    query=urlencode({"format": fmt}) if fmt else "",
-                )
-            if playable.built_lock is None:
-                if session.state == RlSession.State.OPEN:
-                    raise HostedHarnessError(
-                        "episode_missing", "call /create first", status_code=400
-                    )
-                return rl_sessions.starting_response()
-        else:
-            # Resolve/pin first so bad env names (404) or X-Lock-Id mismatches (409)
-            # surface before the missing-session 400 on ready releases.
-            playable = _playable(request, env_name)
-            if playable.built_lock is None:
-                rl_sessions.live_session(request, "")
-        return JsonResponse(
-            rl_sessions.tools_listing(playable, request.GET.get("format"))
+        result = rl_sessions.tools_response(
+            request,
+            sid=_sid(request),
+            env_name=_named(request, env_name),
+            fmt=request.GET.get("format"),
+            accept=request.headers.get("Accept", "*/*"),
         )
+        return JsonResponse(result) if isinstance(result, dict) else result
 
 
 class CreateSessionView(_OrsView):
@@ -225,6 +197,9 @@ class PingView(_OrsView):
 
     def post(self, request):
         session = rl_sessions.live_session(request, _sid(request))
+        rl_sessions.verify_request_pin(
+            request, rl_sessions.Playable.of_session(session)
+        )
         if session.state != RlSession.State.READY:
             # No sandbox yet, so nothing there to keep alive.
             return JsonResponse({"status": "ok"})
@@ -238,6 +213,7 @@ class CreateView(_OrsView):
     def post(self, request):
         session = rl_sessions.live_session(request, _sid(request))
         playable = rl_sessions.Playable.of_session(session)
+        rl_sessions.verify_request_pin(request, playable)
         vetted = rl_sessions.check_create(_body(request), playable)
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
@@ -256,6 +232,9 @@ class DeleteView(_OrsView):
 
     def post(self, request):
         session = rl_sessions.session_of(request, _sid(request))
+        rl_sessions.verify_request_pin(
+            request, rl_sessions.Playable.of_session(session)
+        )
         if session.state == RlSession.State.READY:
             status, content, content_type = rl_sessions.relay_buffered(
                 session, "POST", "delete", b""
@@ -278,13 +257,15 @@ class EpisodeRelayView(_OrsView):
     def _relay(self, request, route, env_name=None):
         session = rl_sessions.live_session(request, _sid(request))
         _session_environment(request, session, env_name)
+        playable = rl_sessions.Playable.of_session(session)
+        rl_sessions.verify_request_pin(request, playable)
         if session.state == RlSession.State.OPEN:
             raise HostedHarnessError(
                 "episode_missing", "call /create first", status_code=400
             )
         if session.state != RlSession.State.READY:
             return rl_sessions.starting_response()
-        name = rl_sessions.Playable.of_session(session).name
+        name = playable.name
         # Only the tools listing takes a query, and only its format; nothing else reaches the sandbox.
         fmt = request.GET.get("format") if route in ("tools", "task_tools") else None
         return rl_sessions.relay(

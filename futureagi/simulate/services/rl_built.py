@@ -23,7 +23,6 @@ from typing import Any
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Q
 from minio.error import S3Error
 
 from simulate.models import HarnessAgentVersionRuntime
@@ -216,29 +215,35 @@ def _bundle_key(lock: HarnessLockedVersion) -> str:
     )
 
 
-def _unserved_key(lock: HarnessLockedVersion, bundle: str | None = None) -> str:
-    """One sandbox's answer holds for the lock and the sealed bundle the agent runs for it:
-    another agent's bundle can serve the same lock after an agent move."""
-    if bundle is None:
-        bundle = _bundle_key(lock)
-    return f"{_UNSERVED_CACHE}{lock.id}:{bundle}"
+def _unserved_key(lock: HarnessLockedVersion, digest: str | None = None) -> str:
+    """One sandbox's answer holds for the lock and the sealed bundle digest the agent runs
+    for it: another agent's bundle or a rebuilt digest gets its own cache entry."""
+    if digest is None:
+        digest, _ = active_bundle_identity(lock)
+    return f"{_UNSERVED_CACHE}{lock.id}:{digest}"
 
 
-def _tools_key(lock: HarnessLockedVersion, bundle: str | None = None) -> str:
-    if bundle is None:
-        bundle = _bundle_key(lock)
-    return f"{_TOOLS_CACHE}{lock.id}:{bundle}"
+def _tools_key(lock: HarnessLockedVersion, digest: str | None = None) -> str:
+    if digest is None:
+        digest, _ = active_bundle_identity(lock)
+    return f"{_TOOLS_CACHE}{lock.id}:{digest}"
 
 
-def _assembled_certify_data(
-    lock: HarnessLockedVersion, bundle: str
-) -> dict[str, Any] | None:
-    """Read pre-computed ``rl_certify_data`` from the READY bundle row (zero archive reads)."""
+def active_bundle_identity(
+    lock: HarnessLockedVersion,
+) -> tuple[str, dict[str, Any] | None]:
+    """The active ``bundle_digest`` and ``rl_certify_data`` for ``lock`` (zero archive reads).
+
+    Uses ``HarnessAssembledBundle.bundle_digest`` when a READY bundle row exists so in-place
+    rebuilds under the same ``assembly_key`` invalidate cached certify data immediately.
+    Falls back to ``assembly_key`` when no READY bundle row exists (legacy locks).
+    """
+    bundle = _bundle_key(lock)
     if not bundle:
-        return None
+        return "", None
     from simulate.models.harness_versioning import HarnessAssembledBundle
 
-    data = (
+    row = (
         HarnessAssembledBundle._base_manager.filter(
             job_id=lock.environment_id,
             assembly_key=bundle,
@@ -246,10 +251,14 @@ def _assembled_certify_data(
             deleted=False,
         )
         .order_by("-updated_at")
-        .values_list("rl_certify_data", flat=True)
+        .values("bundle_digest", "rl_certify_data")
         .first()
     )
-    return data if isinstance(data, dict) else None
+    if row is None:
+        return bundle, None
+    digest = row.get("bundle_digest") or bundle
+    data = row.get("rl_certify_data")
+    return str(digest), (data if isinstance(data, dict) else None)
 
 
 def _filter_unserved_to_lock(
@@ -263,7 +272,12 @@ def _filter_unserved_to_lock(
     return {str(k): str(v) for k, v in raw.items() if k in splits}
 
 
-def remember_unserved(lock: HarnessLockedVersion, unserved: Mapping[str, Any]) -> None:
+def remember_unserved(
+    lock: HarnessLockedVersion,
+    unserved: Mapping[str, Any],
+    *,
+    bundle_digest: str | None = None,
+) -> None:
     """Keep which of the lock's scenarios a sandbox said it cannot serve, each with why.
 
     Validates ``dict[str, str]`` shape, enforces a 1 MiB cap, filters to the lock's
@@ -287,10 +301,10 @@ def remember_unserved(lock: HarnessLockedVersion, unserved: Mapping[str, Any]) -
             )
             return
         filtered = _filter_unserved_to_lock(lock, unserved)
-        bundle = _bundle_key(lock)
-        cache.set(_unserved_key(lock, bundle), filtered, _UNSERVED_SECONDS)
+        digest = bundle_digest or active_bundle_identity(lock)[0]
+        cache.set(_unserved_key(lock, digest), filtered, _UNSERVED_SECONDS)
         HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
-            rl_unserved={"bundle": bundle, "unserved": filtered}
+            rl_unserved={"bundle_digest": digest, "unserved": filtered}
         )
     except Exception:
         logger.warning(
@@ -300,111 +314,60 @@ def remember_unserved(lock: HarnessLockedVersion, unserved: Mapping[str, Any]) -
         )
 
 
-def persist_certify_data(lock: HarnessLockedVersion) -> None:
-    """Copy ``rl_certify_data`` from the lock's matching READY bundle onto the lock row.
-
-    Best-effort on ``transaction.on_commit``: DB/cache errors log a warning and never fail lock creation.
-    """
-    try:
-        bundle = _bundle_key(lock)
-        data = _assembled_certify_data(lock, bundle)
-        if not isinstance(data, dict):
-            return
-        updates: dict[str, Any] = {}
-        raw_unserved = data.get("unserved")
-        if isinstance(raw_unserved, dict):
-            filtered = _filter_unserved_to_lock(lock, raw_unserved)
-            updates["rl_unserved"] = {"bundle": bundle, "unserved": filtered}
-            cache.set(_unserved_key(lock, bundle), filtered, _UNSERVED_SECONDS)
-        pt = data.get("published_tools")
-        if (
-            isinstance(pt, dict)
-            and isinstance(pt.get("tools"), list)
-            and isinstance(pt.get("speech_tool"), str)
-        ):
-            tools_payload = {
-                "tools": list(pt["tools"]),
-                "speech_tool": pt["speech_tool"],
-            }
-            updates["rl_published_tools"] = {"bundle": bundle, **tools_payload}
-            cache.set(_tools_key(lock, bundle), tools_payload, _TOOLS_SECONDS)
-        if updates:
-            HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
-                **updates
-            )
-    except Exception:
-        logger.warning(
-            "rl_built_persist_certify_data_failed",
-            lock_id=str(lock.id),
-            exc_info=True,
-        )
-
-
 def unserved(lock: HarnessLockedVersion) -> Mapping[str, str]:
     """The scenarios of this lock and bundle that cannot be served, with why.
 
-    Checks Redis first (so live sandbox ``remember_unserved`` reports win), then the lock's
-    persisted ``rl_unserved`` (when matching the active bundle), and finally the READY
-    ``HarnessAssembledBundle.rl_certify_data`` (warming Redis and filling the lock row if
-    absent or for a different bundle). Never reads archives.
+    Reads Redis first (so live sandbox ``remember_unserved`` reports win), then the lock's
+    persisted ``rl_unserved`` (when matching the active ``bundle_digest``), and finally the
+    READY ``HarnessAssembledBundle.rl_certify_data`` (warming only Redis; never writes DB on
+    GET and never reads archives).
     """
-    bundle = _bundle_key(lock)
-    cached = cache.get(_unserved_key(lock, bundle))
+    digest, data = active_bundle_identity(lock)
+    cached = cache.get(_unserved_key(lock, digest))
     if isinstance(cached, dict):
         return {str(k): str(v) for k, v in cached.items()}
     stored = lock.rl_unserved
     if (
         isinstance(stored, dict)
-        and stored.get("bundle") == bundle
+        and stored.get("bundle_digest") == digest
         and isinstance(stored.get("unserved"), dict)
     ):
         return {str(k): str(v) for k, v in stored["unserved"].items()}
-    data = _assembled_certify_data(lock, bundle)
     if isinstance(data, dict) and isinstance(data.get("unserved"), dict):
         filtered = _filter_unserved_to_lock(lock, data["unserved"])
-        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).filter(
-            Q(rl_unserved__isnull=True) | ~Q(rl_unserved__bundle=bundle)
-        ).update(rl_unserved={"bundle": bundle, "unserved": filtered})
-        cache.set(_unserved_key(lock, bundle), filtered, _UNSERVED_SECONDS)
+        cache.set(_unserved_key(lock, digest), filtered, _UNSERVED_SECONDS)
         return filtered
     return {}
 
 
 def published_tools(lock: HarnessLockedVersion) -> dict[str, Any]:
-    """The published tools and speech_tool name for a built lock, with zero archive reads."""
-    bundle = _bundle_key(lock)
-    cached = cache.get(_tools_key(lock, bundle))
-    if (
-        isinstance(cached, dict)
-        and isinstance(cached.get("tools"), list)
-        and isinstance(cached.get("speech_tool"), str)
-    ):
+    """The published tools and speech_tool name for a built lock, with zero archive or DB writes."""
+    digest, data = active_bundle_identity(lock)
+    cached = cache.get(_tools_key(lock, digest))
+    if assembly.valid_published_tools(cached):
         return cached
     stored = lock.rl_published_tools
     if (
         isinstance(stored, dict)
-        and stored.get("bundle") == bundle
-        and isinstance(stored.get("tools"), list)
-        and isinstance(stored.get("speech_tool"), str)
+        and stored.get("bundle_digest") == digest
+        and assembly.valid_published_tools(stored)
     ):
-        payload = {"tools": list(stored["tools"]), "speech_tool": stored["speech_tool"]}
-        cache.set(_tools_key(lock, bundle), payload, _TOOLS_SECONDS)
+        payload = {
+            "tools": [dict(tool) for tool in stored["tools"]],
+            "speech_tool": stored["speech_tool"],
+        }
+        cache.set(_tools_key(lock, digest), payload, _TOOLS_SECONDS)
         return payload
-    data = _assembled_certify_data(lock, bundle)
     pt = data.get("published_tools") if isinstance(data, dict) else None
-    if (
-        isinstance(pt, dict)
-        and isinstance(pt.get("tools"), list)
-        and isinstance(pt.get("speech_tool"), str)
-    ):
-        payload = {"tools": list(pt["tools"]), "speech_tool": pt["speech_tool"]}
-        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).filter(
-            Q(rl_published_tools__isnull=True) | ~Q(rl_published_tools__bundle=bundle)
-        ).update(rl_published_tools={"bundle": bundle, **payload})
-        cache.set(_tools_key(lock, bundle), payload, _TOOLS_SECONDS)
+    if assembly.valid_published_tools(pt):
+        payload = {
+            "tools": [dict(tool) for tool in pt["tools"]],
+            "speech_tool": pt["speech_tool"],
+        }
+        cache.set(_tools_key(lock, digest), payload, _TOOLS_SECONDS)
         return payload
     raise HostedHarnessError(
         "tools_not_cached",
-        "Tools listing is not available for this legacy lock; run Re-check (when the harness version is updated) or rebuild the environment, or open a session.",
+        "Tools listing is not available for this legacy lock; rebuild the environment, or open a session and call /tools once READY.",
         status_code=409,
     )

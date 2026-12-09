@@ -529,7 +529,7 @@ def _built_playable(request, env_name: str) -> Playable | None:
 
 
 def normalize_lock_id(raw: str | None) -> str | None:
-    """Normalize an ``X-Lock-Id`` header to lowercase canonical UUID, or refuse 409 ``lock_mismatch``."""
+    """Normalize an ``X-Lock-Id`` header to lowercase canonical UUID, or refuse 400 ``invalid_lock_id``."""
     value = (raw or "").strip()
     if not value:
         return None
@@ -537,9 +537,9 @@ def normalize_lock_id(raw: str | None) -> str | None:
         return str(uuid.UUID(value))
     except ValueError as exc:
         raise _refuse(
-            "lock_mismatch",
-            f"Environment is not on locked version {value!r}.",
-            409,
+            "invalid_lock_id",
+            f"Invalid X-Lock-Id header {value!r}.",
+            400,
         ) from exc
 
 
@@ -547,6 +547,35 @@ def pin_from_request(request) -> tuple[str | None, str | None]:
     lock_id = normalize_lock_id(request.headers.get("X-Lock-Id"))
     release_digest = (request.headers.get("X-Release-Digest") or "").strip() or None
     return lock_id, release_digest
+
+
+def verify_request_pin(request, playable: Playable) -> None:
+    lock_id, release_digest = pin_from_request(request)
+    verify_playable_pin(playable, lock_id=lock_id, release_digest=release_digest)
+
+
+def verify_lock_pin(request, lock: HarnessLockedVersion) -> None:
+    """Refuse 409 ``lock_mismatch`` when caller-pinned lock id or version digest differs."""
+    lock_id, release_digest = pin_from_request(request)
+    if lock_id is not None and str(lock.id).lower() != lock_id:
+        raise _refuse(
+            "lock_mismatch",
+            f"Lock {lock.id} does not match pinned lock {lock_id!r}.",
+            409,
+        )
+    if release_digest is not None:
+        env_digest = lock.environment_version.hash
+        suite_digest = lock.suite_version.hash
+        if release_digest not in (
+            env_digest,
+            suite_digest,
+            f"{env_digest}:{suite_digest}",
+        ):
+            raise _refuse(
+                "lock_mismatch",
+                f"Lock {lock.id} does not match pinned release digest {release_digest!r}.",
+                409,
+            )
 
 
 def verify_playable_pin(
@@ -1173,6 +1202,57 @@ def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
     }
 
 
+def tools_response(
+    request,
+    *,
+    sid: str | None,
+    env_name: str | None,
+    fmt: str | None,
+    accept: str = "*/*",
+):
+    """Serve ``GET /tools``: built locks answer from Platform before ``READY`` (falling
+    back to base relay semantics for legacy built locks with a live session), while ready
+    releases keep pure-relay answers until ``READY``, when both relay to the sandbox."""
+    if sid:
+        session = live_session(request, sid)
+        playable = Playable.of_session(session)
+        if env_name and env_name != playable.public_name:
+            raise _refuse(
+                "environment_not_found",
+                f"No environment named {env_name!r}.",
+                404,
+            )
+        verify_request_pin(request, playable)
+        if session.state == RlSession.State.READY:
+            from urllib.parse import urlencode
+
+            return relay(
+                session,
+                "GET",
+                f"{playable.name}/tools",
+                b"",
+                accept=accept,
+                query=urlencode({"format": fmt}) if fmt else "",
+            )
+        if playable.built_lock is not None:
+            try:
+                return tools_listing(playable, fmt)
+            except HostedHarnessError as exc:
+                if exc.code != "tools_not_cached":
+                    raise
+        if session.state == RlSession.State.OPEN:
+            raise HostedHarnessError(
+                "episode_missing", "call /create first", status_code=400
+            )
+        return starting_response()
+    # Resolve/pin first so bad env names (404) or X-Lock-Id mismatches (409)
+    # surface before the missing-session 400 on ready releases.
+    playable = resolve_playable(request, env_name)
+    if playable.built_lock is None:
+        live_session(request, "")
+    return tools_listing(playable, fmt)
+
+
 def close_session(session: RlSession) -> None:
     """`/delete_session`: the session records that it was closed; the sweep deletes its
     sandbox, so the trainer never waits on the provider."""
@@ -1369,9 +1449,11 @@ def _is_retryable_boot_error(exc: Exception, *, has_provider_ref: bool) -> bool:
     ):
         return False
     if isinstance(exc, hosted_sandbox.SandboxProviderError):
-        return exc.status_code is not None and (
-            exc.status_code == 429 or exc.status_code >= 500
-        )
+        if exc.status_code in (429, 503):
+            return True
+        if exc.status_code is not None and exc.status_code >= 500:
+            return has_provider_ref
+        return False
     if isinstance(exc, (requests.Timeout, requests.ConnectionError, TimeoutError)):
         # Client-side create timeouts before provider_ref is recorded cannot be cleaned up
         # because the provider has no list-by-label lookup.
@@ -1393,9 +1475,6 @@ def boot(session_id) -> None:
                 "environment_release",
                 "suite_release__environment",
             ).get(id=session_id)
-            built = session.locked_version is not None and rl_built.is_built(
-                session.locked_version
-            )
             try:
                 _boot(session, provider)
                 break
@@ -1419,13 +1498,7 @@ def boot(session_id) -> None:
                     BOOT_SECONDS
                     - (timezone.now() - current["boot_started_at"]).total_seconds()
                 )
-                needed = (
-                    backoff
-                    + provider.create_timeout_seconds
-                    + (BUILT_SERVE_SECONDS if built else 120)
-                    + _READY_TIMEOUT_SECONDS
-                    + 60
-                )
+                needed = backoff + _READY_TIMEOUT_SECONDS + 60
                 if remaining < needed:
                     logger.warning(
                         "rl_session_boot_retry_skipped_budget",
@@ -1499,6 +1572,11 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
     staged = _staged_archives(playable)
     # Resolved before a sandbox exists, so a secret that cannot be read starts none.
     built_lock = playable.built_lock
+    boot_bundle_digest = (
+        rl_built.active_bundle_identity(built_lock)[0]
+        if built_lock is not None
+        else None
+    )
     secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
     token = session.bearer()
     simulator_env = _platform_simulator_material()
@@ -1677,7 +1755,9 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
         )
     if built_lock is not None:
         unserved = served.json().get("unserved") or {}
-        rl_built.remember_unserved(built_lock, unserved)
+        rl_built.remember_unserved(
+            built_lock, unserved, bundle_digest=boot_bundle_digest
+        )
         if unserved:
             logger.info(
                 "rl_built_scenarios_not_served",
@@ -1706,6 +1786,9 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
 # --- relaying to the session's sandbox ---------------------------------------------------
 
 
+_ALK_ERROR_INSPECT_MAX_BYTES = 64 * 1024
+
+
 def _is_alk_ors_error(upstream: requests.Response) -> bool:
     """Whether a 503/504 came from ALK's own sandbox server rather than the provider edge."""
     if upstream.headers.get("X-ORS-Server") == "alk":
@@ -1715,8 +1798,34 @@ def _is_alk_ors_error(upstream: requests.Response) -> bool:
     )
     if content_type != "application/json" and not content_type.endswith("+json"):
         return False
+    raw_len = upstream.headers.get("Content-Length")
+    if raw_len is not None:
+        try:
+            if int(raw_len) > _ALK_ERROR_INSPECT_MAX_BYTES:
+                return False
+        except ValueError:
+            pass
     try:
-        body = upstream.json()
+        if getattr(upstream, "_content_consumed", False) or not hasattr(
+            upstream, "iter_content"
+        ):
+            raw = getattr(upstream, "content", b"") or b""
+            if len(raw) > _ALK_ERROR_INSPECT_MAX_BYTES:
+                return False
+        else:
+            chunks = []
+            total = 0
+            for chunk in upstream.iter_content(chunk_size=8192):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > _ALK_ERROR_INSPECT_MAX_BYTES:
+                    return False
+                chunks.append(chunk)
+            raw = b"".join(chunks)
+            upstream._content = raw
+            upstream._content_consumed = True
+        body = json.loads(raw)
     except Exception:  # noqa: BLE001 - treat unreadable JSON as edge error
         return False
     if not isinstance(body, dict) or "detail" not in body:
@@ -1779,14 +1888,15 @@ def _upstream(
         ) from exc
     if upstream.status_code == 502:
         # A provider's edge answers for a sandbox that is gone with a 502 of its own; a live
-        # sandbox's 502 is its answer and is relayed as it came.
+        # sandbox's 502 is its answer and is relayed as it came. Pop cached preview so stale
+        # preview URLs self-heal even when the sandbox is still alive.
+        _PREVIEWS.pop(session.provider_ref, None)
         if _sandbox_gone(session):
-            _PREVIEWS.pop(session.provider_ref, None)
             upstream.close()
             raise _sandbox_lost(session)
     elif upstream.status_code in (503, 504) and not _is_alk_ors_error(upstream):
-        if _sandbox_gone(session):
-            _PREVIEWS.pop(session.provider_ref, None)
+        _PREVIEWS.pop(session.provider_ref, None)
+        if _sandbox_gone(session, gone_statuses=frozenset({404, 502})):
             upstream.close()
             raise _sandbox_lost(session)
     return upstream
@@ -1824,10 +1934,12 @@ def _preview(provider_ref: str) -> SandboxPreview:
     return preview
 
 
-def _sandbox_gone(session: RlSession) -> bool:
+def _sandbox_gone(
+    session: RlSession, *, gone_statuses: frozenset[int] | None = None
+) -> bool:
     """Whether the session's sandbox is definitely gone: the provider no longer has it, or it
-    answers its health check with an error. Anything less certain, such as the provider's API
-    or the network failing, keeps the session, and the failed call stays retryable."""
+    answers its health check with a gone status. Anything less certain, such as the provider's
+    API, transient 503/504/429 edge overload, or the network failing, keeps the session."""
     try:
         preview = sandbox_preview(
             session.provider_ref, SANDBOX_PORT, expires_in_seconds=60
@@ -1841,6 +1953,8 @@ def _sandbox_gone(session: RlSession) -> bool:
         return True
     except Exception:  # noqa: BLE001 - not an answer either way
         return False
+    if gone_statuses is not None:
+        return health.status_code in gone_statuses
     return health.status_code != 200
 
 

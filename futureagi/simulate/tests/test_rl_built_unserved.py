@@ -54,7 +54,10 @@ _TOOLS_PAYLOAD = {
 
 
 def _sealed_payload(
-    unserved: dict[str, str], tools: dict | None = None
+    unserved: dict[str, str],
+    tools: dict | None = None,
+    *,
+    bundle_digest: str | None = None,
 ) -> dict[str, bytes]:
     digest = "sha256:" + "a" * 64
     return {
@@ -64,6 +67,8 @@ def _sealed_payload(
         ).encode(),
         "rl-serve.json": json.dumps(
             {
+                "version": 1,
+                "bundle_digest": bundle_digest if bundle_digest is not None else digest,
                 "unserved": unserved,
                 "published_tools": tools or _TOOLS_PAYLOAD,
             }
@@ -129,6 +134,8 @@ def test_sealed_rl_data_rejects_oversized_and_invalid_shapes():
     bad_tools = {
         "rl-serve.json": json.dumps(
             {
+                "version": 1,
+                "bundle_digest": "sha256:" + "a" * 64,
                 "unserved": {},
                 "published_tools": {"tools": "not-a-list", "speech_tool": "say"},
             }
@@ -137,6 +144,54 @@ def test_sealed_rl_data_rejects_oversized_and_invalid_shapes():
     with capture_logs() as logs:
         assert assembly._sealed_rl_data(bad_tools) is None
     assert any(entry.get("event") == "rl_serve_rejected" for entry in logs)
+
+    # Non-dict tool entry or missing/non-string name/description/input_schema is rejected.
+    for bad_item in (
+        "not-a-dict",
+        {"name": "", "description": "d", "input_schema": {}},
+        {"name": "t", "description": 123, "input_schema": {}},
+        {"name": "t", "description": "d", "input_schema": "not-a-dict"},
+    ):
+        payload = {
+            "rl-serve.json": json.dumps(
+                {
+                    "version": 1,
+                    "bundle_digest": "sha256:" + "a" * 64,
+                    "unserved": {},
+                    "published_tools": {"tools": [bad_item], "speech_tool": "say"},
+                }
+            ).encode()
+        }
+        assert assembly._sealed_rl_data(payload) is None
+
+    # Unsupported version or mismatched bundle_digest is rejected cleanly.
+    bad_ver = {
+        "rl-serve.json": json.dumps(
+            {
+                "version": 2,
+                "bundle_digest": "sha256:" + "a" * 64,
+                "unserved": {},
+                "published_tools": _TOOLS_PAYLOAD,
+            }
+        ).encode()
+    }
+    assert assembly._sealed_rl_data(bad_ver) is None
+
+    mismatched_digest = _sealed_payload(
+        {"t1": "judged_only"}, bundle_digest="sha256:" + "f" * 64
+    )
+    with capture_logs() as logs:
+        assert (
+            assembly._sealed_rl_data(
+                mismatched_digest, expected_bundle_digest="sha256:" + "a" * 64
+            )
+            is None
+        )
+    assert any(
+        entry.get("event") == "rl_serve_rejected"
+        and entry.get("reason") == "bundle_digest_mismatch"
+        for entry in logs
+    )
 
 
 def test_lock_persists_unserved_from_certify_report(
@@ -200,11 +255,12 @@ def test_lock_persists_unserved_from_certify_report(
     )
     bundle.refresh_from_db()
     assert bundle.rl_certify_data == {
+        "bundle_digest": "sha256:" + "a" * 64,
         "unserved": {train_key: "judged_only", "nonexistent_key": "judged_only"},
         "published_tools": _TOOLS_PAYLOAD,
     }
 
-    # Locking must not read any archives or boot any sandboxes.
+    # Locking and reading unserved/tools must not read archives, boot sandboxes, or write DB on GET.
     from simulate.services import hosted_sandbox
 
     monkeypatch.setattr(
@@ -223,14 +279,19 @@ def test_lock_persists_unserved_from_certify_report(
     new_lock = HarnessLockedVersion.no_workspace_objects.filter(
         environment=built.environment, unlocked_at__isnull=True
     ).latest("locked_at")
-    assert new_lock.rl_unserved == {
-        "bundle": key,
-        "unserved": {train_key: "judged_only"},
-    }
-    assert new_lock.rl_published_tools == {"bundle": key, **_TOOLS_PAYLOAD}
+    monkeypatch.setattr(
+        archives,
+        "get_archive",
+        lambda *_a, **_kw: pytest.fail("archives must not be read"),
+    )
+    assert rl_built.unserved(new_lock) == {train_key: "judged_only"}
+    assert rl_built.published_tools(new_lock) == _TOOLS_PAYLOAD
+    new_lock.refresh_from_db()
+    assert new_lock.rl_unserved is None
+    assert new_lock.rl_published_tools is None
 
 
-def test_persist_certify_data_ignores_mismatched_bundle(lock):
+def test_certify_data_ignores_mismatched_bundle(lock):
     built = authored(lock, "mismatch-built")
     runtime = _attach_agent_runtime(built.environment, commit="m1")
     other_runtime = _attach_agent_runtime(built.environment, commit="m2")
@@ -248,19 +309,15 @@ def test_persist_certify_data_ignores_mismatched_bundle(lock):
         environment_version=built.environment_version,
         suite_version=built.suite_version,
         assembly_key=other_key,
+        bundle_digest="sha256:" + "b" * 64,
         state=HarnessAssembledBundle.State.READY,
         rl_certify_data={
             "unserved": {"k1": "judged_only"},
             "published_tools": _TOOLS_PAYLOAD,
         },
     )
-    built.rl_unserved = None
-    built.rl_published_tools = None
-    built.save(update_fields=["rl_unserved", "rl_published_tools"])
-    rl_built.persist_certify_data(built)
-    built.refresh_from_db()
-    assert built.rl_unserved is None
-    assert built.rl_published_tools is None
+    cache.clear()
+    assert rl_built.unserved(built) == {}
 
 
 def test_unserved_recomputed_after_agent_move(lock, monkeypatch):
@@ -276,7 +333,7 @@ def test_unserved_recomputed_after_agent_move(lock, monkeypatch):
     )
     k1, k2 = train_keys[0], train_keys[1]
 
-    built.rl_unserved = {"bundle": key_a, "unserved": {k1: "judged_only"}}
+    built.rl_unserved = {"bundle_digest": key_a, "unserved": {k1: "judged_only"}}
     built.save(update_fields=["rl_unserved"])
 
     # Move environment to agent B, whose bundle B has its own rl_certify_data.
@@ -291,6 +348,7 @@ def test_unserved_recomputed_after_agent_move(lock, monkeypatch):
         environment_version=built.environment_version,
         suite_version=built.suite_version,
         assembly_key=key_b,
+        bundle_digest="sha256:" + "b" * 64,
         state=HarnessAssembledBundle.State.READY,
         rl_certify_data={
             "unserved": {k2: "missing_tool", "not_in_lock": "judged_only"},
@@ -307,7 +365,10 @@ def test_unserved_recomputed_after_agent_move(lock, monkeypatch):
     result = rl_built.unserved(built)
     assert result == {k2: "missing_tool"}
     built.refresh_from_db()
-    assert built.rl_unserved == {"bundle": key_b, "unserved": {k2: "missing_tool"}}
+    assert built.rl_unserved == {
+        "bundle_digest": key_a,
+        "unserved": {k1: "judged_only"},
+    }
 
 
 def test_seed_from_build_sets_rl_certify_data(lock, monkeypatch):
@@ -326,18 +387,19 @@ def test_seed_from_build_sets_rl_certify_data(lock, monkeypatch):
     assert bundle is not None
     assert bundle.agent_version_id == runtime.agent_version_id
     assert bundle.rl_certify_data == {
+        "bundle_digest": "sha256:" + "a" * 64,
         "unserved": {"t1": "judged_only"},
         "published_tools": _TOOLS_PAYLOAD,
     }
 
 
-def test_lock_after_build_persists_unserved_with_zero_boots(
+def test_lock_after_build_serves_unserved_with_zero_boots(
     lock, monkeypatch, django_capture_on_commit_callbacks
 ):
     from django.utils import timezone
 
     built = authored(lock, "lock-after-build")
-    runtime = _attach_agent_runtime(built.environment, commit="lab-1")
+    _attach_agent_runtime(built.environment, commit="lab-1")
     built.unlocked_at = timezone.now()
     built.save(update_fields=["unlocked_at"])
 
@@ -364,6 +426,7 @@ def test_lock_after_build_persists_unserved_with_zero_boots(
         "get_sandbox_provider",
         lambda *_a, **_kw: pytest.fail("sandbox provider must not be called"),
     )
+    cache.clear()
 
     with django_capture_on_commit_callbacks(execute=True):
         lock_version(
@@ -374,14 +437,8 @@ def test_lock_after_build_persists_unserved_with_zero_boots(
     new_lock = HarnessLockedVersion.no_workspace_objects.filter(
         environment=built.environment, unlocked_at__isnull=True
     ).latest("locked_at")
-    key = assembly.bundle_key(
-        runtime, new_lock.environment_version, new_lock.suite_version
-    )
-    assert new_lock.rl_unserved == {
-        "bundle": key,
-        "unserved": {train_key: "judged_only"},
-    }
-    assert new_lock.rl_published_tools == {"bundle": key, **_TOOLS_PAYLOAD}
+    assert rl_built.unserved(new_lock) == {train_key: "judged_only"}
+    assert rl_built.published_tools(new_lock) == _TOOLS_PAYLOAD
 
 
 def test_zero_servable_built_lock_excluded_from_list_and_access(
@@ -397,7 +454,7 @@ def test_zero_servable_built_lock_excluded_from_list_and_access(
     )
     assert len(train_keys) > 0
     built.rl_unserved = {
-        "bundle": key,
+        "bundle_digest": key,
         "unserved": dict.fromkeys(train_keys, "judged_only"),
     }
     built.save(update_fields=["rl_unserved"])
@@ -431,7 +488,7 @@ def test_zero_servable_built_lock_excluded_from_list_and_access(
 
     # Partially servable lock omits unserved keys from POST /tasks immediately.
     omitted = train_keys[0]
-    built.rl_unserved = {"bundle": key, "unserved": {omitted: "judged_only"}}
+    built.rl_unserved = {"bundle_digest": key, "unserved": {omitted: "judged_only"}}
     built.save(update_fields=["rl_unserved"])
     tasks_resp = trainer.post(
         f"{BASE}/zero-servable/tasks",
@@ -455,7 +512,7 @@ def test_zero_train_lock_still_evaluable(trainer, lock, monkeypatch, settings):
     assert len(train_keys) > 0 and len(test_keys) > 0
 
     built.rl_unserved = {
-        "bundle": key,
+        "bundle_digest": key,
         "unserved": dict.fromkeys(train_keys, "judged_only"),
     }
     built.save(update_fields=["rl_unserved"])
@@ -567,8 +624,8 @@ def test_pin_check_accepts_uppercase_lock_id_and_refuses_invalid_or_mismatched(l
     bad_req = RequestFactory().get("/tools", HTTP_X_LOCK_ID="not-a-uuid")
     with pytest.raises(HostedHarnessError) as exc_info:
         rl_sessions.pin_from_request(bad_req)
-    assert exc_info.value.status_code == 409
-    assert exc_info.value.code == "lock_mismatch"
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.code == "invalid_lock_id"
 
     with pytest.raises(HostedHarnessError) as exc_info:
         rl_sessions.verify_playable_pin(playable, lock_id=str(uuid.uuid4()))
@@ -591,8 +648,8 @@ def test_session_call_and_ready_tools_enforce_pin_headers(
     built = authored(lock, "pin-session")
     runtime = _attach_agent_runtime(built.environment, commit="pin-1")
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
-    built.rl_unserved = {"bundle": key, "unserved": {}}
-    built.rl_published_tools = {"bundle": key, **_TOOLS_PAYLOAD}
+    built.rl_unserved = {"bundle_digest": key, "unserved": {}}
+    built.rl_published_tools = {"bundle_digest": key, **_TOOLS_PAYLOAD}
     built.save(update_fields=["rl_unserved", "rl_published_tools"])
     monkeypatch.setattr(rl_built, "refusal", lambda _lock: None)
 
@@ -688,7 +745,7 @@ def test_built_lock_tools_listing_formats_match_contract(lock, monkeypatch):
         ],
         "speech_tool": "say",
     }
-    built.rl_published_tools = {"bundle": key, **built_tools}
+    built.rl_published_tools = {"bundle_digest": key, **built_tools}
     built.save(update_fields=["rl_published_tools"])
     monkeypatch.setattr(rl_built, "refusal", lambda _lock: None)
 
@@ -945,7 +1002,7 @@ def test_remember_unserved_validates_caps_and_filters_without_raising(lock):
     rl_built.remember_unserved(built, {k1: "judged_only", "unknown_key": "judged_only"})
     assert rl_built.unserved(built) == {k1: "judged_only"}
     built.refresh_from_db()
-    assert built.rl_unserved == {"bundle": key, "unserved": {k1: "judged_only"}}
+    assert built.rl_unserved == {"bundle_digest": key, "unserved": {k1: "judged_only"}}
 
 
 def test_is_alk_ors_error_detects_header_and_detail_fallback():
@@ -982,6 +1039,7 @@ def test_live_remember_unserved_overrides_certify_data(lock, monkeypatch):
         if split == TaskSplit.TRAIN
     )[0]
 
+    digest_lo = "sha256:" + "d" * 64
     HarnessAssembledBundle._base_manager.create(
         job=built.environment,
         organization_id=built.environment.organization_id,
@@ -989,10 +1047,11 @@ def test_live_remember_unserved_overrides_certify_data(lock, monkeypatch):
         environment_version=built.environment_version,
         suite_version=built.suite_version,
         assembly_key=key,
+        bundle_digest=digest_lo,
         state=HarnessAssembledBundle.State.READY,
         rl_certify_data={"unserved": {}, "published_tools": _TOOLS_PAYLOAD},
     )
-    built.rl_unserved = {"bundle": key, "unserved": {}}
+    built.rl_unserved = {"bundle_digest": digest_lo, "unserved": {}}
     built.save(update_fields=["rl_unserved"])
     cache.clear()
 
@@ -1003,3 +1062,358 @@ def test_live_remember_unserved_overrides_certify_data(lock, monkeypatch):
     cache.clear()
     built.refresh_from_db()
     assert rl_built.unserved(built) == {k1: "live_refused"}
+
+
+def test_boot_retry_with_prod_create_timeout_300(lock, monkeypatch):
+    """Built-lock boot retry must fit inside real BOOT_SECONDS=900 with prod create_timeout_seconds=300."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import RlSession
+    from simulate.services import hosted_sandbox
+
+    built = authored(lock, "prod-budget-built")
+    t0 = timezone.now()
+    clock = {"now": t0}
+    sleeps = []
+    attempts = {"count": 0}
+
+    session = RlSession.no_workspace_objects.create(
+        organization_id=built.environment.organization_id,
+        workspace_id=built.environment.workspace_id,
+        locked_version=built,
+        state=RlSession.State.STARTING,
+        boot_started_at=t0,
+        last_seen_at=t0,
+        expires_at=t0 + timedelta(hours=1),
+        provider_ref="sbx-prod-300",
+    )
+
+    def fake_boot(sess, _prov):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            # Simulate a full 300s create() timeout before failing.
+            clock["now"] = clock["now"] + timedelta(seconds=300)
+            raise hosted_sandbox.SandboxProviderError("transient", status_code=503)
+        RlSession.no_workspace_objects.filter(id=sess.id).update(
+            state=RlSession.State.READY
+        )
+
+    monkeypatch.setattr(rl_sessions, "_boot", fake_boot)
+    monkeypatch.setattr(
+        rl_sessions.hosted_sandbox,
+        "get_sandbox_provider",
+        lambda: SimpleNamespace(
+            create_timeout_seconds=300, delete=lambda *_a, **_kw: True
+        ),
+    )
+    monkeypatch.setattr(rl_sessions, "_forget_sandbox_for_retry", lambda _sid: True)
+    monkeypatch.setattr(rl_sessions.timezone, "now", lambda: clock["now"])
+    monkeypatch.setattr(
+        rl_sessions.time,
+        "sleep",
+        lambda secs: (
+            sleeps.append(secs),
+            clock.__setitem__("now", clock["now"] + timedelta(seconds=secs)),
+        ),
+    )
+
+    rl_sessions.boot(session.id)
+    session.refresh_from_db()
+    assert attempts["count"] == 2
+    assert sleeps == [rl_sessions._TRANSIENT_BOOT_BACKOFF_SECONDS[0]]
+    assert session.state == RlSession.State.READY
+
+
+def test_same_assembly_key_rebuild_invalidates_certify_caches(lock):
+    built = authored(lock, "rebuild-digest")
+    _attach_agent_runtime(built.environment, commit="rb-1")
+    train_keys = sorted(
+        k
+        for k, split in rl_sessions.Playable.of(built).roster.items()
+        if split == TaskSplit.TRAIN
+    )
+    k1, k2 = train_keys[0], train_keys[1]
+
+    digest_1 = "sha256:" + "1" * 64
+    tools_1 = _TOOLS_PAYLOAD
+    sealed_1 = {
+        assembly.SEALED_MANIFEST: json.dumps({"digest": digest_1}).encode(),
+        assembly.CERTIFICATE: json.dumps(
+            {"checks": [], "compiler": {"bundle_digest": digest_1}}
+        ).encode(),
+        "rl-serve.json": json.dumps(
+            {
+                "version": 1,
+                "bundle_digest": digest_1,
+                "unserved": {k1: "judged_only"},
+                "published_tools": tools_1,
+            }
+        ).encode(),
+    }
+    b1 = assembly.seed_from_build(
+        built.environment,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        sealed=sealed_1,
+        object_key="harness-sealed/rb-1.tar.gz",
+        sha256="1" * 64,
+        size=10,
+    )
+    assert b1 is not None
+    cache.clear()
+    assert rl_built.unserved(built) == {k1: "judged_only"}
+    assert rl_built.published_tools(built) == tools_1
+
+    # Rebuild in place under the same assembly_key with a new bundle_digest and new tools.
+    digest_2 = "sha256:" + "2" * 64
+    tools_2 = {
+        "tools": [
+            {
+                "name": "refund_order",
+                "description": "Refund an order.",
+                "input_schema": {"type": "object", "properties": {}},
+            }
+        ],
+        "speech_tool": "say",
+    }
+    sealed_2 = {
+        assembly.SEALED_MANIFEST: json.dumps({"digest": digest_2}).encode(),
+        assembly.CERTIFICATE: json.dumps(
+            {"checks": [], "compiler": {"bundle_digest": digest_2}}
+        ).encode(),
+        "rl-serve.json": json.dumps(
+            {
+                "version": 1,
+                "bundle_digest": digest_2,
+                "unserved": {k2: "missing_tool"},
+                "published_tools": tools_2,
+            }
+        ).encode(),
+    }
+    b2 = assembly.seed_from_build(
+        built.environment,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        sealed=sealed_2,
+        object_key="harness-sealed/rb-2.tar.gz",
+        sha256="2" * 64,
+        size=20,
+    )
+    assert b2 is not None
+    assert b2.id == b1.id
+    assert b2.bundle_digest == digest_2
+    assert rl_built.unserved(built) == {k2: "missing_tool"}
+    assert rl_built.published_tools(built) == tools_2
+
+
+def test_unserved_and_published_tools_do_not_write_db_on_get(
+    lock, django_assert_num_queries
+):
+    built = authored(lock, "no-get-writes")
+    runtime = _attach_agent_runtime(built.environment, commit="ngw-1")
+    key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
+    digest = "sha256:" + "3" * 64
+    HarnessAssembledBundle._base_manager.create(
+        job=built.environment,
+        organization_id=built.environment.organization_id,
+        agent_version=runtime.agent_version,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        assembly_key=key,
+        bundle_digest=digest,
+        state=HarnessAssembledBundle.State.READY,
+        rl_certify_data={
+            "bundle_digest": digest,
+            "unserved": {},
+            "published_tools": _TOOLS_PAYLOAD,
+        },
+    )
+    cache.clear()
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as ctx:
+        assert rl_built.unserved(built) == {}
+        assert rl_built.published_tools(built) == _TOOLS_PAYLOAD
+    sqls = [q["sql"].upper() for q in ctx.captured_queries]
+    assert not any("UPDATE " in s or "INSERT " in s for s in sqls), sqls
+
+
+def test_create_time_500_502_504_gated_on_provider_ref():
+    from simulate.services import hosted_sandbox
+
+    for code in (429, 503):
+        err = hosted_sandbox.SandboxProviderError("transient", status_code=code)
+        assert rl_sessions._is_retryable_boot_error(err, has_provider_ref=False)
+        assert rl_sessions._is_retryable_boot_error(err, has_provider_ref=True)
+
+    for code in (500, 502, 504):
+        err = hosted_sandbox.SandboxProviderError("ambiguous", status_code=code)
+        assert not rl_sessions._is_retryable_boot_error(err, has_provider_ref=False)
+        assert rl_sessions._is_retryable_boot_error(err, has_provider_ref=True)
+
+
+def test_sandbox_gone_503_504_and_body_cap_and_502_preview_pop(lock, monkeypatch):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import RlSession
+
+    built = authored(lock, "gone-503")
+    session = RlSession.no_workspace_objects.create(
+        organization_id=built.environment.organization_id,
+        workspace_id=built.environment.workspace_id,
+        locked_version=built,
+        state=RlSession.State.READY,
+        boot_started_at=timezone.now(),
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now() + timedelta(hours=1),
+        provider_ref="sbx-503-check",
+        sandbox_session_id="sbx-sid-1",
+    )
+
+    # 503/504 health probe must NOT treat 503/504/429 as gone, only 404/502.
+    monkeypatch.setattr(
+        rl_sessions,
+        "sandbox_preview",
+        lambda *_a, **_kw: SimpleNamespace(url="http://sbx.local", headers={}),
+    )
+    for transient_code in (429, 503, 504):
+        monkeypatch.setattr(
+            rl_sessions.requests,
+            "get",
+            lambda *_a, code=transient_code, **_kw: SimpleNamespace(status_code=code),
+        )
+        assert not rl_sessions._sandbox_gone(
+            session, gone_statuses=frozenset({404, 502})
+        )
+    for gone_code in (404, 502):
+        monkeypatch.setattr(
+            rl_sessions.requests,
+            "get",
+            lambda *_a, code=gone_code, **_kw: SimpleNamespace(status_code=code),
+        )
+        assert rl_sessions._sandbox_gone(session, gone_statuses=frozenset({404, 502}))
+
+    # _is_alk_ors_error caps body reads at _ALK_ERROR_INSPECT_MAX_BYTES.
+    oversized_resp = SimpleNamespace(
+        headers={"Content-Type": "application/json"},
+        _content_consumed=False,
+        iter_content=lambda chunk_size=8192: iter(
+            [b"x" * (rl_sessions._ALK_ERROR_INSPECT_MAX_BYTES + 1)]
+        ),
+    )
+    assert not rl_sessions._is_alk_ors_error(oversized_resp)
+
+    # 502 from upstream pops _PREVIEWS even when _sandbox_gone returns False.
+    rl_sessions._PREVIEWS[session.provider_ref] = (
+        SimpleNamespace(url="http://stale.local", headers={}),
+        1e18,
+    )
+    monkeypatch.setattr(
+        rl_sessions.requests,
+        "request",
+        lambda *_a, **_kw: SimpleNamespace(
+            status_code=502, headers={}, close=lambda: None
+        ),
+    )
+    monkeypatch.setattr(rl_sessions, "_sandbox_gone", lambda *_a, **_kw: False)
+    resp = rl_sessions._upstream(session, "GET", "ping", b"", stream=True)
+    assert resp.status_code == 502
+    assert session.provider_ref not in rl_sessions._PREVIEWS
+
+
+def test_legacy_built_lock_with_live_session_tools_falls_back_to_relay_semantics(
+    trainer, lock, monkeypatch
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import RlSession
+
+    built = authored(lock, "legacy-tools-relay")
+    built.rl_published_tools = None
+    built.save(update_fields=["rl_published_tools"])
+    monkeypatch.setattr(rl_built, "refusal", lambda _lock: None)
+    cache.clear()
+
+    open_sess = RlSession.no_workspace_objects.create(
+        organization_id=built.environment.organization_id,
+        workspace_id=built.environment.workspace_id,
+        locked_version=built,
+        state=RlSession.State.OPEN,
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+    resp_open = trainer.get(f"{BASE}/tools", HTTP_X_SESSION_ID=str(open_sess.id))
+    assert resp_open.status_code == 400
+    assert resp_open.json()["error"] == "episode_missing"
+
+    starting_sess = RlSession.no_workspace_objects.create(
+        organization_id=built.environment.organization_id,
+        workspace_id=built.environment.workspace_id,
+        locked_version=built,
+        state=RlSession.State.STARTING,
+        boot_started_at=timezone.now(),
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+    resp_starting = trainer.get(
+        f"{BASE}/tools", HTTP_X_SESSION_ID=str(starting_sess.id)
+    )
+    assert resp_starting.status_code == 503
+    assert resp_starting.headers["X-Backend-State"] == "starting"
+
+
+def test_runs_and_session_episode_routes_enforce_pin_headers(
+    trainer, lock, monkeypatch
+):
+    import uuid
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.models import RlSession
+
+    built = authored(lock, "pin-routes")
+    wrong_lock_id = str(uuid.uuid4())
+    session = RlSession.no_workspace_objects.create(
+        organization_id=built.environment.organization_id,
+        workspace_id=built.environment.workspace_id,
+        locked_version=built,
+        state=RlSession.State.OPEN,
+        last_seen_at=timezone.now(),
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+    for route in ("create", "ping", "delete", "call"):
+        resp = trainer.post(
+            f"{BASE}/{route}",
+            data=json.dumps({}),
+            content_type="application/json",
+            HTTP_X_SESSION_ID=str(session.id),
+            HTTP_X_LOCK_ID=wrong_lock_id,
+        )
+        assert resp.status_code == 409, f"{route} returned {resp.status_code}"
+        assert resp.json()["error"] == "lock_mismatch"
+
+    # POST /runs/ enforces X-Lock-Id via rl_runs._authored_lock.
+    run_resp = trainer.post(
+        f"{BASE}/runs/",
+        data=json.dumps(
+            {
+                "env_name": "pin-routes",
+                "policy": {
+                    "base_url": "https://api.example.com/v1",
+                    "api_key": "sk-test",
+                },
+            }
+        ),
+        content_type="application/json",
+        HTTP_X_LOCK_ID=wrong_lock_id,
+    )
+    assert run_resp.status_code == 409
+    assert run_resp.json()["error"] == "lock_mismatch"

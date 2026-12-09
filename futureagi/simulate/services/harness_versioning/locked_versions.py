@@ -831,10 +831,6 @@ def lock_version(
                 for scenario_id, split in plan.splits.items()
             ]
         )
-        # Deferred import avoids a circular dependency between locked_versions and rl_built.
-        from simulate.services import rl_built
-
-        transaction.on_commit(lambda: rl_built.persist_certify_data(locked_version))
     logger.info(
         "harness_version_locked",
         environment_id=str(locked.id),
