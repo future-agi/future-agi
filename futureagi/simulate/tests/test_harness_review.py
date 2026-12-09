@@ -4,13 +4,17 @@ import json
 import jsonpatch
 import pytest
 
+from simulate.services.harness_versioning import review
 from simulate.services.harness_versioning.review_compose import (
     ReviewRefused,
     compose_accepted,
     review_digest,
 )
 from simulate.services.harness_versioning.review_items import (
+    _folder_key,
     compute_changes,
+    index_in_step,
+    index_key,
     index_mismatch,
     item_index,
     rule_key,
@@ -1201,6 +1205,122 @@ def test_a_suite_draft_stored_before_index_in_step_reviews_and_saves_in_step(
     assert json.loads(read["scenarios.json"]) == [
         {"name": "s", "faults": [{"on_call": 1}]}
     ]
+
+
+def test_evidence_draft_with_name_differing_from_scenario_key_reviews_without_mismatch(
+    monkeypatch,
+):
+    scenario_key = "evidence-abc123def456"
+    display_name = "Refunded twice on cancelled order"
+    base_scenario = {
+        "name": "existing_case",
+        "scenario_key": "existing-case",
+        "sub_goals": ["one_refund"],
+    }
+    drafted_scenario = {
+        "name": display_name,
+        "scenario_key": scenario_key,
+        "sub_goals": ["one_refund"],
+    }
+    default = _tree(
+        **{
+            "scenarios/existing_case/scenario.json": base_scenario,
+            "scenarios.json": [
+                {**base_scenario, "folder": "scenarios/existing_case"},
+            ],
+        }
+    )
+    draft = _tree(
+        **{
+            "scenarios/existing_case/scenario.json": base_scenario,
+            f"scenarios/{scenario_key}/scenario.json": drafted_scenario,
+            "scenarios.json": [
+                {**base_scenario, "folder": "scenarios/existing_case"},
+                {**drafted_scenario, "folder": f"scenarios/{scenario_key}"},
+            ],
+        }
+    )
+
+    assert (
+        index_key({**drafted_scenario, "folder": f"scenarios/{scenario_key}"})
+        == scenario_key
+    )
+    items = item_index(draft)
+    assert f"scenario:{scenario_key}" in items
+    assert f"scenario:{display_name}" not in items
+    assert index_mismatch(items[f"scenario:{scenario_key}"].value) == []
+
+    changes = compute_changes(default, draft)
+    assert [(one["id"], one["action"], one["summary"]) for one in changes] == [
+        (f"scenario:{scenario_key}", "added", f"Add scenario {display_name}")
+    ]
+
+    monkeypatch.setattr(review, "open_draft", lambda environment, piece: object())
+    monkeypatch.setattr(
+        review, "piece_files", lambda environment, piece, version: draft
+    )
+    review.check_review(
+        {
+            "changes": [{**changes[0], "decision": "accepted", "depends_on": []}],
+            "review_digest": "d",
+        },
+        "d",
+        digest_required=True,
+        environment=object(),
+    )
+
+    composed = compose_accepted(
+        default, draft, changes, {f"scenario:{scenario_key}": "accepted"}
+    )
+    assert f"scenarios/{scenario_key}/scenario.json" in composed
+    assert [index_key(one) for one in json.loads(composed["scenarios.json"])] == [
+        "existing_case",
+        scenario_key,
+    ]
+
+    edited = {
+        **draft,
+        f"scenarios/{scenario_key}/scenario.json": json.dumps(
+            {**drafted_scenario, "sub_goals": ["one_refund", "polite"]}
+        ).encode(),
+    }
+    synced = index_in_step(edited)
+    synced_entry = next(
+        one
+        for one in json.loads(synced["scenarios.json"])
+        if index_key(one) == scenario_key
+    )
+    assert synced_entry["sub_goals"] == ["one_refund", "polite"]
+
+    orphan = item_index(
+        _tree(
+            **{
+                "scenarios/other/scenario.json": {"name": "other"},
+                "scenarios.json": [
+                    {
+                        "name": display_name,
+                        "scenario_key": scenario_key,
+                        "folder": f"scenarios/{scenario_key}",
+                    }
+                ],
+            }
+        )
+    )
+    assert index_mismatch(orphan[f"scenario:{scenario_key}"].value) == ["_index"]
+
+
+@pytest.mark.parametrize(
+    "bad_folder",
+    ["..", "scenarios/..", "scenarios/../escape", "scenario/../other"],
+)
+def test_folder_key_rejects_parent_directory_traversal(bad_folder):
+    assert _folder_key(bad_folder) == ""
+    assert (
+        index_key(
+            {"name": "safe_name", "scenario_key": "safe-key", "folder": bad_folder}
+        )
+        == "safe_name"
+    )
 
 
 def test_an_actor_and_a_sub_actor_sharing_an_id_are_reviewed_as_their_files():

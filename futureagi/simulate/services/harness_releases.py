@@ -22,7 +22,7 @@ import sqlite3
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -50,6 +50,13 @@ from simulate.models import (
     HostedAgentSpec,
     HostedHarnessJob,
     HostedHarnessScenario,
+)
+from simulate.services.harness_versioning.world_sqlite import (
+    UnquotableNameError,
+    open_world,
+    quoted,
+    table_columns,
+    table_names,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -2289,6 +2296,18 @@ _WORLD_SAMPLE_MAX_BYTES = 1024 * 1024
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
+@contextmanager
+def _world_names_readable() -> Iterator[None]:
+    """Refuse, as an invalid release, a world file naming a table no SQL statement can
+    carry (`world_sqlite.UnquotableNameError`); other SQLite errors pass through."""
+    try:
+        yield
+    except UnquotableNameError as exc:
+        raise _error(
+            "release_invalid", "The world database names a table no query can read."
+        ) from exc
+
+
 def template_source_columns(
     release: HarnessEnvironmentRelease,
 ) -> dict[str, list[tuple[str, str, int]]]:
@@ -2317,23 +2336,17 @@ def template_source_columns(
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(body)
         file.flush()
-        connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
-        try:
-            connection.execute("PRAGMA trusted_schema=OFF")
+        with _world_names_readable(), open_world(file.name) as connection:
             return {
-                table: list(
-                    connection.execute(
-                        'SELECT name, type, "notnull" OR pk FROM pragma_table_info(?)',
-                        (table,),
+                table: [
+                    (name, column_type, int(bool(notnull or pk)))
+                    for _, name, column_type, notnull, _, pk in table_columns(
+                        connection, table
                     )
-                )
-                for (table,) in connection.execute(
-                    "SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'"
-                )
+                ]
+                for table in table_names(connection, virtual=False)
                 if table not in _INTERNAL_TABLES
             }
-        finally:
-            connection.close()
 
 
 class _WorldSampleTooLarge(HostedHarnessError):
@@ -2344,42 +2357,40 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
-        connection = sqlite3.connect(f"file:{file.name}?mode=ro", uri=True)
         try:
-            connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES)
-            tables = []
-            for (name,) in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ):
-                if name in _INTERNAL_TABLES:
-                    continue
-                cursor = connection.execute(
-                    f'SELECT * FROM "{name}" LIMIT {_WORLD_SAMPLE_ROWS}'
+            with _world_names_readable(), open_world(file.name) as connection:
+                connection.setlimit(
+                    sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES
                 )
-                types = {
-                    row[1]: row[2] or "TEXT"
-                    for row in connection.execute(f'PRAGMA table_info("{name}")')
-                }
-                tables.append(
-                    {
-                        "name": name,
-                        "columns": [column[0] for column in cursor.description],
-                        "types": types,
-                        "rows": connection.execute(
-                            f'SELECT count(*) FROM "{name}"'
-                        ).fetchone()[0],
-                        "sample": [list(row) for row in cursor.fetchall()],
+                tables = []
+                for name in table_names(connection):
+                    if name in _INTERNAL_TABLES:
+                        continue
+                    table = quoted(name)
+                    cursor = connection.execute(
+                        f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
+                    )
+                    types = {
+                        row[1]: row[2] or "TEXT"
+                        for row in table_columns(connection, name)
                     }
-                )
-            return tables
+                    tables.append(
+                        {
+                            "name": name,
+                            "columns": [column[0] for column in cursor.description],
+                            "types": types,
+                            "rows": connection.execute(
+                                f"SELECT count(*) FROM {table}"  # noqa: S608
+                            ).fetchone()[0],
+                            "sample": [list(row) for row in cursor.fetchall()],
+                        }
+                    )
+                return tables
         except sqlite3.DataError as exc:
             raise _WorldSampleTooLarge(
                 "release_invalid",
                 "The world sample exceeds the SQLite size limit.",
             ) from exc
-        finally:
-            connection.close()
 
 
 def _world_outputs(
