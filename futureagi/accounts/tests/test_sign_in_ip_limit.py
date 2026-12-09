@@ -57,6 +57,16 @@ def _post(path="/accounts/token/", email="example@example.test", peer=ADDRESS):
     )
 
 
+def _form(path, body, peer=ADDRESS):
+    """A form post, as the marketplace verify routes receive them."""
+    return RequestFactory().post(
+        path,
+        data=body,
+        content_type="application/x-www-form-urlencoded",
+        REMOTE_ADDR=peer,
+    )
+
+
 @pytest.mark.parametrize("path", ["/accounts/login/", "/api/accounts/token/refresh/"])
 @pytest.mark.parametrize("status", [200, 503])
 def test_successes_and_service_errors_release_their_slots(path, status):
@@ -82,7 +92,9 @@ def test_limits_share_the_peer_and_normalize_pair_identity():
     assert failed(_post(email=" ONE@EXAMPLE.TEST ")).status_code == 400
     assert failed(_post(email="one@example.test")).status_code == 429
     assert failed(_post(email="two@example.test")).status_code == 400
-    assert failed(_post("/accounts/signup/")).status_code == 429
+    assert failed(_post(email="three@example.test")).status_code == 429
+    # Sign-up spends a peer budget of its own.
+    assert failed(_post("/accounts/signup/")).status_code == 400
     assert failed(_post(peer="203.0.113.41")).status_code == 400
 
 
@@ -166,7 +178,7 @@ def test_listed_proxies_apply_the_peer_budget():
     failed = _middleware(400)
     for n in range(3):
         assert failed(_post(email=f"user{n}@example.test")).status_code == 400
-    refused = failed(_post("/accounts/signup/", email="other@example.test"))
+    refused = failed(_post("/accounts/login/", email="other@example.test"))
     assert refused.status_code == 429
 
 
@@ -247,10 +259,11 @@ def test_redis_path_applies_the_peer_and_pair_budgets(redis_store):
     assert failed(_post(email="one@example.test")).status_code == 400
     assert failed(_post(email="one@example.test")).status_code == 429
     assert failed(_post(email="two@example.test")).status_code == 400
-    assert failed(_post("/accounts/signup/")).status_code == 429
+    assert failed(_post(email="three@example.test")).status_code == 429
+    assert failed(_post("/accounts/signup/")).status_code == 400
     assert failed(_post(peer="203.0.113.41")).status_code == 400
     redis_store.now += 3600
-    assert failed(_post("/accounts/signup/")).status_code == 400
+    assert failed(_post(email="three@example.test")).status_code == 400
 
 
 def test_redis_path_without_listed_proxies_keeps_only_the_pair_budget(
@@ -263,6 +276,118 @@ def test_redis_path_without_listed_proxies_keeps_only_the_pair_budget(
     assert failed(_post(email="user0@example.test")).status_code == 400
     assert failed(_post(email="user0@example.test")).status_code == 429
     assert {numkeys for _, numkeys, _ in redis_store.calls} == {1}
+
+
+@pytest.fixture(params=["local", "script", "redis"])
+def any_store(request, settings, monkeypatch):
+    """Admission on the local store, on the emulated scripts, and on a Redis
+    running the scripts themselves (opt-in, as in
+    test_parallel_requests_share_one_budget[redis])."""
+    if request.param == "script":
+        store = _ScriptRedis()
+        monkeypatch.setattr(admission, "_backend", lambda: store)
+    elif request.param == "redis":
+        url = os.getenv("AUTH_RATE_TEST_REDIS_URL")
+        if not url:
+            pytest.skip("requires a disposable admission-test Redis")
+        settings.CACHES = {
+            "default": {
+                "BACKEND": "django.core.cache.backends.redis.RedisCache",
+                "LOCATION": url,
+                "KEY_PREFIX": uuid4().hex,
+            }
+        }
+    return request.param
+
+
+@pytest.mark.parametrize(
+    ("spent", "shared", "separate"),
+    [
+        (
+            "/accounts/password-reset-initiate/",
+            [],
+            ["/accounts/token/", "/accounts/token/refresh/", "/accounts/signup/"],
+        ),
+        (
+            "/accounts/token/refresh/",
+            ["/accounts/token/", "/accounts/login/"],
+            ["/accounts/password-reset-initiate/", "/accounts/signup/"],
+        ),
+        (
+            "/accounts/signup/",
+            ["/accounts/aws-marketplace/signup/", "/accounts/gcp-marketplace/signup/"],
+            ["/accounts/token/", "/accounts/aws-marketplace/verify-token/"],
+        ),
+        (
+            "/accounts/aws-marketplace/verify-token/",
+            ["/accounts/gcp-marketplace/verify-token/"],
+            ["/accounts/token/", "/accounts/password-reset-initiate/"],
+        ),
+    ],
+    ids=["reset", "refresh", "signup", "marketplace-verify"],
+)
+def test_each_route_group_spends_its_own_peer_budget(
+    any_store, settings, spent, shared, separate
+):
+    settings.AUTH_SECURITY_PAIR_LIMIT = 10
+    failed = _middleware(400)
+    for _ in range(3):
+        assert failed(_post(spent)).status_code == 400
+    for path in [spent, *shared]:
+        assert failed(_post(path)).status_code == 429
+    for path in separate:
+        assert failed(_post(path)).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("/accounts/token/", 200),
+        ("/accounts/token/refresh/", 200),
+        ("/accounts/aws-marketplace/verify-token/", 302),
+        ("/accounts/gcp-marketplace/verify-token/", 302),
+    ],
+)
+def test_successes_give_back_their_peer_and_pair_slots(
+    any_store, settings, path, status
+):
+    settings.AUTH_SECURITY_IP_LIMIT = 1
+    settings.AUTH_SECURITY_PAIR_LIMIT = 1
+    succeeding = _middleware(status)
+    for _ in range(3):
+        assert succeeding(_post(path)).status_code == status
+
+
+@pytest.mark.parametrize(
+    "path", ["/accounts/signup/", "/accounts/password-reset-initiate/"]
+)
+def test_sign_up_and_reset_successes_stay_counted(any_store, settings, path):
+    settings.AUTH_SECURITY_IP_LIMIT = 1
+    succeeding = _middleware(200)
+    assert succeeding(_post(path, email="one@example.test")).status_code == 200
+    assert succeeding(_post(path, email="two@example.test")).status_code == 429
+
+
+@pytest.mark.parametrize(
+    ("path", "field"),
+    [
+        ("/accounts/aws-marketplace/verify-token/", "x-amzn-marketplace-token"),
+        ("/accounts/gcp-marketplace/verify-token/", "x-gcp-marketplace-token"),
+    ],
+)
+def test_marketplace_verify_pairs_are_keyed_on_the_token(
+    redis_store, settings, path, field
+):
+    settings.AUTH_SECURITY_PAIR_LIMIT = 1
+    failed = _middleware(400)
+    one, two = "synthetic-marketplace-one", "synthetic-marketplace-two"
+    assert failed(_form(path, f"{field}={one}")).status_code == 400
+    assert failed(_form(path, f"{field}={one}")).status_code == 429
+    # The first value counts, as the views read it.
+    assert failed(_form(path, f"{field}={one}&{field}={two}")).status_code == 429
+    assert failed(_form(path, f"{field}={two}")).status_code == 400
+    reserved = " ".join(key for _, _, keys in redis_store.calls for key in keys)
+    assert "synthetic-marketplace" not in reserved
 
 
 @pytest.mark.parametrize("path", ["/accounts/token/", "/accounts/token/refresh/"])

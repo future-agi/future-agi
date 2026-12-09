@@ -1,5 +1,6 @@
 # views.py
-from datetime import datetime, timedelta
+import time
+from datetime import timedelta
 from uuid import UUID
 
 import structlog
@@ -136,8 +137,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
     def _failed_credentials(self, email, client_ip):
         # Counted for this peer and email, and for the email from every peer,
         # so more peers cannot add guesses on one account. An email with no
-        # account is counted the same way. A verified password clears only
-        # this peer's count; the account count lapses with its timeout.
+        # account is counted the same way. A verified password clears this
+        # peer's count and the account count.
         failures = record_login_failure(email, client_ip)
         account_failures = record_account_failure(email)
         remaining = django_settings.MAX_LOGIN_ATTEMPTS - failures
@@ -145,7 +146,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         account_blocked = account_failures >= account_failure_limit()
         if remaining <= 0 or account_blocked:
             timeout = django_settings.FAILED_ATTEMPTS_TIMEOUT
-            expires = datetime.now().timestamp() + timeout
+            expires = time.time() + timeout
             block = {"blocked": True, "expiry": expires}
             if remaining <= 0:
                 _, block_key = login_attempt_keys(email, client_ip)
@@ -191,11 +192,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Check if user is blocked: for this peer, or for every peer
             attempts_key, block_key = login_attempt_keys(email, client_ip)
-            _, account_block_key = account_attempt_keys(email)
+            account_attempts_key, account_block_key = account_attempt_keys(email)
             blocks = [cache.get(key) for key in (block_key, account_block_key)]
             block_expiry = max((b.get("expiry", 0) for b in blocks if b), default=0)
             if block_expiry:
-                current_time = datetime.now().timestamp()
+                current_time = time.time()
 
                 if current_time < block_expiry:
                     minutes_left = int((block_expiry - current_time) / 60)
@@ -265,9 +266,10 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     }
                 )
 
-            # Clear login attempts on successful credential validation, for a
-            # two-factor challenge and a plain sign-in alike.
-            cache.delete_many([block_key, attempts_key])
+            # A verified password clears this peer's attempts and block, and the
+            # account's attempts, for a two-factor challenge and a plain sign-in
+            # alike.
+            cache.delete_many([block_key, attempts_key, account_attempts_key])
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 

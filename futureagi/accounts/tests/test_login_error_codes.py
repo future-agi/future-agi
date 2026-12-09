@@ -298,6 +298,64 @@ class TestAccountBlockedErrorCode:
         fresh = _attempt(api_client, email, "testpassword123", "192.0.2.30")
         assert _result(fresh)["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
 
+    def test_a_verified_password_clears_the_account_count(
+        self, api_client, user, settings
+    ):
+        """Two failures, a sign-in, then two more failures: had the sign-in
+        kept the account count, the third failure would fill its budget."""
+        settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 3
+
+        def fail(peer):
+            failed = _attempt(api_client, user.email, "wrong-password", peer)
+            return _result(failed)["error_code"]
+
+        before = [fail(peer) for peer in ("192.0.2.50", "192.0.2.51")]
+        signed_in = _attempt(api_client, user.email, "testpassword123", "192.0.2.52")
+        after = [fail(peer) for peer in ("192.0.2.53", "192.0.2.54")]
+
+        assert signed_in.status_code == status.HTTP_200_OK
+        assert before + after == ["LOGIN_INVALID_CREDENTIALS"] * 4
+
+    def test_an_account_at_its_cap_can_still_reset_its_password(
+        self, api_client, user, settings
+    ):
+        """The account cap refuses sign-ins only: a reset starts and completes,
+        and the completed reset lets the owner sign in with the new password."""
+        from django.contrib.auth.hashers import check_password
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 1
+        failed = _attempt(api_client, user.email, "wrong-password", "192.0.2.60")
+        assert _result(failed)["error_code"] == "LOGIN_TOO_MANY_ATTEMPTS"
+        capped = _attempt(api_client, user.email, "testpassword123", "192.0.2.61")
+        assert _result(capped)["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            started = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert started.status_code == status.HTTP_200_OK, started.content
+        token = mail.call_args[0][2]["token"]
+        uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+        new_password = "Fresh-Synthetic-Pass-4821!"
+        completed = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{token}/",
+            {"new_password": new_password, "repeat_password": new_password},
+            format="json",
+        )
+        assert completed.status_code == status.HTTP_200_OK, completed.content
+        user.refresh_from_db()
+        assert check_password(new_password, user.password)
+        signed_in = _attempt(api_client, user.email, new_password, "192.0.2.62")
+        assert signed_in.status_code == status.HTTP_200_OK, signed_in.content
+
     def test_account_blocked_includes_block_time_remaining(self, api_client, user):
         self._seed_block(user.email)
         resp = _login(api_client, user.email)
@@ -603,22 +661,24 @@ class TestMiddlewareIpBlockedRouting:
             "/api/accounts/token/",
             "/api/accounts/login/",
             "/api/accounts/token/refresh/",
-            "/api/accounts/signup/",
-            "/api/accounts/aws-marketplace/verify-token/",
-            "/api/accounts/gcp-marketplace/signup/",
         ],
     )
-    def test_peer_budget_applies_across_account_routes(self, path, settings):
+    def test_spent_reset_budget_leaves_sign_in_and_refresh_open(self, path, settings):
         settings.AUTH_TRUSTED_PROXY_CIDRS = PROXIES
         settings.AUTH_SECURITY_IP_LIMIT = 1
         middleware = self._middleware()
-        assert middleware(self._request("/accounts/signup/")).status_code == 200
-        response = middleware(self._request(path))
-        assert response.status_code == 429
-        assert response["Cache-Control"] == "no-store"
-        assert int(response["Retry-After"]) >= 1
-        result = json.loads(response.content)["result"]
+        reset = "/api/accounts/password-reset-initiate/"
+        assert middleware(self._request(reset)).status_code == 200
+        refused = middleware(self._request(reset))
+        assert refused.status_code == 429
+        assert refused["Cache-Control"] == "no-store"
+        assert int(refused["Retry-After"]) >= 1
+        result = json.loads(refused.content)["result"]
         assert result["error_code"] == "AUTH_RATE_LIMITED"
+        # Sign-in and refresh spend a peer budget of their own, and their
+        # successes give back the slot they took.
+        for _ in range(3):
+            assert middleware(self._request(path)).status_code == 200
 
     def test_non_blocked_ip_passes_through(self):
         """Unblocked IP is not intercepted — passes through to next handler."""

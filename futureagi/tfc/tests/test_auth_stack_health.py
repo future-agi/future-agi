@@ -11,17 +11,20 @@ never writes to the database.
 import socket
 import time
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from django.core.cache import cache
 from django.db import OperationalError, connection
-from django.test import override_settings
+from django.http import HttpResponse
+from django.test import RequestFactory, override_settings
 from django.test.utils import CaptureQueriesContext
 from redis.exceptions import ResponseError
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.settings import api_settings
 from rest_framework.test import APIClient
 
+from accounts.authentication import AuthMonitoringMiddleware
 from tfc.settings.settings import MIDDLEWARE as DEPLOYED_MIDDLEWARE
 
 URL = "/health/auth/"
@@ -36,7 +39,10 @@ UNAVAILABLE_BODY = {
     "result": "auth-stack-unavailable",
 }
 PROBE_SQL = "SELECT pg_is_in_recovery(), current_setting('transaction_read_only')"
-BLOCKED_ADDRESS = "203.0.113.41"
+REFUSED_ADDRESS = "203.0.113.41"
+# A proxy range that does not list REFUSED_ADDRESS, so admission keys it on its
+# own address and the peer budget applies.
+PROXIES = "198.51.100.0/24"
 
 
 def _closed_port():
@@ -73,13 +79,35 @@ def authenticator_spy():
 
 
 @pytest.fixture
-def blocked_address():
-    """A hosted deployment whose sign-in IP limit has blocked one address."""
-    key = f"blocked_ip_{BLOCKED_ADDRESS}"
-    cache.set(key, True, 60)
-    with patch("accounts.authentication.is_oss", return_value=False):
-        yield BLOCKED_ADDRESS
-    cache.delete(key)
+def refused_address():
+    """A hosted deployment whose sign-in admission budget refuses one address.
+
+    The address's sign-in peer budget is one slot, spent by a failed sign-in,
+    on a cache of its own.
+    """
+    with (
+        override_settings(
+            CACHES={
+                "default": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": f"auth-health-{uuid4().hex}",
+                }
+            },
+            AUTH_TRUSTED_PROXY_CIDRS=PROXIES,
+            AUTH_SECURITY_RATE_LIMIT_ENABLED=True,
+            AUTH_SECURITY_IP_LIMIT=1,
+        ),
+        patch("accounts.authentication.is_oss", return_value=False),
+    ):
+        failed = AuthMonitoringMiddleware(lambda request: HttpResponse(status=400))
+        first = RequestFactory().post(
+            "/accounts/token/",
+            data={"email": "first@example.test"},
+            content_type="application/json",
+            REMOTE_ADDR=REFUSED_ADDRESS,
+        )
+        assert failed(first).status_code == 400
+        yield REFUSED_ADDRESS
 
 
 @pytest.fixture
@@ -136,16 +164,21 @@ def test_auth_health_returns_marker_through_deployed_middleware(
 
 
 @pytest.mark.django_db
-def test_auth_health_answers_an_address_the_sign_in_limit_blocks(
-    anon_client, deployed_middleware, blocked_address
+def test_auth_health_answers_an_address_the_sign_in_limit_refuses(
+    anon_client, deployed_middleware, refused_address
 ):
-    """The block is active (sign-up refuses the address), and this endpoint
-    still answers it: the sign-in IP limits never count or block it."""
-    refused = anon_client.get("/accounts/signup/", REMOTE_ADDR=blocked_address)
-    assert refused.status_code == 403
-    assert refused.json()["result"]["error_code"] == "LOGIN_IP_BLOCKED"
+    """Admission refuses the address (a sign-in from it, for any email, answers
+    429), and this endpoint still answers it: admission never counts it."""
+    refused = anon_client.post(
+        "/accounts/token/",
+        {"email": "second@example.test"},
+        format="json",
+        REMOTE_ADDR=refused_address,
+    )
+    assert refused.status_code == 429
+    assert refused.json()["result"]["error_code"] == "AUTH_RATE_LIMITED"
 
-    response = anon_client.get(URL, REMOTE_ADDR=blocked_address)
+    response = anon_client.get(URL, REMOTE_ADDR=refused_address)
 
     assert response.status_code == 200
     assert response.json() == OK_BODY

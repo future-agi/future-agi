@@ -5,14 +5,21 @@ hourly limit; AUTH_SECURITY_WINDOW_SECONDS defaults to one hour. All editions
 but OSS (which skips admission) require shared Redis unless the gate is
 explicitly disabled. LocMemCache is a
 single-worker option only for tests or AUTH_SECURITY_ALLOW_LOCAL_FALLBACK.
-Rejected requests do not extend the window. Completed sign-ins and refreshes
-release their own reservation; successful signup and reset work stays counted.
-A failed release is logged and never changes the response.
+Rejected requests do not extend the window. Completed sign-ins, refreshes and
+marketplace verifications release their own reservation, in the peer and the
+pair window alike; successful signup and reset work stays counted. A failed
+release is logged and never changes the response.
 
 The peer budget (every identity from one peer) applies only while
 AUTH_TRUSTED_PROXY_CIDRS is set. Without it the peer is the connection address,
 which behind a proxy is the proxy's own, shared by every client; the peer and
-identity budget still applies.
+identity budget still applies. Each route group (sign-in and refresh, signup,
+password reset, marketplace verify) has a peer budget of its own, so resets
+from one address never spend its sign-in and refresh budget.
+
+The identity is the email; a refresh is keyed on its refresh token, and a
+marketplace verification on its marketplace token. A token reaches a key only
+as a keyed digest.
 
 Failed sign-ins are counted per peer and email, and per email from every peer
 together, up to MAX_LOGIN_ATTEMPTS_PER_ACCOUNT (default three times
@@ -29,6 +36,7 @@ import time
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 import redis
@@ -56,6 +64,24 @@ _ROUTES = {
     "/accounts/gcp-marketplace/signup/": "gcp-signup",
     "/accounts/gcp-marketplace/verify-token/": "gcp-verify",
 }
+# The peer budget each route spends. A group's work never spends another's.
+_GROUPS = {
+    "signin": "signin",
+    "refresh": "signin",
+    "signup": "signup",
+    "aws-signup": "signup",
+    "gcp-signup": "signup",
+    "reset": "reset",
+    "aws-verify": "marketplace-verify",
+    "gcp-verify": "marketplace-verify",
+}
+# Marketplace verify posts carry no email: each is keyed on its token field.
+_TOKEN_FIELDS = {
+    "aws-verify": "x-amzn-marketplace-token",
+    "gcp-verify": "x-gcp-marketplace-token",
+}
+# Routes whose successes give back their reservation.
+_RELEASED_ON_SUCCESS = frozenset({"signin", "refresh", "aws-verify", "gcp-verify"})
 _BODY_LIMIT = 64 * 1024
 _LOCAL_LOCK = threading.Lock()
 # Set once the skipped peer budget has been logged in this process.
@@ -150,7 +176,20 @@ def admission_route(path):
     return _ROUTES.get(path.removeprefix("/api") if path.startswith("/api/") else path)
 
 
+def _form_value(request, field):
+    """The first value of a form field, parsed from the body the way the
+    marketplace verify views parse it."""
+    try:
+        values = parse_qs(request.body.decode("utf-8")).get(field)
+    except ValueError:
+        return ""
+    return values[0] if values else ""
+
+
 def _identity(request, route):
+    if route in _TOKEN_FIELDS:
+        # Kept as sent: like a refresh token, it reaches a key only as a digest.
+        return _form_value(request, _TOKEN_FIELDS[route])
     content_type = request.content_type or ""
     if content_type == "application/json" or content_type.endswith("+json"):
         try:
@@ -240,7 +279,11 @@ def _peer_budget_applies():
 def _reserve(request, route):
     peer = _digest("peer", get_auth_peer(request))
     prefix = f"auth-admission:{{{peer}}}"
-    keys = (prefix, f"{prefix}:{_digest(route, _identity(request, route))}")
+    # One peer key per route group; the pair key names the route and identity.
+    keys = (
+        f"{prefix}:{_GROUPS[route]}",
+        f"{prefix}:{_digest(route, _identity(request, route))}",
+    )
     window = max(1, int(_option("AUTH_SECURITY_WINDOW_SECONDS", 3600)))
     default = getattr(settings, "MAX_LOGIN_ATTEMPTS_PER_HOUR", 10)
     pair = max(1, int(_option("AUTH_SECURITY_PAIR_LIMIT", default)))
@@ -352,7 +395,8 @@ def admit(request, route, get_response):
     if (
         response.status_code >= 500
         or unexpected
-        or (route in {"signin", "refresh"} and response.status_code < 400)
+        or (route in _RELEASED_ON_SUCCESS and response.status_code < 400)
     ):
+        # Every key the request reserved, the peer key as well as the pair key.
         _release(reservation, route)
     return response
