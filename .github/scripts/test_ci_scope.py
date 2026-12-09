@@ -260,35 +260,14 @@ class UpdateCiAdmission(unittest.TestCase):
                 job,
             )
 
-    def test_a_merge_group_plans_from_its_landed_base(self):
-        # api-contracts.yml's resolution, before the planner; a failure leaves
-        # the base empty and the planner then runs every ordinary job.
+    def test_a_merge_group_never_starts_update_ci(self):
+        # Update CI is not a required check, so a merge group run gates
+        # nothing; the pull request and the push to dev run the same jobs.
+        triggers = self.WORKFLOW.split("\npermissions:", 1)[0]
+        self.assertNotIn("merge_group:", triggers)
         changes = workflow_job(self.WORKFLOW, "changes")
-        name = "      - name: Resolve the landed base of a merge group\n"
-        step = changes.split(name)
-        self.assertEqual(len(step), 2)
-        landed = step[1].split("\n      - ", 1)[0]
-        for line in (
-            "        id: landed\n",
-            "        if: github.event_name == 'merge_group'\n",
-            "        continue-on-error: true\n",
-            "        timeout-minutes: 3\n",
-            "        uses: actions/github-script@v7\n",
-        ):
-            self.assertIn(line, landed)
-        self.assertIn("basehead: `${branch}...${head_sha}`", landed)
-        self.assertIn("comparison.merge_base_commit?.sha", landed)
-        self.assertLess(changes.index("id: landed"), changes.index("id: filter"))
-        self.assertIn(
-            "          LANDED_BASE_SHA: ${{ steps.landed.outputs.result }}\n", changes
-        )
-        # Off unless the trusted repository variable is exactly "on".
-        self.assertIn(
-            "          MERGE_GROUP_SCOPE: ${{ vars.MERGE_GROUP_SCOPE }}\n", changes
-        )
-        policy = (SCRIPTS / "ci_scope.py").read_text()
-        self.assertIn('os.environ.get("LANDED_BASE_SHA", "")', policy)
-        self.assertIn('os.environ.get("MERGE_GROUP_SCOPE") == "on"', policy)
+        self.assertNotIn("id: landed", changes)
+        self.assertNotIn("LANDED_BASE_SHA", changes)
 
 
 class RehearsalInputs(unittest.TestCase):
@@ -312,8 +291,13 @@ class RehearsalInputs(unittest.TestCase):
             self.assertIn(required, modules)
         for path in modules:
             self.assertTrue(rehearsal(path)[0], path)
-        for path in ("bin/update", "docker-compose.yml", ".github/scripts/ci_scope.py"):
+        for path in ("bin/update", "docker-compose.yml"):
             self.assertTrue(rehearsal(path)[0], path)
+        # Update CI reads the policy and the decision from the base, so a
+        # candidate's copy never runs in its own rehearsal.
+        self.assertNotIn(".github/scripts/ci_scope.py", modules)
+        for path in (".github/scripts/ci_scope.py", "scripts/update-rehearsal-decision.sh"):
+            self.assertEqual(rehearsal(path), (False, False), path)
 
     def test_the_local_actions_of_the_two_jobs_start_both(self):
         workflow = (SCRIPTS.parent / "workflows/update-ci.yml").read_text()
@@ -412,9 +396,9 @@ class RehearsalInputs(unittest.TestCase):
 
     def test_what_the_boot_installs_starts_latest_stable_only(self):
         for path in (
+            # Only with an UPDATE_SAFETY declaration (rehearsal() passes
+            # declared=True; the next test covers an undeclared one).
             "futureagi/tracer/migrations/0001_initial.py",
-            "futureagi/tfc/settings/settings.py",
-            "futureagi/uv.lock",
             "deploy/standalone/bin/bootstrap.py",
             "deploy/standalone/nginx.conf",
             "deploy/helm/futureagi/Chart.yaml",
@@ -445,15 +429,38 @@ class RehearsalInputs(unittest.TestCase):
             self.assertTrue(rehearsal(path)[1], path)
 
     def test_ordinary_source_starts_neither(self):
-        # The product source inside the images is left to the nightly run.
+        # The product source inside the images, the settings and the locked
+        # dependencies are left to the push to dev and the nightly run.
         for path in (
             "futureagi/tracer/views/observation_span.py",
             "futureagi/tracer/services/clickhouse/v2/span_reader.py",
+            "futureagi/tfc/settings/settings.py",
+            "futureagi/tfc/settings/runtime_setting_specs.py",
+            "futureagi/uv.lock",
             "scripts/check-staged-safety.mjs",
             "frontend/src/app.jsx",
             "README.md",
         ):
             self.assertEqual(rehearsal(path), (False, False), path)
+
+    def test_only_a_declared_migration_starts_latest_stable(self):
+        inputs = scope["rehearsal_inputs"]
+        migration = b"futureagi/tracer/migrations/0200_x.py"
+        asked = []
+
+        def declared(path):
+            asked.append(path)
+            return False
+
+        self.assertEqual(inputs({migration}, declared), (False, False))
+        self.assertEqual(asked, [migration])
+        self.assertEqual(inputs({migration}, lambda path: True), (False, True))
+        # Only a migration is read; nothing else asks.
+        asked.clear()
+        self.assertEqual(inputs({b"futureagi/Dockerfile"}, declared), (False, True))
+        self.assertEqual(asked, [])
+        # plan() reads the tested commit's copy:
+        # CandidateScope.test_the_plan_reads_the_tested_commits_migration.
 
 
 def bootstrap(workflow):
@@ -555,6 +562,18 @@ class CandidateScope(unittest.TestCase):
         self.assertEqual(result["path_count"], 3003)
         for key in (*scope["SUITES"], "executor_base", "update_safety"):
             self.assertTrue(result["flags"][key], key)
+
+    def test_the_plan_reads_the_tested_commits_migration(self):
+        # The base lacks the file, so reading any commit but the tested one
+        # would fail open to True and the undeclared case would fail here.
+        migration = "futureagi/app/migrations/0002_x.py"
+        self.write(migration, "operations = []\n")
+        self.commit()
+        self.assertFalse(self.group()["flags"]["built"])
+        for declaration in ("UPDATE_SAFETY = {}\n", "UPDATE_SAFETY: dict = {}\n"):
+            self.write(migration, declaration + "operations = []\n")
+            self.commit()
+            self.assertTrue(self.group()["flags"]["built"], declaration)
 
     def test_rename_deletion_newline_and_shared_inputs(self):
         self.write("delete\nthis")
@@ -1125,12 +1144,14 @@ class CandidateScope(unittest.TestCase):
         self.assertIn("        if: github.event_name == 'pull_request'\n", label)
         script = textwrap.dedent(label.split("        run: |\n", 1)[1])
         for live, status, expected in (
-            ("dev\nbackend", 0, "full=false"),
-            ("dev\nbackend\nci:full", 0, "full=true"),
+            ("dev\nbackend", 0, "full=false\nxdist=false"),
+            ("dev\nbackend\nci:full", 0, "full=true\nxdist=false"),
+            # ci:xdist runs the shards with pytest workers (test_backend_pytest_workers.py).
+            ("dev\nci:xdist", 0, "full=false\nxdist=true"),
             # Retargeted off dev: main has no merge queue.
-            ("main\nbackend", 0, "full=true"),
-            # A failed read keeps the suite.
-            ("", 1, "full=true"),
+            ("main\nbackend", 0, "full=true\nxdist=false"),
+            # A failed read keeps the suite, in one process.
+            ("", 1, "full=true\nxdist=false"),
         ):
             with self.subTest(live=live), tempfile.TemporaryDirectory() as tmp:
                 tmp = Path(tmp)
@@ -2553,7 +2574,7 @@ class FullLabelRerun(unittest.TestCase):
 
 
 class E2eConcurrency(unittest.TestCase):
-    """E2E CI cancels a superseded dev push run and a stale queue run."""
+    """E2E CI cancels a stale queue run, and never a dev push run in progress."""
 
     @staticmethod
     def expressions():
@@ -2588,11 +2609,33 @@ class E2eConcurrency(unittest.TestCase):
         cancel = re.fullmatch(r"\$\{\{(.*)\}\}", found["cancel-in-progress"])
         return group, render(cancel) == "True"
 
-    def test_dev_push_shares_one_group_and_cancels(self):
+    def test_dev_push_shares_one_group_and_never_cancels(self):
+        # One group with no commit or run in it: the running dev push run
+        # finishes, and GitHub keeps only the newest push waiting behind it.
         first = self.run_of("push", "refs/heads/dev", sha="a")
         second = self.run_of("push", "refs/heads/dev", sha="b")
-        self.assertEqual(first[0], second[0])
-        self.assertIs(first[1], True)
+        self.assertEqual(first[0], "e2e-ci-dev-push-candidate")
+        self.assertEqual(second[0], first[0])
+        self.assertIs(first[1], False)
+        self.assertIs(self.run_of("push", "refs/heads/dev", run_attempt="2")[1], False)
+
+    def test_the_database_dumps_are_saved_inside_that_dev_push_run(self):
+        # The dump is saved by a step of the e2e job in the dev push run (the
+        # stack's shard 3, after its control passed), so the uncancelled run
+        # above is what protects it. fetch_migrated_db.py trusts only that job.
+        text = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
+        step = re.search(
+            r"^      - name: Save the database dump for later dev runs\n        if: (.*)$", text, re.M
+        )
+        self.assertIsNotNone(step)
+        condition = step.group(1)
+        for term in (
+            "steps.db-control.outcome == 'success'",
+            "github.event_name == 'push' && github.ref == 'refs/heads/dev'",
+            "matrix.shard == 3",
+        ):
+            self.assertIn(term, condition)
+        self.assertEqual(len(re.findall(r"^      - name: Save the database dump", text, re.M)), 1)
 
     def test_merge_group_first_attempt_supersedes_on_its_queue_ref(self):
         ref = "refs/heads/gh-readonly-queue/dev/pr-1-" + "0" * 40
