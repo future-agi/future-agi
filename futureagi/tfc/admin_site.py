@@ -1,8 +1,10 @@
 """The Django admin site the project serves at ``admin/``.
 
-``TfcAdminConfig`` (``tfc/apps.py``) makes this class the default admin site,
-so ``admin.site`` and every ``admin.site.register`` / ``@admin.register`` call
-in the apps' ``admin.py`` files use it unchanged.
+``install_default_site`` makes ``admin.site``, Django's default site, an
+instance of this class. ``TfcConfig.ready()`` (``tfc/apps.py``) and
+``tfc/urls.py`` call it, so the URLconf serves this site and every
+``admin.site.register`` / ``@admin.register`` call in the apps' ``admin.py``
+files lands on it unchanged.
 
 With ``ADMIN_REQUIRE_2FA`` off, the site behaves exactly as Django's default.
 With it on, signing in to the admin takes two steps. The password step only
@@ -25,6 +27,7 @@ from django.contrib.auth import REDIRECT_FIELD_NAME
 from django.contrib.auth import login as auth_login
 from django.contrib.auth import logout as auth_logout
 from django.contrib.auth.decorators import login_not_required
+from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -82,6 +85,58 @@ def _has_confirmed_totp(user) -> bool:
     from accounts.models.totp_device import UserTOTPDevice
 
     return UserTOTPDevice.objects.filter(user=user, confirmed=True).exists()
+
+
+def staff_without_confirmed_totp():
+    """Active staff users with no confirmed authenticator app, by email.
+
+    The accounts the code step refuses with ``SETUP_MESSAGE``; "confirmed"
+    means what it means to ``_has_confirmed_totp``.
+    """
+    from django.db.models import Exists, OuterRef
+
+    from accounts.models.totp_device import UserTOTPDevice
+    from accounts.models.user import User
+
+    confirmed = UserTOTPDevice.objects.filter(user=OuterRef("pk"), confirmed=True)
+    return (
+        User.objects.filter(is_active=True, is_staff=True)
+        .filter(~Exists(confirmed))
+        .order_by("email")
+    )
+
+
+def report_staff_without_authenticator(logger) -> int | None:
+    """Log, once at startup, how many active staff have no confirmed app.
+
+    Only with ``ADMIN_REQUIRE_2FA`` on, and the count only. Returns the count,
+    or None when the setting is off (no query runs) or the database cannot be
+    read yet, as before ``migrate`` or with no database at all. It never
+    raises: the process starts either way.
+    """
+    if not second_factor_required():
+        return None
+    from django.db import DatabaseError
+
+    try:
+        count = staff_without_confirmed_totp().count()
+    except DatabaseError as error:
+        logger.debug(
+            "admin_staff_without_authenticator_unchecked",
+            setting="ADMIN_REQUIRE_2FA",
+            error_type=type(error).__name__,
+        )
+        return None
+    logger.warning(
+        "admin_staff_without_authenticator",
+        setting="ADMIN_REQUIRE_2FA",
+        count=count,
+        detail=(
+            "active staff accounts without a confirmed authenticator app cannot "
+            "open the admin; manage.py admin_staff_without_authenticator lists them"
+        ),
+    )
+    return count
 
 
 @cache
@@ -386,3 +441,23 @@ class TfcAdminSite(admin.AdminSite):
         if not allowed or urlsplit(candidate).path == verify_path:
             return index_path
         return candidate
+
+
+def install_default_site():
+    """Make ``admin.site``, Django's default admin site, a ``TfcAdminSite``.
+
+    ``admin.site`` is one object: ``admin.site.register``, ``@admin.register``,
+    the admin app's autodiscovery and ``tfc/urls.py`` all use it. Its class is
+    changed in place, so the registrations made on it before this call and
+    those made after it are on the same site, whichever app's ``ready()`` runs
+    first. Calling it again changes nothing.
+    """
+    site_class = admin.site.__class__
+    if issubclass(site_class, TfcAdminSite):
+        return
+    if site_class is not admin.AdminSite:
+        raise ImproperlyConfigured(
+            f"admin.site is a {site_class.__name__}; tfc.admin_site expects "
+            "Django's AdminSite there, to serve it as a TfcAdminSite."
+        )
+    admin.site.__class__ = TfcAdminSite

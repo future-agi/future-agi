@@ -247,8 +247,7 @@ CORS_ALLOW_HEADERS = (
 
 INSTALLED_APPS = [
     "channels",
-    # django.contrib.admin, serving tfc.admin_site.TfcAdminSite.
-    "tfc.apps.TfcAdminConfig",
+    "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",

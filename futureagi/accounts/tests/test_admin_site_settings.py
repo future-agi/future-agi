@@ -6,15 +6,22 @@ Users and authenticator secrets are created per test and are synthetic.
 import importlib
 import time
 import uuid
+from io import StringIO
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import pyotp
 import pytest
+from django.apps import apps
 from django.contrib import admin
 from django.contrib.auth import SESSION_KEY, get_user
+from django.core.management import call_command
+from django.db import OperationalError, ProgrammingError, connection
 from django.http import HttpRequest
 from django.test import Client, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import NoReverseMatch, clear_url_caches, resolve, reverse
+from structlog.testing import capture_logs
 
 from accounts.admin import (
     BlockedKeyProxy,
@@ -26,13 +33,16 @@ from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
-from accounts.services.two_factor_challenge import MAX_ATTEMPTS
+from accounts.services.two_factor_challenge import MAX_ATTEMPTS, validate_challenge
+from model_hub.apps import guarded_management_command
 from tfc.admin_site import (
     PENDING_SESSION_KEY,
     PENDING_TTL_SECONDS,
     SETUP_MESSAGE,
     VERIFIED_SESSION_KEY,
     TfcAdminSite,
+    install_default_site,
+    staff_without_confirmed_totp,
 )
 
 PASSWORD = "synthetic-admin-pass-1"
@@ -42,6 +52,7 @@ LOGOUT_URL = "/admin/logout/"
 VERIFY_URL = "/admin/verify-code/"
 SOS_URL = "/admin/accounts/sosloginproxy/"
 CANDIDATE_CODES = tuple(str(digit) * 6 for digit in range(10))
+LISTING_COMMAND = "admin_staff_without_authenticator"
 
 
 @pytest.fixture
@@ -129,6 +140,18 @@ def _verify(client, secret, next_url=INDEX_URL):
     return client.post(VERIFY_URL, {"code": pyotp.TOTP(secret).now(), "next": next_url})
 
 
+def _listing():
+    """The listing command's account lines, and its closing count line."""
+    out = StringIO()
+    call_command(LISTING_COMMAND, stdout=out)
+    *lines, count_line = out.getvalue().splitlines()
+    return lines, count_line
+
+
+def _startup_check():
+    apps.get_app_config("tfc")._check_admin_second_factor_setting()
+
+
 @pytest.mark.django_db
 class TestAdminEnabled:
     def test_admin_login_is_served_by_default(self):
@@ -145,6 +168,16 @@ class TestAdminEnabled:
         sites = {id(model_admin.admin_site) for model_admin in registry.values()}
         assert len(sites) == 1
         assert isinstance(registry[User].admin_site, TfcAdminSite)
+
+    def test_the_admin_urls_serve_that_site(self):
+        # The stock admin app stays in INSTALLED_APPS; the site it builds is
+        # the one served, and installing it again changes nothing.
+        install_default_site()
+
+        served = resolve(INDEX_URL).func.admin_site
+        assert isinstance(served, TfcAdminSite)
+        assert served is admin.site._registry[User].admin_site
+        assert resolve(VERIFY_URL).url_name == "verify_code"
 
     def test_disabled_admin_answers_404_and_other_urls_still_resolve(
         self, admin_disabled
@@ -325,6 +358,47 @@ class TestSecondFactorOn:
         assert PENDING_SESSION_KEY not in client.session
         assert not _session_user(client).is_authenticated
 
+    @pytest.mark.parametrize(
+        "change",
+        ["another_staff", "integer_id", "unknown_user", "malformed_id", "no_user_id"],
+    )
+    def test_a_pending_sign_in_whose_user_id_changed_restarts_the_sign_in(
+        self, organization, staff, staff_secret, change
+    ):
+        client = Client()
+        _password_login(client, staff)
+        session = client.session
+        pending = session[PENDING_SESSION_KEY]
+        challenge_id = pending["challenge_id"]
+        secret = staff_secret
+        if change == "another_staff":
+            # Active staff with a confirmed app, entering their own valid code:
+            # the challenge belongs to the account that gave the password.
+            other = _make_user(organization, "other-staff", is_staff=True)
+            secret = _confirm_authenticator(other)
+            pending["user_id"] = str(other.pk)
+        elif change == "integer_id":
+            # The same account's id as a number, which the UUID primary key
+            # would read as that account: only a string id is read.
+            pending["user_id"] = staff.pk.int
+        elif change == "unknown_user":
+            pending["user_id"] = str(uuid.uuid4())
+        elif change == "malformed_id":
+            pending["user_id"] = "not-a-user-id"
+        else:
+            del pending["user_id"]
+        session[PENDING_SESSION_KEY] = pending
+        session.save()
+
+        response = _verify(client, secret)
+
+        assert _location(response) == (LOGIN_URL, INDEX_URL)
+        assert SESSION_KEY not in client.session
+        assert PENDING_SESSION_KEY not in client.session
+        assert VERIFIED_SESSION_KEY not in client.session
+        assert not _session_user(client).is_authenticated
+        assert validate_challenge(challenge_id, count_attempt=False) is None
+
     def test_logout_clears_the_sign_in(self, staff, staff_secret):
         client = Client()
         _password_login(client, staff)
@@ -433,3 +507,92 @@ def test_non_staff_are_refused_in_both_modes(settings, customer, required):
     assert client.get(LOGIN_URL).status_code == 200
     expected = LOGIN_URL if required else INDEX_URL
     assert _location(client.get(VERIFY_URL))[0] == expected
+
+
+@pytest.mark.django_db
+class TestStaffWithoutAuthenticatorCommand:
+    def test_lists_the_active_staff_without_a_confirmed_app(self, organization):
+        # Rows other tests left behind are listed before and after alike.
+        listed_before, _ = _listing()
+        with_app = _make_user(organization, "staff-with-app", is_staff=True)
+        _confirm_authenticator(with_app)
+        unconfirmed = _make_user(organization, "staff-unconfirmed", is_staff=True)
+        create_totp_device(unconfirmed)
+        no_app = _make_user(organization, "staff-no-app", is_staff=True)
+        inactive = _make_user(
+            organization, "staff-inactive", is_staff=True, is_active=False
+        )
+        non_staff = _make_user(organization, "customer", is_staff=False)
+
+        listed, count_line = _listing()
+
+        added = set(listed) - set(listed_before)
+        assert added == {
+            f"{unconfirmed.pk} {unconfirmed.email}",
+            f"{no_app.pk} {no_app.email}",
+        }
+        assert len(listed) == len(listed_before) + len(added)
+        for user in (with_app, inactive, non_staff):
+            assert not any(str(user.pk) in line for line in listed)
+        assert count_line == (
+            f"Active staff without a confirmed authenticator app: {len(listed)}"
+        )
+
+
+def test_the_startup_guard_admits_the_listing_command():
+    # manage.py runs every app's ready() first, the startup guard included.
+    assert guarded_management_command(["manage.py", LISTING_COMMAND]) is None
+
+
+@pytest.mark.django_db
+class TestStartupCount:
+    def test_logs_the_count_when_the_code_step_is_on(self, settings, organization):
+        settings.ADMIN_REQUIRE_2FA = True
+        baseline = staff_without_confirmed_totp().count()
+        no_app = _make_user(organization, "staff-no-app", is_staff=True)
+        unconfirmed = _make_user(organization, "staff-unconfirmed", is_staff=True)
+        create_totp_device(unconfirmed)
+        with_app = _make_user(organization, "staff-with-app", is_staff=True)
+        _confirm_authenticator(with_app)
+        _make_user(organization, "staff-inactive", is_staff=True, is_active=False)
+        _make_user(organization, "customer", is_staff=False)
+
+        with capture_logs() as records:
+            _startup_check()
+
+        (record,) = [r for r in records if r["log_level"] == "warning"]
+        assert record["event"] == "admin_staff_without_authenticator"
+        assert record["count"] == baseline + 2
+        # The count only: the line names no account.
+        assert set(record) == {"event", "log_level", "setting", "count", "detail"}
+        for user in (no_app, unconfirmed):
+            assert user.email not in str(record)
+            assert str(user.pk) not in str(record)
+
+    def test_logs_nothing_and_runs_no_query_when_off(self, settings, organization):
+        settings.ADMIN_REQUIRE_2FA = False
+        _make_user(organization, "staff-no-app", is_staff=True)
+
+        with CaptureQueriesContext(connection) as queries, capture_logs() as records:
+            _startup_check()
+
+        assert records == []
+        assert len(queries) == 0
+
+    @pytest.mark.parametrize("error", [ProgrammingError, OperationalError])
+    def test_an_unreadable_database_is_skipped_without_raising(self, settings, error):
+        settings.ADMIN_REQUIRE_2FA = True
+
+        with (
+            patch(
+                "django.db.models.query.QuerySet.count",
+                side_effect=error("the database cannot be read"),
+            ),
+            capture_logs() as records,
+        ):
+            _startup_check()
+
+        assert [(r["event"], r["log_level"]) for r in records] == [
+            ("admin_staff_without_authenticator_unchecked", "debug")
+        ]
+        assert records[0]["error_type"] == error.__name__
