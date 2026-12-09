@@ -13,6 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import { enqueueSnackbar } from "notistack";
 import {
   useAddSharedLinkAccess,
@@ -311,9 +312,11 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                     : "Share link not available"}
               </Typography>
             ) : (
+              // The link names its share token, so replay leaves it out.
               <Typography
                 noWrap
                 title={shareUrl}
+                className={REPLAY_BLOCK_CLASS}
                 sx={{
                   flex: 1,
                   fontSize: 12,

@@ -33,9 +33,22 @@ let replayBlocked = false;
 // segment after /shared/ replaced before it is sent. The path can also sit
 // percent-encoded, once or more, inside another URL's query value (a sign-in
 // return path), so an encoded slash counts as a slash, and an encoded /, ?, #
-// or & ends the segment just as the plain character does.
-const SHARED_TOKEN_SEGMENT =
-  /((?:\/|%(?:25)*2F)shared(?:\/|%(?:25)*2F))(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\s"'&\\])+/gi;
+// or & ends the segment just as the plain character does. The router matches
+// decoded paths, so "/%73hared/:token" opens the same page (see
+// analytics-url.js): each letter of "shared" may be percent-encoded too.
+const ENCODED_SLASH = "(?:\\/|%(?:25)*2F)";
+const SHARED_WORD = [..."shared"]
+  .map((letter) => {
+    const lower = letter.charCodeAt(0).toString(16);
+    const upper = letter.toUpperCase().charCodeAt(0).toString(16);
+    return `(?:${letter}|%(?:25)*(?:${lower}|${upper}))`;
+  })
+  .join("");
+const SHARED_TOKEN_SEGMENT = new RegExp(
+  `(${ENCODED_SLASH}${SHARED_WORD}${ENCODED_SLASH})` +
+    `(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\\s"'&\\\\])+`,
+  "gi",
+);
 const SHARED_TOKEN_PLACEHOLDER = "$1[shared-link]";
 // Stands in for a value that contains itself, which no event sent as JSON has.
 const CIRCULAR_PLACEHOLDER = "[circular]";
@@ -184,6 +197,9 @@ export const initPostHog = () => {
       capture_pageview: "history_change",
       // Feature flags — load on init
       advanced_disable_feature_flags: false,
+      // The in-app conversations widget stays off on every page: its requests
+      // carry the page URL and do not pass through before_send.
+      disable_conversations: true,
       // posthog-js 1.360.2 session-recording.js:63–66 checks this before loading.
       disable_session_recording: !recordingEnabledByConfig() || replayBlocked,
       loaded: (ph) => {

@@ -344,6 +344,34 @@ describe("PostHog shared-link token", () => {
     );
   });
 
+  it.each([
+    ["/%73hared/", "/%73hared/[shared-link]"],
+    ["/sh%61red/", "/sh%61red/[shared-link]"],
+    ["/%53HAR%45D/", "/%53HAR%45D/[shared-link]"],
+    ["/%2573hared/", "/%2573hared/[shared-link]"],
+  ])(
+    "replaces the token when letters of shared are encoded, as in %s",
+    async (prefix, replaced) => {
+      const send = await beforeSend();
+      const login = "https://app.example.test/auth/jwt/login";
+
+      const sent = send({
+        event: "$pageview",
+        properties: {
+          $current_url: `https://app.example.test${prefix}${TOKEN}?view=trace`,
+          $pathname: `${prefix}${TOKEN}`,
+          $referrer: `${login}?next=${encodeURIComponent(`${prefix}${TOKEN}`)}`,
+        },
+      });
+
+      expect(JSON.stringify(sent)).not.toContain(TOKEN);
+      expect(sent.properties.$current_url).toBe(
+        `https://app.example.test${replaced}?view=trace`,
+      );
+      expect(sent.properties.$pathname).toBe(replaced);
+    },
+  );
+
   it("leaves paths that only start with shared as they were", async () => {
     const send = await beforeSend();
     const event = {
@@ -380,6 +408,28 @@ describe("PostHog shared-link token", () => {
     });
     expect(sent.properties["/shared/[shared-link]"]).toBe("key");
   });
+});
+
+describe("PostHog conversations widget", () => {
+  const originalUrl = window.location.href;
+
+  afterEach(() => {
+    window.history.replaceState(null, "", originalUrl);
+  });
+
+  it.each(["/dashboard/develop", "/shared/synthetic-share-token-7a2e"])(
+    "is turned off at init on %s",
+    async (path) => {
+      window.history.replaceState(null, "", path);
+      const { initPostHog } = await import("../posthog");
+
+      initPostHog();
+
+      expect(mocks.posthog.init.mock.calls[0][1].disable_conversations).toBe(
+        true,
+      );
+    },
+  );
 });
 
 describe("PostHog stored values sent with flag requests", () => {
