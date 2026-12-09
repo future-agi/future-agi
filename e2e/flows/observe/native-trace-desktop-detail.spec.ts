@@ -14,7 +14,7 @@ test(
       userGoal:
         'A developer inspects native model and tool work on desktop and phone with truthful costs and sanitized events',
       steps: [
-        'open known, zero, unknown and legacy traces from the real grid',
+        'open known, zero, unknown and legacy traces from the real grid, the zero-cost one from its Status cell',
         'read the trace name and status without horizontal scrolling at 390px and open its stacked detail',
         'select root and model nodes and inspect source IDs and canonical token and cost summaries',
         'inspect Gemini tool output and sanitized exception attributes',
@@ -64,7 +64,8 @@ test(
             (r) => new URL(r.url()).pathname === `/tracer/trace/${c.traceId}/` && r.request().method() === 'GET',
             { timeout: UI_READY },
           );
-          await traceRow.locator('[col-id="trace_name"]').click();
+          // One trace opens from its Status cell, which must open the drawer like any other cell.
+          await traceRow.locator(`[col-id="${key === 'copilot-zero' ? 'status' : 'trace_name'}"]`).click();
           const response = await pending;
           expect(response.status()).toBe(200);
           const body: TraceDetail = await response.json();
