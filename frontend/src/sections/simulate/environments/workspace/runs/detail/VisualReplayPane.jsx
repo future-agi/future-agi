@@ -136,6 +136,196 @@ function formatClock(sec) {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
+function unescapePyString(raw) {
+  return raw.replace(/\\(n|r|t|\\|'|"|0)/g, (_, ch) => {
+    if (ch === "n") return "\n";
+    if (ch === "r") return "\r";
+    if (ch === "t") return "\t";
+    if (ch === "0") return "\0";
+    return ch;
+  });
+}
+
+function parsePyDictStrings(rawDict) {
+  if (!rawDict || typeof rawDict !== "string") return {};
+  const trimmed = rawDict.trim();
+  if (!trimmed.startsWith("{")) return {};
+  // Try JSON first when valid double-quoted JSON is present.
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch {
+    // Fall through to Python repr key-value scanner.
+  }
+  const out = {};
+  const re =
+    /['"]([a-zA-Z0-9_]+)['"]\s*:\s*(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|(True|False|None|-?\d+(?:\.\d+)?))/g;
+  let match = re.exec(trimmed);
+  while (match !== null) {
+    const key = match[1];
+    if (match[2] !== undefined) {
+      out[key] = unescapePyString(match[2]);
+    } else if (match[3] !== undefined) {
+      out[key] = unescapePyString(match[3]);
+    } else if (match[4] === "True") {
+      out[key] = true;
+    } else if (match[4] === "False") {
+      out[key] = false;
+    } else if (match[4] === "None") {
+      out[key] = null;
+    } else {
+      out[key] = Number(match[4]);
+    }
+    match = re.exec(trimmed);
+  }
+  return out;
+}
+
+const BASH_TOOL_NAMES = new Set([
+  "bash",
+  "shell",
+  "terminal",
+  "run_bash",
+  "execute_bash",
+  "run_command",
+  "bash_tool",
+]);
+
+const FILE_TOOL_NAMES = new Set([
+  "str_replace_based_edit_tool",
+  "str_replace_editor",
+  "text_editor",
+  "text_editor_20250124",
+  "edit_file",
+  "write_file",
+  "create_file",
+  "view_file",
+  "read_file",
+]);
+
+const MAX_HEADLESS_TEXT_LEN = 64000;
+const MAX_HEADLESS_ACTIONS = 200;
+
+function classifyHeadlessTool(toolName, input) {
+  const lower = String(toolName || "").trim().toLowerCase();
+  if (
+    !lower ||
+    lower === "computer" ||
+    lower.startsWith("computer_") ||
+    lower.startsWith("browser") ||
+    lower.startsWith("mouse") ||
+    lower.startsWith("keyboard") ||
+    lower.startsWith("playwright")
+  ) {
+    return null;
+  }
+  if (BASH_TOOL_NAMES.has(lower)) {
+    const cmd = typeof input?.command === "string" ? input.command.trim() : "";
+    if (!cmd && !input?.restart) return null;
+    return {
+      kind: "bash",
+      tool: toolName,
+      badge: input?.restart && !cmd ? "RESTART" : "BASH",
+      title: cmd ? `$ ${cmd}` : "Restart bash session",
+      command: cmd,
+    };
+  }
+  if (FILE_TOOL_NAMES.has(lower)) {
+    const op = String(input?.command || "edit").toUpperCase();
+    const path = String(input?.path || input?.filename || "(file)");
+    return {
+      kind: "file",
+      tool: toolName,
+      badge: op === "STR_REPLACE" ? "EDIT" : op,
+      title: path,
+      path,
+      fileText: typeof input?.file_text === "string" ? input.file_text : null,
+      oldStr: typeof input?.old_str === "string" ? input.old_str : null,
+      newStr: typeof input?.new_str === "string" ? input.new_str : null,
+    };
+  }
+  return null;
+}
+
+export function extractHeadlessActions(turns, visualEvidence) {
+  const results = [];
+  if (Array.isArray(visualEvidence?.headless_actions)) {
+    for (let i = 0; i < visualEvidence.headless_actions.length && results.length < MAX_HEADLESS_ACTIONS; i += 1) {
+      const item = visualEvidence.headless_actions[i];
+      if (!item || typeof item !== "object") continue;
+      const classified = classifyHeadlessTool(
+        item.tool || item.name || item.kind || "",
+        item.input || item.args || item,
+      );
+      if (classified) {
+        results.push({ id: `ve-${i}`, ...classified, output: item.output || null });
+      }
+    }
+  }
+  if (results.length > 0 || !Array.isArray(turns)) return results;
+
+  for (let turnIdx = 0; turnIdx < turns.length && results.length < MAX_HEADLESS_ACTIONS; turnIdx += 1) {
+    const turn = turns[turnIdx];
+    if (!turn || typeof turn !== "object") continue;
+    const role = String(turn.role || "").toLowerCase();
+    if (role === "user" || role === "customer") continue;
+
+    let foundStructured = false;
+    const structuredCalls = turn.toolCalls || turn.tool_calls;
+    if (Array.isArray(structuredCalls)) {
+      for (let tcIdx = 0; tcIdx < structuredCalls.length && results.length < MAX_HEADLESS_ACTIONS; tcIdx += 1) {
+        const tc = structuredCalls[tcIdx];
+        const name = tc?.name || tc?.tool || tc?.function?.name || "";
+        const rawArgs = tc?.input || tc?.arguments || tc?.function?.arguments || {};
+        const input =
+          typeof rawArgs === "string"
+            ? parsePyDictStrings(rawArgs.slice(0, MAX_HEADLESS_TEXT_LEN))
+            : rawArgs;
+        const classified = classifyHeadlessTool(name, input);
+        if (classified) {
+          foundStructured = true;
+          results.push({
+            id: `tc-${turnIdx}-${tcIdx}`,
+            turn: turnIdx + 1,
+            ...classified,
+            output: tc?.output || tc?.result || null,
+          });
+        }
+      }
+    }
+    if (foundStructured) continue;
+
+    const rawText = String(turn.text ?? turn.content ?? "");
+    if (!rawText.includes("Tool Use:")) continue;
+    const text = rawText.slice(0, MAX_HEADLESS_TEXT_LEN);
+    const segments = text.split(/\n{2,}Tool Use:\s*|^Tool Use:\s*/);
+    let idx = 0;
+    for (let s = 0; s < segments.length && results.length < MAX_HEADLESS_ACTIONS; s += 1) {
+      const seg = segments[s];
+      const nl = seg.indexOf("\nInput:");
+      if (nl <= 0) continue;
+      const toolName = seg.slice(0, nl).trim();
+      const rest = seg.slice(nl + 7).trim();
+      if (!rest.startsWith("{")) continue;
+      const endOfBlock = rest.indexOf("\n\n");
+      const dictChunk = endOfBlock >= 0 ? rest.slice(0, endOfBlock) : rest;
+      const inputObj = parsePyDictStrings(dictChunk);
+      const classified = classifyHeadlessTool(toolName, inputObj);
+      if (classified) {
+        results.push({
+          id: `txt-${turnIdx}-${idx}`,
+          turn: turnIdx + 1,
+          ...classified,
+        });
+        idx += 1;
+      }
+    }
+  }
+  return results;
+}
+
 function inferFrameRole(shot, matchedStep) {
   if (shot?.frame_role === "before" || shot?.frame_role === "after") {
     return shot.frame_role;
@@ -157,7 +347,7 @@ function inferFrameRole(shot, matchedStep) {
   return null;
 }
 
-export default function VisualReplayPane({ visualEvidence }) {
+export default function VisualReplayPane({ visualEvidence, turns = [] }) {
   const videoRef = useRef(null);
   const seekingFromStepRef = useRef(false);
   const ignoreTimeUpdateUntilRef = useRef(0);
@@ -170,6 +360,7 @@ export default function VisualReplayPane({ visualEvidence }) {
   const [frameDims, setFrameDims] = useState(null);
   const [videoTime, setVideoTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(null);
+  const [viewMode, setViewMode] = useState("screen");
 
   useEffect(() => {
     setSelectedIdx(0);
@@ -180,7 +371,14 @@ export default function VisualReplayPane({ visualEvidence }) {
     setFrameDims(null);
     setVideoTime(0);
     setVideoDuration(null);
+    setViewMode("screen");
   }, [visualEvidence]);
+
+  const headlessActions = useMemo(
+    () => extractHeadlessActions(turns, visualEvidence),
+    [turns, visualEvidence],
+  );
+  const effectiveViewMode = headlessActions.length > 0 ? viewMode : "screen";
 
   const steps = useMemo(
     () => (Array.isArray(visualEvidence?.steps) ? visualEvidence.steps : []),
@@ -636,6 +834,61 @@ export default function VisualReplayPane({ visualEvidence }) {
               <Iconify icon="solar:copy-linear" width={14} />
             </IconButton>
           </Tooltip>
+          {headlessActions.length > 0 && (
+            <Stack
+              direction="row"
+              spacing={0.5}
+              data-testid="replay-mode-toggle"
+              sx={{
+                bgcolor: "grey.900",
+                p: 0.25,
+                borderRadius: 1,
+                border: "1px solid rgba(148,163,184,0.22)",
+                flexShrink: 0,
+              }}
+            >
+              <Chip
+                size="small"
+                clickable
+                onClick={() => setViewMode("screen")}
+                data-testid="replay-mode-screen"
+                label="Screen"
+                sx={{
+                  height: 22,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  bgcolor: viewMode === "screen" ? "info.main" : "transparent",
+                  color: viewMode === "screen" ? "common.white" : "grey.400",
+                  "&:hover": {
+                    bgcolor: viewMode === "screen" ? "info.dark" : "rgba(148,163,184,0.14)",
+                  },
+                }}
+              />
+              <Chip
+                size="small"
+                clickable
+                onClick={() => {
+                  if (videoRef.current && !videoRef.current.paused) {
+                    videoRef.current.pause?.();
+                    setPlaying(false);
+                  }
+                  setViewMode("terminal");
+                }}
+                data-testid="replay-mode-terminal"
+                label={`Terminal & Files (${headlessActions.length})`}
+                sx={{
+                  height: 22,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  bgcolor: viewMode === "terminal" ? "secondary.main" : "transparent",
+                  color: viewMode === "terminal" ? "common.white" : "grey.300",
+                  "&:hover": {
+                    bgcolor: viewMode === "terminal" ? "secondary.dark" : "rgba(148,163,184,0.14)",
+                  },
+                }}
+              />
+            </Stack>
+          )}
           <Chip
             size="small"
             color="info"
@@ -658,18 +911,193 @@ export default function VisualReplayPane({ visualEvidence }) {
           )}
         </Stack>
 
-        {/* Stage: Video or Screenshot + Animated Coordinate Target Ring */}
+        {/* Stage: Video/Screenshot (always mounted so seek/playback position survives toggle) + Terminal overlay */}
         <Box
           sx={{
             position: "relative",
             width: "100%",
             aspectRatio: `${coordSpace.width} / ${coordSpace.height}`,
-            bgcolor: "common.black",
+            bgcolor: effectiveViewMode === "terminal" ? "#0b1120" : "common.black",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
+            overflow: "hidden",
           }}
         >
+          {effectiveViewMode === "terminal" && (
+            <Stack
+              spacing={1.25}
+              data-testid="visual-replay-terminal-panel"
+              sx={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 5,
+                bgcolor: "#0b1120",
+                overflowY: "auto",
+                p: 2,
+                color: "grey.100",
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              }}
+            >
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                sx={{
+                  pb: 1,
+                  borderBottom: "1px solid rgba(148,163,184,0.2)",
+                }}
+              >
+                <Typography variant="caption" sx={{ color: "grey.300", fontWeight: 700, fontFamily: "inherit" }}>
+                  Background terminal &amp; file commands ({headlessActions.length})
+                </Typography>
+                <Chip
+                  size="small"
+                  clickable
+                  onClick={() => setViewMode("screen")}
+                  data-testid="replay-back-to-screen"
+                  label="← Back to Screen"
+                  sx={{
+                    height: 22,
+                    fontSize: 11,
+                    color: "grey.200",
+                    bgcolor: "rgba(148,163,184,0.18)",
+                  }}
+                />
+              </Stack>
+              {headlessActions.map((act, idx) => (
+                <Box
+                  key={act.id}
+                  data-testid={`headless-action-card-${idx}`}
+                  sx={{
+                    p: 1.25,
+                    borderRadius: 1,
+                    bgcolor: "rgba(15,23,42,0.92)",
+                    border: "1px solid",
+                    borderColor:
+                      act.kind === "bash"
+                        ? "rgba(52,211,153,0.32)"
+                        : act.kind === "file"
+                          ? "rgba(56,189,248,0.32)"
+                          : "rgba(148,163,184,0.25)",
+                  }}
+                >
+                  <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: act.fileText || act.newStr || act.rawInput ? 0.75 : 0 }}>
+                    <Typography variant="caption" sx={{ color: "grey.500", fontFamily: "inherit" }}>
+                      #{idx + 1}
+                    </Typography>
+                    <Chip
+                      size="small"
+                      label={act.badge}
+                      sx={{
+                        height: 18,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        bgcolor:
+                          act.kind === "bash"
+                            ? "rgba(16,185,129,0.2)"
+                            : act.kind === "file"
+                              ? "rgba(14,165,233,0.2)"
+                              : "rgba(148,163,184,0.2)",
+                        color:
+                          act.kind === "bash"
+                            ? "#6ee7b7"
+                            : act.kind === "file"
+                              ? "#7dd3fc"
+                              : "grey.200",
+                      }}
+                    />
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        color: act.kind === "bash" ? "#a7f3d0" : "grey.100",
+                        fontFamily: "inherit",
+                        wordBreak: "break-word",
+                      }}
+                    >
+                      {act.title}
+                    </Typography>
+                  </Stack>
+                  {act.fileText && (
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        p: 1,
+                        borderRadius: 0.75,
+                        bgcolor: "rgba(2,6,23,0.85)",
+                        color: "#e2e8f0",
+                        fontSize: 11,
+                        lineHeight: 1.45,
+                        overflowX: "auto",
+                        maxHeight: 180,
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {act.fileText}
+                    </Box>
+                  )}
+                  {act.oldStr && (
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        mb: 0.5,
+                        p: 0.75,
+                        borderRadius: 0.75,
+                        bgcolor: "rgba(244,63,94,0.12)",
+                        color: "#fda4af",
+                        fontSize: 11,
+                        lineHeight: 1.4,
+                        overflowX: "auto",
+                        maxHeight: 120,
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {`- ${act.oldStr}`}
+                    </Box>
+                  )}
+                  {act.newStr && (
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        p: 0.75,
+                        borderRadius: 0.75,
+                        bgcolor: "rgba(16,185,129,0.12)",
+                        color: "#86efac",
+                        fontSize: 11,
+                        lineHeight: 1.4,
+                        overflowX: "auto",
+                        maxHeight: 160,
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {`+ ${act.newStr}`}
+                    </Box>
+                  )}
+                  {!act.fileText && !act.newStr && act.rawInput && (
+                    <Box
+                      component="pre"
+                      sx={{
+                        m: 0,
+                        p: 0.75,
+                        borderRadius: 0.75,
+                        bgcolor: "rgba(2,6,23,0.75)",
+                        color: "grey.300",
+                        fontSize: 11,
+                        overflowX: "auto",
+                        maxHeight: 120,
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {act.rawInput}
+                    </Box>
+                  )}
+                </Box>
+              ))}
+            </Stack>
+          )}
           {videoUrl ? (
             <>
               <Box
@@ -737,7 +1165,7 @@ export default function VisualReplayPane({ visualEvidence }) {
             </Stack>
           )}
 
-          {showCoordMarker && (
+          {showCoordMarker && effectiveViewMode !== "terminal" && (
             <Tooltip
               title={`${activeStep.action} (${activeStep.x}, ${activeStep.y})`}
             >
@@ -833,46 +1261,116 @@ export default function VisualReplayPane({ visualEvidence }) {
             </Stack>
           )}
 
-          <Stack
-            direction="row"
-            spacing={0.5}
-            sx={{ flex: 1, alignItems: "center" }}
-            data-testid="replay-step-scrubber"
-          >
-            {steps.map((step, idx) => {
-              const blocked = isBlockedStep(step);
-              const active = idx === selectedIdx;
-              return (
-                <Tooltip key={step.step ?? idx} title={stepLabel(step)}>
+          {steps.length > 48 ? (
+            <Box
+              data-testid="replay-step-scrubber"
+              role="slider"
+              tabIndex={0}
+              aria-label="Replay step scrubber"
+              aria-valuemin={1}
+              aria-valuemax={steps.length}
+              aria-valuenow={selectedIdx + 1}
+              aria-valuetext={`Step ${selectedIdx + 1} of ${steps.length}: ${stepLabel(activeStep)}`}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  handleStepDelta(1);
+                } else if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  handleStepDelta(-1);
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  handleSelectStep(0);
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  handleSelectStep(steps.length - 1);
+                }
+              }}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (!rect.width) return;
+                const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                handleSelectStep(Math.round(ratio * (steps.length - 1)));
+              }}
+              sx={{
+                position: "relative",
+                flex: 1,
+                minWidth: 80,
+                height: 8,
+                borderRadius: 1,
+                bgcolor: "grey.700",
+                cursor: "pointer",
+                overflow: "hidden",
+              }}
+            >
+              <Box
+                sx={{
+                  width: `${steps.length > 1 ? (selectedIdx / (steps.length - 1)) * 100 : 100}%`,
+                  height: "100%",
+                  bgcolor: "info.main",
+                  transition: "width 0.12s ease",
+                }}
+              />
+              {steps.map((step, idx) =>
+                isBlockedStep(step) ? (
                   <Box
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => handleSelectStep(idx)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        handleSelectStep(idx);
-                      }
-                    }}
+                    key={`blk-${step.step ?? idx}`}
                     sx={{
-                      flex: 1,
-                      height: active ? 8 : 5,
-                      borderRadius: 1,
-                      cursor: "pointer",
-                      bgcolor: blocked
-                        ? "error.main"
-                        : active
-                          ? "info.main"
-                          : idx < selectedIdx
-                            ? "grey.500"
-                            : "grey.700",
-                      transition: "all 0.15s ease",
+                      position: "absolute",
+                      top: 0,
+                      bottom: 0,
+                      left: `${steps.length > 1 ? (idx / (steps.length - 1)) * 100 : 0}%`,
+                      width: 3,
+                      bgcolor: "error.main",
+                      pointerEvents: "none",
                     }}
                   />
-                </Tooltip>
-              );
-            })}
-          </Stack>
+                ) : null,
+              )}
+            </Box>
+          ) : (
+            <Stack
+              direction="row"
+              spacing={0.5}
+              sx={{ flex: 1, minWidth: 0, overflow: "hidden", alignItems: "center" }}
+              data-testid="replay-step-scrubber"
+            >
+              {steps.map((step, idx) => {
+                const blocked = isBlockedStep(step);
+                const active = idx === selectedIdx;
+                return (
+                  <Tooltip key={step.step ?? idx} title={stepLabel(step)}>
+                    <Box
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleSelectStep(idx)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleSelectStep(idx);
+                        }
+                      }}
+                      sx={{
+                        flex: 1,
+                        minWidth: 2,
+                        height: active ? 8 : 5,
+                        borderRadius: 1,
+                        cursor: "pointer",
+                        bgcolor: blocked
+                          ? "error.main"
+                          : active
+                            ? "info.main"
+                            : idx < selectedIdx
+                              ? "grey.500"
+                              : "grey.700",
+                        transition: "all 0.15s ease",
+                      }}
+                    />
+                  </Tooltip>
+                );
+              })}
+            </Stack>
+          )}
 
           {videoUrl && videoDuration != null && (
             <Typography
@@ -929,18 +1427,42 @@ export default function VisualReplayPane({ visualEvidence }) {
                 {stepLabel(activeStep)}
                 {relCur !== null ? ` · +${relCur.toFixed(1)}s` : ""}
               </Typography>
-              {nextStep && playbackGapSec >= 8 && (
-                <Chip
-                  size="small"
-                  color="warning"
-                  variant="soft"
-                  onClick={() => handleStepDelta(1)}
-                  aria-label={`Jump forward to Step ${selectedIdx + 2}`}
-                  data-testid="replay-skip-idle-gap"
-                  label={`Agent thinking ${Math.round(playbackGapSec)}s · Jump to Step ${selectedIdx + 2} →`}
-                  sx={{ cursor: "pointer", height: 22, fontSize: 11, flexShrink: 0 }}
-                />
-              )}
+              <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexShrink: 0 }}>
+                {headlessActions.length > 0 && effectiveViewMode === "screen" && nextStep && playbackGapSec >= 8 && (
+                  <Chip
+                    size="small"
+                    color="secondary"
+                    variant="soft"
+                    onClick={() => {
+                      if (videoRef.current && !videoRef.current.paused) {
+                        videoRef.current.pause?.();
+                        setPlaying(false);
+                      }
+                      setViewMode("terminal");
+                    }}
+                    aria-label={`View ${headlessActions.length} terminal and file commands in this run`}
+                    data-testid="replay-view-headless-chip"
+                    label={`Terminal & Files (${headlessActions.length} in run) · View →`}
+                    sx={{ cursor: "pointer", height: 22, fontSize: 11, flexShrink: 0 }}
+                  />
+                )}
+                {nextStep && playbackGapSec >= 8 && (
+                  <Chip
+                    size="small"
+                    color="warning"
+                    variant="soft"
+                    onClick={() => handleStepDelta(1)}
+                    aria-label={`Jump forward ${Math.round(playbackGapSec)}s to Step ${selectedIdx + 2}`}
+                    data-testid="replay-skip-idle-gap"
+                    label={
+                      headlessActions.length > 0
+                        ? `Jump to Step ${selectedIdx + 2} →`
+                        : `Agent thinking ${Math.round(playbackGapSec)}s · Jump to Step ${selectedIdx + 2} →`
+                    }
+                    sx={{ cursor: "pointer", height: 22, fontSize: 11, flexShrink: 0 }}
+                  />
+                )}
+              </Stack>
             </Stack>
           );
         })()}
@@ -1283,5 +1805,7 @@ VisualReplayPane.propTypes = {
     site_changes: PropTypes.arrayOf(PropTypes.object),
     allowed_sites: PropTypes.arrayOf(PropTypes.string),
     action_counts: PropTypes.object,
+    headless_actions: PropTypes.arrayOf(PropTypes.object),
   }),
+  turns: PropTypes.arrayOf(PropTypes.object),
 };

@@ -976,4 +976,88 @@ describe("Browser & Computer-Use Platform UI", () => {
     // 20s wall gap compressed into 6s/100s = 1.2s of playback (<8s) -> no false skip chip
     expect(screen.queryByTestId("replay-skip-idle-gap")).toBeNull();
   });
+
+  it("VisualReplayPane renders Screen | Terminal & Files toggle and honest headless-commands chip when bash/file tools ran", () => {
+    const turns = [
+      { role: "user", text: "Create /tmp/calc.py and run it." },
+      {
+        role: "assistant",
+        text: [
+          "Tool Use: bash\nInput: {}",
+          "Tool Use: credit_check\nInput: {'user': 'alice'}",
+          "Tool Use: browser_file_upload\nInput: {'path': '/tmp/resume.pdf'}",
+          "Tool Use: str_replace_based_edit_tool\nInput: {'path': '/tmp/calc.py', 'command': 'create', 'file_text': 'def add(a, b):\\n    return a + b\\nprint(add(2, 3))'}",
+          "Tool Use: str_replace_based_edit_tool\nInput: {'path': '/tmp/calc.py', 'command': 'str_replace', 'old_str': 'print(add(2, 3))', 'new_str': 'print(add(2, 3))\\nprint(4 * 5)'}",
+          "Tool Use: bash\nInput: {'command': 'python3 /tmp/calc.py'}",
+          "Done! Created and ran /tmp/calc.py.",
+        ].join("\n\n"),
+      },
+    ];
+    wrap(
+      <VisualReplayPane
+        turns={turns}
+        visualEvidence={{
+          surface: "desktop",
+          works_by: "screen",
+          viewport: { width: 1280, height: 800 },
+          video_url: "https://cdn.futureagi.com/desktop.webm",
+          steps: [
+            { step: 1, action: "sample", at: 1000.0 },
+            { step: 2, action: "sample", at: 1254.0 },
+          ],
+          screenshots: [],
+        }}
+      />,
+    );
+
+    // Mode toggle shows Screen | Terminal & Files (3) (empty bash, credit_check, browser_file_upload excluded)
+    expect(screen.getByTestId("replay-mode-terminal")).toHaveTextContent("Terminal & Files (3)");
+    // Honest Terminal & Files chip AND Jump to Step chip both stay available
+    expect(screen.getByTestId("replay-view-headless-chip")).toHaveTextContent(
+      "Terminal & Files (3 in run)",
+    );
+    expect(screen.getByTestId("replay-skip-idle-gap")).toHaveTextContent("Jump to Step 2");
+
+    // Clicking the chip opens the dark Terminal & Files overlay while keeping <video> mounted
+    fireEvent.click(screen.getByTestId("replay-view-headless-chip"));
+    const panel = screen.getByTestId("visual-replay-terminal-panel");
+    expect(panel).toHaveTextContent("/tmp/calc.py");
+    expect(panel).toHaveTextContent("$ python3 /tmp/calc.py");
+    expect(panel).toHaveTextContent("+ print(add(2, 3))");
+    expect(screen.getByTestId("visual-replay-video")).toBeTruthy();
+
+    // Clicking Back to Screen returns cleanly to video stage
+    fireEvent.click(screen.getByTestId("replay-back-to-screen"));
+    expect(screen.queryByTestId("visual-replay-terminal-panel")).toBeNull();
+    expect(screen.getByTestId("visual-replay-video")).toBeTruthy();
+  });
+
+  it("VisualReplayPane uses a keyboard-accessible continuous slider scrubber for high step counts (>48)", () => {
+    const manySteps = Array.from({ length: 120 }, (_, i) => ({
+      step: i + 1,
+      action: "Runtime.evaluate",
+      at: 1000 + i * 0.5,
+    }));
+    wrap(
+      <VisualReplayPane
+        visualEvidence={{
+          surface: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          video_url: "https://cdn.futureagi.com/many.webm",
+          steps: manySteps,
+          screenshots: [],
+        }}
+      />,
+    );
+    const scrubber = screen.getByTestId("replay-step-scrubber");
+    expect(scrubber.getAttribute("role")).toBe("slider");
+    expect(screen.getByText("Step 1 / 120")).toBeTruthy();
+    fireEvent.keyDown(scrubber, { key: "ArrowRight" });
+    expect(screen.getByText("Step 2 / 120")).toBeTruthy();
+    fireEvent.keyDown(scrubber, { key: "End" });
+    expect(screen.getByText("Step 120 / 120")).toBeTruthy();
+    fireEvent.keyDown(scrubber, { key: "Home" });
+    expect(screen.getByText("Step 1 / 120")).toBeTruthy();
+  });
 });
