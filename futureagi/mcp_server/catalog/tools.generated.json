@@ -2848,7 +2848,7 @@
     },
     {
       "name": "update_eval_template",
-      "description": "Update an existing evaluation template.",
+      "description": "Update an existing single evaluation template. Composite evaluators are refused with 400; use the composite evaluator update endpoint instead.",
       "group": "evaluations",
       "inputSchema": {
         "type": "object",

@@ -1819,9 +1819,10 @@ class EvaluationRunner:
         # ``source_configs`` are set by the code that constructs the runner.
         if self.source_configs:
             server_fields.update(self.source_configs)
-        # Version stamp for the Usage tab. source_configs from the dataset
-        # paths already carry it (setdefault-safe); this covers callers that
-        # constructed the runner without one.
+        # Version stamp for the Usage tab. A working-copy run records no
+        # version; otherwise the version this runner resolved is written over
+        # any version source_configs carried, so the record names the version
+        # that actually ran.
         if getattr(self, "use_working_copy", False):
             server_fields["working_copy"] = True
             server_fields["version_id"] = None
