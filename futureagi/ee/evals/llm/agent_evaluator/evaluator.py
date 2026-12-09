@@ -437,8 +437,8 @@ def _build_openai_media_blocks(
         return []
     import base64 as _base64
     import re as _re
-    from urllib.request import Request as _Request
-    from urllib.request import urlopen as _urlopen
+
+    from agentic_eval.core.utils.functions import fetch_media_url
 
     media_types = url_media_types or {}
     blocks: list = []
@@ -466,12 +466,14 @@ def _build_openai_media_blocks(
             if not url.startswith(("http://", "https://")):
                 continue
 
-            req = _Request(url, headers={"User-Agent": "FutureAGI-EvalAgent/1.0"})
-            resp = _urlopen(req, timeout=30)
-            raw_bytes = resp.read()
-            b64_data = _base64.b64encode(raw_bytes).decode("utf-8")
+            response = fetch_media_url(
+                url, headers={"User-Agent": "FutureAGI-EvalAgent/1.0"}
+            )
+            if not 200 <= response.status_code < 300:
+                raise ValueError(f"Media download returned {response.status_code}")
+            b64_data = _base64.b64encode(response.content).decode("utf-8")
             content_type = (
-                resp.headers.get("Content-Type", "application/octet-stream")
+                response.headers.get("Content-Type", "application/octet-stream")
                 .split(";")[0]
                 .strip()
                 .lower()

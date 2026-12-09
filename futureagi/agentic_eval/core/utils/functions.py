@@ -491,7 +491,7 @@ def generate_combined_subcriterias(client, criterias, user_defined_metrics):
     return json.loads(client._get_completion_content(messages))
 
 
-def _fetch_media_url(url: str):
+def fetch_media_url(url: str, headers: dict[str, str] | None = None):
     """A caller's media ``url``, fetched through the URL guard
     (``safe_fetch``) like the type sniff: the connection goes to the address
     that was checked, every redirect hop is checked again, no hop connects to
@@ -502,6 +502,7 @@ def _fetch_media_url(url: str):
     return safe_fetch(
         url,
         method="GET",
+        headers=headers,
         timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
         max_bytes=_MEDIA_DOWNLOAD_MAX_BYTES,
         refuse_address=storage_endpoint_address,
@@ -510,7 +511,7 @@ def _fetch_media_url(url: str):
 
 def download_image_to_base64(url):
     # Download the image
-    response = _fetch_media_url(url)
+    response = fetch_media_url(url)
 
     # Check if the request was successful
     if response.status_code == 200:
@@ -534,7 +535,7 @@ def download_image_to_base64(url):
 
 
 def download_audio_to_base64(url):
-    response = _fetch_media_url(url)
+    response = fetch_media_url(url)
     if response.status_code == 200:
         audio_base64 = base64.b64encode(response.content).decode("utf-8")
         return audio_base64

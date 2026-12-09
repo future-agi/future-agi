@@ -2850,6 +2850,7 @@ class TestExportCommand:
 
         def reasons(out) -> list[str | None]:
             corpus: dict = json.loads((out / "corpus.json").read_text())
+            assert not corpus["failures"]
             (entry,) = corpus["units"]
             document: dict = json.loads((out / entry["file"]).read_bytes())
             return [media["reason"] for media in document["manifest"]["media"]]
@@ -2859,7 +2860,8 @@ class TestExportCommand:
         assert reasons(tmp_path / "a") == [None, refused, refused]
         assert reads == [keys[0]]
 
-        # The organization is the one the unit's project belongs to.
+        # Both the trace and its project belong to the second organization.
+        rows[0]["org_id"] = OTHER_ORG
         reads.clear()
         monkeypatch.setattr(
             module, "project_organizations", lambda ids: {PROJECT: OTHER_ORG}
