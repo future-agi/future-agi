@@ -211,6 +211,12 @@ describe("a design build", () => {
     ]);
   });
 
+  it("keeps its place when only the newest chat events are held", () => {
+    expect(designBuildStep(built("submit_scenario")).no).toBe(3);
+    expect(designBuildStep(built("check_design")).no).toBe(4);
+    expect(designBuildStep(built("change_tool")).no).toBe(2);
+  });
+
   it("starts its clock when the first build tool succeeds, not when the chat opened", () => {
     const events = [
       {
