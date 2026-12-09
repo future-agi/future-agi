@@ -32,7 +32,7 @@ vi.mock("src/config-global", () => ({
   CURRENT_ENVIRONMENT: "local",
 }));
 
-describe("useFalconSocket error routing", () => {
+describe("useFalconSocket event routing", () => {
   let useFalconStore;
   let useFalconSocket;
 
@@ -48,6 +48,148 @@ describe("useFalconSocket error routing", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("renames a bound half-width chart without changing its other fields", async () => {
+    const { default: useImagineStore } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      config: { categories: ["duration"] },
+      dataBinding: { seriesFromSpans: { valuePath: "latency_ms" } },
+      position: { row: 1, col: 6, colSpan: 6, rowSpan: 1 },
+    };
+    useImagineStore.getState().reset();
+    useImagineStore.getState().addWidget(chart);
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, title: "P95 latency" },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, title: "P95 latency" },
+      ]);
+    });
+  });
+
+  it("moves a half-width chart without changing its row or spans", async () => {
+    const { default: useImagineStore } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 0, colSpan: 6, rowSpan: 2 },
+    };
+    useImagineStore.getState().reset();
+    useImagineStore.getState().addWidget(chart);
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, position: { col: 6 } },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 } },
+      ]);
+    });
+  });
+
+  it("moves a chart with no stored position inside the grid with default spans", async () => {
+    const { default: useImagineStore } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: null,
+    };
+    useImagineStore.getState().reset();
+    useImagineStore.getState().addWidget(chart);
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, position: { col: 6 } },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, position: { row: 0, col: 6, colSpan: 6, rowSpan: 1 } },
+      ]);
+    });
+  });
+
+  it("keeps the position when an update omits it and clears it when sent as null", async () => {
+    const { default: useImagineStore } = await import(
+      "src/components/imagine/useImagineStore"
+    );
+    const chart = {
+      id: "w-lat",
+      type: "bar_chart",
+      title: "Latency",
+      position: { row: 1, col: 6, colSpan: 6, rowSpan: 2 },
+    };
+    useImagineStore.getState().reset();
+    useImagineStore.getState().addWidget(chart);
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, title: "P95 latency" },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, title: "P95 latency" },
+      ]);
+    });
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          action: "update",
+          widget: { id: chart.id, type: chart.type, position: null },
+        },
+      }),
+    });
+
+    await vi.waitFor(() => {
+      expect(useImagineStore.getState().widgets).toEqual([
+        { ...chart, title: "P95 latency", position: null },
+      ]);
+    });
   });
 
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
@@ -79,6 +221,46 @@ describe("useFalconSocket error routing", () => {
     const state = useFalconStore.getState();
     expect(state.isStreaming).toBe(false);
     expect(state.messages[0].error).toBe("Usage limit exceeded");
+  });
+
+  it("keeps the partial text and flags a reply that could not be completed", () => {
+    const error =
+      "The response could not be completed. Any text shown is partial. Please retry.";
+    useFalconStore.setState({
+      currentConversationId: "current",
+      messages: [{ id: "placeholder", role: "assistant", content: "" }],
+      isStreaming: true,
+      streamingMessageId: "placeholder",
+    });
+    renderHook(() => useFalconSocket());
+
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "text_delta",
+        data: {
+          conversation_id: "current",
+          message_id: "server-message",
+          delta: "I found",
+        },
+      }),
+    });
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "error",
+        data: { conversation_id: "current", error },
+      }),
+    });
+
+    const state = useFalconStore.getState();
+    expect(state.isStreaming).toBe(false);
+    expect(state.streamingMessageId).toBeNull();
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0]).toMatchObject({
+      id: "server-message",
+      content: "I found",
+      blocks: [{ type: "text", content: "I found" }],
+      error,
+    });
   });
 
   it.each([undefined, "server-message"])(
