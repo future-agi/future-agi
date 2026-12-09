@@ -255,13 +255,18 @@ def _run_plan(
         return orig_render(self_state, apps)
 
     ctx = mock.patch.object(ModelState, "render", _counting_render)
+    prev_in_executor = getattr(fast_migrate._ACTIVE, "in_executor_migrate", False)
     with warnings.catch_warnings(record=True) as caught, ctx:
         warnings.simplefilter("always", RuntimeWarning)
         if fast:
-            for migration in migrations:
-                if "apps" not in state.__dict__:
-                    _ = state.apps
-                state = migration.apply(state, editor, collect_sql=collect_sql)
+            fast_migrate._ACTIVE.in_executor_migrate = True
+            try:
+                for migration in migrations:
+                    if "apps" not in state.__dict__:
+                        _ = state.apps
+                    state = migration.apply(state, editor, collect_sql=collect_sql)
+            finally:
+                fast_migrate._ACTIVE.in_executor_migrate = prev_in_executor
         else:
             with fast_migrate.fast_migrate_disabled():
                 for migration in migrations:
@@ -664,13 +669,144 @@ class FastMigrateCorrectnessTest(unittest.TestCase):
         state = ProjectState()
         _ = state.apps
         editor = _RecordingSchemaEditor()
-        with mock.patch.object(
-            ProjectState,
-            "clear_delayed_apps_cache",
-            wraps=state.clear_delayed_apps_cache,
-        ) as clear_spy:
-            migration.apply(state, editor)
+        prev_in_executor = getattr(fast_migrate._ACTIVE, "in_executor_migrate", False)
+        fast_migrate._ACTIVE.in_executor_migrate = True
+        try:
+            with mock.patch.object(
+                ProjectState,
+                "clear_delayed_apps_cache",
+                wraps=state.clear_delayed_apps_cache,
+            ) as clear_spy:
+                migration.apply(state, editor)
+        finally:
+            fast_migrate._ACTIVE.in_executor_migrate = prev_in_executor
         clear_spy.assert_not_called()
+
+    def test_direct_migration_apply_flushes_for_subsequent_unapply(self) -> None:
+        """Direct Migration.apply() callers outside MigrationExecutor.migrate()
+        must receive a clean, non-delayed ProjectState (including on errors)."""
+        base = ProjectState()
+        base.add_model(
+            ModelState("tapp", "Hub", [("id", models.BigAutoField(primary_key=True))])
+        )
+        base.add_model(
+            ModelState(
+                "tapp",
+                "Leaf",
+                [
+                    ("id", models.BigAutoField(primary_key=True)),
+                    ("hub", models.ForeignKey("tapp.Hub", on_delete=models.CASCADE)),
+                ],
+            )
+        )
+        _ = base.apps
+
+        mig = _make_migration(
+            "tapp",
+            "0002_direct_apply",
+            [
+                AddField(
+                    "Leaf",
+                    "extra_hub",
+                    models.ForeignKey(
+                        "tapp.Hub",
+                        null=True,
+                        on_delete=models.SET_NULL,
+                        related_name="extra_leaves",
+                    ),
+                ),
+                AddIndex("Leaf", models.Index(fields=["extra_hub"], name="leaf_xhub")),
+            ],
+        )
+        after = mig.apply(base.clone(), _RecordingSchemaEditor())
+        self.assertFalse(after.is_delayed)
+        self.assertNotIn("apps", after.__dict__)
+        # Immediately calling unapply() against the same base state works cleanly.
+        reverted = mig.unapply(base.clone(), _RecordingSchemaEditor())
+        self.assertNotIn("extra_hub", reverted.models["tapp", "leaf"].fields)
+
+        # Even if a later operation raises mid-migration, direct apply flushes.
+        def _boom(apps: Any, se: Any) -> None:
+            raise RuntimeError("mid-migration failure")
+
+        failing = _make_migration(
+            "tapp",
+            "0003_failing",
+            [
+                AddField("Leaf", "flag", models.BooleanField(default=False)),
+                RunPython(_boom),
+            ],
+        )
+        err_state = base.clone()
+        with self.assertRaises(RuntimeError):
+            failing.apply(err_state, _RecordingSchemaEditor())
+        self.assertFalse(err_state.is_delayed)
+
+    def test_explicit_through_m2m_falls_back_without_stale_m2m_field_name(self) -> None:
+        """Scoped ops on a model with an explicit through= M2M must fall back so
+        m2m_field_name() never goes stale before a flush."""
+        setup = _make_migration(
+            "tapp",
+            "0001_explicit_through",
+            [
+                CreateModel("Article", [("id", models.BigAutoField(primary_key=True))]),
+                CreateModel("Tag", [("id", models.BigAutoField(primary_key=True))]),
+                CreateModel(
+                    "Membership",
+                    [
+                        ("id", models.BigAutoField(primary_key=True)),
+                        (
+                            "article",
+                            models.ForeignKey("tapp.Article", on_delete=models.CASCADE),
+                        ),
+                        (
+                            "tag",
+                            models.ForeignKey("tapp.Tag", on_delete=models.CASCADE),
+                        ),
+                    ],
+                ),
+                AddField(
+                    "Article",
+                    "tags",
+                    models.ManyToManyField("tapp.Tag", through="tapp.Membership"),
+                ),
+            ],
+        )
+        mutate = _make_migration(
+            "tapp",
+            "0002_article_title",
+            [AddField("Article", "title", models.CharField(max_length=64, default=""))],
+        )
+
+        # Inspect state.apps immediately inside executor context (before final flush).
+        prev_in_executor = getattr(fast_migrate._ACTIVE, "in_executor_migrate", False)
+        fast_migrate._ACTIVE.in_executor_migrate = True
+        try:
+            fast_state = ProjectState()
+            _ = fast_state.apps
+            fast_state = setup.apply(fast_state, _RecordingSchemaEditor())
+            fast_state = mutate.apply(fast_state, _RecordingSchemaEditor())
+            fast_m2m_name = (
+                fast_state.apps.get_model("tapp", "Article")
+                ._meta.get_field("tags")
+                .m2m_field_name()
+            )
+        finally:
+            fast_migrate._ACTIVE.in_executor_migrate = prev_in_executor
+
+        with fast_migrate.fast_migrate_disabled():
+            stock_state = ProjectState()
+            _ = stock_state.apps
+            stock_state = setup.apply(stock_state, _RecordingSchemaEditor())
+            stock_state = mutate.apply(stock_state, _RecordingSchemaEditor())
+            stock_m2m_name = (
+                stock_state.apps.get_model("tapp", "Article")
+                ._meta.get_field("tags")
+                .m2m_field_name()
+            )
+
+        self.assertEqual(fast_m2m_name, "article")
+        self.assertEqual(fast_m2m_name, stock_m2m_name)
 
     def test_collect_sql_matches_stock_django_exactly(self) -> None:
         plan = [
@@ -743,13 +879,37 @@ class FastMigrateCorrectnessTest(unittest.TestCase):
         delayed_state.is_delayed = True
 
         with mock.patch.object(
-            fast_migrate, "_ORIG_EXECUTOR_MIGRATE", return_value=delayed_state
+            fast_migrate._HOOKS, "orig_executor_migrate", return_value=delayed_state
         ):
             returned = executor.migrate(targets=[])
 
         self.assertIs(returned, delayed_state)
         self.assertFalse(returned.is_delayed)
         self.assertNotIn("apps", returned.__dict__)
+        self.assertFalse(getattr(fast_migrate._ACTIVE, "in_executor_migrate", False))
+
+    def test_executor_migrate_flushes_passed_state_on_exception(self) -> None:
+        executor = MigrationExecutor.__new__(MigrationExecutor)
+        passed_state = ProjectState()
+        passed_state.add_model(
+            ModelState("tapp", "Item", [("id", models.BigAutoField(primary_key=True))])
+        )
+        _ = passed_state.apps
+        passed_state.is_delayed = True
+
+        with (
+            mock.patch.object(
+                fast_migrate._HOOKS,
+                "orig_executor_migrate",
+                side_effect=RuntimeError("migrate error"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            executor.migrate(targets=[], state=passed_state)
+
+        self.assertFalse(passed_state.is_delayed)
+        self.assertNotIn("apps", passed_state.__dict__)
+        self.assertFalse(getattr(fast_migrate._ACTIVE, "in_executor_migrate", False))
 
     def test_real_futureagi_migration_slice_parity_and_render_reduction(self) -> None:
         """Replay a multi-app slice of real repo migrations and verify exact parity."""

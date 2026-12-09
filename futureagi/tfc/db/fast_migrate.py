@@ -38,6 +38,7 @@ import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 
 import django
@@ -105,13 +106,18 @@ _NOOP_DB_OPS: frozenset[type[Operation]] = frozenset(
     }
 )
 
+
+@dataclass
+class _HookState:
+    installed: bool = False
+    orig_apply: Any = None
+    orig_find_reload_model: Any = None
+    orig_executor_migrate: Any = None
+
+
 _LOCK = threading.Lock()
 _ACTIVE = threading.local()
-
-_INSTALLED = False
-_ORIG_APPLY: Any = None
-_ORIG_FIND_RELOAD_MODEL: Any = None
-_ORIG_EXECUTOR_MIGRATE: Any = None
+_HOOKS = _HookState()
 
 
 def _get_attr(target: Any, attr: str) -> Any:
@@ -151,7 +157,7 @@ def is_enabled() -> bool:
 
 def is_installed() -> bool:
     """Return True when the migration hooks are currently installed."""
-    return _INSTALLED
+    return _HOOKS.installed
 
 
 @contextmanager
@@ -195,27 +201,19 @@ def _model_m2m_targets_ready(
     model_key: tuple[str, str],
     model_state: ModelState,
 ) -> bool:
-    apps_obj: Any = state.__dict__.get("apps")
     for field in model_state.fields.values():
         if not getattr(field, "many_to_many", False):
             continue
+        # Explicit through= M2Ms couple two ModelStates; reloading the declaring
+        # model without the through model leaves m2m_field_name() stale until
+        # flush, so fall back to stock Django.
+        through = getattr(field.remote_field, "through", None)
+        if through is not None and not getattr(
+            getattr(through, "_meta", None), "auto_created", False
+        ):
+            return False
         if not _relation_target_ready(state, app_label, model_key, field):
             return False
-        through = getattr(field.remote_field, "through", None)
-        if through is not None:
-            if isinstance(through, str):
-                through_key = _resolve_relation(through, app_label)
-            else:
-                through_key = (through._meta.app_label, through._meta.model_name)
-            if (
-                through_key not in state.models
-                and through_key[0] not in state.real_apps
-            ):
-                return False
-            if apps_obj is not None:
-                app_models = apps_obj.all_models.get(through_key[0])
-                if not app_models or through_key[1] not in app_models:
-                    return False
     return True
 
 
@@ -446,7 +444,7 @@ def _fast_find_reload_model(
                 ):
                     targets.add((through._meta.app_label, through._meta.model_name))
         return targets
-    result: set[tuple[str, str]] = _ORIG_FIND_RELOAD_MODEL(
+    result: set[tuple[str, str]] = _HOOKS.orig_find_reload_model(
         self, app_label, model_name, delay=delay
     )
     return result
@@ -460,72 +458,83 @@ def _fast_apply(
 ) -> ProjectState:
     if getattr(_ACTIVE, "disabled", False) or not is_enabled():
         _flush_delayed_apps(project_state)
-        result: ProjectState = _ORIG_APPLY(
+        result: ProjectState = _HOOKS.orig_apply(
             self, project_state, schema_editor, collect_sql=collect_sql
         )
         return result
 
-    for operation in self.operations:
-        collected_sql_before = 0
-        if collect_sql:
-            schema_editor.collected_sql.append("--")
-            schema_editor.collected_sql.append(f"-- {operation.describe()}")
-            schema_editor.collected_sql.append("--")
-            if not operation.reduces_to_sql:
-                schema_editor.collected_sql.append(
-                    "-- THIS OPERATION CANNOT BE WRITTEN AS SQL"
-                )
-                continue
-            collected_sql_before = len(schema_editor.collected_sql)
+    try:
+        for operation in self.operations:
+            collected_sql_before = 0
+            if collect_sql:
+                schema_editor.collected_sql.append("--")
+                schema_editor.collected_sql.append(f"-- {operation.describe()}")
+                schema_editor.collected_sql.append("--")
+                if not operation.reduces_to_sql:
+                    schema_editor.collected_sql.append(
+                        "-- THIS OPERATION CANNOT BE WRITTEN AS SQL"
+                    )
+                    continue
+                collected_sql_before = len(schema_editor.collected_sql)
 
-        scoped_targets = _scoped_reload_targets(
-            self.app_label, operation, project_state
-        )
-        if scoped_targets is None:
-            if not _is_stateless_sql(operation):
-                _flush_delayed_apps(project_state)
-                if (
-                    type(operation) is RunPython
-                    and "apps" not in project_state.__dict__
-                ):
-                    # Build StateApps once before clone() so RunPython and the
-                    # following operation share the freshly rendered registry.
-                    _ = project_state.apps
-        elif (
-            "apps" not in project_state.__dict__ and type(operation) not in _NOOP_DB_OPS
-        ):
-            # Materialize once before clone() so old_state gets a cheap clone
-            # and project_state only reloads the single target model.
-            _ = project_state.apps
+            scoped_targets = _scoped_reload_targets(
+                self.app_label, operation, project_state
+            )
+            if scoped_targets is None:
+                if not _is_stateless_sql(operation):
+                    _flush_delayed_apps(project_state)
+                    if (
+                        type(operation) is RunPython
+                        and "apps" not in project_state.__dict__
+                    ):
+                        # RunPython has a no-op state_forwards and reads only
+                        # old_state.apps; materialize once before clone() so
+                        # the following op reuses the warm registry. Flushed
+                        # DDL ops stay lazy so state_forwards skips stock
+                        # reload_model churn.
+                        _ = project_state.apps
+            elif (
+                "apps" not in project_state.__dict__
+                and type(operation) not in _NOOP_DB_OPS
+            ):
+                # Materialize once before clone() so old_state gets a cheap clone
+                # and project_state only reloads the single target model.
+                _ = project_state.apps
 
-        old_state = project_state.clone()
-        if scoped_targets is not None:
-            prev_targets = getattr(_ACTIVE, "scoped_targets", None)
-            prev_state = getattr(_ACTIVE, "scoped_state", None)
-            _ACTIVE.scoped_targets = scoped_targets
-            _ACTIVE.scoped_state = project_state
-            try:
+            old_state = project_state.clone()
+            if scoped_targets is not None:
+                prev_targets = getattr(_ACTIVE, "scoped_targets", None)
+                prev_state = getattr(_ACTIVE, "scoped_state", None)
+                _ACTIVE.scoped_targets = scoped_targets
+                _ACTIVE.scoped_state = project_state
+                try:
+                    operation.state_forwards(self.app_label, project_state)
+                finally:
+                    _ACTIVE.scoped_targets = prev_targets
+                    _ACTIVE.scoped_state = prev_state
+            else:
                 operation.state_forwards(self.app_label, project_state)
-            finally:
-                _ACTIVE.scoped_targets = prev_targets
-                _ACTIVE.scoped_state = prev_state
-        else:
-            operation.state_forwards(self.app_label, project_state)
 
-        atomic_operation = operation.atomic or (
-            self.atomic and operation.atomic is not False
-        )
-        if not schema_editor.atomic_migration and atomic_operation:
-            with atomic(schema_editor.connection.alias):
+            atomic_operation = operation.atomic or (
+                self.atomic and operation.atomic is not False
+            )
+            if not schema_editor.atomic_migration and atomic_operation:
+                with atomic(schema_editor.connection.alias):
+                    operation.database_forwards(
+                        self.app_label, schema_editor, old_state, project_state
+                    )
+            else:
                 operation.database_forwards(
                     self.app_label, schema_editor, old_state, project_state
                 )
-        else:
-            operation.database_forwards(
-                self.app_label, schema_editor, old_state, project_state
-            )
-        if collect_sql and collected_sql_before == len(schema_editor.collected_sql):
-            schema_editor.collected_sql.append("-- (no-op)")
+            if collect_sql and collected_sql_before == len(schema_editor.collected_sql):
+                schema_editor.collected_sql.append("-- (no-op)")
+    finally:
+        # Direct Migration.apply() callers outside MigrationExecutor.migrate()
+        # (e.g. migration tests that immediately call migration.unapply()) must
+        # never observe a delayed StateApps cache.
+        if not getattr(_ACTIVE, "in_executor_migrate", False):
+            _flush_delayed_apps(project_state)
     return project_state
 
 
@@ -537,16 +546,27 @@ def _fast_executor_migrate(
     fake: bool = False,
     fake_initial: bool = False,
 ) -> ProjectState:
-    result: ProjectState = _ORIG_EXECUTOR_MIGRATE(
-        self,
-        targets,
-        plan=plan,
-        state=state,
-        fake=fake,
-        fake_initial=fake_initial,
-    )
-    _flush_delayed_apps(result)
-    return result
+    prev_in_executor = getattr(_ACTIVE, "in_executor_migrate", False)
+    _ACTIVE.in_executor_migrate = True
+    result: ProjectState | None = None
+    try:
+        result = _HOOKS.orig_executor_migrate(
+            self,
+            targets,
+            plan=plan,
+            state=state,
+            fake=fake,
+            fake_initial=fake_initial,
+        )
+        assert result is not None
+        return result
+    finally:
+        _ACTIVE.in_executor_migrate = prev_in_executor
+        if not prev_in_executor:
+            if result is not None:
+                _flush_delayed_apps(result)
+            elif state is not None:
+                _flush_delayed_apps(state)
 
 
 def install_fast_migrate() -> bool:
@@ -556,13 +576,11 @@ def install_fast_migrate() -> bool:
     when the running Django release does not match the verified 5.1 internals
     (fail-open to stock Django).
     """
-    global _INSTALLED, _ORIG_APPLY, _ORIG_FIND_RELOAD_MODEL, _ORIG_EXECUTOR_MIGRATE
-
     if not is_enabled():
         return False
 
     with _LOCK:
-        if _INSTALLED:
+        if _HOOKS.installed:
             return True
         if not _is_compatible_django():
             logger.warning(
@@ -573,28 +591,26 @@ def install_fast_migrate() -> bool:
             )
             return False
 
-        _ORIG_APPLY = _patch_attr(Migration, "apply", _fast_apply)
-        _ORIG_FIND_RELOAD_MODEL = _patch_attr(
+        _HOOKS.orig_apply = _patch_attr(Migration, "apply", _fast_apply)
+        _HOOKS.orig_find_reload_model = _patch_attr(
             ProjectState, "_find_reload_model", _fast_find_reload_model
         )
-        _ORIG_EXECUTOR_MIGRATE = _patch_attr(
+        _HOOKS.orig_executor_migrate = _patch_attr(
             MigrationExecutor, "migrate", _fast_executor_migrate
         )
-        _INSTALLED = True
+        _HOOKS.installed = True
         return True
 
 
 def uninstall_fast_migrate() -> None:
     """Restore stock Django migration methods."""
-    global _INSTALLED, _ORIG_APPLY, _ORIG_FIND_RELOAD_MODEL, _ORIG_EXECUTOR_MIGRATE
-
     with _LOCK:
-        if not _INSTALLED:
+        if not _HOOKS.installed:
             return
-        _patch_attr(Migration, "apply", _ORIG_APPLY)
-        _patch_attr(ProjectState, "_find_reload_model", _ORIG_FIND_RELOAD_MODEL)
-        _patch_attr(MigrationExecutor, "migrate", _ORIG_EXECUTOR_MIGRATE)
-        _ORIG_APPLY = None
-        _ORIG_FIND_RELOAD_MODEL = None
-        _ORIG_EXECUTOR_MIGRATE = None
-        _INSTALLED = False
+        _patch_attr(Migration, "apply", _HOOKS.orig_apply)
+        _patch_attr(ProjectState, "_find_reload_model", _HOOKS.orig_find_reload_model)
+        _patch_attr(MigrationExecutor, "migrate", _HOOKS.orig_executor_migrate)
+        _HOOKS.orig_apply = None
+        _HOOKS.orig_find_reload_model = None
+        _HOOKS.orig_executor_migrate = None
+        _HOOKS.installed = False
