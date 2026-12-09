@@ -134,11 +134,9 @@ def _is_jev_evaluator(evaluator) -> bool:
     )
 
 
-def _emit_jev_usage(evaluator, *, org_id: str, run_id: str) -> bool:
-    """Bill a completed Jev run the one way every eval path bills Jev: the
-    ee.jev.metering events at the flat per-run eval fee, the charge's id
-    stable per run (``run_id``). Emits nothing and returns False for any other
-    evaluator, which the caller bills itself."""
+def _emit_jev_usage_billed(evaluator, *, org_id: str, run_id: str):
+    """``_emit_jev_usage``, returning the credits it billed, or None for an evaluator
+    that is not Jev's."""
     if not _is_jev_evaluator(evaluator):
         return None
     try:
@@ -146,3 +144,11 @@ def _emit_jev_usage(evaluator, *, org_id: str, run_id: str) -> bool:
     except ImportError:
         return None
     return emit_usage_events(evaluator, org_id=org_id, cell_or_run_id=run_id)
+
+
+def _emit_jev_usage(evaluator, *, org_id: str, run_id: str) -> bool:
+    """Bill a completed Jev run the one way every eval path bills Jev: the
+    ee.jev.metering events at the flat per-run eval fee, the charge's id
+    stable per run (``run_id``). Emits nothing and returns False for any other
+    evaluator, which the caller bills itself."""
+    return _emit_jev_usage_billed(evaluator, org_id=org_id, run_id=run_id) is not None

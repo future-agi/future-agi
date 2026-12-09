@@ -627,4 +627,11 @@ describe("Providers page", () => {
       window.matchMedia = matchMedia;
     }
   });
+
+  it("shows a calm reciprocal link to Connected Accounts (BYOS) for OAuth subscriptions", () => {
+    renderPage();
+    const link = screen.getByTestId("providers-to-accounts-link");
+    expect(link).toHaveTextContent("Connected Accounts (BYOS) →");
+    expect(link).toHaveAttribute("href", "/dashboard/gateway/accounts");
+  });
 });

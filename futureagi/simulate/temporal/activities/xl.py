@@ -633,6 +633,8 @@ TRANSCRIPT_DOT_ALIASES = {
 # Recording variable sources (bare transcript_data keys + their dot-form
 # aliases). An eval variable bound to one of these that resolves empty gets an
 # actionable error instead of the eval engine's opaque "No input received".
+from simulate.utils.recording_sources import RECORDING_KEYS
+
 _RECORDING_KEYS = RECORDING_KEYS
 _RECORDING_SOURCES = _RECORDING_KEYS | frozenset(
     dot for dot, legacy in TRANSCRIPT_DOT_ALIASES.items() if legacy in _RECORDING_KEYS

@@ -12,6 +12,7 @@ import { alpha } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 
+import { ConfirmDialog } from "src/components/custom-dialog";
 import { useDeploymentsApi } from "./api/DeploymentsApiContext";
 import { deploymentKeys, useDeployment, useScope } from "./api/queries";
 import DeployIcon from "./components/DeployIcon";
@@ -19,6 +20,7 @@ import DeploymentErrorState from "./components/DeploymentErrorState";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import { QuietTag } from "./components/StatusChip";
+import { canRollBackTo } from "./detail/RevisionsTab";
 import {
   DeploymentEnvSecretsPane,
   DeploymentLiveLogs,
@@ -58,9 +60,11 @@ function DetailBody({ id, tab }) {
   const current = DEPLOYMENT_TABS.includes(tab) ? tab : "overview";
 
   const [testOpen, setTestOpen] = useState(false);
+  const [rollbackConfirmOpen, setRollbackConfirmOpen] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [actionBusy, setActionBusy] = useState("");
   const [actionNotice, setActionNotice] = useState("");
+  const [actionError, setActionError] = useState("");
 
   if (query.isLoading || !deployment) {
     return (
@@ -98,36 +102,52 @@ function DetailBody({ id, tab }) {
     setTimeout(() => setCopiedUrl(false), 1600);
   };
 
+  const previousRevision =
+    (deployment.revisions || []).find(
+      (r) => canRollBackTo(deployment, r) && r.revision < deployment.liveRevision,
+    )?.revision ?? null;
+
   const handleRedeploy = async () => {
     setActionBusy("redeploy");
     setActionNotice("");
+    setActionError("");
     try {
       await api.redeployLive(deployment.id, {
         summary: "Manual redeploy triggered from Operations Workspace",
       });
-      setActionNotice("Triggered zero-downtime redeploy — new revision is live.");
+      setActionNotice("Zero-downtime redeploy started.");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: deploymentKeys.one(scope, deployment.id) }),
         queryClient.invalidateQueries({ queryKey: ["deployment-revisions-live", scope, deployment.id] }),
         queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
       ]);
+    } catch (err) {
+      setActionError(err?.message || "Failed to trigger redeploy.");
     } finally {
       setActionBusy("");
     }
   };
 
   const handleRollback = async () => {
-    const prev = deployment.previousRevision || "rev_20261204_02";
+    if (!previousRevision) return;
+    setRollbackConfirmOpen(false);
     setActionBusy("rollback");
     setActionNotice("");
+    setActionError("");
     try {
-      await api.rollbackLive(deployment.id, prev, "Quick rollback from top bar");
-      setActionNotice(`Rolled back live traffic to ${prev}.`);
+      await api.rollbackLive(
+        deployment.id,
+        previousRevision,
+        "Quick rollback from top bar",
+      );
+      setActionNotice(`Rolled back live traffic to ${previousRevision}.`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: deploymentKeys.one(scope, deployment.id) }),
         queryClient.invalidateQueries({ queryKey: ["deployment-revisions-live", scope, deployment.id] }),
         queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
       ]);
+    } catch (err) {
+      setActionError(err?.message || "Failed to roll back deployment.");
     } finally {
       setActionBusy("");
     }
@@ -162,10 +182,6 @@ function DetailBody({ id, tab }) {
                   borderRadius: "50%",
                   ml: 1,
                   bgcolor: isLive ? "success.main" : "warning.main",
-                  ...(isLive && {
-                    boxShadow: (theme) =>
-                      `0 0 0 3px ${alpha(theme.palette.success.main, 0.25)}`,
-                  }),
                 }}
               />
             }
@@ -240,20 +256,31 @@ function DetailBody({ id, tab }) {
           >
             Redeploy
           </LoadingButton>
-          <LoadingButton
-            size="small"
-            variant="outlined"
-            color="warning"
-            loading={actionBusy === "rollback"}
-            disabled={Boolean(actionBusy)}
-            onClick={handleRollback}
-            data-testid="deployment-rollback-btn"
-          >
-            Rollback
-          </LoadingButton>
+          {previousRevision && (
+            <LoadingButton
+              size="small"
+              variant="outlined"
+              color="warning"
+              loading={actionBusy === "rollback"}
+              disabled={Boolean(actionBusy)}
+              onClick={() => setRollbackConfirmOpen(true)}
+              data-testid="deployment-rollback-btn"
+            >
+              Rollback
+            </LoadingButton>
+          )}
         </Box>
       }
     >
+      {actionError && (
+        <Alert
+          severity="error"
+          onClose={() => setActionError("")}
+          sx={{ mb: 2 }}
+        >
+          {actionError}
+        </Alert>
+      )}
       {actionNotice && (
         <Alert
           severity="success"
@@ -296,6 +323,27 @@ function DetailBody({ id, tab }) {
         open={testOpen}
         onClose={() => setTestOpen(false)}
         deployment={deployment}
+      />
+
+      <ConfirmDialog
+        open={rollbackConfirmOpen}
+        onClose={() => setRollbackConfirmOpen(false)}
+        title="Roll back deployment"
+        content={
+          previousRevision
+            ? `Roll back live traffic for "${deployment.name}" to revision ${previousRevision}?`
+            : ""
+        }
+        action={
+          <Button
+            variant="contained"
+            color="error"
+            onClick={handleRollback}
+            data-testid="confirm-rollback-btn"
+          >
+            Roll back
+          </Button>
+        }
       />
     </DeploymentsFrame>
   );

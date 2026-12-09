@@ -401,10 +401,15 @@ func authorizeManagedRequest(r *http.Request, claims *licenseClaims) error {
 	return nil
 }
 
+const maxLicenseAuthBodyBytes = 50 << 20 // 50 MiB cap to prevent unbounded memory read before router limits
+
 func readRequestModel(r *http.Request) (string, error) {
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxLicenseAuthBodyBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if len(body) > maxLicenseAuthBodyBytes {
+		return "", errors.New("request body too large")
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 

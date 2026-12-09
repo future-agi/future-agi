@@ -26,6 +26,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import viewer_denied
 from common.utils.page_limits import enforce_page_size, page_bounds
 from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Column, KnowledgeBaseFile, Row
@@ -1634,7 +1635,11 @@ class RunTestExecutionView(APIView):
             simulator_agent = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.no_workspace_objects.get(
+                        id=simulator_id,
+                        organization=run_test.organization,
+                        deleted=False,
+                    )
                 except SimulatorAgent.DoesNotExist:
                     simulator_agent = run_test.simulator_agent
             else:
@@ -1750,7 +1755,11 @@ class RunTestExecutionView(APIView):
             simulator_agent = None
             if simulator_id:
                 try:
-                    simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                    simulator_agent = SimulatorAgent.no_workspace_objects.get(
+                        id=simulator_id,
+                        organization=run_test.organization,
+                        deleted=False,
+                    )
                 except SimulatorAgent.DoesNotExist:
                     simulator_agent = run_test.simulator_agent
             else:

@@ -20,14 +20,6 @@ from typing import Any
 
 import structlog
 
-from tracer.utils.pii_custom_rules import (
-    RE2_AVAILABLE,
-    CustomRuleError,
-    apply_custom_rules,
-    compile_custom_rules,
-)
-from tracer.utils.semantic_conventions import AttributeAliases
-
 logger = structlog.get_logger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -97,22 +89,6 @@ def _ensure_engines() -> bool:
         }
         nlp_engine = NlpEngineProvider(nlp_configuration=nlp_config).create_engine()
         analyzer = AnalyzerEngine(nlp_engine=nlp_engine)
-
-        from presidio_analyzer.predefined_recognizers import EmailRecognizer
-        from tldextract import TLDExtract
-
-        # Presidio 2.2's EmailRecognizer has no extractor injection option.
-        # Keep its patterns, context and fqdn validation, but use tldextract's
-        # bundled PSL snapshot without network fetches or a shared disk cache.
-        # Replace only this analyzer's recognizer, never the global extractor.
-        offline_extract = TLDExtract(suffix_list_urls=(), cache_dir=None)
-
-        class OfflineEmailRecognizer(EmailRecognizer):
-            def validate_result(self, pattern_text: str) -> bool:
-                return offline_extract(pattern_text).fqdn != ""
-
-        analyzer.registry.remove_recognizer("EmailRecognizer", language="en")
-        analyzer.registry.add_recognizer(OfflineEmailRecognizer(name="EmailRecognizer"))
         analyzer.registry.add_recognizer(api_key_recognizer)
         anonymizer = AnonymizerEngine()
     except Exception as exc:
@@ -288,22 +264,25 @@ class PIIScrubError(RuntimeError):
 
 
 def _unscannable_reason(exc: BaseException) -> str | None:
-    """Identify inputs that cannot be scanned even after a retry."""
+    """Why this input fails on every attempt, or None for a failure a retry may clear.
+
+    * spaCy ``ValueError`` E088: the text is longer than the model's limit.
+    * ``UnicodeError``: the value cannot be encoded or decoded.
+    """
     if isinstance(exc, UnicodeError):
         return "undecodable"
     if isinstance(exc, ValueError) and _SPACY_TEXT_TOO_LONG_CODE in str(exc):
         return "too_long"
-    if isinstance(exc, TimeoutError):
-        return "custom_rule_timeout"
     return None
 
 
-def scrub_pii_in_string(text: str, *, strict: bool = False, custom_rules=()) -> str:
-    """Scrub text, preserving best-effort defaults for explicit legacy callers.
+def scrub_pii_in_string(text: str, *, strict: bool = False) -> str:
+    """Analyse and anonymize PII in *text* using Presidio.
 
-    In strict batch mode, permanently unscannable text becomes a marker and
-    other scrub failures raise without carrying the original content.
-    ``custom_rules`` (compiled project rules) run after the built-in entities.
+    Best effort by default: a failure returns *text* unchanged. With *strict*,
+    no failure returns *text*: input that fails on every attempt (too long,
+    undecodable) becomes ``UNSCANNABLE_VALUE``, and any other failure raises
+    ``PIIScrubError`` so the caller can retry.
     """
     if not text or not _ensure_engines():
         return text
@@ -313,22 +292,25 @@ def scrub_pii_in_string(text: str, *, strict: bool = False, custom_rules=()) -> 
             language="en",
             entities=list(_ENTITY_OPERATORS.keys()),
         )
-        if results:
-            text = _anonymizer.anonymize(
-                text=text,
-                analyzer_results=results,
-                operators=_get_operator_config(),
-            ).text
-        if custom_rules:
-            text = apply_custom_rules(text, custom_rules)
-        return text
+        if not results:
+            return text
+        anonymized = _anonymizer.anonymize(
+            text=text,
+            analyzer_results=results,
+            operators=_get_operator_config(),
+        )
+        return anonymized.text
     except Exception as exc:
         if strict:
             reason = _unscannable_reason(exc)
             if reason is not None:
+                # A retry would fail the same way and drop the rest of the batch with
+                # it: mask this value and keep the others. Neither the log nor the
+                # error ever carries the value.
                 logger.warning("pii_scrub_value_masked", reason=reason)
                 return UNSCANNABLE_VALUE
-            # Exception text may contain the value; do not chain it into logs.
+            # `from None`: the original exception's text can quote the value, and a
+            # chained cause travels with this error into logs and task failures.
             raise PIIScrubError(
                 f"PII redaction failed ({type(exc).__name__}); the value is not stored."
             ) from None
@@ -366,422 +348,491 @@ _BASIC_PATTERNS = (
 )
 
 
-def scrub_pii_in_value(value: Any, *, strict: bool = False, custom_rules=()) -> Any:
-    """Recursively scrub PII from *value*.
+@dataclass(frozen=True)
+class PiiFinding:
+    """One value redaction would replace: where it sits in the text, what kind
+    of value it is, and the token that would replace it."""
 
-    Handles str (including JSON-encoded strings), dict, list.
-    Skips binary/media data (base64 images, audio, video).
-    *strict* and *custom_rules* are passed to ``scrub_pii_in_string``.
-    """
-    if isinstance(value, str):
-        # Skip base64-encoded media data
-        if value.startswith(_MEDIA_PREFIXES):
-            return value
-        # Attempt JSON parse — attribute values are often JSON-encoded.
-        try:
-            parsed = json.loads(value)
-            if isinstance(parsed, (dict, list)):
-                scrubbed = scrub_pii_in_value(
-                    parsed, strict=strict, custom_rules=custom_rules
-                )
-                return json.dumps(scrubbed)
-        except (json.JSONDecodeError, TypeError):
-            pass
-        return scrub_pii_in_string(value, strict=strict, custom_rules=custom_rules)
-    if isinstance(value, dict):
-        return {
-            k: scrub_pii_in_value(v, strict=strict, custom_rules=custom_rules)
-            for k, v in value.items()
-        }
-    if isinstance(value, list):
-        return [
-            scrub_pii_in_value(item, strict=strict, custom_rules=custom_rules)
-            for item in value
-        ]
-    return value
+    entity: str
+    start: int
+    end: int
+    value: str
+    replacement: str
 
 
-def scrub_span_attributes(
-    attributes: dict, *, strict: bool = False, custom_rules=()
-) -> dict:
-    """Walk *attributes* dict and scrub content-bearing keys.
-
-    Built-in detectors scan content keys only. Custom rules then run over the
-    whole map like the Go collector: every non-structural string, including
-    dynamic property names (see ``_custom_rules_value``).
-    """
-    scrubbed = {}
-    for key, value in attributes.items():
-        if _is_content_key(key):
-            scrubbed[key] = scrub_pii_in_value(value, strict=strict)
-        else:
-            scrubbed[key] = value
-    if custom_rules:
-        scrubbed = _custom_rules_value(scrubbed, custom_rules)
-    return scrubbed
-
-
-def _semantic_path(path: str) -> str:
-    return ".".join(
-        "*" if part.isascii() and part.isdigit() else part for part in path.split(".")
-    )
-
-
-def _mask_structural(path: str) -> bool:
-    normalized = _semantic_path(path)
-    return (
-        path != "span.name"
-        and normalized in _MASK_STRING_KEYS
-        and normalized not in _MASK_SCANNED_KEYS
-    )
-
-
-def _custom_rules_text(text: str, custom_rules) -> str:
+def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
+    """The personal data Presidio finds in each of *texts*, in order and
+    without overlaps (the likelier reading of a span wins), analysed in one
+    batch. ``None`` when nothing could look: the engines are missing or the
+    analysis failed. Unlike the scrubbers, this does not fail open, so a caller
+    can tell "nothing found" from "not looked at"."""
+    if not any(texts):
+        return [[] for _ in texts]
+    if not _ensure_engines():
+        return None
     try:
-        return apply_custom_rules(text, custom_rules)
-    except TimeoutError:
-        logger.warning("pii_scrub_value_masked", reason="custom_rule_timeout")
-        return UNSCANNABLE_VALUE
+        from presidio_analyzer import BatchAnalyzerEngine
 
-
-def _custom_rules_value(value: Any, custom_rules, path: str = "", key: str = "") -> Any:
-    """Apply custom rules where Go's mask mode does (privacy.go ``value``).
-
-    Strings at structural paths are kept; property names are rewritten unless
-    structural, with a ``#n`` suffix so a rename never overwrites another entry.
-    """
-    if isinstance(value, dict):
-        renamed = {}
-        used = set()
-        for child in sorted(value, key=str):  # Go resolves renames in sorted order
-            child_path = f"{path}.{child}" if path else str(child)
-            clean = child
-            if (
-                isinstance(child, str)
-                and child not in _MASK_STRING_KEYS
-                and _semantic_path(child_path) not in _MASK_STRING_KEYS
-            ):
-                clean = _custom_rules_text(child, custom_rules)
-            if clean != child:
-                base, suffix = clean, 1
-                while clean in value or clean in used:
-                    clean = f"{base}#{suffix}"
-                    suffix += 1
-            used.add(clean)
-            renamed[child] = (clean, child_path)
-        return {
-            clean: _custom_rules_value(value[child], custom_rules, child_path, child)
-            for child, (clean, child_path) in renamed.items()
-        }
-    if isinstance(value, list):
-        structural = _semantic_path(path) in _STRUCTURAL_ARRAY_KEYS and _mask_structural(
-            path
-        )
-        result = []
-        for index, item in enumerate(value):
-            if structural and isinstance(item, str) and not _is_json_container(item):
-                result.append(item)
-            else:
-                result.append(
-                    _custom_rules_value(item, custom_rules, f"{path}.{index}", "")
-                )
-        return result
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except (ValueError, TypeError):
-            parsed = None
-        if isinstance(parsed, (dict, list)):
-            # Always re-encode, like Go's json.Marshal (privacy.go), so both
-            # paths store the same bytes whether or not a rule matched.
-            return _go_json_encode(
-                _custom_rules_value(parsed, custom_rules, path, key)
+        results = list(
+            BatchAnalyzerEngine(analyzer_engine=_analyzer).analyze_iterator(
+                list(texts),
+                language="en",
+                entities=list(_FINDABLE_ENTITIES),
+                batch_size=64,
             )
-        if _mask_structural(path):
-            return value
-        return _custom_rules_text(value, custom_rules)
-    return value
+        )
+    except Exception:
+        logger.exception(
+            "pii_find_failed", values=len(texts), chars=sum(len(t) for t in texts)
+        )
+        return None
+    return [
+        _without_overlaps(
+            text, ((r.entity_type, r.start, r.end, r.score) for r in found)
+        )
+        for text, found in zip(texts, results, strict=True)
+    ]
 
 
-def _go_numbers(value):
-    """Numbers as Go reads them: JSON numbers are float64, written without a
-    fraction when whole (1.0 -> 1)."""
-    if isinstance(value, dict):
-        return {key: _go_numbers(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_go_numbers(item) for item in value]
-    if isinstance(value, float) and value.is_integer() and abs(value) < 1e21:
-        return int(value)
-    return value
+def find_pii_basic(texts: Sequence[str]) -> list[list[PiiFinding]]:
+    """What a fixed-shape match finds in each of *texts*: emails, API keys,
+    card numbers (that pass the Luhn check), US SSNs, IP addresses and phone
+    numbers. For a server without Presidio; it finds no names or addresses."""
+    found = []
+    for text in texts:
+        hits = []
+        for rank, (entity, pattern) in enumerate(reversed(_BASIC_PATTERNS)):
+            for match in pattern.finditer(text or ""):
+                if entity == "CREDIT_CARD" and not _luhn(match.group()):
+                    continue
+                hits.append((entity, match.start(), match.end(), float(rank)))
+        found.append(_without_overlaps(text or "", hits))
+    return found
 
 
-def _go_json_encode(value) -> str:
-    """Encode like Go's json.Marshal: compact, sorted keys, non-ASCII kept,
-    and < > & U+2028 U+2029 written as \\u escapes."""
-    text = json.dumps(
-        _go_numbers(value), separators=(",", ":"), sort_keys=True, ensure_ascii=False
-    )
-    for char, escape in (
-        ("<", "\\u003c"),
-        (">", "\\u003e"),
-        ("&", "\\u0026"),
-        ("\u2028", "\\u2028"),
-        ("\u2029", "\\u2029"),
-    ):
-        text = text.replace(char, escape)
+# Characters scanned on each side of a cut, so a value the cut would split is seen
+# whole: longer than an address, a card or a key that redaction replaces.
+STRADDLE_CHARS = 256
+
+
+def cut_clear(text: str, limit: int) -> str:
+    """``text`` cut to at most ``limit`` characters, moved back before any value
+    redaction would replace that the cut would split. Part of an address or a card
+    number is too short for redaction to recognise, so no part of one is kept.
+    Only the STRADDLE_CHARS on each side of the cut are scanned."""
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    start = max(0, limit - STRADDLE_CHARS)
+    window = text[start : limit + STRADDLE_CHARS]
+    found = find_pii([window])
+    hits = (found if found is not None else find_pii_basic([window]))[0]
+    cut = limit - start
+    end = min([cut, *(hit.start for hit in hits if hit.start < cut < hit.end)])
+    return text[: start + end] if end == cut else text[: start + end].rstrip()
+
+
+def redact(text: str, findings: Sequence[PiiFinding]) -> str:
+    """``text`` with each finding replaced by its token."""
+    for finding in sorted(findings, key=lambda f: f.start, reverse=True):
+        text = text[: finding.start] + finding.replacement + text[finding.end :]
     return text
 
 
-def _is_json_container(text: str) -> bool:
-    try:
-        return isinstance(json.loads(text), (dict, list))
-    except (ValueError, TypeError):
-        return False
+def _luhn(number: str) -> bool:
+    digits = [int(d) for d in number if d.isdigit()]
+    checksum = sum(digits[-1::-2]) + sum(sum(divmod(2 * d, 10)) for d in digits[-2::-2])
+    return checksum % 10 == 0
 
 
-def _scrub_span_fields_with_custom_rules(span_data: dict, custom_rules) -> None:
-    """Mask mode: apply custom rules to the span fields Go masks besides attributes.
-
-    Like privacy.go: span name (path ``span.name``), status message, event names
-    event/link attributes and the nested resource attributes
-    (``span_data["resource"]["attributes"]``, where the OTLP parser puts them).
-    The two top-level IDs that route the span are kept, like the collector.
-    """
-    resource = span_data.get("resource")
-    if isinstance(resource, dict) and isinstance(resource.get("attributes"), dict):
-        # The dict is shared by every span of its scope: mask a copy.
-        original = resource["attributes"]
-        masked = _custom_rules_value(dict(original), custom_rules)
-        for key in ("fi.project_id", "fi.org_id"):
-            if key in original:
-                masked[key] = original[key]
-        span_data["resource"] = {**resource, "attributes": masked}
-    if isinstance(span_data.get("name"), str):
-        span_data["name"] = _custom_rules_value(
-            span_data["name"], custom_rules, "span.name", "span.name"
-        )
-    if isinstance(span_data.get("status_message"), str):
-        span_data["status_message"] = _custom_rules_text(
-            span_data["status_message"], custom_rules
-        )
-    for event in span_data.get("events") or []:
-        if not isinstance(event, dict):
+def _without_overlaps(text: str, hits) -> list[PiiFinding]:
+    """``(entity, start, end, score)`` hits as findings, the higher score
+    winning where two overlap."""
+    kept: list[PiiFinding] = []
+    for entity, start, end, _ in sorted(hits, key=lambda h: (-h[3], h[1], h[2])):
+        if any(start < f.end and f.start < end for f in kept):
             continue
-        if isinstance(event.get("name"), str):
-            event["name"] = _custom_rules_text(event["name"], custom_rules)
-        if isinstance(event.get("attributes"), dict):
-            event["attributes"] = _custom_rules_value(event["attributes"], custom_rules)
-    for link in span_data.get("links") or []:
-        if isinstance(link, dict) and isinstance(link.get("attributes"), dict):
-            link["attributes"] = _custom_rules_value(link["attributes"], custom_rules)
+        kept.append(
+            PiiFinding(
+                entity=entity,
+                start=start,
+                end=end,
+                value=text[start:end],
+                replacement=_TOKEN_NAMES.get(entity, f"<{entity}>"),
+            )
+        )
+    return sorted(kept, key=lambda f: f.start)
 
 
-# hide_io is intentionally independent of the historical mask_pii heuristic.
-# Only non-content fields consumed by otel.py, the adapters and normalization
-# may retain strings. No prefix/suffix exemptions: a new payload alias is hidden
-# by default, including names such as metadata.query or custom.model.
-_HIDE_IO_STRING_KEYS = frozenset(
-    alias
-    for aliases in (
-        AttributeAliases.MODEL_NAME, AttributeAliases.PROVIDER,
-        AttributeAliases.SPAN_KIND, AttributeAliases.OPERATION_NAME,
-        AttributeAliases.INPUT_TOKENS, AttributeAliases.OUTPUT_TOKENS,
-        AttributeAliases.TOTAL_TOKENS, AttributeAliases.CACHE_READ_TOKENS,
-        AttributeAliases.CACHE_WRITE_TOKENS, AttributeAliases.COST_INPUT,
-        AttributeAliases.COST_OUTPUT, AttributeAliases.COST_TOTAL,
-        AttributeAliases.COST_CACHE_READ, AttributeAliases.COST_CACHE_WRITE,
-        AttributeAliases.SESSION_ID, AttributeAliases.USER_ID,
-        AttributeAliases.TOOL_NAME, AttributeAliases.TOOL_TYPE,
-        AttributeAliases.TOOL_CALL_ID, AttributeAliases.RESPONSE_ID,
-        AttributeAliases.FINISH_REASONS, AttributeAliases.OUTPUT_TYPE,
-        AttributeAliases.AGENT_ID, AttributeAliases.AGENT_NAME,
-        AttributeAliases.AGENT_GRAPH_NODE_ID, AttributeAliases.AGENT_GRAPH_NODE_NAME,
-        AttributeAliases.AGENT_GRAPH_PARENT_NODE_ID,
-        AttributeAliases.PROMPT_TEMPLATE_NAME, AttributeAliases.PROMPT_TEMPLATE_VERSION,
-        AttributeAliases.PROMPT_TEMPLATE_LABEL, AttributeAliases.TOKEN_TYPE,
-        AttributeAliases.INPUT_MIME_TYPE, AttributeAliases.OUTPUT_MIME_TYPE,
-        AttributeAliases.ERROR_TYPE, AttributeAliases.CLIENT_OPERATION_DURATION,
-        AttributeAliases.TIME_TO_FIRST_TOKEN, AttributeAliases.TIME_PER_OUTPUT_TOKEN,
-        AttributeAliases.SERVER_QUEUE_TIME, AttributeAliases.RERANKER_MODEL,
-        AttributeAliases.VOICE_CALL_DURATION_SECS,
-        AttributeAliases.VOICE_LATENCY_MODEL_AVG_MS, AttributeAliases.VOICE_LATENCY_VOICE_AVG_MS,
-        AttributeAliases.VOICE_LATENCY_TRANSCRIBER_AVG_MS, AttributeAliases.VOICE_LATENCY_TURN_AVG_MS,
-        AttributeAliases.VOICE_LATENCY_TTFB_MS, AttributeAliases.VOICE_COST_TOTAL,
-        AttributeAliases.VOICE_COST_STT, AttributeAliases.VOICE_COST_TTS,
-        AttributeAliases.VOICE_COST_LLM, AttributeAliases.VOICE_COST_TELEPHONY,
-        AttributeAliases.PROMPT_ID, AttributeAliases.PROMPT_VENDOR,
-        AttributeAliases.EVAL_NAME, AttributeAliases.EVAL_SCORE,
-        AttributeAliases.EVAL_LABEL, AttributeAliases.EVAL_TARGET_SPAN_ID,
+# Media sent inline: a base64 data URI of image, audio or video media or of
+# application/octet-stream, with optional ``;name=value`` parameters. Names,
+# values and subtypes are MIME tokens, which hold no ";", ",", "=", "@" or
+# whitespace, so a bare ";base64" can never be read as a parameter. The payload
+# is the standard base64 alphabet with at most two "=" of padding; its length
+# and first bytes are checked in ``_media_payload_start``. No run of characters
+# can take the character that ends it, so each run is possessive (giving one
+# back never helps), each parameter ends at a ";" and the match is linear in
+# the length of the text.
+_MIME_TOKEN = r"[A-Za-z0-9!#$%&'*+.^_`|~-]++"
+_MEDIA_DATA_URI = re.compile(
+    rf"data:(?P<mime>(?:image|audio|video)/{_MIME_TOKEN}|application/octet-stream)"
+    rf"(?:;{_MIME_TOKEN}={_MIME_TOKEN})*"
+    r";base64,(?P<payload>[A-Za-z0-9+/]++={0,2})"
+)
+
+
+def _starts_with(*signatures: bytes, offset: int = 0) -> Callable[[bytes], bool]:
+    """A check that bytes hold one of *signatures* at *offset*."""
+
+    def check(head: bytes) -> bool:
+        return head.startswith(signatures, offset)
+
+    return check
+
+
+def _riff(form: bytes) -> Callable[[bytes], bool]:
+    """A check for a RIFF file of *form*: "RIFF" at 0 and *form* at 8."""
+
+    def check(head: bytes) -> bool:
+        return head.startswith(b"RIFF") and head.startswith(form, 8)
+
+    return check
+
+
+def _mpeg_audio(head: bytes) -> bool:
+    """An ID3 tag, or an MPEG audio frame: 0xFF, then a byte whose top three
+    bits are set."""
+    if head.startswith(b"ID3"):
+        return True
+    return len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0
+
+
+# The first bytes of media of each declared type (compared in lower case).
+_MEDIA_SIGNATURES: dict[str, Callable[[bytes], bool]] = {
+    mime: check
+    for mimes, check in (
+        (("image/png",), _starts_with(b"\x89PNG\r\n\x1a\n")),
+        (("image/jpeg", "image/jpg"), _starts_with(b"\xff\xd8\xff")),
+        (("image/gif",), _starts_with(b"GIF87a", b"GIF89a")),
+        (("image/webp",), _riff(b"WEBP")),
+        (("image/bmp",), _starts_with(b"BM")),
+        (("audio/wav", "audio/x-wav", "audio/wave"), _riff(b"WAVE")),
+        (("audio/mpeg", "audio/mp3"), _mpeg_audio),
+        (("audio/ogg", "video/ogg"), _starts_with(b"OggS")),
+        (("audio/flac", "audio/x-flac"), _starts_with(b"fLaC")),
+        (
+            ("audio/mp4", "audio/m4a", "audio/x-m4a", "video/mp4"),
+            _starts_with(b"ftyp", offset=4),
+        ),
+        # A QuickTime movie need not start with ftyp: older files open with
+        # one of these atoms instead.
+        (
+            ("video/quicktime",),
+            _starts_with(
+                b"ftyp", b"wide", b"mdat", b"moov", b"free", b"skip", b"pnot", offset=4
+            ),
+        ),
+        (
+            ("audio/webm", "video/webm", "video/x-matroska"),
+            _starts_with(b"\x1a\x45\xdf\xa3"),
+        ),
+        (("video/x-msvideo", "video/avi"), _riff(b"AVI ")),
     )
-    for alias in aliases
-) | frozenset({
-    # Identity and converter routing.
-    "trace_id", "span_id", "parent_id", "parent_span_id", "session_id",
-    "trace.id", "span.id", "span.name", "span.kind", "span.type",
-    "project_name", "project_type", "project_id", "project_version_name",
-    "project_version_id", "session_name", "user.id.type", "user.id.hash",
-    "workflow.id", "workflow.name", "gen_ai.trace.source",
-    "tag.tags",  # Converter tags and tag-based filtering labels.
-    "gen_ai.data_source.id", "gen_ai.prompt.name", "gen_ai.prompt.id",
-    "gen_ai.prompt.vendor", "llm.prompt_template.id", "llm.prompt_template.version",
-    "llm.provider", "embedding.model_name", "traceloop.span.kind",
-    "traceloop.entity.name", "traceloop.entity.version",
-    "traceloop.prompt.key", "traceloop.prompt.version",
-    "langfuse.observation.type", "langfuse.observation.model.name",
-    "langfuse.observation.prompt.name", "langfuse.observation.prompt.version",
-    "langfuse.user.id", "langfuse.session.id",
-    # Accounting/enum fields must survive a second normalize_span in conversion.
-    "fi.normalization.profile", "fi.source.operation", "fi.observation.category",
-    "fi.usage.contribution", "fi.usage.scope", "fi.cost.kind",
-    "gen_ai.usage.prompt_tokens", "gen_ai.usage.completion_tokens",
-    "status.code", "otel.status_code", "http.status_code", "http.response.status_code",
-    "http.method", "http.request.method", "exception.type",
-    "latency", "latency_ms", "start_time", "end_time", "duration",
-    "gen_ai.voice.call_id", "gen_ai.voice.provider", "gen_ai.voice.channel_type",
-    "gen_ai.voice.stt.model", "gen_ai.voice.stt.provider", "gen_ai.voice.stt.language",
-    "gen_ai.voice.tts.model", "gen_ai.voice.tts.provider", "gen_ai.voice.tts.voice_id",
-    # Resource identity is enumerated, not a blanket host/process/k8s exemption.
-    "service.name", "service.namespace", "service.version", "service.instance.id",
-    "telemetry.sdk.name", "telemetry.sdk.language", "telemetry.sdk.version",
-    "telemetry.distro.name", "telemetry.distro.version",
-    "host.id", "host.name", "host.type", "host.arch", "host.image.id", "host.image.name",
-    "host.image.version", "process.pid", "process.parent_pid", "process.executable.name",
-    "process.runtime.name", "process.runtime.version",
-    "container.id", "container.name", "container.image.name", "container.image.tag",
-    "container.image.id", "container.image.tags", "k8s.cluster.name", "k8s.cluster.uid",
-    "k8s.namespace.name", "k8s.node.name", "k8s.node.uid", "k8s.pod.name", "k8s.pod.uid",
-    "k8s.container.name", "k8s.deployment.name", "k8s.deployment.uid",
-    "k8s.statefulset.name", "k8s.statefulset.uid", "k8s.daemonset.name", "k8s.daemonset.uid",
-    "k8s.replicaset.name", "k8s.replicaset.uid", "k8s.job.name", "k8s.job.uid",
-    "k8s.cronjob.name", "k8s.cronjob.uid",
-    # Indexed fields generated by adapters/base.py; '*' matches an index ONLY.
-    "message.role", "message.tool_call_id", "message.function_call_name",
-    "llm.input_messages.*.message.role", "llm.output_messages.*.message.role",
-    "llm.input_messages.*.message.tool_call_id", "llm.output_messages.*.message.tool_call_id",
-    "llm.input_messages.*.message.contents.*.message_content.type",
-    "llm.output_messages.*.message.contents.*.message_content.type",
-    "llm.input_messages.*.message.tool_calls.*.tool_call.id",
-    "llm.output_messages.*.message.tool_calls.*.tool_call.id",
-    "llm.input_messages.*.message.tool_calls.*.tool_call.function.name",
-    "llm.output_messages.*.message.tool_calls.*.tool_call.function.name",
-    "gen_ai.prompt.*.role", "gen_ai.completion.*.role",
-    "gen_ai.input.messages.*.role", "gen_ai.output.messages.*.role",
-    "gen_ai.output.messages.*.finish_reason",
-    "retrieval.documents.*.document.id",
-})
-
-_HIDE_IO_EVENT_NAMES = frozenset({
-    "exception", "message", "gen_ai.system.message", "gen_ai.user.message",
-    "gen_ai.assistant.message", "gen_ai.tool.message", "gen_ai.choice",
-    "gen_ai.client.inference.operation.details", "gen_ai.evaluation.result",
-})
+    for mime in mimes
+}
+# Text sent in base64 (an SVG image is XML): never kept as media.
+_TEXT_MEDIA_TYPES = frozenset({"image/svg+xml"})
+# A declared type with no signature above is kept as media only when its
+# payload has at least this many characters.
+_UNSIGNED_MEDIA_MIN_PAYLOAD = 256
+# Payload characters decoded to check a signature: a multiple of 4, so the
+# prefix decodes on its own, and more than the longest check needs (12 bytes).
+_SIGNATURE_PREFIX_CHARS = 64
 
 
-# Go's mask-mode exemptions (fi-collector/pkg/privacy/allowlist.go). Go's
-# stringKeys is generated from _HIDE_IO_STRING_KEYS plus collector-only markers.
-_MASK_STRING_KEYS = _HIDE_IO_STRING_KEYS | frozenset(
-    {"fi.simulation.origin", "fi.semconv"}
-)
-_MASK_SCANNED_KEYS = frozenset({
-    "enduser.id", "langfuse.user.id", "user.id", "user.id.hash", "user.id.type",
-    "project_type", "project_id", "project_name", "project_version_id",
-    "project_version_name", "eval.label", "gen_ai.evaluation.score.label",
-    "gen_ai.prompt.template.label", "tag.tags",
-})
-_STRUCTURAL_ARRAY_KEYS = frozenset(
-    {"gen_ai.response.finish_reasons", "container.image.tags", "tag.tags"}
-)
+def _media_payload_start(text: str) -> int | None:
+    """Where the base64 payload starts if *text* is kept as media, else None.
+
+    *text* is kept as media only when the whole of it is one base64 data URI
+    of media and its payload looks like media of the declared type: its first
+    bytes carry that type's signature or, for a type with no signature listed,
+    it has at least ``_UNSIGNED_MEDIA_MIN_PAYLOAD`` characters. An SVG image is
+    text and is never kept as media. Text that merely starts like a data URI
+    can carry anything after its prefix, and a short payload can be text that
+    is also valid base64 (a card or phone number), so both are scanned like any
+    other text. Only the first ``_SIGNATURE_PREFIX_CHARS`` characters of the
+    payload are decoded."""
+    match = _MEDIA_DATA_URI.fullmatch(text)
+    if match is None:
+        return None
+    start, end = match.span("payload")
+    if (end - start) % 4:
+        return None
+    mime = match.group("mime").lower()
+    if mime in _TEXT_MEDIA_TYPES:
+        return None
+    check = _MEDIA_SIGNATURES.get(mime)
+    if check is None:
+        return start if end - start >= _UNSIGNED_MEDIA_MIN_PAYLOAD else None
+    # The payload runs to the end of the text.
+    prefix = text[start : start + _SIGNATURE_PREFIX_CHARS]
+    try:
+        head = base64.b64decode(prefix, validate=True)
+    except binascii.Error:
+        return None
+    return start if check(head) else None
 
 
-def _hide_io_value(value: Any, path: str = "", key: str = "") -> Any:
-    """Keep container shape and numbers/bools; allow strings by exact semantic key.
+def _is_media_data_uri(text: str) -> bool:
+    """True if *text* is kept as media (see ``_media_payload_start``)."""
+    return _media_payload_start(text) is not None
 
-    JSON containers are inspected even under an allowed key. An allowed parent
-    never exempts arbitrary children. Lists carry their index in the semantic
-    path, while scalar lists can retain allowed enum values (finish_reasons).
-    """
-    if isinstance(value, dict):
-        return {
-            child: _hide_io_value(item, f"{path}.{child}" if path else child, child)
-            for child, item in value.items()
-        }
-    if isinstance(value, list):
-        return [
-            _hide_io_value(item, f"{path}.{index}", key)
-            for index, item in enumerate(value)
-        ]
+
+# ---------------------------------------------------------------------------
+# Integer leaves.  A phone or card number can arrive as a JSON number, for
+# example in tool-call arguments, so an integer is scanned as its decimal text
+# when it could be one.  The scan sees bare digits with no context words, so
+# the guards below keep ordinary numbers away from it:
+#
+# * 11 to 19 digits only.  A phone number with its country code and a card
+#   number (13 to 19 digits) are at least that long.  Shorter integers (counts,
+#   sizes, most database ids) are never scanned: the US SSN recogniser reports
+#   a bare 9-digit number, and the phone recogniser, which checks several
+#   regions (India and North America among them), accepts most bare 10-digit
+#   numbers, for example every one from 9000000000 to 9999999999, each at a
+#   low score that redaction still acts on.
+# * Not a likely epoch timestamp: a value that, read as seconds, milliseconds,
+#   microseconds or nanoseconds, falls between 2000-01-01 and 2**31 seconds
+#   (2038-01-19, the largest signed 32-bit time and a common "never expires"
+#   value).  The phone recogniser accepts many such values, and a microsecond
+#   timestamp can have a card prefix and pass the card checksum.
+# * Never bool, never negative; floats (costs, scores, latencies) are never
+#   scanned.
+#
+# What these guards cost, in both directions:
+# * Missed: any integer under 11 digits, so a phone number without its
+#   country code and a 9-digit SSN; and any integer inside an epoch window,
+#   which includes every 12-digit value from 946684800000 (so a number with a
+#   country code from 95 to 99 and 9 or 10 more digits) and a 16-digit card
+#   number starting 1000 to 2147 (no major card scheme issues those).
+# * Redacted although not PII: an 11- to 19-digit integer outside the epoch
+#   windows is replaced whenever the phone recogniser accepts it (for example
+#   1 and a valid North American number, or 91 and an Indian mobile number) or
+#   it has a card prefix and passes the checksum.  A numeric id of that length
+#   can therefore become a token; the value alone cannot tell it from a phone
+#   or card number.
+#
+# A token string replaces the integer only when the scan changes its text;
+# otherwise the integer is kept, with its type.
+# ---------------------------------------------------------------------------
+_SCANNED_NUMBER_MIN = 10**10  # the smallest 11-digit integer
+_SCANNED_NUMBER_LIMIT = 10**19  # the smallest 20-digit integer
+_EPOCH_START = 946_684_800  # 2000-01-01T00:00:00Z in seconds
+_EPOCH_END = 2**31  # 2038-01-19T03:14:08Z in seconds
+_EPOCH_SCALES = (1, 10**3, 10**6, 10**9)  # s, ms, us, ns
+
+
+def _may_be_pii_number(number: int) -> bool:
+    """True if *number* is long enough to be a phone or card number and is not
+    a likely epoch timestamp (see the guards above)."""
+    if not _SCANNED_NUMBER_MIN <= number < _SCANNED_NUMBER_LIMIT:
+        return False
+    return not any(
+        _EPOCH_START * scale <= number < _EPOCH_END * scale for scale in _EPOCH_SCALES
+    )
+
+
+# Scrub results of one batch: (text, strict) to the scrubbed text.
+_ScrubCache = dict[tuple[str, bool], str]
+
+
+def _scrub_text(text: str, strict: bool, cache: _ScrubCache | None) -> str:
+    """``scrub_pii_in_string`` for *text*, taken from *cache* when the same text
+    was already scrubbed with the same *strict*. A failure is never cached."""
+    if cache is None:
+        return scrub_pii_in_string(text, strict=strict)
+    key = (text, strict)
+    if key not in cache:
+        cache[key] = scrub_pii_in_string(text, strict=strict)
+    return cache[key]
+
+
+def _loads_json(text: str) -> tuple[Any, bool]:
+    """*text* parsed as JSON, and whether any object in it repeats a key.
+
+    Parsing keeps only the last value of a repeated key, so the text can hold
+    values the parsed object does not."""
+    repeated = False
+
+    def to_dict(pairs: list[tuple[str, Any]]) -> dict:
+        nonlocal repeated
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            repeated = True
+        return result
+
+    parsed = json.loads(text, object_pairs_hook=to_dict)
+    return parsed, repeated
+
+
+def _dumps_json(value: Any) -> str:
+    """*value* as JSON text with non-ASCII characters kept as they are, or
+    escaped when one cannot be encoded as UTF-8 (a lone surrogate)."""
+    text = json.dumps(value, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(value)
+    return text
+
+
+def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     if isinstance(value, str):
+        # Inline media: only a string that is wholly one base64 data URI whose
+        # payload looks like media of its declared type. Its payload is kept
+        # as sent; the part before it (its type and parameters) is scanned like
+        # any other text. Any other string takes the path below.
+        payload_start = _media_payload_start(value)
+        if payload_start is not None:
+            header = value[:payload_start]
+            scrubbed_header = _scrub_value(header, strict, cache)
+            if scrubbed_header == header:
+                return value
+            return scrubbed_header + value[payload_start:]
+        # Attempt JSON parse — attribute values are often JSON-encoded.
         try:
-            parsed = json.loads(value)
-        except (ValueError, TypeError):
-            parsed = None
-        if isinstance(parsed, (dict, list)):
-            return json.dumps(_hide_io_value(parsed, path, key))
-        normalized = ".".join("*" if part.isdigit() else part for part in path.split("."))
-        return value if key in _HIDE_IO_STRING_KEYS or normalized in _HIDE_IO_STRING_KEYS else "[hidden]"
+            parsed, repeated_keys = _loads_json(value)
+            if isinstance(parsed, (dict, list)):
+                scrubbed = _scrub_value(parsed, strict, cache)
+                if scrubbed == parsed and not repeated_keys:
+                    # Nothing redacted: keep the text exactly as it came.
+                    return value
+                return _dumps_json(scrubbed)
+        except (json.JSONDecodeError, TypeError):
+            pass  # not JSON: scan it as text
+        except (ValueError, RecursionError):
+            # JSON the parser refuses (an integer past the digit limit, nesting
+            # past the recursion limit). Its leaves cannot be read, and a text
+            # scan misses values written with JSON escapes, so a strict scrub
+            # keeps none of it; a best-effort one scans the text.
+            if strict:
+                return UNSCANNABLE_VALUE
+        return _scrub_text(value, strict, cache)
+    if isinstance(value, dict):
+        scrubbed = {}
+        next_suffix: dict[str, int] = {}
+        for key, item in value.items():
+            name = key
+            if isinstance(key, str):
+                base = _scrub_text(key, strict, cache)
+                name = base
+                if base != key:
+                    # Reserve original names even if their turn comes later.
+                    suffix = next_suffix.get(base, 2)
+                    while name in value or name in scrubbed:
+                        name = f"{base}_{suffix}"
+                        suffix += 1
+                    next_suffix[base] = suffix
+            scrubbed[name] = _scrub_value(item, strict, cache)
+        return scrubbed
+    if isinstance(value, list):
+        return [_scrub_value(item, strict, cache) for item in value]
+    if isinstance(value, int) and not isinstance(value, bool):
+        if not _may_be_pii_number(value):
+            return value
+        digits = str(int(value))
+        redacted = _scrub_text(digits, strict, cache)
+        return value if redacted == digits else redacted
     return value
 
 
-def hide_span_io(attributes: dict) -> dict:
-    return _hide_io_value(attributes)
+# Attributes that hold only a phone number. The analyser may not recognise a
+# bare number, so any non-empty string is stored as the token.
+_PHONE_NUMBER_KEYS = frozenset({"gen_ai.voice.from_number", "gen_ai.voice.to_number"})
 
 
-def _redaction_mode(setting: bool | dict) -> str | None:
-    if isinstance(setting, dict):
-        if not setting.get("enabled", False):
-            return None
-        return "hide_io" if setting.get("mode") == "hide_io" else "mask_pii"
-    return "mask_pii" if setting else None
+def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
+    """Recursively scrub PII from *value*.
+
+    Handles str (including JSON-encoded strings), dict, list, and integers
+    that could be a phone or card number (see ``_may_be_pii_number``).
+    A string that is wholly one base64 data URI of image, audio, video or
+    octet-stream media, with a payload that looks like media of its declared
+    type, keeps its payload as sent; only the part before the payload is
+    scanned (see ``_media_payload_start``). A JSON-encoded
+    string with nothing to redact is returned as the same object; one with
+    something redacted is encoded again, keeping non-ASCII characters.
+    *strict* is passed to ``scrub_pii_in_string``.
+    """
+    return _scrub_value(value, strict, None)
+
+
+def _scrub_attributes(
+    attributes: dict, strict: bool, cache: _ScrubCache | None
+) -> dict:
+    scrubbed = {}
+    for key, value in attributes.items():
+        if (
+            isinstance(key, str)
+            and key.lower() in _PHONE_NUMBER_KEYS
+            and isinstance(value, str)
+            and value
+        ):
+            scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
+        elif _is_content_key(key):
+            scrubbed[key] = _scrub_value(value, strict, cache)
+        else:
+            scrubbed[key] = value
+    return scrubbed
+
+
+def scrub_span_attributes(attributes: dict, *, strict: bool = False) -> dict:
+    """Walk *attributes* dict and scrub content-bearing keys."""
+    return _scrub_attributes(attributes, strict, None)
+
+
+def _scrub_events(events: list, cache: _ScrubCache) -> list:
+    """*events* with every attribute value of each event scrubbed, strictly.
+
+    Span events carry prompt and completion text (``gen_ai.*`` message and
+    choice events) and free-text exception messages and stack traces, and their
+    attribute names are not a fixed set, so every value is scanned, not only the
+    values of content keys. Attribute names, the event's name (a label such as
+    ``gen_ai.choice`` or ``exception``, not content) and its other fields (time,
+    dropped count) are kept as sent, as are the list's order, an event that is
+    not a dict and attributes that are not a dict.
+    """
+    scrubbed = []
+    for event in events:
+        if isinstance(event, dict) and isinstance(event.get("attributes"), dict):
+            attributes = {
+                key: _scrub_value(value, True, cache)
+                for key, value in event["attributes"].items()
+            }
+            event = {**event, "attributes": attributes}
+        scrubbed.append(event)
+    return scrubbed
 
 
 def scrub_pii_in_span_batch(
     otel_data_list: list[dict],
-    project_pii_settings: dict[str | tuple[str, str | None], bool | dict],
+    project_pii_settings: dict[str, bool],
 ) -> None:
     """Scrub PII in-place across a batch of span dicts.
 
-    Only scrubs spans whose project has PII redaction enabled.
-    hide_io replaces content with a fixed marker without invoking Presidio;
-    mask_pii uses strict scrubbing: unscannable values become a fixed marker,
-    and unavailable engines or transient failures raise ``PIIScrubError``, so
-    the caller stores nothing of the batch and can retry it. Disabled projects
-    remain unchanged.
+    Only scrubs spans whose project has PII redaction enabled, and never keeps
+    one of their raw values. A value that can never be scanned is replaced with
+    ``UNSCANNABLE_VALUE`` and the batch goes on. Unavailable engines and any
+    other scrub failure raise ``PIIScrubError``, so the caller stores nothing of
+    the batch and can retry it.
     """
-    project_modes = {
-        name: _redaction_mode(setting)
-        for name, setting in project_pii_settings.items()
-    }
-    # Custom rules apply in mask_pii mode only. Stored rules that no longer
-    # validate are an unusable policy: reject the batch like other failures.
-    project_rules = {}
-    for name, setting in project_pii_settings.items():
-        rules = setting.get("custom_rules") if isinstance(setting, dict) else None
-        if rules and project_modes[name] == "mask_pii":
-            if not RE2_AVAILABLE:
-                # Never store text the stored rules would have masked.
-                raise PIIScrubError(
-                    "Project custom PII rules need the RE2 engine, which is "
-                    "unavailable; the batch is not stored. Rebuild the backend image."
-                )
-            try:
-                project_rules[name] = compile_custom_rules(rules)
-            except CustomRuleError:
-                raise PIIScrubError(
-                    "Project custom PII rules are invalid; the batch is not stored."
-                ) from None
-
-    def span_identity(span_data):
-        name = span_data.get("project_name")
-        # Ingestion uses (name, trace type); legacy explicit callers may still
-        # supply name-only settings. Never fall back across two trace types.
-        identity = (name, span_data.get("project_type"))
-        return identity if identity in project_modes else name
-
-    def span_mode(span_data):
-        return project_modes.get(span_identity(span_data))
-
-    needs_presidio = any(span_mode(span) == "mask_pii" for span in otel_data_list)
-    if needs_presidio and not _ensure_engines():
+    pii_enabled = any(
+        span_data.get("project_name")
+        and project_pii_settings.get(span_data["project_name"], False)
+        for span_data in otel_data_list
+    )
+    if pii_enabled and not _ensure_engines():
         raise PIIScrubError(
             "PII redaction is enabled, but its engines are unavailable. "
             "Rebuild the backend image with EXTRAS=pii."
@@ -792,36 +843,24 @@ def scrub_pii_in_span_batch(
     # shares one. Nothing outlives the call.
     caches: dict[str, _ScrubCache] = {}
     for span_data in otel_data_list:
-        mode = span_mode(span_data)
-        if mode is None:
+        project_name = span_data.get("project_name")
+        if not project_name or not project_pii_settings.get(project_name, False):
             continue
-        rules = project_rules.get(span_identity(span_data))
-        # Only pass rules when configured so the built-in call shape is unchanged.
-        scrub_kwargs = {"strict": True, **({"custom_rules": rules} if rules else {})}
-        for field in ("attributes", "resource_attributes"):
-            attrs = span_data.get(field)
-            if isinstance(attrs, dict):
-                span_data[field] = (
-                    hide_span_io(attrs)
-                    if mode == "hide_io"
-                    else scrub_span_attributes(attrs, **scrub_kwargs)
-                )
-        if mode == "mask_pii" and rules:
-            _scrub_span_fields_with_custom_rules(span_data, rules)
-        if mode == "hide_io":
-            # The OTLP parser nests resource attributes here. Retain support for
-            # the flat legacy field above without changing mask_pii behavior.
-            resource = span_data.get("resource")
-            if isinstance(resource, dict) and isinstance(resource.get("attributes"), dict):
-                resource["attributes"] = hide_span_io(resource["attributes"])
-            if isinstance(span_data.get("status_message"), str):
-                span_data["status_message"] = "[hidden]"
-            if "metadata" in span_data:
-                span_data["metadata"] = _hide_io_value(span_data["metadata"])
-            for event in span_data.get("events") or []:
-                if not isinstance(event, dict):
-                    continue
-                if event.get("name") not in _HIDE_IO_EVENT_NAMES:
-                    event["name"] = "[hidden]"
-                if isinstance(event.get("attributes"), dict):
-                    event["attributes"] = hide_span_io(event["attributes"])
+        cache = caches.setdefault(project_name, {})
+        # Scrub attributes
+        attrs = span_data.get("attributes")
+        if isinstance(attrs, dict):
+            span_data["attributes"] = _scrub_attributes(attrs, True, cache)
+        # Scrub resource attributes (may also contain content). The OTLP parser
+        # keeps them under "resource"; the flat key is scrubbed for other callers.
+        resource = span_data.get("resource")
+        if isinstance(resource, dict) and isinstance(resource.get("attributes"), dict):
+            scrubbed = _scrub_attributes(resource["attributes"], True, cache)
+            span_data["resource"] = {**resource, "attributes": scrubbed}
+        res_attrs = span_data.get("resource_attributes")
+        if isinstance(res_attrs, dict):
+            span_data["resource_attributes"] = _scrub_attributes(res_attrs, True, cache)
+        # Scrub span events, which conversion stores as the span's events.
+        events = span_data.get("events")
+        if isinstance(events, list):
+            span_data["events"] = _scrub_events(events, cache)

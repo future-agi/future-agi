@@ -1062,6 +1062,9 @@ def _run_failure(execution: TestExecution, job: Any) -> dict[str, Any] | None:
     }
 
 
+_UNSET: Any = object()
+
+
 def _execution_payload(
     execution: TestExecution,
     summary: dict[str, Any],

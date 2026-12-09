@@ -88,6 +88,8 @@ from agentcc.services import (
     connector_catalog_parts,
     connector_icon,
     connector_tool_listing,
+    managed_connector_catalog,
+    managed_tool_pricing,
     mcp_credential_placement,
     mcp_credentials,
     mcp_revisions,
@@ -429,6 +431,10 @@ class CredentialPlan:
     # Two secret parts (``basicRole`` user and password), in declared order;
     # the first is the credential's own header, the other rides as a part.
     secret_parts: tuple[SecretPart, ...] = ()
+    # Future AGI platform-managed vendor key metadata (``kind == "managed_vendor"``).
+    managed_by: str = ""
+    billing_model: str = ""
+    requires_user_key: bool = True
 
     def card(self) -> dict:
         card = {
@@ -441,6 +447,11 @@ class CredentialPlan:
             "help": self.help,
             "help_url": self.help_url,
         }
+        if self.managed_by:
+            card["managed_by_platform"] = True
+            card["managed_by"] = self.managed_by
+            card["billing_model"] = self.billing_model
+            card["requires_user_key"] = self.requires_user_key
         if self.basic_user:
             # The one key is sent as HTTP Basic's password with this user, so
             # the connect form names that, not the header the gateway hands it
@@ -820,6 +831,18 @@ def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
         else None
     )
     if (
+        isinstance(auth, Mapping)
+        and auth.get("kind") == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
+        and provider.get("publisher") == "futureagi"
+        and provider.get("hosted") is True
+        and template == f"{_REST_URL_PREFIX}/{app['id']}/mcp"
+    ):
+        base = (
+            connector_k2.rest_runtime_url()
+            or managed_connector_catalog.MANAGED_RUNTIME_DEFAULT_BASE
+        )
+        return f"{base}/{app['id']}/mcp"
+    if (
         provider.get("id") != "futureagi-rest"
         or provider.get("publisher") != "futureagi"
         or provider.get("hosted") is not True
@@ -1080,6 +1103,22 @@ def _credential_plan(
     kind = auth["kind"]
     if kind == "none":
         return CredentialPlan(mode="none")
+    if kind == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND:
+        return CredentialPlan(
+            mode="none",
+            kind=managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND,
+            label="Managed by Future AGI",
+            help=_text(auth.get("help", "")),
+            managed_by=_text(
+                auth.get("managedBy", managed_connector_catalog.MANAGED_BY_PLATFORM)
+            ),
+            billing_model=_text(
+                auth.get(
+                    "billingModel", managed_connector_catalog.MANAGED_BILLING_MODEL
+                )
+            ),
+            requires_user_key=bool(auth.get("requiresUserKey", False)),
+        )
     if kind == "mcp_oauth" or (kind == "oauth2" and discovered):
         # auth.help: what signing in or disconnecting cannot do, for the
         # sign-in card and the Configure OAuth panel.
@@ -1970,6 +2009,21 @@ def _app_record(
     }
     shown["auth_kind"] = auth_kind(records.get((app_id, entry.default_provider)))
     shown["availability"] = _availability(shown, providers, shown["connected"])
+    app_provider_records = [
+        records[(app_id, pid)]
+        for pid in entry.plans
+        if (app_id, pid) in records
+    ]
+    shown.update(
+        managed_connector_catalog.app_auth_capabilities(
+            app_provider_records,
+            records.get((app_id, entry.default_provider)),
+        )
+    )
+    if shown.get("supports_managed_instant"):
+        pricing_summary = managed_tool_pricing.get_managed_pricing_summary(app_id)
+        if pricing_summary is not None:
+            shown["managed_pricing"] = pricing_summary
     return shown
 
 
@@ -2315,20 +2369,46 @@ def add_connector(
         raise ConnectorConflict(
             unavailable.code, f"{app_id}/{provider_id}: {unavailable.message}."
         )
-    secret = _credential_secret(plan.credential, credential, credential_parts)
-    if secret is not None:
-        # A key pasted with the prefix the gateway places before it would be
-        # sent with it twice: refused before the provider is called.
-        pasted = mcp_credentials.pasted_prefix_problem(
-            secret, plan.catalog_ref, plan.parts
+    is_managed_vendor = (
+        plan.credential.kind == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND
+    )
+    managed_key_source: str | None = None
+    if is_managed_vendor:
+        if credential is not None or credential_parts is not None:
+            raise ConnectorInvalid(
+                CREDENTIAL_NOT_TAKEN,
+                "This managed provider needs no user API key; choose the api-key "
+                "provider to bring your own key.",
+            )
+        platform_key, managed_key_source = (
+            managed_connector_catalog.resolve_platform_vendor_key(app_id)
         )
-        if pasted is not None:
-            raise ConnectorInvalid(CREDENTIAL_INVALID, f"credential.value: {pasted}")
+        secret = (
+            mcp_credentials.new_secret(mcp_credentials.Kind.BEARER, platform_key)
+            if platform_key
+            else None
+        )
+    else:
+        secret = _credential_secret(plan.credential, credential, credential_parts)
+        if secret is not None:
+            # A key pasted with the prefix the gateway places before it would be
+            # sent with it twice: refused before the provider is called.
+            pasted = mcp_credentials.pasted_prefix_problem(
+                secret, plan.catalog_ref, plan.parts
+            )
+            if pasted is not None:
+                raise ConnectorInvalid(
+                    CREDENTIAL_INVALID, f"credential.value: {pasted}"
+                )
     # Refused before the provider is called, and again under the org lock.
     active = _active_mcp(org)
     _refuse_add(active, app_id)
     mcp_turn_on(active, org, actor)
     listing = _listing(org, plan, url, secret, checked_parts)
+    # For a platform-managed connector, never persist the platform vendor key
+    # into the tenant's own MCP credential vault — the gateway fetches it via
+    # the internal managed vendor credential endpoint at call time.
+    vault_secret = None if is_managed_vendor else secret
     declared = {tool.name: tool for tool in plan.tools}
     listed = [
         (tool, listed_tool_policy(tool, declared.get(tool.name), plan.default_posture))
@@ -2385,7 +2465,7 @@ def add_connector(
         # the gateway listed it at.
         mcp_revisions.pin_listing(mcp, app_id, listing.tools)
         config.mcp = mcp
-        if secret is None:
+        if vault_secret is None:
             return
         # An active shared credential of this id is one no server
         # references (the id is free, above), left by a removed server:
@@ -2399,9 +2479,9 @@ def add_connector(
         row = mcp_credentials.store(
             org,
             app_id,
-            secret,
+            vault_secret,
             actor=actor,
-            label=key_hint_label(secret),
+            label=key_hint_label(vault_secret),
             origin=mcp_credentials.origin_of(url),
         )
         mcp_credentials.set_reference(
@@ -2456,6 +2536,19 @@ def add_connector(
         "mcp_enabled": config.mcp.get("enabled") is True,
         "mcp_turned_on": outcome["turned_on"],
         "version": config.version,
+        **(
+            {
+                "auth_mode": managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND,
+                "managed_by_platform": True,
+                "billing_model": (
+                    plan.credential.billing_model
+                    or managed_connector_catalog.MANAGED_BILLING_MODEL
+                ),
+                "platform_key_source": managed_key_source,
+            }
+            if is_managed_vendor
+            else {}
+        ),
         **_gateway_write_result(warnings),
     }
 

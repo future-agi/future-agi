@@ -1399,9 +1399,7 @@ class UserRoleUpdateAPIView(APIView):
                                 role=workspace_role,
                                 is_active=True,
                                 invited_by=user,
-                                is_active=True,
                             )
-                        )
                     # Admin/Owner hold workspace admin in every workspace.
                     # Leaving Admin/Owner lowers each of the target's workspace
                     # rows in this organization to at most the new role's
@@ -2397,27 +2395,29 @@ class ManageTeamView(APIView):
                 )
             else:
                 call_log_row = None
-            if log_and_deduct_cost_for_resource_request is not None and (
-                call_log_row is None
-                or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-            ):
-                config = json.loads(call_log_row.config)
-                return self._gm.too_many_requests(
-                    {
-                        "errors": [
-                            {
-                                "error": get_error_message(
-                                    "MEMBER_LIMIT_REACHED"
-                                ).format(
-                                    SubscriptionTierChoices(
-                                        config.get("subscription_name")
-                                    ),
-                                    config.get("limit"),
-                                )
-                            }
-                        ]
-                    }
-                )
+            if log_and_deduct_cost_for_resource_request is not None:
+                if call_log_row is None:
+                    return self._gm.bad_request(
+                        "Unable to verify member limit right now. Please try again."
+                    )
+                if call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value:
+                    config = json.loads(call_log_row.config)
+                    return self._gm.too_many_requests(
+                        {
+                            "errors": [
+                                {
+                                    "error": get_error_message(
+                                        "MEMBER_LIMIT_REACHED"
+                                    ).format(
+                                        SubscriptionTierChoices(
+                                            config.get("subscription_name")
+                                        ),
+                                        config.get("limit"),
+                                    )
+                                }
+                            ]
+                        }
+                    )
 
             # Define organization-level and workspace-level roles
             organization_level_roles = [

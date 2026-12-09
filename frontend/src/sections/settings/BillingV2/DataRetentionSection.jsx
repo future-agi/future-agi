@@ -15,6 +15,7 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
 import {
+  Alert,
   Box,
   Button,
   Skeleton,
@@ -220,7 +221,12 @@ export default function DataRetentionSection({ plan }) {
   const retentionUrl =
     endpoints?.settings?.v2?.retention || RETENTION_ENDPOINT;
 
-  const { data: retentionData, isLoading } = useQuery({
+  const {
+    data: retentionData,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ["v2-retention"],
     queryFn: () => axios.get(retentionUrl),
     select: (res) => {
@@ -278,6 +284,17 @@ export default function DataRetentionSection({ plan }) {
             <Skeleton key={i} variant="rounded" height={36} />
           ))}
         </Stack>
+      ) : isError && !retentionData ? (
+        <Alert
+          severity="warning"
+          action={
+            <Button size="small" color="inherit" onClick={() => refetch()}>
+              Retry
+            </Button>
+          }
+        >
+          Unable to load your current data retention settings. Retry before making changes.
+        </Alert>
       ) : (
         <Box sx={{ overflowX: "auto" }}>
           <Table size="small" aria-label="Data retention and log storage">

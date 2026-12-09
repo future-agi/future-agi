@@ -1043,7 +1043,7 @@ def reset_password_confirm(request, uidb64, token):
             # no password to set here. The link is spent and the account is
             # left exactly as it was.
             if not user.is_active or _signs_in_with_sso(user):
-                AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
+                AuthToken.objects.filter(id=reset_token.id).update(is_active=False)
                 return _gm.forbidden_response("Invalid token.")
 
             if check_password(new_password, user.password):
@@ -1054,7 +1054,7 @@ def reset_password_confirm(request, uidb64, token):
             # The link sets a password once. Two uses of it are ordered by the
             # account lock above; only the first still finds its row active.
             consumed: int = AuthToken.objects.filter(
-                id=auth_token_obj.id, is_active=True
+                id=reset_token.id, is_active=True
             ).update(is_active=False)
             if consumed != 1:
                 return _gm.forbidden_response("Token has expired.")
@@ -1077,24 +1077,6 @@ def reset_password_confirm(request, uidb64, token):
                 ).values_list("id", flat=True)
             )
             AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
-
-        with transaction.atomic():
-            # Spend the link before the password changes: of two requests
-            # racing with one link only one updates the row. A failure below
-            # rolls this back, so the link survives a reset that did not happen.
-            if (
-                AuthToken.objects.filter(
-                    id=reset_token.id,
-                    auth_type=AuthTokenType.PASSWORD_RESET.value,
-                    is_active=True,
-                ).update(is_active=False)
-                != 1
-            ):
-                return _invalid_reset_link()
-
-            user.password = make_password(new_password)
-            user.is_active = True
-            user.save()
 
             # Any other reset link still out for this user dies with this one.
             AuthToken.objects.filter(

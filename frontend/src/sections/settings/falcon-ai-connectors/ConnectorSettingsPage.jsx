@@ -1,4 +1,5 @@
 import EmptyState from "src/components/empty-state";
+import { HOST_API } from "src/config-global";
 import React, { useState, useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
@@ -133,7 +134,11 @@ export default function ConnectorSettingsPage() {
 
   // Listen for OAuth callback
   useEffect(() => {
+    const apiOrigin = new URL(HOST_API || "/", window.location.origin).origin;
     const handler = async (event) => {
+      if (event.origin !== apiOrigin && event.origin !== window.location.origin) {
+        return;
+      }
       if (event.data?.type !== "falcon_oauth_callback") return;
       if (event.data.status !== "success") return;
       if (selectedId) {

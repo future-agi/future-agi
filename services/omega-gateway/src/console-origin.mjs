@@ -228,7 +228,7 @@ export async function readCspReport(request) {
   const blocked = String(report["blocked-uri"] ?? report.blockedURL ?? "");
   let blockedOrigin = blocked;
   try {
-    blockedOrigin = new URL(blocked).origin;
+    blockedOrigin = new URL(blocked).origin.slice(0, 64);
   } catch {
     blockedOrigin = blocked.slice(0, 32);
   }

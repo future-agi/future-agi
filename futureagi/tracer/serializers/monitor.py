@@ -9,7 +9,12 @@ from rest_framework.settings import api_settings
 
 from accounts.serializers.user import UserSerializer
 from model_hub.models.choices import ScoreSource
-from tfc.utils.api_serializers import StrictInputMixin
+from tfc.utils.api_serializers import (
+    ApiErrorObjectSerializer,
+    ApiErrorResponseSerializer,
+    StrictInputMixin,
+)
+from tfc.utils.serializer_fields import JsonValueField
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.tenant_scope import caller_organization
 from tfc.utils.webhook_delivery import validate_webhook_url
@@ -1361,6 +1366,57 @@ def _fetch_graph_series_schema(*, nullable=False):
             "id": {"type": "string"},
             "name": {"type": "string"},
             # System-metric series only; latency is always "mean".
+            "metric_statistic": _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA,
+            "data": {
+                "type": "array",
+                "items": _fetch_graph_point_schema(nullable=nullable),
+            },
+            **_FETCH_GRAPH_METADATA_PROPERTIES,
+        },
+    }
+
+
+def _fetch_graph_point_schema(*, nullable=False):
+    return {
+        "type": "object",
+        "required": ["timestamp", "value"],
+        "properties": {
+            "timestamp": {"type": "string"},
+            "value": {"type": "number", **({"x-nullable": True} if nullable else {})},
+            "primary_traffic": {"type": "number"},
+        },
+        "additionalProperties": True,
+    }
+
+
+_FETCH_GRAPH_METADATA_PROPERTIES = {
+    "query_complete": {"type": "boolean"},
+    "query_status": {
+        "type": "string",
+        "enum": ["complete", "pending", "sampled", "degraded"],
+    },
+    "query_sampled": {"type": "boolean"},
+    "query_refreshing": {"type": "boolean"},
+    "query_exact": {"type": "boolean"},
+    "query_provenance": {"type": "string"},
+    "query_count": {"type": "integer"},
+    "query_elapsed_ms": {"type": "number"},
+    "query_rows_returned": {"type": "integer"},
+}
+_FETCH_GRAPH_METRIC_STATISTIC_SCHEMA = {
+    "type": "string",
+    "enum": ["count", "sum", "mean", "percentage"],
+}
+
+
+def _fetch_graph_series_schema(*, nullable=False):
+    return {
+        "type": "object",
+        "required": ["data", "query_complete", "query_status", "query_sampled"],
+        "properties": {
+            "metric_name": {"type": "string"},
+            "id": {"type": "string"},
+            "name": {"type": "string"},
             "metric_statistic": _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA,
             "data": {
                 "type": "array",

@@ -130,6 +130,9 @@ def explicit_workspace_filter(workspace, field_name="workspace"):
     return workspace_scope_q(workspace, field_name)
 
 
+workspace_filter = explicit_workspace_filter
+
+
 def legacy_dataset_filter(workspace, field_name="workspace"):
     """Datasets in ``workspace``; the default workspace also gets its
     organization's legacy datasets that have no workspace (seeded demo data,

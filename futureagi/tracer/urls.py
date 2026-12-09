@@ -22,6 +22,10 @@ from tracer.views.error_analysis import (
     TraceErrorAnalysisView,
     TraceErrorTaskView,
 )
+from tracer.views.derived_metric import (
+    DerivedMetricRunViewSet,
+    DerivedMetricViewSet,
+)
 from tracer.views.eval_task import EvalTaskView
 from tracer.views.eval_task_dataset_source import (
     EvalTaskDatasetProgressView,

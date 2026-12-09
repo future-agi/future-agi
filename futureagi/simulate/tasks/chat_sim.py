@@ -20,6 +20,7 @@ from simulate.models import (  # SimulatorAgent
     AgentDefinition,
     CallExecution,
     CallExecutionSnapshot,
+    HostedHarnessJob,
     RunTest,
     TestExecution,
 )
@@ -779,37 +780,14 @@ def monitor_chat_timeout_call_executions():
     """
     try:
         now = timezone.now()
-        cutoff = now - timedelta(minutes=30)
-        # A re-run queues a prompt-based call again on its old row, so its 30
-        # minutes count from the re-run's snapshot, as a new call's count from
-        # its row.
-        requeued_since_cutoff = CallExecutionSnapshot.all_objects.filter(
-            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
-            created_at__gt=cutoff,
-            call_execution__test_execution__run_test__source_type=(
-                RunTest.SourceTypes.PROMPT
-            ),
-        ).values("call_execution_id")
-
-        with transaction.atomic():
-            # lock rows to avoid races if multiple workers run this
-            ids = list[Any](
-                CallExecution.objects.select_for_update(skip_locked=True)
-                .filter(
-                    simulation_call_type=CallExecution.SimulationCallType.TEXT,
-                    completed_at__isnull=True,
-                    created_at__lte=cutoff,
-                )
-                .exclude(
-                    status__in=[
-                        CallExecution.CallStatus.COMPLETED,
-                        CallExecution.CallStatus.FAILED,
-                        CallExecution.CallStatus.CANCELLED,
-                    ]
-                )
-                .exclude(id__in=requeued_since_cutoff)
-                .order_by("created_at", "id")
-                .values_list("id", flat=True)[:50]
+        # Each path rolls up the runs of the chats it failed before the next
+        # path runs, so a run whose last open chat was failed settles or fails
+        # instead of waiting.
+        _roll_up_chat_runs(
+            _fail_native_chats(
+                _idle_started_chats(now - timedelta(minutes=CHAT_TIMEOUT_MINUTES)),
+                CHAT_TIMEOUT_ENDED_REASON,
+                now,
             )
         )
         _roll_up_chat_runs(

@@ -1496,14 +1496,42 @@ class MicrosoftCallbackView(APIView):
                 if not user_email:
                     return _microsoft_refused_redirect("unproven_domain")
 
-            except User.DoesNotExist:
-                refuse_if_microsoft_signup_would_duplicate(
-                    user_email, microsoft_user.get("mail")
-                )
-                new_org = "true"
-                data = {"full_name": name, "email": user_email}
-                user_model = first_signup(data, mode=MixpanelModes.MICROSOFT.value)
-                next_url = get_started_url
+                if user_model is not None:
+                    if not user_model.is_active:
+                        raise Exception("User is no longer active.")
+                    link, _ = MicrosoftIdentityLink.objects.get_or_create(
+                        tenant_id=tenant_id,
+                        object_id=object_id,
+                        defaults={"user": user_model},
+                    )
+                    if link.user_id != user_model.id:
+                        raise Exception("Microsoft account is linked to another user.")
+                    logger.info(
+                        "oauth_identity_linked",
+                        provider="microsoft",
+                        reason="domain_proven",
+                    )
+                    next_url = default_next_url
+
+                    properties = get_mixpanel_properties(
+                        user=user_model, mode=MixpanelModes.MICROSOFT.value
+                    )
+                    track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
+                else:
+                    if User.objects.filter(email__iexact=user_email).exists():
+                        raise Exception("User is no longer active.")
+                    refuse_if_microsoft_signup_would_duplicate(
+                        user_email, microsoft_user.get("mail")
+                    )
+                    new_org = "true"
+                    data = {"full_name": name, "email": user_email}
+                    user_model = first_signup(data, mode=MixpanelModes.MICROSOFT.value)
+                    MicrosoftIdentityLink.objects.get_or_create(
+                        tenant_id=tenant_id,
+                        object_id=object_id,
+                        defaults={"user": user_model},
+                    )
+                    next_url = get_started_url
 
             access_token = AuthToken.objects.create(
                 user=user_model,

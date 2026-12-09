@@ -578,23 +578,30 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                tool = tool_registry.get(tool_name)
-                # Fall back to agent's own tool list (for MCP tools not in registry)
-                if not tool:
+                if tools_override is not None:
+                    # Strictly enforce tools_override: never fall back to global
+                    # tool_registry or deferred _all_tools when restricted.
                     tool = next((t for t in self.tools if t.name == tool_name), None)
-                # Deferred tool loading: if not in active tools, check full list
-                if (
-                    background_guard is None
-                    and not tool
-                    and hasattr(self, "_all_tools")
-                ):
-                    tool = next(
-                        (t for t in self._all_tools if t.name == tool_name), None
-                    )
-                    if tool:
-                        # Auto-load the deferred tool into active list
-                        self.tools.append(tool)
-                        self._cached_openai_tools = None
+                else:
+                    tool = tool_registry.get(tool_name)
+                    # Fall back to agent's own tool list (for MCP tools not in registry)
+                    if not tool:
+                        tool = next(
+                            (t for t in self.tools if t.name == tool_name), None
+                        )
+                    # Deferred tool loading: if not in active tools, check full list
+                    if (
+                        background_guard is None
+                        and not tool
+                        and hasattr(self, "_all_tools")
+                    ):
+                        tool = next(
+                            (t for t in self._all_tools if t.name == tool_name), None
+                        )
+                        if tool:
+                            # Auto-load the deferred tool into active list
+                            self.tools.append(tool)
+                            self._cached_openai_tools = None
                 tool_executions.append(
                     {
                         "idx": idx,

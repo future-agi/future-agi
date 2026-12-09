@@ -9,7 +9,10 @@ from rest_framework.permissions import IsAuthenticated
 
 from model_hub.models.prompt_folders import PromptFolder
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
-from model_hub.serializers.prompt_folder import PromptFolderSerializer
+from model_hub.serializers.prompt_folder import (
+    PromptFolderListResponseSerializer,
+    PromptFolderSerializer,
+)
 from model_hub.services.prompt_actor import acting_as, request_actor
 from model_hub.services.prompt_label import release_prompts
 from model_hub.utils.workspace_scope import (

@@ -411,6 +411,163 @@ export const OFFICIAL_16_PROVIDERS = [
   },
 ];
 
+export const OAUTH_SUBSCRIPTION_PROVIDERS = [
+  {
+    id: "anthropic",
+    name: "Claude (Pro / Max)",
+    shortName: "Claude",
+    subtitle: "Claude Opus & Sonnet subscriptions",
+    tier: "featured",
+    oauthProvider: "anthropic-oauth",
+    oauthCta: "Sign in with Claude",
+    continueLabel: "Continue to Claude Sign-In ↗",
+    cliCommand: "omega auth login claude",
+    models: ["claude-opus-4-5", "claude-sonnet-4-5", "claude-sonnet-4-20250514"],
+  },
+  {
+    id: "openai",
+    name: "ChatGPT / Codex (Plus / Pro)",
+    shortName: "ChatGPT / Codex",
+    subtitle: "ChatGPT Plus, Pro & Codex CLI",
+    tier: "featured",
+    oauthProvider: "openai-oidc",
+    oauthCta: "Sign in with ChatGPT",
+    continueLabel: "Continue to ChatGPT Sign-In ↗",
+    cliCommand: "omega auth login openai",
+    models: ["gpt-5", "o3", "o4-mini", "gpt-4.1", "gpt-4o"],
+  },
+  {
+    id: "google",
+    name: "Google Gemini",
+    shortName: "Google Gemini",
+    subtitle: "Gemini Advanced & Google AI Studio",
+    tier: "featured",
+    oauthProvider: "google-oauth",
+    oauthCta: "Sign in with Google",
+    continueLabel: "Continue to Google Sign-In ↗",
+    cliCommand: "omega auth login google",
+    models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro"],
+  },
+  {
+    id: "github",
+    name: "GitHub Copilot",
+    shortName: "GitHub Copilot",
+    subtitle: "Copilot Individual, Business & Enterprise",
+    tier: "featured",
+    oauthProvider: "github-models",
+    oauthCta: "Sign in with GitHub",
+    continueLabel: "Continue to GitHub Sign-In ↗",
+    cliCommand: "omega auth login github",
+    models: ["openai/gpt-5", "openai/gpt-4.1", "meta/llama-4-maverick"],
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter OAuth",
+    shortName: "OpenRouter",
+    subtitle: "PKCE OAuth across OpenRouter models",
+    tier: "more",
+    oauthProvider: "openrouter-oauth",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to OpenRouter Sign-In ↗",
+    cliCommand: "omega auth login openrouter",
+    models: ["openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-5"],
+  },
+  {
+    id: "kimi",
+    name: "Kimi",
+    shortName: "Kimi",
+    subtitle: "Moonshot AI OAuth subscription",
+    tier: "more",
+    oauthProvider: "kimi-oauth",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to Kimi Sign-In ↗",
+    cliCommand: "omega auth login kimi",
+    models: ["kimi-k2", "kimi-k2-thinking", "moonshot-v1-128k"],
+  },
+  {
+    id: "qwen",
+    name: "Qwen OAuth",
+    shortName: "Qwen",
+    subtitle: "Qwen / Alibaba OAuth session",
+    tier: "more",
+    oauthProvider: "qwen-oauth",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to Qwen Sign-In ↗",
+    cliCommand: "omega auth login qwen",
+    models: ["qwen3-235b-a22b", "qwen3-coder-plus", "qwen-max"],
+  },
+  {
+    id: "devin",
+    name: "Devin",
+    shortName: "Devin",
+    subtitle: "Cognition / Devin OAuth account",
+    tier: "more",
+    oauthProvider: "devin-oauth",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to Devin Sign-In ↗",
+    cliCommand: "omega auth login devin",
+    models: ["devin-2.0", "cognition-code-1"],
+  },
+  {
+    id: "meta",
+    name: "Meta",
+    shortName: "Meta",
+    subtitle: "Meta Llama OAuth subscription",
+    tier: "more",
+    oauthProvider: "meta-oauth",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to Meta Sign-In ↗",
+    cliCommand: "omega auth login meta",
+    models: ["llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"],
+  },
+  {
+    id: "azure",
+    name: "Azure Entra ID",
+    shortName: "Azure Entra ID",
+    subtitle: "Microsoft Entra ID OIDC SSO",
+    tier: "more",
+    oauthProvider: "azure-entra",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to Azure Entra ID Sign-In ↗",
+    cliCommand: "omega auth login azure",
+    models: ["gpt-5", "gpt-4.1", "gpt-4o", "o4-mini"],
+  },
+  {
+    id: "custom",
+    name: "Custom OIDC",
+    shortName: "Custom OIDC",
+    subtitle: "Enterprise OAuth2 / OIDC identity provider",
+    tier: "more",
+    oauthProvider: "custom-oidc",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to Custom OIDC Sign-In ↗",
+    cliCommand: "omega auth login custom",
+    models: ["custom/default"],
+  },
+];
+
+export const FEATURED_OAUTH_PROVIDERS = OAUTH_SUBSCRIPTION_PROVIDERS.filter(
+  (p) => p.tier === "featured",
+);
+
+export const MORE_OAUTH_PROVIDERS = OAUTH_SUBSCRIPTION_PROVIDERS.filter(
+  (p) => p.tier === "more",
+);
+
+export function oauthProviderMetaFor(providerId) {
+  const key = String(providerId || "")
+    .trim()
+    .toLowerCase();
+  if (key === "github-models") {
+    return OAUTH_SUBSCRIPTION_PROVIDERS.find((p) => p.id === "github");
+  }
+  return (
+    OAUTH_SUBSCRIPTION_PROVIDERS.find(
+      (p) => p.id === key || p.oauthProvider === key,
+    ) || null
+  );
+}
+
 export const SHARED_BYOK_SURFACES = ["Gateway", "Evals", "Prompts", "Agents"];
 
 export function providerBrandFor(name, apiFormat) {

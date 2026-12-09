@@ -1,4 +1,4 @@
-from accounts.views.appsmith import SOSLoginView, UserApiView
+from accounts.views.clients import ClientLibrariesView
 from accounts.views.config import public_config
 from accounts.views.gcp_marketplace import (
     gcp_marketplace_signup,
@@ -125,7 +125,6 @@ auth_urls = [
     # CR-07: sign-in redirects carry a one-time code; the app redeems it here.
     path("handoff/redeem/", HandoffRedeemView.as_view(), name="handoff-redeem"),
     path("handoff/ws-ticket/", WebSocketTicketView.as_view(), name="handoff-ws-ticket"),
-    path("redis-key/", manage_redis_key, name="manage-redis-key"),
 ]
 
 signup_urls = [

@@ -9,6 +9,7 @@ invoices and the workspace reads). Mounted at ``usage/`` (tfc/urls.py).
 
 from django.urls import path
 
+from ee.usage.views.custom_billing import CustomBillingSummaryView
 from ee.usage.views.ledger_ingest import UsageEventIngestView
 from ee.usage.views.ledger_read import (
     BalanceView,
@@ -20,6 +21,11 @@ from ee.usage.views.ledger_read import (
 )
 
 urlpatterns: list[path] = [
+    path(
+        "custom-billing/",
+        CustomBillingSummaryView.as_view(),
+        name="custom-billing-summary",
+    ),
     path("ledger/v1/events/", UsageEventIngestView.as_view(), name="ledger-v1-events"),
     path("ledger/v1/balance/", BalanceView.as_view(), name="ledger-v1-balance"),
     path("ledger/v1/entries/", EntriesView.as_view(), name="ledger-v1-entries"),

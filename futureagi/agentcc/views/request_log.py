@@ -382,7 +382,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             raise
         except Exception as e:
             logger.exception("request_log_list_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Could not load request logs")
 
     def retrieve(self, request, *args, **kwargs):
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -421,7 +421,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             raise
         except Exception as e:
             logger.exception("request_log_search_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Could not search request logs")
 
     @validated_request(
         responses={
@@ -545,7 +545,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             raise
         except Exception as e:
             logger.exception("request_log_sessions_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Could not load sessions")
 
     @action(
         detail=False,
@@ -571,7 +571,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             raise
         except Exception as e:
             logger.exception("request_log_session_detail_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Could not load session details")
 
     @validated_request(
         query_serializer=AgentccRequestLogExportQuerySerializer,
@@ -637,4 +637,4 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             return response
         except Exception as e:
             logger.exception("request_log_export_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            return self._gm.bad_request("Could not export request logs")

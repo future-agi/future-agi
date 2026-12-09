@@ -6,7 +6,7 @@ Organized by activity category (setup, call prep, execution, evaluation, etc.).
 """
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Optional
 
 from simulate.semantics import CallType
 

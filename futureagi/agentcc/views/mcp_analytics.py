@@ -20,6 +20,7 @@ from rest_framework.views import APIView
 
 from accounts.utils import get_user_organization
 from agentcc.models import AgentccMCPCredential, AgentccToolCall
+from agentcc.permissions import may_change_gateway
 from agentcc.services.attribution_enrichment import (
     api_key_info_for,
     format_iso_utc,
@@ -253,6 +254,10 @@ class MCPAnalyticsView(APIView):
             Q(started_at__gte=cutoff)
             | Q(started_at__isnull=True, ts_ms__gte=cutoff_ms)
         )
+        # Non-admin members may only see their own tool-call attribution, never
+        # org-wide user emails, API-key names, or usage of other members.
+        if not may_change_gateway(request.user, org):
+            qs = qs.filter(user_id=str(request.user.pk))
         if filter_connector_id:
             qs = qs.filter(server_id=filter_connector_id)
         if filter_api_key_id:

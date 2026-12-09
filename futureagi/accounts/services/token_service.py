@@ -14,6 +14,29 @@ from accounts.models.auth_token import (
 logger = structlog.get_logger(__name__)
 
 
+def accept_pending_invites(user):
+    """Accept every unexpired pending invite for this user."""
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+    pending_invites = list(
+        OrganizationInvite.objects.filter(
+            target_email__iexact=user.email,
+            status=InviteStatus.PENDING,
+        )
+    )
+    for pending in pending_invites:
+        if pending.is_expired:
+            continue
+        try:
+            pending.accept(user)
+        except ValueError:
+            logger.exception(
+                "invite_accept_failed",
+                user_id=str(user.id),
+                organization_id=str(pending.organization_id),
+            )
+
+
 def issue_tokens(user, *, interactive=False):
     """Create access + refresh tokens for the user.
     Extracted from CustomTokenObtainPairView.post().

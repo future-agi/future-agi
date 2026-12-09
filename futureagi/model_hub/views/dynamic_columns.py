@@ -281,23 +281,25 @@ class AddVectorDBColumnView(APIView):
             else:
                 raise ValueError(f"Unsupported embedding type: {embedding_type}")
 
-        if isinstance(embedding_vector, str):
-            embedding_vector = [embedding_vector]
+            if isinstance(embedding_vector, str):
+                embedding_vector = [embedding_vector]
 
-        # Ensure the vector has 512 dimensions
-        if isinstance(embedding_vector, list) or hasattr(embedding_vector, "tolist"):
-            embedding_vector = np.array(
-                embedding_vector
-            )  # Convert to numpy array for processing
-            embedding_vector = embedding_vector[
-                : config.get("vector_length", 512)
-            ]  # Truncate to 512 dimensions
-            embedding_vector = (
-                embedding_vector.tolist()
-            )  # Convert back to list for Weaviat
+            # Ensure the vector has 512 dimensions
+            if isinstance(embedding_vector, list) or hasattr(
+                embedding_vector, "tolist"
+            ):
+                embedding_vector = np.array(
+                    embedding_vector
+                )  # Convert to numpy array for processing
+                embedding_vector = embedding_vector[
+                    : config.get("vector_length", 512)
+                ]  # Truncate to 512 dimensions
+                embedding_vector = (
+                    embedding_vector.tolist()
+                )  # Convert back to list for Weaviat
 
-        # 3. Initialize vector store based on type
-        sub_type = config.get("sub_type")
+            # 3. Initialize vector store based on type
+            sub_type = config.get("sub_type")
 
             if sub_type == "pinecone":
                 return self._query_pinecone(
@@ -327,8 +329,8 @@ class AddVectorDBColumnView(APIView):
                     authority=authority,
                 )
 
-        else:
-            raise ValueError(f"Unsupported vector database type: {sub_type}")
+            else:
+                raise ValueError(f"Unsupported vector database type: {sub_type}")
 
         except PermissionDenied:
             raise
@@ -3702,36 +3704,13 @@ def add_vector_db_column_async(
     )
     new_cells = []
     wrapped_process_row = wrap_for_thread(view._process_row)
-    with ThreadPoolExecutor(max_workers=concurrency) as executor:
-        futures = {
-            executor.submit(
-                wrapped_process_row, row, input_column, config, org_id, workspace_id
-            ): row
-            for row in rows
-        }
-        for future in as_completed(futures):
-            row = futures[future]
-            try:
-                value, info = future.result()
-            except Exception as exc:
-                logger.exception("vector_db_row_failed", error=str(exc))
-                value, info = None, {"reason": str(exc)}
+    if is_rerun:
+        # Update existing cells
+        existing_cells = Cell.objects.filter(column_id=new_column_id, deleted=False)
+        existing_cells_map = {str(cell.row_id): cell for cell in existing_cells}
 
-            cell = existing.get(row.id)
-            if cell is None:
-                cell = Cell(dataset_id=dataset_id, column_id=new_column_id, row=row)
-                new_cells.append(cell)
-            if "reason" in info:
-                cell.value, cell.status = None, CellStatus.ERROR.value
-                failed_cells += 1
-            else:
-                cell.value, cell.status = value, CellStatus.PASS.value
-                total_processed += 1
-            cell.value_infos = json.dumps(info)
-            if row.id in existing:
-                cell.save(
-                    update_fields=["value", "status", "value_infos", "updated_at"]
-                )
+        # Wrap function with OTel context propagation for thread safety
+        wrapped_process_row = wrap_for_thread(view._process_row)
 
         with ThreadPoolExecutor(max_workers=concurrency) as executor:
             future_to_row = {

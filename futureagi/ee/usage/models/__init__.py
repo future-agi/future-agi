@@ -22,6 +22,24 @@ from ee.usage.models.billing_ledger import (  # noqa: E402  (after managed_credi
 )
 
 from ee.usage.models.managed_reservations import ManagedReservation, ManagedSettlementReceipt
+from ee.usage.models.custom_billing import (
+    CADENCE_TO_MONTHS,
+    CREDIT_SCOPE_CHOICES,
+    CREDIT_SCOPE_LABELS,
+    VALID_CREDIT_SCOPES,
+    ContractBillingCadenceChoices,
+    ContractInvoicePaymentRailChoices,
+    ContractInvoiceStatusChoices,
+    ContractPaymentRailChoices,
+    ContractPlanKeyChoices,
+    ContractStatusChoices,
+    CustomContractInvoice,
+    OrganizationBillingContract,
+    ScopedCreditEntryTypeChoices,
+    ScopedCreditGrant,
+    ScopedCreditLedgerEntry,
+    validate_eligible_categories,
+)
 
 # Deployment telemetry receiver models moved to ee.cloud.telemetry.models.
 # Import conditionally for backward compat on cloud deployments.

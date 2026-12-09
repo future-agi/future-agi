@@ -318,6 +318,13 @@ def _is_batch_trace(trace: Trace, batch_projects: dict[uuid.UUID, set]) -> bool:
     return not trace.deleted and trace.project_id in batch_projects[trace.id]
 
 
+def _traces_by_id(trace_ids) -> dict[uuid.UUID, Trace]:
+    return {
+        t.id: t
+        for t in Trace.all_objects.using("default").filter(id__in=list(trace_ids))
+    }
+
+
 def _fetch_or_create_traces(
     parsed_data_list: list[dict[str, Any]],
 ) -> dict[uuid.UUID, Trace]:
@@ -342,9 +349,11 @@ def _fetch_or_create_traces(
     # Primary: an earlier export batch of the same trace creates it moments
     # before this one, and a replica that has not applied it would make this
     # batch COPY it again.
-    held = list(Trace.all_objects.using("default").filter(id__in=list(batch_projects)))
-    held_ids = {t.id for t in held}
-    existing_traces = {t.id: t for t in held if _is_batch_trace(t, batch_projects)}
+    held = _traces_by_id(batch_projects)
+    held_ids = set(held)
+    existing_traces = {
+        tid: t for tid, t in held.items() if _is_batch_trace(t, batch_projects)
+    }
 
     unique_new_traces = {}
     for d in parsed_data_list:
@@ -399,24 +408,6 @@ def _fetch_or_create_traces(
         else:
             for trace in new_traces_to_create:
                 existing_traces[trace.id] = trace
-        except Exception as e:
-            from django.db import DatabaseError
-            from psycopg.errors import UniqueViolation
-
-            if isinstance(getattr(e, "__cause__", None), UniqueViolation) or isinstance(
-                e, DatabaseError
-            ):
-                # Race condition: another worker inserted the same trace(s) — re-fetch
-                refetched = {
-                    t.id: t
-                    for t in Trace.all_objects.using("default").filter(
-                        id__in=[t.id for t in new_traces_to_create]
-                    )
-                    if _is_batch_trace(t, batch_projects)
-                }
-                existing_traces.update(refetched)
-            else:
-                raise
 
     return existing_traces
 

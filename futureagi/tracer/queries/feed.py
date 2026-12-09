@@ -2687,7 +2687,6 @@ def _build_representative_trace(
     span_context: dict | None = None,
     judge: tuple[str | None, float | None] | None = None,
     _prefetched: bool = False,
-    project_id: str | None = None,
 ) -> RepresentativeTrace:
     """Turn a Trace into a RepresentativeTrace dataclass.
 
@@ -2994,7 +2993,6 @@ def _fetch_representative_traces(
             },
             judge=_judge_for(str(trace.id)),
             _prefetched=True,
-            project_id=project_id,
         )
         for trace in deduped
     ]
@@ -3952,12 +3950,10 @@ def _choice_label(text: str) -> str | None:
 
 def _fetch_sidebar_evaluations(
     trace_ids: list[str],
-    project_id: str,
+    project_id: str | None = None,
     selected_trace_id: str | None = None,
     session_ids: list[str] | None = None,
     selected_session_id: str | None = None,
-    *,
-    project_id: str | None,
 ) -> list[EvaluationResult]:
     """Roll up EvalLogger rows to one row per CustomEvalConfig.name.
 
@@ -4194,7 +4190,6 @@ def get_sidebar(
         selected_trace_id=selected_trace_id,
         session_ids=member_session_ids,
         selected_session_id=selected_session_id,
-        project_id=project_id,
     )
     co_occurring = _fetch_co_occurring_issues(cluster_id, project_id)
 

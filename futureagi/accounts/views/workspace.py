@@ -42,7 +42,13 @@ from accounts.services.offboarding import (
 )
 from accounts.services.workspace_landing import resolve_user_workspace
 from accounts.services.workspace_membership import create_workspace_membership
-from accounts.utils import generate_password, persist_pending_org_invite, resolve_org, resolve_org_role
+from accounts.utils import (
+    generate_password,
+    lock_account_and_membership,
+    persist_pending_org_invite,
+    resolve_org,
+    resolve_org_role,
+)
 from accounts.services.invitation_links import make_invitation_token
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -1103,22 +1109,22 @@ class WorkspaceMembershipView(APIView):
         if target_user is None:
             return self._gm.not_found("User not found in workspace")
 
-        # A member may leave; anyone else's seat follows the workspace rank rule.
-        if membership.user_id != user.id and not actor_outranks_in_workspace(
-            org_role, user, membership.user, workspace
-        ):
-            return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
-
-        # Prevent removing the last admin
-        if membership.role == OrganizationRoles.WORKSPACE_ADMIN:
-            admin_count = WorkspaceMembership.no_workspace_objects.filter(
-                workspace=workspace,
-                role=OrganizationRoles.WORKSPACE_ADMIN,
-                is_active=True,
-            ).count()
-            if admin_count <= 1:
-                return self._gm.bad_request(
-                    "Cannot remove the last admin from workspace"
+        with transaction.atomic():
+            # The member's account row, then the membership rows, in the order
+            # the other member-changing paths take them. Everything below is
+            # read after these locks, so a removal of the same member running
+            # alongside is seen before anything is decided.
+            lock_account_and_membership(organization, target_user)
+            # The member's row here and every active Workspace Admin row of
+            # this workspace, in one statement in id order, so two removals of
+            # different admins wait on each other and the second counts what
+            # the first left, and neither holds a row the other needs first.
+            list(
+                WorkspaceMembership.no_workspace_objects.select_for_update()
+                .filter(
+                    Q(user_id=member_id) | Q(role=OrganizationRoles.WORKSPACE_ADMIN),
+                    workspace=workspace,
+                    is_active=True,
                 )
                 .order_by("pk")
                 .values_list("pk", flat=True)
@@ -1129,6 +1135,14 @@ class WorkspaceMembershipView(APIView):
                 )
             except WorkspaceMembership.DoesNotExist:
                 return self._gm.not_found("User not found in workspace")
+
+            # A member may leave; anyone else's seat follows the workspace rank rule.
+            if membership.user_id != user.id and not actor_outranks_in_workspace(
+                org_role, user, membership.user, workspace
+            ):
+                return self._gm.forbidden_response(
+                    get_error_message("UNAUTHORIZED_ACCESS")
+                )
 
             # Below org Admin, the rules of WorkspaceMemberRemoveAPIView,
             # checked before any write: org Admins and Owners and other

@@ -4,6 +4,7 @@ Called when org configs are created, activated, or deleted.
 """
 
 import copy
+import math
 import uuid
 
 import httpx
@@ -102,6 +103,98 @@ ORG_PAYLOAD_MAX_BYTES = 1 << 20
 # less 1 MiB for the envelope, the org ids that key the configs and the
 # unbuilt_org_ids list.
 BULK_RESULT_MAX_BYTES = GATEWAY_BULK_READ_LIMIT - (1 << 20)
+
+
+class UnsupportedProviderCredentialFields(ValueError):
+    def __init__(self, provider_name, fields):
+        self.provider_name = provider_name
+        self.fields = tuple(sorted(fields))
+        super().__init__(
+            "Unsupported gateway credential fields for provider "
+            f"{provider_name}: {', '.join(self.fields)}"
+        )
+
+
+class ProviderConfigRefused(ValueError):
+    """The gateway contract refuses a provider's assembled config.
+
+    It carries the provider name and the refused field names only: the
+    contract's own error repeats the refused value, which can be a key.
+    """
+
+    def __init__(self, provider_name, fields):
+        self.provider_name = provider_name
+        self.fields = tuple(sorted(fields))
+        super().__init__(
+            f"The gateway contract refuses provider {provider_name}: "
+            f"{', '.join(self.fields) or 'its config'}"
+        )
+
+
+def _extra_config_secrets_for(extra_config, held):
+    """For each contract secret field not in ``held``, extra_config's value."""
+    from agentcc.services.credential_manager import (
+        CREDENTIAL_FIELD_SPELLINGS,
+        SECRET_FIELD_SPELLINGS,
+    )
+
+    if not isinstance(extra_config, dict):
+        return {}
+    fallback = {}
+    for spelling, field in CREDENTIAL_FIELD_SPELLINGS.items():
+        if spelling not in SECRET_FIELD_SPELLINGS:
+            continue
+        if field in held or field in fallback:
+            continue
+        value = extra_config.get(spelling)
+        if isinstance(value, str) and value.strip():
+            fallback[field] = value
+    return fallback
+
+
+def extra_config_secret_fallback(extra_config, decrypted):
+    """The secrets a config push takes from a row's extra_config, by field."""
+    from agentcc.services.credential_manager import STORED_CREDENTIAL_FIELDS
+
+    held = {
+        PROVIDER_CREDENTIAL_ALIASES.get(key, key)
+        for key, value in (decrypted or {}).items()
+        if key in STORED_CREDENTIAL_FIELDS and value not in (None, "")
+    }
+    return _extra_config_secrets_for(extra_config, held)
+
+
+def _provider_entry(provider_name, raw):
+    """``raw`` as the contract dumps it, or ``ProviderConfigRefused``."""
+    try:
+        entry = GatewayProviderConfig.model_validate(raw).model_dump(
+            by_alias=True, exclude_none=True
+        )
+    except ValidationError as e:
+        fields = {str(error["loc"][0]) for error in e.errors() if error["loc"]}
+        raise ProviderConfigRefused(provider_name, fields) from None
+    found = _undecodable_paths(entry)
+    bad = set(found["unencodable"]) | set(found["out_of_range"])
+    int64: set[str] = set()
+    _int64_paths(GatewayProviderConfig, entry, "", int64)
+    bad |= int64
+    if bad:
+        fields = {_shown_path(p.split(".")[0].split("[")[0]) for p in bad}
+        raise ProviderConfigRefused(provider_name, fields)
+    not_finite = sorted(
+        key
+        for key, value in entry.items()
+        if isinstance(value, float) and not math.isfinite(value)
+    )
+    if not_finite:
+        logger.warning(
+            "provider_setting_not_finite_left_out",
+            provider=provider_name,
+            fields=not_finite,
+        )
+        entry = {k: v for k, v in entry.items() if k not in not_finite}
+    return entry
+
 
 # Map org-config rule names → gateway registry names
 _RULE_TO_REGISTRY = {
@@ -780,31 +873,36 @@ def _assemble_providers(org_id, skipped=None):
             )
             continue
 
-        try:
-            raw = {
-                **_normalize_provider_extra_config(
-                    cred.provider_name, cred.extra_config
-                ),
-                **_normalize_provider_credentials(cred.provider_name, decrypted),
-                "base_url": cred.base_url,
-                "api_format": cred.api_format,
-                "models": projected["models"],
-                "enabled": True,
-                "timeout": cred.default_timeout_seconds,
-                "max_concurrent": cred.max_concurrent,
-                "conn_pool_size": cred.conn_pool_size,
-            }
-            providers[cred.provider_name] = GatewayProviderConfig.model_validate(
-                raw
-            ).model_dump(by_alias=True, exclude_none=True)
-        except UnsupportedProviderCredentialFields as e:
+        creds, unsupported = _normalize_provider_credentials(
+            cred.provider_name, decrypted
+        )
+        if unsupported:
             logger.warning(
-                "provider_credential_fields_unsupported",
+                "provider_credential_unsupported_fields",
                 org_id=str(org_id),
-                provider=cred.provider_name,
+                provider=_provider_log_label(cred.provider_name),
+                credential_id=str(cred.id),
                 fields=unsupported,
             )
+            skipped.append(
+                (
+                    _provider_log_label(cred.provider_name),
+                    "unsupported_credential_fields",
+                )
+            )
             continue
+
+        raw = {
+            **_normalize_provider_extra_config(cred.provider_name, cred.extra_config),
+            **creds,
+            "base_url": cred.base_url,
+            "api_format": cred.api_format,
+            "models": projected["models"],
+            "enabled": True,
+            "timeout": cred.default_timeout_seconds,
+            "max_concurrent": cred.max_concurrent,
+            "conn_pool_size": cred.conn_pool_size,
+        }
         try:
             providers[cred.provider_name] = _provider_entry(cred.provider_name, raw)
         except ProviderConfigRefused as e:
@@ -821,7 +919,7 @@ def _assemble_providers(org_id, skipped=None):
             skipped.append(
                 (
                     _provider_log_label(cred.provider_name),
-                    "unsupported_credential_fields",
+                    "provider_config_refused",
                 )
             )
             continue
@@ -2296,3 +2394,31 @@ def push_all_org_configs():
             failed += 1
 
     logger.info("config_push_all_complete", success=success, failed=failed)
+
+
+_LAST_BULK_UNBUILT_KEY = "agentcc:org_config_bulk:last_unbuilt"
+_LAST_BULK_UNBUILT_TTL = 3600
+
+
+def remember_last_bulk_unbuilt(org_ids) -> bool:
+    """Record omitted org ids and return whether the cache write completed."""
+    from django.core.cache import cache
+
+    try:
+        written = cache.set(
+            _LAST_BULK_UNBUILT_KEY, sorted(org_ids), _LAST_BULK_UNBUILT_TTL
+        )
+    except Exception:
+        return False
+    return written is not False
+
+
+def org_left_out_of_last_bulk(org_id):
+    """Whether the last bulk sync left ``org_id`` out. False when unknown."""
+    from django.core.cache import cache
+
+    try:
+        return str(org_id) in (cache.get(_LAST_BULK_UNBUILT_KEY) or ())
+    except Exception as e:
+        logger.warning("org_config_bulk_record_failed", **error_log_fields(e))
+        return False

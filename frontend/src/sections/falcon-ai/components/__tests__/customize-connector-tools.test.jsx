@@ -727,6 +727,7 @@ describe("Customize panel — connector tools", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { type: "falcon_oauth_callback", status: "success" },
+          origin: window.location.origin,
         }),
       );
       await new Promise((resolve) => setTimeout(resolve, 0));

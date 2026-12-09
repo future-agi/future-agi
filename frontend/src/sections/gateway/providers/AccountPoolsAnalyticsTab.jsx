@@ -243,7 +243,9 @@ function AttributionTable({ rows, kind, selectedAccountId }) {
                 accountPoolId:
                   kind === "account"
                     ? row.account_pool_id || row.id
-                    : selectedAccountId || row.top_account_pool_id,
+                    : selectedAccountId ||
+                      row.top_account_pool_id ||
+                      row.top_account,
                 userId: kind === "user" ? row.user_id || row.id : undefined,
                 apiKeyId: kind === "api_key" ? row.api_key_id || row.id : undefined,
               });
@@ -606,7 +608,7 @@ export default function AccountPoolsAnalyticsTab({
           </Box>
           <Skeleton variant="rounded" height={240} />
         </Stack>
-      ) : (
+      ) : analyticsQuery.isError && !analyticsQuery.data ? null : (
         <>
           {/* 4 KPI Strip */}
           <Box

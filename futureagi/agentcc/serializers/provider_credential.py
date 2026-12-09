@@ -7,10 +7,15 @@ from urllib.parse import urlsplit, urlunsplit
 
 from rest_framework import serializers
 
+from agentcc.contracts.gateway_admin import ProviderConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.services.config_push import (
     UnsupportedProviderCredentialFields,
     _normalize_provider_credentials,
+)
+from agentcc.services.credential_manager import (
+    SECRET_FIELD_SPELLINGS,
+    STORED_CREDENTIAL_FIELDS,
 )
 from agentcc.services.provider_key_hint import public_key_hint, strip_key_hint
 from agentcc.services.provider_public_projection import public_provider_models
@@ -19,6 +24,8 @@ from agentcc.services.provider_secret_policy import (
     public_provider_settings,
     reject_secret_extra_config,
 )
+
+MASKED_PLACEHOLDER = CREDENTIAL_REDACTION
 from agentcc.services.provider_url_auth import (
     public_provider_base_url,
     reject_provider_url_userinfo,
@@ -42,10 +49,10 @@ def unsupported_credential_keys(provider_name, credentials, *, for_save=True):
     if for_save:
         return tuple(sorted(set(credentials) - set(ALLOWED_CREDENTIAL_KEYS)))
     try:
-        _normalize_provider_credentials(provider_name, credentials)
+        _, unsupported = _normalize_provider_credentials(provider_name, credentials)
     except UnsupportedProviderCredentialFields as e:
         return e.fields
-    return ()
+    return tuple(unsupported)
 
 
 def unsupported_credential_keys_message(provider_name, keys):

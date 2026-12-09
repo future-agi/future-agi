@@ -53,6 +53,7 @@ import { formatExactMoney } from "src/sections/common/format/money";
 import SimulationRunLimitCard from "src/sections/settings/UsageSummaryV2/SimulationRunLimitCard";
 import BillingCard from "./BillingCard";
 import BudgetManager from "./BudgetManager";
+import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
 import PaymentMethods from "./PaymentMethods";
 import SpendLimitPanel from "./SpendLimitPanel";
@@ -79,6 +80,7 @@ const GATEWAY_BUDGETS_URL = paths.dashboard.gateway.budgets;
 const PLAN_NAMES = {
   developer: "Developer",
   free: "Developer",
+  startup: "Startup Plan",
   team: "Team ($29/mo min)",
   business: "Business ($150/mo min)",
   business_security: "Business + Security Pack",
@@ -92,6 +94,7 @@ const planName = (plan) => PLAN_NAMES[plan] || plan || "—";
 const PLAN_LABELS = {
   developer: "Developer",
   free: "Developer",
+  startup: "Startup Plan",
   team: "Team",
   payg: "Team",
   business: "Business",
@@ -1349,6 +1352,12 @@ function PlatformBilling({
           .
         </Alert>
       )}
+
+      {/* 0. Custom contract, Mercury bank transfer & category-scoped monthly credits */}
+      <CustomContractAndCreditsCard
+        customContract={billingData?.custom_contract}
+        scopedCredits={billingData?.scoped_credits}
+      />
 
       {/* 1. Plan & next invoice */}
       <PlanAndInvoiceCard data={billingData} usageOverview={usageOverview} />

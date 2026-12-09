@@ -29,6 +29,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.tenant_scope import caller_organization
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.permissions.metrics import MonitorWritePermission
 from tracer.models.monitor import (
     MonitorMetricTypeChoices,
     ThresholdRuleChoices,
@@ -378,19 +379,19 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             data = self._scope_safe_update_data(request, instance, partial=partial)
 
-                serializer = self.get_serializer(instance, data=data, partial=partial)
-                if not serializer.is_valid():
-                    return self._gm.bad_request(serializer.errors)
-                updated_instance = serializer.save()
-                updated_instance.logs.append(
-                    {
-                        "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                        "message": f"Monitor {updated_instance.name} has been updated",
-                        "type": "INFO",
-                    }
-                )
-                updated_instance.save(update_fields=["logs"])
-                return self._gm.success_response(serializer.data)
+            serializer = self.get_serializer(instance, data=data, partial=partial)
+            if not serializer.is_valid():
+                return self._gm.bad_request(serializer.errors)
+            updated_instance = serializer.save()
+            updated_instance.logs.append(
+                {
+                    "timestamp": datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                    "message": f"Monitor {updated_instance.name} has been updated",
+                    "type": "INFO",
+                }
+            )
+            updated_instance.save(update_fields=["logs"])
+            return self._gm.success_response(serializer.data)
         except Exception as e:
             traceback.print_exc()
             logger.info(f"Error occurred while updating Alert Monitor: {str(e)}")

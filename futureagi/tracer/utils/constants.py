@@ -659,3 +659,19 @@ SPAN_ATTR_ALLOWED_OPS: dict[str, set[str]] = CONTRACT_SPAN_ATTR_ALLOWED_OPS
 LIST_OPS: set[str] = LIST_FILTER_OPS
 RANGE_OPS: set[str] = RANGE_FILTER_OPS
 NO_VALUE_OPS: set[str] = NO_VALUE_FILTER_OPS
+
+
+ORG_SELF_HOSTED_URLS = {
+    "Python": (
+        'os.environ["FI_BASE_URL"] = "{api_url}"\n'
+        'os.environ["FI_TRACES_URL"] = "{traces_url}"\n'
+        "# FI_TRACES_URL needs fi-instrumentation-otel 1.5.0+; with an older SDK,\n"
+        "# set FI_BASE_URL to the collector URL instead.\n"
+    ),
+    "TypeScript": (
+        'process.env.FI_BASE_URL = "{api_url}";\n'
+        'process.env.FI_TRACES_URL = "{traces_url}";\n'
+        "// FI_TRACES_URL needs @traceai/fi-core 1.4.0+; with an older SDK,\n"
+        "// set FI_BASE_URL to the collector URL instead.\n"
+    ),
+}

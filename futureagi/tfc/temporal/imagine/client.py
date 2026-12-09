@@ -16,8 +16,6 @@ def start_imagine_analysis(
     prompt: str,
     project_id: str = "",
     task_queue: str = "tasks_xl",
-    *,
-    project_id: str | None = None,
 ) -> str:
     """Start an analysis workflow. Returns workflow ID.
 

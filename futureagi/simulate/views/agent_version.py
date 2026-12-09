@@ -12,6 +12,7 @@ from simulate.models import AgentDefinition, AgentVersion, CallExecution
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
 )
+from accounts.authentication import viewer_denied
 from simulate.serializers.response.agent_definition import (
     AgentDefinitionResponseSerializer,
 )

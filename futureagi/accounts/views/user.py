@@ -21,9 +21,9 @@ from accounts.authentication import (
     allows_no_organization,
     decrypt_message,
     generate_encrypted_message,
-    get_client_ip,
     login_service_unavailable_result,
 )
+from tfc.utils.client_ip import get_client_ip
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -80,13 +80,6 @@ def _hash_unknown_account_password(password):
     check would, so every case does the same work: one hash."""
     make_password(password)
 
-        key = data.get("key")
-        if not key:
-            return gm.bad_request("Key is required")
-        if is_access_token_cache_key(key):
-            return gm.bad_request(
-                "Access-token cache entries are managed by authentication"
-            )
 
 def _local_host_request(request):
     """A request to a local install (Host contains "localhost").

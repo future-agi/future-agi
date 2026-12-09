@@ -6,9 +6,10 @@ import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 import structlog
 from django.conf import settings
@@ -4390,31 +4391,21 @@ class EvalTemplateVersionCreateView(APIView):
                     "jev_mapping" in request.validated_data
                     or "jev_mapping" in supplied_snapshot
                 )
-            effective_model = (
-                req.model or template.model or effective_config.get("model") or ""
-            )
-            effective_config["model"] = effective_model
-            jev_error = validate_jev_template_save(
-                effective_config,
-                model=effective_model,
-                previous_model=template.model,
-                template=template,
-                mapping_provided=mapping_provided,
-                choice_scores=template.choice_scores,
-                multi_choice=template.multi_choice,
-            )
-            if jev_error is not None:
-                return jev_error
-            version = EvalTemplateVersion.objects.create_version(
-                eval_template=template,
-                prompt_messages=effective_config.get("messages") or [],
-                config_snapshot=effective_config,
-                criteria=req.criteria or template.criteria or "",
-                model=req.model or template.model or "",
-                user=request.user,
-                organization=organization,
-                workspace=getattr(template, "workspace", None),
-            )
+                effective_model = (
+                    req.model or template.model or effective_config.get("model") or ""
+                )
+                effective_config["model"] = effective_model
+                jev_error = validate_jev_template_save(
+                    effective_config,
+                    model=effective_model,
+                    previous_model=template.model,
+                    template=template,
+                    mapping_provided=mapping_provided,
+                    choice_scores=template.choice_scores,
+                    multi_choice=template.multi_choice,
+                )
+                if jev_error is not None:
+                    return jev_error
 
                 version = EvalTemplateVersion.objects.create_version(
                     eval_template=template,

@@ -59,7 +59,14 @@ import { rateClassOf } from "./rate-class.mjs";
 import { TRIGGER_BUDGETS } from "./trigger-budget-contract.mjs";
 import { decideSessionOnly } from "./session-only.mjs";
 import { accessRecord, serverTiming, startRequest } from "./trace.mjs";
-import { BodyRefused, forwardToEe, readBody } from "./upstream.mjs";
+import {
+  BodyBudgetExceeded,
+  BodyReadTimeout,
+  BodyRefused,
+  createBodyBufferBudget,
+  forwardToEe,
+  readBody,
+} from "./upstream.mjs";
 import { decideProduct } from "./product-wall.mjs";
 import { createRefusalLog } from "./refusal-log.mjs";
 
@@ -257,6 +264,9 @@ export function createGateway({
   const lifecycle = createLifecycle(config, { fetchImpl });
   // The channel tokens this gateway saw EE mint, by digest (channel-token/bindings.mjs).
   const channels = createChannelBindings();
+  const bodyBudget = createBodyBufferBudget(
+    config.maxBufferedBytes ?? 134_217_728,
+  );
   const deps = {
     config,
     fetchImpl,
@@ -268,6 +278,7 @@ export function createGateway({
     rateClasses: policy?.rateClasses ?? {},
     refusalLog,
     channels,
+    bodyBudget,
   };
 
   function dispatch(listener) {
@@ -360,6 +371,7 @@ async function handle(
     rateClasses,
     refusalLog,
     channels,
+    bodyBudget,
   },
 ) {
   const isConsole = context.listener === "console";
@@ -562,6 +574,7 @@ async function handle(
     return respond(403, { error: "origin_not_allowed" });
   }
   if (decision.route.credential === "channel") {
+    if (decision.route.hiddenBy !== undefined) return respondHidden();
     return serveChannelRequest({
       request,
       response,
@@ -574,6 +587,8 @@ async function handle(
       manifest,
       bindings: channels,
       routeProducts,
+      sessionOnly,
+      bodyBudget,
       verified,
       refuse,
       limiter,
@@ -611,27 +626,41 @@ async function handle(
         retryAfterSeconds: limit.retryAfterSeconds,
       });
     let body;
+    const releaseRef = { release: () => {} };
     try {
-      body = await readBody(request, decision.route.body, config);
-    } catch (error) {
-      return refuse({
-        status: error instanceof BodyRefused ? 413 : 400,
-        error: "request_body_refused",
+      const triggerBodyClass =
+        decision.route.body === "none" ? "none" : "trigger";
+      body = await readBody(request, triggerBodyClass, config, {
+        budget: bodyBudget,
+        releaseRef,
       });
+    } catch (error) {
+      if (error instanceof BodyRefused)
+        return refuse({ status: 413, error: "request_body_refused" });
+      if (error instanceof BodyBudgetExceeded)
+        return refuse({ status: 503, error: "omega_body_budget_exceeded" });
+      if (error instanceof BodyReadTimeout)
+        return refuse({ status: 408, error: "request_body_timeout" });
+      return refuse({ status: 400, error: "request_body_refused" });
     }
-    const result = await forwardToEe({
-      request,
-      response,
-      config,
-      context,
-      route: decision.route,
-      path: routePath,
-      search: target.search,
-      fetchImpl,
-      body,
-      headers: base,
-      trackStream: lifecycle.trackStream,
-    });
+    let result;
+    try {
+      result = await forwardToEe({
+        request,
+        response,
+        config,
+        context,
+        route: decision.route,
+        path: routePath,
+        search: target.search,
+        fetchImpl,
+        body,
+        headers: base,
+        trackStream: lifecycle.trackStream,
+      });
+    } finally {
+      releaseRef.release();
+    }
     if (result.error && !response.headersSent)
       respond(result.status, { error: result.error });
     return;
@@ -688,11 +717,22 @@ async function handle(
     return null;
   };
   const read = async () => {
+    const releaseRef = { release: () => {} };
     try {
-      return { body: await readBody(request, decision.route.body, config) };
+      return {
+        body: await readBody(request, decision.route.body, config, {
+          budget: bodyBudget,
+          releaseRef,
+        }),
+        release: () => releaseRef.release(),
+      };
     } catch (error) {
       if (error instanceof BodyRefused)
         return { refusal: { status: 413, error: "request_body_too_large" } };
+      if (error instanceof BodyBudgetExceeded)
+        return { refusal: { status: 503, error: "omega_body_budget_exceeded" } };
+      if (error instanceof BodyReadTimeout)
+        return { refusal: { status: 408, error: "request_body_timeout" } };
       return { refusal: { status: 400, error: "request_body_unreadable" } };
     }
   };
@@ -750,78 +790,82 @@ async function handle(
   if (decision.route.hiddenBy !== undefined) return respondHidden();
   const got = await read();
   if (got.refusal) return refuse(got.refusal);
-  // A key this gateway exchanged (from a browser token or an API key) that a slow upload has
-  // aged is replaced before it is spent, so EE never sees a key about to expire (for
-  // example an SDK's 1 GiB upload by API key). A presented assertion cannot be re-minted here:
-  // if the upload outlived it, it is refused with the code the Future AGI client already
-  // retries with a fresh key (omegaClient.js STALE_ASSERTION_CODES), instead of being sent to
-  // EE expired. Streaming the body to EE is the full fix (owed).
-  if (
-    presented.kind === "assertion" &&
-    Math.floor(Date.now() / 1000) >= credential.claims.exp
-  ) {
-    return respond(401, {
-      error: "omega_assertion_rejected",
-      reason: "expired_assertion",
-      message:
-        "The key expired while the upload was read. Retry with a fresh key.",
+  try {
+    // A key this gateway exchanged (from a browser token or an API key) that a slow upload has
+    // aged is replaced before it is spent, so EE never sees a key about to expire (for
+    // example an SDK's 1 GiB upload by API key). A presented assertion cannot be re-minted here:
+    // if the upload outlived it, it is refused with the code the Future AGI client already
+    // retries with a fresh key (omegaClient.js STALE_ASSERTION_CODES), instead of being sent to
+    // EE expired. Streaming the body to EE is the full fix (owed).
+    if (
+      presented.kind === "assertion" &&
+      Math.floor(Date.now() / 1000) >= credential.claims.exp
+    ) {
+      return respond(401, {
+        error: "omega_assertion_rejected",
+        reason: "expired_assertion",
+        message:
+          "The key expired while the upload was read. Retry with a fresh key.",
+      });
+    }
+    if (
+      presented.kind !== "assertion" &&
+      credential.claims.exp - Math.floor(Date.now() / 1000) < REMINT_BELOW_SECONDS
+    ) {
+      const admitted = credential.claims;
+      credential = await mint();
+      if (!credential.token) return refuse(credential);
+      // The new key must speak for the person, tenant and credential the request was admitted
+      // with: an issuer answer for another workspace (a re-pinned key, a changed default) is
+      // refused, never forwarded (the Future AGI tab's copy for it says to reload). The refusal
+      // line names the tenant the request was admitted for.
+      if (!sameIdentity(admitted, credential.claims))
+        return refuse({
+          status: 403,
+          error: "omega_scope_mismatch",
+          reason: "scope_mismatch",
+          claims: admitted,
+        });
+      knownClaims = credential.claims;
+      const reclosed = productWall(credential.claims);
+      if (reclosed) return refuse(reclosed);
+      const identity = decideIdentity(decision, credential.claims);
+      if (!identity.allowed)
+        return refuse({
+          status: 403,
+          error:
+            identity.reason === "role_below_floor"
+              ? "omega_role_not_permitted"
+              : "omega_scope_mismatch",
+          reason: identity.reason,
+        });
+    }
+    const body = got.body;
+    const result = await forwardToEe({
+      request,
+      response,
+      config,
+      context,
+      route: decision.route,
+      path: routePath,
+      search: target.search,
+      fetchImpl: mintAwareFetch(fetchImpl, {
+        decision,
+        routePath,
+        manifest,
+        bindings: channels,
+        claims: credential.claims,
+      }),
+      token: credential.token,
+      body,
+      headers: base,
+      trackStream: lifecycle.trackStream,
     });
+    if (result.error && !response.headersSent)
+      respond(result.status, { error: result.error });
+  } finally {
+    got.release?.();
   }
-  if (
-    presented.kind !== "assertion" &&
-    credential.claims.exp - Math.floor(Date.now() / 1000) < REMINT_BELOW_SECONDS
-  ) {
-    const admitted = credential.claims;
-    credential = await mint();
-    if (!credential.token) return refuse(credential);
-    // The new key must speak for the person, tenant and credential the request was admitted
-    // with: an issuer answer for another workspace (a re-pinned key, a changed default) is
-    // refused, never forwarded (the Future AGI tab's copy for it says to reload). The refusal
-    // line names the tenant the request was admitted for.
-    if (!sameIdentity(admitted, credential.claims))
-      return refuse({
-        status: 403,
-        error: "omega_scope_mismatch",
-        reason: "scope_mismatch",
-        claims: admitted,
-      });
-    knownClaims = credential.claims;
-    const reclosed = productWall(credential.claims);
-    if (reclosed) return refuse(reclosed);
-    const identity = decideIdentity(decision, credential.claims);
-    if (!identity.allowed)
-      return refuse({
-        status: 403,
-        error:
-          identity.reason === "role_below_floor"
-            ? "omega_role_not_permitted"
-            : "omega_scope_mismatch",
-        reason: identity.reason,
-      });
-  }
-  const body = got.body;
-  const result = await forwardToEe({
-    request,
-    response,
-    config,
-    context,
-    route: decision.route,
-    path: routePath,
-    search: target.search,
-    fetchImpl: mintAwareFetch(fetchImpl, {
-      decision,
-      routePath,
-      manifest,
-      bindings: channels,
-      claims: credential.claims,
-    }),
-    token: credential.token,
-    body,
-    headers: base,
-    trackStream: lifecycle.trackStream,
-  });
-  if (result.error && !response.headersSent)
-    respond(result.status, { error: result.error });
 }
 
 if (

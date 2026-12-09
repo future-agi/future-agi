@@ -128,6 +128,10 @@ class AccountPoolsAnalyticsView(APIView):
         ).filter(
             Q(started_at__gte=cutoff) | Q(started_at__isnull=True, created_at__gte=cutoff)
         )
+        # Non-admin members may only see their own attributed usage, never
+        # org-wide user emails, API-key names, or spend of other members.
+        if role not in ("admin", "owner"):
+            qs = qs.filter(Q(user_id=caller_user_id) | Q(end_user=caller_user_id))
         if filter_api_key_id:
             qs = qs.filter(api_key_id=filter_api_key_id)
 

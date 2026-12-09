@@ -32,7 +32,7 @@
           // analytics starts, so none of them may reach this legacy handoff.
           if (
             query.has("saml_code") ||
-            new URLSearchParams(window.location.hash.slice(1)).has("saml_code")
+            new URL("https://saml.invalid/?" + window.location.hash.slice(1)).searchParams.has("saml_code")
           ) {
             return;
           }

@@ -312,6 +312,15 @@ class CustomAIModelCreateView(APIView):
                 )
                 if not (has_aws_fields or key or bedrock_key):
                     return self._gm.bad_request(get_error_message("MISSING_AWS_KEY"))
+                aws_region = config_json.get("aws_region_name")
+                if aws_region is not None and (
+                    not isinstance(aws_region, str)
+                    or not re.fullmatch(
+                        r"[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+",
+                        aws_region.strip(),
+                    )
+                ):
+                    return self._gm.bad_request("Invalid AWS region name.")
                 if bedrock_key:
                     # Validated and saved as the same key and region.
                     api_key_params = {

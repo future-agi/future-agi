@@ -32,6 +32,9 @@ func (h *Handlers) resolveAnthropicRoute(ctx context.Context, r *http.Request, r
 		// carrier here; never give that carrier to the native cache/plugins.
 		judged = &models.ChatCompletionRequest{Model: rc.Model, Stream: rc.IsStream}
 	}
+	if judged.Model != "" && rc.Model != "" && judged.Model != rc.Model {
+		return nil, nil, "", models.ErrBadRequest("invalid_request", "ambiguous model field")
+	}
 	rc.Request = judged
 	// Peek key org_id before resolving org config (same as ChatCompletion).
 	h.peekKeyOrgID(rc)

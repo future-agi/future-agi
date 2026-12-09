@@ -1743,3 +1743,18 @@ def custom_exception_handler(exc, context):
         if isinstance(exc, APIKeyRetired):
             response.data["create_url"] = exc.create_url
     return response
+
+
+_VIEWER_WRITE_METHODS = ("post", "put", "patch", "delete")
+
+
+def viewer_denied(action, *, advice=None):
+    """Name what a Viewer tried. ``advice`` says who can do it when the Member role
+    isn't enough."""
+
+    def mark(handler):
+        handler._viewer_denied_action = action
+        handler._viewer_denied_advice = advice
+        return handler
+
+    return mark

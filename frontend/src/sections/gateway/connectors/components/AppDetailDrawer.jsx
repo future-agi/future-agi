@@ -555,6 +555,7 @@ function setupSequence(provider) {
 }
 
 const SETUP_ACTION = {
+  managed_vendor: "Enable instantly",
   api_key: "Continue with API key",
   oauth: "Set up sign-in",
   none: "Continue without a key",
@@ -2415,8 +2416,8 @@ export default function AppDetailDrawer({
                 gatewayId={gatewayId}
                 app={app}
                 provider={provider}
-                providers={[provider]}
-                onProvider={() => {}}
+                providers={server ? [provider] : choices}
+                onProvider={(providerId) => setPicked({ appId, providerId })}
                 server={needsKey ? server : null}
                 onDirtyChange={onKeyDraft}
                 onDone={closeDrawer}
@@ -2510,7 +2511,37 @@ export default function AppDetailDrawer({
             />
           )}
           {oauthSignInReleased && canConnect && ownApp.offer && editing && (
-            <OwnOAuthApp app={app} ownApp={ownApp} />
+            ownApp.offer.required || ownApp.current ? (
+              <OwnOAuthApp app={app} ownApp={ownApp} />
+            ) : (
+              <Box
+                component="details"
+                data-testid="custom-oauth-disclosure"
+                sx={{
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: 1.5,
+                  p: 1.5,
+                  bgcolor: "background.paper",
+                }}
+              >
+                <Box
+                  component="summary"
+                  sx={{
+                    cursor: "pointer",
+                    typography: "s2",
+                    fontWeight: 500,
+                    color: "text.secondary",
+                    "&:hover": { color: "text.primary" },
+                  }}
+                >
+                  Use your own OAuth app (Custom Client ID &amp; Secret)
+                </Box>
+                <Box sx={{ mt: 1.5 }}>
+                  <OwnOAuthApp app={app} ownApp={ownApp} />
+                </Box>
+              </Box>
+            )
           )}
           {(overviewProvider || overviewServer) && (
             <>

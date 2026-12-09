@@ -214,7 +214,7 @@ export default function IsolationBillingPanel({ sandbox }) {
               p: 1.25,
               borderRadius: 1,
               bgcolor: "grey.925",
-              color: "success.light",
+              color: "grey.150",
               border: "1px solid",
               borderColor: "divider",
               ...mono,

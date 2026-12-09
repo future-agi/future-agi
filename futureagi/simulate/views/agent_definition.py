@@ -17,9 +17,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.authentication import viewer_denied
 from common.utils.page_limits import enforce_page_size
 from model_hub.utils.workspace_scope import knowledge_base_in_scope
-from simulate.models import AgentDefinition, AgentVersion
+from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.serializers.requests.agent_definition import (

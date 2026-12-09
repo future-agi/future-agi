@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Tab from "@mui/material/Tab";
 import Typography from "@mui/material/Typography";
@@ -8,6 +9,7 @@ import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
 import { enqueueSnackbar } from "notistack";
 
 import { CustomTabs } from "src/components/tabs/tabs";
+import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
 import { GatewayEmptyState, GatewayPageFrame } from "../components/frame";
@@ -230,7 +232,23 @@ export default function ProviderManagementSection() {
     <GatewayPageFrame
       adminNotice
       title="Providers · Bring Your Own Key (BYOK)"
-      description="Add your provider keys once — automatically shared across AI Gateway, Evals, Prompts, Experiments, and Omega Agents."
+      description={
+        <>
+          Add your provider keys once — automatically shared across AI Gateway,
+          Evals, Prompts, Experiments, and Omega Agents. Have a Claude Pro/Max,
+          ChatGPT/Codex, or Gemini subscription? Sign in via OAuth in{" "}
+          <Link
+            component={RouterLink}
+            href={paths.dashboard.gateway.accounts}
+            underline="hover"
+            color="primary.main"
+            fontWeight={600}
+            data-testid="providers-to-accounts-link"
+          >
+            Connected Accounts (BYOS) →
+          </Link>
+        </>
+      }
       testId="gateway-providers-page"
       actions={
         <>

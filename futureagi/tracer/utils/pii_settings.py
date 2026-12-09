@@ -100,3 +100,22 @@ def invalidate_pii_cache(org_id: str, project_id: str) -> None:
     """Invalidate both cached policy representations for the immutable project ID."""
     cache.delete(_cache_key(org_id, project_id))
     cache.delete(_cache_key(org_id, project_id, include_modes=True))
+
+
+def invalidate_pii_cache_on_commit(projects) -> None:
+    """Invalidate each project's cached PII policy once the write commits."""
+    from django.db import transaction
+
+    pending = list(dict.fromkeys(projects))
+    if not pending:
+        return
+
+    def invalidate() -> None:
+        for entry in pending:
+            try:
+                org_id, project_key = entry[0], entry[1]
+                invalidate_pii_cache(str(org_id), str(project_key))
+            except Exception:
+                logger.warning("pii_cache_invalidation_failed")
+
+    transaction.on_commit(invalidate)

@@ -68,6 +68,7 @@ import {
 import { UNIFIED_PLANS, UNIFIED_PLAN_LIST } from "./hostedSandboxPricing";
 import { resolveSecurityPack } from "./securityPack";
 import AddOnsSection, { AddOnDialog } from "./AddOnsSection";
+import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
 import { useRawBillingSettings } from "src/sections/settings/BillingV2/useRawBillingSettings";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
@@ -176,12 +177,10 @@ function PlanCard({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        borderRadius: "12px",
+        borderRadius: "8px",
         borderColor: isCurrent ? "primary.main" : "divider",
         borderWidth: 1,
-        boxShadow: (theme) =>
-          isCurrent ? `0 0 0 1px ${theme.palette.primary.main}` : "none",
-        transition: "border-color 150ms ease, box-shadow 150ms ease",
+        transition: "border-color 150ms ease",
         "& > :last-child": {
           p: 2.5,
           flexGrow: 1,
@@ -717,15 +716,15 @@ export default function PricingPage() {
         .then(() => {
           enqueueSnackbar("Plan updated successfully!", { variant: "success" });
           refreshBilling();
+          window.history.replaceState({}, "", window.location.pathname);
         })
         .catch((err) => {
           enqueueSnackbar(
-            err?.response?.data?.result || "Failed to confirm upgrade",
+            err?.result ||
+              err?.response?.data?.result ||
+              "Failed to confirm upgrade",
             { variant: "error" },
           );
-        })
-        .finally(() => {
-          window.history.replaceState({}, "", window.location.pathname);
         });
     } else if (upgrade === "cancelled") {
       enqueueSnackbar("Upgrade cancelled", { variant: "info" });
@@ -876,7 +875,12 @@ export default function PricingPage() {
     );
   }
 
+  const customContract = data?.custom_contract || null;
+  const scopedCredits = data?.scoped_credits || null;
   const normalizedPlan = PLAN_ALIAS_MAP[data?.current_plan] || "developer";
+  const isCustomOrStartupPlan = Boolean(
+    customContract && !PLAN_ALIAS_MAP[data?.current_plan],
+  );
   const currentRank = PLAN_RANK[normalizedPlan] ?? 0;
   const hasSecurityPack = resolveSecurityPack({
     plan: data?.current_plan,
@@ -884,7 +888,11 @@ export default function PricingPage() {
     billingSettings: rawBillingSettings,
   });
   const planChangeLocked =
-    data?.planChangeLocked ?? data?.plan_change_locked ?? false;
+    customContract?.allow_plan_change === true
+      ? false
+      : (data?.planChangeLocked ?? data?.plan_change_locked ?? false);
+  const allowSelfServeAddons =
+    customContract?.allow_self_serve_addons === true || !planChangeLocked;
   const planChangeLockedReason =
     data?.planChangeLockedReason ?? data?.plan_change_locked_reason ?? "";
 
@@ -943,10 +951,26 @@ export default function PricingPage() {
         sx={{ mb: 3 }}
       />
 
+      <CustomContractAndCreditsCard
+        customContract={customContract}
+        scopedCredits={scopedCredits}
+        compact
+      />
+
       {planChangeLocked && (
-        <Alert severity="info" sx={{ mb: 3 }}>
-          {planChangeLockedReason}
-        </Alert>
+        <Stack spacing={3}>
+          {planChangeLockedReason && (
+            <Alert severity="info">{planChangeLockedReason}</Alert>
+          )}
+          {allowSelfServeAddons && (
+            <AddOnsSection
+              plan={normalizedPlan}
+              securityPackActive={hasSecurityPack}
+              warmPools={warmPools}
+              onRequest={setAddonRequest}
+            />
+          )}
+        </Stack>
       )}
 
       {!planChangeLocked && (
@@ -969,8 +993,9 @@ export default function PricingPage() {
                 key={plan.key}
                 plan={plan}
                 annual={showAnnual}
-                isCurrent={normalizedPlan === plan.key}
+                isCurrent={!isCustomOrStartupPlan && normalizedPlan === plan.key}
                 intervalDiffers={
+                  !isCustomOrStartupPlan &&
                   normalizedPlan === plan.key &&
                   PLAN_ALIAS_MAP[data?.current_plan] !== undefined &&
                   plan.key !== "developer" &&

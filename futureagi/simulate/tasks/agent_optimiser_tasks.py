@@ -1,11 +1,22 @@
 import time
 
-logger = structlog.get_logger(__name__)
-from simulate.models import AgentOptimiserRun  # noqa: E402
-from simulate.utils.agent_optimiser import execute_simulation_analysis  # noqa: E402
-from simulate.utils.agent_prompt_optimiser import run_agent_prompt_optimiser  # noqa: E402
-from tfc.temporal.drop_in import temporal_activity  # noqa: E402
-from tfc.utils.error_codes import get_error_message  # noqa: E402
+import structlog
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from simulate.models import AgentOptimiserRun, AgentPromptOptimiserRun, TestExecution
+from simulate.models.test_execution import EvalExplanationSummaryStatus
+from simulate.services.scoring_status import summary_job_alive
+from simulate.utils.agent_optimiser import (
+    OPTIMISER_RUN_LATEST_START,
+    OPTIMISER_RUN_QUEUE_WAIT_SECONDS,
+    OPTIMISER_RUN_TIME_LIMIT_SECONDS,
+    execute_simulation_analysis,
+)
+from simulate.utils.agent_prompt_optimiser import run_agent_prompt_optimiser
+from tfc.temporal.drop_in import temporal_activity
+from tfc.temporal.drop_in.marks_failed import MarksFailedTaskWorkflow, failure_marker
+from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
 

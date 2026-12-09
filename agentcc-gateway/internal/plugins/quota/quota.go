@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultFreeGatewayLimit = 100000
-	redisCmdTimeout         = 50 * time.Millisecond
+	redisCmdTimeout         = 200 * time.Millisecond
 )
 
 type RedisClient interface {
@@ -70,8 +70,13 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
 	_, err := pipe.Exec(ctx)
 	if err != nil && err != redis.Nil {
-		slog.Debug("quota redis pipeline error, allowing request", "error", err, "org_id", orgID)
-		return pipeline.ResultContinue()
+		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
+		return pipeline.ResultError(&models.APIError{
+			Status:  http.StatusServiceUnavailable,
+			Type:    models.ErrTypeServer,
+			Code:    "budget_state_unavailable",
+			Message: "Unable to verify organization quota and spend-cap state. Retry shortly.",
+		})
 	}
 
 	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {

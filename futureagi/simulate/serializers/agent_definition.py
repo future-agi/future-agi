@@ -18,6 +18,7 @@ from simulate.serializers.websocket_fields import (
     WebsocketUrlField,
 )
 from simulate.services.agent_definition import (
+    WebsocketFields,
     has_vapi_public_key,
     is_masked,
     sync_provider_credentials,

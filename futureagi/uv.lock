@@ -1643,7 +1643,7 @@ requires-dist = [
     { name = "httpx-ws", marker = "extra == 'sandbox'", specifier = "==0.7.2" },
     { name = "humanize" },
     { name = "jinja2" },
-    { name = "json-repair", specifier = ">=0.60.1" },
+    { name = "json-repair" },
     { name = "jsonpath-ng" },
     { name = "langchain", marker = "extra == 'langchain'" },
     { name = "langchain-community", marker = "extra == 'langchain'" },

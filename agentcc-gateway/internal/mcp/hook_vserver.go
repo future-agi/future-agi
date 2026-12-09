@@ -155,7 +155,14 @@ func (s *Server) refuseUnservedVirtualServer(w http.ResponseWriter, r *http.Requ
 }
 
 func principalOf(cc *CallContext) vserver.Principal {
-	return vserver.Principal{KeyID: cc.Principal.KeyID, AgentID: cc.Agent.AgentID, UserID: cc.Principal.UserID}
+	// Only trust AgentID for authorization when verified by a runtime token;
+	// self-declared header/body agent IDs remain telemetry-only so another key
+	// in the same org cannot spoof an agent ID to unlock virtual servers or skip rules.
+	agentID := ""
+	if cc.Agent.IdentitySource == models.IdentitySourceRuntimeToken {
+		agentID = cc.Agent.AgentID
+	}
+	return vserver.Principal{KeyID: cc.Principal.KeyID, AgentID: agentID, UserID: cc.Principal.UserID}
 }
 
 func virtualServerNotFound() *Denial {

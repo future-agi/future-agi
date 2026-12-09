@@ -41,6 +41,7 @@ from sdk.serializers.contracts import (
     SDKConfigureEvaluationsResponseSerializer,
     SDKErrorResponseSerializer,
     SDKEvalTemplateResponseSerializer,
+    SDKEvaluationFailedResponseSerializer,
     SDKGetEvalsResponseSerializer,
     SDKStandaloneEvalRequestSerializer,
     SDKStandaloneEvalResponseSerializer,

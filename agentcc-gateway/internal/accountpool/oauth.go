@@ -269,19 +269,21 @@ type OAuthManager struct {
 	httpClient   *http.Client
 	stateTTL     time.Duration
 	now          func() time.Time
-	refreshMu    sync.Mutex
-	refreshGroup map[string]*refreshCall
+	refreshMu      sync.Mutex
+	refreshGroup   map[string]*refreshCall
+	refreshBackoff map[string]time.Time
 }
 
 // NewOAuthManager constructs an OAuthManager with the built-in official provider registry.
 func NewOAuthManager(httpClient *http.Client) *OAuthManager {
 	return &OAuthManager{
-		providers:    BuiltinOAuthProviders(),
-		pending:      make(map[string]*oauthPendingState),
-		httpClient:   wrapHTTPClientNoRedirect(httpClient, 15*time.Second),
-		stateTTL:     defaultStateTTL,
-		now:          time.Now,
-		refreshGroup: make(map[string]*refreshCall),
+		providers:      BuiltinOAuthProviders(),
+		pending:        make(map[string]*oauthPendingState),
+		httpClient:     wrapHTTPClientNoRedirect(httpClient, 15*time.Second),
+		stateTTL:       defaultStateTTL,
+		now:            time.Now,
+		refreshGroup:   make(map[string]*refreshCall),
+		refreshBackoff: make(map[string]time.Time),
 	}
 }
 
@@ -524,8 +526,8 @@ func (m *OAuthManager) ConsumeAndExchange(ctx context.Context, caller Caller, st
 	m.evictExpiredLocked(now)
 	pending, ok := m.pending[state]
 	if ok {
-		// Verify workspace & user ownership before consuming so another user cannot probe/consume it.
-		if pending.WorkspaceID != caller.WorkspaceID || (pending.OwnerUserID != "" && pending.OwnerUserID != caller.UserID && !caller.IsAdmin) {
+		// Verify workspace & exact user ownership before consuming so neither another user nor an admin can hijack a pending flow.
+		if pending.WorkspaceID != caller.WorkspaceID || (pending.OwnerUserID != "" && pending.OwnerUserID != caller.UserID) {
 			m.mu.Unlock()
 			return nil, CredentialMaterial{}, ErrForbidden
 		}
@@ -651,12 +653,45 @@ func (m *OAuthManager) EnsureFreshToken(ctx context.Context, accountID string, m
 	return m.ForceRefreshToken(ctx, accountID, mat, persist)
 }
 
+// EnsureFreshTokenLatest re-reads the latest stored credential inside the single-flight guard
+// before issuing an outbound refresh, preventing reuse of already-rotated refresh tokens and
+// applying failure backoff so broken accounts are not hammered on every request.
+func (m *OAuthManager) EnsureFreshTokenLatest(
+	ctx context.Context,
+	accountID string,
+	loadLatest func() (CredentialMaterial, error),
+	persist func(CredentialMaterial) error,
+) (CredentialMaterial, error) {
+	return m.refreshWithLoader(ctx, accountID, false, loadLatest, persist)
+}
+
+// ForceRefreshTokenLatest immediately refreshes an OAuth2 credential after re-reading the latest
+// stored credential under single-flight deduplication, ignoring failure backoff.
+func (m *OAuthManager) ForceRefreshTokenLatest(
+	ctx context.Context,
+	accountID string,
+	loadLatest func() (CredentialMaterial, error),
+	persist func(CredentialMaterial) error,
+) (CredentialMaterial, error) {
+	return m.refreshWithLoader(ctx, accountID, true, loadLatest, persist)
+}
+
 // ForceRefreshToken immediately refreshes an OAuth2 credential using single-flight deduplication.
 func (m *OAuthManager) ForceRefreshToken(ctx context.Context, accountID string, mat CredentialMaterial, persist func(CredentialMaterial) error) (CredentialMaterial, error) {
-	if mat.RefreshToken == "" || mat.TokenURL == "" {
-		return CredentialMaterial{}, fmt.Errorf("%w: account has no refresh_token or token_url configured", ErrInvalidInput)
-	}
+	return m.refreshWithLoader(ctx, accountID, true, func() (CredentialMaterial, error) {
+		return mat, nil
+	}, persist)
+}
 
+const defaultRefreshFailureBackoff = 30 * time.Second
+
+func (m *OAuthManager) refreshWithLoader(
+	ctx context.Context,
+	accountID string,
+	force bool,
+	loadLatest func() (CredentialMaterial, error),
+	persist func(CredentialMaterial) error,
+) (CredentialMaterial, error) {
 	m.refreshMu.Lock()
 	if call, inFlight := m.refreshGroup[accountID]; inFlight {
 		m.refreshMu.Unlock()
@@ -665,6 +700,12 @@ func (m *OAuthManager) ForceRefreshToken(ctx context.Context, accountID string, 
 			return call.mat, call.err
 		case <-ctx.Done():
 			return CredentialMaterial{}, ctx.Err()
+		}
+	}
+	if !force {
+		if until, ok := m.refreshBackoff[accountID]; ok && m.now().Before(until) {
+			m.refreshMu.Unlock()
+			return CredentialMaterial{}, fmt.Errorf("%w: refresh in backoff", ErrOAuthExchangeFailed)
 		}
 	}
 	call := &refreshCall{done: make(chan struct{})}
@@ -678,8 +719,31 @@ func (m *OAuthManager) ForceRefreshToken(ctx context.Context, accountID string, 
 		close(call.done)
 	}()
 
-	refreshed, err := m.refreshToken(ctx, mat)
+	mat, err := loadLatest()
 	if err != nil {
+		call.err = err
+		return CredentialMaterial{}, err
+	}
+	if !force && mat.ExpiresAt != nil && m.now().Add(defaultRefreshBuffer).Before(*mat.ExpiresAt) {
+		// Another request already refreshed and persisted fresh tokens before we acquired the slot.
+		call.mat = mat
+		return mat, nil
+	}
+	if mat.RefreshToken == "" || mat.TokenURL == "" {
+		err := fmt.Errorf("%w: account has no refresh_token or token_url configured", ErrInvalidInput)
+		call.err = err
+		return CredentialMaterial{}, err
+	}
+
+	// Detach from caller cancellation so a disconnecting client cannot abort saving rotated refresh tokens.
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+
+	refreshed, err := m.refreshToken(refreshCtx, mat)
+	if err != nil {
+		m.refreshMu.Lock()
+		m.refreshBackoff[accountID] = m.now().Add(defaultRefreshFailureBackoff)
+		m.refreshMu.Unlock()
 		call.err = err
 		return CredentialMaterial{}, err
 	}
@@ -689,6 +753,9 @@ func (m *OAuthManager) ForceRefreshToken(ctx context.Context, accountID string, 
 			return CredentialMaterial{}, err
 		}
 	}
+	m.refreshMu.Lock()
+	delete(m.refreshBackoff, accountID)
+	m.refreshMu.Unlock()
 	call.mat = refreshed
 	return refreshed, nil
 }

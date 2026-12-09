@@ -215,7 +215,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
     @action(
         detail=False,
         methods=["post"],
-        url_path=r"run-tests/(?P<run_test_id>[0-9a-fA-F-]{36})/test-executions",
+        url_path=r"run-tests/(?P<run_test_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/test-executions",
     )
     @validated_request(
         request_serializer=ALKSimulateStartTestExecutionRequestSerializer,
@@ -238,8 +238,10 @@ class ALKSimulateIngestionViewSet(ViewSet):
         simulator_agent_id = payload.get("simulator_agent_id")
         if simulator_agent_id:
             try:
-                simulator_agent = SimulatorAgent.objects.get(
-                    id=simulator_agent_id, deleted=False
+                simulator_agent = SimulatorAgent.no_workspace_objects.get(
+                    id=simulator_agent_id,
+                    organization=run_test.organization,
+                    deleted=False,
                 )
             except SimulatorAgent.DoesNotExist:
                 return self.gm.bad_request(

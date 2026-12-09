@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -192,24 +191,31 @@ func isCredentialShapedKey(key string) bool {
 // dimension a caller sent.
 //
 // It reports whether raw is a JSON object; null is not.
+const maxCallerMetadataKeys = 64
+
 func mergeCallerMetadata(rc *models.RequestContext, raw json.RawMessage) bool {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
 		return false
 	}
+	seen := make(map[string]struct{}, len(rc.CustomMetadataKeys))
+	for _, existing := range rc.CustomMetadataKeys {
+		seen[existing] = struct{}{}
+	}
 	for k, rv := range m {
 		if isBlockedMetadataKey(k) || isAgentContextObject(k, rv) {
 			continue
 		}
+		if _, already := seen[k]; !already {
+			if len(rc.CustomMetadataKeys) >= maxCallerMetadataKeys {
+				continue
+			}
+			seen[k] = struct{}{}
+			rc.CustomMetadataKeys = append(rc.CustomMetadataKeys, k)
+		}
 		var v string
 		if err := json.Unmarshal(rv, &v); err != nil {
 			v = string(rv)
-		}
-		// Dedup against the accepted list, not against rc.Metadata: that map
-		// also holds internal keys the plugins wrote, and a caller key that
-		// collides with one still has to be recorded as caller-supplied.
-		if !slices.Contains(rc.CustomMetadataKeys, k) {
-			rc.CustomMetadataKeys = append(rc.CustomMetadataKeys, k)
 		}
 		rc.Metadata[k] = v
 	}

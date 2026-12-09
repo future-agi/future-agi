@@ -111,7 +111,7 @@ func classifyAddress(ip net.IP) Class {
 
 var (
 	nat64Net        = mustParseCIDRs("64:ff9b::/96")[0] // RFC 6052 well-known prefix
-	siitNet         = mustParseCIDRs("::ffff:0:0/96")[0] // RFC 2765 SIIT translated IPv4
+	siitNet         = mustParseCIDRs("::ffff:0:0:0/96")[0] // RFC 2765 SIIT translated IPv4
 	sixToFourNet    = mustParseCIDRs("2002::/16")[0]    // RFC 3056
 	teredoNet       = mustParseCIDRs("2001::/32")[0]    // RFC 4380
 	ipv4CompatNet   = mustParseCIDRs("::/96")[0]        // RFC 4291 2.5.5.1, deprecated

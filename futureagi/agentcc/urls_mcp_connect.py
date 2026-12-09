@@ -19,6 +19,7 @@ from agentcc.views.mcp_connect import (
     connect_callback,
 )
 from agentcc.views.mcp_internal_tokens import upstream_token
+from agentcc.views.mcp_internal_tool_prices import tool_price_cards
 from agentcc.views.mcp_personal_keys import MCPPersonalKeyView
 
 urlpatterns = [
@@ -26,6 +27,11 @@ urlpatterns = [
         "internal/mcp/upstream-token/",
         upstream_token,
         name="agentcc-mcp-internal-upstream-token",
+    ),
+    path(
+        "internal/mcp/tool-price-cards/",
+        tool_price_cards,
+        name="agentcc-mcp-internal-tool-price-cards",
     ),
     path(
         "mcp/connect/",

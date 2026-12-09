@@ -257,6 +257,7 @@ type Store interface {
 	List(workspaceID string) []*Account
 	Get(id string) (*Account, bool)
 	Put(acct *Account) error
+	Update(id string, fn func(*Account) error) (*Account, error)
 	Delete(id string) bool
 }
 
@@ -397,29 +398,73 @@ func (s *FileStore) Get(id string) (*Account, bool) {
 }
 
 // Put inserts or replaces an account and atomically persists to disk.
+// On persistence failure, the previous in-memory state is restored so memory and disk stay in sync.
 func (s *FileStore) Put(acct *Account) error {
 	if acct == nil || acct.ID == "" {
 		return ErrInvalidInput
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prev, existed := s.accounts[acct.ID]
 	s.accounts[acct.ID] = cloneAccount(acct)
-	return s.persistLocked()
+	if err := s.persistLocked(); err != nil {
+		if existed {
+			s.accounts[acct.ID] = prev
+		} else {
+			delete(s.accounts, acct.ID)
+		}
+		return err
+	}
+	return nil
+}
+
+// Update atomically reads the current account under the store lock, applies fn to a deep copy,
+// and persists the result. Returns ErrNotFound if the account does not exist (e.g., concurrently deleted),
+// preventing stale snapshots from resurrecting deleted accounts or clobbering concurrent mutations.
+func (s *FileStore) Update(id string, fn func(*Account) error) (*Account, error) {
+	if id == "" || fn == nil {
+		return nil, ErrInvalidInput
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, ok := s.accounts[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := cloneAccount(cur)
+	if err := fn(cp); err != nil {
+		return nil, err
+	}
+	s.accounts[id] = cp
+	if err := s.persistLocked(); err != nil {
+		s.accounts[id] = cur
+		return nil, err
+	}
+	return cloneAccount(cp), nil
 }
 
 // Delete removes an account, clearing its ciphertext in memory before persisting.
 func (s *FileStore) Delete(id string) bool {
+	deleted, err := s.DeleteDurable(id)
+	return deleted && err == nil
+}
+
+// DeleteDurable removes an account and returns any persistence error, rolling back memory on disk failure.
+func (s *FileStore) DeleteDurable(id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, ok := s.accounts[id]
 	if !ok {
-		return false
+		return false, nil
+	}
+	delete(s.accounts, id)
+	if err := s.persistLocked(); err != nil {
+		s.accounts[id] = a
+		return false, err
 	}
 	a.Ciphertext = ""
 	a.KeyFingerprint = ""
-	delete(s.accounts, id)
-	_ = s.persistLocked()
-	return true
+	return true, nil
 }
 
 func cloneAccount(a *Account) *Account {

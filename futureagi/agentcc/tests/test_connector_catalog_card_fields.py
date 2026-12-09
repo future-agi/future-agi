@@ -72,7 +72,7 @@ def test_the_auth_kind_follows_the_default_providers_record():
     "app_id, kind",
     [
         ("bannerbear", "api_key"),
-        ("linear", "api_key"),
+        ("linear", "oauth_dcr"),
         ("ahrefs", "oauth_dcr"),
         ("amplitude", "oauth_dcr"),
         ("asana", "oauth_client_needed"),

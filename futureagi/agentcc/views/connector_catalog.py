@@ -252,6 +252,10 @@ class _CredentialSerializer(serializers.Serializer):
     label = serializers.CharField(allow_blank=True)
     help = serializers.CharField(allow_blank=True)
     help_url = serializers.CharField(allow_blank=True)
+    managed_by_platform = serializers.BooleanField(required=False)
+    managed_by = serializers.CharField(required=False, allow_blank=True)
+    billing_model = serializers.CharField(required=False, allow_blank=True)
+    requires_user_key = serializers.BooleanField(required=False)
     parts = _SecretPartSerializer(
         many=True,
         required=False,
@@ -412,6 +416,33 @@ class ConnectorAppSerializer(serializers.Serializer):
         "vendor registers a client itself), oauth_client_needed (a "
         "pre-registered client) or none; null for a shape with no word here.",
     )
+    auth_modes = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="Ordered list of auth modes available across the app's providers "
+        "(e.g. ['managed_vendor', 'api_key'] or ['oauth2', 'api_key']).",
+    )
+    default_auth_mode = serializers.CharField(
+        allow_null=True,
+        required=False,
+        help_text="Canonical auth mode of the app's default provider.",
+    )
+    supports_platform_oauth = serializers.BooleanField(
+        required=False,
+        help_text="True when 1-click Future AGI Platform OAuth or DCR/CIMD is supported.",
+    )
+    supports_managed_instant = serializers.BooleanField(
+        required=False,
+        help_text="True when Future AGI Managed Vendor (zero-key instant enable) is supported.",
+    )
+    supports_custom_oauth = serializers.BooleanField(
+        required=False,
+        help_text="True when bringing an organization's own OAuth app is supported.",
+    )
+    supports_api_key = serializers.BooleanField(
+        required=False,
+        help_text="True when bringing an API key / PAT / Basic credential is supported.",
+    )
     availability = serializers.ChoiceField(
         choices=catalog.AVAILABILITY,
         help_text="This org's view: connected, available, needs_setup (the "
@@ -473,6 +504,10 @@ class ConnectorAddResultSerializer(serializers.Serializer):
     mcp_enabled = serializers.BooleanField()
     mcp_turned_on = serializers.BooleanField()
     version = serializers.IntegerField()
+    auth_mode = serializers.CharField(required=False)
+    managed_by_platform = serializers.BooleanField(required=False)
+    billing_model = serializers.CharField(required=False, allow_blank=True)
+    platform_key_source = serializers.CharField(required=False, allow_null=True)
     gateway_synced = serializers.BooleanField()
     gateway_warning = serializers.CharField(required=False)
 

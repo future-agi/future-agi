@@ -92,7 +92,9 @@ export function signInServed(provider) {
 // (`ownAppStorable`: the org's own OAuth client routes).
 function connectable(provider, ownAppStorable) {
   const credential = provider?.credential;
-  if (credential?.mode === "none") return true;
+  if (credential?.mode === "none" || isManagedVendorCredential(credential)) {
+    return true;
+  }
   if (isSignInCredential(credential)) {
     if (!signInServed(provider)) return false;
     return ownAppStorable || provider.connect.own_app?.required !== true;
@@ -229,6 +231,15 @@ const SIGN_IN_KINDS = new Set(["oauth", "oauth2", "mcp_oauth"]);
 
 export function isSignInCredential(credential) {
   return SIGN_IN_KINDS.has(credential?.kind);
+}
+
+// A platform-managed ("Managed by Future AGI") vendor connector that enables
+// in one click with zero user API key.
+export function isManagedVendorCredential(credential) {
+  return (
+    credential?.kind === "managed_vendor" ||
+    credential?.managed_by_platform === true
+  );
 }
 
 // Connected: a server of the org names the app by catalog_ref and the API
@@ -549,6 +560,7 @@ export function vendorStatusText(provider) {
 // drawer: a key of any kind is an "API key", an account is "Sign in", and an
 // app that is not built yet is "Coming soon".
 export const AUTH_TYPES = {
+  managed_vendor: "Instant Managed",
   api_key: "API key",
   oauth: "Sign in",
   none: "No key",
@@ -557,6 +569,7 @@ export const AUTH_TYPES = {
 export const COMING_SOON = "Coming soon";
 
 export function authType(credential) {
+  if (isManagedVendorCredential(credential)) return "managed_vendor";
   if (!credential || credential.mode === "none") return "none";
   if (isSignInCredential(credential)) return "oauth";
   return "api_key";
@@ -724,6 +737,7 @@ export const authLabel = authName;
 // for a sign-in, whose account the gateway calls the app as.
 export function placementText(credential) {
   const type = authType(credential);
+  if (type === "managed_vendor") return "No API key needed · Managed MCP";
   if (type === "none") return "No key needed";
   if (type === "oauth") {
     return credential.mode === "per_user"
@@ -824,6 +838,7 @@ export function appAuthTypes(app) {
 // How an app connects in plain words, on its row: "API key", "Sign in", or
 // every way it offers in its connect form's order ("API key or sign-in").
 const AUTH_TYPES_IN_A_LIST = {
+  managed_vendor: "instant managed",
   api_key: "API key",
   oauth: "sign-in",
   none: "no key",
@@ -836,9 +851,95 @@ export function appAuthText(app) {
   return [first, ...words.slice(1)].join(" or ");
 }
 
+export function isManagedInstantApp(app) {
+  if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (app.supports_managed_instant === true) return true;
+  if (Array.isArray(app.auth_modes) && app.auth_modes.includes("managed_vendor")) {
+    return true;
+  }
+  return (app.providers || []).some((provider) =>
+    isManagedVendorCredential(provider?.credential),
+  );
+}
+
+export function isOAuthApp(app) {
+  if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (app.supports_platform_oauth === true) return true;
+  if (
+    Array.isArray(app.auth_modes) &&
+    app.auth_modes.some((mode) => mode === "oauth2" || mode === "mcp_oauth")
+  ) {
+    return true;
+  }
+  return (app.providers || []).some((provider) =>
+    isSignInCredential(provider?.credential),
+  );
+}
+
+export function isApiKeyApp(app) {
+  if (!app || app.status === APP_STATUS.COMING_SOON) return false;
+  if (app.supports_api_key === true) return true;
+  if (Array.isArray(app.auth_modes) && app.auth_modes.includes("api_key")) {
+    return true;
+  }
+  return (app.providers || []).some(
+    (provider) => authType(provider?.credential) === "api_key",
+  );
+}
+
+export function hasStructuredAuthCapabilities(app) {
+  return Boolean(
+    app &&
+      (Array.isArray(app.auth_modes) ||
+        typeof app.default_auth_mode === "string" ||
+        app.supports_managed_instant === true ||
+        isManagedInstantApp(app)),
+  );
+}
+
+// Crisp Composio-class DS badge for connector cards.
+export function appAuthBadge(app) {
+  if (!app || app.status === APP_STATUS.COMING_SOON) return null;
+  if (isManagedInstantApp(app)) {
+    return {
+      label: "Instant",
+      variant: "instant",
+      tooltip: "No API key needed · Managed by Future AGI",
+    };
+  }
+  const hasOAuth = isOAuthApp(app);
+  const hasKey = isApiKeyApp(app);
+  if (hasOAuth && hasKey) {
+    return {
+      label: "OAuth · Key",
+      variant: "dual",
+      tooltip: "1-Click OAuth or API Key",
+    };
+  }
+  if (hasOAuth) {
+    return {
+      label: "OAuth",
+      variant: "oauth",
+      tooltip: "1-Click OAuth",
+    };
+  }
+  if (hasKey) {
+    return {
+      label: "API Key",
+      variant: "api_key",
+      tooltip: "API Key",
+    };
+  }
+  return null;
+}
+
 // The auth filters worth offering: only types some listed app has.
 export function authOptions(apps) {
-  const present = new Set((apps || []).flatMap(appAuthTypes));
+  const list = apps || [];
+  const present = new Set(list.flatMap(appAuthTypes));
+  if (list.some(isManagedInstantApp)) present.add("managed_vendor");
+  if (list.some(isOAuthApp)) present.add("oauth");
+  if (list.some(isApiKeyApp)) present.add("api_key");
   return Object.entries(AUTH_TYPES)
     .filter(([id]) => present.has(id))
     .map(([id, label]) => ({ id, label }));
@@ -1218,6 +1319,18 @@ function inCategory(app, category) {
   );
 }
 
+function matchesAuthFilter(app, auth) {
+  if (!auth) return true;
+  if (auth === "managed_vendor") return isManagedInstantApp(app);
+  if (auth === "oauth") {
+    return isOAuthApp(app) || appAuthTypes(app).includes("oauth");
+  }
+  if (auth === "api_key") {
+    return isApiKeyApp(app) || appAuthTypes(app).includes("api_key");
+  }
+  return appAuthTypes(app).includes(auth);
+}
+
 function scopedApps(
   apps,
   { view, category, auth },
@@ -1228,7 +1341,7 @@ function scopedApps(
       (view !== "connected" || confirmed(app)) &&
       (view !== "needs-sign-in" || needsSignIn(app)) &&
       (!category || inCategory(app, category)) &&
-      (!auth || appAuthTypes(app).includes(auth)),
+      matchesAuthFilter(app, auth),
   );
 }
 

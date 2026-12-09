@@ -444,6 +444,7 @@ describe("Customize > a connector that is still connecting", () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { type: "falcon_oauth_callback", status: "success" },
+          origin: window.location.origin,
         }),
       );
     });

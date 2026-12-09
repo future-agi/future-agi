@@ -100,9 +100,11 @@ type Manager struct {
 	totalFailovers  atomic.Int64
 
 	mu                  sync.RWMutex
+	wsSelections        map[string]int64
+	wsFailovers         map[string]int64
 	defaultStrategy     map[string]Strategy // workspaceID -> default strategy
 	policies            map[string]PoolPolicy
-	sticky              map[string]stickyEntry // ws:scopeKey:prefixHash -> stickyEntry
+	sticky              map[string]stickyEntry // ws|user|scopeKey|prefixHash -> stickyEntry
 	oauthClientConfigs  map[string]map[string]storedOAuthClientConfig // ws -> providerID -> config
 	lastModelsRefreshAt time.Time
 	refreshClient       *http.Client
@@ -139,6 +141,8 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		oauth:              oauth,
 		quota:              quota,
 		now:                time.Now,
+		wsSelections:       make(map[string]int64),
+		wsFailovers:        make(map[string]int64),
 		defaultStrategy:    make(map[string]Strategy),
 		policies:           make(map[string]PoolPolicy),
 		sticky:             make(map[string]stickyEntry),
@@ -513,106 +517,111 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 	if !caller.Valid() {
 		return nil, ErrUnauthenticated
 	}
-	acct, ok := m.store.Get(id)
-	if !ok || acct.WorkspaceID != caller.WorkspaceID {
-		return nil, ErrNotFound
-	}
-	if !CanMutate(caller, acct) {
-		return nil, ErrForbidden
-	}
+	updatedAcct, err := m.store.Update(id, func(acct *Account) error {
+		if acct.WorkspaceID != caller.WorkspaceID {
+			return ErrNotFound
+		}
+		if !CanMutate(caller, acct) {
+			return ErrForbidden
+		}
 
-	if req.Label != nil {
-		if v := strings.TrimSpace(*req.Label); v != "" {
-			acct.Label = v
+		if req.Label != nil {
+			if v := strings.TrimSpace(*req.Label); v != "" {
+				acct.Label = v
+			}
 		}
-	}
-	if req.Scope != nil {
-		sc, err := NormalizeScope(*req.Scope)
-		if err != nil {
-			return nil, fmt.Errorf("%w: invalid scope", ErrInvalidInput)
+		if req.Scope != nil {
+			sc, err := NormalizeScope(*req.Scope)
+			if err != nil {
+				return fmt.Errorf("%w: invalid scope", ErrInvalidInput)
+			}
+			if (sc == ScopeWorkspacePool || acct.Scope == ScopeWorkspacePool) && !caller.IsAdmin {
+				return ErrForbidden
+			}
+			if sc == ScopePersonal && acct.OwnerUserID == "" {
+				acct.OwnerUserID = caller.UserID
+			}
+			acct.Scope = sc
 		}
-		if (sc == ScopeWorkspacePool || acct.Scope == ScopeWorkspacePool) && !caller.IsAdmin {
-			return nil, ErrForbidden
+		if req.Paused != nil {
+			acct.Paused = *req.Paused
 		}
-		if sc == ScopePersonal && acct.OwnerUserID == "" {
-			acct.OwnerUserID = caller.UserID
+		if req.Models != nil {
+			validated, err := validateModels(req.Models)
+			if err != nil {
+				return err
+			}
+			acct.Models = validated
 		}
-		acct.Scope = sc
-	}
-	if req.Paused != nil {
-		acct.Paused = *req.Paused
-	}
-	if req.Models != nil {
-		validated, err := validateModels(req.Models)
-		if err != nil {
-			return nil, err
+		if req.Priority != nil {
+			if *req.Priority < 0 {
+				return fmt.Errorf("%w: priority must be >= 0", ErrInvalidInput)
+			}
+			acct.Priority = *req.Priority
 		}
-		acct.Models = validated
-	}
-	if req.Priority != nil {
-		if *req.Priority < 0 {
-			return nil, fmt.Errorf("%w: priority must be >= 0", ErrInvalidInput)
+		if req.Weight != nil {
+			if *req.Weight <= 0 {
+				return fmt.Errorf("%w: weight must be positive", ErrInvalidInput)
+			}
+			acct.Weight = *req.Weight
 		}
-		acct.Priority = *req.Priority
-	}
-	if req.Weight != nil {
-		if *req.Weight <= 0 {
-			return nil, fmt.Errorf("%w: weight must be positive", ErrInvalidInput)
+		if req.DailyTokenCap != nil {
+			if *req.DailyTokenCap < 0 {
+				return fmt.Errorf("%w: daily_token_cap must be >= 0", ErrInvalidInput)
+			}
+			acct.DailyTokenCap = *req.DailyTokenCap
 		}
-		acct.Weight = *req.Weight
-	}
-	if req.DailyTokenCap != nil {
-		if *req.DailyTokenCap < 0 {
-			return nil, fmt.Errorf("%w: daily_token_cap must be >= 0", ErrInvalidInput)
+		if req.MonthlyUSDCap != nil {
+			if *req.MonthlyUSDCap < 0 {
+				return fmt.Errorf("%w: monthly_usd_cap must be >= 0", ErrInvalidInput)
+			}
+			acct.MonthlyUSDCap = *req.MonthlyUSDCap
 		}
-		acct.DailyTokenCap = *req.DailyTokenCap
-	}
-	if req.MonthlyUSDCap != nil {
-		if *req.MonthlyUSDCap < 0 {
-			return nil, fmt.Errorf("%w: monthly_usd_cap must be >= 0", ErrInvalidInput)
+		if req.Strategy != nil {
+			st, err := NormalizeStrategy(*req.Strategy)
+			if err != nil {
+				return fmt.Errorf("%w: invalid strategy", ErrInvalidInput)
+			}
+			// Never mutate workspace-wide defaultStrategy from UpdateAccount (P1-1);
+			// workspace policy changes are strictly admin-only via UpdatePolicy.
+			acct.Strategy = st
 		}
-		acct.MonthlyUSDCap = *req.MonthlyUSDCap
-	}
-	if req.Strategy != nil {
-		st, err := NormalizeStrategy(*req.Strategy)
-		if err != nil {
-			return nil, fmt.Errorf("%w: invalid strategy", ErrInvalidInput)
+		if req.BaseURL != nil {
+			baseURL := strings.TrimSpace(*req.BaseURL)
+			if baseURL != "" && !isSafeOAuthURL(baseURL) {
+				return fmt.Errorf("%w: base_url must use https and a public host", ErrInvalidInput)
+			}
+			acct.BaseURL = baseURL
 		}
-		// Never mutate workspace-wide defaultStrategy from UpdateAccount (P1-1);
-		// workspace policy changes are strictly admin-only via UpdatePolicy.
-		acct.Strategy = st
-	}
-	if req.BaseURL != nil {
-		baseURL := strings.TrimSpace(*req.BaseURL)
-		if baseURL != "" && !isSafeOAuthURL(baseURL) {
-			return nil, fmt.Errorf("%w: base_url must use https and a public host", ErrInvalidInput)
+		if req.APIKey != nil {
+			newKey := strings.TrimSpace(*req.APIKey)
+			if newKey == "" {
+				return fmt.Errorf("%w: api_key cannot be empty", ErrInvalidInput)
+			}
+			var mat CredentialMaterial
+			if acct.Ciphertext != "" {
+				dec, decErr := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
+				if decErr != nil {
+					return decErr
+				}
+				mat = dec
+			}
+			mat.APIKey = newKey
+			ct, encErr := m.vault.Encrypt(acct.WorkspaceID, acct.ID, mat)
+			if encErr != nil {
+				return encErr
+			}
+			acct.Ciphertext = ct
+			acct.KeyFingerprint = MaskSecret(newKey)
 		}
-		acct.BaseURL = baseURL
-	}
-	if req.APIKey != nil {
-		newKey := strings.TrimSpace(*req.APIKey)
-		if newKey == "" {
-			return nil, fmt.Errorf("%w: api_key cannot be empty", ErrInvalidInput)
-		}
-		mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
-		if err != nil {
-			mat = CredentialMaterial{}
-		}
-		mat.APIKey = newKey
-		ct, err := m.vault.Encrypt(acct.WorkspaceID, acct.ID, mat)
-		if err != nil {
-			return nil, err
-		}
-		acct.Ciphertext = ct
-		acct.KeyFingerprint = MaskSecret(newKey)
-	}
-
-	acct.UpdatedAt = m.now()
-	if err := m.store.Put(acct); err != nil {
+		acct.UpdatedAt = m.now()
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
-	m.notifyAccountChanged(acct.WorkspaceID, acct.ID)
-	return m.toView(acct), nil
+	m.notifyAccountChanged(updatedAcct.WorkspaceID, updatedAcct.ID)
+	return m.toView(updatedAcct), nil
 }
 
 // DeleteAccount deletes and zeroes the encrypted credential (owner/admin only).
@@ -660,28 +669,41 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 		prefixHash = ComputePrefixFingerprint(req.SystemPrompt, req.Tools, req.OpeningMessages)
 	}
 	scopeKey := strings.ToLower(strings.TrimSpace(req.Provider)) + ":" + strings.ToLower(strings.TrimSpace(req.Model))
-	chosen, stickyHit := m.pickCandidateWithAffinity(caller.WorkspaceID, scopeKey, candidates, strategy, prefixHash, policy)
+	chosen, stickyHit := m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, candidates, strategy, prefixHash, policy)
 	mat, err := m.vault.Decrypt(chosen.acct.WorkspaceID, chosen.acct.ID, chosen.acct.Ciphertext)
 	if err != nil {
 		return nil, err
 	}
 
-	// Single-flight OAuth2 token refresh if approaching expiry.
-	if IsOAuthAuthType(chosen.acct.AuthType) && mat.RefreshToken != "" && mat.ExpiresAt != nil {
-		refreshed, err := m.oauth.EnsureFreshToken(ctx, chosen.acct.ID, mat, func(updated CredentialMaterial) error {
-			ct, encErr := m.vault.Encrypt(chosen.acct.WorkspaceID, chosen.acct.ID, updated)
+	// Single-flight OAuth2 token refresh if approaching expiry, re-reading the latest stored credential
+	// under the single-flight guard and persisting via atomic Update so deleted accounts are never resurrected.
+	if IsOAuthAuthType(chosen.acct.AuthType) && mat.RefreshToken != "" && mat.ExpiresAt != nil && !m.now().Add(defaultRefreshBuffer).Before(*mat.ExpiresAt) {
+		acctID := chosen.acct.ID
+		wsID := chosen.acct.WorkspaceID
+		refreshed, err := m.oauth.EnsureFreshTokenLatest(ctx, acctID, func() (CredentialMaterial, error) {
+			latest, ok := m.store.Get(acctID)
+			if !ok || latest.WorkspaceID != wsID {
+				return CredentialMaterial{}, ErrNotFound
+			}
+			return m.vault.Decrypt(latest.WorkspaceID, latest.ID, latest.Ciphertext)
+		}, func(updated CredentialMaterial) error {
+			ct, encErr := m.vault.Encrypt(wsID, acctID, updated)
 			if encErr != nil {
 				return encErr
 			}
-			acctCopy := cloneAccount(chosen.acct)
-			acctCopy.Ciphertext = ct
-			acctCopy.KeyFingerprint = MaskSecret(updated.ActiveSecret())
-			acctCopy.TokenExpiresAt = updated.ExpiresAt
-			acctCopy.UpdatedAt = m.now()
-			if putErr := m.store.Put(acctCopy); putErr != nil {
-				return putErr
+			if _, updErr := m.store.Update(acctID, func(cur *Account) error {
+				if cur.WorkspaceID != wsID {
+					return ErrNotFound
+				}
+				cur.Ciphertext = ct
+				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
+				cur.TokenExpiresAt = updated.ExpiresAt
+				cur.UpdatedAt = m.now()
+				return nil
+			}); updErr != nil {
+				return updErr
 			}
-			m.notifyAccountChanged(acctCopy.WorkspaceID, acctCopy.ID)
+			m.notifyAccountChanged(wsID, acctID)
 			return nil
 		})
 		if err == nil {
@@ -690,6 +712,9 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 	}
 
 	m.totalSelections.Add(1)
+	m.mu.Lock()
+	m.wsSelections[caller.WorkspaceID]++
+	m.mu.Unlock()
 	return &SelectedAccount{
 		Account:              chosen.acct,
 		Credentials:          mat,
@@ -727,21 +752,44 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 		}
 	}
 	var updatedAcct *Account
-	_, err = m.oauth.ForceRefreshToken(ctx, acct.ID, mat, func(updated CredentialMaterial) error {
+	_, err = m.oauth.ForceRefreshTokenLatest(ctx, acct.ID, func() (CredentialMaterial, error) {
+		latest, ok := m.store.Get(acct.ID)
+		if !ok || latest.WorkspaceID != caller.WorkspaceID {
+			return CredentialMaterial{}, ErrNotFound
+		}
+		latestMat, decErr := m.vault.Decrypt(latest.WorkspaceID, latest.ID, latest.Ciphertext)
+		if decErr != nil {
+			return CredentialMaterial{}, decErr
+		}
+		if latest.OAuthProvider != "" {
+			provKey := NormalizeOAuthProviderID(latest.OAuthProvider)
+			if provKey != "custom-oidc" {
+				if spec, ok := m.oauth.SpecFor(provKey); ok && spec.TokenURL != "" {
+					latestMat.TokenURL = spec.TokenURL
+				}
+			}
+		}
+		return latestMat, nil
+	}, func(updated CredentialMaterial) error {
 		ct, encErr := m.vault.Encrypt(acct.WorkspaceID, acct.ID, updated)
 		if encErr != nil {
 			return encErr
 		}
-		acctCopy := cloneAccount(acct)
-		acctCopy.Ciphertext = ct
-		acctCopy.KeyFingerprint = MaskSecret(updated.ActiveSecret())
-		acctCopy.TokenExpiresAt = updated.ExpiresAt
-		acctCopy.UpdatedAt = m.now()
-		if putErr := m.store.Put(acctCopy); putErr != nil {
-			return putErr
+		saved, updErr := m.store.Update(acct.ID, func(cur *Account) error {
+			if cur.WorkspaceID != caller.WorkspaceID {
+				return ErrNotFound
+			}
+			cur.Ciphertext = ct
+			cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
+			cur.TokenExpiresAt = updated.ExpiresAt
+			cur.UpdatedAt = m.now()
+			return nil
+		})
+		if updErr != nil {
+			return updErr
 		}
-		m.notifyAccountChanged(acctCopy.WorkspaceID, acctCopy.ID)
-		updatedAcct = acctCopy
+		m.notifyAccountChanged(saved.WorkspaceID, saved.ID)
+		updatedAcct = saved
 		return nil
 	})
 	if err != nil {
@@ -1028,6 +1076,9 @@ func (m *Manager) ExecuteWithFailover(
 		excluded[sel.Account.ID] = true
 		m.quota.RecordFailover(sel.Account.ID)
 		m.totalFailovers.Add(1)
+		m.mu.Lock()
+		m.wsFailovers[caller.WorkspaceID]++
+		m.mu.Unlock()
 	}
 }
 
@@ -1118,15 +1169,17 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 	}
 	raw := m.store.List(caller.WorkspaceID)
 	policy := m.GetPolicy(caller.WorkspaceID)
+	m.mu.RLock()
+	wsFailovers := m.wsFailovers[caller.WorkspaceID]
+	wsSelections := m.wsSelections[caller.WorkspaceID]
 	summary := &PoolHealthSummary{
 		WorkspaceID:          caller.WorkspaceID,
-		TotalFailovers:       m.totalFailovers.Load(),
-		TotalSelections:      m.totalSelections.Load(),
+		TotalFailovers:       wsFailovers,
+		TotalSelections:      wsSelections,
 		DefaultStrategy:      policy.Strategy,
 		ManagedPromptCaching: policy.ManagedPromptCaching,
 		SoftBalanceCapPct:    policy.SoftBalanceCapPct,
 	}
-	m.mu.RLock()
 	if !m.lastModelsRefreshAt.IsZero() {
 		t := m.lastModelsRefreshAt
 		summary.LastModelsRefreshAt = &t
@@ -1213,14 +1266,20 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 		discovered := sanitizeModels(m.fetchLiveProviderModels(ctx, a, mat.ActiveSecret()))
 		if len(discovered) > 0 {
 			liveSynced++
-			merged := sanitizeModels(append(append([]string(nil), a.Models...), discovered...))
-			if len(merged) > maxModelsPerAccount {
-				merged = merged[:maxModelsPerAccount]
-			}
-			acctCopy := cloneAccount(a)
-			acctCopy.Models = merged
-			acctCopy.UpdatedAt = m.now()
-			_ = m.store.Put(acctCopy)
+			// Use atomic Update so concurrent deletions, pauses, scope changes, or key rotations
+			// are never overwritten by a stale snapshot from before the outbound fetch.
+			_, _ = m.store.Update(a.ID, func(cur *Account) error {
+				if cur.WorkspaceID != caller.WorkspaceID || cur.Paused {
+					return ErrNotFound
+				}
+				merged := sanitizeModels(append(append([]string(nil), cur.Models...), discovered...))
+				if len(merged) > maxModelsPerAccount {
+					merged = merged[:maxModelsPerAccount]
+				}
+				cur.Models = merged
+				cur.UpdatedAt = m.now()
+				return nil
+			})
 			if entry, ok := byProvider[strings.ToLower(a.Provider)]; ok {
 				entry.Models = sanitizeModels(append(entry.Models, discovered...))
 			}
@@ -1407,6 +1466,7 @@ func (m *Manager) stickySessionCountsLocked(now time.Time) map[string]int {
 
 func (m *Manager) pickCandidateWithAffinity(
 	workspaceID string,
+	userID string,
 	scopeKey string,
 	candidates []scoredCandidate,
 	strategy Strategy,
@@ -1431,12 +1491,12 @@ func (m *Manager) pickCandidateWithAffinity(
 			}
 		}
 		if len(healthyOAuth) > 0 {
-			return m.pickCandidateWithAffinity(workspaceID, scopeKey, healthyOAuth, StrategyCacheStickyBalanced, prefixHash, policy)
+			return m.pickCandidateWithAffinity(workspaceID, userID, scopeKey, healthyOAuth, StrategyCacheStickyBalanced, prefixHash, policy)
 		}
 		if len(apiKeyCands) > 0 {
-			return m.pickCandidateWithAffinity(workspaceID, scopeKey, apiKeyCands, StrategyCacheStickyBalanced, prefixHash, policy)
+			return m.pickCandidateWithAffinity(workspaceID, userID, scopeKey, apiKeyCands, StrategyCacheStickyBalanced, prefixHash, policy)
 		}
-		return m.pickCandidateWithAffinity(workspaceID, scopeKey, allOAuth, StrategyCacheStickyBalanced, prefixHash, policy)
+		return m.pickCandidateWithAffinity(workspaceID, userID, scopeKey, allOAuth, StrategyCacheStickyBalanced, prefixHash, policy)
 	}
 	if strategy == StrategyCacheStickyBalanced {
 		softCap := policy.SoftBalanceCapPct
@@ -1451,7 +1511,7 @@ func (m *Manager) pickCandidateWithAffinity(
 
 		if policy.ManagedPromptCaching && prefixHash != "" {
 			now := m.now()
-			stickyKey := workspaceID + "|" + scopeKey + "|" + prefixHash
+			stickyKey := workspaceID + "|" + userID + "|" + scopeKey + "|" + prefixHash
 			m.mu.Lock()
 			entry, hasEntry := m.sticky[stickyKey]
 			if hasEntry && now.Before(entry.expiresAt) {

@@ -121,12 +121,20 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 	h.applyOrgAuditOverrides(orgCfg, rc)
 	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
 
+	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
 	target, err := h.resolveDecision(r.Context(), r.Header, rc, req, providerKey, hasProviderKey, orgID, orgCfg)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
 	}
 	rc.Provider = target.providerID
+	if apiErr := h.routedModelACLFor(rc, target.upstreamModel); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
+	}
 	req.SetUpstreamModel(target.upstreamModel)
 	// The checks on the request read what the decision model reads: the state
 	// or input, each question's id or name, type and instructions, and every

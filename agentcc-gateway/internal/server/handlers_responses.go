@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -47,6 +48,15 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Minimal parse to extract model and stream flag.
+	var topKeys map[string]json.RawMessage
+	if err := json.Unmarshal(body, &topKeys); err == nil {
+		for k := range topKeys {
+			if k != "model" && strings.EqualFold(k, "model") {
+				models.WriteError(w, models.ErrBadRequest("invalid_request", "ambiguous model field"))
+				return
+			}
+		}
+	}
 	var req models.ResponsesRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))

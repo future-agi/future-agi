@@ -4,11 +4,12 @@ import requests as http_requests
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from requests.exceptions import HTTPError, InvalidHeader
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.viewsets import ModelViewSet
@@ -23,10 +24,15 @@ from agentcc.serializers.provider_credential import (
     AgentccProviderCredentialSerializer,
     AgentccProviderCredentialUpdateSerializer,
     ProviderConnectionTestResponseSerializer,
+    applies_api_path_prefix,
     unsupported_credential_keys,
     unsupported_credential_keys_message,
 )
-from agentcc.services.config_push import push_org_config
+from agentcc.services.config_push import (
+    error_log_fields,
+    extra_config_secret_fallback,
+    push_org_config,
+)
 from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.org_config_writer import lock_org
 from agentcc.services.provider_key_hint import (
@@ -835,6 +841,7 @@ class AgentccProviderCredentialViewSet(
             )
         api_key = None
         base_url = None
+        saved_base_url = None
         api_format = None
         api_path_prefix = None
         cred = None
@@ -892,6 +899,7 @@ class AgentccProviderCredentialViewSet(
                 fallback = extra_config_secret_fallback(cred.extra_config, decrypted)
                 api_key = decrypted.get("api_key") or fallback.get("api_key", "")
                 base_url = cred.base_url.rstrip("/") if cred.base_url else ""
+                saved_base_url = base_url
                 api_format = cred.api_format
                 api_path_prefix = (cred.extra_config or {}).get("api_path_prefix")
                 saved_models = (

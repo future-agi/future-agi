@@ -24,6 +24,8 @@ from django.core.exceptions import ValidationError
 from django.db import (
     DatabaseError,
     IntegrityError,
+    InterfaceError,
+    OperationalError,
     close_old_connections,
     connection,
     transaction,
@@ -391,7 +393,7 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.middleware.workspace_context import get_current_workspace
-from tfc.routers import uses_db
+from tfc.routers import primary_required, uses_db
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
@@ -8786,7 +8788,6 @@ class DownloadDatasetView(APIView):
             if refusal is not None:
                 return refusal
 
-        try:
             # Get all columns in the correct order
             _exp_sources = [
                 SourceChoices.EXPERIMENT.value,

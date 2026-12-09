@@ -1,4 +1,4 @@
-import { Box, Button, Typography } from "@mui/material";
+import { Box, Button } from "@mui/material";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
 import { Events, trackEvent } from "src/utils/Mixpanel";
@@ -34,11 +34,6 @@ const ProjectRightSection = ({ isObserve }) => {
       /> */}
       <Button
         variant="outlined"
-        size="large"
-        sx={{
-          color: "text.primary",
-          borderColor: "divider",
-        }}
         startIcon={<SvgColor src="/assets/icons/ic_docs_single.svg" />}
         component="a"
         href={
@@ -47,6 +42,7 @@ const ProjectRightSection = ({ isObserve }) => {
             : "https://docs.futureagi.com/docs/prototype/"
         }
         target="_blank"
+        rel="noopener noreferrer"
       >
         View Docs
       </Button>
@@ -67,13 +63,7 @@ const ProjectRightSection = ({ isObserve }) => {
             trackEvent(Events.newProjectClicked);
           }}
         >
-          <Typography
-            typography="s1"
-            color="inherit"
-            fontWeight={"fontWeightSemiBold"}
-          >
-            {!isObserve ? `Add Prototype` : `Add Project`}
-          </Typography>
+          {!isObserve ? "Add Prototype" : "Add Project"}
         </Button>
       )}
       <NewProjectDrawer open={open} onClose={() => setOpen(false)} />

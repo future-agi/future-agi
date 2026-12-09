@@ -32,37 +32,47 @@ function renderDialog(props = {}) {
   );
 }
 
-describe("AddPoolAccountDialog (Vorflex OAuth-First)", () => {
+describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
   beforeEach(() => {
     mockPost.mockReset();
     mockPost.mockResolvedValue({ data: { id: "pool_1" } });
   });
 
-  it("defaults Anthropic to OAuth Subscription (Recommended), never API Key", () => {
+  it("renders minimal 2-step OAuth sign-in with ZERO API key tab or input", () => {
     renderDialog({ initialProvider: "anthropic" });
-    const oauthTab = screen.getByTestId("pool-tab-oauth2");
-    const apiTab = screen.getByTestId("pool-tab-api-key");
-    expect(oauthTab).toHaveAttribute("aria-selected", "true");
-    expect(apiTab).toHaveAttribute("aria-selected", "false");
-    expect(screen.getByTestId("pool-start-oauth-btn")).toHaveTextContent(
-      "Continue with Anthropic OAuth",
+    expect(screen.getByText("Connect Claude (Pro / Max)")).toBeInTheDocument();
+    expect(screen.getByTestId("pool-scope-option-workspace_pool")).toHaveTextContent(
+      "Team Shared Pool",
     );
+    expect(screen.getByTestId("pool-scope-option-personal")).toHaveTextContent(
+      "Personal (Only me)",
+    );
+    expect(screen.getByTestId("pool-start-oauth-btn")).toHaveTextContent(
+      "Continue to Claude Sign-In ↗",
+    );
+    // Strictly zero API key tabs or inputs
+    expect(screen.queryByTestId("pool-tab-api-key")).toBeNull();
+    expect(screen.queryByTestId("pool-api-key-input")).toBeNull();
+    expect(screen.queryByText(/Add API Key/i)).toBeNull();
   });
 
-  it("defaults API-key-only providers (DeepSeek) to API Key and disables OAuth tab", () => {
+  it("falls back to first OAuth provider if an API-key-only provider id is passed", () => {
     renderDialog({ initialProvider: "deepseek" });
-    const oauthTab = screen.getByTestId("pool-tab-oauth2");
-    const apiTab = screen.getByTestId("pool-tab-api-key");
-    expect(oauthTab).toBeDisabled();
-    expect(apiTab).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Connect Claude (Pro / Max)")).toBeInTheDocument();
+    expect(screen.queryByTestId("pool-api-key-input")).toBeNull();
   });
 
-  it("submits CLI / OAuth token with auth_type=oauth and oauth_access_token", async () => {
+  it("expands Terminal / CLI section with omega auth login command and submits CLI OAuth token", async () => {
     renderDialog({ initialProvider: "anthropic" });
+    fireEvent.click(screen.getByTestId("toggle-cli-connect-btn"));
+    expect(screen.getByTestId("pool-cli-command")).toHaveTextContent(
+      "omega auth login claude",
+    );
+
     fireEvent.change(screen.getByTestId("pool-oauth-access-token-input"), {
       target: { value: "oa_setup_token_secret_123" },
     });
-    fireEvent.click(screen.getByTestId("pool-submit-btn"));
+    fireEvent.click(screen.getByTestId("pool-submit-cli-token-btn"));
 
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith(
@@ -77,11 +87,14 @@ describe("AddPoolAccountDialog (Vorflex OAuth-First)", () => {
     });
   });
 
-  it("saves Workspace OAuth App client_id via /agentcc/account-pools/oauth/client-config", async () => {
+  it("saves Custom OAuth Client via /agentcc/account-pools/oauth/client-config and resets on provider switch", async () => {
     renderDialog({ initialProvider: "anthropic" });
     fireEvent.click(screen.getByTestId("toggle-oauth-client-config-btn"));
     fireEvent.change(screen.getByTestId("pool-oauth-client-id-input"), {
       target: { value: "cid-anthropic-team-42" },
+    });
+    fireEvent.change(screen.getByTestId("pool-oauth-client-secret-input"), {
+      target: { value: "sec-temp-1" },
     });
     fireEvent.click(screen.getByTestId("save-oauth-client-config-btn"));
 
@@ -95,5 +108,12 @@ describe("AddPoolAccountDialog (Vorflex OAuth-First)", () => {
         expect.any(Object),
       );
     });
+
+    // Switch provider -> Client ID & Secret reset cleanly
+    fireEvent.change(screen.getByTestId("pool-provider-select"), {
+      target: { value: "openai" },
+    });
+    expect(screen.getByTestId("pool-oauth-client-id-input")).toHaveValue("");
+    expect(screen.getByTestId("pool-oauth-client-secret-input")).toHaveValue("");
   });
 });

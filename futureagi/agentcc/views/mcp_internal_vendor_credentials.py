@@ -5,6 +5,7 @@ import json
 
 from django.views.decorators.csrf import csrf_exempt
 
+from agentcc.services import managed_connector_catalog as managed_catalog
 from agentcc.services import mcp_vendor_credentials as vendor
 from agentcc.services.mcp_upstream_oauth import internal_secret
 from agentcc.services.mcp_vendor_http import VendorUnavailable
@@ -27,6 +28,9 @@ def vendor_credential(request):
         body = json.loads(request.body)
     except (ValueError, UnicodeError):
         body = None
+    if isinstance(body, dict) and body.get("vendor") == "futureagi_managed":
+        payload, status = managed_catalog.resolve_gateway_managed_credential(body)
+        return _json(payload, status=status)
     if not vendor.valid_request(body):
         return _json({"error": "invalid_request"}, status=400)
     try:

@@ -733,3 +733,9 @@ def persist_ephemeral_diagnostics(
         "finished_at": finished_iso,
         "cleaned_at": cleaned_iso,
     }
+
+
+def redact_log_text(text: str, secret_fragments=()) -> str:
+    """Redact known secret values and credential patterns from log text."""
+    fragments = _secret_fragments(secret_fragments) if secret_fragments else ()
+    return _redact(text, fragments)

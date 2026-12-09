@@ -1570,7 +1570,11 @@ class TestExecutor:
 
                 if simulator_id:
                     try:
-                        simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                        simulator_agent = SimulatorAgent.no_workspace_objects.get(
+                            id=simulator_id,
+                            organization=run_test.organization,
+                            deleted=False,
+                        )
                     except SimulatorAgent.DoesNotExist:
                         logger.warning(
                             f"Simulator agent not found: {simulator_id}, using default"

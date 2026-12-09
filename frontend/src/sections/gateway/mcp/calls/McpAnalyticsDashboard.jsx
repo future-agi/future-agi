@@ -498,10 +498,15 @@ export default function McpAnalyticsDashboard({
     gatewayId,
     { range, scope, connectorId },
   );
+  const { data: allAppsData } = useMcpAnalytics(gatewayId, {
+    range,
+    scope,
+    connectorId: "",
+  });
 
   const connectorOptions = useMemo(() => {
     const map = new Map();
-    for (const app of data?.apps || []) {
+    for (const app of allAppsData?.apps || data?.apps || []) {
       const id = String(app.connector_id || app.id || "");
       if (id) map.set(id, { id, name: app.name || app.connector_name || id });
     }
@@ -509,7 +514,7 @@ export default function McpAnalyticsDashboard({
       map.set(connectorId, { id: connectorId, name: connectorId });
     }
     return Array.from(map.values());
-  }, [data?.apps, connectorId]);
+  }, [allAppsData?.apps, data?.apps, connectorId]);
 
   const isEmpty =
     !isLoading &&

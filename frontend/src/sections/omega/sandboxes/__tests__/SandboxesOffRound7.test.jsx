@@ -19,7 +19,7 @@ import { SELF_HOST_DOCS } from "src/sections/omega/hub/components/UploadsUnavail
 import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
 import { OmegaError } from "src/sections/omega/shared/omegaStates";
 import ThemeProvider from "src/theme";
-import { palette, primary as brandPurple } from "src/theme/palette";
+import { palette } from "src/theme/palette";
 
 import { createSandboxesApi } from "../api/sandboxesApi";
 import { SandboxesApiProvider } from "../api/SandboxesApiContext";
@@ -626,9 +626,8 @@ describe("Fix 3: the off state's buttons keep their look", () => {
       const primary = within(state).getByRole("button", {
         name: "Copy request for your deployment admin",
       });
-      // Dark mode's DS primary token is near-white, so the main button
-      // keeps the brand purple there (theme button override).
-      const fill = mode === "dark" ? brandPurple : LIGHT.primary;
+      // DS D1: light uses #7857FC (LIGHT.primary), dark uses #EFEFF1 (DARK.primary).
+      const fill = mode === "dark" ? DARK.primary : LIGHT.primary;
       expect(primary).toHaveClass("MuiButton-contained");
       expect(getComputedStyle(primary).backgroundColor).toBe(rgb(fill.main));
       const rules = rulesFor(emotionClass(primary));

@@ -60,6 +60,7 @@ from simulate.services.github_app_tenancy import (
     PRIVATE_GITHUB_UNAVAILABLE_MESSAGE,
     platform_github_app_refused,
 )
+from simulate.services.harness_credentials import ANY_WORKSPACE
 from simulate.services.hosted_harness import (
     APPROVED_DESIGN_NOT_USED,
     APPROVED_DESIGN_NOT_USED_MESSAGE,

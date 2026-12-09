@@ -84,7 +84,7 @@ def _cluster(
 ):
     """Cluster fixture with every field _build_issue_description reads."""
     return SimpleNamespace(
-        project_id=project_id,
+        project_id=PROJECT_ID,
         cluster_id=cluster_id,
         priority=priority,
         unique_traces=unique_traces,
@@ -96,7 +96,6 @@ def _cluster(
         source=source,
         eval_target_type=eval_target_type,
         eval_config_id=eval_config_id,
-        project_id=PROJECT_ID,
     )
 
 

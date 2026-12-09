@@ -62,8 +62,8 @@ def gcp_marketplace_verify_token(request):
             body = request.body.decode("utf-8")
             parsed = urllib.parse.parse_qs(body)
             token = parsed.get("x-gcp-marketplace-token", [None])[0]
-        except Exception as parse_error:
-            return _gm.bad_request(f"Invalid form data: {str(parse_error)}")
+        except Exception:
+            return _gm.bad_request("Invalid form data.")
 
         if not token:
             return _gm.bad_request("Missing GCP Marketplace token")
@@ -95,9 +95,9 @@ def gcp_marketplace_verify_token(request):
 
         return HttpResponseRedirect(redirect_url)
 
-    except Exception as e:
+    except Exception:
         logger.exception("gcp_marketplace_verify_token_failed")
-        return _gm.bad_request(f"Token verification failed: {str(e)}")
+        return _gm.bad_request("Token verification failed.")
 
 
 @swagger_auto_schema(
@@ -134,6 +134,6 @@ def gcp_marketplace_signup(request):
         )
     except ValueError as e:
         return _gm.bad_request(str(e))
-    except Exception as e:
+    except Exception:
         logger.exception("gcp_marketplace_signup_failed")
-        return _gm.bad_request(f"Signup failed: {str(e)}")
+        return _gm.bad_request("Signup failed. Please try again.")

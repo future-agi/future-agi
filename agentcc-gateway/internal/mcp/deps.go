@@ -70,9 +70,10 @@ type Deps struct {
 	ResultShaper      ResultShaper      // [identity]
 	ToolStats         ToolStatsObserver // [discard]
 	Builtins          *BuiltinRegistry  // [empty]
-	VendorCredentials VendorCredentials // [none] (the credential resolver's vendor_end_user)
-	Memory            Memory            // [none]
-	Terms             TermsSource       // [none]
+	VendorCredentials VendorCredentials      // [none] (the credential resolver's vendor_end_user)
+	Memory            Memory                 // [none]
+	Terms             TermsSource            // [none]
+	ToolPrices        *ManagedToolPriceTable // [nil: priceMeta/reserveCredits are no-ops]
 }
 
 // Dialer opens upstream connections (the probe step installs the SSRF guard).

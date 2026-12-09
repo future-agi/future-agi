@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -99,11 +98,10 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Extract API key for auth.
-	rawKey := ""
-	if authHeader := r.Header.Get("Authorization"); authHeader != "" && strings.HasPrefix(authHeader, "Bearer ") {
-		rawKey = authHeader[7:]
-	}
+	// Extract API key for auth: prefer the same header key KeyAuth checked (Bearer / x-api-key)
+	// before falling back to ?api_key=, and if KeyAuth already authenticated a key on this request,
+	// require the realtime key to match it so a caller cannot bypass KeyAuth's IP/scope checks.
+	rawKey := middleware.RequestAPIKey(r)
 	if rawKey == "" {
 		rawKey = r.URL.Query().Get("api_key")
 	}
@@ -130,6 +128,10 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 			http.Error(w, `{"error":{"message":"Invalid API key","type":"authentication_error"}}`, http.StatusUnauthorized)
 			return
 		}
+		if gateID, hasGateID := middleware.KeyIdentity(r.Context()); hasGateID && gateID.KeyID != "" && apiKey.ID != gateID.KeyID {
+			models.WriteError(w, models.ErrUnauthorized("Realtime API key must match the authenticated request key"))
+			return
+		}
 		if id, ok := apiKey.Metadata["org_id"]; ok && id != "" {
 			orgID = id
 		}
@@ -141,6 +143,10 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		// provider build is for the release that ships a realtime provider.
 		if apiKey.KeyType != "internal" && !middleware.IsLicenseAuthorized(r.Context()) {
 			models.WriteError(w, models.ErrForbidden(fmt.Sprintf("model %q is not available for this API key", model)))
+			return
+		}
+		if !apiKey.CanAccessModel(model) {
+			models.WriteError(w, models.ErrForbidden(fmt.Sprintf("model %q is not allowed for this API key", model)))
 			return
 		}
 	}

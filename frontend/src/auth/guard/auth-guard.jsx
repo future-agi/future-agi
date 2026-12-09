@@ -1,13 +1,19 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { useState, useEffect, useCallback, useRef } from "react";
+import axios from "axios";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Typography from "@mui/material/Typography";
 
+import { HOST_API } from "src/config-global";
 import { paths } from "src/routes/paths";
 import { useRouter } from "src/routes/hooks";
 
 import { SplashScreen } from "src/components/loading-screen";
 
 import { useAuthContext } from "../hooks";
+import { useAuthRedirectParams } from "../auth-url-intake";
 import { useOrganization } from "src/contexts/OrganizationContext";
 // Ad-platform signup conversions are disabled; Google Analytics loads from
 // src/utils/googleAnalytics.js. To restore them, uncomment these imports and
@@ -42,11 +48,14 @@ AuthGuard.propTypes = {
 function Container({ children }) {
   const router = useRouter();
 
-  const { authenticated, method, user, initialize } = useAuthContext();
+  const { authenticated, method, user, initialize, logout } = useAuthContext();
   const postLoginPath = usePostLoginPath();
 
   const [checked, setChecked] = useState(false);
+  const [handoffError, setHandoffError] = useState(null);
   const hydrateAttempted = useRef(false);
+  const redeemAttempted = useRef(false);
+  const redirectParams = useAuthRedirectParams();
 
   const {
     currentOrganizationName,
@@ -55,37 +64,88 @@ function Container({ children }) {
   } = useOrganization();
 
   const check = useCallback(() => {
-    const queryParams = new URLSearchParams(location.search);
-    const sso_token =
-      queryParams.get("sso_token") || queryParams.get("access_token");
-    const refreshToken = queryParams.get("refresh_token");
-    const isNewOAuthUser = queryParams.get("is_new_user") === "true";
-    const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
-
     if (!authenticated) {
-      if (sso_token) {
-        if (refreshToken) {
-          localStorage.setItem("refreshToken", refreshToken);
+      const handoffCode = redirectParams.get("code");
+      const handoffKind = redirectParams.get("kind");
+      if (
+        handoffCode &&
+        (handoffKind === "sso" || handoffKind === "saml")
+      ) {
+        if (redeemAttempted.current) {
+          return;
         }
-        localStorage.setItem("accessToken", sso_token);
+        redeemAttempted.current = true;
+        const isNewOAuthUser = redirectParams.get("is_new_user") === "true";
+        const samlNextParam =
+          handoffKind === "saml" ? redirectParams.get("next") : null;
+        redirectParams.clear();
+        try {
+          const url = new URL(window.location.href);
+          [
+            "code",
+            "kind",
+            "state",
+            "sso_token",
+            "access_token",
+            "refresh_token",
+            "access",
+            "refresh",
+          ].forEach((k) => url.searchParams.delete(k));
+          window.history.replaceState(
+            window.history.state,
+            "",
+            url.pathname + url.search + url.hash,
+          );
+        } catch {
+          // Ignore history.replaceState failures in restricted contexts.
+        }
+        axios
+          .post(
+            `${HOST_API}/accounts/handoff/redeem/`,
+            { code: handoffCode, kind: handoffKind },
+            {
+              headers: { "Content-Type": "application/json" },
+              withCredentials: true,
+            },
+          )
+          .then((res) => {
+            const access = res?.data?.access;
+            const refresh = res?.data?.refresh;
+            if (typeof access !== "string" || !access) {
+              setHandoffError("refused");
+              return;
+            }
+            if (typeof refresh === "string" && refresh) {
+              localStorage.setItem("refreshToken", refresh);
+            }
+            localStorage.setItem("accessToken", access);
+            if (isNewOAuthUser) {
+              localStorage.setItem("isNewOAuthSignup", "1");
+              localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
+            }
+            if (samlNextParam) {
+              const safeNext = safeInAppPath(samlNextParam);
+              if (safeNext) {
+                sessionStorage.setItem("fai_saml_next", safeNext);
+              }
+            }
+            const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
+            if (returnTo) {
+              localStorage.setItem("initial-render", "done");
+              localStorage.removeItem("redirectUrl");
+              window.location.href = returnTo;
+            } else {
+              localStorage.removeItem("redirectUrl");
+              window.location.href = window.location.pathname;
+            }
+          })
+          .catch((err) => {
+            setHandoffError(err?.response ? "refused" : "unreachable");
+          });
+        return;
+      }
 
-        if (isNewOAuthUser) {
-          localStorage.setItem("isNewOAuthSignup", "1");
-          localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
-        }
-        // if (newOrg) {
-        //   // redirect to onboarding page
-        //   window.location.href = "/auth/jwt/setup-org";
-        // } else {
-        if (returnTo) {
-          localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
-          window.location.href = returnTo;
-        } else {
-          localStorage.removeItem("redirectUrl");
-          window.location.href = window.location.pathname;
-        }
-        // }
+      if (redeemAttempted.current) {
         return;
       }
 
@@ -118,7 +178,7 @@ function Container({ children }) {
       }
       setChecked(true);
     }
-  }, [authenticated, method, router, initialize]);
+  }, [authenticated, method, router, initialize, redirectParams]);
 
   useEffect(() => {
     check();
@@ -240,6 +300,47 @@ function Container({ children }) {
     currentOrganizationDisplayName,
     router,
   ]);
+
+  if (handoffError) {
+    return (
+      <Box
+        role="alert"
+        sx={{
+          minHeight: "100vh",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 1.5,
+          px: 2,
+          textAlign: "center",
+        }}
+      >
+        <Typography component="h1" typography="m1" color="text.primary">
+          We couldn&apos;t finish signing you in
+        </Typography>
+        <Typography typography="s1" color="text.secondary" sx={{ maxWidth: 420 }}>
+          {handoffError === "unreachable"
+            ? "We couldn't reach FutureAGI to finish signing you in. Check your connection and sign in again."
+            : "This sign-in attempt timed out or was already used. Sign in again to continue."}
+        </Typography>
+        <Button
+          variant="contained"
+          color="primary"
+          onClick={async () => {
+            try {
+              await logout?.();
+            } catch {
+              // Ignore logout errors before navigating to login.
+            }
+            window.location.href = loginPaths[method];
+          }}
+        >
+          Sign in again
+        </Button>
+      </Box>
+    );
+  }
 
   // Keep the splash up through the redirect check instead of a blank frame.
   if (!checked) {

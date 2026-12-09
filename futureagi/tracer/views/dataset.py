@@ -4,6 +4,7 @@ import uuid
 from copy import copy
 
 import structlog
+from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection, transaction
 from django.db.models import Max, Q

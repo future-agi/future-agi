@@ -1,18 +1,36 @@
 package anthropicfmt
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+)
 
 // ExtractMinimalRequest extracts model, stream flag, and max_tokens presence from an Anthropic request body.
+// It uses exact-key lookup for "model" and rejects case-folded duplicates (e.g. "Model" alongside "model")
+// so ACL checks and upstream dispatch can never disagree on the model name.
 func ExtractMinimalRequest(reqBody []byte) (model string, stream bool, hasMaxTokens bool, err error) {
-	var m struct {
-		Model     string           `json:"model"`
-		Stream    bool             `json:"stream"`
-		MaxTokens *json.RawMessage `json:"max_tokens"`
-	}
-	if err := json.Unmarshal(reqBody, &m); err != nil {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(reqBody, &top); err != nil {
 		return "", false, false, err
 	}
-	return m.Model, m.Stream, m.MaxTokens != nil, nil
+	for k := range top {
+		if k != "model" && strings.EqualFold(k, "model") {
+			return "", false, false, errors.New("ambiguous model field")
+		}
+	}
+	if rawModel, ok := top["model"]; ok {
+		if err := json.Unmarshal(rawModel, &model); err != nil {
+			return "", false, false, err
+		}
+	}
+	if rawStream, ok := top["stream"]; ok {
+		if err := json.Unmarshal(rawStream, &stream); err != nil {
+			return "", false, false, err
+		}
+	}
+	_, hasMaxTokens = top["max_tokens"]
+	return model, stream, hasMaxTokens, nil
 }
 
 // ExtractTextFromMessages extracts text content from an Anthropic messages request for guardrail inspection.

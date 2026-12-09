@@ -38,6 +38,7 @@ function keptClaims(claims) {
     "role",
     "products",
     "rollout_epoch",
+    "auth_method",
   ]) {
     if (claims?.[name] !== undefined) kept[name] = claims[name];
   }

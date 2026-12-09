@@ -15,6 +15,10 @@ export function assertTriggerBudgetContract(route) {
     return;
   }
   const budgets = route.budgets;
+  if (route.body !== "json" && route.body !== "none")
+    throw new Error(
+      "Signed triggers must use json or none body class (never bundle).",
+    );
   if (
     route.rate !== "trigger-ingress" ||
     !budgets ||

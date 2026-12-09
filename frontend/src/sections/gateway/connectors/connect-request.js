@@ -18,11 +18,19 @@ const hasControlCharacter = (value) =>
 // too so this file keeps no imports.
 const SIGN_IN_KINDS = new Set(["oauth", "oauth2", "mcp_oauth"]);
 const isSignIn = (credential) => SIGN_IN_KINDS.has(credential?.kind);
+const isManagedVendor = (credential) =>
+  credential?.kind === "managed_vendor" ||
+  credential?.managed_by_platform === true;
 
 // Whether a provider's credential is a key the admin stores now (one shared
-// secret for the org); "none" needs nothing, and a sign-in takes no key.
+// secret for the org); "none" and "managed_vendor" need nothing, and a sign-in
+// takes no key.
 export function needsKey(credential) {
-  return credential?.mode === "shared" && !isSignIn(credential);
+  return (
+    credential?.mode === "shared" &&
+    !isSignIn(credential) &&
+    !isManagedVendor(credential)
+  );
 }
 
 // The key parts the card declares beyond one key. A part each customer sets
@@ -177,6 +185,9 @@ export function addRequestBody(
   const body = { provider: provider.id, url_variables: urlVariables };
   if (extra?.connectionScope) {
     body.connection_scope = extra.connectionScope;
+  }
+  if (isManagedVendor(provider.credential)) {
+    return body;
   }
   if (isSignIn(provider.credential)) {
     if (mode) body.mode = mode;

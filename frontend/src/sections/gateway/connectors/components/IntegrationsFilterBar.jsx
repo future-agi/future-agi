@@ -424,6 +424,48 @@ export default function IntegrationsFilterBar({
         </Box>
       </Box>
 
+      {/* Auth-mode filter pills: All | Instant Managed | 1-Click OAuth | API Key */}
+      <Box
+        role="group"
+        aria-label="Auth mode"
+        data-testid="auth-mode-filter-bar"
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 0.75,
+        }}
+      >
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          fontWeight={500}
+          sx={{ mr: 0.5 }}
+        >
+          Auth
+        </Typography>
+        {[
+          { id: null, label: "All" },
+          { id: "managed_vendor", label: "Instant Managed" },
+          { id: "oauth", label: "1-Click OAuth" },
+          { id: "api_key", label: "API Key" },
+        ].map((item) => {
+          const selected = (filters.auth || null) === item.id;
+          return (
+            <CategoryPill
+              key={item.id ?? "all"}
+              label={item.label}
+              selected={selected}
+              onClick={() =>
+                set({
+                  auth: item.id === null ? null : selected ? null : item.id,
+                })
+              }
+            />
+          );
+        })}
+      </Box>
+
       {/* Modern pill category filter strip */}
       <Box
         role="group"

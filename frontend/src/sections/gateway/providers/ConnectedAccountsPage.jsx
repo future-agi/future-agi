@@ -1,9 +1,13 @@
 import React, { useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
 import Box from "@mui/material/Box";
+import Link from "@mui/material/Link";
 import Stack from "@mui/material/Stack";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
+
+import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
 
 import { GatewayPageFrame } from "../components/frame";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
@@ -11,7 +15,7 @@ import AccountPoolsAnalyticsTab from "./AccountPoolsAnalyticsTab";
 import AccountPoolsPanel from "./AccountPoolsPanel";
 
 const PAGE_TABS = [
-  { id: "accounts", label: "Connected Accounts" },
+  { id: "accounts", label: "OAuth Accounts" },
   { id: "usage", label: "Usage & Logs" },
 ];
 
@@ -79,7 +83,22 @@ export default function ConnectedAccountsPage() {
     <GatewayPageFrame
       adminNotice
       title="Connected Accounts"
-      description="Connect and balance your team's AI accounts with automatic prompt-cache affinity and rate-limit failover."
+      description={
+        <>
+          Connect your team&apos;s AI subscriptions via OAuth. Looking to add API
+          keys? Go to{" "}
+          <Link
+            component={RouterLink}
+            href={paths.dashboard.gateway.providers}
+            underline="hover"
+            color="primary.main"
+            fontWeight={600}
+            data-testid="accounts-to-providers-link"
+          >
+            Providers (BYOK) →
+          </Link>
+        </>
+      }
       testId="gateway-connected-accounts-page"
     >
       <Stack spacing={2.5}>

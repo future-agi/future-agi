@@ -56,18 +56,12 @@ import {
 } from "./OffActions";
 import OffDiagnostic from "./OffDiagnostic";
 
-// The guide opens in a new tab; the pointer can still be over the primary on
-// return. Keep the resting fill under it instead of the grey hover fill.
-const restingFill = (theme) =>
-  theme.palette.mode === "light"
-    ? theme.palette.grey[800]
-    : theme.palette.common.white;
-const primarySx = (theme) => ({
+// Keep focus ring and icon gap while letting the theme own the DS D1 primary
+// resting and hover fills.
+const primarySx = {
   ...focusRing,
   ...endIconGap,
-  backgroundColor: restingFill(theme),
-  "&:hover": { backgroundColor: restingFill(theme), boxShadow: "none" },
-});
+};
 
 const arrow = <Iconify icon="solar:arrow-right-up-linear" width={14} />;
 const docsProps = {

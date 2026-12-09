@@ -24,6 +24,7 @@ from agentcc.models.hosted_connect import (
     AgentccEndUserConnectLink,
     AgentccHostedConnectSettings,
 )
+from agentcc.models.managed_tool_price_rate import ManagedToolPriceRate
 from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
 from agentcc.models.mcp_approval import AgentccMCPApproval
 from agentcc.models.mcp_cleanup_receipt import AgentccMCPCleanupReceipt
@@ -99,6 +100,7 @@ __all__ = [
     "AgentccRequestAttempt",
     "AgentccRequestOutcome",
     "AgentccManagedUpstreamKey",
+    "ManagedToolPriceRate",
     "AgentccOrgConfig",
     "AgentccCapActivation",
     "AgentccCapPolicyRevision",

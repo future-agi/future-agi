@@ -18,12 +18,7 @@ export function ConnectionScopeBadge({
   size = "small",
   testId,
 }) {
-  const theme = useTheme();
   const isPersonal = scope === CONNECTION_SCOPES.PERSONAL;
-  const isDark = theme.palette.mode === "dark";
-  const accent = isPersonal
-    ? theme.palette.primary.main
-    : theme.palette.info.main;
   const label = isPersonal
     ? ownerLabel && ownerLabel !== "Only you"
       ? `Personal · ${ownerLabel}`
@@ -42,16 +37,10 @@ export function ConnectionScopeBadge({
         py: size === "medium" ? 0.35 : 0.2,
         borderRadius: 99,
         border: "1px solid",
-        borderColor: alpha(accent, isDark ? 0.38 : 0.28),
-        bgcolor: alpha(accent, isDark ? 0.14 : 0.08),
-        color: isPersonal
-          ? isDark
-            ? theme.palette.primary.light
-            : theme.palette.primary.dark
-          : isDark
-            ? theme.palette.info.light
-            : theme.palette.info.dark,
-        fontSize: size === "medium" ? 12 : 11,
+        borderColor: "status.neutral.border",
+        bgcolor: "status.neutral.bg",
+        color: "status.neutral.fg",
+        typography: size === "medium" ? "s1" : "s3",
         fontWeight: 600,
         lineHeight: 1.35,
         whiteSpace: "nowrap",
@@ -250,13 +239,12 @@ export default function ConnectionScopePicker({
                     px: 0.75,
                     py: 0.15,
                     borderRadius: 0.75,
-                    fontSize: 10.5,
+                    typography: "s3",
                     fontWeight: 600,
-                    bgcolor: alpha(
-                      theme.palette.success.main,
-                      isDark ? 0.16 : 0.1,
-                    ),
-                    color: isDark ? "success.light" : "success.dark",
+                    border: "1px solid",
+                    borderColor: "status.neutral.border",
+                    bgcolor: "status.neutral.bg",
+                    color: "status.neutral.fg",
                   }}
                 >
                   Recommended default

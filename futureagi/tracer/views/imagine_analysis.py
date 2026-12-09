@@ -222,7 +222,6 @@ class ImagineAnalysisView(APIView):
                     org_id=str(org.id),
                     project_id=str(saved_view.project_id),
                     prompt=widget["prompt"],
-                    project_id=str(saved_view.project_id),
                 )
                 # Do not overwrite a result saved before dispatch returned.
                 bound_analysis.filter(workflow_id=workflow_id, status="pending").update(

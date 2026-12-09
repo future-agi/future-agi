@@ -13,6 +13,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from tfc.constants.roles import OrganizationRoles
 from ee.falcon_ai.credential_responses import (
     FalconCredentialAPIView,
     credential_auth_required_response,
@@ -880,6 +881,7 @@ class MCPConnectorOAuthCallbackView(APIView):
         # the user can manually trigger discovery from the UI. A server whose
         # tool list is not a connector answer is not verified, and the page
         # says so.
+        changed = False
         try:
             proxy = MCPConnectorProxy()
             result = proxy.discover_tools_sync(connector)

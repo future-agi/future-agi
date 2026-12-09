@@ -6,7 +6,8 @@ from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
@@ -26,8 +27,9 @@ from accounts.api_key_revocation import (
 )
 from accounts.authentication import allows_no_workspace
 from accounts.key_scopes import SCOPE_OBSERVE_READ
-from accounts.models import OrgApiKey
+from accounts.models import OrgApiKey, User
 from accounts.models.workspace import WorkspaceMembership
+from accounts.services.organization_access import is_organization_admin
 from accounts.permissions import RequiresIndependentAuth, RequiresPersonalKeySession
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,

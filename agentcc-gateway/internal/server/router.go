@@ -152,6 +152,10 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				original.RawQuery = r.URL.RawQuery
 				r.URL = &original
 			}
+			if hasUnsafePathParam(params) {
+				models.WriteError(w, models.ErrBadRequest("invalid_path_param", "Path parameter contains disallowed characters"))
+				return
+			}
 			dispatchParamRoute(route, w, r, params)
 		}
 		return
@@ -183,6 +187,10 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			if hasUnsafePathParam(params) {
+				models.WriteError(w, models.ErrBadRequest("invalid_path_param", "Path parameter contains disallowed characters"))
+				return
+			}
 			dispatchParamRoute(route, w, r, params)
 			return
 		}
@@ -204,6 +212,22 @@ func writeMethodNotAllowed(w http.ResponseWriter) {
 		Code:    "method_not_allowed",
 		Message: "Method not allowed for this endpoint",
 	})
+}
+
+// hasUnsafePathParam rejects decoded path parameters containing query/fragment
+// delimiters ('?', '#'), backslashes, or ASCII control characters so a crafted
+// encoded parameter (e.g. /v1/threads/runs%3F) can never alter the upstream URL
+// path or query string.
+func hasUnsafePathParam(params map[string]string) bool {
+	for _, v := range params {
+		for i := 0; i < len(v); i++ {
+			b := v[i]
+			if b == '?' || b == '#' || b == '\\' || b < 0x20 || b == 0x7f {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func dispatchParamRoute(route *paramRoute, w http.ResponseWriter, r *http.Request, params map[string]string) {

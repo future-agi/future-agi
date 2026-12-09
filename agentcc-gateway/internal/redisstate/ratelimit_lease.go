@@ -28,12 +28,16 @@ type ConcurrencyLimiter interface {
 // Returns 1 when the lease was taken, 0 when the key holds limit leases.
 var leaseAcquireScript = redis.NewScript(`
 local now = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[4])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
 if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
     return 0
 end
-redis.call('ZADD', KEYS[1], now + tonumber(ARGV[4]), ARGV[3])
-redis.call('PEXPIRE', KEYS[1], ARGV[4])
+redis.call('ZADD', KEYS[1], now + ttl, ARGV[3])
+local cur_pttl = redis.call('PTTL', KEYS[1])
+if cur_pttl < ttl then
+    redis.call('PEXPIRE', KEYS[1], ttl)
+end
 return 1
 `)
 

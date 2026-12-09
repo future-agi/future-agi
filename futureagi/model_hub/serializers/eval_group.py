@@ -3,7 +3,11 @@ from rest_framework import serializers
 from model_hub.models.eval_groups import EvalGroup
 from model_hub.schema.eval_group import PageType
 from tfc.utils.serializer_fields import JsonValueField
-from tracer.serializers.filters import StrictInputSerializer, filter_list_field
+from tracer.serializers.filters import (
+    StrictInputSerializer,
+    filter_list_field,
+    skill_filter_list_field,
+)
 
 
 class EvalGroupSerializer(serializers.ModelSerializer):

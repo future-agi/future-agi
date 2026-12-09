@@ -293,6 +293,13 @@ export function loadConfig(env = process.env) {
       1_024,
       10_485_760,
     ),
+    // Unauthenticated trigger-signature routes are capped tightly before EE verifies the signature.
+    maxTriggerBytes: boundedNumber(
+      env.OMEGA_MAX_TRIGGER_BYTES,
+      65_536,
+      1_024,
+      1_048_576,
+    ),
     // Routes whose manifest body class is `bundle` (project bundles and file
     // writes) may exceed the JSON cap.
     maxBundleBytes: boundedNumber(
@@ -300,6 +307,29 @@ export function loadConfig(env = process.env) {
       67_108_864,
       1_048_576,
       268_435_456,
+    ),
+    // Process-wide cap on concurrently buffered request bodies so trickled uploads cannot OOM the pod.
+    // Floor at maxBundleBytes so a single legal bundle upload is never rejected by the global cap.
+    maxBufferedBytes: Math.max(
+      boundedNumber(
+        env.OMEGA_MAX_BUNDLE_BYTES,
+        67_108_864,
+        1_048_576,
+        268_435_456,
+      ),
+      boundedNumber(
+        env.OMEGA_MAX_BUFFERED_BYTES,
+        268_435_456,
+        1_048_576,
+        1_073_741_824,
+      ),
+    ),
+    // Per-request deadline for receiving JSON/trigger request bodies (bundles use up to 120s).
+    bodyReadTimeoutMs: boundedNumber(
+      env.OMEGA_BODY_READ_TIMEOUT_MS,
+      30_000,
+      1_000,
+      120_000,
     ),
     // Bound session exchange and upstream connection establishment. The timer
     // is cleared as soon as upstream headers arrive, so an accepted SSE stream

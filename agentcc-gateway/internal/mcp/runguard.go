@@ -95,10 +95,14 @@ func runStopScopesOf(cc *CallContext) []string {
 	if primary == "" {
 		return nil
 	}
+	scopes := []string{primary}
 	if cc.Agent.RunID != "" && cc.Agent.RunID != primary {
-		return []string{primary, cc.Agent.RunID}
+		scopes = append(scopes, cc.Agent.RunID)
 	}
-	return []string{primary}
+	if cc.Agent.RootRunID != "" && cc.Agent.RootRunID != primary && cc.Agent.RootRunID != cc.Agent.RunID {
+		scopes = append(scopes, cc.Agent.RootRunID)
+	}
+	return scopes
 }
 
 // runOrgOf is the org a run is kept under, as the run budget keys it: the

@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"os"
@@ -299,9 +301,7 @@ func (s *Server) resolveAccountPoolCaller(r *http.Request) (accountpool.Caller, 
 	if userID == "" && key.Metadata != nil {
 		userID = strings.TrimSpace(key.Metadata["user_id"])
 	}
-	if userID == "" {
-		userID = strings.TrimSpace(key.Owner)
-	}
+	// Never fall back to editable display label key.Owner for personal account identity.
 	if userID == "" {
 		userID = key.ID
 	}
@@ -426,10 +426,8 @@ func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.Re
 		if key.Metadata != nil {
 			userID = strings.TrimSpace(key.Metadata["user_id"])
 		}
-		if userID == "" {
-			userID = strings.TrimSpace(key.Owner)
-		}
 	}
+	// Never fall back to editable display label key.Owner for personal account identity.
 	if userID == "" {
 		userID = id.KeyID
 	}
@@ -456,7 +454,7 @@ func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.Re
 		BaseURL: sel.Account.BaseURL,
 		Models:  sel.Account.Models,
 	}
-	cacheOrg := workspaceID + ":pool:" + sel.Account.ID
+	cacheOrg := poolProviderCacheOrg(workspaceID, sel.Account.ID, secret)
 	p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(cacheOrg, sel.Account.Provider, secret, tcfg)
 	if err != nil || p == nil {
 		return nil, "", false
@@ -479,4 +477,13 @@ func (h *Handlers) resolveAccountPoolProvider(ctx context.Context, rc *models.Re
 		}
 	}
 	return p, upstreamModel, true
+}
+
+// poolProviderCacheOrg builds a provider cache key that binds the account ID AND a
+// short SHA-256 fingerprint of the active secret so an in-flight request using an old
+// credential can never re-cache a stale provider after rotation. Prefix eviction on
+// workspaceID+":pool:"+accountID still invalidates all credential versions.
+func poolProviderCacheOrg(workspaceID, accountID, secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return workspaceID + ":pool:" + accountID + ":" + hex.EncodeToString(sum[:8])
 }

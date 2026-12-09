@@ -1,6 +1,7 @@
 import ast
 import difflib
 import json
+import re
 import time
 from collections import Counter
 from http import HTTPStatus
@@ -435,13 +436,19 @@ def validate_model_working(model_name, api_key, provider):
             response = litellm.completion(**arguments)
         else:
             if provider == "bedrock" or provider == "sagemaker":
+                aws_region = api_key.get("aws_region_name")
+                if not isinstance(aws_region, str) or not re.fullmatch(
+                    r"[a-z]{2}(?:-gov|-iso[a-z]*)?-[a-z]+-\d+",
+                    aws_region.strip(),
+                ):
+                    return Exception("Invalid AWS region name.")
                 response = _validated_completion(
                     provider,
                     **payload,
                     custom_llm_provider=provider,
                     aws_access_key_id=api_key["aws_access_key_id"],
                     aws_secret_access_key=api_key["aws_secret_access_key"],
-                    aws_region_name=api_key["aws_region_name"],
+                    aws_region_name=aws_region.strip(),
                 )
             elif provider == "azure":
                 # The tenant's endpoint, called through a guarded client

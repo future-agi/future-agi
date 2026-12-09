@@ -149,6 +149,10 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	rc.Model = req.Model
 	rc.Provider, _, _ = strings.Cut(req.Model, "/")
+	if apiErr := h.enforceKeyModelACL(r.Context(), rc); apiErr != nil {
+		videoError(w, apiErr)
+		return
+	}
 	// The checks on the request read its prompt (rc.PassThrough), as on every
 	// other API, and a check's rewrite of it goes into the job the provider
 	// gets.

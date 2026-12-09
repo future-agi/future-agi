@@ -1055,11 +1055,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 lambda: _safe_auto_create_queue_items_for_default_queues(
                     source_type, source_obj, success_labels, request.organization
                 )
-                transaction.on_commit(
-                    lambda: _safe_auto_complete_queue_items(
-                        source_type, source_obj, request.user
-                    )
+            )
+            transaction.on_commit(
+                lambda: _safe_auto_complete_queue_items(
+                    source_type, source_obj, request.user
                 )
+            )
 
         return self._gm.success_response(
             {

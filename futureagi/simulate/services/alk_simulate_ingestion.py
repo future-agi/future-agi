@@ -25,6 +25,10 @@ from django.utils import timezone
 
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.constants.hosted_harness import SCENARIO_KEY
+from simulate.utils.eval_summary import (
+    INCONCLUSIVE_OUTPUT,
+    NOT_APPLICABLE_OUTPUT,
+)
 from simulate.models import (
     AgentDefinition,
     AgentVersion,

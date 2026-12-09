@@ -33,31 +33,107 @@ const FORWARDED_RESPONSE_HEADERS = [
   "content-disposition",
 ];
 const NONE_BODY_TOLERANCE = 1_024;
+const DEFAULT_MAX_TRIGGER_BYTES = 65_536;
+const DEFAULT_BODY_READ_TIMEOUT_MS = 30_000;
 
 export class BodyRefused extends Error {}
+export class BodyBudgetExceeded extends Error {}
+export class BodyReadTimeout extends Error {}
+
+/** Process-wide byte budget for concurrently buffered request bodies. */
+export function createBodyBufferBudget(maxBytes) {
+  let inFlight = 0;
+  return {
+    get inFlight() {
+      return inFlight;
+    },
+    get maxBytes() {
+      return maxBytes;
+    },
+    tryReserve(bytes) {
+      if (bytes <= 0) return true;
+      if (inFlight + bytes > maxBytes) return false;
+      inFlight += bytes;
+      return true;
+    },
+    release(bytes) {
+      if (bytes <= 0) return;
+      inFlight = Math.max(0, inFlight - bytes);
+    },
+  };
+}
 
 function capFor(bodyClass, config) {
   if (bodyClass === "bundle") return config.maxBundleBytes;
+  if (bodyClass === "trigger")
+    return config.maxTriggerBytes ?? DEFAULT_MAX_TRIGGER_BYTES;
   if (bodyClass === "json") return config.maxBodyBytes;
   return NONE_BODY_TOLERANCE;
 }
 
 /** Read the request body by its class; `undefined` when nothing is forwarded. */
-export async function readBody(request, bodyClass, config) {
+export async function readBody(request, bodyClass, config, options = {}) {
   if (request.method === "GET" || request.method === "HEAD") return undefined;
   const limit = capFor(bodyClass, config);
   const declared = Number(request.headers["content-length"]);
   if (Number.isFinite(declared) && declared > limit)
     throw new BodyRefused("request body too large");
+  const budget = options.budget ?? null;
+  if (budget && Number.isFinite(declared) && declared > 0) {
+    if (budget.inFlight + declared > budget.maxBytes)
+      throw new BodyBudgetExceeded("in-flight body buffer budget exceeded");
+  }
+  const defaultTimeout =
+    bodyClass === "bundle"
+      ? Math.max(config.bodyReadTimeoutMs ?? DEFAULT_BODY_READ_TIMEOUT_MS, 120_000)
+      : (config.bodyReadTimeoutMs ?? DEFAULT_BODY_READ_TIMEOUT_MS);
+  const timeoutMs = options.timeoutMs ?? defaultTimeout;
   const chunks = [];
   let size = 0;
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > limit) throw new BodyRefused("request body too large");
-    chunks.push(chunk);
+  let reserved = 0;
+  let timedOut = false;
+  const releaseNow = () => {
+    if (budget && reserved > 0) {
+      budget.release(reserved);
+      reserved = 0;
+    }
+  };
+  let timer = null;
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      request.destroy(new BodyReadTimeout("request body read timed out"));
+    }, timeoutMs);
+    timer.unref?.();
   }
-  if (bodyClass === "none") return undefined;
-  return size === 0 ? undefined : Buffer.concat(chunks);
+  try {
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size > limit) throw new BodyRefused("request body too large");
+      if (budget && bodyClass !== "none") {
+        if (!budget.tryReserve(chunk.length))
+          throw new BodyBudgetExceeded("in-flight body buffer budget exceeded");
+        reserved += chunk.length;
+      }
+      chunks.push(chunk);
+    }
+  } catch (error) {
+    releaseNow();
+    if (timedOut) throw new BodyReadTimeout("request body read timed out");
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+  if (bodyClass === "none" || size === 0) {
+    releaseNow();
+    return undefined;
+  }
+  if (options.releaseRef) {
+    options.releaseRef.release = releaseNow;
+  } else {
+    releaseNow();
+  }
+  return Buffer.concat(chunks);
 }
 
 /**

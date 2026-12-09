@@ -24,6 +24,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { safeOAuthAuthorizationUrl } from "src/utils/oauth-redirect";
+import { HOST_API } from "src/config-global";
 import {
   listSkills,
   fetchConnectors,
@@ -2273,7 +2274,11 @@ export default function CustomizePanel() {
 
   // Listen for OAuth callback postMessage from popup
   useEffect(() => {
+    const apiOrigin = new URL(HOST_API || "/", window.location.origin).origin;
     const handler = async (event) => {
+      if (event.origin !== apiOrigin && event.origin !== window.location.origin) {
+        return;
+      }
       if (event.data?.type !== "falcon_oauth_callback") return;
       if (event.data.status !== "success") return;
 

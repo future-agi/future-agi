@@ -28,9 +28,11 @@ import {
 import {
   APP_STATUS,
   READINESS_STATUS,
+  appAuthBadge,
   appAuthText,
   appToolCount,
   categoryLabel,
+  hasStructuredAuthCapabilities,
   heldReason,
   currentProvider,
   searchMatch,
@@ -104,7 +106,13 @@ const rowStatus = (data) => {
     (isHeld(data) ? APP_STATUS.COMING_SOON : APP_STATUS.AVAILABLE)
   );
 };
-const authText = (app) => appAuthText(app).replace(/\bsign-in\b/gi, "Sign in");
+const authText = (app) => {
+  if (hasStructuredAuthCapabilities(app)) {
+    const badge = appAuthBadge(app);
+    if (badge) return badge.label;
+  }
+  return appAuthText(app).replace(/\bsign-in\b/gi, "Sign in");
+};
 const categoryText = (id) => categoryLabel(id);
 const byReadiness = (a, b) => (STATUS_ORDER[a] ?? 1) - (STATUS_ORDER[b] ?? 1);
 const VALUE_SEPARATOR = "\u0000";

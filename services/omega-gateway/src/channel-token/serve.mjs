@@ -13,7 +13,14 @@
 // `followChannel` keeping the binding in step with EE's renewals and refusals.
 import { decideProduct } from "../product-wall.mjs";
 import { decideIdentity, decideRoute } from "../routes.mjs";
-import { BodyRefused, forwardToEe, readBody } from "../upstream.mjs";
+import {
+  BodyBudgetExceeded,
+  BodyReadTimeout,
+  BodyRefused,
+  forwardToEe,
+  readBody,
+} from "../upstream.mjs";
+import { decideSessionOnly } from "../session-only.mjs";
 import {
   CHANNEL_TOKEN,
   CHANNEL_TOKEN_QUERY,
@@ -108,6 +115,8 @@ export async function serveChannelRequest({
   manifest,
   bindings,
   routeProducts,
+  sessionOnly,
+  bodyBudget,
   verified,
   refuse,
   limiter,
@@ -126,6 +135,10 @@ export async function serveChannelRequest({
   if (admitted.refusal) return refuse(admitted.refusal);
   const { token, binding } = admitted;
   const claims = binding.claims;
+  if (sessionOnly) {
+    const humanOnly = decideSessionOnly(decision.route, claims, sessionOnly);
+    if (humanOnly) return refuse(humanOnly);
+  }
   const identity = decideIdentity(decision, claims);
   if (!identity.allowed) {
     return refuse({
@@ -171,29 +184,40 @@ export async function serveChannelRequest({
       retryAfterSeconds: limit.retryAfterSeconds,
     });
   let body;
+  const releaseRef = { release: () => {} };
   try {
-    body = await readBody(request, decision.route.body, config);
+    body = await readBody(request, decision.route.body, config, {
+      budget: bodyBudget,
+      releaseRef,
+    });
   } catch (error) {
-    return refuse(
-      error instanceof BodyRefused
-        ? { status: 413, error: "request_body_too_large" }
-        : { status: 400, error: "request_body_unreadable" },
-    );
+    if (error instanceof BodyRefused)
+      return refuse({ status: 413, error: "request_body_too_large" });
+    if (error instanceof BodyBudgetExceeded)
+      return refuse({ status: 503, error: "omega_body_budget_exceeded" });
+    if (error instanceof BodyReadTimeout)
+      return refuse({ status: 408, error: "request_body_timeout" });
+    return refuse({ status: 400, error: "request_body_unreadable" });
   }
-  const result = await forwardToEe({
-    request,
-    response,
-    config,
-    fetchImpl: followChannel(fetchImpl, { bindings, token }),
-    context,
-    route: decision.route,
-    path: routePath,
-    search,
-    token: undefined,
-    body,
-    headers,
-    trackStream,
-  });
+  let result;
+  try {
+    result = await forwardToEe({
+      request,
+      response,
+      config,
+      fetchImpl: followChannel(fetchImpl, { bindings, token }),
+      context,
+      route: decision.route,
+      path: routePath,
+      search,
+      token: undefined,
+      body,
+      headers,
+      trackStream,
+    });
+  } finally {
+    releaseRef.release();
+  }
   if (result.error && !response.headersSent)
     refuse({ status: result.status, error: result.error });
 }

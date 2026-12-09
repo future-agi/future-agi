@@ -275,15 +275,12 @@ export default function UniversalMcpModal({
                 px: 0.9,
                 py: 0.2,
                 borderRadius: 99,
-                fontSize: 11,
+                typography: "s3",
                 fontWeight: 600,
                 border: "1px solid",
-                borderColor: alpha(theme.palette.primary.main, 0.35),
-                bgcolor: alpha(
-                  theme.palette.primary.main,
-                  isDark ? 0.16 : 0.08,
-                ),
-                color: isDark ? "primary.light" : "primary.dark",
+                borderColor: "status.neutral.border",
+                bgcolor: "status.neutral.bg",
+                color: "status.neutral.fg",
               }}
             >
               Streamable HTTP 2025-11-25
@@ -294,16 +291,13 @@ export default function UniversalMcpModal({
                 px: 0.9,
                 py: 0.2,
                 borderRadius: 99,
-                fontSize: 11,
+                typography: "s3",
                 fontWeight: 600,
                 fontVariantNumeric: "tabular-nums",
                 border: "1px solid",
-                borderColor: alpha(theme.palette.success.main, 0.35),
-                bgcolor: alpha(
-                  theme.palette.success.main,
-                  isDark ? 0.14 : 0.08,
-                ),
-                color: isDark ? "success.light" : "success.dark",
+                borderColor: "status.neutral.border",
+                bgcolor: "status.neutral.bg",
+                color: "status.neutral.fg",
               }}
             >
               Zero-LLM routing · -99.96% context overhead

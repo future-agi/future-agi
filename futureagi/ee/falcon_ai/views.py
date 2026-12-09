@@ -479,17 +479,27 @@ class FileUploadView(APIView):
             http_client=storage_http_client(),
         )
 
-        # Ensure bucket exists
-        if not minio_client.bucket_exists(UPLOAD_BUCKET_NAME):
-            minio_client.make_bucket(UPLOAD_BUCKET_NAME)
+        # Ensure bucket exists and store object
+        try:
+            if not minio_client.bucket_exists(UPLOAD_BUCKET_NAME):
+                minio_client.make_bucket(UPLOAD_BUCKET_NAME)
 
-        minio_client.put_object(
-            UPLOAD_BUCKET_NAME,
-            object_key,
-            io.BytesIO(file_bytes),
-            len(file_bytes),
-            content_type=content_type,
-        )
+            minio_client.put_object(
+                UPLOAD_BUCKET_NAME,
+                object_key,
+                io.BytesIO(file_bytes),
+                len(file_bytes),
+                content_type=content_type,
+            )
+        except (MinioException, StorageTransportError):
+            logger.exception("falcon_file_upload_storage_error")
+            return Response(
+                {
+                    "status": False,
+                    "message": "File storage is temporarily unavailable. Please try again.",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
 
         storage_url = f"{MINIO_URL}/{UPLOAD_BUCKET_NAME}/{object_key}"
 

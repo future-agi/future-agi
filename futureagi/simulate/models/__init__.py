@@ -23,11 +23,35 @@ from .chat_message import ChatMessageModel
 from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
-from .eval_config import SimulateEvalConfig
+from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
+from .eval_result_store import SimulateEvalResult
+from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from .harness_benchmark import (
+    BenchmarkAccessStatus,
+    BenchmarkImportStatus,
+    BenchmarkTaskSelectionMode,
+    HarnessBenchmarkImport,
+    HarnessPrivateBenchmarkListing,
+)
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
 )
+from .harness_image_world import HarnessImageWorldInspection
+from .harness_named_suites import HarnessNamedSuite, HarnessNamedSuiteMember
+from .harness_quality_review import HarnessScenarioQualityReview, QualityReviewStatus
+from .harness_release import (
+    HarnessAgentBinding,
+    HarnessDesignDocument,
+    HarnessEnvironmentRelease,
+    HarnessReleaseLock,
+    HarnessRunManifest,
+    HarnessSuiteRelease,
+    HostedAgentSpec,
+)
+from .harness_scenario_batches import HarnessScenarioBatch, ScenarioSource
+from .harness_scenario_tags import HarnessScenarioTags
+from .harness_source_review import HarnessSourceReview, HarnessSourceScenarioGeneration
 from .harness_versioning import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
@@ -185,4 +209,6 @@ __all__ = [
     "HostedHarnessStageOutput",
     "ReadinessFixRun",
     "SimulationRunPolicy",
+    "EvidenceImport",
+    "EvidenceImportCase",
 ]

@@ -522,7 +522,7 @@ export default function InteractiveTerminal({ sandbox }) {
                 line.kind === "stderr"
                   ? "error.light"
                   : line.kind === "prompt"
-                    ? "success.light"
+                    ? "grey.150"
                     : line.kind === "system"
                       ? "grey.400"
                       : "grey.150",
@@ -554,8 +554,8 @@ export default function InteractiveTerminal({ sandbox }) {
           component="span"
           sx={{
             fontFamily: monoFont,
-            fontSize: 13,
-            color: "success.light",
+            typography: "s1",
+            color: "grey.150",
             flexShrink: 0,
             userSelect: "none",
           }}

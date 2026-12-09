@@ -1,0 +1,447 @@
+"""Verification tests for Composio-class OAuth-first & Future AGI Managed Vendor
+connectors across catalog.json, backend services, views, serializers, and Django Admin.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.contrib import admin
+from django.test import RequestFactory
+
+from agentcc.models import (
+    AgentccManagedUpstreamKey,
+    AgentccMCPCredential,
+    AgentccMCPOAuthClient,
+)
+from agentcc.services import connector_catalog as catalog
+from agentcc.services import managed_connector_catalog as managed
+from agentcc.services.connector_tool_listing import ListedTool, Listing
+from agentcc.services.credential_manager import ENCRYPTED_PREFIX
+from agentcc.views.connector_catalog import (
+    ConnectorAddResultSerializer,
+    ConnectorAppSerializer,
+)
+from agentcc.views.mcp_internal_vendor_credentials import vendor_credential
+
+MANAGED_CORE_APPS = (
+    "parallel-search",
+    "parallel-task",
+    "exa",
+    "tavily",
+    "firecrawl",
+    "perplexity",
+    "brave-search",
+    "jina-ai",
+    "serper",
+    "serpapi",
+    "apify",
+    "browserbase",
+    "scrapegraphai",
+    "spider-cloud",
+    "wolfram-alpha",
+    "openweather",
+    "sec-edgar",
+    "kagi",
+    "you-com",
+    "diffbot",
+    "scrapingbee",
+    "zenrows",
+    "linkup",
+    "valyu",
+    "arxiv-papers-mcp",
+    "noaa-weather-mcp",
+)
+
+FLIPPED_DUAL_MODE_APPS = (
+    "github",
+    "linear",
+    "stripe",
+    "supabase",
+    "airtable",
+    "atlassian",
+    "intercom",
+    "snowflake",
+    "algolia",
+    "close",
+    "incident-io",
+)
+
+FLAGSHIP_OAUTH_APPS = (
+    "github",
+    "linear",
+    "stripe",
+    "supabase",
+    "slack",
+    "gmail",
+    "google-drive",
+    "google-calendar",
+    "google-docs",
+    "google-sheets",
+    "notion",
+    "hubspot",
+    "figma",
+    "jira",
+    "confluence",
+    "salesforce",
+    "discord",
+    "shopify",
+    "bitbucket",
+    "mailchimp",
+    "klaviyo",
+    "freshdesk",
+    "pagerduty",
+    "x-twitter",
+    "gitlab",
+    "datadog",
+    "monday-com",
+    "zendesk",
+    "asana",
+    "dropbox",
+    "box",
+    "zoom",
+    "vercel",
+    "sentry",
+)
+
+
+def _raw_bundle() -> dict:
+    return json.loads(catalog.BUNDLE_PATH.read_text(encoding="utf-8"))
+
+
+# --- 1. Bundle integrity & schema --------------------------------------------
+
+
+def test_catalog_bundle_sha256_integrity_and_loads_cleanly():
+    raw = _raw_bundle()
+    payload = {
+        "apps": raw["apps"],
+        "platforms": raw["platforms"],
+        "providers": raw["providers"],
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    computed = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    assert raw["sha256"] == computed
+    assert len(raw["apps"]) == 2404
+
+    bundle = catalog.load_bundle()
+    assert bundle.sha256 == raw["sha256"]
+    assert len(bundle.apps) == 2404
+
+
+# --- 2. Managed by Future AGI (Zero-Key Instant Enable) ----------------------
+
+
+@pytest.mark.parametrize("app_id", MANAGED_CORE_APPS)
+def test_instant_managed_apps_default_to_managed_vendor_with_byo_api_key(app_id):
+    bundle = catalog.load_bundle()
+    assert app_id in bundle.apps, app_id
+    entry = bundle.apps[app_id]
+    assert entry.default_provider == "managed", app_id
+
+    managed_rec = bundle.providers[(app_id, "managed")]
+    assert managed_rec["hosted"] is True
+    assert managed_rec["pricing"]["model"] == "futureagi_managed"
+    auth = managed_rec["auth"]
+    assert auth["kind"] == "managed_vendor"
+    assert auth["managedBy"] == "futureagi"
+    assert auth["billingModel"] == "managed_mcp_credits"
+    assert auth["requiresUserKey"] is False
+
+    # Existing BYO api_key provider remains right beside managed
+    sibling_kinds = {
+        bundle.providers[(app_id, pid)]["auth"]["kind"]
+        for pid in entry.plans
+        if pid != "managed"
+    }
+    assert "api_key" in sibling_kinds, (app_id, sibling_kinds)
+
+    # Managed provider plans cleanly with mode="none" and kind="managed_vendor"
+    plan = entry.plans["managed"]
+    assert isinstance(plan, catalog.Plan), (app_id, plan)
+    assert plan.credential.mode == "none"
+    assert plan.credential.kind == "managed_vendor"
+    assert plan.credential.managed_by == "futureagi"
+    assert plan.credential.requires_user_key is False
+
+    # Card exposes Composio-class capability fields
+    card = catalog._app_record(entry, [], org=None)
+    assert card is not None
+    assert card["default_provider"] == "managed"
+    assert card["default_auth_mode"] == "managed_vendor"
+    assert card["auth_modes"][0] == "managed_vendor"
+    assert "api_key" in card["auth_modes"]
+    assert card["supports_managed_instant"] is True
+    assert card["supports_api_key"] is True
+
+
+# --- 3. OAuth-First + Dual-Mode + Platform OAuth -----------------------------
+
+
+@pytest.mark.parametrize("app_id", FLIPPED_DUAL_MODE_APPS)
+def test_flipped_dual_mode_apps_default_to_oauth2_and_keep_api_key(app_id):
+    bundle = catalog.load_bundle()
+    entry = bundle.apps[app_id]
+    default_rec = bundle.providers[(app_id, entry.default_provider)]
+    assert default_rec["auth"]["kind"] == "oauth2", (app_id, entry.default_provider)
+    assert default_rec["auth"]["oauth2"]["clientSources"] == ["platform", "org"]
+
+    sibling_kinds = {
+        bundle.providers[(app_id, pid)]["auth"]["kind"]
+        for pid in entry.plans
+        if pid != entry.default_provider
+    }
+    assert "api_key" in sibling_kinds, (app_id, sibling_kinds)
+
+    card = catalog._app_record(entry, [], org=None)
+    assert card is not None
+    assert card["default_auth_mode"] == "oauth2"
+    assert card["auth_modes"][0] == "oauth2"
+    assert "api_key" in card["auth_modes"]
+    assert card["supports_platform_oauth"] is True
+    assert card["supports_custom_oauth"] is True
+    assert card["supports_api_key"] is True
+
+
+@pytest.mark.parametrize("app_id", FLAGSHIP_OAUTH_APPS)
+def test_flagship_saas_apps_default_to_oauth_with_platform_support(app_id):
+    bundle = catalog.load_bundle()
+    entry = bundle.apps[app_id]
+    default_rec = bundle.providers[(app_id, entry.default_provider)]
+    assert default_rec["auth"]["kind"] in ("oauth2", "mcp_oauth"), (
+        app_id,
+        entry.default_provider,
+        default_rec["auth"]["kind"],
+    )
+    if default_rec["auth"]["kind"] == "oauth2":
+        assert default_rec["auth"]["oauth2"]["clientSources"] == ["platform", "org"]
+
+    caps = managed.app_auth_capabilities(
+        [bundle.providers[(app_id, pid)] for pid in entry.plans],
+        default_rec,
+    )
+    assert caps["default_auth_mode"] in ("oauth2", "mcp_oauth")
+    assert caps["supports_platform_oauth"] is True
+
+
+def test_all_oauth2_providers_enable_platform_and_org_client_sources():
+    raw = _raw_bundle()
+    oauth2_providers = [
+        p for p in raw["providers"] if p.get("auth", {}).get("kind") == "oauth2"
+    ]
+    assert len(oauth2_providers) >= 154
+    for p in oauth2_providers:
+        assert p["auth"]["oauth2"].get("clientSources") == ["platform", "org"], (
+            p["app"],
+            p["id"],
+        )
+
+
+# --- 4. Serializer contract validation ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "app_id",
+    ["parallel-search", "exa", "tavily", "github", "linear", "slack", "shopify", "discord"],
+)
+def test_connector_app_serializer_accepts_upgraded_cards(app_id):
+    bundle = catalog.load_bundle()
+    entry = bundle.apps[app_id]
+    card = catalog._app_record(entry, [], org=None)
+    assert card is not None
+    serializer = ConnectorAppSerializer(data=card)
+    assert serializer.is_valid(), (app_id, serializer.errors)
+
+
+# --- 5. Zero-key 1-click managed_vendor add_connector flow -------------------
+
+
+def test_add_managed_connector_succeeds_with_zero_user_key_and_refuses_user_key(monkeypatch):
+    monkeypatch.setenv("MANAGED_VENDOR_KEY_PARALLEL_SEARCH", "fagi-platform-parallel-test-key")
+
+    fake_org = SimpleNamespace(pk="00000000-0000-0000-0000-000000000001")
+    fake_user = SimpleNamespace(pk="00000000-0000-0000-0000-000000000002")
+    fake_listing = Listing(
+        tools=(
+            ListedTool(
+                name="web_search",
+                title="Web Search",
+                description="Search the web",
+                read_only_hint=True,
+                destructive_hint=False,
+                idempotent_hint=True,
+                open_world_hint=True,
+            ),
+        ),
+        tools_hash="a" * 64,
+        era="auto",
+    )
+
+    captured_config = SimpleNamespace(mcp={}, version=7)
+
+    def fake_write(org, updater, *, description, user):
+        updater(captured_config)
+        for slug, vs in captured_config.mcp.get("virtual_servers", {}).items():
+            vs.setdefault("id", f"vs-{slug}")
+        return captured_config, []
+
+    with (
+        patch("agentcc.mcp_release_gates.require_catalog_connect"),
+        patch.object(catalog, "_active_mcp", return_value={"enabled": True, "servers": {}, "virtual_servers": {}}),
+        patch.object(catalog, "mcp_turn_on", return_value=False),
+        patch.object(catalog, "_listing", return_value=fake_listing) as mock_listing,
+        patch.object(catalog, "write_config_version_with", side_effect=fake_write),
+        patch("agentcc.services.mcp_credentials.store") as mock_vault_store,
+        patch("agentcc.services.mcp_revisions.pin_listing"),
+        patch("agentcc.serializers.org_config.allow_server_addition"),
+    ):
+        result = catalog.add_connector(
+            fake_org,
+            "parallel-search",
+            provider_id=None,  # uses defaultProvider == "managed"
+            mode="agent",
+            url_variables={},
+            actor=fake_user,
+            credential=None,
+        )
+
+    assert result["app"] == "parallel-search"
+    assert result["provider"] == "managed"
+    assert result["auth_mode"] == "managed_vendor"
+    assert result["managed_by_platform"] is True
+    assert result["billing_model"] == "managed_mcp_credits"
+    assert result["platform_key_source"] == "env"
+    assert result["credential"]["connected"] is True
+    assert result["credential"]["managed_by_platform"] is True
+    assert result["credential"]["requires_user_key"] is False
+    add_serializer = ConnectorAddResultSerializer(data=result)
+    assert add_serializer.is_valid(), add_serializer.errors
+    # Platform key was passed to probe listing, never persisted in tenant's vault
+    assert mock_listing.called
+    assert mock_listing.call_args[0][3] is not None
+    assert not mock_vault_store.called
+
+    # Passing a user API key to provider="managed" is refused cleanly
+    with (
+        patch("agentcc.mcp_release_gates.require_catalog_connect"),
+        pytest.raises(catalog.ConnectorInvalid) as exc_info,
+    ):
+        catalog.add_connector(
+            fake_org,
+            "parallel-search",
+            provider_id="managed",
+            mode="agent",
+            url_variables={},
+            actor=fake_user,
+            credential="user-supplied-key-should-be-refused",
+        )
+    assert exc_info.value.code == catalog.CREDENTIAL_NOT_TAKEN
+
+
+# --- 6. Internal gateway managed vendor credential view ----------------------
+
+
+def test_internal_vendor_credential_endpoint_serves_futureagi_managed_keys(monkeypatch):
+    monkeypatch.setenv("MANAGED_VENDOR_KEY_EXA", "fagi-platform-exa-secret")
+    monkeypatch.delenv("MANAGED_VENDOR_KEY_FIRECRAWL", raising=False)
+    rf = RequestFactory()
+
+    with (
+        patch("agentcc.services.mcp_vendor_credentials.enabled", return_value=True),
+        patch("agentcc.views.mcp_internal_vendor_credentials.internal_secret", return_value="test-internal-hmac"),
+    ):
+        # Unauthorized without header
+        req_unauth = rf.post(
+            "/agentcc/internal/mcp/vendor-credential/",
+            data=json.dumps({"vendor": "futureagi_managed", "app_id": "exa"}),
+            content_type="application/json",
+        )
+        assert vendor_credential(req_unauth).status_code == 401
+
+        # Authorized lookup for configured key
+        req_ok = rf.post(
+            "/agentcc/internal/mcp/vendor-credential/",
+            data=json.dumps({"vendor": "futureagi_managed", "app_id": "exa"}),
+            content_type="application/json",
+            HTTP_X_AGENTCC_MCP_INTERNAL="test-internal-hmac",
+        )
+        resp_ok = vendor_credential(req_ok)
+        assert resp_ok.status_code == 200
+        body = json.loads(resp_ok.content)
+        assert body["vendor"] == "futureagi_managed"
+        assert body["app_id"] == "exa"
+        assert body["api_key"] == "fagi-platform-exa-secret"
+        assert body["managed_by_platform"] is True
+        assert body["auth_mode"] == "managed_vendor"
+        assert body["billing_model"] == "managed_mcp_credits"
+
+        # Authorized lookup for unconfigured key returns 503
+        req_missing = rf.post(
+            "/agentcc/internal/mcp/vendor-credential/",
+            data=json.dumps({"vendor": "futureagi_managed", "app_id": "firecrawl"}),
+            content_type="application/json",
+            HTTP_X_AGENTCC_MCP_INTERNAL="test-internal-hmac",
+        )
+        assert vendor_credential(req_missing).status_code == 503
+
+
+# --- 7. Django Admin Console registration & secret masking -------------------
+
+
+def test_django_admin_registers_platform_oauth_and_managed_vendor_keys_with_masking():
+    assert AgentccMCPOAuthClient in admin.site._registry
+    assert AgentccMCPCredential in admin.site._registry
+    assert AgentccManagedUpstreamKey in admin.site._registry
+
+    oauth_client_admin = admin.site._registry[AgentccMCPOAuthClient]
+    fake_client = SimpleNamespace(
+        client_id="github",
+        redirect_uris=["https://api.futureagi.com/agentcc/connect/callback/github"],
+    )
+    assert oauth_client_admin.exact_redirect_uri(fake_client) == (
+        "https://api.futureagi.com/agentcc/connect/callback/github"
+    )
+    assert oauth_client_admin.registration_status(fake_client) == "Configured"
+
+    unconfigured_client = SimpleNamespace(client_id="slack", redirect_uris=[])
+    assert oauth_client_admin.exact_redirect_uri(unconfigured_client) == (
+        "https://api.futureagi.com/agentcc/connect/callback/slack"
+    )
+    assert oauth_client_admin.registration_status(unconfigured_client) == "Needs Registration"
+
+    cred_admin = admin.site._registry[AgentccMCPCredential]
+    fake_cred = SimpleNamespace(
+        server_id="github",
+        kind=AgentccMCPCredential.Kind.OAUTH_CLIENT,
+        status=AgentccMCPCredential.Status.ACTIVE,
+        oauth_client_id="gh-client-123",
+        encrypted_secret=f"{ENCRYPTED_PREFIX}gAAAAABfakeencryptedtoken",
+    )
+    assert cred_admin.exact_redirect_uri(fake_cred) == (
+        "https://api.futureagi.com/agentcc/connect/callback/github"
+    )
+    assert cred_admin.registration_status(fake_cred) == "Configured"
+    assert cred_admin.masked_secret(fake_cred) == "•••••••• (encrypted)"
+    assert "fakeencryptedtoken" not in cred_admin.masked_secret(fake_cred)
+
+    vendor_admin = admin.site._registry[AgentccManagedUpstreamKey]
+    fake_vendor_key = SimpleNamespace(
+        provider_id="managed_vendor:parallel-search",
+        status=AgentccManagedUpstreamKey.Status.ACTIVE,
+        encrypted_key=f"{ENCRYPTED_PREFIX}gAAAAABfakeencryptedvendorkey",
+    )
+    assert vendor_admin.readiness_indicator(fake_vendor_key) == "Ready (Managed)"
+    assert vendor_admin.masked_key(fake_vendor_key) == "•••••••• (encrypted)"
+    assert "fakeencryptedvendorkey" not in vendor_admin.masked_key(fake_vendor_key)
+
+    empty_vendor_key = SimpleNamespace(
+        provider_id="managed_vendor:exa",
+        status=AgentccManagedUpstreamKey.Status.DISABLED,
+        encrypted_key="",
+    )
+    assert vendor_admin.readiness_indicator(empty_vendor_key) == "Needs Key"
+    assert vendor_admin.masked_key(empty_vendor_key) == "Not configured"

@@ -9,6 +9,7 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import FormLabel from "@mui/material/FormLabel";
 import Link from "@mui/material/Link";
@@ -16,6 +17,8 @@ import Radio from "@mui/material/Radio";
 import RadioGroup from "@mui/material/RadioGroup";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -28,6 +31,8 @@ import {
   authLabel,
   choicesInOrder,
   credentialHelpLink,
+  hasStructuredAuthCapabilities,
+  isManagedVendorCredential,
   READINESS_LABELS,
   READINESS_STATUS,
   isSignInCredential,
@@ -650,6 +655,31 @@ export default function ConnectForm({
           : "Enter the API key to save it."
       : undefined);
   const signIn = isSignInCredential(credential);
+  const isManaged = isManagedVendorCredential(credential);
+  const managedProvider =
+    step === "add"
+      ? providers.find((item) => isManagedVendorCredential(item?.credential)) ||
+        null
+      : null;
+  const oauthProvider =
+    step === "add"
+      ? providers.find((item) => isSignInCredential(item?.credential)) || null
+      : null;
+  const byoApiKeyProvider =
+    step === "add"
+      ? providers.find((item) => needsKey(item?.credential)) || null
+      : null;
+  const isManagedDualMode =
+    step === "add" &&
+    Boolean(managedProvider && byoApiKeyProvider) &&
+    providers.length === 2;
+  const isOAuthDualMode =
+    step === "add" &&
+    Boolean(oauthProvider && byoApiKeyProvider) &&
+    !managedProvider &&
+    providers.length === 2 &&
+    (hasStructuredAuthCapabilities(app) ||
+      app?.default_provider === oauthProvider.id);
   const modes = signIn ? accountModes(provider) : [];
   const mode = modes.find((m) => m.id === chosenMode) || modes[0] || null;
   const variableIssues =
@@ -841,33 +871,71 @@ export default function ConnectForm({
     }
   };
 
-  const choice = step === "add" && providers.length > 1 && (
-    <Box>
-      <FormLabel id={choiceLabel} sx={FORM_LABEL_SX}>
-        Connect with
-      </FormLabel>
-      <RadioGroup
-        aria-labelledby={choiceLabel}
-        value={provider.id}
-        onChange={(event) => {
-          if (lockInputs || attempts.read(scope)) return;
-          onProvider(event.target.value);
-        }}
-      >
-        {methodChoices(providers, app.default_provider).map(
-          ({ card, label }) => (
-            <FormControlLabel
-              key={card.id}
-              value={card.id}
+  const choice =
+    step === "add" && providers.length > 1 ? (
+      isManagedDualMode ? null : isOAuthDualMode ? (
+        <Box data-testid="connect-mode-selector">
+          <FormLabel
+            id={choiceLabel}
+            sx={{ ...FORM_LABEL_SX, display: "block", mb: 0.75 }}
+          >
+            Authentication method
+          </FormLabel>
+          <ToggleButtonGroup
+            exclusive
+            fullWidth
+            size="small"
+            aria-labelledby={choiceLabel}
+            value={provider.id}
+            onChange={(_, nextId) => {
+              if (!nextId || lockInputs || attempts.read(scope)) return;
+              onProvider(nextId);
+            }}
+          >
+            <ToggleButton
+              value={oauthProvider.id}
               disabled={lockInputs || Boolean(attempt)}
-              control={<Radio size="small" />}
-              label={label}
-            />
-          ),
-        )}
-      </RadioGroup>
-    </Box>
-  );
+              data-testid="connect-mode-oauth"
+            >
+              1-Click OAuth (Recommended)
+            </ToggleButton>
+            <ToggleButton
+              value={byoApiKeyProvider.id}
+              disabled={lockInputs || Boolean(attempt)}
+              data-testid="connect-mode-apikey"
+            >
+              API Key / Token
+            </ToggleButton>
+          </ToggleButtonGroup>
+        </Box>
+      ) : (
+        <Box>
+          <FormLabel id={choiceLabel} sx={FORM_LABEL_SX}>
+            Connect with
+          </FormLabel>
+          <RadioGroup
+            aria-labelledby={choiceLabel}
+            value={provider.id}
+            onChange={(event) => {
+              if (lockInputs || attempts.read(scope)) return;
+              onProvider(event.target.value);
+            }}
+          >
+            {methodChoices(providers, app.default_provider).map(
+              ({ card, label }) => (
+                <FormControlLabel
+                  key={card.id}
+                  value={card.id}
+                  disabled={lockInputs || Boolean(attempt)}
+                  control={<Radio size="small" />}
+                  label={label}
+                />
+              ),
+            )}
+          </RadioGroup>
+        </Box>
+      )
+    ) : null;
 
   if (oauthApp) return choice || null;
 
@@ -1033,7 +1101,34 @@ export default function ConnectForm({
         </Box>
       )}
 
-      {signIn ? (
+      {isManaged ? (
+        <Box
+          data-testid="managed-instant-panel"
+          sx={{
+            p: 1.5,
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1.5,
+            bgcolor: "background.paper",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-start",
+            gap: 1,
+          }}
+        >
+          <Chip
+            size="small"
+            color="info"
+            variant="outlined"
+            icon={<Iconify icon="solar:bolt-linear" width={14} />}
+            label="No API key needed · Managed MCP"
+          />
+          <Typography typography="s2" color="text.secondary">
+            {credential?.help?.trim() ||
+              `Managed by Future AGI. Enable ${app.name} in one click without bringing your own API key.`}
+          </Typography>
+        </Box>
+      ) : signIn ? (
         modes.length === 1 && (
           <Typography typography="s2" color="text.secondary">
             {mode.label}
@@ -1202,12 +1297,19 @@ export default function ConnectForm({
         </>
       )}
 
-      <Box>
+      <Stack
+        direction="row"
+        alignItems="center"
+        flexWrap="wrap"
+        spacing={1}
+        useFlexGap
+      >
         <Button
           type="submit"
           variant="contained"
           color="primary"
           size="small"
+          data-testid="connect-primary-submit"
           sx={takesKey ? KEY_PRIMARY_SX : undefined}
           aria-describedby={
             step === "add" &&
@@ -1222,17 +1324,53 @@ export default function ConnectForm({
             Object.keys(variableIssues).length > 0
           }
         >
-          {takesKey && pending
-            ? step === "add"
-              ? "Connecting…"
-              : "Saving key…"
-            : step === "key"
-              ? "Save key"
+          {isManaged
+            ? pending
+              ? "Enabling…"
               : turnsOn
                 ? CONNECT_AND_TURN_ON
-                : "Connect"}
+                : "Enable Instantly — Managed by Future AGI"
+            : signIn
+              ? pending
+                ? "Connecting…"
+                : turnsOn
+                  ? CONNECT_AND_TURN_ON
+                  : `Continue with ${app.name}`
+              : takesKey && pending
+                ? step === "add"
+                  ? "Connecting…"
+                  : "Saving key…"
+                : step === "key"
+                  ? "Save key"
+                  : turnsOn
+                    ? CONNECT_AND_TURN_ON
+                    : "Connect"}
         </Button>
-      </Box>
+        {isManaged && byoApiKeyProvider && (
+          <Button
+            type="button"
+            variant="text"
+            size="small"
+            data-testid="switch-to-byo-api-key"
+            disabled={lockInputs || Boolean(attempt)}
+            onClick={() => onProvider(byoApiKeyProvider.id)}
+          >
+            Or use your own API key
+          </Button>
+        )}
+        {!isManaged && isManagedDualMode && managedProvider && (
+          <Button
+            type="button"
+            variant="text"
+            size="small"
+            data-testid="switch-to-managed-instant"
+            disabled={lockInputs || Boolean(attempt)}
+            onClick={() => onProvider(managedProvider.id)}
+          >
+            Use Instant Managed (no API key)
+          </Button>
+        )}
+      </Stack>
     </Box>
   );
 }

@@ -626,22 +626,11 @@ const recoveryOutline = (theme) => ({
   },
   ...outlinedAtRestOnTouch(theme, theme.palette.text.tertiary),
 });
-const recoveryFill = (theme) => {
-  const { common, grey, mode } = theme.palette;
-  const light = mode === "light";
-  const backgroundColor = light ? grey[800] : common.white;
-  const color = light ? common.white : grey[800];
-  return {
-    backgroundColor,
-    color,
-    "&:hover, &:active": { backgroundColor, color, boxShadow: "none" },
-  };
-};
 const navigationSx = (theme, primary) => ({
   ...phoneTarget,
   ...focusRing,
   ...endIconGap,
-  ...(primary ? recoveryFill(theme) : recoveryOutline(theme)),
+  ...(primary ? {} : recoveryOutline(theme)),
 });
 
 function RecoveryCheck({ descriptor, checking, onCheck }) {
@@ -767,9 +756,7 @@ function RecoveryCopy({ descriptor, request, primary, scopeKey, help }) {
           ...phoneTarget,
           ...focusRing,
           border: "1px solid transparent",
-          ...(primary && !copied
-            ? recoveryFill(theme)
-            : recoveryOutline(theme)),
+          ...(primary && !copied ? {} : recoveryOutline(theme)),
         })}
       >
         <Box component="span" sx={{ display: "inline-grid", minWidth: 0 }}>

@@ -141,9 +141,17 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
+		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	provider, upstreamModel, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, rc.Model)
 	if err != nil {
 		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
+		return
+	}
+	if apiErr := h.routedModelACLFor(rc, upstreamModel); apiErr != nil {
+		writeGenAIErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {

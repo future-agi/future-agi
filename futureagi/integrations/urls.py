@@ -2,6 +2,13 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from integrations.views.destinations import DestinationsView
+from integrations.views.github import (
+    GitHubInstallCompleteView,
+    GitHubInstallView,
+    SourceBranchesView,
+    SourceRepositoriesView,
+    github_install_callback,
+)
 from integrations.views.integration_connection import IntegrationConnectionViewSet
 from integrations.views.slack import (
     SlackChannelsView,

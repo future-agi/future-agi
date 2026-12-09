@@ -1792,3 +1792,180 @@ def validate_auto_routing(auto, path="routing.auto"):
     if not isinstance(auto, dict):
         raise serializers.ValidationError(f"{path} must be a JSON object")
     _validate_contract(path, auto, contract.AutoRoutingConfig)
+
+
+class MissingEvalId(serializers.ValidationError):
+    default_code = "missing_eval_id"
+    default_detail = (
+        "Select at least one Protect Template for this Future AGI guardrail "
+        "(config.eval_ids or config.eval_id)."
+    )
+
+    def __init__(self, path: str) -> None:
+        super().__init__({f"{path}.config.eval_ids": self.default_detail})
+
+
+from collections import Counter as _EvalCounter
+from typing import NamedTuple as _EvalNamedTuple
+from pydantic import TypeAdapter as _EvalTypeAdapter
+from agentcc.guardrail_config_validation import BUILTIN_CONFIG_ALIASES as _EVAL_BUILTIN_ALIASES
+from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL as _EVAL_SENTINEL
+
+_EVAL_BUILTINS = frozenset(_EVAL_BUILTIN_ALIASES) | {
+    "content-moderation",
+    "keyword-blocklist",
+    "topic-restriction",
+    "language-detection",
+    "system-prompt-protection",
+    "hallucination-detection",
+    "data-leakage-prevention",
+}
+_EVAL_ENABLED = _EvalTypeAdapter(bool)
+
+
+class _EvalCheck(_EvalNamedTuple):
+    enabled: bool
+    path: str
+    row: dict
+    config: dict
+
+
+def futureagi_check_config(
+    name: str,
+    row: dict,
+    *,
+    rule: bool,
+    attaching_policy: bool = False,
+    inline: bool = False,
+):
+    if name in _EVAL_BUILTINS and not (inline and name in _EVAL_BUILTIN_ALIASES):
+        return None
+    cfg = row.get("config")
+    if rule and isinstance(cfg, list):
+        try:
+            cfg = dict(cfg)
+        except (TypeError, ValueError):
+            cfg = None
+    config = cfg if isinstance(cfg, dict) else {}
+    default = "futureagi" if name == "futureagi-eval" else None
+    provider = config.get("provider", default)
+    if provider == _EVAL_SENTINEL and (attaching_policy or row.get("_policy")):
+        provider = default
+    return config if provider == "futureagi" else None
+
+
+def futureagi_checks(
+    guardrails: object,
+    *,
+    attaching_policy: bool = False,
+    inline_path: str | None = None,
+) -> dict[str, _EvalCheck]:
+    if not isinstance(guardrails, dict):
+        return {}
+    checks = guardrails.get("checks")
+    if isinstance(checks, dict) and checks:
+        is_map = True
+        prefix = inline_path or "guardrails"
+        entries = ((k, v, f"{prefix}.checks.{k}") for k, v in checks.items())
+    else:
+        is_map = False
+        field = "checks" if isinstance(checks, list) and checks else "rules"
+        rules = guardrails.get(field)
+        if not isinstance(rules, list):
+            return {}
+        entries = (
+            (r.get("name", ""), r, f"guardrails.{field}[{i}]")
+            for i, r in enumerate(rules)
+            if isinstance(r, dict)
+        )
+    result: dict[str, _EvalCheck] = {}
+    for name, row, path in entries:
+        if not isinstance(name, str) or not isinstance(row, dict):
+            continue
+        result.pop(name, None)
+        config = futureagi_check_config(
+            name,
+            row,
+            rule=not is_map,
+            attaching_policy=attaching_policy,
+            inline=inline_path is not None,
+        )
+        if config is None:
+            continue
+        try:
+            enabled = _EVAL_ENABLED.validate_python(row.get("enabled", not is_map))
+        except ValueError:
+            enabled = False
+        result[name] = _EvalCheck(enabled, path, row, config)
+    return result
+
+
+def _usable_eval_id(value: object) -> bool:
+    return type(value) is int or (
+        isinstance(value, str) and bool(value.strip()) and value != _EVAL_SENTINEL
+    )
+
+
+def prepare_guardrail_eval_ids(previous, result, *, inline: bool = False) -> None:
+    for name, check in result.items():
+        old = previous.get(name)
+        if old is not None and (old.enabled or not check.enabled):
+            continue
+        ids = check.config.get("eval_ids")
+        if ids is not None and not isinstance(ids, list):
+            ids = [ids]
+        if ids:
+            selected = [str(item) for item in ids if _usable_eval_id(item)]
+            if selected:
+                if inline:
+                    check.config["eval_ids"] = selected
+                continue
+        elif _usable_eval_id(check.config.get("eval_id")):
+            if inline:
+                check.config["eval_id"] = str(check.config["eval_id"])
+            if "eval_ids" in check.config:
+                check.row["config"] = {
+                    k: v for k, v in check.config.items() if k != "eval_ids"
+                }
+            continue
+        raise MissingEvalId(check.path)
+
+
+def _inline_policy_checks(guardrails: object):
+    if not isinstance(guardrails, dict):
+        return
+    field = "key_policies" if "key_policies" in guardrails else "keyPolicies"
+    policies = guardrails.get(field)
+    if not isinstance(policies, list) or not policies:
+        return
+    checks = guardrails.get("checks")
+    if not isinstance(checks, (dict, list)) or not checks:
+        checks = guardrails.get("rules")
+    if isinstance(checks, list):
+        return
+    occurrences = _EvalCounter()
+    for index, policy in enumerate(policies):
+        if (
+            isinstance(policy, dict)
+            and isinstance(policy.get("id"), str)
+            and isinstance(policy.get("checks"), dict)
+        ):
+            path = f"guardrails.{field}[{index}]"
+            key_ids = policy["key_ids"] if "key_ids" in policy else policy.get("keyIds")
+            keys = (
+                tuple(sorted(str(k) for k in key_ids))
+                if isinstance(key_ids, list)
+                else ()
+            )
+            for name, check in futureagi_checks(policy, inline_path=path).items():
+                key = (policy["id"], keys, name)
+                occurrences[key] += 1
+                yield (*key, occurrences[key]), check
+
+
+def prepare_inline_policy_eval_ids(previous_guardrails: object, guardrails: object) -> None:
+    prepare_guardrail_eval_ids(
+        dict(_inline_policy_checks(previous_guardrails)),
+        dict(_inline_policy_checks(guardrails)),
+        inline=True,
+    )

@@ -372,11 +372,11 @@ func approvalPolicy(cc *CallContext) (tenant.MCPApprovalSettings, bool, error) {
 			}
 			trusted = resolved.TrustedAnnotations
 		}
-		if a != nil && a.ReadOnlyHint != nil && *a.ReadOnlyHint {
-			return policy, false, nil
-		}
 		if !trusted {
 			return policy, true, nil
+		}
+		if a != nil && a.ReadOnlyHint != nil && *a.ReadOnlyHint {
+			return policy, false, nil
 		}
 		// The MCP default is destructive unless explicitly declared otherwise.
 		return policy, a == nil || a.DestructiveHint == nil || *a.DestructiveHint, nil

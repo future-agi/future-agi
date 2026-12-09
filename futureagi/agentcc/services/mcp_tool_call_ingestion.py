@@ -175,6 +175,7 @@ def _ingest_organization(organization, records):
             return 0, 0
 
         stored = _insert_rows(rows)
+        _settle_managed_tool_calls(organization, stored)
         projected = _project_denials(organization, stored)
         _queue_exports(organization, [row.event_id for row in stored])
     return len(stored), projected
@@ -299,6 +300,95 @@ def _drop_too_deep_content(row):
                 column=column,
                 reason="too_deep",
                 max_depth=MAX_CONTENT_DEPTH,
+            )
+
+
+def _settle_managed_tool_calls(organization, calls):
+    """Stamp resolved live pricing and atomically deduct credits for managed tool calls.
+
+    Safe in OSS mode (no ``ee`` package) and isolated per call via savepoint so
+    a billing hiccup never drops or rolls back tool-call telemetry ingestion.
+    """
+    managed_calls = [
+        call
+        for call in calls
+        if call.billing_mode == AgentccToolCall.BillingMode.MANAGED
+        or call.credential_type in ("managed", "managed_vendor")
+    ]
+    if not managed_calls:
+        return
+
+    try:
+        from ee.usage.services.tool_credit_settlement import settle_managed_tool_call
+    except ImportError:
+        return
+
+    for call in managed_calls:
+        succeeded = (
+            call.outcome == AgentccToolCall.Outcome.SUCCESS and not call.is_error
+        )
+        cred_type = (
+            call.credential_type
+            if call.credential_type
+            else (
+                "managed"
+                if call.billing_mode == AgentccToolCall.BillingMode.MANAGED
+                else "byok"
+            )
+        )
+        try:
+            with transaction.atomic():
+                res = settle_managed_tool_call(
+                    organization,
+                    event_id=call.event_id,
+                    app_id=call.server_id,
+                    tool_name=call.upstream_tool or call.tool,
+                    credential_type=cred_type,
+                    succeeded=succeeded,
+                    units=1,
+                    reported_upstream_micros=(
+                        call.upstream_cost_micros
+                        if call.cost_source == "price_table"
+                        else None
+                    ),
+                    reported_billed_micros=(
+                        call.billed_cost_micros
+                        if call.cost_source == "price_table"
+                        else None
+                    ),
+                    cost_source=call.cost_source,
+                    request_id=call.request_id or call.event_id,
+                    occurred_at=call.started_at,
+                    api_key_id=call.api_key_id,
+                    agent_id=call.agent_id,
+                    agent_run_id=call.agent_run_id,
+                )
+                if (
+                    res.cost_source == "price_table"
+                    and (
+                        call.billed_cost_micros != res.billed_cost_micros
+                        or call.upstream_cost_micros != res.upstream_cost_micros
+                        or call.cost_source != res.cost_source
+                    )
+                ):
+                    call.upstream_cost_micros = res.upstream_cost_micros
+                    call.billed_cost_micros = res.billed_cost_micros
+                    call.markup_micros = res.markup_micros
+                    call.markup_bps = res.markup_bps
+                    call.cost_source = res.cost_source
+                    AgentccToolCall.objects.filter(pk=call.pk).update(
+                        upstream_cost_micros=res.upstream_cost_micros,
+                        billed_cost_micros=res.billed_cost_micros,
+                        markup_micros=res.markup_micros,
+                        markup_bps=res.markup_bps,
+                        cost_source=res.cost_source,
+                    )
+        except Exception as exc:
+            logger.warning(
+                "mcp_managed_tool_settlement_failed",
+                organization_id=str(organization.pk),
+                event_id=call.event_id,
+                error_type=type(exc).__name__,
             )
 
 

@@ -252,7 +252,7 @@ func (s *Server) poolTestProvider(workspaceID string, sel *accountpool.SelectedA
 		BaseURL: sel.Account.BaseURL,
 		Models:  sel.Account.Models,
 	}
-	p, err := s.handlers.orgProviderCache.GetOrCreateWithTenantConfig(workspaceID+":pool:"+sel.Account.ID, sel.Account.Provider, secret, tcfg)
+	p, err := s.handlers.orgProviderCache.GetOrCreateWithTenantConfig(poolProviderCacheOrg(workspaceID, sel.Account.ID, secret), sel.Account.Provider, secret, tcfg)
 	if err != nil || p == nil {
 		return nil, "", errPoolProviderBuild
 	}
