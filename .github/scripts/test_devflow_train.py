@@ -1063,7 +1063,7 @@ class Solo(unittest.TestCase):
         opened = []
 
         class Recorder(train.Live):
-            def open_rollup(self, members, parent=None):
+            def open_rollup(self, members, parent=None, infra_tries=0):
                 opened.append([m["number"] for m in members])
 
         train.execute(out, Recorder("o/r", app, FakeGitHub(backend_runs(1, 2)), cfg()), {})
@@ -2123,8 +2123,9 @@ class RedHandling(unittest.TestCase):
         # rollup splits (bisection still ends) and a single member is parked
         # with train:hold, never train:red.
         self.assertEqual(train.on_red(self.manifest(6, retries=1), "infra"), {"action": "retry", "failure": "infra"})
-        self.assertEqual(train.on_red(self.manifest(6, retries=train.INFRA_TRIES), "infra"), split)
-        self.assertEqual(train.on_red(self.manifest(6, requeues=train.INFRA_TRIES), "infra", "queue"), split)
+        infra_split = {**split, "infra_tries": train.INFRA_TRIES - 1}
+        self.assertEqual(train.on_red(self.manifest(6, retries=train.INFRA_TRIES), "infra"), infra_split)
+        self.assertEqual(train.on_red(self.manifest(6, requeues=train.INFRA_TRIES), "infra", "queue"), infra_split)
         for kwargs in ({"retries": train.INFRA_TRIES}, {"requeues": train.INFRA_TRIES}):
             signal = "checks" if "retries" in kwargs else "queue"
             parked = train.on_red(self.manifest(1, **kwargs), "infra", signal)
@@ -3187,7 +3188,7 @@ class LiveStatus(unittest.TestCase):
         self.assertIn("The loop started; its first tick is running.", bodies[0])
         self.assertIn("Batch train (live)", bodies[1])
         self.assertIn("Next tick due by", bodies[1])
-        self.assertIn("Tick failed (1 in a row; the loop stops at 3): GitHub 502", bodies[2])
+        self.assertIn("Tick failed (1 in a row, 1 not transient; the loop stops at 3): GitHub 502", bodies[2])
         self.assertIn("Batch train (live)", bodies[3])
         self.assertEqual(len(bodies), 1 + 3, "one write at the start, then one a tick")
 
@@ -3661,7 +3662,7 @@ class LiveWrites(unittest.TestCase):
         opened = []
 
         class Recorder(train.Live):
-            def open_rollup(self, members, parent=None):
+            def open_rollup(self, members, parent=None, infra_tries=0):
                 opened.append(([m["number"] for m in members], parent))
 
         app = FakeGitHub({})
@@ -3676,7 +3677,7 @@ class LiveWrites(unittest.TestCase):
         app, actions = FakeGitHub({}), FakeGitHub({})
 
         class Recorder(train.Live):
-            def open_rollup(self, members, parent=None):
+            def open_rollup(self, members, parent=None, infra_tries=0):
                 pass
 
         first = train.plan(
@@ -3755,7 +3756,7 @@ class LiveWrites(unittest.TestCase):
         opened = []
 
         class Recorder(train.Live):
-            def open_rollup(self, members, parent=None):
+            def open_rollup(self, members, parent=None, infra_tries=0):
                 opened.append([m["number"] for m in members])
 
         node = rollup_node(70, [(1, sha(1)), (2, sha(2))], checks=red)
@@ -4644,7 +4645,7 @@ class Adoption(unittest.TestCase):
         """A Live whose open_rollup opens #80 with `included` (default: all)."""
 
         class Spy(train.Live):
-            def open_rollup(self, members, parent=None):
+            def open_rollup(self, members, parent=None, infra_tries=0):
                 if opened is not None:
                     opened.append([m["number"] for m in members])
                 return {
@@ -4885,7 +4886,7 @@ class Adoption(unittest.TestCase):
 
         # Building the rollup fails: nothing was taken out of the queue.
         class Broken(train.Live):
-            def open_rollup(self, members, parent=None):
+            def open_rollup(self, members, parent=None, infra_tries=0):
                 raise RuntimeError("merge is not signed")
 
         app = FakeGitHub({})
@@ -4899,7 +4900,7 @@ class Adoption(unittest.TestCase):
         app = FakeGitHub({})
 
         class Spy(train.Live):
-            def open_rollup(self, members, parent=None):
+            def open_rollup(self, members, parent=None, infra_tries=0):
                 return {"opened": 80, "conflicts": [], "included": [m["number"] for m in members]}
 
         train.execute(out, Spy("o/r", app, Queued([120]), self.config()), {})
