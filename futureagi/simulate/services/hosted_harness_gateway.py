@@ -6466,9 +6466,7 @@ class HostedHarnessGateway:
         )
         if (
             authoring_complete
-            and (
-                not frozen_key or metadata.get("scenario_extend") or late_evidence
-            )
+            and (not frozen_key or metadata.get("scenario_extend") or late_evidence)
             and _freeze_failures(metadata, attempt_number) < FREEZE_FAILURE_LIMIT
         ):
             try:
