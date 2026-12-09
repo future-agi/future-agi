@@ -802,7 +802,7 @@ describe("VersionsPanel", () => {
       ],
     };
     render(<VersionsPanel env={ENV} />);
-    expect(row("environment", "Unnumbered version")).toBeInTheDocument();
+    expect(row("environment", "unsaved changes")).toBeInTheDocument();
     expect(screen.queryByText("e9")).toBeNull();
   });
 
@@ -870,7 +870,7 @@ describe("VersionsPanel", () => {
     window.history.pushState({}, "", "/?tab=versions&version=suite:sd");
     try {
       render(<VersionsPanel env={ENV} />);
-      expect(row("suite", "Unnumbered version")).toHaveAttribute(
+      expect(row("suite", "unsaved changes")).toHaveAttribute(
         "aria-expanded",
         "true",
       );
@@ -914,7 +914,7 @@ describe("VersionsPanel", () => {
       await user.click(row("environment", "v1"));
       expect(window.location.search).not.toContain("version=");
       await user.click(screen.getByRole("button", { name: "View changes" }));
-      expect(row("suite", "Unnumbered version")).toHaveAttribute(
+      expect(row("suite", "unsaved changes")).toHaveAttribute(
         "aria-expanded",
         "true",
       );
@@ -960,7 +960,7 @@ describe("VersionsPanel", () => {
       ],
     };
     render(<VersionsPanel env={ENV} />);
-    await user.click(row("suite", "Unnumbered version"));
+    await user.click(row("suite", "unsaved changes"));
     expect(screen.getByTestId("version-detail")).toBeInTheDocument();
     expect(screen.queryByText(/scenarios in Unnumbered/)).toBeNull();
   });
@@ -970,12 +970,12 @@ describe("VersionsPanel", () => {
     const withSuite = (one) => ({ ...VERSIONS, suite: [one] });
     state.versions = withSuite(draft);
     const { rerender } = render(<VersionsPanel env={ENV} />);
-    await userEvent.click(row("suite", "Unnumbered version"));
+    await userEvent.click(row("suite", "unsaved changes"));
 
     state.versions = withSuite({ ...draft, status: "discarded" });
     rerender(<VersionsPanel env={ENV} />);
     await waitFor(() =>
-      expect(screen.queryByText(/Unnumbered version/)).toBeNull(),
+      expect(screen.queryByText(/unsaved changes/)).toBeNull(),
     );
     // Its day goes with it, and the kind reads as empty.
     expect(screen.queryByTestId("version-detail")).toBeNull();

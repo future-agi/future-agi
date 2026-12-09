@@ -2897,6 +2897,45 @@ class TestWorkEmailGate:
             with pytest.raises(Exception, match="work email address"):
                 first_signup(_first_signup_payload(f"solo.dev@{domain}"))
 
+    @pytest.mark.usefixtures("listed_example_provider")
+    @pytest.mark.parametrize(
+        ("domain", "expected_name"),
+        [
+            ("\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM", ""),
+            ("provider.example.invalid", ""),
+            ("inbox.mailinator.com", ""),
+            ("example.com", ""),
+            ("company.example.invalid", "company"),
+            ("café\N{IDEOGRAPHIC FULL STOP}example.invalid", "café"),
+        ],
+    )
+    def test_work_email_and_default_company_name(
+        self, db, no_outbound_email, monkeypatch, domain, expected_name
+    ):
+        from accounts.utils import first_signup, is_work_email
+
+        monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+        address = f"member@{domain}"
+        assert is_work_email(address) is bool(expected_name)
+        user = first_signup(_first_signup_payload(address))
+        assert user.organization.name == expected_name
+
+    @pytest.mark.parametrize(
+        "dot",
+        [
+            "\N{IDEOGRAPHIC FULL STOP}",
+            "\N{FULLWIDTH FULL STOP}",
+            "\N{HALFWIDTH IDEOGRAPHIC FULL STOP}",
+        ],
+    )
+    def test_company_address_with_idna_label_separator(self, db, dot):
+        from accounts.utils import is_work_email
+        from tfc.constants.email import default_organization_name
+
+        address = f"owner@acme{dot}invalid"
+        assert is_work_email(address)
+        assert default_organization_name(address) == "acme"
+
     def test_explicit_false_still_overrides_the_self_hosted_default(
         self, db, no_outbound_email, monkeypatch
     ):
@@ -2961,16 +3000,16 @@ class TestDisposableEmailDomains:
     def test_a_never_disposable_provider_wins_over_the_refreshed_list(self):
         """A weekly refresh that lists a real provider must not start
         rejecting its users; the exemption covers its subdomains too."""
-        from accounts import utils
+        from tfc.constants import email
 
         listed = {"agent.qq.com", "throwaway.agent.qq.com"}
-        refreshed = utils.DISPOSABLE_EMAIL_DOMAINS | listed
-        with patch.object(utils, "DISPOSABLE_EMAIL_DOMAINS", refreshed):
-            assert not utils.is_disposable_email_domain("agent.qq.com")
-            assert not utils.is_disposable_email_domain("team.agent.qq.com")
+        refreshed = email.DISPOSABLE_EMAIL_DOMAINS | listed
+        with patch.object(email, "DISPOSABLE_EMAIL_DOMAINS", refreshed):
+            assert not email.is_disposable_email_domain("agent.qq.com")
+            assert not email.is_disposable_email_domain("team.agent.qq.com")
             # A more specific listed subdomain is still caught first.
-            assert utils.is_disposable_email_domain("throwaway.agent.qq.com")
-            assert utils.is_disposable_email_domain("mailinator.com")
+            assert email.is_disposable_email_domain("throwaway.agent.qq.com")
+            assert email.is_disposable_email_domain("mailinator.com")
 
     def test_the_bare_tld_is_never_matched(self):
         """The walk stops before the last label, so a stray `.com` in the
@@ -3030,7 +3069,7 @@ class TestDisposableEmailDomains:
         """gmail and friends are permanent mailboxes, not throwaways, so the
         package does not list them. Dropping the hand-maintained set in favour
         of the package alone would silently reopen the gate to them."""
-        from accounts.utils import DISPOSABLE_EMAIL_DOMAINS
+        from accounts.disposable_domains import DISPOSABLE_EMAIL_DOMAINS
 
         assert "gmail.com" not in DISPOSABLE_EMAIL_DOMAINS
         assert "yahoo.com" not in DISPOSABLE_EMAIL_DOMAINS

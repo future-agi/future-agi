@@ -2540,6 +2540,10 @@ func isBlockedMetadataKey(key string) bool {
 	for _, prefix := range []string{
 		"auth_", "key_", "org_", "budget_", "ratelimit_",
 		"cache_", "guardrail_", "credit_", "credits_",
+		// The RBAC plugin owns the rbac_ family: the role and team it resolved
+		// for the calling key. Budgets charge rbac_team when the key names no
+		// team, so it must come from the plugin and never from the caller.
+		"rbac_",
 	} {
 		if strings.HasPrefix(lower, prefix) {
 			return true
@@ -2559,6 +2563,34 @@ func isBlockedMetadataKey(key string) bool {
 		return true
 	case "provider_locked", "provider_lock_target":
 		// Lock results belong to the server; provider_lock remains a caller request.
+		return true
+	case "model_alias":
+		// The access-group alias a request named. The server writes it after
+		// the caller's metadata is merged, and only when an alias resolves; the
+		// cost plugin multiplies the cost by the alias's configured factor
+		// (cost_tracking.alias_cost_factors). Listed exactly, like the cost
+		// family: a model_ prefix would also swallow caller dimensions such as
+		// model_version. Another model_* key that pricing or budgets read must
+		// be added here by hand.
+		return true
+	case "audio_seconds", "input_characters":
+		// Usage the server measures on audio, speech and embedding requests,
+		// which the cost plugin prices and the request log stores. Listed
+		// exactly, like the cost family: an audio_ or input_ prefix would also
+		// swallow caller dimensions such as audio_language or input_source.
+		// Another measured-usage key the cost plugin prices must be added here
+		// by hand.
+		return true
+	case models.MetadataVideoID, models.MetadataVideoSettlement, models.MetadataVideoCostUSD,
+		models.MetadataVideoGlobalScopes, models.MetadataVideoWire:
+		// The video family is listed exactly too, for the same reason as the
+		// cost family. The video lifecycle and the budget and cost plugins own
+		// these keys: they say whether a request's spend is already recorded,
+		// what a video request cost, which budget scopes a submission reserves
+		// and which job and dialect it belongs to. A video_ prefix would also
+		// swallow ordinary business dimensions such as video_title. A new
+		// internal video_* key must be added here by hand (the
+		// models.MetadataVideo* constants).
 		return true
 	}
 	return false

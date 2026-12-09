@@ -295,8 +295,15 @@ class TestGitHubInstall:
         github,
         github_connection,
     ):
+        other_workspace = Workspace.objects.create(
+            name="Other workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
         github.installations = ["99"]
-        state = _state(organization, workspace, user)
+        state = _state(organization, other_workspace, user)
 
         outcome = _callback(
             api_client, state, client=auth_client, code="code", installation_id="99"
@@ -308,6 +315,112 @@ class TestGitHubInstall:
                 platform=IntegrationPlatform.GITHUB
             ).values_list("external_project_name", flat=True)
         ) == ["42"]
+
+    def test_reconnecting_the_same_github_account_updates_it_and_clears_repo_cache(
+        self,
+        api_client,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        github,
+        github_connection,
+    ):
+        github.repositories = [_repository(1, "acme/old-agent")]
+        github_app.list_repositories("42", query="", page=1)
+        github.repositories = [_repository(2, "acme/new-agent")]
+        github_connection.status = ConnectionStatus.PAUSED
+        github_connection.save(update_fields=["status"])
+        state = _state(organization, workspace, user)
+
+        outcome = _callback(
+            api_client, state, client=auth_client, code="code", installation_id="42"
+        )
+
+        assert outcome == "connected"
+        github_connection.refresh_from_db()
+        assert github_connection.status == ConnectionStatus.ACTIVE
+        assert [
+            r.full_name
+            for r in github_app.list_repositories("42", query="", page=1).repositories
+        ] == ["acme/new-agent"]
+
+    def test_complete_in_a_different_request_organization_is_refused(
+        self, api_client, organization, workspace, user, github
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from conftest import WorkspaceAwareAPIClient
+        from tfc.constants.roles import OrganizationRoles
+
+        other_org = Organization.objects.create(name="Second Org")
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=user,
+            organization=other_org,
+            defaults={"role": OrganizationRoles.OWNER},
+        )
+        other_ws = Workspace.objects.create(
+            name="Second Org Default",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        handoff = _handoff(
+            api_client,
+            _state(organization, workspace, user),
+            code="code",
+            installation_id="42",
+        )
+        other_client = WorkspaceAwareAPIClient()
+        other_client.force_authenticate(user=user)
+        other_client.set_workspace(other_ws)
+
+        response = other_client.post(
+            "/integrations/github/install/complete/", handoff, format="json"
+        )
+
+        assert response.status_code == 403
+        assert response.json()["code"] == "github_install_wrong_organization"
+        assert not IntegrationConnection.no_workspace_objects.exists()
+
+    @pytest.mark.parametrize(
+        "ws_role",
+        ["workspace_member", "workspace_admin", "workspace_viewer"],
+    )
+    def test_workspace_only_roles_cannot_start_github_install(
+        self, organization, workspace, ws_role
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
+        from conftest import WorkspaceAwareAPIClient
+
+        scoped_user = User.objects.create_user(
+            email=f"{ws_role}@futureagi.com",
+            password="testpassword123",
+            name=ws_role,
+            organization=organization,
+            organization_role=ws_role,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=scoped_user,
+            organization=organization,
+            defaults={"role": ws_role},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=scoped_user,
+            workspace=workspace,
+            defaults={"role": ws_role, "is_active": True},
+        )
+        scoped_client = WorkspaceAwareAPIClient()
+        scoped_client.force_authenticate(user=scoped_user)
+        scoped_client.set_workspace(workspace)
+
+        response = scoped_client.post(
+            "/integrations/github/install/", {}, format="json"
+        )
+
+        assert response.status_code == 403
 
     def test_a_suspended_installation_is_saved_paused(
         self, api_client, auth_client, organization, workspace, user, github
@@ -689,6 +802,179 @@ class TestSourceListing:
             str(github_connection.id)
         ]
 
+    def test_another_workspace_in_the_same_organization_shares_the_github_connection(
+        self, organization, user, github, github_connection, integration_connection
+    ):
+        from conftest import WorkspaceAwareAPIClient
+
+        other_workspace = Workspace.objects.create(
+            name="Second workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        other_client = WorkspaceAwareAPIClient()
+        other_client.force_authenticate(user=user)
+        other_client.set_workspace(other_workspace)
+        github.repositories = [_repository(1, "acme/agent")]
+
+        # GitHub is visible across workspaces while workspace-scoped connections stay isolated.
+        listed = other_client.get("/integrations/connections/")
+        assert listed.status_code == 200
+        assert [row["id"] for row in listed.json()["result"]["connections"]] == [
+            str(github_connection.id)
+        ]
+
+        repos = other_client.get(self._repositories_url(github_connection))
+        assert repos.status_code == 200
+        assert [r["full_name"] for r in repos.json()["result"]["repositories"]] == [
+            "acme/agent"
+        ]
+
+        # Org owner can disconnect the org-wide GitHub connection from another workspace.
+        deleted = other_client.delete(
+            f"/integrations/connections/{github_connection.id}/"
+        )
+        assert deleted.status_code == 200
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            id=github_connection.id
+        ).exists()
+
+    @pytest.mark.parametrize(
+        "ws_role",
+        ["workspace_member", "workspace_admin", "workspace_viewer"],
+    )
+    def test_workspace_only_roles_cannot_disconnect_org_github_connection(
+        self, organization, workspace, github_connection, ws_role
+    ):
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
+        from conftest import WorkspaceAwareAPIClient
+
+        scoped_user = User.objects.create_user(
+            email=f"disconnect-{ws_role}@futureagi.com",
+            password="testpassword123",
+            name=ws_role,
+            organization=organization,
+            organization_role=ws_role,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=scoped_user,
+            organization=organization,
+            defaults={"role": ws_role},
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=scoped_user,
+            workspace=workspace,
+            defaults={"role": ws_role, "is_active": True},
+        )
+        scoped_client = WorkspaceAwareAPIClient()
+        scoped_client.force_authenticate(user=scoped_user)
+        scoped_client.set_workspace(workspace)
+
+        response = scoped_client.delete(
+            f"/integrations/connections/{github_connection.id}/"
+        )
+
+        assert response.status_code == 403
+        assert IntegrationConnection.no_workspace_objects.filter(
+            id=github_connection.id
+        ).exists()
+
+    def test_github_connection_cannot_be_paused_via_sync_endpoint(
+        self, auth_client, github_connection
+    ):
+        response = auth_client.post(
+            f"/integrations/connections/{github_connection.id}/pause/"
+        )
+
+        assert response.status_code == 400
+        github_connection.refresh_from_db()
+        assert github_connection.status == ConnectionStatus.ACTIVE
+
+    def test_disconnecting_github_removes_all_preexisting_workspace_connections_in_org(
+        self, auth_client, github, organization, workspace, user
+    ):
+        from simulate.services.harness_github import _workspace_installation
+
+        other_workspace = Workspace.objects.create(
+            name="Legacy second workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        c1 = IntegrationConnection.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            platform=IntegrationPlatform.GITHUB,
+            display_name="legacy-org-one",
+            host_url=github_app.HOST_URL,
+            encrypted_credentials=CredentialManager.encrypt({"installation_id": "111"}),
+            external_project_name="111",
+            status=ConnectionStatus.ACTIVE,
+            backfill_completed=True,
+        )
+        c2 = IntegrationConnection.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_workspace,
+            created_by=user,
+            platform=IntegrationPlatform.GITHUB,
+            display_name="legacy-org-two",
+            host_url=github_app.HOST_URL,
+            encrypted_credentials=CredentialManager.encrypt({"installation_id": "222"}),
+            external_project_name="222",
+            status=ConnectionStatus.ACTIVE,
+            backfill_completed=True,
+        )
+
+        response = auth_client.delete(f"/integrations/connections/{c2.id}/")
+
+        assert response.status_code == 200
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            id__in=[c1.id, c2.id]
+        ).exists()
+        assert _workspace_installation(organization.id, other_workspace.id) is None
+        assert not github_app.installation_connected(
+            organization_id=organization.id,
+            workspace_id=workspace.id,
+            installation_id="111",
+        )
+        assert not github_app.installation_connected(
+            organization_id=organization.id,
+            workspace_id=other_workspace.id,
+            installation_id="222",
+        )
+        assert ("delete", f"{github_app.API_URL}/app/installations/111") in github.calls
+        assert ("delete", f"{github_app.API_URL}/app/installations/222") in github.calls
+
+    def test_complete_falls_back_to_default_workspace_if_initiating_workspace_deactivated(
+        self, api_client, auth_client, organization, workspace, user, github
+    ):
+        other_workspace = Workspace.objects.create(
+            name="Ephemeral workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        state = _state(organization, other_workspace, user)
+        other_workspace.is_active = False
+        other_workspace.save(update_fields=["is_active"])
+
+        outcome = _callback(
+            api_client, state, client=auth_client, code="code", installation_id="42"
+        )
+
+        assert outcome == "connected"
+        connection = IntegrationConnection.no_workspace_objects.get(
+            organization=organization, platform=IntegrationPlatform.GITHUB
+        )
+        assert connection.workspace_id == workspace.id
+
 
 def _without_request_organization(request, user, workspace, url):
     """Call the view behind ``url`` with a workspace but no request organization,
@@ -754,14 +1040,19 @@ class TestDisconnect:
         assert github.count("/app/installations/42") == 1
         assert ("delete", f"{github_app.API_URL}/app/installations/42") in github.calls
 
-    def test_an_installation_shared_with_another_workspace_stays_installed(
-        self, auth_client, github, github_connection, organization, user
+    def test_an_installation_shared_with_another_organization_stays_installed(
+        self, auth_client, github, github_connection, user
     ):
+        other_organization = Organization.objects.create(name="Other Org")
         other_workspace = Workspace.objects.create(
-            name="Other", organization=organization, created_by=user
+            name="Other",
+            organization=other_organization,
+            is_default=True,
+            is_active=True,
+            created_by=user,
         )
         IntegrationConnection.no_workspace_objects.create(
-            organization=organization,
+            organization=other_organization,
             workspace=other_workspace,
             created_by=user,
             platform=IntegrationPlatform.GITHUB,
@@ -965,11 +1256,10 @@ class TestPrivateSourceOwnership:
         assert refused.value.code == "github_installation_not_connected"
         assert refused.value.status_code == 422
 
-    def test_another_workspaces_installation_is_refused(
+    def test_another_workspace_in_the_same_organization_shares_the_installation(
         self, organization, user, github_connection
     ):
         from simulate.services.harness_provider import _validate_github_installation
-        from simulate.services.hosted_harness import HostedHarnessError
 
         other_workspace = Workspace.objects.create(
             name="Other team",
@@ -979,13 +1269,10 @@ class TestPrivateSourceOwnership:
             created_by=user,
         )
 
-        with pytest.raises(HostedHarnessError) as refused:
-            _validate_github_installation(
-                organization.id, other_workspace.id, self._payload()
-            )
-
-        assert refused.value.code == "github_installation_not_connected"
-        assert not github_app.installation_connected(
+        _validate_github_installation(
+            organization.id, other_workspace.id, self._payload()
+        )
+        assert github_app.installation_connected(
             organization_id=organization.id,
             workspace_id=other_workspace.id,
             installation_id="42",
