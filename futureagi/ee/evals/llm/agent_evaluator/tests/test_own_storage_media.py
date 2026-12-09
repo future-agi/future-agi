@@ -7,6 +7,7 @@ evaluator reports the input as not accessible. Keys and bytes are synthetic;
 no connection is opened.
 """
 
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,10 +19,23 @@ BUCKET = "fi-content-dev"
 ORG = "33333333-3333-4333-8333-333333333333"
 OTHER_ORG = "44444444-4444-4444-8444-444444444444"
 PROJECT = "55555555-5555-4555-8555-555555555555"
+OTHER_PROJECT = "66666666-6666-4666-8666-666666666666"
 CALL = "9e9e9e9e-9e9e-4e9e-8e9e-9e9e9e9e9e9e"
 AUDIO = b"synthetic-audio"
 RECORDING_KEY = f"call-recordings/{PROJECT}/{CALL}.mp3"
 RECORDING = f"http://minio:9000/{BUCKET}/{RECORDING_KEY}"
+OTHER_RECORDING_KEY = f"call-recordings/{OTHER_PROJECT}/{CALL}.mp3"
+OTHER_RECORDING = f"http://minio:9000/{BUCKET}/{OTHER_RECORDING_KEY}"
+
+
+class _CapturedEvaluator:
+    """Stands in for the evaluator class: keeps the config it is built with."""
+
+    cost = {"total_cost": 0}
+    token_usage: dict = {}
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
 
 
 @pytest.fixture
@@ -37,11 +51,63 @@ def storage(monkeypatch):
         patch("tfc.utils.storage.get_storage_client", return_value=client),
         patch(
             "tfc.utils.storage._organization_of_project",
-            side_effect={PROJECT: ORG}.get,
+            side_effect={PROJECT: ORG, OTHER_PROJECT: OTHER_ORG}.get,
         ),
+        patch("tfc.utils.storage._organization_of_call", side_effect={}.get),
         patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
     ):
         yield MagicMock(client=client, open_pool=open_pool)
+
+
+@pytest.mark.django_db
+def test_a_system_voice_template_reads_the_requesting_orgs_recording(storage):
+    """A system template has no organization. Built for a request, the
+    evaluator takes the request's organization, so it reads that
+    organization's own recording and still turns another's away; with no
+    request organization there is none to read for."""
+    from accounts.models.organization import Organization
+    from evaluations.engine.instance import create_eval_instance
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+
+    Organization.objects.create(id=ORG, name=f"voice-org-{uuid.uuid4().hex[:8]}")
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"voice-system-{uuid.uuid4().hex[:8]}",
+        organization=None,
+        workspace=None,
+        owner=OwnerChoices.SYSTEM.value,
+        eval_type="agent",
+        config={
+            "eval_type_id": "AgentEvaluator",
+            "output": "choices",
+            "required_keys": ["input_audio"],
+            "rule_prompt": "Is the caller greeted? {{input_audio}}",
+        },
+        criteria="Is the caller greeted? {{input_audio}}",
+        choices=["Yes", "No"],
+        choice_scores={"Yes": 1.0, "No": 0.0},
+        model="turing_large",
+    )
+
+    built, _ = create_eval_instance(_CapturedEvaluator, template, organization_id=ORG)
+    organization_id = built.kwargs["organization_id"]
+    assert organization_id == ORG
+
+    (block,) = _build_openai_media_blocks(
+        [RECORDING], {RECORDING: "audio"}, organization_id=organization_id
+    )
+    assert block["type"] == "input_audio"
+    storage.client.get_object.assert_called_once_with(BUCKET, RECORDING_KEY)
+    with pytest.raises(MediaNotAccessibleError):
+        _build_openai_media_blocks(
+            [OTHER_RECORDING], {OTHER_RECORDING: "audio"}, organization_id=ORG
+        )
+    storage.client.get_object.assert_called_once()
+
+    # Built with no request organization, the system template has none.
+    built, _ = create_eval_instance(_CapturedEvaluator, template)
+    assert built.kwargs["organization_id"] is None
+    storage.open_pool.assert_not_called()
 
 
 def test_the_judge_gets_the_minio_recording_of_its_own_org(storage):
