@@ -110,6 +110,26 @@ def _seeded_eval_buckets(builder_cls):
             [(project, user, "root-user", 1)],
         )
         sunday = MONDAY - timedelta(minutes=45)
+        if builder_cls is DashboardQueryBuilder:
+            earliest = sunday - 2 * MINUTE
+            client.execute(
+                "INSERT INTO spans (project_id, trace_id, id, created_at, start_time, "
+                "status, span_attr_str, _peerdb_version, _peerdb_is_deleted) VALUES",
+                [
+                    (
+                        project,
+                        trace,
+                        "retired",
+                        earliest,
+                        earliest,
+                        "ERROR",
+                        {"stage": "retired"},
+                        version,
+                        deleted,
+                    )
+                    for version, deleted in ((1, 0), (2, 1))
+                ],
+            )
         roots = [
             ("a", sunday - timedelta(minutes=1), "OK", "first", stored_session, 1),
             ("a", sunday, "ERROR", "first", stored_session, 2),
@@ -447,8 +467,8 @@ def test_monthly_companion_read_is_scoped_to_primary_traces(monthly_eval_buckets
     # and version election should not each read the month's unrelated rows.
     assert rows_read() < baseline + unrelated + unrelated // 2
 
-    # Each of 256 visible traces has a failed primary and 24 daily successes.
-    # Their 6,144 companion groups alone exceed the 4,096-row budget.
+    # Each of 256 visible traces has 24 daily companions and a primary
+    # corrected to failed. Their 6,144 trace-days are outside the chart.
     client.execute(
         """
         INSERT INTO usage_apicalllog
@@ -457,12 +477,27 @@ def test_monthly_companion_read_is_scoped_to_primary_traces(monthly_eval_buckets
                if(attempt = 0, %(primary)s, source_id),
                if(attempt = 0, toDateTime(%(start)s),
                   toStartOfMonth(created_at) + toIntervalDay(attempt)),
-               if(attempt = 0, 'failed', status), config, 1
+               status, config, 1
         FROM usage_apicalllog ARRAY JOIN range(25) AS attempt
         WHERE id >= 1000000 AND id < 1000000 + 256
         """,
         {"primary": PRIMARY, "start": MONDAY},
     )
+    client.execute(
+        """
+        INSERT INTO usage_apicalllog
+            (id, workspace_id, source_id, created_at, status, config, _peerdb_version)
+        SELECT id, workspace_id, source_id, created_at, 'failed', config, 2
+        FROM usage_apicalllog WHERE source_id = %(primary)s AND id >= 1000000
+        """,
+        {"primary": PRIMARY},
+    )
+    assert client.execute(
+        "SELECT _peerdb_version, status, count() FROM usage_apicalllog "
+        "WHERE source_id = %(primary)s AND id >= 1000000 "
+        "GROUP BY _peerdb_version, status ORDER BY _peerdb_version",
+        {"primary": PRIMARY},
+    ) == [(1, "success", 256), (2, "failed", 256)]
     rows_read()
 
 
@@ -483,8 +518,11 @@ def test_bucket_uses_canonical_root(eval_buckets):
 def test_two_matching_roots_count_once(eval_buckets):
     _, query = eval_buckets
     error = _filter("system_metric", "status", "ERROR")
+    stage = {"type": "custom_attribute", "name": "stage"}
     for start in (-1, 0):
-        assert query(start=start, filters=[error], aggregation="count") == [(0, 1)]
+        assert query(
+            start=start, filters=[error], breakdowns=[stage], aggregation="count"
+        ) == [(0, 1, "first")]
 
 
 def test_latest_root_with_unmerged_versions(eval_buckets):

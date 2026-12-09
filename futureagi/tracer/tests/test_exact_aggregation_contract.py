@@ -1052,54 +1052,66 @@ def test_new_worker_preserves_legacy_eval_snapshot(semantics):
 
 @pytest.mark.unit
 @pytest.mark.django_db
-def test_dashboard_eval_poll_accepts_the_matching_worker_result():
-    from tracer.constants.dashboard import eval_snapshot_semantics
-    from tracer.tasks import exact_aggregation as task_module
-    from tracer.views.dashboard import (
-        DashboardWidgetViewSet,
-        _read_dashboard_snapshot,
-        _read_public_dashboard_query,
-    )
+@override_settings(EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation")
+def test_dashboard_eval_poll_accepts_the_matching_worker_result(
+    auth_client, observe_project
+):
+    from tracer.tasks.exact_aggregation import refresh_exact_aggregation_snapshot
 
     cache.clear()
-    namespace = "dashboard-query"
-    config = {"metrics": [{"type": "eval_metric", "source": "traces"}]}
-    identity = {
-        "workspace_id": "workspace",
-        "query_config": config,
-        "eval_snapshot_semantics": eval_snapshot_semantics(config),
+    bucket = datetime(2026, 7, 31, tzinfo=UTC)
+    config = {
+        "project_ids": [str(observe_project.id)],
+        "time_range": {
+            "custom_start": bucket.isoformat(),
+            "custom_end": (bucket + timedelta(hours=1)).isoformat(),
+        },
+        "granularity": "day",
+        "metrics": [
+            {"type": "eval_metric", "name": "44444444-4444-4444-8444-444444444444"}
+        ],
     }
-    complete = {
-        "metrics": [],
-        "query_complete": True,
-        "query_status": "complete",
-        "query_sampled": False,
-    }
-    publish_exact_snapshot(namespace, identity, complete)
-    probe = _read_dashboard_snapshot(
-        config, identity, refresh=False, schedule_on_miss=False
-    )
-    assert probe["query_status"] == "pending"
+    url = "/tracer/dashboard/query/"
 
-    token = begin_exact_refresh(namespace, identity)
-    assert token
+    def post(query_url):
+        response = auth_client.post(query_url, config, format="json")
+        assert response.status_code == 200
+        return response.json()["result"]
+
     with (
-        patch("accounts.models.Workspace.objects.select_related"),
-        patch.object(
-            DashboardWidgetViewSet,
-            "_execute_ch_query_config",
-            return_value=SimpleNamespace(data={"result": complete}),
-        ) as compute,
+        patch.object(refresh_exact_aggregation_snapshot, "apply_async") as enqueue,
+        patch("tracer.views.dashboard.V2AnalyticsQueryService") as analytics,
     ):
-        task_module.refresh_exact_aggregation_snapshot.run_sync(
-            namespace=namespace, identity=identity, refresh_token=token
+        read = analytics.return_value.execute_ch_query
+        read.return_value = SimpleNamespace(
+            data=[{"time_bucket": bucket, "value": 0.75}]
         )
-    compute.assert_called_once()
-    polled = _read_public_dashboard_query(
-        config, cache_identity=identity, refresh=False, try_rollup=False
-    )
+        assert post(f"{url}?refresh=true")["query_status"] == "pending"
+        enqueue.assert_called_once()
+        task_kwargs = enqueue.call_args.kwargs["kwargs"]
+
+        publish_exact_snapshot(
+            task_kwargs["namespace"],
+            task_kwargs["identity"],
+            {
+                "metrics": [],
+                "query_complete": True,
+                "query_status": "complete",
+                "query_sampled": False,
+            },
+        )
+        assert post(url)["query_status"] == "pending"
+        read.assert_not_called()
+
+        refresh_exact_aggregation_snapshot.run_sync(**task_kwargs)
+        polled = post(url)
+        read.assert_called_once()
+
     assert polled["query_cached"] is True
     assert polled["query_status"] == "complete"
+    [point] = polled["metrics"][0]["series"][0]["data"]
+    assert datetime.fromisoformat(point["timestamp"]) == bucket
+    assert point["value"] == 0.75
     assert "eval_snapshot_semantics" not in polled
 
 

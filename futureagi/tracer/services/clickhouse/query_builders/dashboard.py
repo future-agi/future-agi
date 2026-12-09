@@ -2031,7 +2031,7 @@ class DashboardQueryBuilder:
                     concat('row:', toString(usage_main_latest.id)),
                     concat('trace:', usage_main_latest.eval_trace_id)
                 )
-        ) AS e"""
+        )"""
 
     def _cross_eval_bucket_join(
         self, alias: str, param_key: str, bucket_fn: str, scope_column: str
@@ -2041,13 +2041,10 @@ class DashboardQueryBuilder:
         scan = f"usage_cross_{alias}_scan"
         latest = f"usage_cross_{alias}_latest"
         targets = f"""
-            SELECT DISTINCT {_usage_eval_project_expr()} AS target_project,
-                   usage_target.eval_trace_id AS target_trace,
-                   {bucket_fn}(usage_target.created_at) AS target_bucket
-            {_usage_eval_request_slice(scope_column, 'usage_target')}
-            WHERE usage_target.eval_trace_id != '' AND target_project IN %(project_ids)s
-              AND usage_target.status = 'success'
-              AND usage_target._peerdb_is_deleted = 0 AND usage_target.deleted = 0
+            SELECT eval_project_id AS target_project, eval_trace_id AS target_trace,
+                   {bucket_fn}(created_at) AS target_bucket
+            FROM primary_winners
+            WHERE eval_trace_id != '' AND eval_project_id != toUUID('{NIL_UUID}')
         """
         # The trace is mutable. Use its physical witnesses to find storage keys,
         # then elect from every version of those keys before checking the stamp.
@@ -2568,9 +2565,13 @@ class DashboardQueryBuilder:
         eval_source = self._eval_primary_source(
             scope_column, bucket_fn, cross_eval=bool(companion_aliases)
         )
+        with_clause = ""
+        if companion_aliases:
+            with_clause = f"WITH primary_winners AS {eval_source}\n"
+            eval_source = "primary_winners"
         query = (
-            f"SELECT {', '.join(select_parts)}\n"
-            f"FROM {eval_source}\n"
+            f"{with_clause}SELECT {', '.join(select_parts)}\n"
+            f"FROM {eval_source} AS e\n"
             f"{join_str}\n"
             f"WHERE {' AND '.join(where_parts)}\n"
             f"GROUP BY {', '.join(group_parts)}\n"
