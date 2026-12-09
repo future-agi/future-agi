@@ -12,7 +12,8 @@ the authentication class resolves, and pin which Linear connection they use:
 only one in the organization resolved for the request, never one in the
 user's stored organization. A request with no workspace reads the
 organization's connections only for an Admin or Owner, and an issue goes only
-to the connection of the cluster's own workspace.
+to the connection of the cluster's own workspace. The RCA comment posted on a
+linked issue after an analysis follows the same workspace rule.
 """
 
 import uuid
@@ -37,10 +38,12 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
+    get_current_workspace,
     set_workspace_context,
 )
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
+from tracer.utils.feed import post_rca_comment_to_linked_issue
 from tracer.views.feed.linear_issue_view import (
     CreateLinearIssueView,
     LinearTeamsView,
@@ -603,3 +606,83 @@ def test_single_org_member_keeps_using_their_org_connection(
     assert _used_keys(http_post) == [TOKEN_A]
     cluster.refresh_from_db()
     assert cluster.external_issue_id == f"KEY-{TOKEN_A}"
+
+
+def _linked_cluster_with_rca(organization, workspace, cluster_id):
+    cluster = _feed_cluster(organization, workspace, cluster_id)
+    TraceErrorGroup.objects.filter(pk=cluster.pk).update(
+        external_issue_id=f"KEY-{cluster_id}",
+        external_issue_url=f"https://linear.app/example/issue/{cluster_id}",
+        rca_synthesis="The upstream call times out under load.",
+    )
+    return cluster
+
+
+def _post_rca_comment(cluster, bound_workspace, organization, user):
+    """Post the RCA comment with ``bound_workspace`` as the thread's context."""
+    clear_workspace_context()
+    if bound_workspace is not None:
+        set_workspace_context(
+            workspace=bound_workspace, organization=organization, user=user
+        )
+    try:
+        with (
+            patch(
+                "integrations.services.credentials.CredentialManager.decrypt",
+                side_effect=_decrypt_stub,
+            ),
+            patch(
+                "integrations.services.linear_service.LinearService.create_comment",
+                return_value={"id": "comment-1", "url": None},
+            ) as create_comment,
+        ):
+            posted = post_rca_comment_to_linked_issue(str(cluster.pk))
+        context_after = get_current_workspace()
+    finally:
+        clear_workspace_context()
+    return posted, create_comment, context_after
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bound", ["none", "sibling"])
+@pytest.mark.parametrize("cluster_workspace_connected", [True, False])
+def test_rca_comment_goes_only_to_the_cluster_workspace_connection(
+    user, organization, workspace, bound, cluster_workspace_connected
+):
+    cluster = _linked_cluster_with_rca(organization, workspace, "E-RCA-A")
+    if cluster_workspace_connected:
+        _linear_connection(organization, workspace, user, TOKEN_A)
+    # A sibling workspace of the same organization connects Linear last.
+    sibling = _sibling_workspace(organization, user)
+    _linear_connection(organization, sibling, user, TOKEN_B)
+    bound_workspace = sibling if bound == "sibling" else None
+
+    posted, create_comment, context_after = _post_rca_comment(
+        cluster, bound_workspace, organization, user
+    )
+
+    used_keys = [call.args[0]["api_key"] for call in create_comment.call_args_list]
+    assert TOKEN_B not in used_keys
+    # The thread's own context is back once the lookup is done.
+    assert context_after == bound_workspace
+    if cluster_workspace_connected:
+        assert posted is True
+        assert used_keys == [TOKEN_A]
+        assert create_comment.call_args.args[1] == "KEY-E-RCA-A"
+    else:
+        assert posted is False
+        create_comment.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_rca_comment_for_a_project_without_workspace_is_not_posted(
+    user, organization, workspace
+):
+    _linear_connection(organization, workspace, user, TOKEN_A)
+    cluster = _linked_cluster_with_rca(organization, workspace, "E-RCA-NO-WS")
+    Project.no_workspace_objects.filter(pk=cluster.project_id).update(workspace=None)
+
+    posted, create_comment, _ = _post_rca_comment(cluster, None, organization, user)
+
+    assert posted is False
+    create_comment.assert_not_called()
