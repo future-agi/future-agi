@@ -776,7 +776,7 @@ def listed_environments(request):
     )
 
 
-def _scoped_job(request, pk):
+def _scoped_job(request, pk, *, preview_cache=False):
     """One job, or None, resolved under the caller's organization and workspace."""
     try:
         job_id = uuid.UUID(str(pk))
@@ -785,12 +785,17 @@ def _scoped_job(request, pk):
     organization = request_organization(request)
     if organization is None:
         return None
-    return scope_jobs(
+    jobs = scope_jobs(
         HostedHarnessJob.no_workspace_objects.filter(
             id=job_id, organization=organization
         ),
         request,
-    ).first()
+    )
+    if preview_cache:
+        from simulate.services.harness_releases import with_world_preview_cache
+
+        jobs = with_world_preview_cache(jobs)
+    return jobs.first()
 
 
 def _per_case_readable(job):
@@ -1030,17 +1035,25 @@ def serialize_job(
         for so in stage_outputs_qs
     ]
     if not stage_outputs:
-        stage_outputs = list(job.stage_outputs or [])
-    if not stage_outputs and job.state == HostedHarnessJob.State.COMPLETED:
-        from simulate.services.harness_releases import composition_stage_outputs
+        from simulate.services.harness_releases import (
+            bounded_cached_world,
+            composition_stage_outputs,
+        )
 
-        # A composition authored nothing: its tabs describe its agent and released world,
-        # read from the releases once and kept (without touching updated_at).
-        stage_outputs = composition_stage_outputs(job)
-        if stage_outputs:
-            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-                stage_outputs=stage_outputs
-            )
+        preview_cache = getattr(job, "world_preview_cache", None)
+        if preview_cache is None:
+            cached, trimmed = job.stage_outputs, False
+        else:
+            cached, trimmed = preview_cache
+        cached = cached or []
+        stage_outputs = [bounded_cached_world(output) for output in cached]
+        if job.state == HostedHarnessJob.State.COMPLETED:
+            if not stage_outputs:
+                stage_outputs = composition_stage_outputs(job, cache=True)
+            elif trimmed or stage_outputs != cached:
+                HostedHarnessJob.no_workspace_objects.filter(
+                    id=job.id, updated_at=job.updated_at
+                ).update(stage_outputs=stage_outputs)
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
         HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(
@@ -1147,6 +1160,8 @@ def serialize_job(
     conversation = HostedHarnessConversation.no_workspace_objects.filter(
         job=job
     ).first()
+    if conversation is not None:
+        conversation.job = job
     public_metadata = _metadata_for_read(job)
     if public_metadata.get("customization"):
         from simulate.services.harness_releases import recoverable_customization
@@ -3406,6 +3421,7 @@ class HostedHarnessProvider:
         return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
 
     def list(self, request) -> Response:
+        from simulate.services.harness_releases import with_world_preview_cache
         from simulate.services.harness_usage import builder_turn_credit_totals
 
         organization = request_organization(request)
@@ -3467,7 +3483,7 @@ class HostedHarnessProvider:
                     (last["created_at"].isoformat(), str(last["id"])), salt=salt
                 )
             return Response({"results": rows, "next_cursor": next_cursor})
-        jobs = jobs[:100]
+        jobs = with_world_preview_cache(jobs)[:100]
         turn_totals = builder_turn_credit_totals([job.id for job in jobs])
         return Response([serialize_job(job, turn_totals=turn_totals) for job in jobs])
 
@@ -3656,7 +3672,7 @@ class HostedHarnessProvider:
     def retrieve(self, request, pk) -> Response:
         from simulate.selectors.held_back import coding_agent_key, verify_result
 
-        job = self._job(request, pk)
+        job = self._job(request, pk, preview_cache=True)
         if job is not None and job.verify_of_id is not None:
             # A verify run reads as its counts only, as the environment's verify read
             # gives them; a coding agent key does not read it at all.
@@ -5676,8 +5692,8 @@ class HostedHarnessProvider:
             "public_ingress": True,
         }
 
-    def _job(self, request, pk):
-        return _scoped_job(request, pk)
+    def _job(self, request, pk, *, preview_cache=False):
+        return _scoped_job(request, pk, preview_cache=preview_cache)
 
 
 class SandboxHarnessProvider:

@@ -18,18 +18,20 @@ import io
 import json
 import re
 import shlex
+import sqlite3
 import tarfile
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import structlog
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Func, JSONField, Value
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -2291,18 +2293,47 @@ def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
 
 # A world table shown on an environment's page: its first rows, enough to see what it holds.
 _WORLD_SAMPLE_ROWS = 5
+_WORLD_SAMPLE_BYTES = 64 * 1024  # Shared by the sampled rows of all tables.
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
 @contextmanager
-def _world_names_readable() -> Iterator[None]:
-    """Refuse, as an invalid release, a world file naming a table no SQL statement can
-    carry (`world_sqlite.UnquotableNameError`); other SQLite errors pass through."""
+def _open_release_world(world: bytes) -> Iterator[sqlite3.Connection]:
+    """Stage and open a sealed world, distinguishing local I/O from file rejection."""
     try:
-        yield
+        with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
+            file.write(world)
+            file.flush()
+            with open_world(file.name) as connection:
+                # Report undecodable metadata the same way for PRAGMA values
+                # and cursor descriptions. Sample data has its own decoder.
+                connection.text_factory = bytes.decode
+                try:
+                    yield connection
+                except UnicodeDecodeError as exc:
+                    raise _error(
+                        "release_invalid", "The world database schema is not readable."
+                    ) from exc
     except UnquotableNameError as exc:
         raise _error(
             "release_invalid", "The world database names a table no query can read."
+        ) from exc
+    except (sqlite3.DatabaseError, OSError) as exc:
+        # Only a rejection of the sealed contents is final. An open or I/O
+        # failure on the local copy says nothing about the release itself.
+        code = getattr(exc, "sqlite_errorcode", -1)
+        if code == sqlite3.SQLITE_ERROR or (code & 0xFF) in {
+            sqlite3.SQLITE_CORRUPT,
+            sqlite3.SQLITE_NOTADB,
+            sqlite3.SQLITE_TOOBIG,
+            sqlite3.SQLITE_FORMAT,
+            sqlite3.SQLITE_MISMATCH,
+        }:
+            raise _error(
+                "release_invalid", "The world database cannot be read."
+            ) from exc
+        raise _error(
+            "world_read_unavailable", "The world database could not be read now.", 503
         ) from exc
 
 
@@ -2331,50 +2362,271 @@ def template_source_columns(
             "release_invalid",
             "The template database does not match its sealed release.",
         )
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
-        file.write(body)
-        file.flush()
-        with _world_names_readable(), open_world(file.name) as connection:
-            return {
-                table: [
-                    (name, column_type, int(bool(notnull or pk)))
-                    for _, name, column_type, notnull, _, pk in table_columns(
-                        connection, table
-                    )
-                ]
-                for table in table_names(connection, virtual=False)
-                if table not in _INTERNAL_TABLES
-            }
+    with _open_release_world(body) as connection:
+        return {
+            table: [
+                (name, column_type, int(bool(notnull or pk)))
+                for _, name, column_type, notnull, _, pk in table_columns(
+                    connection, table
+                )
+            ]
+            for table in table_names(connection, virtual=False)
+            if table not in _INTERNAL_TABLES
+        }
+
+
+def _decode_sample_text(raw: bytes) -> str | None:
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _world_sample_source(connection: sqlite3.Connection, table: str) -> str:
+    # For a WITHOUT ROWID table, index_xinfo(table) describes the table's
+    # own b-tree. Its complete key gives each offset one row identity, even
+    # when individual fields are read from different covering indexes.
+    key = [
+        f"{quoted(name)} COLLATE {quoted(collation)} {'DESC' if desc else 'ASC'}"
+        for _, _, name, desc, collation, is_key in connection.execute(
+            f"PRAGMA main.index_xinfo({table})"
+        )
+        if is_key
+    ]
+    if key:
+        return f"{table} ORDER BY {', '.join(key)}"
+    return f"{table} NOT INDEXED"
+
+
+def _world_sample_cell(
+    connection: sqlite3.Connection,
+    source: str,
+    columns: list[str],
+    offset: int,
+    index: int,
+    budget: int,
+) -> Any:
+    field = quoted(columns[index])
+    text_factory = connection.text_factory
+    connection.text_factory = _decode_sample_text
+    try:
+        (value,) = connection.execute(
+            f"SELECT CASE WHEN length(CAST({field} AS BLOB)) <= ? "  # noqa: S608
+            f"THEN {field} END FROM {source} LIMIT 1 OFFSET ?",
+            (budget, offset),
+        ).fetchone()
+    except sqlite3.DataError as exc:
+        if exc.sqlite_errorcode != sqlite3.SQLITE_TOOBIG:
+            raise
+        return None
+    finally:
+        connection.text_factory = text_factory
+    return value
+
+
+def _sample_scalar(value: Any, budget: int) -> tuple[Any, int]:
+    # Test the lower bound before encoding a potentially large cached string.
+    if isinstance(value, bytes) or (isinstance(value, str) and len(value) > budget):
+        return None, 4
+    try:
+        validate_jsonb_strings(value, field="World sample")
+    except HostedHarnessError:
+        return None, 4
+    size = len(json.dumps(value, allow_nan=False))
+    return (value, size) if size <= budget else (None, 4)
+
+
+def _world_sample(
+    width: int,
+    rows: int,
+    budget: int,
+    read_cell: Callable[[int, int, int], Any],
+) -> tuple[list[list[Any]], int]:
+    sample = []
+    for offset in range(min(rows, _WORLD_SAMPLE_ROWS)):
+        # Reserve a full-width row of nulls, including JSON brackets and separators.
+        reserved = max(2, 6 * width) + (2 if sample else 0)
+        if reserved > budget:
+            break
+        budget -= reserved
+        row = []
+        for index in range(width):
+            limit = budget + 4
+            value, size = _sample_scalar(read_cell(offset, index, limit), limit)
+            budget += 4 - size
+            row.append(value)
+        sample.append(row)
+    return sample, budget
+
+
+def _sample_budget(table_count: int) -> tuple[int, int]:
+    # Reserve [] for as many tables as fit; the rest have metadata only.
+    slots = min(table_count, _WORLD_SAMPLE_BYTES // 2)
+    return slots, _WORLD_SAMPLE_BYTES - 2 * slots
+
+
+# Match _sample_budget and _world_sample inside the cache projection. Row starts
+# reserve every cell as null; a retained cell then pays only its difference.
+_CACHED_WORLD_TABLES_SQL = r"""(
+    WITH RECURSIVE tables AS (
+        SELECT entry, pos FROM jsonb_array_elements(item #> '{data,tables}')
+            WITH ORDINALITY AS t(entry, pos)
+    ), quota AS (
+        SELECT least(jsonb_array_length(item #> '{data,tables}'),
+                     budget::integer / 2) AS slots
+    ), sample_rows AS (
+        SELECT pos, r, entry->'sample'->r AS cells
+        FROM tables CROSS JOIN quota CROSS JOIN generate_series(0, row_limit - 1) r
+        WHERE pos <= slots AND jsonb_typeof(entry->'sample'->r) = 'array'
+    ), steps AS (
+        SELECT pos, r, 0::bigint AS col,
+               greatest(2, 6::bigint * jsonb_array_length(cells))
+                   + CASE WHEN r > 0 THEN 2 ELSE 0 END AS cost
+        FROM sample_rows
+        UNION ALL
+        SELECT pos, r, col,
+               -- An ASCII JSON string uses two Unicode escapes per non-BMP character.
+               CASE WHEN octet_length(txt) <= budget AND jsonb_typeof(cell) = 'string'
+                    THEN length(regexp_replace(regexp_replace(txt COLLATE "C",
+                        U&'[\+010000-\+10ffff]', '............', 'g'),
+                        '[^ -~]', '......', 'g'))
+                    ELSE octet_length(txt) END - 4
+        FROM sample_rows CROSS JOIN LATERAL jsonb_array_elements(cells)
+            WITH ORDINALITY AS v(cell, col)
+        CROSS JOIN LATERAL (VALUES (cell::text)) AS encoded(txt)
+    ), ordered AS (
+        SELECT *, row_number() OVER (ORDER BY pos, r, col) AS n FROM steps
+    ), prices AS MATERIALIZED (
+        SELECT array_agg(cost ORDER BY n) AS costs,
+               array_agg(col = 0 ORDER BY n) AS headers FROM ordered
+    ), walk(n, available, row_fits, kept) AS (
+        SELECT 0, (budget - 2 * slots)::bigint, false, false FROM quota
+        UNION ALL
+        SELECT n + 1, CASE WHEN fits THEN available - cost ELSE available END,
+               CASE WHEN header THEN fits ELSE row_fits END, fits
+        FROM walk CROSS JOIN prices
+        CROSS JOIN LATERAL (VALUES (costs[n + 1], headers[n + 1])) AS step(cost, header)
+        CROSS JOIN LATERAL (VALUES ((header OR row_fits) AND cost <= available))
+            AS decision(fits)
+        WHERE n < cardinality(costs)
+    ), kept_rows AS (
+        SELECT pos, r, COALESCE(jsonb_agg(CASE WHEN kept THEN item #> ARRAY[
+                   'data', 'tables', (pos - 1)::text, 'sample', r::text, (col - 1)::text
+               ] END ORDER BY col) FILTER (WHERE col > 0), '[]'::jsonb) AS cells
+        FROM ordered JOIN walk USING (n)
+        GROUP BY pos, r HAVING bool_or(col = 0 AND kept)
+    ), samples AS (
+        SELECT pos, jsonb_agg(cells ORDER BY r) AS sample FROM kept_rows GROUP BY pos
+    )
+    SELECT COALESCE(jsonb_agg(CASE
+        WHEN jsonb_typeof(entry) <> 'object' OR NOT (entry ? 'sample') THEN entry
+        WHEN pos > slots THEN entry - 'sample'
+        ELSE jsonb_set(entry, '{sample}', COALESCE(sample, '[]'::jsonb))
+        END ORDER BY pos), '[]'::jsonb)
+    FROM tables LEFT JOIN samples USING (pos) CROSS JOIN quota
+)"""
+
+
+def with_world_preview_cache(jobs):
+    """Select [outputs, changed] without fetching out-of-budget release samples."""
+    return jobs.defer("stage_outputs").annotate(
+        world_preview_cache=Func(
+            "stage_outputs",
+            Value(_WORLD_SAMPLE_BYTES),
+            Value(_WORLD_SAMPLE_ROWS),
+            output_field=JSONField(),
+            bounded_tables=_CACHED_WORLD_TABLES_SQL,
+            template="""(
+                SELECT jsonb_build_array(COALESCE(bounded, outputs),
+                    bounded IS NOT NULL AND bounded <> outputs)
+                FROM (VALUES (%(expressions)s)) AS cache(outputs, budget, row_limit)
+                CROSS JOIN LATERAL (
+                    SELECT jsonb_agg(CASE
+                        WHEN item->>'id' = 'release-environment'
+                            AND item->>'kind' = 'environment'
+                            AND item #>> '{data,kind}' = 'world'
+                            AND jsonb_typeof(item #> '{data,release}') = 'object'
+                            AND item #> '{data,release}' <> '{}'::jsonb
+                            AND jsonb_typeof(item #> '{data,tables}') = 'array'
+                        THEN jsonb_set(item, '{data,tables}', %(bounded_tables)s)
+                        ELSE item END ORDER BY ordinal) AS bounded
+                    FROM jsonb_array_elements(CASE
+                        WHEN outputs @> '[{"id":"release-environment"}]'::jsonb
+                        THEN outputs END) WITH ORDINALITY AS o(item, ordinal)
+                ) AS preview
+            )""",
+        )
+    )
+
+
+def bounded_cached_world(output: dict[str, Any]) -> dict[str, Any]:
+    """Apply the sample budget only to the environment derived from a release."""
+    if (
+        not isinstance(output, dict)
+        or output.get("id") != "release-environment"
+        or output.get("kind") != "environment"
+    ):
+        return output
+    data = output.get("data")
+    if (
+        not isinstance(data, dict)
+        or data.get("kind") != "world"
+        or not data.get("release")
+        or not isinstance(data.get("tables"), list)
+    ):
+        return output
+    tables = data["tables"]
+    slots, budget = _sample_budget(len(tables))
+    bounded = []
+    for index, table in enumerate(tables):
+        entry = table
+        if "sample" in table:
+            if index >= slots:
+                entry = {key: value for key, value in table.items() if key != "sample"}
+            else:
+                rows = table["sample"]
+                sample, budget = _world_sample(
+                    len(table["columns"]),
+                    len(rows),
+                    budget,
+                    lambda r, c, _limit, rows=rows: rows[r][c],
+                )
+                if sample != rows:
+                    entry = {**table, "sample": sample}
+        bounded.append(entry)
+    if bounded == tables:
+        return output
+    return {**output, "data": {**data, "tables": bounded}}
 
 
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
-        file.write(world)
-        file.flush()
-        with _world_names_readable(), open_world(file.name) as connection:
-            tables = []
-            for name in table_names(connection):
-                if name in _INTERNAL_TABLES:
-                    continue
-                table = quoted(name)
-                cursor = connection.execute(
-                    f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
+    with _open_release_world(world) as connection:
+        tables = []
+        names = [
+            name for name in table_names(connection) if name not in _INTERNAL_TABLES
+        ]
+        sample_slots, budget = _sample_budget(len(names))
+        for index, name in enumerate(names):
+            table = quoted(name)
+            cursor = connection.execute(f"SELECT * FROM {table} LIMIT 0")  # noqa: S608
+            columns = [column[0] for column in cursor.description]
+            types = {
+                row[1]: row[2] or "TEXT" for row in table_columns(connection, name)
+            }
+            rows = connection.execute(
+                f"SELECT count(*) FROM {table}"  # noqa: S608
+            ).fetchone()[0]
+            entry = {"name": name, "columns": columns, "types": types, "rows": rows}
+            if index < sample_slots:
+                source = _world_sample_source(connection, table)
+                entry["sample"], budget = _world_sample(
+                    len(columns),
+                    rows,
+                    budget,
+                    partial(_world_sample_cell, connection, source, columns),
                 )
-                types = {
-                    row[1]: row[2] or "TEXT" for row in table_columns(connection, name)
-                }
-                tables.append(
-                    {
-                        "name": name,
-                        "columns": [column[0] for column in cursor.description],
-                        "types": types,
-                        "rows": connection.execute(
-                            f"SELECT count(*) FROM {table}"  # noqa: S608
-                        ).fetchone()[0],
-                        "sample": [list(row) for row in cursor.fetchall()],
-                    }
-                )
-            return tables
+            tables.append(entry)
+        return tables
 
 
 def _world_outputs(
@@ -2390,7 +2642,16 @@ def _world_outputs(
         if f"{WORLD}/world.sqlite" in files:
             world = files
             break
-    tables = _world_tables(world[f"{WORLD}/world.sqlite"]) if world else []
+    try:
+        tables = _world_tables(world[f"{WORLD}/world.sqlite"]) if world else []
+    except HostedHarnessError as exc:
+        if exc.code != "release_invalid":
+            raise
+        # World outputs are optional; the composition can still show its contract.
+        logger.warning(
+            "harness_release_world_preview_unavailable", digest=release.digest
+        )
+        return [], []
     counts = [{"name": table["name"], "rows": table["rows"]} for table in tables]
     return [
         {
@@ -2435,10 +2696,10 @@ def design_world_outputs(
     return outputs
 
 
-def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
-    """What a composition's Contract and Environment tabs show (contract §7.3). A composition
-    authored nothing, so it has no stage outputs of its own; these describe the agent it runs
-    and the released world it runs in, read from the releases themselves."""
+def composition_stage_outputs(
+    job: HostedHarnessJob, *, cache: bool = False
+) -> list[dict[str, Any]]:
+    """Describe the agent and released world, optionally caching a completed read."""
     composition = ((job.payload or {}).get("metadata") or {}).get("release_composition")
     if not composition:
         return []
@@ -2468,8 +2729,18 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
     rules = (environment.policy or {}).get("rules") or []
-    world, tables = _world_outputs(chain)
-    return [
+    try:
+        world, tables = _world_outputs(chain)
+    except HostedHarnessError as exc:
+        if exc.code != "world_read_unavailable":
+            raise
+        # Show the contract for this read. The next read can load the world.
+        cache = False
+        world, tables = [], []
+        logger.warning(
+            "harness_release_world_read_unavailable", digest=environment.digest
+        )
+    outputs = [
         {
             "id": "release-contract",
             "kind": "contract",
@@ -2520,6 +2791,11 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
         },
         *world,
     ]
+    if cache:
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=job.id, updated_at=job.updated_at
+        ).update(stage_outputs=outputs)
+    return outputs
 
 
 def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarnessJob:
