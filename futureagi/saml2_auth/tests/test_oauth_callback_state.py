@@ -12,7 +12,7 @@ import base64
 import hashlib
 import json
 import time
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlparse
 
 import jwt
@@ -21,9 +21,10 @@ import requests
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.core.cache import cache
+from django.http import HttpResponse
 from django.test import RequestFactory
 from django.urls import reverse
-from django.utils.http import urlsafe_base64_decode
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.test import APIClient
 
 from accounts import gcp_marketplace_utils as marketplace
@@ -31,7 +32,7 @@ from accounts.models.auth_token import AuthToken
 from accounts.models.gcp_marketplace import GCPMarketplaceAccount
 from accounts.models.organization import Organization
 from accounts.models.user import User
-from saml2_auth import oauth_state, views
+from saml2_auth import google_oauth, oauth_state, views
 from saml2_auth.models import MicrosoftIdentityLink
 from saml2_auth.oauth_state import (
     OAUTH_BROWSER_COOKIE,
@@ -59,6 +60,14 @@ MARKETPLACE_EMAIL = "oauth-state-marketplace@example.test"
 DIRECTORY = "3f2a8c1e-5b7d-4e9a-8c6f-1a2b3c4d5e6f"
 OBJECT_ID = "b5c1e7a2-9d3f-4a6b-8e2c-0f1a2b3c4d5e"
 GENERIC = b"Unable to process OAuth callback"
+START_AGAIN = (
+    b"This sign-in is no longer available. "
+    b"Restart from your original sign-in or Marketplace setup page."
+)
+INCOMPLETE = (
+    b"Google sign-in was not completed. "
+    b"Restart from your original sign-in or Marketplace setup page."
+)
 # The API's public URL (BASE_URL) on an http and an https deployment.
 HTTP_BASE_URL = "http://api.example.test"
 HTTPS_BASE_URL = "https://api.example.test"
@@ -113,6 +122,7 @@ class _Providers:
         self._private_key = private_key
         self.calls = []
         self.email = EMAIL
+        self.google_name = "Synthetic Google"
         # The nonce signed into the next Microsoft ID token; None leaves it out.
         self.nonce = None
 
@@ -132,7 +142,7 @@ class _Providers:
             "sub": "synthetic-google-subject",
             "email": self.email,
             "email_verified": True,
-            "name": "Synthetic Google",
+            "name": self.google_name,
             "iat": now,
             "exp": now + 300,
         }
@@ -185,6 +195,7 @@ def providers(signing_key, settings, monkeypatch):
     private, public = signing_key
     fake = _Providers(private)
     monkeypatch.setattr(views, "requests", fake)
+    monkeypatch.setattr(google_oauth, "requests", fake)
     monkeypatch.setattr(views, "AUTH0_DOMAIN", GOOGLE_HOST)
     monkeypatch.setattr(views, "AUTH0_CLIENT_ID", GOOGLE_CLIENT)
     monkeypatch.setattr(
@@ -249,11 +260,13 @@ def _signed_in(response):
     return query
 
 
-def _assert_refused(response):
+def _assert_refused(response: HttpResponse, reason: bytes = GENERIC) -> None:
     assert response.status_code == 302
+    encoded = urlsafe_base64_encode(reason)
+    assert response["Location"] == f"{views.default_error_next_url}&reason={encoded}"
     query = parse_qs(urlparse(response["Location"]).query)
     assert query["denied"] == ["true"]
-    assert urlsafe_base64_decode(query["reason"][0]) == GENERIC
+    assert urlsafe_base64_decode(query["reason"][0]) == reason
     assert "sso_token" not in query
 
 
@@ -468,6 +481,129 @@ def test_each_sign_in_gets_a_new_state(providers, provider):
         assert first["nonce"] != second["nonce"]
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("params", "reason"),
+    [
+        ({"error": "access_denied"}, "authorization_incomplete"),
+        ({"error": "consent_required", "code": CODE}, "authorization_incomplete"),
+        ({"error": "server_error"}, "provider_error"),
+        ({"error": "synthetic-provider-detail", "code": CODE}, "provider_error"),
+        ({}, "code_missing"),
+        ({"code": ""}, "code_missing"),
+    ],
+)
+def test_google_authorization_return_stops_before_exchange(providers, params, reason):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    with patch.object(views, "logger") as log:
+        response = client.get(
+            reverse("auth0_callback"),
+            {**params, "state": state, "error_description": EMAIL},
+        )
+    if reason == "authorization_incomplete":
+        _assert_refused(response, INCOMPLETE)
+        expected = call.info("oauth_callback_stopped", provider="auth0", reason=reason)
+    else:
+        _assert_refused(response)
+        expected = call.error("oauth_callback_failed", provider="auth0", reason=reason)
+    assert log.mock_calls == [expected]
+    assert providers.calls == []
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        (requests.Timeout(CODE), "token_exchange_failed"),
+        (_Reply(503, {"error_description": EMAIL}), "token_exchange_failed"),
+        (_Reply(200, []), "token_exchange_failed"),
+        (_Reply(200, {"access_token": ACCESS_TOKEN}), "id_token_missing"),
+        (_Reply(200, {"id_token": CODE}), "identity_verification_failed"),
+    ],
+)
+def test_google_exchange_fault_returns_a_fixed_reason(providers, reply, reason):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    with (
+        patch.object(providers, "post", side_effect=[reply]) as post,
+        patch.object(views, "logger") as log,
+    ):
+        response = _callback(client, "google", state)
+    post.assert_called_once()
+    _assert_refused(response)
+    log.error.assert_called_once_with(
+        "oauth_callback_failed", provider="auth0", reason=reason
+    )
+    for marker in (CODE, state, ACCESS_TOKEN, EMAIL):
+        assert marker not in repr(log.mock_calls)
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+def test_google_state_store_fault_is_reported_before_exchange(providers):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    with (
+        patch.object(oauth_state, "cache") as store,
+        patch.object(views, "logger") as log,
+    ):
+        store.get.side_effect = RuntimeError(state)
+        response = _callback(client, "google", state)
+    _assert_refused(response)
+    log.error.assert_called_once_with(
+        "oauth_callback_failed", provider="auth0", reason="state_check_failed"
+    )
+    assert providers.calls == []
+
+
+@pytest.mark.django_db
+def test_google_profile_fault_stops_sign_in(providers, owner):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    providers.google_name = None
+    with patch.object(views, "logger") as log:
+        response = _callback(client, "google", state)
+    _assert_refused(response)
+    log.error.assert_called_once_with(
+        "oauth_callback_failed", provider="auth0", reason="profile_exchange_failed"
+    )
+    assert [method for method, _url in providers.calls] == ["POST", "GET"]
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("model", "method", "reason"),
+    [
+        (User, "get", "account_resolution_failed"),
+        (AuthToken, "create", "session_issue_failed"),
+    ],
+)
+def test_google_account_store_fault_does_not_complete_sign_in(
+    providers, owner, model, method, reason
+):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    with (
+        patch.object(model.objects, method, side_effect=RuntimeError(EMAIL)) as store,
+        patch.object(views, "logger") as log,
+    ):
+        response = _callback(client, "google", state)
+    store.assert_called_once()
+    _assert_refused(response)
+    log.error.assert_called_once_with(
+        "oauth_callback_failed", provider="auth0", reason=reason
+    )
+    assert len(providers.token_exchanges()) == 1
+    assert _counts() == counts
+
+
 REFUSALS = ["missing", "blank", "forged", "other-browser", "expired", "other-provider"]
 
 
@@ -500,7 +636,24 @@ def test_callback_this_browser_did_not_start_is_refused_before_token_exchange(
         other = PROVIDERS[(PROVIDERS.index(provider) + 1) % len(PROVIDERS)]
         state = _start(client, other, providers)["state"]
     counts = _counts()
-    _assert_refused(_callback(client, provider, state))
+    with (
+        patch.object(views, "logger", wraps=views.logger) as log,
+        patch.object(oauth_state, "logger", wraps=oauth_state.logger) as store,
+    ):
+        response = _callback(client, provider, state)
+    if provider == "google" and case in {"expired", "forged"}:
+        _assert_refused(response, START_AGAIN)
+        reason = "state_expired" if case == "expired" else "state_unknown"
+        store.info.assert_called_once_with(
+            "oauth_state_refused", provider="google", reason=reason
+        )
+        log.error.assert_not_called()
+    else:
+        _assert_refused(response)
+        if provider == "google":
+            log.error.assert_called_once_with(
+                "oauth_callback_failed", provider="auth0", reason="state_refused"
+            )
     assert providers.token_exchanges() == []
     assert _counts() == counts
     if state:
@@ -516,7 +669,11 @@ def test_replayed_state_is_refused_before_token_exchange(providers, owner, provi
     assert len(providers.token_exchanges()) == 1
     counts = _counts()
     # The same browser, the same state and code: the state is already used.
-    _assert_refused(_callback(client, provider, state))
+    with patch.object(views, "logger") as log:
+        response = _callback(client, provider, state)
+    _assert_refused(response, START_AGAIN if provider == "google" else GENERIC)
+    if provider == "google":
+        log.error.assert_not_called()
     assert len(providers.token_exchanges()) == 1
     assert _counts() == counts
 
@@ -533,7 +690,15 @@ def test_two_callbacks_for_one_state_complete_at_most_once(providers, owner):
     _signed_in(_callback(client, "google", state))
     cache.set(key, stored, timeout=OAUTH_LOGIN_TTL_SECONDS)
     counts = _counts()
-    _assert_refused(_callback(client, "google", state))
+    with (
+        patch.object(views, "logger") as log,
+        patch.object(oauth_state, "logger") as store,
+    ):
+        _assert_refused(_callback(client, "google", state), START_AGAIN)
+    store.info.assert_called_once_with(
+        "oauth_state_refused", provider="google", reason="state_used"
+    )
+    log.error.assert_not_called()
     assert len(providers.token_exchanges()) == 1
     assert _counts() == counts
 

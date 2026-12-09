@@ -29,7 +29,12 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.user import User
-from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
+from accounts.utils import (
+    WORK_EMAIL_REQUIRED_MESSAGE,
+    WorkEmailRequired,
+    first_signup,
+    get_request_organization,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -43,9 +48,14 @@ from saml2_auth.models import (
     SAMLMetadataModel,
     SamlResponseCandidate,
 )
-from saml2_auth.oauth_state import begin_oauth_login, consume_oauth_login
+from saml2_auth.oauth_state import (
+    OAuthStateRefused,
+    begin_oauth_login,
+    consume_oauth_login,
+)
 from saml2_auth.permissions import SAMLConfigPermission
 from saml2_auth.serializers import (
+    GoogleOAuthCallbackQuerySerializer,
     SAMLAuthLoginQuerySerializer,
     SAMLErrorResponseSerializer,
     SAMLIDPLoginQuerySerializer,
@@ -191,10 +201,14 @@ def _saml_denial_redirect(reason):
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
 
 
-def _work_email_required_redirect(provider, exc):
-    logger.info("oauth_signup_rejected_personal_email", provider=provider)
-    encoded = urlsafe_base64_encode(str(exc).encode())
+def _oauth_sign_in_redirect(message: bytes) -> HttpResponseRedirect:
+    encoded = urlsafe_base64_encode(message)
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+
+
+def _work_email_required_redirect(provider: str) -> HttpResponseRedirect:
+    logger.info("oauth_signup_rejected_personal_email", provider=provider)
+    return _oauth_sign_in_redirect(WORK_EMAIL_REQUIRED_MESSAGE.encode())
 
 
 class ACSView(APIView):
@@ -821,29 +835,54 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
         return user_model, get_started_url, "true"
 
 
+def _google_callback_failure(reason: str) -> HttpResponseRedirect:
+    logger.error("oauth_callback_failed", provider="auth0", reason=reason)
+    return _oauth_sign_in_redirect(b"Unable to process OAuth callback")
+
+
 class Auth0CallbackView(APIView):
     permission_classes = (AllowAny,)
     authentication_classes = []
     _gm = GeneralMethods()
 
     @validated_request(
-        query_serializer=SAMLOAuthCallbackQuerySerializer,
+        query_serializer=GoogleOAuthCallbackQuerySerializer,
         responses=SAML_REDIRECT_RESPONSES,
     )
     def get(self, request, *args, **kwargs):
+        fault_reason = "callback_failed"
         try:
             new_org = "false"
-            code = request.validated_query_data.get("code")
+            query = request.validated_query_data
+            error = query.get("error")
+            if error in {
+                "access_denied",
+                "account_selection_required",
+                "consent_required",
+                "interaction_required",
+                "login_required",
+            }:
+                logger.info(
+                    "oauth_callback_stopped",
+                    provider="auth0",
+                    reason="authorization_incomplete",
+                )
+                return _oauth_sign_in_redirect(
+                    b"Google sign-in was not completed. "
+                    b"Restart from your original sign-in or Marketplace setup page."
+                )
+            if error:
+                return _google_callback_failure("provider_error")
+            code = query.get("code")
             if not code:
-                logger.error("No code provided in callback.")
-                raise Exception("Authorization code not provided.")
+                return _google_callback_failure("code_missing")
             logger.info("oauth_callback_received", provider="auth0")
 
             # Only a sign-in this browser started may exchange its code.
-            login = consume_oauth_login(
-                request, "google", request.validated_query_data.get("state")
-            )
+            fault_reason = "state_check_failed"
+            login = consume_oauth_login(request, "google", query.get("state"))
 
+            fault_reason = "token_exchange_failed"
             # Exchange code for access token
             token_url = f"https://{AUTH0_DOMAIN}/token"
             token_payload = {
@@ -863,11 +902,12 @@ class Auth0CallbackView(APIView):
             )
 
             if response.status_code != 200:
-                raise ValueError("Google token exchange failed")
+                return _google_callback_failure(fault_reason)
             tokens = response.json()
             id_token = tokens.get("id_token")
 
             if id_token:
+                fault_reason = "identity_verification_failed"
                 access_token = tokens.get("access_token")
                 decoded = verify_google_id_token(
                     id_token, AUTH0_CLIENT_ID, access_token
@@ -879,6 +919,7 @@ class Auth0CallbackView(APIView):
 
                 name = decoded.get("name")
                 if not name:
+                    fault_reason = "profile_exchange_failed"
                     # Keep credentials out of URLs, including HTTP debug logs.
                     user_info_response = requests.get(
                         GOOGLE_USERINFO_API,
@@ -891,16 +932,11 @@ class Auth0CallbackView(APIView):
                         provider="google",
                         status_code=user_info_response.status_code,
                     )
-                    if user_info_response.status_code == 200:
-                        name = user_info_response.json().get("name")
-                    else:
-                        # return self._gm.bad_request("Unable to fetch Name")
-                        raise Exception("Unable to fetch Name")
+                    if user_info_response.status_code != 200:
+                        return _google_callback_failure(fault_reason)
+                    name = user_info_response.json().get("name")
 
-                # if not is_work_email(user_email):
-                #     # return self._gm.bad_request("Email must be a work email")
-                #     raise Exception("Email must be a work email")
-
+                fault_reason = "account_resolution_failed"
                 user_model, next_url, new_org = resolve_sso_user(
                     user_email,
                     name,
@@ -908,6 +944,7 @@ class Auth0CallbackView(APIView):
                     MixpanelModes.GOOGLE.value,
                 )
 
+                fault_reason = "session_issue_failed"
                 access_token = AuthToken.objects.create(
                     user=user_model,
                     auth_type=AuthTokenType.ACCESS.value,
@@ -936,20 +973,22 @@ class Auth0CallbackView(APIView):
                 response["new_org"] = new_org
                 return response
 
-            encoded = urlsafe_base64_encode(b"Unable to Process your request currently")
-            redirect_url = f"{default_error_next_url}&reason={encoded}"
-            return HttpResponseRedirect(redirect_url)
-        except WorkEmailRequired as exc:
-            return _work_email_required_redirect("auth0", exc)
-        except Exception as exc:
-            logger.error(
-                "oauth_callback_failed",
-                provider="auth0",
-                error_class=type(exc).__name__,
-            )
-            encoded = urlsafe_base64_encode(b"Unable to process OAuth callback")
-            redirect_url = f"{default_error_next_url}&reason={encoded}"
-            return HttpResponseRedirect(redirect_url)
+            return _google_callback_failure("id_token_missing")
+        except OAuthStateRefused as exc:
+            # The state store logs the specific refusal. A consumed or expired
+            # entry may already be gone, so the retry message covers both.
+            if exc.reason in {"state_expired", "state_used", "state_unknown"}:
+                return _oauth_sign_in_redirect(
+                    b"This sign-in is no longer available. "
+                    b"Restart from your original sign-in or Marketplace setup page."
+                )
+            return _google_callback_failure("state_refused")
+        except WorkEmailRequired:
+            return _work_email_required_redirect("auth0")
+        except Exception:  # noqa: BLE001
+            # Provider and account exceptions can contain private data. Return a
+            # fixed redirect and log only the stage where the callback stopped.
+            return _google_callback_failure(fault_reason)
 
 
 class GithubCallbackView(APIView):
@@ -1078,8 +1117,8 @@ class GithubCallbackView(APIView):
             response["new_org"] = new_org
             return response
 
-        except WorkEmailRequired as exc:
-            return _work_email_required_redirect("github", exc)
+        except WorkEmailRequired:
+            return _work_email_required_redirect("github")
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",
@@ -1456,8 +1495,8 @@ class MicrosoftCallbackView(APIView):
             response["new_org"] = new_org
             return response
 
-        except WorkEmailRequired as exc:
-            return _work_email_required_redirect("microsoft", exc)
+        except WorkEmailRequired:
+            return _work_email_required_redirect("microsoft")
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",

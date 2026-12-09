@@ -47,6 +47,10 @@ _MAX_STATE_LENGTH = 128
 class OAuthStateRefused(Exception):
     """The callback does not belong to a sign-in this browser started."""
 
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
 
 def _cookie_secure():
     """Secure exactly when the API's public URL is https.
