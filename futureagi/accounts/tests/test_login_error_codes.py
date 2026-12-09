@@ -475,6 +475,85 @@ class TestInfrastructureErrorCode:
 
 
 # ---------------------------------------------------------------------------
+# 6c. View — failed attempts that overlap are each counted
+# ---------------------------------------------------------------------------
+
+
+def _another_failure_lands_during(real_function, key):
+    """``real_function``, with another failed sign-in for the same address
+    counted while it runs, as a concurrent request would."""
+
+    def run(*args, **kwargs):
+        cache.incr(key)
+        return real_function(*args, **kwargs)
+
+    return run
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestOverlappingFailedAttempts:
+    def test_wrong_password_keeps_a_failure_counted_meanwhile(self, api_client, user):
+        from django.conf import settings
+        from django.contrib.auth.hashers import check_password
+
+        key = f"login_attempts_{user.email}"
+        cache.set(key, 1, 3600)
+
+        with patch(
+            "accounts.views.user.check_password",
+            side_effect=_another_failure_lands_during(check_password, key),
+        ):
+            resp = _login(api_client, user.email, "absolutelywrong")
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        result = _result(resp)
+        assert result["error_code"] == "LOGIN_INVALID_CREDENTIALS"
+        assert result["remaining_attempts"] == settings.MAX_LOGIN_ATTEMPTS - 3
+        assert cache.get(key) == 3
+
+    def test_unknown_address_keeps_a_failure_counted_meanwhile(self, api_client, db):
+        from django.contrib.auth.hashers import make_password
+
+        email = "overlapping-nobody@futureagi.com"
+        key = f"login_attempts_{email}"
+        cache.set(key, 1, 3600)
+
+        with patch(
+            "accounts.views.user.make_password",
+            side_effect=_another_failure_lands_during(make_password, key),
+        ):
+            resp = _login(api_client, email, "absolutelywrong")
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert _result(resp)["error_code"] == "LOGIN_INVALID_CREDENTIALS"
+        assert cache.get(key) == 3
+
+    def test_overlapping_failures_reach_the_lockout(self, api_client, user):
+        from django.conf import settings
+        from django.contrib.auth.hashers import check_password
+
+        max_attempts = settings.MAX_LOGIN_ATTEMPTS
+        key = f"login_attempts_{user.email}"
+        cache.set(key, max_attempts - 2, 3600)
+
+        with patch(
+            "accounts.views.user.check_password",
+            side_effect=_another_failure_lands_during(check_password, key),
+        ):
+            resp = _login(api_client, user.email, "absolutelywrong")
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert _result(resp)["error_code"] == "LOGIN_TOO_MANY_ATTEMPTS"
+        assert cache.get(key) == max_attempts
+        assert cache.get(f"user_blocked_{user.email}")["blocked"] is True
+
+        # The right password is refused while the account is blocked.
+        blocked = _login(api_client, user.email)
+        assert _result(blocked)["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
+
+# ---------------------------------------------------------------------------
 # 7. Middleware unit tests — _json_forbidden helper + per-path routing
 #
 # We test the middleware directly via RequestFactory rather than the full

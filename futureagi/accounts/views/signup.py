@@ -660,6 +660,37 @@ def user_logout(request):
         return _gm.bad_request("Error in user logout.")
 
 
+ACTIVATION_ATTEMPTS_PER_WINDOW = 10
+ACTIVATION_WINDOW_SECONDS = 60
+
+
+def _admit_activation_attempt(rate_key) -> bool:
+    """Count one activation attempt under ``rate_key``; False once over the limit.
+
+    The add and the increment are each a single cache operation, so attempts
+    that arrive at the same time each get their own count and only the ones
+    within the limit are admitted. A refused attempt is given back, so the
+    count stays at the limit; an admitted one keeps the count for another
+    ``ACTIVATION_WINDOW_SECONDS``.
+    """
+    cache.add(rate_key, 0, ACTIVATION_WINDOW_SECONDS)
+    try:
+        attempts = cache.incr(rate_key)
+    except ValueError:
+        # The count expired between the two calls: start a new one.
+        cache.add(rate_key, 0, ACTIVATION_WINDOW_SECONDS)
+        attempts = cache.incr(rate_key)
+    if attempts > ACTIVATION_ATTEMPTS_PER_WINDOW:
+        try:
+            cache.decr(rate_key)
+        except ValueError:
+            # The count already expired; nothing to give back.
+            pass
+        return False
+    cache.touch(rate_key, ACTIVATION_WINDOW_SECONDS)
+    return True
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def activate_account(request, uidb64, token):
@@ -675,12 +706,11 @@ def activate_account(request, uidb64, token):
             if ip:
                 ip = ip.split(",")[0].strip()
         rate_key = f"activate_account_rate:{ip}"
-        attempts = cache.get(rate_key, 0)
-        if attempts >= 10:
+        # Admitted or refused before the account is looked up.
+        if not _admit_activation_attempt(rate_key):
             return _gm.too_many_requests(
                 "Too many activation attempts. Please try again later."
             )
-        cache.set(rate_key, attempts + 1, timeout=60)
 
     try:
         # Malformed base64, UTF-8 or UUID identifiers are an invalid link.

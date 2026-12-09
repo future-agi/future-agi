@@ -13,16 +13,20 @@ class AddWorkspaceMemberInput(PydanticBaseModel):
     user_id: UUID = Field(description="UUID of the user to add")
     role: str = Field(
         default="workspace_member",
-        description="Role to assign: workspace_admin, workspace_member, or workspace_viewer",
+        description="One of: workspace_admin, workspace_member, workspace_viewer",
     )
+
+
+_WORKSPACE_ROLES = ("workspace_admin", "workspace_member", "workspace_viewer")
 
 
 @register_tool
 class AddWorkspaceMemberTool(BaseTool):
     name = "add_workspace_member"
     description = (
-        "Adds an existing organization user to a workspace with a specified role. "
-        "If the user is already a member, their role is updated. Requires admin permissions."
+        "Adds an active organization member to a workspace with the specified role. "
+        "Updates the role if they already belong to the workspace. "
+        "Requires admin permissions."
     )
     category = "users"
     input_model = AddWorkspaceMemberInput
@@ -30,9 +34,15 @@ class AddWorkspaceMemberTool(BaseTool):
     def execute(
         self, params: AddWorkspaceMemberInput, context: ToolContext
     ) -> ToolResult:
-        from accounts.models.user import User
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace, WorkspaceMembership
-        from accounts.services.organization_access import is_organization_admin
+        from accounts.services import member_role_service
+        from accounts.services.organization_access import (
+            is_organization_admin,
+            membership_level,
+        )
+        from tfc.constants.levels import Level
+        from tfc.utils.error_codes import get_error_message
 
         org = context.organization
         actor = context.user
@@ -52,52 +62,82 @@ class AddWorkspaceMemberTool(BaseTool):
         except Workspace.DoesNotExist:
             return ToolResult.not_found("Workspace", str(params.workspace_id))
 
-        # Validate user
-        try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
-        except User.DoesNotExist:
+        role = Level.normalize_ws_role(params.role)
+        if role not in _WORKSPACE_ROLES:
+            return ToolResult.error(
+                f"Invalid role '{params.role}'. Must be one of: "
+                f"{', '.join(_WORKSPACE_ROLES)}.",
+                error_code="VALIDATION_ERROR",
+            )
+
+        # The target belongs to this organization through its membership row
+        # here, whichever organization the account itself points at.
+        target_membership = (
+            OrganizationMembership.no_workspace_objects.filter(
+                user_id=params.user_id, organization=org
+            )
+            .select_related("user")
+            .first()
+        )
+        if target_membership is None:
             return ToolResult.not_found("User", str(params.user_id))
+        if not target_membership.is_active:
+            return ToolResult.error(
+                "Workspace access requires an active organization membership. "
+                "The person must accept their invitation or be reactivated first.",
+                error_code="VALIDATION_ERROR",
+            )
+        target_user = target_membership.user
 
-        # Check for soft-deleted membership
-        existing_deleted = WorkspaceMembership.all_objects.filter(
-            workspace=workspace,
-            user=target_user,
-            deleted=True,
+        # As on the Members page: below Owner, only members below your own
+        # level can be managed.
+        actor_level = membership_level(actor, org)
+        if (
+            actor_level < Level.OWNER
+            and target_membership.level_or_legacy >= actor_level
+        ):
+            return ToolResult.error(
+                "You cannot manage a user at or above your own level.",
+                error_code="PERMISSION_DENIED",
+            )
+
+        seat = WorkspaceMembership._base_manager.filter(
+            workspace=workspace, user=target_user
         ).first()
-
-        if existing_deleted:
-            existing_deleted.deleted = False
-            existing_deleted.is_active = True
-            existing_deleted.role = params.role
-            existing_deleted.invited_by = actor
-            existing_deleted.save()
+        if seat is None:
+            action = "added"
+        elif seat.deleted:
             action = "re-added"
         else:
-            membership, created = (
-                WorkspaceMembership.no_workspace_objects.get_or_create(
-                    workspace=workspace,
-                    user=target_user,
-                    defaults={
-                        "role": params.role,
-                        "invited_by": actor,
-                        "is_active": True,
-                    },
-                )
+            action = f"updated (role changed from {seat.role})"
+
+        # The service the Members page uses: it re-reads the target's current
+        # membership under its locks, moves role and level together and keeps
+        # the organization's last Owner.
+        try:
+            member_role_service.update_member_role(
+                organization=org,
+                actor=actor,
+                target_user_id=target_user.id,
+                ws_level=Level.from_string(role),
+                workspace_id=workspace.id,
+                require_active_membership=True,
             )
-            if created:
-                action = "added"
-            else:
-                old_role = membership.role
-                membership.role = params.role
-                membership.is_active = True
-                membership.save()
-                action = f"updated (role changed from {old_role})"
+        except member_role_service.MemberRoleUpdateError as error:
+            return ToolResult.error(
+                get_error_message(error.code),
+                error_code=(
+                    "PERMISSION_DENIED"
+                    if error.status_code == 403
+                    else "VALIDATION_ERROR"
+                ),
+            )
 
         info = key_value_block(
             [
                 ("User", f"{target_user.name} ({target_user.email})"),
                 ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
-                ("Role", params.role),
+                ("Role", role),
                 ("Action", action.capitalize()),
                 ("Added By", f"{actor.name} ({actor.email})"),
             ]
@@ -109,7 +149,7 @@ class AddWorkspaceMemberTool(BaseTool):
             data={
                 "user_id": str(target_user.id),
                 "workspace_id": str(workspace.id),
-                "role": params.role,
+                "role": role,
                 "action": action,
             },
         )
