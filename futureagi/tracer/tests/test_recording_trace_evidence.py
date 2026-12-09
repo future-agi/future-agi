@@ -910,8 +910,8 @@ def test_the_trace_row_list_is_unavailable_on_a_client_with_server_read_only_mod
     auth_client, observe_project, organization, workspace, monkeypatch
 ):
     from tracer.tests.test_recording_responses_tracer import (
-        _linked_trace,
         _TraceStore,
+        _linked_trace,
         _trace_list_response,
         assert_unavailable,
     )

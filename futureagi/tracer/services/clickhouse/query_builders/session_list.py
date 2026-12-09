@@ -3251,7 +3251,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                   )
               )
               AND (parent_span_id IS NULL OR parent_span_id = '')
-        )"""
+        )"""  # noqa: S608 - fragments built in code; values are bound
 
     def _candidate_member_identities_ctes(
         self,
@@ -3289,7 +3289,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                   INNER JOIN ts_survivor_map AS remap
                       ON scope.session_id = remap.survivor_id
               )
-        )"""
+        )"""  # noqa: S608 - fragments built in code; values are bound
 
     def _session_member_ctes(
         self,

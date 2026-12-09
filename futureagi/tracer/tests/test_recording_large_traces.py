@@ -333,9 +333,7 @@ def _table_read(surface, world, response, names, key):
     body = response.json()
     by_trace = {str(row["trace_id"]): row for row in body.get("result", body)[key]}
     seeded = surface.seeded(world)
-    return _Read(
-        False, {name: by_trace.get(seeded.trace_ids[name]) for name in names}
-    )
+    return _Read(False, {name: by_trace.get(seeded.trace_ids[name]) for name in names})
 
 
 def _csv_read(surface, world, response, names, id_column):
@@ -1075,9 +1073,7 @@ def assert_strict(world, surface, read, name):
 
 
 @pytest.mark.parametrize("surface", SURFACE_IDS)
-def test_large_ordinary_trace_keeps_urls_in_an_organization_with_calls(
-    world, surface
-):
+def test_large_ordinary_trace_keeps_urls_in_an_organization_with_calls(world, surface):
     adapter = SURFACES[surface]
     elsewhere = world.call("traces")
 
