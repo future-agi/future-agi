@@ -82,10 +82,10 @@ function browserRead(page: Page, path: string): Promise<Response> {
 
 test.use({ viewport: { width: 1600, height: 1100 } }); // the reports rail fits beside the report at ≥ 1440 (InsightsView.jsx RAIL_FITS_WIDTH)
 
-test('INSIGHTSHUB-E2E-002: read a completed report\'s findings in the Insights hub and how they were checked', {
+test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights hub and how they were checked', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'INSIGHTSHUB-E2E-002', area: 'insights-hub',
+    id: 'INSIGHTSHUB-E2E-021', area: 'insights-hub',
     userGoal: 'Open a completed Insights report in the hub, scan its findings most severe first, open the one that has no headline, and see in "How this report was made" that an independent verifier checked them',
     steps: [
       'seed an Observe project with one saved report and one completed run whose findings were verified, one finding having no headline',
