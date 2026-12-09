@@ -482,7 +482,6 @@ def _roster_entries_expr() -> Func:
 
 def ready_suites(
     *,
-    include_withheld: bool = False,
     environment_name_filter: str | None = None,
     suite_name_filter: str | None = None,
     include_withheld: bool = False,
