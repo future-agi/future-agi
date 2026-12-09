@@ -479,4 +479,199 @@ describe("EvalDetailPage Set as Default for single evaluators", () => {
     );
     expect(screen.getByRole("button", { name: "Save Version" })).toBeEnabled();
   });
+
+  it("sends zero graded diff when Test Evaluation is clicked before GET /detail/ resolves after Set as Default", async () => {
+    let setDefaultStarted = false;
+    const deferredDetail = deferred();
+    const deferredVersions = deferred();
+    const updatePayloads = [];
+
+    mocks.axios.get.mockImplementation((url) => {
+      if (url.includes("/detail/")) {
+        if (!setDefaultStarted) {
+          return Promise.resolve({ data: { result: V2_DETAIL } });
+        }
+        return deferredDetail.promise;
+      }
+      if (url.includes("/versions/")) {
+        if (!setDefaultStarted) {
+          return Promise.resolve({
+            data: {
+              result: {
+                template_id: EVAL_ID,
+                versions: [V2_VERSION, V1_VERSION],
+                total: 2,
+              },
+            },
+          });
+        }
+        return deferredVersions.promise;
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    mocks.axios.put.mockImplementation((url, body) => {
+      if (url.includes("/set-default/")) {
+        setDefaultStarted = true;
+        return Promise.resolve({
+          data: { result: { ...V1_VERSION, is_default: true } },
+        });
+      }
+      if (url.includes("/update/")) {
+        updatePayloads.push(body);
+        return Promise.resolve({ data: { result: V1_DETAIL } });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    mocks.axios.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          output: "Passed",
+          reason: "V1 ok",
+          ran_working_copy: true,
+        },
+      },
+    });
+
+    const user = userEvent.setup();
+    renderEvalPage();
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Instructions")).toHaveValue(
+        "Saved V2: check {{input}}",
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Versions" }));
+    const actions = await screen.findAllByRole("button", { name: "Actions" });
+    await user.click(actions[1]);
+    await user.click(
+      within(screen.getByRole("menu")).getByRole("menuitem", {
+        name: "Set as Default",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Instructions")).toHaveValue(
+        "Saved V1: check {{input}}",
+      ),
+    );
+
+    // Click Test Evaluation BEFORE GET /detail/ or GET /versions/ resolves.
+    await user.click(getTestActionButton());
+    await waitFor(() => expect(updatePayloads).toHaveLength(1));
+    expect(updatePayloads[0]).toEqual({ is_draft: true });
+
+    // Resolving versions before detail must not revert the form back to stale V2.
+    await act(async () => {
+      deferredVersions.resolve({
+        data: {
+          result: {
+            template_id: EVAL_ID,
+            versions: [
+              { ...V2_VERSION, is_default: false },
+              { ...V1_VERSION, is_default: true },
+            ],
+            total: 2,
+          },
+        },
+      });
+    });
+    expect(screen.getByLabelText("Instructions")).toHaveValue(
+      "Saved V1: check {{input}}",
+    );
+    expect(screen.queryByTestId("unsaved-changes-badge")).toBeNull();
+  });
+
+  it.each(["resolve-on-other-tab", "resolve-after-return"])(
+    "switches to V1 without a stale V2 banner when the user switches tabs while Set as Default is in flight (%s)",
+    async (timing) => {
+      const pendingSetDefault = deferred();
+      let v1Activated = false;
+
+      mocks.axios.get.mockImplementation((url) => {
+        if (url.includes("/detail/")) {
+          return Promise.resolve({
+            data: { result: v1Activated ? V1_DETAIL : V2_DETAIL },
+          });
+        }
+        if (url.includes("/versions/")) {
+          return Promise.resolve({
+            data: {
+              result: {
+                template_id: EVAL_ID,
+                versions: v1Activated
+                  ? [
+                      { ...V2_VERSION, is_default: false },
+                      { ...V1_VERSION, is_default: true },
+                    ]
+                  : [V2_VERSION, V1_VERSION],
+                total: 2,
+              },
+            },
+          });
+        }
+        return Promise.resolve({ data: { result: {} } });
+      });
+      mocks.axios.put.mockImplementation((url) => {
+        if (url.includes("/set-default/")) {
+          return pendingSetDefault.promise;
+        }
+        return Promise.resolve({ data: { result: {} } });
+      });
+
+      const user = userEvent.setup();
+      renderEvalPage();
+
+      await waitFor(() =>
+        expect(screen.getByLabelText("Instructions")).toHaveValue(
+          "Saved V2: check {{input}}",
+        ),
+      );
+
+      await user.click(screen.getByRole("button", { name: "Versions" }));
+      const actions = await screen.findAllByRole("button", { name: "Actions" });
+      await user.click(actions[1]);
+      await user.click(
+        within(screen.getByRole("menu")).getByRole("menuitem", {
+          name: "Set as Default",
+        }),
+      );
+
+      // Switch away to Usage tab, unmounting TestPlayground while PUT is in flight.
+      await user.click(screen.getByRole("tab", { name: "Usage" }));
+
+      if (timing === "resolve-after-return") {
+        await user.click(screen.getByRole("tab", { name: "Eval Details" }));
+      }
+
+      v1Activated = true;
+      await act(async () => {
+        pendingSetDefault.resolve({
+          data: { result: { ...V1_VERSION, is_default: true } },
+        });
+      });
+
+      if (timing === "resolve-on-other-tab") {
+        await user.click(screen.getByRole("tab", { name: "Eval Details" }));
+      }
+
+      await waitFor(() =>
+        expect(new URLSearchParams(window.location.search).get("v")).toBe("1"),
+      );
+      expect(screen.getByTestId("version-badge")).toHaveTextContent("V1");
+      expect(screen.getByLabelText("Instructions")).toHaveValue(
+        "Saved V1: check {{input}}",
+      );
+      expect(
+        screen.queryByText(/Edit and save to create a new version\./),
+      ).toBeNull();
+      expect(getTestActionButton()).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: "Save Version" }),
+      ).toBeDisabled();
+    },
+  );
 });

@@ -14,6 +14,29 @@ const VERSION_OUTPUT_MAP = {
   "": "percentage",
 };
 
+const EVAL_TYPE_ID_TO_COL = {
+  AgentEvaluator: "agent",
+  CustomPromptEvaluator: "llm",
+  CustomCodeEval: "code",
+};
+
+const nonEmptyRecord = (val) =>
+  val && typeof val === "object" && Object.keys(val).length > 0 ? val : null;
+
+const nonEmptyArray = (val) =>
+  Array.isArray(val) && val.length > 0 ? val : null;
+
+export const resolveVersionEvalType = (versionToLoad, evalData) => {
+  const config =
+    versionToLoad?.config_snapshot || versionToLoad?.configSnapshot || {};
+  return (
+    (typeof config.eval_type_id === "string" &&
+      EVAL_TYPE_ID_TO_COL[config.eval_type_id]) ||
+    evalData?.eval_type ||
+    "llm"
+  );
+};
+
 export const extractSelectedTools = (tools) => {
   if (Array.isArray(tools)) return tools;
   if (tools && typeof tools === "object") {
@@ -149,7 +172,7 @@ export const deriveEvalFormStateFromRow = (evalData) => {
 export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
   const config =
     versionToLoad?.config_snapshot || versionToLoad?.configSnapshot || {};
-  const evalType = evalData?.eval_type || "llm";
+  const evalType = resolveVersionEvalType(versionToLoad, evalData);
   const isUserEval = evalData?.owner !== "system";
   const promptText = versionToLoad?.criteria || config.rule_prompt || "";
   const isDefault = Boolean(
@@ -161,31 +184,51 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
     !evalData?.current_version ||
     (versionNum != null && evalData.current_version === `V${versionNum}`);
   // Snapshot columns skip NULL on the server and keep the live row's value
-  // even across a rollback to an older pre-snapshot version.
+  // even across a rollback to an older pre-snapshot version (including when
+  // activating over a working-copy draft).
   const canInheritSnapshotColumns = Boolean(
-    isDefault && evalData && !evalData.has_unsaved_changes,
+    isDefault &&
+      evalData &&
+      (versionToLoad?.activated || !evalData.has_unsaved_changes),
   );
   // Config-held fields are always replaced by config_snapshot on activation;
   // inherit legacy row keys only when evalData already represents this version.
   const inheritLegacyConfigFields = Boolean(
-    canInheritSnapshotColumns && rowMatchesVersion,
+    canInheritSnapshotColumns &&
+      !evalData.has_unsaved_changes &&
+      rowMatchesVersion,
   );
   const rowConfig = evalData?.config || {};
 
-  const fallbackOutput =
-    evalData?.output_type || evalData?.output_type_normalized || "pass_fail";
-  const outputType = config.output
+  const rowOutput = evalData?.output_type || evalData?.output_type_normalized;
+  const configOutput = config.output
     ? VERSION_OUTPUT_MAP[config.output] || "percentage"
-    : versionToLoad?.output_type_normalized || fallbackOutput;
+    : undefined;
+  const outputType =
+    versionToLoad?.output_type_normalized ||
+    (canInheritSnapshotColumns ? rowOutput : undefined) ||
+    configOutput ||
+    rowOutput ||
+    "pass_fail";
 
-  const snapshotScored =
-    config.choiceScores || config.choice_scores || versionToLoad?.choice_scores;
-  const hasSnapshotScored = Boolean(
-    snapshotScored && Object.keys(snapshotScored).length > 0,
-  );
+  const versionChoiceScores = versionToLoad?.choice_scores;
+  const resolvedChoiceScores =
+    versionChoiceScores != null
+      ? nonEmptyRecord(versionChoiceScores)
+      : (canInheritSnapshotColumns
+          ? nonEmptyRecord(evalData.choice_scores)
+          : null) ||
+        nonEmptyRecord(config.choiceScores || config.choice_scores);
   const choices =
-    config.choices ||
-    (canInheritSnapshotColumns ? evalData.choices : undefined);
+    nonEmptyArray(versionToLoad?.choices) ||
+    (canInheritSnapshotColumns ? nonEmptyArray(evalData.choices) : null) ||
+    nonEmptyArray(config.choices) ||
+    undefined;
+
+  const multiChoiceColumn =
+    versionToLoad?.multi_choice ??
+    (canInheritSnapshotColumns ? evalData.multi_choice : undefined);
+  const multiChoiceConfig = config.multiChoice ?? config.multi_choice;
 
   return {
     evalType,
@@ -219,29 +262,18 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
     jevMapping: config.jev_mapping || {},
     outputType,
     passThreshold:
-      config.passThreshold ??
-      config.pass_threshold ??
       versionToLoad?.pass_threshold ??
       (canInheritSnapshotColumns ? evalData.pass_threshold : undefined) ??
+      config.passThreshold ??
+      config.pass_threshold ??
       0.5,
     choiceScores: deriveChoiceScores(
-      hasSnapshotScored
-        ? snapshotScored
-        : canInheritSnapshotColumns
-          ? evalData.choice_scores
-          : null,
+      resolvedChoiceScores,
       choices,
       outputType,
       config.jev_mapping?.choice?.labels || choices,
     ),
-    multiChoice:
-      config.multiChoice ??
-      config.multi_choice ??
-      versionToLoad?.multi_choice ??
-      (canInheritSnapshotColumns
-        ? evalData.multi_choice ?? rowConfig.multi_choice
-        : undefined) ??
-      false,
+    multiChoice: Boolean(multiChoiceColumn || multiChoiceConfig),
     checkInternet: config.check_internet ?? false,
     agentMode: config.agent_mode || "agent",
     summaryType: resolveSummaryType(config.summary),
@@ -251,11 +283,11 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
       : [],
     contextOptions: resolveContextOptions(config.data_injection),
     errorLocalizerEnabled:
-      config.error_localizer_enabled ??
       versionToLoad?.error_localizer_enabled ??
       (canInheritSnapshotColumns
-        ? evalData.error_localizer_enabled ?? rowConfig.error_localizer_enabled
+        ? evalData.error_localizer_enabled
         : undefined) ??
+      config.error_localizer_enabled ??
       false,
     messages: deriveMessages(config, evalType, promptText),
     fewShotExamples: config.few_shot_examples || config.fewShotExamples || [],

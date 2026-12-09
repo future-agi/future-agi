@@ -2,9 +2,19 @@ import React from "react";
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { handleError } from "src/utils/queryErrorHandler";
 
-const mocks = vi.hoisted(() => ({ put: vi.fn() }));
+const mocks = vi.hoisted(() => ({ put: vi.fn(), enqueueSnackbar: vi.fn() }));
+
+vi.mock("notistack", async (original) => ({
+  ...(await original()),
+  enqueueSnackbar: (...args) => mocks.enqueueSnackbar(...args),
+}));
 
 vi.mock("src/utils/axios", () => ({
   default: mocks,
@@ -22,9 +32,13 @@ import { useSetDefaultVersion } from "../useEvalVersions";
 
 const TEMPLATE_ID = "composite-1";
 
-function renderSetDefault() {
+function renderSetDefault(initialTemplateId = TEMPLATE_ID, clientOptions = {}) {
   const queryClient = new QueryClient({
-    defaultOptions: { mutations: { retry: false } },
+    ...clientOptions,
+    defaultOptions: {
+      mutations: { retry: false },
+      ...clientOptions.defaultOptions,
+    },
   });
   const invalidate = vi.spyOn(queryClient, "invalidateQueries");
   function QueryWrapper({ children }) {
@@ -35,10 +49,14 @@ function renderSetDefault() {
     );
   }
   QueryWrapper.propTypes = { children: PropTypes.node };
-  const { result } = renderHook(() => useSetDefaultVersion(TEMPLATE_ID), {
-    wrapper: QueryWrapper,
-  });
-  return { result, invalidate, queryClient };
+  const { result, rerender } = renderHook(
+    ({ id }) => useSetDefaultVersion(id),
+    {
+      initialProps: { id: initialTemplateId },
+      wrapper: QueryWrapper,
+    },
+  );
+  return { result, rerender, invalidate, queryClient };
 }
 
 const keysOf = (invalidate) =>
@@ -50,6 +68,7 @@ const keysOf = (invalidate) =>
 describe("useSetDefaultVersion", () => {
   beforeEach(() => {
     mocks.put.mockReset();
+    mocks.enqueueSnackbar.mockReset();
   });
 
   it("reads the versions, the detail, the composite's detail and the list again on success", async () => {
@@ -151,5 +170,95 @@ describe("useSetDefaultVersion", () => {
     expect(
       queryClient.getQueryData(["evals", "versions", TEMPLATE_ID]),
     ).toEqual(before);
+  });
+
+  it("updates and invalidates the originating template cache if templateId switches mid-flight", async () => {
+    let resolvePut;
+    mocks.put.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePut = resolve;
+      }),
+    );
+    const { result, rerender, invalidate, queryClient } =
+      renderSetDefault("eval-a");
+    queryClient.setQueryData(["evals", "versions", "eval-a"], {
+      template_id: "eval-a",
+      versions: [
+        { id: "v2", version_number: 2, is_default: true, isDefault: true },
+        { id: "v1", version_number: 1, is_default: false, isDefault: false },
+      ],
+      total: 2,
+    });
+    const evalBBefore = {
+      template_id: "eval-b",
+      versions: [
+        { id: "v2", version_number: 2, is_default: true, isDefault: true },
+        { id: "v1", version_number: 1, is_default: false, isDefault: false },
+      ],
+      total: 2,
+    };
+    queryClient.setQueryData(["evals", "versions", "eval-b"], evalBBefore);
+
+    let pending;
+    act(() => {
+      pending = result.current.mutateAsync({
+        templateId: "eval-a",
+        versionId: "v1",
+      });
+    });
+    rerender({ id: "eval-b" });
+
+    await act(async () => {
+      resolvePut({
+        data: { result: { id: "v1", version_number: 1, is_default: true } },
+      });
+      await pending;
+    });
+
+    expect(mocks.put).toHaveBeenCalledWith(
+      "/model-hub/eval-templates/eval-a/versions/v1/set-default/",
+      {},
+    );
+    expect(
+      queryClient.getQueryData(["evals", "versions", "eval-a"]).versions,
+    ).toEqual([
+      { id: "v2", version_number: 2, is_default: false, isDefault: false },
+      { id: "v1", version_number: 1, is_default: true, isDefault: true },
+    ]);
+    expect(queryClient.getQueryData(["evals", "versions", "eval-b"])).toEqual(
+      evalBBefore,
+    );
+    const invalidated = keysOf(invalidate);
+    expect(invalidated).toEqual(
+      expect.arrayContaining([
+        ["evals", "versions", "eval-a"],
+        ["evals", "detail", "eval-a"],
+        ["evals", "composite", "eval-a"],
+        ["evals", "list"],
+      ]),
+    );
+    expect(invalidated).not.toContainEqual(["evals", "versions", "eval-b"]);
+    expect(invalidated).not.toContainEqual(["evals", "detail", "eval-b"]);
+    expect(invalidated).not.toContainEqual(["evals", "composite", "eval-b"]);
+  });
+
+  it("marks errors as handled so the global MutationCache handler does not emit a duplicate toast", async () => {
+    mocks.put.mockRejectedValue({ statusCode: 400, result: "Refused." });
+    const { result, queryClient } = renderSetDefault(TEMPLATE_ID, {
+      mutationCache: new MutationCache({ onError: handleError }),
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({
+          templateId: TEMPLATE_ID,
+          versionId: "v1",
+        }),
+      ).rejects.toBeTruthy();
+    });
+
+    const mutation = queryClient.getMutationCache().getAll().at(-1);
+    expect(mutation?.options.meta).toEqual({ errorHandled: true });
+    expect(mocks.enqueueSnackbar).not.toHaveBeenCalled();
   });
 });

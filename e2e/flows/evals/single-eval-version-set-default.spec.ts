@@ -76,7 +76,7 @@ test('EVAL-E2E-025: Set as Default on a single evaluator switches to the new def
     ],
     backendChecks: [
       'PUT /model-hub/eval-templates/<id>/versions/<v1Id>/set-default/ returns 200 and Postgres model_hub_eval_template_version marks V1 is_default=true and V2 is_default=false while model_hub_evaltemplate carries v1Marker and pass_threshold=0.4',
-      'PUT /model-hub/eval-templates/<id>/update/ triggered by unedited Test Evaluation carries { is_draft: true } with zero graded keys (no V2 pass_threshold bleed)',
+      'PUT /model-hub/eval-templates/<id>/update/ triggered by unedited Test Evaluation carries { is_draft: true } with zero graded keys',
       'POST /model-hub/eval-playground/ returns 200 with ran_working_copy: true and result.reason containing v1Marker',
       'Postgres model_hub_evaltemplate and model_hub_eval_template_version retain V1 default (pass_threshold=0.4) with no new version created after reload',
     ],
@@ -286,7 +286,7 @@ test('EVAL-E2E-025: Set as Default on a single evaluator switches to the new def
 
     await testButton.click();
 
-    // Backend check 2: unedited Test sends only { is_draft: true } with zero V2 pass_threshold bleed.
+    // Backend check 2: unedited Test sends only { is_draft: true } with zero graded keys.
     const updateResponse = await updateDone;
     expect(updateResponse.status()).toBe(200);
     const putBody = updateResponse.request().postDataJSON() as Record<string, unknown>;

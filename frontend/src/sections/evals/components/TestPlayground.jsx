@@ -749,6 +749,7 @@ const TestPlayground = React.forwardRef(
     const templateIdRef = useRef(templateId);
     templateIdRef.current = templateId;
     const settingDefaultRef = useRef(false);
+    const versionActionSeqRef = useRef(0);
 
     // Set as Default loads the version into the form, so it waits for unsaved
     // changes to be saved or discarded.
@@ -769,23 +770,30 @@ const TestPlayground = React.forwardRef(
         return;
       }
       const requestTemplateId = templateIdRef.current;
+      const actionSeq = ++versionActionSeqRef.current;
       settingDefaultRef.current = true;
       handleVersionMenuClose();
       try {
-        await setDefaultVersion.mutateAsync(target.id);
+        await setDefaultVersion.mutateAsync({
+          templateId: requestTemplateId,
+          versionId: target.id,
+        });
         enqueueSnackbar(`V${target.version_number} set as default`, {
           variant: "success",
         });
         if (
           mountedRef.current &&
           templateIdRef.current === requestTemplateId &&
-          !unsavedChangesRef.current
+          versionActionSeqRef.current === actionSeq &&
+          !unsavedChangesRef.current &&
+          onVersionSelect
         ) {
           setSelectedVersionId(target.id);
-          onVersionSelect?.({
+          onVersionSelect({
             ...target,
             is_default: true,
             isDefault: true,
+            activated: true,
           });
         }
       } catch (error) {
@@ -808,6 +816,7 @@ const TestPlayground = React.forwardRef(
 
     const handleRestore = useCallback(() => {
       if (!menuVersion) return;
+      versionActionSeqRef.current += 1;
       setSelectedVersionId(menuVersion.id);
       onVersionSelect?.(menuVersion);
       enqueueSnackbar(
@@ -819,6 +828,7 @@ const TestPlayground = React.forwardRef(
 
     const handleVersionClick = useCallback(
       (version) => {
+        versionActionSeqRef.current += 1;
         const isAlreadySelected = selectedVersionId === version.id;
         if (isAlreadySelected) {
           setSelectedVersionId(null);
