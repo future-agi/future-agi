@@ -764,6 +764,38 @@ def test_gemini_gateway_api_key_invalid_on_first_call_stops_immediately(
 
 
 @pytest.mark.usefixtures("gateway_dns")
+def test_gemini_gateway_handles_ssrf_response_without_json_method(provider_request):
+    from tfc.utils.ssrf_guard import SsrfResponse
+
+    provider_request.side_effect = [
+        SsrfResponse(404, {}, b"", "https://gateway.example.com/v1beta/models"),
+        SsrfResponse(
+            400,
+            {},
+            b'{"error":{"status":"INVALID_ARGUMENT"}}',
+            "https://gateway.example.com/v1beta/models/gemini-3.7-flash:generateContent",
+        ),
+        SsrfResponse(
+            401,
+            {},
+            b'{"error":{"code":"invalid_api_key"}}',
+            "https://gateway.example.com/v1beta/models/gemini-3.7-flash:generateContent",
+        ),
+    ]
+
+    result = probe(
+        "gemini",
+        {
+            "GEMINI_API_KEY": "gateway-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://gateway.example.com",
+        },
+    )
+
+    assert result.ok is True
+    assert result.rejected is False
+
+
+@pytest.mark.usefixtures("gateway_dns")
 def test_gemini_refused_base_is_not_called(provider_request):
     result = probe(
         "gemini",

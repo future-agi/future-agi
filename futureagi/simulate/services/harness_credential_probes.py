@@ -604,8 +604,12 @@ def _verdict_against_an_invalid_key(
 
 def _error_reasons(response: Any) -> set[str]:
     try:
-        body = response.json()
-    except ValueError:
+        if callable(getattr(response, "json", None)):
+            body = response.json()
+        else:
+            raw = getattr(response, "content", b"") or b""
+            body = json.loads(raw) if raw else None
+    except (ValueError, TypeError):
         return set()
     error = body.get("error") if isinstance(body, dict) else None
     details = error.get("details") if isinstance(error, dict) else None
