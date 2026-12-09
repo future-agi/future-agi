@@ -14,6 +14,7 @@ import time
 import tracemalloc
 import uuid
 import zlib
+from collections.abc import Mapping
 from contextlib import nullcontext
 from datetime import timedelta
 from types import ModuleType, SimpleNamespace
@@ -1876,6 +1877,28 @@ def test_gateway_clones_exact_commit_without_archiving_git_credentials(
     assert list(memory_storage.objects.values()) == [archive]
 
 
+class _ServedFiles(Mapping):
+    """The files a test serves through its own ``fs.download_file``, by path. A path
+    it has no file for (``KeyError``) is absent."""
+
+    def __init__(self, download):
+        self._download = download
+
+    def __getitem__(self, path):
+        return self._download(path)
+
+    def __iter__(self):
+        return iter(())
+
+    def __len__(self):
+        return 0
+
+
+def _served_download(fs):
+    """The ``download_file`` a test set on this fake filesystem, or None."""
+    return vars(fs).get("download_file") if fs is not None else None
+
+
 class _Filesystem:
     def __init__(self):
         self.uploads = {}
@@ -1886,9 +1909,18 @@ class _Filesystem:
     def download_file(self, path, timeout=None):
         return b"command-1"
 
+    def download_file_stream(self, path, timeout=None):
+        # An archive streams from the files a test serves through its own
+        # download_file; without them this fake has no archive to stream.
+        served = _served_download(self)
+        if served is None:
+            raise AttributeError("download_file_stream")
+        return iter([served(path, timeout)])
+
 
 class _Process:
-    def __init__(self):
+    def __init__(self, fs=None):
+        self.fs = fs
         self.exec_calls = []
         self.sessions = []
         self.command_exit_code = None
@@ -1897,7 +1929,14 @@ class _Process:
         self.process_output = ""
 
     def exec(self, command, **kwargs):
-        files = {"/run/futureagi/entrypoint-command-id": b"command-1"}
+        # A bounded read answers from the files a test serves through
+        # fs.download_file, when it serves any.
+        served = _served_download(self.fs)
+        files = (
+            _ServedFiles(served)
+            if served is not None
+            else {"/run/futureagi/entrypoint-command-id": b"command-1"}
+        )
         if (answer := answer_read(files, command)) is not None:
             return answer
         self.exec_calls.append(command)
@@ -1925,7 +1964,7 @@ class _Sandbox:
     def __init__(self):
         self.id = "sandbox-1"
         self.fs = _Filesystem()
-        self.process = _Process()
+        self.process = _Process(self.fs)
 
 
 class _Daytona:
