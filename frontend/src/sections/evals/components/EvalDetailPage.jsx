@@ -492,6 +492,19 @@ const EvalDetailPage = () => {
 
   // Populate form from API data — skip when viewing a specific version
   const initialLoadDone = useRef(false);
+  const prevEvalIdRef = useRef(evalId);
+  const [navResetTick, setNavResetTick] = useState(0);
+  useEffect(() => {
+    if (prevEvalIdRef.current === evalId) return;
+    prevEvalIdRef.current = evalId;
+    initialLoadDone.current = false;
+    baselineFormStateRef.current = null;
+    viewingVersionRef.current = null;
+    setViewingVersion(null);
+    setIsDirty(false);
+    setNavResetTick((n) => n + 1);
+  }, [evalId]);
+
   useEffect(() => {
     if (evalData && !viewingVersion) {
       const isCustom = evalData.owner !== "system";
@@ -545,7 +558,7 @@ const EvalDetailPage = () => {
         );
       }
     }
-  }, [evalData, versionsData, defaultVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [evalId, navResetTick, evalData, versionsData, defaultVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const evalType = evalData?.eval_type || "llm";
   const isSystemEval = evalData?.owner === "system";
@@ -1249,10 +1262,14 @@ const EvalDetailPage = () => {
                               `/dashboard/evaluations/${result.eval_template_id}`,
                             );
                         },
-                        onError: () =>
-                          enqueueSnackbar("Failed to duplicate evaluation", {
-                            variant: "error",
-                          }),
+                        onError: (error) =>
+                          enqueueSnackbar(
+                            getSafeActionErrorMessage(
+                              error,
+                              "Failed to duplicate evaluation",
+                            ),
+                            { variant: "error" },
+                          ),
                       });
                     }}
                   >

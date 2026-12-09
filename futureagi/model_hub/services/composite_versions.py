@@ -559,3 +559,92 @@ def restore_composite_as_new_version(
             make_default=True,
         )
         return new_version
+
+
+def duplicate_composite(
+    source: EvalTemplate,
+    *,
+    name: str,
+    organization,
+    workspace,
+    user_child_scope,
+    user,
+) -> EvalTemplate:
+    """Atomically clone a composite evaluator, its live child links, and v1."""
+    with transaction.atomic():
+        locked_source = (
+            EvalTemplate.no_workspace_objects.select_for_update(of=("self",))
+            .filter(
+                pk=source.pk,
+                organization=organization,
+                owner=OwnerChoices.USER.value,
+                deleted=False,
+                template_type="composite",
+            )
+            .first()
+        )
+        if locked_source is None:
+            raise EvalTemplate.DoesNotExist
+
+        source_links = list(
+            CompositeEvalChild.objects.filter(parent=locked_source, deleted=False)
+            .select_related("child")
+            .order_by("order", "id")
+        )
+        if not source_links:
+            raise CompositeVersionNotRestorable(
+                "Composite evaluator has no evaluators to duplicate."
+            )
+
+        config_snapshot = composite_version_snapshot(locked_source, source_links)
+        target_workspace = workspace or locked_source.workspace
+        new_parent = EvalTemplate.objects.create(
+            name=name,
+            description=locked_source.description or "",
+            organization=organization,
+            workspace=target_workspace,
+            owner=OwnerChoices.USER.value,
+            eval_tags=list(locked_source.eval_tags or []),
+            config={},
+            visible_ui=locked_source.visible_ui,
+            proxy_agi=locked_source.proxy_agi,
+            template_type="composite",
+            eval_type=locked_source.eval_type,
+            allow_edit=True,
+            allow_copy=True,
+            pass_threshold=locked_source.pass_threshold,
+            # Safe defaults for initial full_clean(); _validate_and_apply_restore
+            # validates and applies the source's snapshot values immediately below.
+            aggregation_enabled=True,
+            aggregation_function="weighted_avg",
+            composite_child_axis="",
+        )
+        # Validate snapshot and materialize child links before persisting v1 so
+        # non-finite float weights raise CompositeVersionNotRestorable instead of
+        # a Postgres jsonb DataError.
+        draft_v1 = EvalTemplateVersion(
+            config_snapshot=config_snapshot,
+            criteria=new_parent.description or "",
+            pass_threshold=new_parent.pass_threshold,
+            eval_tags=list(new_parent.eval_tags or []),
+        )
+        _validate_and_apply_restore(
+            new_parent,
+            draft_v1,
+            organization=organization,
+            user_child_scope=user_child_scope,
+        )
+        EvalTemplateVersion.objects.create_version(
+            eval_template=new_parent,
+            prompt_messages=[],
+            config_snapshot=config_snapshot,
+            criteria=new_parent.description or "",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=new_parent.workspace,
+            pass_threshold=new_parent.pass_threshold,
+            eval_tags=list(new_parent.eval_tags or []),
+            make_default=True,
+        )
+        return new_parent

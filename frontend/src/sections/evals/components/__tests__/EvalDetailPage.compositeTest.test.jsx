@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   composite: null,
   update: vi.fn(),
   updateComposite: vi.fn(),
+  duplicate: vi.fn(),
   create: vi.fn(),
   run: vi.fn(),
   notify: vi.fn(),
@@ -41,7 +42,7 @@ vi.mock("src/hooks/useErrorLocalization", () => ({
 vi.mock("../../hooks/useEvalDetail", () => ({
   useEvalDetail: () => ({ data: mocks.data }),
   useUpdateEval: () => ({ mutateAsync: mocks.update }),
-  useDuplicateEval: () => ({}),
+  useDuplicateEval: () => ({ mutate: mocks.duplicate }),
 }));
 vi.mock("../../hooks/useEvalVersions", () => ({
   useCreateEvalVersion: () => ({ mutateAsync: mocks.create }),
@@ -64,7 +65,9 @@ vi.mock("src/api/evaluations/decision-models", () => ({
 vi.mock("src/components/custom-model-dropdown/KeysDrawer", () => ({
   default: () => null,
 }));
-vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/components/iconify", () => ({
+  default: ({ icon }) => <span data-icon={icon} />,
+}));
 vi.mock("src/components/resizablePanels/ResizablePanels", () => {
   const ResizablePanelsStub = ({ leftPanel, rightPanel }) => (
     <>
@@ -484,5 +487,103 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
     await user.click(screen.getByRole("button", { name: "Edit the name" }));
 
     await waitFor(() => expect(mocks.playground.unsavedChanges).toBe(true));
+  });
+
+  it("resets version badge and viewing banner when navigating to a duplicated composite", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+    expect(screen.getByText("V2")).toBeInTheDocument();
+
+    const cloneV1 = {
+      id: "composite-2-v1",
+      version_number: 1,
+      is_default: true,
+      criteria: "",
+      config_snapshot: {
+        aggregation_enabled: true,
+        aggregation_function: "weighted_avg",
+        composite_child_axis: "",
+        children: CHILDREN,
+      },
+    };
+    // Case 1: navigating directly from default V2 to a duplicated V1 clone.
+    window.history.replaceState({}, "", "/");
+    mocks.evalId = "composite-2";
+    mocks.data = {
+      ...mocks.data,
+      id: "composite-2",
+      name: "Support quality copy",
+      current_version: "V1",
+    };
+    mocks.composite = {
+      ...mocks.composite,
+      id: "composite-2",
+      name: "Support quality copy",
+    };
+    mocks.versions = { versions: [cloneV1] };
+
+    rerender(<EvalDetailPage />);
+
+    await waitFor(() => expect(screen.getByText("V1")).toBeInTheDocument());
+    expect(screen.queryByText("V2")).not.toBeInTheDocument();
+
+    // Case 2: viewing a non-default older version banner on composite-2, then moving to composite-3.
+    await user.click(screen.getByRole("button", { name: "View V1" }));
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Edit and save to create a new version/i),
+      ).toBeInTheDocument(),
+    );
+
+    const cloneV1Second = { ...cloneV1, id: "composite-3-v1" };
+    window.history.replaceState({}, "", "/");
+    mocks.evalId = "composite-3";
+    mocks.data = {
+      ...mocks.data,
+      id: "composite-3",
+      name: "Support quality copy 2",
+      current_version: "V1",
+    };
+    mocks.composite = {
+      ...mocks.composite,
+      id: "composite-3",
+      name: "Support quality copy 2",
+    };
+    mocks.versions = { versions: [cloneV1Second] };
+
+    rerender(<EvalDetailPage />);
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Edit and save to create a new version/i),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("V1")).toBeInTheDocument();
+  });
+
+  it("shows the backend refusal message when duplicating a composite fails", async () => {
+    const user = userEvent.setup();
+    mocks.duplicate.mockImplementation((_name, callbacks) => {
+      callbacks?.onError?.({
+        statusCode: 400,
+        result: "Composite evaluator has no evaluators to duplicate.",
+      });
+    });
+
+    render(<EvalDetailPage />);
+    await waitFor(() => expect(runComposite()).toBeEnabled());
+
+    const menuButton = document
+      .querySelector('[data-icon="solar:menu-dots-bold"]')
+      .closest("button");
+    await user.click(menuButton);
+    await user.click(screen.getByText("Duplicate"));
+
+    expect(mocks.duplicate).toHaveBeenCalledTimes(1);
+    expect(mocks.notify).toHaveBeenCalledWith(
+      "Composite evaluator has no evaluators to duplicate.",
+      { variant: "error" },
+    );
   });
 });
