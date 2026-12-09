@@ -4,6 +4,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import requests as http_requests
+import structlog
 from agentcc.services.provider_url_auth import reject_provider_url_userinfo
 from django.conf import settings
 from urllib3.exceptions import ConnectTimeoutError, MaxRetryError

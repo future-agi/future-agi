@@ -96,7 +96,8 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
                 session.status = "active"
                 session.save(update_fields=["status", "last_activity_at"])
             return session
-        return _create_session(connection, transport)
+        except MCPSession.DoesNotExist:
+            return _create_session(connection, transport)
 
     if session and session.status not in ("active", "disconnected"):
         return session

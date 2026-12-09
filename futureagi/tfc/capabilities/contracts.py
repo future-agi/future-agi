@@ -77,6 +77,10 @@ class ExperimentRunSourcesSerializer(serializers.Serializer):
     sources = ExperimentRunSourceKindsSerializer()
 
 
+class HostedRunLimitsSerializer(serializers.Serializer):
+    """Optional hosted run-limit metadata."""
+
+
 class CapabilitiesResponseSerializer(serializers.Serializer):
     run_limits = HostedRunLimitsSerializer(required=False)
     deployment_flavor = serializers.ChoiceField(

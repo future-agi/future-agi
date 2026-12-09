@@ -947,4 +947,38 @@ describe("Sandboxes list: search, filters, sorting, ids and times", () => {
       "Create one here, or start one from your code with the requests under Code.",
     );
   });
+
+  it("shows a non-blocking staleness banner when refresh fails with cached data", async () => {
+    let failRefresh = false;
+    const api = fakeApi({
+      list: vi.fn(async () => {
+        if (failRefresh) {
+          throw new OmegaError({ state: "error", message: "Refresh failed" });
+        }
+        return {
+          sandboxes: [sandboxView()],
+          caps: CAPS,
+          provider: PROVIDER,
+        };
+      }),
+    });
+    const { queryClient } = renderSandboxes(<SandboxesListPage />, { api });
+    expect(await screen.findByTestId("sandbox-row")).toBeInTheDocument();
+
+    failRefresh = true;
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+
+    expect(
+      await screen.findByTestId("sandboxes-stale-banner"),
+    ).toHaveTextContent(/Could not refresh sandboxes/i);
+    expect(screen.getByTestId("sandbox-row")).toBeInTheDocument();
+
+    failRefresh = false;
+    fireEvent.click(screen.getByTestId("sandboxes-stale-retry"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("sandboxes-stale-banner")).toBeNull(),
+    );
+  });
 });

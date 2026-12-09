@@ -77,17 +77,23 @@ function useVaultWrite(kind, run, firstSend) {
  * EE does not refuse a second active secret with the same name, and the
  * form's check reads a list that may be seconds old (another tab, another
  * admin). Read the vault once more just before a new add; a name now taken is
- * refused here and the fresh list is shown. A malformed reply is shown in the
- * dialog rather than silently accepted. Other read failures still let the add
- * proceed: this narrows the race to one round trip, only EE can close it.
+ * refused here and the fresh list is shown. Any vault read failure fails
+ * closed so a secret cannot be created when uniqueness cannot be verified.
  */
 async function refuseTakenName({ api, queryClient, scope, variables }) {
   let fresh;
   try {
     fresh = await api.credentials();
   } catch (error) {
-    if (error?.code === MALFORMED_RESPONSE) throw error;
-    return;
+    if (error instanceof OmegaError || error?.code === MALFORMED_RESPONSE) {
+      throw error;
+    }
+    throw new OmegaError({
+      state: OMEGA_STATE.UNAVAILABLE,
+      code: "vault_read_failed",
+      message:
+        "Could not verify whether this secret name is already in the vault. Try again in a moment.",
+    });
   }
   queryClient.setQueryData(deploymentKeys.credentials(scope), fresh);
   if (activeNames(fresh).has(variables.name)) {

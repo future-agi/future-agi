@@ -114,6 +114,10 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
 	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -285,6 +289,10 @@ func (h *Handlers) CreateTranslation(w http.ResponseWriter, r *http.Request) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
 	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -443,6 +451,10 @@ func (h *Handlers) CreateTranscription(w http.ResponseWriter, r *http.Request) {
 		if shouldApplyOrgProviderOverride(rc) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
+	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
 	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
@@ -678,6 +690,10 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 		if shouldApplyOrgProviderOverride(rc) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
+	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
 	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))

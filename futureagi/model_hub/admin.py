@@ -41,6 +41,11 @@ from model_hub.models.optimize_dataset import OptimizeDataset
 from model_hub.models.performance_report import PerformanceReport
 from model_hub.models.prompt import Prompt
 from model_hub.models.prompt_label import PromptLabel
+
+try:
+    from model_hub.models.prompt_label import PromptLabelEvent
+except ImportError:
+    PromptLabelEvent = None
 from model_hub.services import key_at_rest
 from model_hub.utils.model_endpoints import (
     INVALID_MODEL_CONFIGURATION,
@@ -282,7 +287,6 @@ class PromptLabelAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at", "updated_at")
 
 
-@admin.register(PromptLabelEvent)
 class PromptLabelEventAdmin(admin.ModelAdmin):
     list_display = (
         "id",
@@ -311,6 +315,10 @@ class PromptLabelEventAdmin(admin.ModelAdmin):
         if match is not None and (match.url_name or "").startswith(own_pages):
             return False
         return super().has_delete_permission(request, obj)
+
+
+if PromptLabelEvent is not None:
+    admin.site.register(PromptLabelEvent, PromptLabelEventAdmin)
 
 
 @admin.register(ErrorLocalizerTask)

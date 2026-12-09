@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"strings"
+
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
@@ -8,6 +11,20 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
+
+func resolveMCPDigestKey(cfg *config.Config) []byte {
+	if envKey := strings.TrimSpace(os.Getenv("AGENTCC_MCP_REFUSED_ARGUMENTS_DIGEST_KEY")); envKey != "" {
+		return []byte(envKey)
+	}
+	if cfg != nil && cfg.MCP.Enabled {
+		for _, k := range cfg.MCP.StateKeys {
+			if trimmed := strings.TrimSpace(k); trimmed != "" {
+				return []byte(trimmed)
+			}
+		}
+	}
+	return nil
+}
 
 // initMCPMeter is the MCP wiring step "meter" (mcpWiringOrder).
 // Once the server is built, and before initMCP hands the deps over, it
@@ -17,6 +34,9 @@ import (
 // the process meter: the key's log_content from the key store, and the org's
 // redactor, else the global privacy one, for recorded content.
 func initMCPMeter(d *wiringDeps, deps *mcp.Deps) error {
+	if key := resolveMCPDigestKey(d.cfg); len(key) > 0 {
+		mcp.SetRefusedArgumentsDigestKey(key)
+	}
 	global := globalRedactor(d.cfg)
 	d.afterServer(func() error {
 		deps.Events = d.events

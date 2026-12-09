@@ -128,6 +128,10 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return

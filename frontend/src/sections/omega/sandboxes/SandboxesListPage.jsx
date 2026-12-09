@@ -815,6 +815,25 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         ) : null
       }
     >
+      {!off && Boolean(data) && list.isError && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          data-testid="sandboxes-stale-banner"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => list.refetch()}
+              data-testid="sandboxes-stale-retry"
+            >
+              Retry
+            </Button>
+          }
+        >
+          Could not refresh sandboxes. Showing the last loaded list.
+        </Alert>
+      )}
       {hasBannerReason && (
         <CreateRefusalBanner
           refusal={networkNotice ? { field, code: refusal.code } : refusal}

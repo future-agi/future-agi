@@ -81,6 +81,27 @@ def pending_owner_fixture(source):
     return text.encode()
 
 
+def git_clean_env():
+    return {key: value for key, value in os.environ.items()
+            if key not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR')}
+
+
+def init_git_repo(root):
+    env = git_clean_env()
+    subprocess.run(['git', 'init', '-q'], cwd=root, env=env, check=True)
+    subprocess.run(['git', 'config', 'core.autocrlf', 'false'], cwd=root, env=env, check=True)
+
+
+def commit_files(root, *paths, message='fixture'):
+    env = git_clean_env()
+    subprocess.run(['git', 'add', '-f', '--', *paths], cwd=root, env=env, check=True)
+    subprocess.run(
+        ['git', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+         '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', message],
+        cwd=root, env=env, check=True,
+    )
+
+
 class LayoutTests(unittest.TestCase):
     def setUp(self):
         self.contract = gate.document(ROOT / "deploy/update/automatic-layout.json")
@@ -1145,6 +1166,7 @@ class StaticEntryPointTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix='gate-entrypoint-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
+        init_git_repo(self.root)
         for relative in ('deploy/update/high-volume-tables.json', 'deploy/update/automatic-layout.json',
                          'deploy/update/clickhouse-sources.json', 'deploy/update/clickhouse-change-reviews.json',
                          'deploy/update/env-generators.json', 'deploy/update/migration-apps.json',
@@ -1152,6 +1174,11 @@ class StaticEntryPointTests(unittest.TestCase):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
+        accepted = ROOT / 'deploy/update/accepted-review-records.json'
+        if accepted.is_file():
+            shutil.copyfile(accepted, self.root / 'deploy/update/accepted-review-records.json')
+            # The gate reads the accepted list as committed at HEAD.
+            commit_files(self.root, 'deploy/update/accepted-review-records.json')
         # These tests exercise the entry point on their own fixture changes. The
         # repository's unsigned rows fail the gate on their own; that refusal is
         # pinned by RepositoryReviewRegistryTests, so the copy keeps signed rows only.
@@ -1160,6 +1187,18 @@ class StaticEntryPointTests(unittest.TestCase):
         reviews['changes'] = [row for row in reviews['changes']
                               if not PLACEHOLDER_REVIEWER.fullmatch(str(row['declaration'].get('reviewer')))]
         reviews_copy.write_text(json.dumps(reviews, indent=2) + '\n')
+        records = []
+        for row in reviews['changes']:
+            record = gate.REVIEW_RECORD.fullmatch(str(row['declaration'].get('review')))
+            if record:
+                relative = record.group(1)
+                target = self.root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / relative, target)
+                if relative not in records:
+                    records.append(relative)
+        if records:
+            commit_files(self.root, *records)
         self.write_edit_reviews()
         contract = gate.document(self.root / 'deploy/update/automatic-layout.json')
         self.model = self.root / 'model.json'
@@ -1482,6 +1521,7 @@ class StaticEntryPointTests(unittest.TestCase):
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((ROOT / path).read_bytes())
+        commit_files(self.root, REAL_RECORD)
         base = b'# fixture base version\n'
         self.write_edit_reviews(*({**real[path], 'before_sha256': [gate.content_sha(base)]} for path in edited))
         cases = (
@@ -2144,15 +2184,30 @@ class ReviewRecordAndRehearsalTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix='gate-records-')
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
+        init_git_repo(self.root)
         self.risks = [{"table": "postgres:hot_events", "risk_class": "data_migration"}]
-        self.record = self.write('release/security/reviews/FIXTURE-REVIEW-r1.json', b'{"verdict": "SAFE_AS_DECLARED"}\n')
-        self.rehearsal = self.write('release/rehearsals/FIXTURE-REHEARSAL-r1.json', b'{"rows": 1000000}\n')
+        self.record = self.write('release/security/reviews/FIXTURE-REVIEW-r1.json', b'{"verdict": "SAFE_AS_DECLARED"}\n', commit=True)
+        self.rehearsal = self.write('release/rehearsals/FIXTURE-REHEARSAL-r1.json', b'{"rows": 1000000}\n', commit=True)
+        record_path, record_sha = self.record.split('#sha256=')
+        self.write_accepted_records({'path': record_path, 'sha256': record_sha})
 
-    def write(self, relative, content):
+    def write(self, relative, content, commit=False):
         target = self.root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
+        if commit:
+            commit_files(self.root, relative)
         return relative + '#sha256=' + gate.content_sha(content)
+
+    def write_accepted_records(self, *records, raw=None, commit=True):
+        target = self.root / 'deploy/update/accepted-review-records.json'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if raw is not None:
+            target.write_text(raw)
+        else:
+            target.write_text(json.dumps({'schema_version': 1, 'records': list(records)}, indent=2) + '\n')
+        if commit:
+            commit_files(self.root, 'deploy/update/accepted-review-records.json')
 
     def value(self, **fields):
         return {**reviewed(self.risks), 'reviewer': FI_SECURITY, 'review': self.record, **fields}
@@ -2220,7 +2275,7 @@ class ReviewRecordAndRehearsalTests(unittest.TestCase):
     # (b) a sha256 that is not the record's is refused
     def test_b_a_sha256_mismatch_is_refused(self):
         path = self.record.split('#sha256=')[0]
-        (self.root / path).write_bytes(b'{"verdict": "edited after review"}\n')
+        self.write(path, b'{"verdict": "edited after review"}\n', commit=True)
         with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: review record {re.escape(path)} has sha256 [0-9a-f]{{64}}, '
                                                     r'not the sha256 the review names'):
             self.validate(self.value())
@@ -2298,12 +2353,175 @@ class ReviewRecordAndRehearsalTests(unittest.TestCase):
 
     def test_g_a_rehearsal_record_mismatch_or_absence_is_refused(self):
         path = self.rehearsal.split('#sha256=')[0]
-        (self.root / path).write_bytes(b'{"rows": 10}\n')
+        self.write(path, b'{"rows": 10}\n', commit=True)
         with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: rehearsal record {re.escape(path)} has sha256'):
             self.validate(self.value(large_volume_rehearsal=False, rehearsal_reference=self.rehearsal), True)
         (self.root / path).unlink()
         with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: rehearsal record {re.escape(path)} is not in the tree'):
             self.validate(self.value(large_volume_rehearsal=False, rehearsal_reference=self.rehearsal), True)
+
+    # (h) committed-bytes verification and pinned fi-security review records
+    def test_h_a_record_edited_in_working_tree_after_commit_is_refused(self):
+        review_path = self.record.split('#sha256=')[0]
+        edited_review = self.write(review_path, b'{"verdict": "edited in working tree"}\n', commit=False)
+        edited_review_sha = edited_review.split('#sha256=')[1]
+        self.write_accepted_records({'path': review_path, 'sha256': edited_review_sha})
+        for reference in (edited_review, self.record):
+            with self.subTest(kind='review', matches_edited=reference == edited_review), \
+                    self.assertRaisesRegex(gate.GateError, rf'^migration\.py: review record {re.escape(review_path)} differs from HEAD'):
+                self.validate(self.value(review=reference))
+
+        rehearsal_path = self.rehearsal.split('#sha256=')[0]
+        edited_rehearsal = self.write(rehearsal_path, b'{"rows": 9999999}\n', commit=False)
+        for reference in (edited_rehearsal, self.rehearsal):
+            with self.subTest(kind='rehearsal', matches_edited=reference == edited_rehearsal), \
+                    self.assertRaisesRegex(gate.GateError, rf'^migration\.py: rehearsal record {re.escape(rehearsal_path)} differs from HEAD'):
+                self.validate({**reviewed(self.risks), 'large_volume_rehearsal': False, 'rehearsal_reference': reference}, True)
+
+    def test_h_an_untracked_uncommitted_record_is_refused(self):
+        from unittest.mock import patch
+        untracked_review = self.write('release/security/reviews/UNTRACKED-REVIEW-r1.json', b'{"verdict": "SAFE_AS_DECLARED"}\n', commit=False)
+        review_path, review_sha = untracked_review.split('#sha256=')
+        self.write_accepted_records({'path': review_path, 'sha256': review_sha})
+        with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: review record {re.escape(review_path)} .*; commit the record at that path'):
+            self.validate(self.value(review=untracked_review))
+
+        untracked_rehearsal = self.write('release/rehearsals/UNTRACKED-REHEARSAL-r1.json', b'{"rows": 500000}\n', commit=False)
+        rehearsal_path = untracked_rehearsal.split('#sha256=')[0]
+        with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: rehearsal record {re.escape(rehearsal_path)} .*; commit the record at that path'):
+            self.validate({**reviewed(self.risks), 'large_volume_rehearsal': False, 'rehearsal_reference': untracked_rehearsal}, True)
+
+        # Also refuse when git is unavailable or the directory is not a git repository.
+        committed_path = self.record.split('#sha256=')[0]
+        with patch.object(gate.subprocess, 'run', side_effect=FileNotFoundError('git')), \
+                self.assertRaisesRegex(gate.GateError, rf'^migration\.py: review record {re.escape(committed_path)} .*; commit the record at that path'):
+            self.validate(self.value())
+
+        with tempfile.TemporaryDirectory(prefix='gate-nongit-') as non_git_dir:
+            non_git_root = Path(non_git_dir).resolve()
+            content = b'{"verdict": "SAFE_AS_DECLARED"}\n'
+            target = non_git_root / committed_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+            sha = gate.content_sha(content)
+            accepted = non_git_root / 'deploy/update/accepted-review-records.json'
+            accepted.parent.mkdir(parents=True, exist_ok=True)
+            accepted.write_text(json.dumps({'schema_version': 1, 'records': [{'path': committed_path, 'sha256': sha}]}) + '\n')
+            with self.assertRaisesRegex(gate.GateError, rf'^migration\.py: review record {re.escape(committed_path)} .*; commit the record at that path'):
+                self.validate(self.value(review=f'{committed_path}#sha256={sha}'), root=non_git_root)
+
+    def test_h_a_committed_review_record_not_in_accepted_list_is_refused(self):
+        unlisted = self.write('release/security/reviews/UNLISTED-REVIEW-r1.json', b'{"verdict": "SAFE_AS_DECLARED"}\n', commit=True)
+        path, digest = unlisted.split('#sha256=')
+        expected = (rf'^migration\.py: review record {re.escape(path)} \(sha256 {digest}\) '
+                    r'is not in deploy/update/accepted-review-records\.json; fi-security adds accepted records there')
+        with self.assertRaisesRegex(gate.GateError, expected):
+            self.validate(self.value(review=unlisted))
+        # Path listed with a different sha256, or another path listed with this sha256, is also refused.
+        for rows in ([{'path': path, 'sha256': '0' * 64}],
+                     [{'path': 'release/security/reviews/OTHER-REVIEW-r1.json', 'sha256': digest}]):
+            with self.subTest(rows=rows):
+                self.write_accepted_records(*rows)
+                with self.assertRaisesRegex(gate.GateError, expected):
+                    self.validate(self.value(review=unlisted))
+
+    def test_h_a_listed_committed_review_record_is_accepted(self):
+        listed = self.write('release/security/reviews/LISTED-REVIEW-r1.json', b'{"verdict": "SAFE_AS_DECLARED", "rev": 2}\n', commit=True)
+        path, digest = listed.split('#sha256=')
+        self.write_accepted_records({'path': path, 'sha256': digest})
+        for production in (False, True):
+            with self.subTest(production=production):
+                self.validate(self.value(review=listed), production)
+
+    def test_h_a_committed_rehearsal_record_is_accepted_without_being_listed(self):
+        self.write_accepted_records()
+        rehearsal = self.write('release/rehearsals/UNLISTED-REHEARSAL-r1.json', b'{"rows": 2000000}\n', commit=True)
+        for production in (False, True):
+            with self.subTest(production=production):
+                self.validate({**reviewed(self.risks), 'large_volume_rehearsal': False, 'rehearsal_reference': rehearsal}, production)
+
+    def test_h_a_malformed_accepted_review_records_file_is_refused(self):
+        record_path, record_sha = self.record.split('#sha256=')
+        valid_row = {'path': record_path, 'sha256': record_sha}
+        invalid_docs = (
+            {'schema_version': 1, 'records': [valid_row], 'extra': True},
+            {'records': [valid_row]},
+            {'schema_version': 1},
+            {'schema_version': 2, 'records': [valid_row]},
+            {'schema_version': True, 'records': [valid_row]},
+            {'schema_version': '1', 'records': [valid_row]},
+            {'schema_version': 1, 'records': {}},
+            {'schema_version': 1, 'records': ['not-a-dict']},
+            {'schema_version': 1, 'records': [{**valid_row, 'extra': 'field'}]},
+            {'schema_version': 1, 'records': [{'path': record_path}]},
+            {'schema_version': 1, 'records': [{'sha256': record_sha}]},
+            {'schema_version': 1, 'records': [{'path': record_path, 'sha256': record_sha.upper()}]},
+            {'schema_version': 1, 'records': [{'path': record_path, 'sha256': 'a' * 63}]},
+            {'schema_version': 1, 'records': [{'path': record_path, 'sha256': 'z' * 64}]},
+            {'schema_version': 1, 'records': [{'path': record_path, 'sha256': None}]},
+            {'schema_version': 1, 'records': [{'path': 'release/rehearsals/FIXTURE.json', 'sha256': record_sha}]},
+            {'schema_version': 1, 'records': [{'path': 'release/security/reviews/sub/A.json', 'sha256': record_sha}]},
+            {'schema_version': 1, 'records': [{'path': 'release/security/reviews/../reviews/A.json', 'sha256': record_sha}]},
+            {'schema_version': 1, 'records': [{'path': '/' + record_path, 'sha256': record_sha}]},
+            {'schema_version': 1, 'records': [{'path': self.record, 'sha256': record_sha}]},
+            {'schema_version': 1, 'records': [valid_row, valid_row]},
+        )
+        for doc in invalid_docs:
+            with self.subTest(doc=doc):
+                self.write_accepted_records(raw=json.dumps(doc))
+                with self.assertRaisesRegex(gate.GateError, 'accepted-review-records\\.json'):
+                    self.validate(self.value())
+        for raw in ('{not valid json', '{"schema_version": 1, "schema_version": 1, "records": []}'):
+            with self.subTest(raw=raw):
+                self.write_accepted_records(raw=raw)
+                with self.assertRaisesRegex(gate.GateError, 'accepted-review-records\\.json'):
+                    self.validate(self.value())
+        (self.root / 'deploy/update/accepted-review-records.json').unlink()
+        with self.assertRaisesRegex(gate.GateError, 'accepted-review-records\\.json'):
+            self.validate(self.value())
+
+    def test_h_an_uncommitted_or_locally_edited_accepted_list_is_refused(self):
+        record_path, record_sha = self.record.split('#sha256=')
+        unlisted = self.write('release/security/reviews/LOCAL-ONLY-REVIEW-r1.json', b'{"verdict": "SAFE_AS_DECLARED", "local": 1}\n', commit=True)
+        unlisted_path, unlisted_sha = unlisted.split('#sha256=')
+        # setUp committed a list naming only the fixture record; a working-tree edit that adds a row is not honoured.
+        self.write_accepted_records({'path': record_path, 'sha256': record_sha},
+                                    {'path': unlisted_path, 'sha256': unlisted_sha}, commit=False)
+        with self.assertRaisesRegex(gate.GateError, r'accepted-review-records\.json: differs from HEAD'):
+            self.validate(self.value(review=unlisted))
+        with self.assertRaisesRegex(gate.GateError, r'accepted-review-records\.json: differs from HEAD'):
+            self.validate(self.value())
+        # A list that exists only in the working tree (never committed) is refused too.
+        with tempfile.TemporaryDirectory(prefix='gate-uncommitted-list-') as other:
+            other_root = Path(other).resolve()
+            init_git_repo(other_root)
+            content = b'{"verdict": "SAFE_AS_DECLARED"}\n'
+            (other_root / record_path).parent.mkdir(parents=True, exist_ok=True)
+            (other_root / record_path).write_bytes(content)
+            commit_files(other_root, record_path)
+            listed = other_root / 'deploy/update/accepted-review-records.json'
+            listed.parent.mkdir(parents=True, exist_ok=True)
+            listed.write_text(json.dumps({'schema_version': 1, 'records': [
+                {'path': record_path, 'sha256': gate.content_sha(content)}]}) + '\n')
+            with self.assertRaisesRegex(gate.GateError, r'accepted review list record deploy/update/accepted-review-records\.json is not committed in HEAD'):
+                self.validate(self.value(review=f'{record_path}#sha256={gate.content_sha(content)}'), root=other_root)
+
+    def test_h_repository_accepted_review_records_lists_the_seven_committed_records(self):
+        data = gate.document(ROOT / 'deploy/update/accepted-review-records.json')
+        self.assertEqual(data['schema_version'], 1)
+        self.assertEqual({(row['path'], row['sha256']) for row in data['records']}, {
+            ('release/security/reviews/FA-G19-ACCOUNTS-0026-MIGRATION-SAFETY-REVIEW-r1-FISEC.json', 'df872ce1fa5ff2f270cc1028335161433836b42af542c56cb2769aa634f50174'),
+            ('release/security/reviews/FA-G22-BATCH-MIGRATION-SAFETY-REVIEW-r1-FISEC.json', 'cce2e665665a6197064d051cf282a675a2316a90748c8cd7bfd30ae6c496937c'),
+            ('release/security/reviews/FA-G22-BATCH2-MIGRATION-SAFETY-REVIEW-r1-FISEC.json', '1f85cd309e3ec02195e15dd451c0a374398a1b534a6c62d7f841522b3917a48c'),
+            ('release/security/reviews/FA-G22-CH028-CHANGE-REVIEW-r2c-FISEC.json', 'ddd6e246e1532681d1b47ab63df00f5084e63bfef041f51619c65a1f93330f29'),
+            ('release/security/reviews/FA-G22-MIGRATION-SAFETY-REVIEW-r2a-FISEC.json', 'e9b10e1359d454ace8aa2ef67cf134caa1601b6599f917e4c646582d867e56ed'),
+            ('release/security/reviews/FA-G22-MIGRATION-SAFETY-REVIEW-r2b-FISEC.json', '9ad80b8eb329af8c163997c9a4a2170766b125d803e0b0b40636e7c4d04fde58'),
+            ('release/security/reviews/FA-H-PR14-3-MIGRATION-SAFETY-REVIEW-r1-FISEC.json', 'e2d30b0a8ef64bbff72730826cbf26b9991d2896bbc32482e2ebf3a971e49452'),
+        })
+        self.assertEqual(len(data['records']), 7)
+        for row in data['records']:
+            with self.subTest(path=row['path']):
+                self.validate(self.value(review=f"{row['path']}#sha256={row['sha256']}"), root=ROOT)
 
 
 class ProductionRunEntryPointTests(unittest.TestCase):
@@ -2409,6 +2627,7 @@ class ProductionRunEntryPointTests(unittest.TestCase):
         target = self.root / 'release/rehearsals/FIXTURE-REHEARSAL-r1.json'
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
+        commit_files(self.root, 'release/rehearsals/FIXTURE-REHEARSAL-r1.json')
         reference = 'release/rehearsals/FIXTURE-REHEARSAL-r1.json#sha256=' + gate.content_sha(content)
         code, stdout, err = self.run_changed_source(self.migration, self.pending_declaration(reference) + self.migration_source,
                                                     'A', flags=('--static', '--production'))

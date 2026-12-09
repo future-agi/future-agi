@@ -1,5 +1,6 @@
 import json
 
+from django import forms
 from django.contrib import admin
 
 from ee.falcon_ai.models import (

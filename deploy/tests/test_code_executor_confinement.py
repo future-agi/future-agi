@@ -19,6 +19,7 @@ filter or starts a container.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -232,6 +233,22 @@ class ChartConfinementTest(unittest.TestCase):
 
 class SeccompProfileTest(unittest.TestCase):
     """(b): the seccomp profile allows the nsjail set and denies the rest."""
+
+    def test_shipped_sha256sums_pin_the_profiles(self) -> None:
+        # The install step refuses a profile whose bytes do not match its SHA256SUMS line,
+        # so a profile edit without its new line must fail here, not on every host.
+        for profile, sums in ((SECCOMP, ROOT / "deploy/seccomp/SHA256SUMS"),
+                              (APPARMOR, ROOT / "deploy/apparmor/SHA256SUMS"),
+                              (APPARMOR_RELAXED, ROOT / "deploy/apparmor/SHA256SUMS")):
+            with self.subTest(profile=profile.name):
+                lines = {}
+                for line in sums.read_text(encoding="utf-8").splitlines():
+                    match = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", line)
+                    self.assertIsNotNone(match, f"{sums}: malformed line {line!r}")
+                    lines[match.group(2)] = match.group(1)
+                self.assertIn(profile.name, lines, f"{sums} has no line for {profile.name}")
+                self.assertEqual(lines[profile.name], hashlib.sha256(profile.read_bytes()).hexdigest(),
+                                 f"{sums}: {profile.name} changed; record its new sha256")
 
     def test_profile_is_json_and_denies_by_default(self) -> None:
         profile = seccomp_profile()

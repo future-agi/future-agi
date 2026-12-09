@@ -51,6 +51,7 @@ export default function ViewSwitch({
   size = "small",
   labels,
   variant = "tabs",
+  disabled = false,
 }) {
   const [anchor, setAnchor] = useState(null);
   if (variant === "menu") {
@@ -72,7 +73,6 @@ export default function ViewSwitch({
           sx={{
             flexShrink: 0,
             typography: "s2",
-            height: 26,
             borderColor: "divider",
           }}
         >
@@ -133,6 +133,7 @@ export default function ViewSwitch({
   return (
     <ToggleButtonGroup
       exclusive
+      disabled={disabled}
       size={size}
       value={value}
       aria-label={ariaLabel}
@@ -141,11 +142,7 @@ export default function ViewSwitch({
         flexShrink: 0,
         "& .MuiToggleButton-root": {
           typography: "s2",
-          px: 1,
-          py: 0.25,
           gap: 0.5,
-          textTransform: "none",
-          lineHeight: "20px",
         },
       }}
     >
@@ -216,4 +213,5 @@ ViewSwitch.propTypes = {
   labels: PropTypes.object,
   // IT-R5 G4 S2 (additive): `menu` = one `Steps ▾` button (in a drawer)
   variant: PropTypes.oneOf(["tabs", "menu"]),
+  disabled: PropTypes.bool,
 };

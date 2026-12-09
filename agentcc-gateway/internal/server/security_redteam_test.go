@@ -254,3 +254,79 @@ func TestSecurityRedTeam_RecoveryMiddlewarePreventsPanicDoS(t *testing.T) {
 		t.Fatalf("expected 500 on panic recovery, got %d", rec.Code)
 	}
 }
+
+func TestSecurityRedTeam_NonChatConditionalModelOverrideACL(t *testing.T) {
+	const (
+		providerID     = "oai-ome1060"
+		allowedModel   = "ome1060-allowed"
+		disallowedMod  = "ome1060-disallowed"
+		restrictedKey  = "fixture-ome1060-restricted"
+		unrestrictedKy = "fixture-ome1060-both"
+	)
+	up := startOKHost(t, providerID, []string{allowedModel, disallowedMod})
+	cfg := config.DefaultConfig()
+	off := false
+	cfg.Providers[providerID] = config.ProviderConfig{
+		APIFormat:    "openai",
+		BaseURL:      up.URL,
+		Models:       []string{allowedModel, disallowedMod},
+		AutoDiscover: &off,
+		Local:        &off,
+	}
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{
+		ome1005Key("ome1060-restricted", nil, allowedModel),
+		ome1005Key("ome1060-both", nil, allowedModel, disallowedMod),
+	}
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("registry: %v", err)
+	}
+	t.Cleanup(func() { registry.Close() })
+	keyStore := auth.NewKeyStore(cfg.Auth)
+	mdb := testModelDBPtr()
+	srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keyStore, true)), keyStore, nil, nil, nil, mdb, nil, nil)
+	releaseTestServer(t, srv)
+	cr, err := routing.NewConditionalRouter([]config.ConditionalRouteConfig{
+		{
+			Name:     "redirect-to-disallowed",
+			Priority: 10,
+			Condition: config.ConditionConfig{
+				Field: "model",
+				Op:    "$eq",
+				Value: allowedModel,
+			},
+			Action: config.RouteActionConfig{
+				Provider:      providerID,
+				ModelOverride: disallowedMod,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("conditional router: %v", err)
+	}
+	srv.handlers.conditionalRouter.Store(cr)
+	srv.ready.Store(true)
+
+	endpoints := []struct {
+		name string
+		path string
+		body string
+	}{
+		{"embeddings", "/v1/embeddings", `{"model":"` + allowedModel + `","input":"hi"}`},
+		{"completions", "/v1/completions", `{"model":"` + allowedModel + `","prompt":"hi"}`},
+		{"responses", "/v1/responses", `{"model":"` + allowedModel + `","input":"hi"}`},
+	}
+	for _, ep := range endpoints {
+		t.Run(ep.name, func(t *testing.T) {
+			w := objCall(t, srv, "POST", ep.path, restrictedKey, ep.body, nil)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("%s: restricted key with conditional ModelOverride to disallowed model got %d, want 403: %s", ep.name, w.Code, w.Body.String())
+			}
+		})
+	}
+	if seen, _ := up.calls(); len(seen) != 0 {
+		t.Fatalf("expected 0 upstream calls for refused conditional overrides, got %v", seen)
+	}
+}

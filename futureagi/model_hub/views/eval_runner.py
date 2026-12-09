@@ -1322,6 +1322,7 @@ class EvaluationRunner:
         """Return the template config, with the snapshot of the version this
         run runs (_runs_version) applied. An unpinned run gets the current
         definition: the default version it resolves only stamps the run.
+        """
 
         use_working_copy = bool(getattr(self, "use_working_copy", False))
         if build_from_version_enabled():

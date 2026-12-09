@@ -7,10 +7,11 @@
 #
 #   sudo bash bin/lib/sandbox-profile.sh [-y]
 #
-# The step checks that deploy/apparmor/fa-code-executor is a regular file whose
-# raw bytes are the ones this checkout ships (the release's SHA256SUMS, and in a
-# git checkout also its blob at HEAD), installs it as
-# /etc/apparmor.d/fa-code-executor.new from the file this (invoking) shell
+# The step checks that deploy/apparmor/fa-code-executor and
+# deploy/seccomp/fa-code-executor.json are regular files whose raw bytes are
+# the ones this checkout ships (each release SHA256SUMS, and in a git checkout
+# also each blob at HEAD), installs the AppArmor profile as
+# /etc/apparmor.d/fa-code-executor.dpkg-new from the file this (invoking) shell
 # opened (install reads /dev/stdin: no privileged command is given the source
 # path), checks that copy against the same sha256, renames it over
 # /etc/apparmor.d/fa-code-executor (a copy that fails the check, a partial copy
@@ -28,6 +29,10 @@ SANDBOX_PROFILE_FILE=deploy/apparmor/fa-code-executor
 # The checksums a release ships for deploy/apparmor; required in a git checkout
 # too.
 SANDBOX_PROFILE_SUMS=deploy/apparmor/SHA256SUMS
+SANDBOX_SECCOMP_FILE=deploy/seccomp/fa-code-executor.json
+# The checksums a release ships for deploy/seccomp; required in a git checkout
+# too.
+SANDBOX_SECCOMP_SUMS=deploy/seccomp/SHA256SUMS
 
 # Where AppArmor keeps the profiles it loads at boot.
 sandbox_profile_target() {
@@ -44,8 +49,8 @@ sandbox_profile_steps() {
   local target
   target="$(sandbox_profile_target)"
   printf '%s\n' \
-    "install -m0644 -o root -g root /dev/stdin $target.new < $SANDBOX_PROFILE_FILE" \
-    "mv -f $target.new $target" \
+    "install -m0644 -o root -g root /dev/stdin $target.dpkg-new < $SANDBOX_PROFILE_FILE" \
+    "mv -f $target.dpkg-new $target" \
     "apparmor_parser -r -W $target"
 }
 
@@ -75,32 +80,33 @@ sandbox_profile_sha256() { # FILE
   printf '%s' "${sum%% *}"
 }
 
-# The sha256 the release's deploy/apparmor/SHA256SUMS gives fa-code-executor,
-# or nothing when the file or the line is missing.
-sandbox_profile_sums_sha256() {
-  local line want=""
-  if [[ -f "$SANDBOX_PROFILE_SUMS" && ! -L "$SANDBOX_PROFILE_SUMS" && -r "$SANDBOX_PROFILE_SUMS" ]]; then
+# The sha256 SUMS gives NAME (default: deploy/apparmor/SHA256SUMS and
+# fa-code-executor), or nothing when the file or the line is missing.
+sandbox_profile_sums_sha256() { # [SUMS] [NAME]
+  local sums="${1:-$SANDBOX_PROFILE_SUMS}" name="${2:-fa-code-executor}" line want=""
+  if [[ -f "$sums" && ! -L "$sums" && -r "$sums" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       line="${line%$'\r'}"
-      if [[ "$line" =~ ^([0-9a-f]{64})\ [\ *]fa-code-executor$ ]]; then
+      if [[ "$line" =~ ^([0-9a-f]{64})\ [\ *](.+)$ ]] && [[ "${BASH_REMATCH[2]}" == "$name" ]]; then
         want="${BASH_REMATCH[1]}"
       fi
-    done < "$SANDBOX_PROFILE_SUMS"
+    done < "$sums"
   fi
   printf '%s' "$want"
 }
 
-# Whether deploy/apparmor/fa-code-executor is the file this checkout ships. The
-# raw bytes of the file are hashed (sha256sum; no git filter or attribute
-# applies) and must equal the line for it in deploy/apparmor/SHA256SUMS, and in
-# a git checkout also the raw bytes of its blob at HEAD (git cat-file blob:
-# never hash-object, which would run a clean filter the repository configures,
-# as root under sudo; safe.directory names this checkout, so it also works
-# under sudo in a checkout another user owns). Prints one line saying which and
-# returns 0 when it matches; prints why and returns 1 when it does not or cannot
-# be checked. A symbolic link or anything but a regular file is refused.
-sandbox_profile_verify_source() {
-  local file="$SANDBOX_PROFILE_FILE" here blob want actual head_sum
+# Whether FILE is the file this checkout ships. The raw bytes of the file are
+# hashed (sha256sum; no git filter or attribute applies) and must equal the
+# line for its basename in SUMS, and in a git checkout also the raw bytes of
+# its blob at HEAD (git cat-file blob: never hash-object, which would run a
+# clean filter the repository configures, as root under sudo; safe.directory
+# names this checkout, so it also works under sudo in a checkout another user
+# owns). Prints one line saying which and returns 0 when it matches; prints why
+# and returns 1 when it does not or cannot be checked. A symbolic link or
+# anything but a regular file is refused.
+sandbox_profile_verify_file() { # FILE SUMS
+  local file="$1" sums="$2" name here blob want actual head_sum
+  name="${file##*/}"
   if [[ -L "$file" ]]; then
     printf '%s\n' "${file} is a symbolic link; only the regular file this checkout ships is loaded"
     return 1
@@ -115,37 +121,45 @@ sandbox_profile_verify_source() {
     return 1
   fi
   here="$(pwd -P)"
-  if blob="$(git -c "safe.directory=$here" rev-parse --verify --quiet "HEAD:$SANDBOX_PROFILE_FILE" 2>/dev/null)" \
+  if blob="$(git -c "safe.directory=$here" rev-parse --verify --quiet "HEAD:$file" 2>/dev/null)" \
     && [[ -n "$blob" ]]; then
     head_sum="$(git -c "safe.directory=$here" cat-file blob "$blob" 2>/dev/null | sha256sum 2>/dev/null || true)"
     head_sum="${head_sum%% *}"
     if [[ -z "$head_sum" || "$actual" != "$head_sum" ]]; then
-      printf '%s\n' "${SANDBOX_PROFILE_FILE} differs from its git blob at HEAD (${blob}); restore it with: git checkout -- ${SANDBOX_PROFILE_FILE}"
+      printf '%s\n' "${file} differs from its git blob at HEAD (${blob}); restore it with: git checkout -- ${file}"
       return 1
     fi
-    if [[ ! -f "$SANDBOX_PROFILE_SUMS" || -L "$SANDBOX_PROFILE_SUMS" || ! -r "$SANDBOX_PROFILE_SUMS" ]]; then
-      printf '%s\n' "${SANDBOX_PROFILE_FILE} cannot be checked: ${SANDBOX_PROFILE_SUMS} is missing; restore it with: git checkout -- ${SANDBOX_PROFILE_SUMS}"
+    if [[ ! -f "$sums" || -L "$sums" || ! -r "$sums" ]]; then
+      printf '%s\n' "${file} cannot be checked: ${sums} is missing; restore it with: git checkout -- ${sums}"
       return 1
     fi
-    want="$(sandbox_profile_sums_sha256)"
+    want="$(sandbox_profile_sums_sha256 "$sums" "$name")"
     if [[ -z "$want" || "$actual" != "$want" ]]; then
-      printf '%s\n' "${SANDBOX_PROFILE_FILE} does not match the release's sha256 in ${SANDBOX_PROFILE_SUMS}; restore both with: git checkout -- ${SANDBOX_PROFILE_FILE} ${SANDBOX_PROFILE_SUMS}"
+      printf '%s\n' "${file} does not match the release's sha256 in ${sums}; restore both with: git checkout -- ${file} ${sums}"
       return 1
     fi
-    printf '%s\n' "${SANDBOX_PROFILE_FILE} matches its git blob at HEAD (${blob}) and the release's sha256 in ${SANDBOX_PROFILE_SUMS} (${want})"
+    printf '%s\n' "${file} matches its git blob at HEAD (${blob}) and the release's sha256 in ${sums} (${want})"
     return 0
   fi
-  if [[ -f "$SANDBOX_PROFILE_SUMS" && ! -L "$SANDBOX_PROFILE_SUMS" && -r "$SANDBOX_PROFILE_SUMS" ]]; then
-    want="$(sandbox_profile_sums_sha256)"
+  if [[ -f "$sums" && ! -L "$sums" && -r "$sums" ]]; then
+    want="$(sandbox_profile_sums_sha256 "$sums" "$name")"
     if [[ -n "$want" && "$actual" == "$want" ]]; then
-      printf '%s\n' "${SANDBOX_PROFILE_FILE} matches the release's sha256 in ${SANDBOX_PROFILE_SUMS} (${want})"
+      printf '%s\n' "${file} matches the release's sha256 in ${sums} (${want})"
       return 0
     fi
-    printf '%s\n' "${SANDBOX_PROFILE_FILE} does not match the release's sha256 in ${SANDBOX_PROFILE_SUMS}; use the file from the release"
+    printf '%s\n' "${file} does not match the release's sha256 in ${sums}; use the file from the release"
     return 1
   fi
-  printf '%s\n' "${SANDBOX_PROFILE_FILE} cannot be checked: this is not a git checkout and ${SANDBOX_PROFILE_SUMS} is missing"
+  printf '%s\n' "${file} cannot be checked: this is not a git checkout and ${sums} is missing"
   return 1
+}
+
+sandbox_profile_verify_source() {
+  sandbox_profile_verify_file "$SANDBOX_PROFILE_FILE" "$SANDBOX_PROFILE_SUMS"
+}
+
+sandbox_profile_verify_seccomp() {
+  sandbox_profile_verify_file "$SANDBOX_SECCOMP_FILE" "$SANDBOX_SECCOMP_SUMS"
 }
 
 # Reports kernel.apparmor_restrict_unprivileged_userns as read; never writes it.
@@ -217,7 +231,7 @@ sandbox_profile_container_profile() { # ID
 # Never fails the step: a failed recreate warns and prints the command to run
 # by hand.
 sandbox_profile_recreate_executor() {
-  local ids id current="" profile unconfined=0 compose command rc=0 after=""
+  local ids id current="" profile unconfined=0 compose command rc=0 after="" seccomp_verified
   local -a compose_cmd=()
   if [[ -z "$(type -P docker 2>/dev/null || true)" ]]; then
     say "  Docker is not available here, so no running code-executor was checked"
@@ -244,6 +258,10 @@ sandbox_profile_recreate_executor() {
     return 0
   fi
   current="${current:-no AppArmor profile}"
+  if ! seccomp_verified="$(sandbox_profile_verify_seccomp)"; then
+    warn "Not recreating code-executor: ${seccomp_verified}"
+    return 0
+  fi
   compose="$(sandbox_profile_compose)"
   command="$(sandbox_profile_recreate_command "${compose:-docker compose}")"
   if [[ -z "$compose" ]]; then
@@ -350,15 +368,17 @@ sandbox_profile_end_staging() {
 # failure the step prints the command to run by hand and carries on.
 install_sandbox_profile() { # SKIP NON_INTERACTIVE
   local skip="${1:-0}" non_interactive="${2:-0}" kernel enabled_file enabled profile parser uid
-  local command target staged verified reference installed rc=0 runner="" step
+  local command target staged verified seccomp_verified reference installed rc=0 runner="" step
   local opened="" removed=""
   local -a sudo_cmd=()
   command="$(sandbox_profile_command)"
   target="$(sandbox_profile_target)"
   # Installed and checked here first, in the same directory as the target, so
   # the rename that replaces the target is atomic and a copy that fails its
-  # check never replaces the profile already there.
-  staged="${target}.new"
+  # check never replaces the profile already there. The .dpkg-new suffix is on
+  # apparmor_parser's boot skip list so an interrupted staging file is never
+  # loaded at boot.
+  staged="${target}.dpkg-new"
 
   kernel="$(uname -s 2>/dev/null || true)"
   if [[ "$kernel" != Linux ]]; then
@@ -415,6 +435,11 @@ install_sandbox_profile() { # SKIP NON_INTERACTIVE
     warn "Not loading the code sandbox security profile: no sha256 to check the installed copy against. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"
     return 0
   fi
+  if ! seccomp_verified="$(sandbox_profile_verify_seccomp)"; then
+    warn "Not loading the code sandbox security profile: ${seccomp_verified}. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"
+    return 0
+  fi
+  say "  ${seccomp_verified}"
 
   say "  Install the code sandbox security profile fa-code-executor as ${target} and load it into AppArmor so code evaluations can run. This needs sudo."
   uid="$(id -u 2>/dev/null || true)"
@@ -460,14 +485,55 @@ install_sandbox_profile() { # SKIP NON_INTERACTIVE
   fi
   opened=""
   sandbox_profile_begin_staging "$staged" ${sudo_cmd[@]+"${sudo_cmd[@]}"}
-  if {
-    if sandbox_profile_opened_is_source; then
-      opened=1
-      ${sudo_cmd[@]+"${sudo_cmd[@]}"} install -m0644 -o root -g root /dev/stdin "$staged"
+  if [[ ! -f "$SANDBOX_PROFILE_FILE" || -L "$SANDBOX_PROFILE_FILE" || -p "$SANDBOX_PROFILE_FILE" ]]; then
+    opened=0
+    rc=1
+  elif command -v python3 >/dev/null 2>&1; then
+    # Open with O_NONBLOCK|O_NOFOLLOW so a FIFO or symlink swap after the
+    # source check fails immediately instead of hanging root on open(O_RDONLY).
+    # Exit code 66 signals the source failed verification before exec'ing install.
+    if python3 -c '
+import os, stat, sys
+path = sys.argv[1]
+cmd = sys.argv[2:]
+flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+try:
+    fd = os.open(path, flags)
+except OSError:
+    sys.exit(66)
+try:
+    fst = os.fstat(fd)
+    lst = os.lstat(path)
+    if not stat.S_ISREG(fst.st_mode) or not stat.S_ISREG(lst.st_mode):
+        sys.exit(66)
+    if (fst.st_dev, fst.st_ino) != (lst.st_dev, lst.st_ino):
+        sys.exit(66)
+    os.dup2(fd, 0)
+    if fd > 2:
+        os.close(fd)
+except OSError:
+    sys.exit(66)
+os.execvp(cmd[0], cmd)
+' "$SANDBOX_PROFILE_FILE" ${sudo_cmd[@]+"${sudo_cmd[@]}"} install -m0644 -o root -g root /dev/stdin "$staged"; then
+      rc=0
     else
-      opened=0
+      rc=$?
     fi
-  } < "$SANDBOX_PROFILE_FILE"; then rc=0; else rc=$?; fi
+    if (( rc == 66 )); then
+      opened=0
+    else
+      opened=1
+    fi
+  else
+    if {
+      if sandbox_profile_opened_is_source; then
+        opened=1
+        ${sudo_cmd[@]+"${sudo_cmd[@]}"} install -m0644 -o root -g root /dev/stdin "$staged"
+      else
+        opened=0
+      fi
+    } < "$SANDBOX_PROFILE_FILE"; then rc=0; else rc=$?; fi
+  fi
   if [[ "$opened" != 1 ]]; then
     sandbox_profile_end_staging
     warn "Not loading the code sandbox security profile: ${SANDBOX_PROFILE_FILE} is no longer the regular file that was checked (it was replaced or linked elsewhere after its check, or cannot be opened), so nothing was installed. Code evaluations will not run until it is loaded: ${command} (or re-run ./bin/install)"

@@ -226,6 +226,7 @@ func TestRefusedCallRule(t *testing.T) {
 	}{
 		{"denied before dispatch", OutcomeDenied, false, &Denial{Code: "tool_denied"}, true},
 		{"held for approval", OutcomeDenied, false, &Denial{Code: "approval_required", heldApprovalID: "apr_1"}, false},
+		{"refused approval retry", OutcomeDenied, false, &Denial{Code: "approval_mismatch", heldApprovalID: "apr_1"}, true},
 		{"result blocked after dispatch", OutcomeDenied, true, &Denial{Code: "tool_result_blocked"}, false},
 		{"upstream error", OutcomeError, true, &Denial{Code: "upstream_error"}, false},
 		{"success", OutcomeSuccess, true, nil, false},
@@ -247,5 +248,25 @@ func TestRefusedArgumentsMarkerNeverCarriesBareDigest(t *testing.T) {
 	out := withheldArguments(&CallContext{Args: json.RawMessage(`{"q":"x"}`)}, "full")
 	if string(out) != `{"withheld":"refused"}` {
 		t.Fatalf("marker=%s", out)
+	}
+}
+
+func TestSetRefusedArgumentsDigestKeyWiresProductionHMAC(t *testing.T) {
+	key := []byte("prod-hmac-secret-key-0123456789abcdef")
+	SetRefusedArgumentsDigestKey(key)
+	t.Cleanup(func() { SetRefusedArgumentsDigestKey(nil) })
+
+	args := json.RawMessage(`{"b":2,"a":1}`)
+	out := withheldArguments(&CallContext{Args: args}, "full")
+	var w WithheldArguments
+	if err := json.Unmarshal(out, &w); err != nil {
+		t.Fatalf("unmarshal marker: %v", err)
+	}
+	if w.Withheld != ArgumentsWithheldRefused {
+		t.Fatalf("withheld=%q, want %q", w.Withheld, ArgumentsWithheldRefused)
+	}
+	wantHMAC := ArgumentsHMAC(key, args)
+	if w.HMACSHA256 != wantHMAC || wantHMAC == "" {
+		t.Fatalf("hmac_sha256=%q, want %q", w.HMACSHA256, wantHMAC)
 	}
 }

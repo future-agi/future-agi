@@ -1,5 +1,7 @@
 """Shared SQL expression helpers for ClickHouse query builders."""
 
+from typing import Optional
+
 from tracer.services.clickhouse.v2.id_remap_sql import NIL_UUID
 
 

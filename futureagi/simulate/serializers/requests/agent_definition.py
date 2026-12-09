@@ -5,6 +5,11 @@ from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
 
 from common.utils.page_limits import PageSizeIntegerField
+from simulate.constants.agent_filters import (
+    AGENT_ENVIRONMENT_FILTERS,
+    AGENT_OBSERVE_FILTERS,
+    AGENT_SOURCE_FILTERS,
+)
 from simulate.models.agent_definition import (
     AgentDefinition,
     AgentDefinitionAuthenticationChoices,

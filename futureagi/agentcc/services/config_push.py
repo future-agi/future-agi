@@ -14,8 +14,10 @@ from django.db import transaction
 from django.utils import timezone
 from pydantic import ValidationError
 
+from agentcc.guardrail_config_validation import BUILTIN_CONFIG_ALIASES
 from agentcc.contracts.gateway_admin import (
     AlertChannelConfig as GatewayAlertChannelConfig,
+    GatewayAdminContractModel,
 )
 from agentcc.contracts.gateway_admin import AlertRuleConfig as GatewayAlertRuleConfig
 from agentcc.contracts.gateway_admin import (
@@ -149,8 +151,8 @@ def field_input_names(contract_model, field_name):
         choices = getattr(validation_alias, "choices", (validation_alias,))
         for choice in choices:
             if isinstance(choice, str):
-                fields[choice] = field
-    return fields
+                names.add(choice)
+    return names
 
 
 def _contract_input_names(contract_model):

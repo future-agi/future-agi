@@ -312,7 +312,7 @@ describe("Run Experiment drawer reads the backend's snake_case keys", () => {
       currentStep: 0,
     });
     const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
     });
 
     render(
@@ -338,13 +338,14 @@ describe("Run Experiment drawer reads the backend's snake_case keys", () => {
         "support-tickets-2026-10-22-v2",
       ),
     );
+    client.clear();
   });
 
   it("D2: rejects a taken name when validate-name answers `is_valid: false`", async () => {
     // views/experiments.py:6360-6363 returns {"is_valid": False, "message": ...}
     axiosGetMock.mockResolvedValue({ data: validateNameTakenResponse });
     const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
     });
     const { result } = renderHook(
       () => useExperimentNameCheck(DATASET_ID, "support-replies-oct"),
@@ -374,5 +375,6 @@ describe("Run Experiment drawer reads the backend's snake_case keys", () => {
     expect(configurationIssues(values, { nameTaken: false })).not.toContain(
       "An experiment with this name already exists on this dataset",
     );
+    client.clear();
   });
 });

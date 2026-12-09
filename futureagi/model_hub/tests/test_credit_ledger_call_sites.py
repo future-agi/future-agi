@@ -302,7 +302,7 @@ class TestDatasetRunPromptMetering:
             h.runner.process_row(h.row, h.column)
 
         assert ledger.calls == []
-        assert h.timeline[0] == "emit", "legacy dual-write still precedes the call"
+        assert h.timeline[-1] == "emit", "dual-write emits only after execution and cell save"
         assert _dispatches(h.timeline) == [None]
         event = h.emitted[0]
         assert event.event_type == "dataset_run_prompt"

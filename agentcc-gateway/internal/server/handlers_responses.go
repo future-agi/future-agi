@@ -183,6 +183,10 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// Resolve ownership from the final instance, including early org-model
 	// matches and org overrides; these paths need not set billing_mode.
 	rc.CredentialSource = credentialSourceOf(provider, orgID)
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return

@@ -255,12 +255,13 @@ func (m *Mirror) ExecuteRuleAsync(rule *MirrorRule, req *models.ChatCompletionRe
 		elapsed := time.Since(start)
 
 		if err != nil {
+			safeErr := models.RedactCredentials(err.Error())
 			slog.Debug("mirror request failed",
 				"target_provider", rule.TargetProvider,
 				"target_model", mirrorReq.Model,
 				"source_provider", sourceProvider,
 				"source_model", sourceModel,
-				"error", err,
+				"error", safeErr,
 				"elapsed_ms", elapsed.Milliseconds(),
 			)
 
@@ -279,7 +280,7 @@ func (m *Mirror) ExecuteRuleAsync(rule *MirrorRule, req *models.ChatCompletionRe
 					ShadowTokens:    0,
 					SourceStatus:    prod.StatusCode,
 					ShadowStatus:    0,
-					ShadowError:     err.Error(),
+					ShadowError:     safeErr,
 					PromptHash:      promptHash,
 					CreatedAt:       time.Now(),
 				})

@@ -1060,8 +1060,66 @@ class AgentLoop:
         except Exception as e:
             if background_guard is not None:
                 background_guard.check()
-            logger.error("tool_execution_error", tool=tool.name, error=str(e))
-            return ToolResult.error(str(e))
+            logger.error(
+                "tool_execution_error",
+                tool=tool.name,
+                error=str(e),
+                error_type=type(e).__name__,
+                exc_info=True,
+            )
+            return self._sanitize_tool_exception(e)
+
+    def _sanitize_tool_exception(self, exc: Exception) -> ToolResult:
+        """Return a safe, user-facing ToolResult for unhandled tool exceptions.
+
+        Full exception details are logged server-side; raw DB/SQL errors,
+        stack traces, and unexpected internal failures are never leaked into
+        Falcon replies. Safe validation / schema-hint errors remain actionable.
+        """
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.db import DatabaseError
+
+        try:
+            from pydantic import ValidationError as PydanticValidationError
+        except ImportError:
+            PydanticValidationError = ()  # type: ignore[assignment]
+
+        try:
+            from rest_framework.exceptions import ValidationError as DRFValidationError
+        except ImportError:
+            DRFValidationError = ()  # type: ignore[assignment]
+
+        if isinstance(exc, DatabaseError):
+            return ToolResult.error(
+                "A database error occurred while executing this tool. Please try again.",
+                error_code="DATABASE_ERROR",
+            )
+
+        raw_message = str(exc) or ""
+        _internal_leak_pattern = re.compile(
+            r"(Traceback \(most recent call last\)|"
+            r"\b(?:SELECT|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM)\b|"
+            r"\bpsycopg\d?\b|\bOperationalError\b|\bProgrammingError\b|"
+            r"LINE\s+\d+:|DETAIL:\s|relation\s+\"[^\"]+\")",
+            re.IGNORECASE,
+        )
+
+        is_validation = isinstance(
+            exc,
+            (ValueError, DjangoValidationError, PydanticValidationError, DRFValidationError),
+        )
+        has_schema_hint = "Expected schema:" in raw_message
+
+        if (is_validation or has_schema_hint) and raw_message and not _internal_leak_pattern.search(raw_message):
+            return ToolResult.error(
+                self._clean_error_message(raw_message),
+                error_code="VALIDATION_ERROR",
+            )
+
+        return ToolResult.error(
+            "An internal error occurred while executing this tool. Please try again.",
+            error_code="TOOL_EXECUTION_ERROR",
+        )
 
     def _clean_error_message(self, error_text):
         """Simplify verbose error messages while keeping actionable info."""

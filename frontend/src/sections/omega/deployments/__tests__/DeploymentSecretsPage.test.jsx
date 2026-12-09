@@ -236,13 +236,12 @@ describe("Secrets page", () => {
     expect(api.credentials).toHaveBeenCalledTimes(4);
   });
 
-  it("adds anyway when that last read fails: only EE can close the race", async () => {
+  it("fails closed when that last read fails and surfaces the error without saving", async () => {
     const api = fakeApi({
       credentials: vi
         .fn()
         .mockResolvedValueOnce([])
-        .mockRejectedValueOnce(lostAnswer())
-        .mockResolvedValue([credential()]),
+        .mockRejectedValue(lostAnswer()),
       createCredential: vi.fn(async ({ name, kind }) =>
         credential({ name, kind }),
       ),
@@ -250,8 +249,8 @@ describe("Secrets page", () => {
     render(api);
     await fillAdd("OPENAI_API_KEY", CANARY);
     await userEvent.click(screen.getByTestId("save-secret"));
-    expect(await screen.findByText("OPENAI_API_KEY saved")).toBeInTheDocument();
-    expect(api.createCredential).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId("add-secret-error")).toBeInTheDocument();
+    expect(api.createCredential).not.toHaveBeenCalled();
   });
 
   it("after a lost answer, the same entries keep their key and edited entries get a new one (no 409)", async () => {

@@ -158,6 +158,11 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+
 	// The actual selected instance owns the credential, including a direct
 	// org-provider fallback or override with no billing metadata.
 	rc.CredentialSource = credentialSourceOf(provider, orgID)

@@ -3756,11 +3756,30 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             return self._gm.bad_request(
                 "confirm_name must match the queue's exact name to hard-delete it."
             )
+        from accounts.models.audit_log import AuditAction, AuditScope
+        from tfc.utils.audit import log_audit
+
         queue_id = str(queue.pk)
+        queue_org = queue.organization
+        queue_name = queue.name
+        audit_scope = (
+            AuditScope.WORKSPACE
+            if getattr(queue, "workspace_id", None)
+            else AuditScope.ORGANIZATION
+        )
         # Real DB delete — not BaseModel.delete() which only flips deleted=True.
         # The Manager delete() uses queryset semantics, which Django routes to
         # SQL DELETE rather than per-row .delete() — that's what we want here.
-        AnnotationQueue.all_objects.filter(pk=queue.pk).delete()
+        with transaction.atomic():
+            AnnotationQueue.all_objects.filter(pk=queue.pk).delete()
+            log_audit(
+                organization=queue_org,
+                actor=request.user,
+                action=AuditAction.ANNOTATION_QUEUE_HARD_DELETE,
+                scope=audit_scope,
+                target_id=queue_id,
+                metadata={"name": queue_name},
+            )
         return self._gm.success_response(
             {"deleted": True, "hard_deleted": True, "queue_id": queue_id}
         )

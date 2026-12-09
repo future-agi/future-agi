@@ -24,6 +24,8 @@ on:
     branches: [dev, main]
     paths:
       - "**/Dockerfile*"
+      - "agentcc-gateway/**"
+      - "services/omega-gateway/**"
       - "futureagi/docker/**"
       - "futureagi/pyproject.toml"
       - "futureagi/requirements.txt"
@@ -60,6 +62,8 @@ on:
     branches: [dev, main]
     paths:
       - "**/Dockerfile*"
+      - "agentcc-gateway/**"
+      - "services/omega-gateway/**"
       - "futureagi/docker/**"
       - "futureagi/pyproject.toml"
       - "futureagi/requirements.txt"

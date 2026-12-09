@@ -215,6 +215,16 @@ func TestRunGuardStopUsesBudgetScopeBeforeRunID(t *testing.T) {
 	}
 }
 
+func TestRunGuardStopByRunIDMatchesWhenBudgetScopeSet(t *testing.T) {
+	states := &rgStates{stopped: map[string]string{"org-1/run-1": "stopped_by_admin"}}
+	g := rgGuard(states, newRGCounter())
+	cc := rgCall(rgOrg(t, "", ""), "run-1", "tc_1")
+	cc.Agent.BudgetScope = "ledger-9"
+	if d := g.Check(cc); d == nil || d.Code != "agent_run_stopped" {
+		t.Fatalf("run-1 is stopped by RunID while BudgetScope=ledger-9 is set: denial = %+v", d)
+	}
+}
+
 func TestRunGuardRefusesACallOverTheRunToolCallCap(t *testing.T) {
 	calls := newRGCounter()
 	g := rgGuard(&rgStates{}, calls)

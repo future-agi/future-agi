@@ -16,7 +16,9 @@ import { fileURLToPath } from 'node:url';
 //   - the gateway reads its profile's config (lib/profile.ts: gateway.e2e.yaml,
 //     or gateway.r7alt.yaml under E2E_GATEWAY_PROFILE=r7alt) from a read-only bind;
 //   - `app`'s only extra hosts are the in-app sandbox and the gateway alias;
-//   - the Google credential file is the read-only /dev/null suppression;
+//   - the Google credential placeholder is the read-only named volume on
+//     /etc/futureagi/secrets/vertex (no host bind, including /dev/null, and
+//     nothing mounted at /etc/futureagi/secrets/vertex.json);
 //   - `app` carries no real provider key, licence, notification credential or
 //     proxy, its gateway wiring stays on loopback, and telemetry is off.
 // The public-classified e2e-public network (lib/public-network.ts) holds `app`,
@@ -42,6 +44,33 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 // docker-compose.yml app: the gateway, the API it syncs from and Temporal share the container.
 const STANDALONE: MockTopology = { gateway: 'http://127.0.0.1:8080', controlPlane: 'http://127.0.0.1:8000',
   temporal: '127.0.0.1:7233', settingsModule: 'tfc.settings.e2e' };
+
+export const STANDALONE_CREDENTIAL_DESTINATION = '/etc/futureagi/secrets/vertex';
+export const STANDALONE_CREDENTIAL_VOLUME_KEY = 'vertex-credentials-placeholder';
+export const STANDALONE_CREDENTIAL_VOLUME = `futureagi-e2e-standalone_${STANDALONE_CREDENTIAL_VOLUME_KEY}`;
+const LEGACY_VERTEX_CREDENTIAL_DESTINATION = '/etc/futureagi/secrets/vertex.json';
+
+export type StandaloneMount = Container['Mounts'][number] & { Name?: string };
+
+/** Enforces that Standalone's `app` carries only the read-only named-volume
+ * credential placeholder (no host bind, including /dev/null, and no mount at
+ * /etc/futureagi/secrets/vertex.json or under the placeholder directory). */
+export function validateStandaloneCredentialMounts(mounts: readonly StandaloneMount[]): void {
+  const legacy = mounts.filter(m => m.Destination === LEGACY_VERTEX_CREDENTIAL_DESTINATION);
+  requireSafe(legacy.length === 0,
+    `app Google credential mount at ${LEGACY_VERTEX_CREDENTIAL_DESTINATION} must be absent (no host bind)`);
+  const nested = mounts.filter(m => m.Destination.startsWith(`${STANDALONE_CREDENTIAL_DESTINATION}/`));
+  requireSafe(nested.length === 0,
+    `app Google credential directory ${STANDALONE_CREDENTIAL_DESTINATION} must not have nested mounts`);
+  const placeholder = mounts.filter(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION);
+  requireSafe(
+    placeholder.length === 1 &&
+      placeholder[0].Type === 'volume' &&
+      placeholder[0].Name === STANDALONE_CREDENTIAL_VOLUME &&
+      placeholder[0].RW === false,
+    `app Google credential mount must be the read-only named volume ${STANDALONE_CREDENTIAL_VOLUME} at ${STANDALONE_CREDENTIAL_DESTINATION}`,
+  );
+}
 
 export function validateStandaloneAppEnvironment(env: Record<string, string>, evalBackground: boolean): void {
   // One container runs the gateway and the workers, so the strict checks always apply.
@@ -146,9 +175,7 @@ export function standaloneMockStack(evalBackground: boolean, profile: WalkGatewa
       ['webhook-sink', '/srv/server.mjs', sinkFile, ['node', '/srv/server.mjs']],
     ],
     check: ({ selected }) => {
-      const vertex = selected.app.Mounts.filter(m => m.Destination === '/etc/futureagi/secrets/vertex.json');
-      requireSafe(vertex.length === 1 && vertex[0].Source === '/dev/null' && !vertex[0].RW,
-        'app Google credential mount must be the read-only /dev/null suppression');
+      validateStandaloneCredentialMounts(selected.app.Mounts);
       validateStandaloneAppEnvironment(containerEnvironment(selected.app), evalBackground);
       if (replica) validateReplicaContainer(selected['agentcc-gateway-2'], selected.app, profile);
       if (PROFILE_RUNS_MCP_MOCK[profile]) validateMcpMockContainer(selected[MCP_MOCK.service]);

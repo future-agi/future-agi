@@ -50,6 +50,29 @@ from accounts.services.workspace_landing import resolve_user_workspace
 from accounts.services.workspace_selection import accessible_workspace_selections
 from tfc.ee_gating import is_oss
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
+
+
+class ViewerReadOnly(PermissionDenied):
+    """403 raised when a workspace Viewer attempts a write action."""
+
+    default_code = VIEWER_READ_ONLY_CODE
+
+    def __init__(self, action=None, detail=None, advice=None):
+        self.action = action
+        super().__init__(
+            detail=detail or viewer_denied_message(action=action, advice=advice),
+            code=VIEWER_READ_ONLY_CODE,
+        )
+
+
+def workspace_write_denied(request=None, action=None, advice=None):
+    """Return the appropriate 403 PermissionDenied for a blocked workspace write."""
+    if action:
+        return ViewerReadOnly(action=action, advice=advice)
+    return PermissionDenied(
+        detail="Write access denied to this workspace",
+        code="permission_denied",
+    )
 from tfc.utils.api_errors import (
     build_error_envelope,
     error_details,

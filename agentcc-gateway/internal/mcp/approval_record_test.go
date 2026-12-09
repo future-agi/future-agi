@@ -53,7 +53,16 @@ func TestToolCallRecordReferencesOnlyPendingApprovals(t *testing.T) {
 	t.Run("approval_mismatch", func(t *testing.T) {
 		sink.reset()
 		f.callRaw(t, tool, `{"subject":"changed"}`, id)
-		checkRecord(t, OutcomeDenied, "approval_mismatch", "")
+		checkRecord(t, OutcomeDenied, "approval_mismatch", id)
+	})
+	t.Run("approval_mismatch_invalid_id", func(t *testing.T) {
+		sink.reset()
+		f.callRaw(t, tool, args, "")
+		// Malformed retry id must never leak "invalid" into ApprovalID.
+		d := approvalMismatch("invalid", "malformed")
+		if d.heldApprovalID != "" {
+			t.Fatalf("approvalMismatch(\"invalid\") set heldApprovalID=%q, want empty", d.heldApprovalID)
+		}
 	})
 	t.Run("approval_unavailable", func(t *testing.T) {
 		sink.reset()
@@ -77,5 +86,21 @@ func TestToolCallRecordReferencesOnlyPendingApprovals(t *testing.T) {
 		}
 		f.callRaw(t, tool, args, id)
 		checkRecord(t, OutcomeSuccess, "", "")
+	})
+	t.Run("used_retry_records_approval_id", func(t *testing.T) {
+		sink.reset()
+		f.callRaw(t, tool, args, id)
+		checkRecord(t, OutcomeDenied, "approval_mismatch", id)
+	})
+	t.Run("denied_retry_records_approval_id", func(t *testing.T) {
+		sink.reset()
+		deniedID, deniedHash := f.pendingApproval(t, f.callRaw(t, tool, `{"subject":"deny-me"}`, ""))
+		decision := ApprovalDecision{OrgID: f.principal.OrgID, Decision: "deny", Actor: "synthetic-admin", ArgsHash: deniedHash}
+		if _, err := f.approval.Decide(context.Background(), deniedID, decision); err != nil {
+			t.Fatal(err)
+		}
+		sink.reset()
+		f.callRaw(t, tool, `{"subject":"deny-me"}`, deniedID)
+		checkRecord(t, OutcomeDenied, "approval_mismatch", deniedID)
 	})
 }

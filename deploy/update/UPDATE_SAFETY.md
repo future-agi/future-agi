@@ -158,6 +158,17 @@ record whose bytes have another sha256 (`review record <path> has sha256 <actual
 not the sha256 the review names`). Placeholders stay refused. The GitHub login and
 PR review-comment URL form is unchanged.
 
+Both review records and rehearsal records are read from their committed bytes in
+`HEAD` rather than the working tree: an uncommitted record or a record whose
+working-tree file differs from `HEAD` is refused. In addition, a fi-security
+review record (`release/security/reviews/...`) is accepted only when its
+`(path, sha256)` pair is listed in `deploy/update/accepted-review-records.json`
+(fi-security adds accepted records there); rehearsal records under
+`release/rehearsals/` are checked against their committed bytes only and are not
+pinned in that file. The accepted list itself is read from `HEAD` the same way: a
+missing, uncommitted or locally edited list is refused. A change to the list is a
+change to who is trusted; it needs fi-security's review of the PR that makes it.
+
 **Pending large-volume rehearsal (ruling R3).** `large_volume_rehearsal` `False`
 needs an eighth field, `rehearsal_reference`, and is refused without it; with
 `True` that field is refused. The reference is either the pending form

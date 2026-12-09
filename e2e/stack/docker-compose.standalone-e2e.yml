@@ -55,7 +55,14 @@ services:
       # docker-compose.e2e.yml sets it: off unless the run declares
       # E2E_MANAGED_MODELS_ON_FOR_NEW_ORGS=1 (the @new-org-default flows).
       AGENTCC_MANAGED_MODELS_ON_FOR_NEW_ORGS: ${E2E_MANAGED_MODELS_ON_FOR_NEW_ORGS:-}
-    volumes:
+    # Override docker-compose.yml's app volumes to drop its host /dev/null bind on
+    # /etc/futureagi/secrets/vertex.json and mount an empty read-only named volume on
+    # /etc/futureagi/secrets/vertex instead. Not on vertex.json itself: a volume there
+    # becomes a directory, which bin/start's -s check would take for a credential.
+    volumes: !override
+      - app-data:/data
+      - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/etc/futureagi/secrets/agentcc.yaml:ro
+      - vertex-credentials-placeholder:/etc/futureagi/secrets/vertex:ro
       - ./e2e/stack/backend/settings_e2e.py:/app/backend/tfc/settings/e2e.py:ro
       - ./e2e/stack/backend/e2e_skills_transport.py:/app/backend/tfc/e2e_skills_transport.py:ro
       - ./e2e/stack/backend/urls_e2e.py:/app/backend/tfc/urls_e2e.py:ro
@@ -215,6 +222,7 @@ services:
     restart: "no"
 volumes:
   walk-mock-certs:
+  vertex-credentials-placeholder:
 networks:
   e2e-public:
     internal: false

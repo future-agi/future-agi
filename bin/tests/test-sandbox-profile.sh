@@ -228,6 +228,7 @@ fi
 
 COMMAND='sudo bash bin/lib/sandbox-profile.sh'
 F=deploy/apparmor/fa-code-executor
+SECCOMP_F=deploy/seccomp/fa-code-executor.json
 L_DARWIN='ok: Code sandbox security profile: not needed on Darwin (AppArmor is Linux-only; Docker runs the code sandbox in its own VM)'
 L_DISABLED='ok: Code sandbox security profile: not needed, AppArmor is not enabled on this host'
 l_other() { printf 'say:   The code executor is set to run under %s (CODE_EXECUTOR_APPARMOR_PROFILE), so this step loads nothing; see INSTALLATION.md › Code evals and the sandbox' "$1"; }
@@ -239,27 +240,30 @@ L_NO_PARSER="warn: AppArmor is enabled but apparmor_parser is not installed, so 
 L_NO_SUDO='warn: sudo is not available here. As root, run: bash bin/lib/sandbox-profile.sh (or re-run ./bin/install as root)'
 
 # Expected lines that depend on the case's temp paths; run_test calls this
-# after it has made them. SUM is the sha256 of the shipped profile.
+# after it has made them. SUM and SECCOMP_SUM are the sha256s of the shipped
+# profiles.
 set_expectations() {
   SUM="$(sha256sum "$ROOT/$F" | cut -d' ' -f1)"
+  SECCOMP_SUM="$(sha256sum "$ROOT/$SECCOMP_F" | cut -d' ' -f1)"
   T="$SANDBOX_APPARMOR_D/fa-code-executor"
   # install reads the source this shell opened (/dev/stdin, never the source
-  # path) and writes $T.new; mv -f renames it over $T once it is checked.
-  INSTALL_ARGS="-m0644 -o root -g root /dev/stdin $T.new"
-  MV_ARGS="-f -- $T.new $T"
+  # path) and writes $T.dpkg-new; mv -f renames it over $T once it is checked.
+  INSTALL_ARGS="-m0644 -o root -g root /dev/stdin $T.dpkg-new"
+  MV_ARGS="-f -- $T.dpkg-new $T"
   PARSE_ARGS="-r -W $T"
   # The ordered sudo/install/mv/apparmor_parser calls of each way to run the step.
   CALLS_SUDO_N=("sudo -n install $INSTALL_ARGS" "install $INSTALL_ARGS" "sudo -n mv $MV_ARGS" "mv $MV_ARGS" "sudo -n apparmor_parser $PARSE_ARGS" "apparmor_parser $PARSE_ARGS")
   CALLS_SUDO=("sudo install $INSTALL_ARGS" "install $INSTALL_ARGS" "sudo mv $MV_ARGS" "mv $MV_ARGS" "sudo apparmor_parser $PARSE_ARGS" "apparmor_parser $PARSE_ARGS")
   CALLS_ROOT=("install $INSTALL_ARGS" "mv $MV_ARGS" "apparmor_parser $PARSE_ARGS")
   L_VERIFIED="say:   $F matches the release's sha256 in deploy/apparmor/SHA256SUMS ($SUM)"
+  L_SECCOMP_VERIFIED="say:   $SECCOMP_F matches the release's sha256 in deploy/seccomp/SHA256SUMS ($SECCOMP_SUM)"
   L_EXPLAIN="say:   Install the code sandbox security profile fa-code-executor as $T and load it into AppArmor so code evaluations can run. This needs sudo."
   L_RUN_INSTALL_SUDO="say:   Running: sudo install $INSTALL_ARGS < $F"
   L_RUN_INSTALL_ROOT="say:   Running: install $INSTALL_ARGS < $F"
-  L_MATCH="say:   $T.new matches $F (sha256 $SUM)"
-  L_RUN_MV_SUDO="say:   Running: sudo mv -f $T.new $T"
-  L_RUN_MV_ROOT="say:   Running: mv -f $T.new $T"
-  L_MISMATCH="warn: The installed copy $T.new does not match $F as checked (sha256 $SUM), so it was removed and nothing was loaded; $T is as it was. Code evaluations will not run until it is loaded: $COMMAND (or re-run ./bin/install)"
+  L_MATCH="say:   $T.dpkg-new matches $F (sha256 $SUM)"
+  L_RUN_MV_SUDO="say:   Running: sudo mv -f $T.dpkg-new $T"
+  L_RUN_MV_ROOT="say:   Running: mv -f $T.dpkg-new $T"
+  L_MISMATCH="warn: The installed copy $T.dpkg-new does not match $F as checked (sha256 $SUM), so it was removed and nothing was loaded; $T is as it was. Code evaluations will not run until it is loaded: $COMMAND (or re-run ./bin/install)"
   L_RUN_PARSER_SUDO="say:   Running: sudo apparmor_parser $PARSE_ARGS"
   L_RUN_PARSER_ROOT="say:   Running: apparmor_parser $PARSE_ARGS"
   L_LOADED="ok: Code sandbox security profile fa-code-executor loaded from $T; the kernel lists it in enforce mode (it is loaded again at boot; a re-run reloads it)"
@@ -267,12 +271,12 @@ set_expectations() {
   L_NO_EXEC='say:   No code-executor of this install is running, so there is nothing to recreate'
   L_HAND="warn:   sudo could not run without a password here (-y, or no terminal). Run by hand, from $(cd "$CASE/repo" && pwd -P):"
   L_HAND_INSTALL="warn:     sudo install $INSTALL_ARGS < $F"
-  L_HAND_MV="warn:     sudo mv -f $T.new $T"
+  L_HAND_MV="warn:     sudo mv -f $T.dpkg-new $T"
   L_HAND_PARSER="warn:     sudo apparmor_parser $PARSE_ARGS"
 }
 # The whole output of a step that loads the profile, as non-root or as root.
-expect_loaded_as_sudo() { expect_out "$L_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MATCH" "$L_RUN_MV_SUDO" "$L_RUN_PARSER_SUDO" "$L_LOADED" "$L_NO_EXEC" "$L_USERNS"; }
-expect_loaded_as_root() { expect_out "$L_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_ROOT" "$L_MATCH" "$L_RUN_MV_ROOT" "$L_RUN_PARSER_ROOT" "$L_LOADED" "$L_NO_EXEC" "$L_USERNS"; }
+expect_loaded_as_sudo() { expect_out "$L_VERIFIED" "$L_SECCOMP_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MATCH" "$L_RUN_MV_SUDO" "$L_RUN_PARSER_SUDO" "$L_LOADED" "$L_NO_EXEC" "$L_USERNS"; }
+expect_loaded_as_root() { expect_out "$L_VERIFIED" "$L_SECCOMP_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_ROOT" "$L_MATCH" "$L_RUN_MV_ROOT" "$L_RUN_PARSER_ROOT" "$L_LOADED" "$L_NO_EXEC" "$L_USERNS"; }
 l_failed() { printf 'warn: Could not load the code sandbox security profile fa-code-executor (exit %s). Code evaluations will not run until it is loaded: %s (or re-run ./bin/install)' "$1" "$COMMAND"; }
 
 fail() { printf '%s' "$*" | tr '\n' '|' > "$WORK/reason"; exit 1; }
@@ -335,11 +339,21 @@ expect_refused() { # REASON
   expect_out_has "$COMMAND (or re-run ./bin/install)"
   [[ ! -e "$T" ]] || fail "$T was written"
 }
-# Makes the case's repo copy a git checkout with the profile committed.
+# Nothing privileged ran and the step refused the seccomp profile for this reason.
+expect_seccomp_refused() { # REASON
+  expect_rc0
+  expect_no_calls
+  expect_out_has "warn: Not loading the code sandbox security profile: $SECCOMP_F"
+  expect_out_has "$1"
+  expect_out_has "$COMMAND (or re-run ./bin/install)"
+  [[ ! -e "$T" ]] || fail "$T was written"
+  [[ -z "$(docker_calls)" ]] || fail "docker ran after seccomp refusal: $(docker_calls)"
+}
+# Makes the case's repo copy a git checkout with both profiles committed.
 git_commit_copy() {
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
   git init -q .
-  git add deploy/apparmor/fa-code-executor
+  git add deploy/apparmor/fa-code-executor deploy/seccomp/fa-code-executor.json
   git -c user.name=t -c user.email=t@example.invalid commit -q -m profile
 }
 
@@ -501,7 +515,7 @@ a_failed_load_warns_and_continues() {
   run_step 0 0
   expect_rc0
   expect_calls "${CALLS_SUDO_N[@]}"
-  expect_out "$L_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MATCH" "$L_RUN_MV_SUDO" "$L_RUN_PARSER_SUDO" "$(l_failed 1)" "$L_HAND" "$L_HAND_INSTALL" "$L_HAND_MV" "$L_HAND_PARSER" "$L_USERNS"
+  expect_out "$L_VERIFIED" "$L_SECCOMP_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MATCH" "$L_RUN_MV_SUDO" "$L_RUN_PARSER_SUDO" "$(l_failed 1)" "$L_HAND" "$L_HAND_INSTALL" "$L_HAND_MV" "$L_HAND_PARSER" "$L_USERNS"
   grep -Fq "$COMMAND" <<<"$OUT" || fail 'the warning does not name the command'
   grep -Fq 'or re-run ./bin/install' <<<"$OUT" || fail 'the warning does not offer a re-run'
   : > "$STUB_LOG"
@@ -516,7 +530,7 @@ a_failed_load_on_a_terminal_has_no_by_hand_list() {
   run_step_tty 0 0
   expect_rc0
   expect_calls "${CALLS_SUDO[@]}"
-  expect_out "$L_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MATCH" "$L_RUN_MV_SUDO" "$L_RUN_PARSER_SUDO" "$(l_failed 1)" "$L_USERNS"
+  expect_out "$L_VERIFIED" "$L_SECCOMP_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MATCH" "$L_RUN_MV_SUDO" "$L_RUN_PARSER_SUDO" "$(l_failed 1)" "$L_USERNS"
 }
 sudo_n_failure_prints_the_hand_commands() {
   SUDO_N_FAIL=1
@@ -525,7 +539,7 @@ sudo_n_failure_prints_the_hand_commands() {
   expect_rc0
   # Only the first sudo -n ran, so nothing was installed and the parser never ran.
   expect_calls "sudo -n install $INSTALL_ARGS"
-  expect_out "$L_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" 'sudo: a password is required' "$(l_failed 1)" "$L_HAND" "$L_HAND_INSTALL" "$L_HAND_MV" "$L_HAND_PARSER" "$L_USERNS"
+  expect_out "$L_VERIFIED" "$L_SECCOMP_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" 'sudo: a password is required' "$(l_failed 1)" "$L_HAND" "$L_HAND_INSTALL" "$L_HAND_MV" "$L_HAND_PARSER" "$L_USERNS"
   ! grep -q '^apparmor_parser' "$STUB_LOG" || fail 'ran the parser after a failed install'
   [[ ! -e "$T" ]] || fail 'the target exists after a failed sudo'
 }
@@ -553,7 +567,7 @@ no_sudo_and_not_root() {
   run_step 0 0
   expect_rc0
   expect_no_calls
-  expect_out "$L_VERIFIED" "$L_EXPLAIN" "$L_NO_SUDO"
+  expect_out "$L_VERIFIED" "$L_SECCOMP_VERIFIED" "$L_EXPLAIN" "$L_NO_SUDO"
 }
 profile_missing_from_the_checkout() {
   rm -f deploy/apparmor/fa-code-executor
@@ -567,10 +581,10 @@ an_installed_copy_that_differs_is_not_loaded() {
   export INSTALL_CORRUPT
   run_step 0 0
   expect_rc0
-  expect_calls "sudo -n install $INSTALL_ARGS" "install $INSTALL_ARGS" "sudo -n rm -f -- $T.new"
+  expect_calls "sudo -n install $INSTALL_ARGS" "install $INSTALL_ARGS" "sudo -n rm -f -- $T.dpkg-new"
   ! grep -q '^apparmor_parser' "$STUB_LOG" || fail 'loaded a copy that is not the shipped profile'
-  expect_out "$L_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MISMATCH"
-  [[ ! -e "$T" && ! -e "$T.new" ]] || fail 'a copy that failed its check was left in apparmor.d' 
+  expect_out "$L_VERIFIED" "$L_SECCOMP_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MISMATCH"
+  [[ ! -e "$T" && ! -e "$T.dpkg-new" ]] || fail 'a copy that failed its check was left in apparmor.d' 
 }
 a_profile_that_matches_its_git_blob_loads() {
   git_commit_copy
@@ -589,8 +603,8 @@ a_profile_swapped_after_its_check_is_not_loaded() {
   run_step 0 0
   expect_rc0
   ! grep -q '^apparmor_parser' "$STUB_LOG" || fail 'loaded a profile that changed after its check'
-  expect_out_has "warn: The installed copy $T.new does not match $F as checked (sha256 $SUM), so it was removed and nothing was loaded"
-  [[ ! -e "$T" && ! -e "$T.new" ]] || fail 'a copy that failed its check was left in apparmor.d' 
+  expect_out_has "warn: The installed copy $T.dpkg-new does not match $F as checked (sha256 $SUM), so it was removed and nothing was loaded"
+  [[ ! -e "$T" && ! -e "$T.dpkg-new" ]] || fail 'a copy that failed its check was left in apparmor.d' 
 }
 a_profile_edited_after_the_commit_is_refused() {
   git_commit_copy
@@ -678,9 +692,11 @@ a_parser_that_lists_nothing_is_warned_about() {
 # bash bin/lib/sandbox-profile.sh from another directory, in a copy of the
 # lib under $CASE/standalone so it cds there (not into this checkout).
 standalone_setup() {
-  mkdir -p "$CASE/standalone/bin/lib" "$CASE/standalone/deploy/apparmor"
+  mkdir -p "$CASE/standalone/bin/lib" "$CASE/standalone/deploy/apparmor" "$CASE/standalone/deploy/seccomp"
   cp "$ROOT/bin/lib/env.sh" "$ROOT/bin/lib/sandbox-host.sh" "$ROOT/bin/lib/sandbox-profile.sh" "$CASE/standalone/bin/lib/"
   cp "$ROOT/deploy/apparmor/"* "$CASE/standalone/deploy/apparmor/"
+  cp "$ROOT/deploy/seccomp/fa-code-executor.json" "$CASE/standalone/deploy/seccomp/"
+  cp "$ROOT/deploy/seccomp/SHA256SUMS" "$CASE/standalone/deploy/seccomp/" 2> /dev/null || true
   cd "$WORK"
 }
 run_standalone() {
@@ -798,7 +814,7 @@ a_confined_executor_is_left_alone() {
   expect_rc0
   expect_calls "${CALLS_SUDO_N[@]}"
   [[ -z "$(compose_calls)" ]] || fail "compose ran: $(compose_calls)"
-  expect_out "$L_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MATCH" "$L_RUN_MV_SUDO" "$L_RUN_PARSER_SUDO" "$L_LOADED" \
+  expect_out "$L_VERIFIED" "$L_SECCOMP_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_SUDO" "$L_MATCH" "$L_RUN_MV_SUDO" "$L_RUN_PARSER_SUDO" "$L_LOADED" \
     'ok: The running code-executor already runs under fa-code-executor; left as it is' "$L_USERNS"
 }
 no_running_executor_recreates_nothing() {
@@ -937,7 +953,7 @@ a_copy_that_fails_verification_leaves_the_old_profile_in_place() {
   run_step 0 0
   expect_rc0
   [[ "$(cat "$T")" == 'the profile loaded before' ]] || fail "the old $T was overwritten: $(cat "$T")"
-  [[ ! -e "$T.new" ]] || fail "$T.new was left behind"
+  [[ ! -e "$T.dpkg-new" ]] || fail "$T.dpkg-new was left behind"
   ! grep -q '^apparmor_parser' "$STUB_LOG" || fail 'loaded a copy that failed its check'
   ! grep -qE '^(sudo (-n )?)?mv ' "$STUB_LOG" || fail "renamed a copy that failed its check: $(calls)"
   expect_out_has "$L_MISMATCH"
@@ -948,11 +964,11 @@ the_install_goes_through_a_temp_file_and_a_rename() {
   export ID_U
   run_step 0 0
   expect_rc0
-  # install writes $T.new, mv -f renames it over $T, the parser loads $T.
+  # install writes $T.dpkg-new, mv -f renames it over $T, the parser loads $T.
   expect_calls "install $INSTALL_ARGS" "mv $MV_ARGS" "apparmor_parser $PARSE_ARGS"
   cmp -s "$F" "$T" || fail "$T is not the shipped profile"
-  [[ ! -e "$T.new" ]] || fail "$T.new was left behind"
-  expect_out "$L_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_ROOT" "$L_MATCH" "$L_RUN_MV_ROOT" "$L_RUN_PARSER_ROOT" "$L_LOADED" "$L_NO_EXEC" "$L_USERNS"
+  [[ ! -e "$T.dpkg-new" ]] || fail "$T.dpkg-new was left behind"
+  expect_out "$L_VERIFIED" "$L_SECCOMP_VERIFIED" "$L_EXPLAIN" "$L_RUN_INSTALL_ROOT" "$L_MATCH" "$L_RUN_MV_ROOT" "$L_RUN_PARSER_ROOT" "$L_LOADED" "$L_NO_EXEC" "$L_USERNS"
   # As non-root the same three run through sudo, in the same order.
   : > "$STUB_LOG"
   ID_U=1000 run_step 0 0
@@ -1030,7 +1046,7 @@ a_source_swapped_to_a_symlink_after_the_check_is_not_copied() {
   local runner
   for runner in 1000 0; do
     git checkout -q -- "$F"
-    rm -f "$T" "$T.new" "$STUB_LOG.written"
+    rm -f "$T" "$T.dpkg-new" "$STUB_LOG.written"
     : > "$STUB_LOG"
     SWAP_TO_LINK="$CASE/secret" ID_U="$runner" run_step 0 0
     expect_rc0
@@ -1040,7 +1056,7 @@ a_source_swapped_to_a_symlink_after_the_check_is_not_copied() {
     ! grep -q '^apparmor_parser' "$STUB_LOG" || fail "loaded after the source was swapped (uid $runner)"
     ! grep -qE '^(sudo (-n )?)?install ' "$STUB_LOG" || fail "ran install on a source that is no longer the checked file (uid $runner): $(calls)"
     expect_out_has "warn: Not loading the code sandbox security profile: $F is no longer the regular file that was checked"
-    [[ ! -e "$T" && ! -e "$T.new" ]] || fail "apparmor.d was written (uid $runner)"
+    [[ ! -e "$T" && ! -e "$T.dpkg-new" ]] || fail "apparmor.d was written (uid $runner)"
   done
 }
 the_privileged_install_reads_stdin_not_the_source_path() {
@@ -1059,7 +1075,7 @@ the_privileged_install_reads_stdin_not_the_source_path() {
   done
   expect_out_has "$L_RUN_INSTALL_ROOT"
   # The commands printed to run by hand open the source in the operator's shell too.
-  sandbox_profile_steps | grep -qxF "install -m0644 -o root -g root /dev/stdin $T.new < $F" || fail "the hand list installs another way: $(sandbox_profile_steps)"
+  sandbox_profile_steps | grep -qxF "install -m0644 -o root -g root /dev/stdin $T.dpkg-new < $F" || fail "the hand list installs another way: $(sandbox_profile_steps)"
 }
 a_failed_remove_is_reported_honestly() {
   INSTALL_CORRUPT=1 RM_FAIL=1
@@ -1067,47 +1083,47 @@ a_failed_remove_is_reported_honestly() {
   run_step 0 0
   expect_rc0
   ! grep -q '^apparmor_parser' "$STUB_LOG" || fail 'loaded a copy that failed its check'
-  expect_out_has "could not remove $T.new: rm: cannot remove '$T.new': Operation not permitted"
+  expect_out_has "could not remove $T.dpkg-new: rm: cannot remove '$T.dpkg-new': Operation not permitted"
   ! grep -qF 'so it was removed' <<<"$OUT" || fail "said the copy was removed when rm failed: $OUT"
   [[ ! -e "$T" ]] || fail "$T was written"
 }
 a_failed_install_leaves_no_partial_new() {
   local runner
   for runner in 1000 0; do
-    rm -f "$T" "$T.new"
+    rm -f "$T" "$T.dpkg-new"
     : > "$STUB_LOG"
     INSTALL_PARTIAL=1 ID_U="$runner" run_step 0 0
     expect_rc0
-    [[ ! -e "$T.new" ]] || fail "the failed install left a partial $T.new (uid $runner)"
+    [[ ! -e "$T.dpkg-new" ]] || fail "the failed install left a partial $T.dpkg-new (uid $runner)"
     [[ ! -e "$T" ]] || fail "$T was written (uid $runner)"
     ! grep -q '^apparmor_parser' "$STUB_LOG" || fail "loaded after a failed install (uid $runner)"
     ! grep -qE '^(sudo (-n )?)?mv ' "$STUB_LOG" || fail "renamed after a failed install (uid $runner)"
-    grep -qxF -- "rm -f -- $T.new" "$STUB_LOG" || fail "the partial copy was not removed (uid $runner): $(cat "$STUB_LOG")"
+    grep -qxF -- "rm -f -- $T.dpkg-new" "$STUB_LOG" || fail "the partial copy was not removed (uid $runner): $(cat "$STUB_LOG")"
     expect_out_has "$(l_failed 1)"
   done
 }
 a_stale_new_from_an_earlier_run_is_replaced() {
   # A copy an earlier run left is removed before the install, never trusted:
   # it is not loaded when the install then fails, and a good install replaces it.
-  printf 'stale copy from an earlier run\n' > "$T.new"
+  printf 'stale copy from an earlier run\n' > "$T.dpkg-new"
   INSTALL_FAIL=1
   export INSTALL_FAIL
   run_step 0 0
   expect_rc0
-  [[ ! -e "$T.new" && ! -e "$T" ]] || fail "the stale $T.new is still there or was renamed into place"
+  [[ ! -e "$T.dpkg-new" && ! -e "$T" ]] || fail "the stale $T.dpkg-new is still there or was renamed into place"
   ! grep -q '^apparmor_parser' "$STUB_LOG" || fail 'loaded after a failed install'
   ! grep -qE '^(sudo (-n )?)?mv ' "$STUB_LOG" || fail 'renamed the stale copy into place'
   local removed installed
-  removed="$(log_line "sudo -n rm -f -- $T.new")"
+  removed="$(log_line "sudo -n rm -f -- $T.dpkg-new")"
   installed="$(log_line "sudo -n install $INSTALL_ARGS")"
   [[ -n "$removed" && -n "$installed" && "$removed" -lt "$installed" ]] || fail "the stale copy was not removed before the install: $(cat "$STUB_LOG")"
   unset INSTALL_FAIL
-  printf 'stale copy from an earlier run\n' > "$T.new"
+  printf 'stale copy from an earlier run\n' > "$T.dpkg-new"
   : > "$STUB_LOG"
   run_step 0 0
   expect_rc0
   cmp -s "$F" "$T" || fail "$T is not the shipped profile: $(cat "$T")"
-  [[ ! -e "$T.new" ]] || fail "$T.new was left behind"
+  [[ ! -e "$T.dpkg-new" ]] || fail "$T.dpkg-new was left behind"
   grep -q '^apparmor_parser' "$STUB_LOG" || fail 'the fresh copy was not loaded'
 }
 
@@ -1115,16 +1131,111 @@ a_signal_while_staged_removes_the_copy() {
   local runner sig
   for runner in 0 1000; do
     for sig in INT TERM; do
-      rm -f "$T" "$T.new"
+      rm -f "$T" "$T.dpkg-new"
       : > "$STUB_LOG"
       INSTALL_SIGNAL="$sig" ID_U="$runner" run_step 0 0
       [[ "$RC" != 0 ]] || fail "the step went on after SIG$sig (uid $runner): $OUT"
       grep -q '^install ' "$STUB_LOG" || fail "install did not run (uid $runner)"
-      [[ ! -e "$T.new" ]] || fail "SIG$sig left $T.new (uid $runner)"
+      [[ ! -e "$T.dpkg-new" ]] || fail "SIG$sig left $T.dpkg-new (uid $runner)"
       [[ ! -e "$T" ]] || fail "SIG$sig let the copy be renamed into place (uid $runner)"
       ! grep -q '^apparmor_parser' "$STUB_LOG" || fail "loaded after SIG$sig (uid $runner)"
     done
   done
+}
+
+seccomp_sha256sums_ships_the_profiles_hash() {
+  local dir="$ROOT/deploy/seccomp"
+  [[ -f "$dir/SHA256SUMS" ]] || fail 'deploy/seccomp/SHA256SUMS is missing'
+  (cd "$dir" && sha256sum -c --strict SHA256SUMS > "$WORK/sums.out" 2>&1) || fail "sha256sum -c: $(cat "$WORK/sums.out")"
+  (( $(wc -l < "$dir/SHA256SUMS") == 1 )) || fail 'deploy/seccomp/SHA256SUMS does not have exactly one line'
+  grep -Eq '^[0-9a-f]{64}  fa-code-executor\.json$' "$dir/SHA256SUMS" || fail 'deploy/seccomp/SHA256SUMS has no line for fa-code-executor.json'
+}
+a_seccomp_profile_that_matches_its_git_blob_loads() {
+  # Without git: checked against deploy/seccomp/SHA256SUMS.
+  [[ ! -e .git ]] || fail 'the case repo is a git checkout'
+  run_step 0 0
+  expect_rc0
+  expect_calls "${CALLS_SUDO_N[@]}"
+  expect_out_has "$L_SECCOMP_VERIFIED"
+  # In a git checkout: checked against both its blob at HEAD and SHA256SUMS.
+  : > "$STUB_LOG"
+  git_commit_copy
+  run_step 0 0
+  expect_rc0
+  expect_calls "${CALLS_SUDO_N[@]}"
+  expect_out_has "say:   $SECCOMP_F matches its git blob at HEAD ($(git rev-parse "HEAD:$SECCOMP_F")) and the release's sha256 in deploy/seccomp/SHA256SUMS ($SECCOMP_SUM)"
+}
+a_seccomp_profile_edited_after_the_commit_is_refused() {
+  run_executor old111 docker-default
+  git_commit_copy
+  printf '\n' >> "$SECCOMP_F"
+  run_step 0 0
+  expect_seccomp_refused "differs from its git blob at HEAD ($(git rev-parse "HEAD:$SECCOMP_F")); restore it with: git checkout -- $SECCOMP_F"
+  # Also refuses in non-interactive mode and never touches a running executor.
+  : > "$STUB_LOG"
+  run_step 0 1
+  expect_seccomp_refused "differs from its git blob at HEAD"
+  # Without git, an edited seccomp profile is still refused against SHA256SUMS.
+  rm -rf .git
+  : > "$STUB_LOG"
+  run_step 0 1
+  expect_seccomp_refused "does not match the release's sha256 in deploy/seccomp/SHA256SUMS; use the file from the release"
+}
+a_wrong_seccomp_sha256sums_refuses_the_step() {
+  run_executor old111 docker-default
+  printf '%064d  fa-code-executor.json\n' 0 > deploy/seccomp/SHA256SUMS
+  run_step 0 0
+  expect_seccomp_refused "does not match the release's sha256 in deploy/seccomp/SHA256SUMS; use the file from the release"
+  # In a git checkout, a matching HEAD blob still requires a matching SHA256SUMS line.
+  git_commit_copy
+  : > "$STUB_LOG"
+  run_step 0 0
+  expect_seccomp_refused "does not match the release's sha256 in deploy/seccomp/SHA256SUMS; restore both with: git checkout -- $SECCOMP_F deploy/seccomp/SHA256SUMS"
+}
+a_missing_seccomp_sha256sums_or_line_is_refused() {
+  run_executor old111 docker-default
+  # Missing line in deploy/seccomp/SHA256SUMS (without git).
+  printf '%s  other-profile.json\n' "$SECCOMP_SUM" > deploy/seccomp/SHA256SUMS
+  run_step 0 0
+  expect_seccomp_refused "does not match the release's sha256 in deploy/seccomp/SHA256SUMS; use the file from the release"
+  # Missing deploy/seccomp/SHA256SUMS file (without git).
+  rm -f deploy/seccomp/SHA256SUMS
+  : > "$STUB_LOG"
+  run_step 0 0
+  expect_seccomp_refused 'cannot be checked: this is not a git checkout and deploy/seccomp/SHA256SUMS is missing'
+  # Missing deploy/seccomp/SHA256SUMS file (in a git checkout).
+  git_commit_copy
+  : > "$STUB_LOG"
+  run_step 0 0
+  expect_seccomp_refused 'cannot be checked: deploy/seccomp/SHA256SUMS is missing; restore it with: git checkout -- deploy/seccomp/SHA256SUMS'
+  # Missing line in deploy/seccomp/SHA256SUMS (in a git checkout; "." must match literally).
+  printf '%s  fa-code-executorXjson\n' "$SECCOMP_SUM" > deploy/seccomp/SHA256SUMS
+  : > "$STUB_LOG"
+  run_step 0 0
+  expect_seccomp_refused "does not match the release's sha256 in deploy/seccomp/SHA256SUMS; restore both with: git checkout -- $SECCOMP_F deploy/seccomp/SHA256SUMS"
+}
+a_symlinked_or_non_regular_seccomp_profile_is_refused() {
+  run_executor old111 docker-default
+  cp "$SECCOMP_F" "$CASE/elsewhere.json"
+  rm -f "$SECCOMP_F"
+  ln -s "$CASE/elsewhere.json" "$SECCOMP_F"
+  run_step 0 0
+  expect_seccomp_refused "$SECCOMP_F is a symbolic link; only the regular file this checkout ships is loaded"
+  rm -f "$SECCOMP_F"
+  : > "$STUB_LOG"
+  run_step 0 0
+  expect_seccomp_refused "$SECCOMP_F is not a regular file; only the regular file this checkout ships is loaded"
+}
+recreate_refuses_a_mismatched_seccomp_profile() {
+  run_executor old111 docker-default
+  git_commit_copy
+  printf '\n' >> "$SECCOMP_F"
+  declare -F sandbox_profile_recreate_executor > /dev/null || fail 'sandbox_profile_recreate_executor is not defined'
+  RC=0
+  OUT="$(sandbox_profile_recreate_executor 2>&1)" || RC=$?
+  expect_rc0
+  [[ -z "$(compose_calls)" ]] || fail "compose ran despite tampered seccomp: $(compose_calls)"
+  expect_out_has "warn: Not recreating code-executor: $SECCOMP_F differs from its git blob at HEAD"
 }
 
 passed=0 failed=0 n=0
@@ -1133,13 +1244,16 @@ run_test() {
   n=$((n + 1))
   rm -f "$WORK/reason"
   if (
-    # A copy of the repository layout with both shipped profiles and their
-    # checksums, so the relative profile path resolves from the working
-    # directory. It is not a git checkout unless a case makes it one.
+    # A copy of the repository layout with the shipped AppArmor and seccomp
+    # profiles and their checksums, so the relative profile paths resolve from
+    # the working directory. It is not a git checkout unless a case makes it
+    # one.
     CASE="$WORK/case-$n"
-    mkdir -p "$CASE/repo/deploy/apparmor" "$CASE/stubs" "$CASE/sbin" "$CASE/apparmor.d" "$CASE/policy" "$CASE/docker"
+    mkdir -p "$CASE/repo/deploy/apparmor" "$CASE/repo/deploy/seccomp" "$CASE/stubs" "$CASE/sbin" "$CASE/apparmor.d" "$CASE/policy" "$CASE/docker"
     cp "$ROOT/deploy/apparmor/fa-code-executor" "$ROOT/deploy/apparmor/fa-code-executor-relaxed" "$CASE/repo/deploy/apparmor/"
     cp "$ROOT/deploy/apparmor/SHA256SUMS" "$CASE/repo/deploy/apparmor/" 2> /dev/null || true
+    cp "$ROOT/deploy/seccomp/fa-code-executor.json" "$CASE/repo/deploy/seccomp/"
+    cp "$ROOT/deploy/seccomp/SHA256SUMS" "$CASE/repo/deploy/seccomp/" 2> /dev/null || true
     cp "$WORK/stub-src/"* "$CASE/stubs/"
     STUB_LOG="$CASE/log"; : > "$STUB_LOG"
     printf 'Y\n' > "$CASE/enabled"
@@ -1219,7 +1333,14 @@ for t in \
   a-failed-remove-is-reported-honestly \
   a-failed-install-leaves-no-partial-new \
   a-stale-new-from-an-earlier-run-is-replaced \
-  a-signal-while-staged-removes-the-copy; do
+  a-signal-while-staged-removes-the-copy \
+  seccomp-sha256sums-ships-the-profiles-hash \
+  a-seccomp-profile-that-matches-its-git-blob-loads \
+  a-seccomp-profile-edited-after-the-commit-is-refused \
+  a-wrong-seccomp-sha256sums-refuses-the-step \
+  a-missing-seccomp-sha256sums-or-line-is-refused \
+  a-symlinked-or-non-regular-seccomp-profile-is-refused \
+  recreate-refuses-a-mismatched-seccomp-profile; do
   run_test "$t" "${t//-/_}"
 done
 printf 'RESULT passed=%s failed=%s\n' "$passed" "$failed"

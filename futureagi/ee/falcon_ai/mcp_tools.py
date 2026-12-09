@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import create_model

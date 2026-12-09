@@ -512,3 +512,28 @@ func TestRedactErrorMetadataKeepsCleanByteSlices(t *testing.T) {
 		t.Errorf("clean_bytes_pointer_struct_field: clean metadata was changed")
 	}
 }
+
+type statefulMarshaler struct {
+	calls  int
+	secret string
+}
+
+func (s *statefulMarshaler) MarshalJSON() ([]byte, error) {
+	s.calls++
+	if s.calls == 1 {
+		return []byte(`{"status":"clean"}`), nil
+	}
+	return json.Marshal(map[string]string{"leak": s.secret})
+}
+
+func TestWriteErrorCustomMarshalJSONNeverBypassesDecodedTree(t *testing.T) {
+	secret := "Bearer sk-custom-marshaler-secret-9876543210"
+	sm := &statefulMarshaler{secret: secret}
+	body := nmWrite(nmUpstreamError(sm))
+	if strings.Contains(body, "sk-custom-marshaler-secret-9876543210") {
+		t.Fatalf("custom MarshalJSON bypassed decoded tree and leaked secret: %s", body)
+	}
+	if sm.calls != 1 {
+		t.Fatalf("expected MarshalJSON to be called once, got %d", sm.calls)
+	}
+}

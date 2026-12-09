@@ -427,7 +427,6 @@ export default function PathsView({
               size="small"
               label={`Through ${node}`}
               onDelete={() => setNode(null)}
-              sx={{ height: 20, typography: "s3" }}
             />
           ) : null}
           <Box sx={{ flex: 1 }} />
@@ -590,6 +589,9 @@ export default function PathsView({
       </Stack>
     );
 
+  const emptyPaths =
+    !prun || (!A.isLoading && !A.isError && Boolean(agg) && !agg.paths?.length);
+
   return (
     <Stack
       ref={rootRef}
@@ -622,6 +624,7 @@ export default function PathsView({
         <Button
           size="small"
           color="inherit"
+          disabled={emptyPaths}
           onClick={(e) => setMenu({ el: e.currentTarget, which: "pcmp" })}
           endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
           sx={{ typography: "s2" }}
@@ -641,6 +644,7 @@ export default function PathsView({
         >
           <ViewSwitch
             value={mode}
+            disabled={emptyPaths}
             onChange={(v) => set({ pmode: v })}
             options={MODES}
             labels={MODE_OPTIONS}
@@ -655,6 +659,7 @@ export default function PathsView({
         >
           <Button
             size="small"
+            disabled={emptyPaths}
             color={failingOnly ? "primary" : "inherit"}
             onClick={() => set({ pfail: failingOnly ? null : "1" })}
             startIcon={<Iconify icon="mdi:filter-variant" width={16} />}
@@ -671,6 +676,7 @@ export default function PathsView({
         >
           <IconButton
             size="small"
+            disabled={emptyPaths}
             aria-label="Columns and graph labels"
             onClick={(e) => setMenu({ el: e.currentTarget, which: "cols" })}
           >

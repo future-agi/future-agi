@@ -3,6 +3,8 @@ import PropTypes from "prop-types";
 import { act, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared/omegaStates";
+
 import { fakeApi, renderDeployments } from "./helpers";
 import { workspace } from "./session-mock";
 
@@ -90,5 +92,43 @@ describe("vault writes keep one Idempotency-Key per exact request", () => {
     await waitFor(() => expect(api.createCredential).toHaveBeenCalledTimes(1));
     // One read per new request (no list is mounted here, so success re-reads nothing).
     expect(api.credentials).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails closed when the vault read returns a 500 OmegaError", async () => {
+    const serverError = new OmegaError({
+      state: OMEGA_STATE.ERROR,
+      status: 500,
+      code: "vault_error",
+      message: "Vault internal error",
+    });
+    const api = fakeApi({
+      credentials: vi.fn().mockRejectedValue(serverError),
+      createCredential: vi.fn(async ({ name }) => ({ name })),
+    });
+    const hook = mountAdd(api);
+    await act(async () => {
+      await expect(hook.current.mutateAsync(ENTRY)).rejects.toBe(serverError);
+    });
+    expect(api.createCredential).not.toHaveBeenCalled();
+    await waitFor(() => expect(hook.current.isError).toBe(true));
+    expect(hook.current.error).toBe(serverError);
+  });
+
+  it("fails closed and wraps network errors in a retryable OmegaError", async () => {
+    const api = fakeApi({
+      credentials: vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
+      createCredential: vi.fn(async ({ name }) => ({ name })),
+    });
+    const hook = mountAdd(api);
+    await act(async () => {
+      await expect(hook.current.mutateAsync(ENTRY)).rejects.toMatchObject({
+        name: "OmegaError",
+        state: OMEGA_STATE.UNAVAILABLE,
+        code: "vault_read_failed",
+      });
+    });
+    expect(api.createCredential).not.toHaveBeenCalled();
+    await waitFor(() => expect(hook.current.isError).toBe(true));
+    expect(hook.current.error?.message).toMatch(/try again/i);
   });
 });

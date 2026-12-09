@@ -104,7 +104,7 @@ func (h *RotationHandlers) StartRotation(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.manager.StartRotation(providerID, req.NewKey); err != nil {
-		writeJSON(w, rotationErrorStatus(err), map[string]string{"error": err.Error(), "note": RotationRestartNote})
+		writeJSON(w, rotationErrorStatus(err), map[string]string{"error": models.RedactCredentials(err.Error()), "note": RotationRestartNote})
 		return
 	}
 
@@ -126,7 +126,7 @@ func (h *RotationHandlers) GetRotationStatus(w http.ResponseWriter, r *http.Requ
 
 	state, err := h.manager.GetStatus(providerID)
 	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": models.RedactCredentials(err.Error())})
 		return
 	}
 
@@ -153,7 +153,7 @@ func (h *RotationHandlers) PromoteRotation(w http.ResponseWriter, r *http.Reques
 		if errors.Is(err, rotation.ErrValidation) {
 			status = http.StatusUnprocessableEntity
 		}
-		writeJSON(w, status, map[string]string{"error": err.Error(), "validated_by": method, "status": "not promoted"})
+		writeJSON(w, status, map[string]string{"error": models.RedactCredentials(err.Error()), "validated_by": method, "status": "not promoted"})
 		return
 	}
 
@@ -174,7 +174,7 @@ func (h *RotationHandlers) RollbackRotation(w http.ResponseWriter, r *http.Reque
 	}
 
 	if err := h.manager.Rollback(providerID); err != nil {
-		writeJSON(w, rotationErrorStatus(err), map[string]string{"error": err.Error()})
+		writeJSON(w, rotationErrorStatus(err), map[string]string{"error": models.RedactCredentials(err.Error())})
 		return
 	}
 

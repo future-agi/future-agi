@@ -86,6 +86,21 @@ func runScopeOf(cc *CallContext) string {
 	return cc.Agent.RunID
 }
 
+// runStopScopesOf returns every scope under which an operator may have stopped
+// the run: BudgetScope first (matching agentbudget precedence), plus RunID when
+// both are set and distinct so Owner/Admin stop-by-RunID always matches active
+// runs even when a separate BudgetScope is present.
+func runStopScopesOf(cc *CallContext) []string {
+	primary := runScopeOf(cc)
+	if primary == "" {
+		return nil
+	}
+	if cc.Agent.RunID != "" && cc.Agent.RunID != primary {
+		return []string{primary, cc.Agent.RunID}
+	}
+	return []string{primary}
+}
+
 // runOrgOf is the org a run is kept under, as the run budget keys it: the
 // principal's org, else "_".
 func runOrgOf(cc *CallContext) string {
@@ -103,13 +118,15 @@ func (g *EnvelopeRunGuard) Check(cc *CallContext) *Denial {
 	}
 	org := runOrgOf(cc)
 	if g.cfg.States != nil {
-		refusal, err := g.cfg.States.Stopped(cc.Context(), org, scope)
-		if err != nil {
-			if d := g.unavailable(cc, scope, "stop", err); d != nil {
-				return runGuardDenial(d)
+		for _, stopScope := range runStopScopesOf(cc) {
+			refusal, err := g.cfg.States.Stopped(cc.Context(), org, stopScope)
+			if err != nil {
+				if d := g.unavailable(cc, stopScope, "stop", err); d != nil {
+					return runGuardDenial(d)
+				}
+			} else if refusal != nil {
+				return runGuardDenial(DenialFromAPIError(refusal))
 			}
-		} else if refusal != nil {
-			return runGuardDenial(DenialFromAPIError(refusal))
 		}
 	}
 	env := cc.OrgConfig.AgentEnvelopes()

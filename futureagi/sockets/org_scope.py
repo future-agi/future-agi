@@ -61,3 +61,21 @@ def membership_organization(user):
 
     organization = user_organization(user)
     return organization.id if organization is not None else None
+
+
+def organization_membership_is_active(user_id, organization_id) -> bool:
+    """Return True when ``user_id`` holds an active membership in ``organization_id``."""
+
+    if not user_id or not organization_id:
+        return False
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+
+    memberships = OrganizationMembership._base_manager.filter(user_id=user_id)
+    if memberships.exists():
+        return memberships.filter(
+            organization_id=organization_id, is_active=True, deleted=False
+        ).exists()
+    return User._base_manager.filter(
+        pk=user_id, organization_id=organization_id, is_active=True
+    ).exists()

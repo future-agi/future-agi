@@ -244,8 +244,8 @@ class EvaluateWithAgentTool(BaseTool):
             workspace=context.workspace,
         )
 
-            if not kb_visible_to_context(params.kb_id, context):
-                return ToolResult.not_found("Knowledge base", params.kb_id)
+        if params.kb_id and not kb_visible_to_context(params.kb_id, context):
+            return ToolResult.not_found("Knowledge base", params.kb_id)
 
         # The scout and the orchestrator call managed models that the
         # organization pays for in AI credits: check before the first call.
@@ -253,20 +253,8 @@ class EvaluateWithAgentTool(BaseTool):
         if refusal is not None:
             return refusal
 
-        # Build eval config
-        eval_config = EvalConfig(
-            criteria=params.criteria,
-            input_scope=params.input_scope,
-            source_id=params.source_id,
-            choices=params.choices,
-            eval_template_id=params.eval_template_id,
-            kb_id=params.kb_id,
-            available_resources=available_resources,
-            organization_id=str(context.organization_id),
-            workspace=context.workspace,
-            user=context.user,
-        )
-
+        usage: list = []
+        try:
             # Build a lightweight input summary for the Scout pre-pass
             input_summary = build_input_summary(params.input_scope, params.source_id)
 

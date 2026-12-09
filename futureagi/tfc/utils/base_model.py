@@ -126,6 +126,17 @@ class BaseModelManager(models.Manager):
         return queryset.filter(deleted=False)
 
 
+def workspace_scope_q(model, workspace):
+    """Build the Q filter scoping ``model`` rows to ``workspace``."""
+    from django.db.models import Q
+
+    if workspace is None:
+        return Q()
+    from tfc.utils.tenant_scope import workspace_scope_q as _tenant_workspace_scope_q
+
+    return _tenant_workspace_scope_q(workspace)
+
+
 class AllObjectsManager(models.Manager):
     def get_queryset(self):
         queryset = super().get_queryset()

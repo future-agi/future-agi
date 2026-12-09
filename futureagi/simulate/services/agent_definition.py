@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Literal, TypedDict
@@ -28,6 +30,30 @@ def is_masked(value: str) -> bool:
     if len(value) == 11 and value[4:7] == "...":
         return True
     return False
+
+
+def mask_websocket_headers(headers):
+    """Mask sensitive websocket header values for API responses."""
+    if not isinstance(headers, dict):
+        return headers
+    return {
+        k: MASKED_VALUE if isinstance(v, str) and v else v
+        for k, v in headers.items()
+    }
+
+
+def mask_websocket_url(url):
+    """Mask query parameter values in websocket URLs for API responses."""
+    if not isinstance(url, str) or not url:
+        return url
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    masked_pairs = [
+        (k, MASKED_VALUE if v else v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+    ]
+    return urlunsplit(parts._replace(query=urlencode(masked_pairs)))
 
 
 def _has_credential_fields(data: ProviderCredentialsInput) -> bool:

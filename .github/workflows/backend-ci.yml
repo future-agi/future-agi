@@ -248,7 +248,7 @@ jobs:
       - name: Real OSS MigrationLoader, layout and high-volume migration risk
         run: |
           uv run --no-sync python -I ../scripts/check_update_safety.py \
-            --static --django --base "$UPDATE_SAFETY_BASE" --json \
+            --static --django --base "$UPDATE_SAFETY_BASE" --production --json \
             > "$RUNNER_TEMP/update-safety-migrations.json"
       - name: Calibrate real historical loaders (read-only tags, not product qualification)
         run: |

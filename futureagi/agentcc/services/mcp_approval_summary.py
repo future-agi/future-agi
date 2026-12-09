@@ -268,6 +268,78 @@ def summarize_arguments(arguments):
     return fields_view(arguments)
 
 
+def _approval_id_candidates(rec):
+    raw = rec.get("approval_id") or rec.get("id") or ""
+    if not isinstance(raw, str):
+        return set()
+    raw = raw.strip()
+    if not raw:
+        return set()
+    return {raw, sha256(raw.encode()).hexdigest()}
+
+
+def _row_approval_id(row):
+    direct = getattr(row, "approval_id", None)
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    evidence = getattr(row, "evidence", None)
+    if isinstance(evidence, dict):
+        ev_id = evidence.get("approval_id")
+        if isinstance(ev_id, str) and ev_id.strip():
+            return ev_id.strip()
+    return ""
+
+
+def _row_end_user(row):
+    direct = getattr(row, "end_user", None)
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    evidence = getattr(row, "evidence", None)
+    if not isinstance(evidence, dict):
+        return ""
+    ev_eu = evidence.get("end_user")
+    if isinstance(ev_eu, str) and ev_eu.strip():
+        return ev_eu.strip()
+    identity = evidence.get("identity")
+    if isinstance(identity, dict):
+        for key in ("end_user", "external_user_id", "end_user_id"):
+            val = identity.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return ""
+
+
+def _filter_binding_rows(rows, rec):
+    """Narrow candidate tool-call rows to this approval's exact id and end_user.
+
+    When ``rec`` binds an ``end_user``, only rows recorded for that exact
+    ``end_user`` may match (never another end user's call or an unbound call).
+    Conversely, an unbound approval never matches a call scoped to an end user.
+    When ``rec`` carries an approval id, rows tagged with a different approval
+    id are excluded, and exact approval-id matches take precedence over
+    untagged legacy rows.
+    """
+    rec_end_user = rec.get("end_user")
+    rec_end_user = rec_end_user.strip() if isinstance(rec_end_user, str) else ""
+    if rec_end_user:
+        rows = [row for row in rows if _row_end_user(row) == rec_end_user]
+    else:
+        rows = [row for row in rows if not _row_end_user(row)]
+
+    approval_ids = _approval_id_candidates(rec)
+    if approval_ids:
+        rows = [
+            row
+            for row in rows
+            if not _row_approval_id(row) or _row_approval_id(row) in approval_ids
+        ]
+        exact = [row for row in rows if _row_approval_id(row) in approval_ids]
+        if exact:
+            rows = exact
+
+    return rows
+
+
 def _binding(organization, rec):
     """The organization's tool-call rows with the approval's binding.
 
@@ -278,11 +350,13 @@ def _binding(organization, rec):
     Neither the gateway's principal nor a tool-call row names a workspace:
     the principal's key and user determine it, so matching them matches it.
     """
+    from django.db.models import Q
+
     from agentcc.models import AgentccToolCall
 
     server, _, upstream = rec.get("tool", "").partition("/")
     principal = rec.get("principal") or {}
-    return AgentccToolCall.objects.filter(
+    qs = AgentccToolCall.objects.filter(
         organization=organization,
         virtual_server_id=rec.get("virtual_server_id", ""),
         server_id=server,
@@ -293,6 +367,10 @@ def _binding(organization, rec):
         user_id=principal.get("user_id", ""),
         client_id=principal.get("client_id", ""),
     )
+    approval_ids = _approval_id_candidates(rec)
+    if approval_ids:
+        qs = qs.filter(Q(approval_id__in=approval_ids) | Q(approval_id=""))
+    return qs
 
 
 def _matching(rows, args_hash):
@@ -321,7 +399,10 @@ def _requested_call(organization, rec):
     )
     if expires is not None:
         rows = rows.filter(started_at__lte=expires)
-    rows = list(rows.order_by("started_at", "pk")[:CANDIDATE_LIMIT])
+    rows = _filter_binding_rows(
+        list(rows.order_by("started_at", "pk")[:CANDIDATE_LIMIT]),
+        rec,
+    )
     return rows, _matching(rows, rec.get("args_hash"))
 
 
@@ -402,10 +483,13 @@ def _recent(rec):
 
 def _used_call(organization, rec):
     since = _when(rec.get("decided_at")) or _when(rec.get("requested_at"))
-    rows = list(
-        _binding(organization, rec)
-        .filter(outcome__in=("success", "is_error"), started_at__gte=since)
-        .order_by("started_at", "pk")[:CANDIDATE_LIMIT]
+    rows = _filter_binding_rows(
+        list(
+            _binding(organization, rec)
+            .filter(outcome__in=("success", "is_error"), started_at__gte=since)
+            .order_by("started_at", "pk")[:CANDIDATE_LIMIT]
+        ),
+        rec,
     )
     return _matching(rows, rec.get("args_hash"))
 

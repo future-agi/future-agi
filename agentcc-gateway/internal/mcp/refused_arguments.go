@@ -9,6 +9,7 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/mcp/meter"
@@ -33,11 +34,33 @@ type WithheldArguments struct {
 	HMACSHA256 string `json:"hmac_sha256,omitempty"`
 }
 
-// refusedArgumentsDigestKey keys the digest in a refused call's marker. It is
-// nil in production: no per-install secret reaches both the gateway and the
-// backend yet, so none is wired, and every refused call's marker is
-// {"withheld":"refused"}. Tests set it.
+// refusedArgumentsDigestKey keys the digest in a refused call's marker in tests.
+// Production startup wires the configured gateway HMAC/state secret via
+// SetRefusedArgumentsDigestKey.
 var refusedArgumentsDigestKey []byte
+
+var configuredRefusedArgumentsDigestKey atomic.Pointer[[]byte]
+
+// SetRefusedArgumentsDigestKey configures the gateway HMAC key used to digest
+// refused MCP call arguments in production. Passing an empty/nil key clears it.
+func SetRefusedArgumentsDigestKey(key []byte) {
+	if len(key) == 0 {
+		configuredRefusedArgumentsDigestKey.Store(nil)
+		return
+	}
+	cp := append([]byte(nil), key...)
+	configuredRefusedArgumentsDigestKey.Store(&cp)
+}
+
+func activeRefusedArgumentsDigestKey() []byte {
+	if len(refusedArgumentsDigestKey) > 0 {
+		return refusedArgumentsDigestKey
+	}
+	if p := configuredRefusedArgumentsDigestKey.Load(); p != nil && len(*p) > 0 {
+		return *p
+	}
+	return nil
+}
 
 // refusedArgumentsPurpose derives the digest subkey from the configured key.
 const refusedArgumentsPurpose = "mcp-refused-arguments-v1"
@@ -53,7 +76,7 @@ func refusedCall(cc *CallContext, outcome string) bool {
 	if outcome != meter.OutcomeDenied || cc.Dispatched {
 		return false
 	}
-	return cc.Decision == nil || cc.Decision.heldApprovalID == ""
+	return cc.Decision == nil || cc.Decision.Code != "approval_required" || cc.Decision.heldApprovalID == ""
 }
 
 // withheldArguments is the record's arguments marker for cc's arguments in
@@ -61,8 +84,8 @@ func refusedCall(cc *CallContext, outcome string) bool {
 // key configured.
 func withheldArguments(cc *CallContext, mode string) json.RawMessage {
 	w := WithheldArguments{Withheld: ArgumentsWithheldRefused}
-	if mode == meter.ModeFull && len(refusedArgumentsDigestKey) > 0 {
-		w.HMACSHA256 = ArgumentsHMAC(refusedArgumentsDigestKey, cc.Args)
+	if key := activeRefusedArgumentsDigestKey(); mode == meter.ModeFull && len(key) > 0 {
+		w.HMACSHA256 = ArgumentsHMAC(key, cc.Args)
 	}
 	out, _ := json.Marshal(w)
 	return out

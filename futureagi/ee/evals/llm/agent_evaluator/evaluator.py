@@ -38,7 +38,10 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.paid_dispatch import track_paid_dispatch
 from agentic_eval.core.utils.score import clamp_unit_score
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
-from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    EvalConfigError,
+    MediaNotAccessibleError,
+)
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
 from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
 from ee.evals.llm.agent_evaluator.prompts import (

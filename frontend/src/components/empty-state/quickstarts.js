@@ -167,8 +167,6 @@ ${TRACING_SELF_HOST}
 
 from fi_instrumentation import FITracer, register
 from fi_instrumentation.fi_types import ProjectType
-from openai import OpenAI
-from traceai_openai import OpenAIInstrumentor
 
 tracer_provider = register(
     project_type=ProjectType.OBSERVE,

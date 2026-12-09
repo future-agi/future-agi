@@ -152,6 +152,10 @@ class RunOutcomeSummaryResponseSerializer(serializers.Serializer):
     pass_rate = serializers.FloatField(read_only=True, allow_null=True)
 
 
+class RunUnfinishedSerializer(serializers.Serializer):
+    """Unfinished call breakdown for a settled run."""
+
+
 class TestExecutionItemResponseSerializer(serializers.Serializer):
     """
     Response shape for a single item in GET /run-tests/{run_test_id}/executions/.

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
@@ -9,6 +9,37 @@ import Typography from "@mui/material/Typography";
 
 import LogViewer from "../components/LogViewer";
 import { useLogStream } from "../lib/useLogStream";
+
+const TIME_RANGES = [
+  { value: "all", label: "All time", ms: null },
+  { value: "15m", label: "Last 15m", ms: 15 * 60 * 1000 },
+  { value: "1h", label: "Last 1h", ms: 60 * 60 * 1000 },
+  { value: "24h", label: "Last 24h", ms: 24 * 60 * 60 * 1000 },
+];
+
+const SEVERITIES = [
+  { value: "all", label: "All severities" },
+  { value: "error", label: "Error" },
+  { value: "warn", label: "Warn" },
+  { value: "info", label: "Info" },
+  { value: "debug", label: "Debug" },
+];
+
+function inferLogSeverity(entry) {
+  const raw = String(entry?.level ?? entry?.severity ?? "").toLowerCase();
+  if (raw === "error" || raw === "fatal" || raw === "critical") return "error";
+  if (raw === "warn" || raw === "warning") return "warn";
+  if (raw === "debug" || raw === "trace") return "debug";
+  if (raw === "info") return "info";
+  const text = String(entry?.line ?? entry?.message ?? "");
+  if (/\b(ERROR|FATAL|CRITICAL|Exception|Traceback)\b/i.test(text)) {
+    return "error";
+  }
+  if (/\b(WARN|WARNING)\b/i.test(text)) return "warn";
+  if (/\bDEBUG\b/i.test(text)) return "debug";
+  if (entry?.stream === "stderr") return "error";
+  return "info";
+}
 
 /**
  * Runtime: what the serving container prints, followed live (EE reads it
@@ -22,10 +53,31 @@ export default function LogsTab({ deployment }) {
   const latest =
     deployment.operation?.revision ?? deployment.revisions[0]?.revision;
   const [revision, setRevision] = useState(latest);
+  const [timeRange, setTimeRange] = useState("all");
+  const [severity, setSeverity] = useState("all");
   const stream = useLogStream(deployment.id, {
     source,
     revision: source === "build" ? revision : undefined,
   });
+
+  const filteredStream = useMemo(() => {
+    if (timeRange === "all" && severity === "all") return stream;
+    const rangeDef = TIME_RANGES.find((r) => r.value === timeRange);
+    const cutoff = rangeDef?.ms ? Date.now() - rangeDef.ms : null;
+    const lines = (stream.lines || []).filter((entry) => {
+      if (cutoff !== null) {
+        const ts = Date.parse(entry?.at ?? entry?.ts ?? entry?.timestamp ?? "");
+        if (!Number.isFinite(ts) || ts < cutoff) return false;
+      }
+      if (severity !== "all" && inferLogSeverity(entry) !== severity) {
+        return false;
+      }
+      return true;
+    });
+    return { ...stream, lines };
+  }, [stream, timeRange, severity]);
+
+  const hasActiveFilter = timeRange !== "all" || severity !== "all";
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
@@ -70,6 +122,40 @@ export default function LogsTab({ deployment }) {
             ))}
           </TextField>
         )}
+        <TextField
+          select
+          size="small"
+          value={timeRange}
+          onChange={(event) => setTimeRange(event.target.value)}
+          inputProps={{
+            "aria-label": "Time range",
+            "data-testid": "logs-time-range",
+          }}
+          sx={{ minWidth: 130 }}
+        >
+          {TIME_RANGES.map((opt) => (
+            <MenuItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          select
+          size="small"
+          value={severity}
+          onChange={(event) => setSeverity(event.target.value)}
+          inputProps={{
+            "aria-label": "Severity",
+            "data-testid": "logs-severity",
+          }}
+          sx={{ minWidth: 140 }}
+        >
+          {SEVERITIES.map((opt) => (
+            <MenuItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </MenuItem>
+          ))}
+        </TextField>
         <Typography typography="s2" color="text.secondary">
           {source === "runtime"
             ? deployment.liveRevision
@@ -80,15 +166,17 @@ export default function LogsTab({ deployment }) {
       </Box>
       <LogViewer
         key={`${source}-${revision}`}
-        stream={stream}
+        stream={filteredStream}
         height={{ xs: 380, sm: 480 }}
         testId={`${source}-log`}
         showRevision={source === "runtime"}
         source={source}
         emptyText={
-          source === "runtime"
-            ? "The server has printed nothing yet."
-            : "This revision has no log lines."
+          hasActiveFilter && (stream.lines?.length ?? 0) > 0
+            ? "No log lines match the active filters."
+            : source === "runtime"
+              ? "The server has printed nothing yet."
+              : "This revision has no log lines."
         }
       />
     </Box>

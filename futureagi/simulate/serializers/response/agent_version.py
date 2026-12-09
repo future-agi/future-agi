@@ -6,6 +6,9 @@ from rest_framework import serializers
 
 from agentcc.services.credential_manager import mask_key
 from simulate.models import AgentVersion
+from simulate.serializers.harness_environment import (
+    HarnessEnvironmentWorkerSerializer,
+)
 from simulate.services.agent_definition import (
     has_vapi_public_key,
     resolve_api_key_for_version,

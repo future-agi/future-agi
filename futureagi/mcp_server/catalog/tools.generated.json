@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source_contract": "swagger.json",
   "source_contract_sha256": "0358fb4113b07f1ab74a3f030f3d387cbdce0447bf56679dd6bb082f1149ad13",
-  "tool_count": 115,
+  "tool_count": 247,
   "tools": [
     {
       "name": "whoami",

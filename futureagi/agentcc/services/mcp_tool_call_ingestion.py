@@ -26,7 +26,14 @@ _DENYING_LAYERS = frozenset({"policy", "registry", "run_guard", "budget", "rate_
 # PC.6 is deliberately a closed set.  Other fields in a gateway record are
 # either columns above or ignored, so a future gateway field cannot end up in
 # an unreviewed JSON column by accident.
-_EVIDENCE_FIELDS = ("identity", "account_label", "policy", "flow", "shaped")
+_EVIDENCE_FIELDS = (
+    "identity",
+    "account_label",
+    "end_user",
+    "policy",
+    "flow",
+    "shaped",
+)
 
 # JSON content (arguments, result, guardrail, evidence) is stored as sent, up
 # to this many levels of nesting.  Deeper content is not stored: the call's
@@ -420,7 +427,7 @@ def _evidence(record):
         value = record.get(field)
         if value is None or value == "":
             continue
-        if field == "account_label":
+        if field in ("account_label", "end_user"):
             value = _text(value, 256)
             if not value:
                 continue

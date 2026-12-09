@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, sym
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse, stringify } from 'yaml';
+import { parse, parseDocument, stringify } from 'yaml';
 import { E2E } from '../lib/env';
 import { inspectionStep, inspectManagedMock, managedMockInspectionError, MOCK_BASE, MOCK_MODEL, NEW_ORG_DEFAULT, registerMockModel, validateApplicationMounts, validateBackgroundMockMounts, validateMockEnvironment, validateMockRouting } from '../lib/managed-mock';
 import { replicaMountsMcpFixture, standaloneServices, validateReplicaContainer, validateStandaloneAppEnvironment } from '../lib/managed-mock-standalone';
@@ -653,8 +653,10 @@ case " $* " in
 esac
 `;
 const repoFile = (path: string) => fileURLToPath(new URL(`../${path}`, import.meta.url));
+type FakeVolumeMount = { Name: string; Destination: string; RW?: boolean; Source?: string };
 type FakeContainer = { service: string; ports?: Record<string, string>; cmd?: string[]; entrypoint?: string[];
-  env?: Record<string, string>; extraHosts?: string[]; mounts?: [string, string][]; image?: string; publicOnly?: boolean };
+  env?: Record<string, string>; extraHosts?: string[]; mounts?: [string, string][]; volumeMounts?: FakeVolumeMount[];
+  image?: string; publicOnly?: boolean };
 
 function fakeStack(stack: 'standalone' | 'distributed', profile: WalkGatewayProfile = 'stock') {
   const project = stack === 'standalone' ? 'futureagi-e2e-standalone' : 'futureagi-e2e';
@@ -689,11 +691,13 @@ function fakeStack(stack: 'standalone' | 'distributed', profile: WalkGatewayProf
   const services: FakeContainer[] = stack === 'standalone' ? [{ service: 'app', env: composedStandaloneEnvironment(),
     ports: { '3000/tcp': port(E2E.appUrl), '8000/tcp': port(E2E.apiUrl), '8080/tcp': port(E2E.gatewayUrl) },
     extraHosts: ['agentcc-gateway:127.0.0.1'],
-    mounts: [[gatewayConfig, '/etc/futureagi/secrets/agentcc.yaml'], ['/dev/null', '/etc/futureagi/secrets/vertex.json'],
+    mounts: [[gatewayConfig, '/etc/futureagi/secrets/agentcc.yaml'],
       [repoFile('stack/backend/settings_e2e.py'), '/app/backend/tfc/settings/e2e.py'],
       [repoFile('stack/backend/urls_e2e.py'), '/app/backend/tfc/urls_e2e.py'],
       [repoFile('stack/backend/e2e_clean_signup.py'), '/app/backend/accounts/views/e2e_clean_signup.py'],
       [repoFile('stack/backend/e2e_feed_issue.py'), '/app/backend/tracer/views/e2e_feed_issue.py']],
+    volumeMounts: [{ Name: 'futureagi-e2e-standalone_vertex-credentials-placeholder',
+      Destination: '/etc/futureagi/secrets/vertex', RW: false }],
   }, mock, sink, mail, ...stores, ...mcpMock] : [{ service: 'agentcc-gateway', cmd: ['--config', '/app/config.yaml'],
     entrypoint: ['/app/agentcc-gateway'], ports: { '8080/tcp': port(E2E.gatewayUrl) },
     mounts: [[gatewayConfig, '/app/config.yaml']] }, mock, mockSlack, sink, mail,
@@ -725,7 +729,12 @@ function fakeStack(stack: 'standalone' | 'distributed', profile: WalkGatewayProf
       }).map(([key, value]) => `${key}=${value}`), Cmd: c.cmd ?? [], Entrypoint: c.entrypoint ?? [],
       ...(c.image ? { Image: c.image } : {}) },
     HostConfig: { ExtraHosts: c.extraHosts ?? null },
-    Mounts: (c.mounts ?? []).map(([Source, Destination]) => ({ Type: 'bind', Source, Destination, RW: false })),
+    Mounts: [
+      ...(c.mounts ?? []).map(([Source, Destination]) => ({ Type: 'bind', Source, Destination, RW: false })),
+      ...(c.volumeMounts ?? []).map(({ Name, Destination, RW = false, Source }) => ({
+        Type: 'volume', Name, Source: Source ?? `/var/lib/docker/volumes/${Name}/_data`, Destination, RW,
+      })),
+    ],
     NetworkSettings: { Networks: {
       ...(c.publicOnly ? {} : { [network]: { NetworkID: 'e2e-network', Aliases: [c.service], IPAddress: '172.18.0.2' } }),
       ...(members.includes(c.service) || c.publicOnly ? { [publicNetwork]: { NetworkID: 'e2e-public-network',
@@ -840,6 +849,158 @@ for (const stack of ['standalone', 'distributed'] as const) {
       'private-provider-credential')).toThrow(/^STOP: managed mock read-only Docker inspection failed \(code=unknown, status=1, signal=unknown\)$/);
   });
 }
+
+const STANDALONE_CREDENTIAL_DESTINATION = '/etc/futureagi/secrets/vertex';
+const STANDALONE_CREDENTIAL_VOLUME_KEY = 'vertex-credentials-placeholder';
+const STANDALONE_CREDENTIAL_VOLUME = `futureagi-e2e-standalone_${STANDALONE_CREDENTIAL_VOLUME_KEY}`;
+const LEGACY_STANDALONE_CREDENTIAL_DESTINATION = '/etc/futureagi/secrets/vertex.json';
+
+test('managed mock accepts the standalone named-volume read-only credential placeholder', ({}, testInfo) => {
+  test.skip(!offlineEndpoints(), 'attach mode points the harness at another host');
+  const files = fakeStack('standalone');
+  const appMounts = fakeService(files, 'app').Mounts as { Type: string; Name?: string; Source: string; Destination: string; RW: boolean }[];
+  expect(appMounts.filter(m => m.Destination === LEGACY_STANDALONE_CREDENTIAL_DESTINATION)).toEqual([]);
+  expect(appMounts.filter(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION)).toEqual([{
+    Type: 'volume',
+    Name: STANDALONE_CREDENTIAL_VOLUME,
+    Source: `/var/lib/docker/volumes/${STANDALONE_CREDENTIAL_VOLUME}/_data`,
+    Destination: STANDALONE_CREDENTIAL_DESTINATION,
+    RW: false,
+  }]);
+  const receipt = withFakeDocker(testInfo.outputPath('docker'), 'standalone', files, () => inspectManagedMock());
+  expect(receipt.services.map(s => s.service)).toEqual(inspectedServices('standalone'));
+});
+
+const standaloneCredentialRefusals: [string, (mounts: { Type: string; Name?: string; Source: string; Destination: string; RW: boolean }[]) => void, string][] = [
+  ['a /dev/null host bind on /etc/futureagi/secrets/vertex.json', mounts => {
+    const idx = mounts.findIndex(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION);
+    mounts.splice(idx, 1, { Type: 'bind', Source: '/dev/null', Destination: LEGACY_STANDALONE_CREDENTIAL_DESTINATION, RW: false });
+  }, `app Google credential mount at ${LEGACY_STANDALONE_CREDENTIAL_DESTINATION} must be absent (no host bind)`],
+  ['an extra /dev/null host bind on /etc/futureagi/secrets/vertex.json alongside the placeholder', mounts => {
+    mounts.push({ Type: 'bind', Source: '/dev/null', Destination: LEGACY_STANDALONE_CREDENTIAL_DESTINATION, RW: false });
+  }, `app Google credential mount at ${LEGACY_STANDALONE_CREDENTIAL_DESTINATION} must be absent (no host bind)`],
+  ['a /dev/null host bind on /etc/futureagi/secrets/vertex', mounts => {
+    const idx = mounts.findIndex(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION);
+    mounts.splice(idx, 1, { Type: 'bind', Source: '/dev/null', Destination: STANDALONE_CREDENTIAL_DESTINATION, RW: false });
+  }, `app Google credential mount must be the read-only named volume ${STANDALONE_CREDENTIAL_VOLUME} at ${STANDALONE_CREDENTIAL_DESTINATION}`],
+  ['another host bind on /etc/futureagi/secrets/vertex', mounts => {
+    const idx = mounts.findIndex(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION);
+    mounts.splice(idx, 1, { Type: 'bind', Source: '/host/vertex-credentials', Destination: STANDALONE_CREDENTIAL_DESTINATION, RW: false });
+  }, `app Google credential mount must be the read-only named volume ${STANDALONE_CREDENTIAL_VOLUME} at ${STANDALONE_CREDENTIAL_DESTINATION}`],
+  ['another host bind on /etc/futureagi/secrets/vertex.json', mounts => {
+    const idx = mounts.findIndex(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION);
+    mounts.splice(idx, 1, { Type: 'bind', Source: '/host/vertex.json', Destination: LEGACY_STANDALONE_CREDENTIAL_DESTINATION, RW: false });
+  }, `app Google credential mount at ${LEGACY_STANDALONE_CREDENTIAL_DESTINATION} must be absent (no host bind)`],
+  ['a writable named-volume placeholder on /etc/futureagi/secrets/vertex', mounts => {
+    mounts.find(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION)!.RW = true;
+  }, `app Google credential mount must be the read-only named volume ${STANDALONE_CREDENTIAL_VOLUME} at ${STANDALONE_CREDENTIAL_DESTINATION}`],
+  ['another named volume on /etc/futureagi/secrets/vertex', mounts => {
+    mounts.find(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION)!.Name = 'futureagi-e2e-standalone_app-data';
+  }, `app Google credential mount must be the read-only named volume ${STANDALONE_CREDENTIAL_VOLUME} at ${STANDALONE_CREDENTIAL_DESTINATION}`],
+  ['an anonymous volume on /etc/futureagi/secrets/vertex', mounts => {
+    mounts.find(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION)!.Name = 'a'.repeat(64);
+  }, `app Google credential mount must be the read-only named volume ${STANDALONE_CREDENTIAL_VOLUME} at ${STANDALONE_CREDENTIAL_DESTINATION}`],
+  ['a tmpfs mount on /etc/futureagi/secrets/vertex', mounts => {
+    const idx = mounts.findIndex(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION);
+    mounts.splice(idx, 1, { Type: 'tmpfs', Source: '', Destination: STANDALONE_CREDENTIAL_DESTINATION, RW: false });
+  }, `app Google credential mount must be the read-only named volume ${STANDALONE_CREDENTIAL_VOLUME} at ${STANDALONE_CREDENTIAL_DESTINATION}`],
+  ['no credential placeholder mount', mounts => {
+    const idx = mounts.findIndex(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION);
+    mounts.splice(idx, 1);
+  }, `app Google credential mount must be the read-only named volume ${STANDALONE_CREDENTIAL_VOLUME} at ${STANDALONE_CREDENTIAL_DESTINATION}`],
+  ['duplicate credential placeholder mounts', mounts => {
+    const existing = mounts.find(m => m.Destination === STANDALONE_CREDENTIAL_DESTINATION)!;
+    mounts.push({ ...existing });
+  }, `app Google credential mount must be the read-only named volume ${STANDALONE_CREDENTIAL_VOLUME} at ${STANDALONE_CREDENTIAL_DESTINATION}`],
+  ['a nested host bind inside /etc/futureagi/secrets/vertex', mounts => {
+    mounts.push({ Type: 'bind', Source: '/host/vertex.json', Destination: `${STANDALONE_CREDENTIAL_DESTINATION}/vertex.json`, RW: false });
+  }, `app Google credential directory ${STANDALONE_CREDENTIAL_DESTINATION} must not have nested mounts`],
+];
+for (const [name, mutate, reason] of standaloneCredentialRefusals) {
+  test(`managed mock refuses a standalone app with ${name}`, ({}, testInfo) => {
+    test.skip(!offlineEndpoints(), 'attach mode points the harness at another host');
+    const files = fakeStack('standalone');
+    mutate(fakeService(files, 'app').Mounts);
+    expect(() => withFakeDocker(testInfo.outputPath('docker'), 'standalone', files, () => inspectManagedMock()))
+      .toThrow(`STOP: managed mock ${reason}`);
+  });
+}
+
+test('managed mock distributed gateway credential check still requires the read-only /dev/null bind', () => {
+  const env = { ...backgroundEnvironment, GOOGLE_APPLICATION_CREDENTIALS: '/app/Vertex_AI_Creds.json' };
+  validateBackgroundMockMounts('agentcc-gateway', gatewayMounts);
+  validateMockEnvironment('agentcc-gateway', env, true, gatewayMounts);
+  const volumeCred = [
+    gatewayMounts[0],
+    { Type: 'volume', Source: `/var/lib/docker/volumes/${STANDALONE_CREDENTIAL_VOLUME}/_data`,
+      Destination: '/app/Vertex_AI_Creds.json', RW: false },
+  ];
+  expect(() => validateBackgroundMockMounts('agentcc-gateway', volumeCred))
+    .toThrow('STOP: managed mock gateway credential suppression must be an exact read-only /dev/null bind');
+  expect(() => validateMockEnvironment('agentcc-gateway', env, true, volumeCred))
+    .toThrow('STOP: managed mock gateway credential suppression must be an exact read-only /dev/null bind');
+});
+
+test('managed mock standalone overlay mounts no host path for the app credential', () => {
+  const raw = readFileSync(repoFile('stack/docker-compose.standalone-e2e.yml'), 'utf8');
+  const doc = parseDocument(raw);
+  expect(doc.errors).toEqual([]);
+  const appVolumesNode = doc.getIn(['services', 'app', 'volumes'], true) as { tag?: string } | undefined;
+  expect(appVolumesNode?.tag).toBe('!override');
+
+  const overlay = parse(raw);
+  const baseCompose = parse(readFileSync(new URL('../../docker-compose.yml', import.meta.url), 'utf8'));
+  const rawVolumes = overlay.services.app.volumes as (string | { type?: string; source?: string; target?: string; read_only?: boolean })[];
+  expect(Array.isArray(rawVolumes)).toBe(true);
+
+  // Because app.volumes uses !override to drop docker-compose.yml's host /dev/null
+  // bind, every non-credential base mount must stay present in the overlay.
+  const baseNonCredential = (baseCompose.services.app.volumes as string[])
+    .filter(entry => !entry.includes(LEGACY_STANDALONE_CREDENTIAL_DESTINATION));
+  for (const entry of baseNonCredential) {
+    expect(rawVolumes).toContain(entry);
+  }
+
+  const splitVolumeSpec = (spec: string): string[] => {
+    const parts: string[] = [];
+    let current = '';
+    let depth = 0;
+    for (let i = 0; i < spec.length; i++) {
+      const ch = spec[i];
+      if (ch === '$' && spec[i + 1] === '{') { depth++; current += '${'; i++; continue; }
+      if (ch === '}' && depth > 0) { depth--; current += '}'; continue; }
+      if (ch === ':' && depth === 0) { parts.push(current); current = ''; continue; }
+      current += ch;
+    }
+    parts.push(current);
+    return parts;
+  };
+  const parsed = rawVolumes.map(entry => {
+    if (typeof entry === 'string') {
+      const [source = '', target = '', mode = ''] = splitVolumeSpec(entry);
+      const isHostOrRelativePath = source.startsWith('/') || source.startsWith('.') || source.startsWith('~') ||
+        source.includes('/') || source.includes('$');
+      return { type: isHostOrRelativePath ? 'bind' : 'volume', source, target, readOnly: mode.split(',').includes('ro') };
+    }
+    return { type: entry.type ?? '', source: entry.source ?? '', target: entry.target ?? '', readOnly: Boolean(entry.read_only) };
+  });
+
+  expect(parsed.filter(v => v.target === LEGACY_STANDALONE_CREDENTIAL_DESTINATION)).toEqual([]);
+  expect(parsed.filter(v => v.source.includes('/dev/null') || v.source.includes('GOOGLE_APPLICATION_CREDENTIALS'))).toEqual([]);
+  expect(parsed.filter(v => v.source.startsWith('/') || v.source.startsWith('~'))).toEqual([]);
+  expect(parsed.filter(v => v.target.startsWith(`${STANDALONE_CREDENTIAL_DESTINATION}/`))).toEqual([]);
+
+  const credentialMounts = parsed.filter(v => v.target === STANDALONE_CREDENTIAL_DESTINATION);
+  expect(credentialMounts).toEqual([{
+    type: 'volume',
+    source: STANDALONE_CREDENTIAL_VOLUME_KEY,
+    target: STANDALONE_CREDENTIAL_DESTINATION,
+    readOnly: true,
+  }]);
+  expect(Object.hasOwn(overlay.volumes ?? {}, STANDALONE_CREDENTIAL_VOLUME_KEY)).toBe(true);
+  expect(overlay.volumes[STANDALONE_CREDENTIAL_VOLUME_KEY]).toBeNull();
+  expect(overlay.services.app.environment?.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
+});
 
 // H0's network rule (rel-r7 PLANS.md H0): the public-classified network holds
 // exactly the declared members, as the project's own internal bridge on exactly

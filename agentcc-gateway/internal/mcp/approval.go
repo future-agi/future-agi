@@ -49,6 +49,9 @@ type approvalState struct {
 	// the console lists the arguments it binds whole, so an approve may name
 	// them. Private: never part of the public record.
 	Review string `json:"review,omitempty"`
+	// BoundHost is the upstream connector's bound host/shop domain when
+	// present (e.g. from the org's MCP server URL).
+	BoundHost string `json:"bound_host,omitempty"`
 }
 type approvalID struct {
 	Org   string `json:"org"`
@@ -127,8 +130,28 @@ func approvalMismatch(id, message string) *Denial {
 		id = "invalid"
 	}
 	d := approvalRefusal("approval_mismatch", message)
+	if id != "invalid" {
+		d.heldApprovalID = id
+	}
 	d.Metadata = map[string]any{"approval_id": id}
 	return d
+}
+
+// approvalBoundHost returns the connector's bound host/shop domain when the
+// org's MCP server config carries a valid URL with a host.
+func approvalBoundHost(cc *CallContext) string {
+	if cc == nil || cc.OrgConfig == nil || cc.Upstream.ServerID == "" {
+		return ""
+	}
+	srv, ok := cc.OrgConfig.MCPServer(cc.Upstream.ServerID)
+	if !ok || srv.URL == "" {
+		return ""
+	}
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 func approvalUnavailable() *Denial {
 	return &Denial{Type: models.ErrTypeServer, Code: CodePolicyUnavailable, Message: "Approval state is unavailable; the call was not made. Retry when the approval service is available."}
@@ -196,7 +219,7 @@ func (m *ApprovalManager) Check(cc *CallContext) *Denial {
 		return approvalUnavailable()
 	}
 	rec := ApprovalRecord{ID: id, OrgID: p.Org, VirtualServerID: cc.VirtualServer, Tool: cc.Upstream.ServerID + "/" + cc.Tool.UpstreamName, ArgsHash: args, AgentRunID: cc.Agent.RunID, Principal: approvalPrincipal(cc.Principal), EndUser: cc.EndUser, Status: "pending", RequestedAt: now, ExpiresAt: now.Add(ttl)}
-	state := approvalState{Record: rec, Binding: approvalBinding(cc, args), Owner: approvalOwner(cc.Principal), Validity: policy.Validity, Review: approvalReview(cc, canonical)}
+	state := approvalState{Record: rec, Binding: approvalBinding(cc, args), Owner: approvalOwner(cc.Principal), Validity: policy.Validity, Review: approvalReview(cc, canonical), BoundHost: approvalBoundHost(cc)}
 	raw, _ := json.Marshal(state)
 	if err = m.store.Create(cc.Context(), "mapr:{"+p.Org+"}:"+p.Nonce, approvalIndex(p.Org), raw, ttl+approvalRetention); err != nil {
 		return approvalUnavailable()

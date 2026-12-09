@@ -409,7 +409,7 @@ jobs:
         run: python -m unittest discover -s deploy/tests -p test_update_safety_gate.py -v
       - name: Compose layout, complete backup coverage, unattended env and ClickHouse risk
         run: |
-          python -I scripts/check_update_safety.py --static --base "$UPDATE_SAFETY_BASE" --json \
+          python -I scripts/check_update_safety.py --static --base "$UPDATE_SAFETY_BASE" --production --json \
             > "$RUNNER_TEMP/update-safety-layout.json"
       - name: Retain large-volume rehearsal requirements
         uses: actions/upload-artifact@v4

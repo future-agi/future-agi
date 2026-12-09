@@ -511,7 +511,14 @@ func redactEncodedMetadata(v any, depth int, path map[metadataRef]bool) (any, bo
 	if changed {
 		return out, true, nil
 	}
-	return v, false, nil
+	switch v.(type) {
+	case json.RawMessage, *json.RawMessage:
+		return out, false, nil
+	}
+	if t := reflect.TypeOf(v); t != nil && (t.Implements(jsonMarshalerType) || t.Implements(textMarshalerType)) {
+		return out, true, nil
+	}
+	return out, false, nil
 }
 
 var (

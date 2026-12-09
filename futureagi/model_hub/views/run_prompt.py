@@ -99,6 +99,7 @@ from model_hub.utils.model_endpoints import (
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
 )
+from model_hub.utils.custom_model_credentials import DISALLOWED_CREDENTIAL_FIELDS
 from model_hub.utils.optimizer_prompt_text import optimizer_column_references
 from model_hub.utils.prompt_rendering import (
     DEFAULT_TEMPLATE_FORMAT as DEFAULT_TEMPLATE_FORMAT,
@@ -157,9 +158,13 @@ from tfc.utils.storage import (
 )
 
 try:
-    from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
+    from ee.usage.utils.usage_entries import (
+        log_and_deduct_cost_for_api_request,
+        refund_cost_for_api_call,
+    )
 except ImportError:
     log_and_deduct_cost_for_api_request = None
+    refund_cost_for_api_call = None
 
 logger = structlog.get_logger(__name__)
 
@@ -1508,7 +1513,53 @@ class RunPrompts:
             status = CellStatus.PASS.value
             is_llm_error = False
             error_phase = None
-            # api_call_log_row = None
+            api_call_log_row = None
+            api_call_deducted = False
+            api_call_finalized = False
+            meter = None
+
+            def _refund_api_call_log(reason: str):
+                nonlocal api_call_finalized
+                if (
+                    api_call_finalized
+                    or not api_call_deducted
+                    or api_call_log_row is None
+                ):
+                    return
+                api_call_finalized = True
+                try:
+                    api_call_log_row.status = APICallStatusChoices.ERROR.value
+                    api_call_log_row.save()
+                except Exception as status_err:
+                    logger.error(
+                        "RunPrompts_process_row_api_call_error_status_failed",
+                        run_prompt_id=str(self.run_prompt_id),
+                        row_id=row_id,
+                        api_call_log_row_id=str(getattr(api_call_log_row, "id", "")),
+                        reason=reason,
+                        error=str(status_err),
+                    )
+                if refund_cost_for_api_call is not None:
+                    try:
+                        refund_config = {
+                            "run_prompt_id": str(self.run_prompt_id),
+                            "row_id": row_id,
+                            "reason": reason,
+                        }
+                        refund_cost_for_api_call(
+                            api_call_log_row, config=refund_config
+                        )
+                    except Exception as refund_err:
+                        logger.error(
+                            "RunPrompts_process_row_api_call_refund_failed",
+                            run_prompt_id=str(self.run_prompt_id),
+                            row_id=row_id,
+                            api_call_log_row_id=str(
+                                getattr(api_call_log_row, "id", "")
+                            ),
+                            reason=reason,
+                            error=str(refund_err),
+                        )
             try:
                 # A prompt that still uses a deleted column says so in the
                 # cell, before any meter, charge or model call.
@@ -1588,43 +1639,9 @@ class RunPrompts:
                     elif (
                         api_call_log_row.status == APICallStatusChoices.PROCESSING.value
                     ):
-                        api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-                        api_call_log_row.save()
-                        logger.info(
-                            "RunPrompts_process_row_api_call_status_set_success",
-                            run_prompt_id=str(self.run_prompt_id),
-                            row_id=row_id,
-                        )
-
-                # Dual-write: emit usage event for new billing system
-                try:
-                    try:
-                        from ee.usage.schemas.events import UsageEvent
-                    except ImportError:
-                        UsageEvent = None
-                    try:
-                        from ee.usage.services.emitter import emit
-                    except ImportError:
-                        emit = None
-
-                    # A managed row emits its event once, after settlement.
-                    if (
-                        emit is not None
-                        and UsageEvent is not None
-                        and not meter.is_managed
-                    ):
-                        emit(
-                            UsageEvent(
-                                org_id=str(self.run_prompt_model.organization.id),
-                                event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
-                                properties={
-                                    "source": "dataset_run_prompt",
-                                    "source_id": str(self.run_prompt_id),
-                                },
-                            )
-                        )
-                except Exception:
-                    pass  # Metering failure must not break the action
+                        # Defer setting SUCCESS and emitting billable usage until
+                        # after prompt execution and cell DB save succeed.
+                        api_call_deducted = True
 
                 logger.info(
                     "RunPrompts_process_row_populating_placeholders",
@@ -1738,26 +1755,6 @@ class RunPrompts:
                     value_info = credit_ledger.refusal_cell_info(e)
                     response = value_info["reason"]
                 status = CellStatus.ERROR.value
-
-            # if status == CellStatus.ERROR.value:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.ERROR.value
-            #             api_call_log_row.save()
-            #         refund_config = {"evaluation_id": str(self.user_eval_metric_id)}
-            #         refund_cost_for_api_call(api_call_log_row, config=refund_config)
-            #     except Exception as e:
-            #         print(f"Error refunding cost for api call: {str(e)}")
-            # else:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-            #             api_call_log_row.save()
-            #             print(
-            #                 f"Updated api call status to processed: {api_call_log_row.id}"
-            #             )
-            #     except Exception as e:
-            #         print(f"Error updating api call status to processed: {str(e)}")
 
             if self.is_editing:
                 logger.info(
@@ -1902,6 +1899,65 @@ class RunPrompts:
                     status=status,
                 )
             save_fingerprints(column, fingerprints)
+            if status == CellStatus.ERROR.value:
+                _refund_api_call_log("execution_error")
+            else:
+                if (
+                    api_call_deducted
+                    and api_call_log_row is not None
+                    and not api_call_finalized
+                ):
+                    api_call_finalized = True
+                    try:
+                        api_call_log_row.status = APICallStatusChoices.SUCCESS.value
+                        api_call_log_row.save()
+                        logger.info(
+                            "RunPrompts_process_row_api_call_status_set_success",
+                            run_prompt_id=str(self.run_prompt_id),
+                            row_id=row_id,
+                        )
+                    except Exception as status_err:
+                        logger.error(
+                            "RunPrompts_process_row_api_call_success_status_failed",
+                            run_prompt_id=str(self.run_prompt_id),
+                            row_id=row_id,
+                            api_call_log_row_id=str(
+                                getattr(api_call_log_row, "id", "")
+                            ),
+                            error=str(status_err),
+                        )
+
+                # Dual-write: emit usage event for new billing system only after
+                # cell execution and DB save succeed.
+                try:
+                    try:
+                        from ee.usage.schemas.events import UsageEvent
+                    except ImportError:
+                        UsageEvent = None
+                    try:
+                        from ee.usage.services.emitter import emit
+                    except ImportError:
+                        emit = None
+
+                    # A managed row emits its event once, after settlement.
+                    if (
+                        emit is not None
+                        and UsageEvent is not None
+                        and (meter is None or not meter.is_managed)
+                    ):
+                        emit(
+                            UsageEvent(
+                                org_id=str(self.run_prompt_model.organization.id),
+                                event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
+                                properties={
+                                    "source": "dataset_run_prompt",
+                                    "source_id": str(self.run_prompt_id),
+                                },
+                            )
+                        )
+                except Exception:
+                    pass  # Metering failure must not break the action
+
             logger.info(
                 "RunPrompts_process_row_completed",
                 run_prompt_id=str(self.run_prompt_id),
@@ -1909,6 +1965,7 @@ class RunPrompts:
                 status=status,
             )
         except Exception as e:
+            _refund_api_call_log("cell_save_error")
             logger.exception(
                 "RunPrompts_process_row_fatal_error",
                 run_prompt_id=str(self.run_prompt_id),

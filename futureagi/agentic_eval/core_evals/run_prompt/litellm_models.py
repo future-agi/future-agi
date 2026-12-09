@@ -63,6 +63,17 @@ def missing_provider_key_message(provider):
     return f"API key not configured for {name}. Please add your API key in settings."
 
 
+def provider_key_error_message(exc):
+    """Return the safe user-facing message for a provider/custom-model key error."""
+    user_message = getattr(exc, "user_message", None)
+    if isinstance(user_message, str) and user_message:
+        return user_message
+    provider = getattr(exc, "provider", None)
+    if str(exc):
+        return str(exc)
+    return missing_provider_key_message(provider)
+
+
 class ModelNotInCatalog(UnavailableModelError):
     """The model is neither in the catalog nor one of the organization's
     custom models. Its text is the catalog's own (``unavailable_model_message``);

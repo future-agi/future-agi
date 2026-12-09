@@ -1161,6 +1161,7 @@ services:
       FI_MEDIA_OFFLOAD_BUDGET: ${FI_MEDIA_OFFLOAD_BUDGET:-5s}
       FI_COLLECTOR_MEDIA_SECRET: ${FI_COLLECTOR_MEDIA_SECRET:-local-dev-only-collector-media-secret-replace-me}
       # Billing usage events: only Future AGI Cloud drains usage:events.
+      ENV_TYPE: ${ENV_TYPE:-local}
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
       FI_GRPC_ADDR: ":4317"
       # OTLP/HTTP receiver — needed by browser SDKs + lightweight clients.

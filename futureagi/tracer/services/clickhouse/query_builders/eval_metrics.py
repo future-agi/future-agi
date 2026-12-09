@@ -431,3 +431,6 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
             }
             for i, choice in enumerate(self.choices)
         ]
+
+
+EvalMetricsQueryBuilder = EvalMetricsRawQueryBuilder

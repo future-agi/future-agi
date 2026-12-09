@@ -14,7 +14,10 @@ from rest_framework.status import HTTP_200_OK, is_success
 
 from tfc.utils.api_serializers import ManagementAPIErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.schema_defaults import EncodedInputDefaultInspector
+from tfc.utils.schema_defaults import (
+    EncodedInputDefaultInspector,
+    RepeatedQueryArrayInspector,
+)
 from tfc.utils.success_envelope import classify_view_action
 
 logger = structlog.get_logger(__name__)

@@ -26,6 +26,7 @@ class ApiErrorCode(StrEnum):
     NOT_AUTHENTICATED = "not_authenticated"
     PAYMENT_REQUIRED = "payment_required"
     PERMISSION_DENIED = "permission_denied"
+    VIEWER_READ_ONLY = "viewer_read_only"
     NOT_FOUND = "not_found"
     CONFLICT = "conflict"
     GONE = "gone"

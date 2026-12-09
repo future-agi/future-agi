@@ -1,11 +1,13 @@
-import React from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import Link from "@mui/material/Link";
+import Tab from "@mui/material/Tab";
 import TableCell from "@mui/material/TableCell";
 import TableRow from "@mui/material/TableRow";
+import Tabs from "@mui/material/Tabs";
 import Typography from "@mui/material/Typography";
 import {
   Link as RouterLink,
@@ -436,8 +438,136 @@ Failure.propTypes = { error: PropTypes.object, onRetry: PropTypes.func };
 
 const BACK = { href: agentsPath(), label: "Agents" };
 
+function formatEvalScore(item) {
+  const score = item?.score ?? item?.passRate ?? item?.pass_rate;
+  if (!Number.isFinite(score)) return NONE;
+  if (score >= 0 && score <= 1) return `${Math.round(score * 100)}%`;
+  return String(score);
+}
+
+function EvalsPanel({ agent }) {
+  const rows = Array.isArray(agent.evals)
+    ? agent.evals
+    : Array.isArray(agent.evaluations)
+      ? agent.evaluations
+      : [];
+  if (!rows.length) {
+    return (
+      <Typography typography="s1" color="text.secondary">
+        No evaluations recorded for this agent yet.
+      </Typography>
+    );
+  }
+  return (
+    <DataTable
+      label="Agent evaluations"
+      columns={["Evaluation", "Score", "Status", "Updated"]}
+    >
+      {rows.map((item, idx) => (
+        <TableRow
+          key={item.id ?? item.name ?? idx}
+          data-testid="agent-eval-row"
+        >
+          <TableCell sx={cell}>{item.name || item.metric || NONE}</TableCell>
+          <TableCell sx={cell}>{formatEvalScore(item)}</TableCell>
+          <TableCell sx={cell}>{item.status || NONE}</TableCell>
+          <TableCell sx={cell}>
+            {relativeTime(item.updatedAt || item.createdAt) || NONE}
+          </TableCell>
+        </TableRow>
+      ))}
+    </DataTable>
+  );
+}
+
+EvalsPanel.propTypes = { agent: PropTypes.object.isRequired };
+
+function MemoryPanel({ agent }) {
+  const raw = agent.memory;
+  const rows = Array.isArray(raw?.entries)
+    ? raw.entries
+    : Array.isArray(raw)
+      ? raw
+      : [];
+  if (!rows.length) {
+    return (
+      <Typography typography="s1" color="text.secondary">
+        No memory entries stored for this agent yet.
+      </Typography>
+    );
+  }
+  return (
+    <DataTable
+      label="Agent memory"
+      columns={["Namespace / Key", "Scope", "Summary", "Updated"]}
+    >
+      {rows.map((item, idx) => (
+        <TableRow
+          key={item.id ?? item.key ?? item.namespace ?? idx}
+          data-testid="agent-memory-row"
+        >
+          <TableCell sx={cell}>
+            {item.key || item.namespace || item.name || NONE}
+          </TableCell>
+          <TableCell sx={cell}>{item.scope || item.kind || NONE}</TableCell>
+          <TableCell sx={cell}>
+            {item.summary || item.value || (item.count != null ? `${item.count} items` : NONE)}
+          </TableCell>
+          <TableCell sx={cell}>
+            {relativeTime(item.updatedAt || item.createdAt) || NONE}
+          </TableCell>
+        </TableRow>
+      ))}
+    </DataTable>
+  );
+}
+
+MemoryPanel.propTypes = { agent: PropTypes.object.isRequired };
+
+function WaitingApprovalsPanel({ agent }) {
+  const rows = Array.isArray(agent.waitingApprovals)
+    ? agent.waitingApprovals
+    : Array.isArray(agent.approvals)
+      ? agent.approvals
+      : [];
+  if (!rows.length) {
+    return (
+      <Typography typography="s1" color="text.secondary">
+        No approvals waiting for this agent.
+      </Typography>
+    );
+  }
+  return (
+    <DataTable
+      label="Waiting approvals"
+      columns={["Action", "Run / Requester", "Status", "Requested"]}
+    >
+      {rows.map((item, idx) => (
+        <TableRow
+          key={item.id ?? idx}
+          data-testid="agent-approval-row"
+        >
+          <TableCell sx={cell}>
+            {item.action || item.tool || item.title || NONE}
+          </TableCell>
+          <TableCell sx={cell}>
+            {item.runId || item.requestedBy || NONE}
+          </TableCell>
+          <TableCell sx={cell}>{item.status || "Pending"}</TableCell>
+          <TableCell sx={cell}>
+            {relativeTime(item.requestedAt || item.createdAt) || NONE}
+          </TableCell>
+        </TableRow>
+      ))}
+    </DataTable>
+  );
+}
+
+WaitingApprovalsPanel.propTypes = { agent: PropTypes.object.isRequired };
+
 export default function AgentRecordPage() {
   const { source, id } = useParams();
+  const [activeTab, setActiveTab] = useState("overview");
   const valid = isAgentSource(source);
   useLocalAgentsFrame(valid && source === "local");
   const query = useAgentRecord(valid ? source : "hosted", id, {
@@ -509,19 +639,83 @@ export default function AgentRecordPage() {
       }
     >
       <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
-        <Section title="Environments">
-          <EnvironmentsTable agent={agent} />
-        </Section>
-        <Section title="Activity (24 h)">
-          <ActivityTiles activity={agent.activity} />
-        </Section>
-        <Section title="Recent runs">
-          {source === "local" ? (
-            <LocalRuns id={agent.id} />
-          ) : (
-            <HostedRuns agent={agent} />
-          )}
-        </Section>
+        <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
+          <Tabs
+            value={activeTab}
+            onChange={(_, value) => setActiveTab(value)}
+            variant="scrollable"
+            scrollButtons={false}
+            aria-label="Agent record sections"
+          >
+            <Tab
+              value="overview"
+              label="Overview"
+              data-testid="agent-tab-overview"
+              disableRipple
+            />
+            <Tab
+              value="evals"
+              label="Evals"
+              data-testid="agent-tab-evals"
+              disableRipple
+            />
+            <Tab
+              value="memory"
+              label="Memory"
+              data-testid="agent-tab-memory"
+              disableRipple
+            />
+            <Tab
+              value="approvals"
+              label={
+                (agent.waitingApprovals?.length || agent.approvals?.length || 0) >
+                0
+                  ? `Waiting Approvals (${agent.waitingApprovals?.length || agent.approvals?.length})`
+                  : "Waiting Approvals"
+              }
+              data-testid="agent-tab-approvals"
+              disableRipple
+            />
+          </Tabs>
+        </Box>
+        {activeTab === "overview" && (
+          <>
+            <Section title="Environments">
+              <EnvironmentsTable agent={agent} />
+            </Section>
+            <Section title="Activity (24 h)">
+              <ActivityTiles activity={agent.activity} />
+            </Section>
+            <Section title="Recent runs">
+              {source === "local" ? (
+                <LocalRuns id={agent.id} />
+              ) : (
+                <HostedRuns agent={agent} />
+              )}
+            </Section>
+          </>
+        )}
+        {activeTab === "evals" && (
+          <Box role="tabpanel" data-testid="agent-panel-evals">
+            <Section title="Evals">
+              <EvalsPanel agent={agent} />
+            </Section>
+          </Box>
+        )}
+        {activeTab === "memory" && (
+          <Box role="tabpanel" data-testid="agent-panel-memory">
+            <Section title="Memory">
+              <MemoryPanel agent={agent} />
+            </Section>
+          </Box>
+        )}
+        {activeTab === "approvals" && (
+          <Box role="tabpanel" data-testid="agent-panel-approvals">
+            <Section title="Waiting Approvals">
+              <WaitingApprovalsPanel agent={agent} />
+            </Section>
+          </Box>
+        )}
       </Box>
     </DeploymentsFrame>
   );

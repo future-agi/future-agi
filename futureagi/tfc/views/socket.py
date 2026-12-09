@@ -1,5 +1,6 @@
 import structlog
-from rest_framework.permissions import AllowAny
+from drf_yasg import openapi
+from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.views import APIView
 
 from tfc.websocket_relay import verify_relay

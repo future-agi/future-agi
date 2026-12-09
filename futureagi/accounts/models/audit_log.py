@@ -102,6 +102,10 @@ class AuditAction:
     # given, like the actions above: `action` has no database constraint.
     STEP_UP_VERIFIED = "step_up.verified"
 
+    # Permanent cascading deletion of an AnnotationQueue (model_hub/views/annotation_queues.py).
+    # Not in CHOICES, so no migration: `action` has no database constraint.
+    ANNOTATION_QUEUE_HARD_DELETE = "annotation_queue.hard_delete"
+
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),
         (MEMBER_REMOVED, "Member Removed"),

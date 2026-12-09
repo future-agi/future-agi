@@ -1,6 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
@@ -18,6 +19,7 @@ import SandboxPageFrame from "./components/SandboxPageFrame";
 import { SandboxSdkSnippets } from "./components/SandboxSdkModal";
 import { QuietTag } from "./components/SandboxStatus";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
+import StatePanel from "./components/StatePanel";
 import {
   SandboxFilesPane,
   SandboxLogsPane,
@@ -53,6 +55,69 @@ function normalizeTab(tab) {
   return "terminal";
 }
 
+class SandboxDetailErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, retryCount: 0 };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  handleRetry = () => {
+    this.setState((prev) => ({
+      hasError: false,
+      retryCount: prev.retryCount + 1,
+    }));
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <SandboxPageFrame
+          title="Sandbox"
+          back={BACK}
+          testId="omega-tab-sandbox-detail"
+        >
+          <StatePanel
+            testId="sandbox-detail-error-boundary"
+            title="Something went wrong displaying this sandbox"
+            description="An unexpected error interrupted this view. Try again to reload it."
+            action={
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={this.handleRetry}
+                data-testid="sandbox-detail-boundary-retry"
+              >
+                Try again
+              </Button>
+            }
+          />
+        </SandboxPageFrame>
+      );
+    }
+    return (
+      <React.Fragment key={this.state.retryCount}>
+        {this.props.children}
+      </React.Fragment>
+    );
+  }
+}
+
+SandboxDetailErrorBoundary.propTypes = {
+  resetKey: PropTypes.string,
+  children: PropTypes.node,
+};
+
 function DetailBody({ id, tab }) {
   const navigate = useNavigate();
   const query = useSandbox(id);
@@ -60,6 +125,33 @@ function DetailBody({ id, tab }) {
   const now = useNow();
   const sandbox = query.data;
   const current = normalizeTab(tab);
+
+  if (query.fetchStatus === "paused" && !sandbox) {
+    return (
+      <SandboxPageFrame
+        title="Sandbox"
+        back={BACK}
+        testId="omega-tab-sandbox-detail"
+      >
+        <StatePanel
+          testId="sandbox-detail-paused"
+          title="Waiting for connection"
+          description="You appear to be offline. This sandbox will load once your connection returns."
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => query.refetch()}
+              data-testid="sandbox-detail-paused-retry"
+            >
+              Try again
+            </Button>
+          }
+        />
+      </SandboxPageFrame>
+    );
+  }
 
   if (query.isLoading) {
     return (
@@ -256,7 +348,9 @@ export default function SandboxDetailPage() {
         </SandboxPageFrame>
       )}
     >
-      <DetailBody key={id} id={id} tab={tab} />
+      <SandboxDetailErrorBoundary resetKey={id}>
+        <DetailBody key={id} id={id} tab={tab} />
+      </SandboxDetailErrorBoundary>
     </SessionGate>
   );
 }

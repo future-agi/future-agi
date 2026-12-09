@@ -1,5 +1,7 @@
 from decimal import Decimal, InvalidOperation
 
+from rest_framework import serializers
+
 from agentcc.serializers.cap_contract import AdmissionCapsPatchField
 from agentcc.trace_content import DISCLOSURE
 from tfc.utils.api_serializers import (

@@ -3,28 +3,32 @@ import { describe, expect, it } from "vitest";
 import { quickstartTracing } from "./quickstarts";
 
 const EXPECTED_TRACING_SNIPPET = [
-  'pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai',
-  'export FI_API_KEY="your-api-key"',
-  'export FI_SECRET_KEY="your-secret-key"',
-  'export OPENAI_API_KEY="your-openai-api-key"',
+  "# pip install fi-instrumentation-otel",
+  "# Save this as quickstart.py, then run: python quickstart.py",
+  "import os",
   "",
-  "from fi_instrumentation import register",
+  "# Replace with your API key and secret key",
+  'os.environ["FI_API_KEY"] = "your-api-key"',
+  'os.environ["FI_SECRET_KEY"] = "your-secret-key"',
+  '# Self-hosted? Also set os.environ["FI_BASE_URL"] to your Future AGI API address (for example "http://localhost:8000") and os.environ["FI_TRACES_URL"] to your trace collector (for example "http://localhost:4318"), or traces and both keys go to Future AGI cloud',
+  "",
+  "from fi_instrumentation import FITracer, register",
   "from fi_instrumentation.fi_types import ProjectType",
-  "from openai import OpenAI",
-  "from traceai_openai import OpenAIInstrumentor",
   "",
-  "trace_provider = register(",
+  "tracer_provider = register(",
   "    project_type=ProjectType.OBSERVE,",
   '    project_name="my-project",',
   ")",
-  "OpenAIInstrumentor().instrument(tracer_provider=trace_provider)",
+  "tracer = FITracer(tracer_provider.get_tracer(__name__))",
   "",
-  "client = OpenAI()",
-  "response = client.chat.completions.create(",
-  '    model="gpt-4o-mini",',
-  '    messages=[{"role": "user", "content": "Say hello in one short sentence."}],',
-  ")",
-  "print(response.choices[0].message.content)",
+  "try:",
+  '    with tracer.start_as_current_span("my-first-span") as span:',
+  "        # Replace this with your app's work",
+  '        span.set_attribute("greeting", "hello")',
+  "finally:",
+  "    tracer_provider.shutdown()  # Sends the span before the script exits",
+  "",
+  "# Reload this page to see the trace under my-project.",
 ].join("\n");
 
 describe("quickstartTracing", () => {
@@ -37,25 +41,22 @@ describe("quickstartTracing", () => {
     expect(snippets[0].code).toBe(EXPECTED_TRACING_SNIPPET);
   });
 
-  it("installs the instrumentor and client packages alongside the SDK", () => {
-    const [installLine] = quickstartTracing().snippets[0].code.split("\n");
+  it("installs only fi-instrumentation-otel and avoids unused openai imports", () => {
+    const code = quickstartTracing().snippets[0].code;
+    const [installLine] = code.split("\n");
     expect(installLine).toContain("fi-instrumentation-otel");
-    expect(installLine).toContain("traceai-openai");
-    expect(installLine.split(" ")).toContain("openai");
+    expect(code).not.toContain("from openai import");
+    expect(code).not.toContain("traceai_openai");
   });
 
-  it("instruments the registered provider and makes one model call after register", () => {
+  it("registers a tracer provider, emits a span, and flushes on exit", () => {
     const code = quickstartTracing().snippets[0].code;
-    const registerAt = code.indexOf("trace_provider = register(");
-    const instrumentAt = code.indexOf(
-      "OpenAIInstrumentor().instrument(tracer_provider=trace_provider)",
-    );
-    const callAt = code.indexOf("client.chat.completions.create(");
+    const registerAt = code.indexOf("tracer_provider = register(");
+    const spanAt = code.indexOf('tracer.start_as_current_span("my-first-span")');
+    const shutdownAt = code.indexOf("tracer_provider.shutdown()");
     expect(registerAt).toBeGreaterThan(-1);
-    expect(instrumentAt).toBeGreaterThan(registerAt);
-    expect(callAt).toBeGreaterThan(instrumentAt);
-    expect(code.match(/chat\.completions\.create\(/g)).toHaveLength(1);
-    expect(code).toContain("OPENAI_API_KEY");
+    expect(spanAt).toBeGreaterThan(registerAt);
+    expect(shutdownAt).toBeGreaterThan(spanAt);
   });
 
   it("puts the given project name into register", () => {

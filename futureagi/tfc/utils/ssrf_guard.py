@@ -30,6 +30,7 @@ import ssl
 import threading
 import time
 import urllib.request
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from urllib.parse import unquote, urljoin, urlparse, urlsplit
@@ -64,6 +65,10 @@ class SsrfBlocked(ValueError):
     but retry loops can catch it specifically and fail fast instead of
     burning the exponential-backoff budget on a URL that will never succeed.
     """
+
+
+class HostNotResolved(SsrfBlocked):
+    """Raised when DNS resolution for a target host fails or returns no records."""
 
 
 # User-facing text for the two transport refusals:

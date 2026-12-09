@@ -42,9 +42,11 @@ PLACEHOLDER_FORMS = "PENDING*, TBD, TODO, OWNER, PLACEHOLDER, NONE, N/A or <...>
 PENDING_OWNER = "PENDING-OWNER"
 OWNER_FIELDS = ("reviewer", "review")
 # Release-lead ruling R2: fi-security's review is a record committed in the tree,
-# named by path and sha256; it is accepted only when that file's sha256 matches.
+# named by path and sha256; it is accepted only when its committed bytes match
+# and the (path, sha256) pair is listed in deploy/update/accepted-review-records.json.
 FI_SECURITY_REVIEWER = "fi-security (AI review session)"
-REVIEW_RECORD = re.compile(r"(release/security/reviews/[A-Za-z0-9][A-Za-z0-9._-]*\.json)#sha256=([0-9a-f]{64})")
+REVIEW_RECORD_PATH = re.compile(r"release/security/reviews/[A-Za-z0-9][A-Za-z0-9._-]*\.json")
+REVIEW_RECORD = re.compile(rf"({REVIEW_RECORD_PATH.pattern})#sha256=([0-9a-f]{{64}})")
 REVIEW_RECORD_FORM = "release/security/reviews/<RECORD>.json#sha256=<hex>"
 # Ruling R3: large_volume_rehearsal False names its rehearsal. A pending one passes
 # the dev/staging run (the staging deployment is that rehearsal); the production
@@ -563,6 +565,7 @@ def declaration_only_addition(root, baseline, path):
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EDIT_REVIEWS = DATA / "migration-edit-reviews.json"
+ACCEPTED_REVIEW_RECORDS = DATA / "accepted-review-records.json"
 
 
 def migration_edit_reviews(value):
@@ -623,8 +626,83 @@ def declaration(source, path):
     return None
 
 
+def accepted_review_records(value):
+    """Closed registry of fi-security review records accepted by the gate, keyed by path."""
+    update = ACCEPTED_REVIEW_RECORDS.as_posix()
+    require(isinstance(value, dict) and set(value) == {"schema_version", "records"}
+            and type(value["schema_version"]) is int and value["schema_version"] == 1
+            and isinstance(value["records"], list),
+            "unsupported accepted review records schema", update)
+    result = {}
+    for index, row in enumerate(value["records"]):
+        require(isinstance(row, dict) and set(row) == {"path", "sha256"},
+                f"accepted review record {index}: expected exactly path, sha256", update)
+        record_path = row["path"]
+        require(isinstance(record_path, str) and REVIEW_RECORD_PATH.fullmatch(record_path)
+                and record_path not in result,
+                f"accepted review record {index}: name one review record path under release/security/reviews/, once",
+                update)
+        digest = row["sha256"]
+        require(isinstance(digest, str) and SHA256.fullmatch(digest),
+                f"{record_path}: sha256 must be 64 lowercase hex digits", update)
+        result[record_path] = digest
+    return result
+
+
+def load_accepted_review_records(root):
+    """The accepted list as committed at HEAD; a missing, uncommitted or locally edited list is refused."""
+    root = Path(root).resolve()
+    relative = ACCEPTED_REVIEW_RECORDS.as_posix()
+    target = root / ACCEPTED_REVIEW_RECORDS
+    committed = head_blob(root, relative, "accepted review list", relative, relative)
+    require(target.is_file() and not target.is_symlink() and target.read_bytes() == committed,
+            f"{relative}: differs from HEAD (missing, or uncommitted working-tree changes); commit or revert it", relative)
+
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            require(key not in result, f"{relative}: duplicate key {key}", relative)
+            result[key] = value
+        return result
+    try:
+        raw = json.loads(committed.decode("utf-8"), object_pairs_hook=pairs)
+    except GateError:
+        raise
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise GateError(f"{relative}: cannot read accepted review records ({exc}); update {relative}") from exc
+    return accepted_review_records(raw)
+
+
+def head_blob(root, relative, kind, path, update):
+    """Read the committed blob at HEAD for relative; refuse if git is unavailable or path is not in HEAD."""
+    root = Path(root).resolve()
+    # Only this checkout's own repository, objects and refs: no GIT_* override and no replace refs.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    if root.parent != root:
+        env["GIT_CEILING_DIRECTORIES"] = str(root.parent)
+    try:
+        result = subprocess.run(
+            ["git", "--no-replace-objects", "cat-file", "blob", f"HEAD:{relative}"],
+            cwd=root,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GateError(
+            f"{path}: {kind} record {relative} cannot be read from HEAD ({type(exc).__name__}); "
+            f"commit the record at that path; update {update}"
+        ) from exc
+    reason = result.stderr.decode("utf-8", "replace").strip().splitlines()[:1]
+    require(result.returncode == 0,
+            f"{path}: {kind} record {relative} is not committed in HEAD"
+            + (f" (git: {reason[0][:200]})" if reason else "") + "; commit the record at that path", update)
+    return result.stdout
+
+
 def committed_record(root, reference, pattern, kind, path, update):
-    """A record named by path and sha256: a regular file in the tree whose sha256 is the named one."""
+    """A record named by path and sha256: a clean committed file in HEAD whose sha256 is the named one."""
     match = pattern.fullmatch(reference) if isinstance(reference, str) else None
     if match is None:
         return False
@@ -634,9 +712,18 @@ def committed_record(root, reference, pattern, kind, path, update):
     require(not any(parent.is_symlink() for parent in [target, *target.parents] if parent != root and root in parent.parents)
             and target.is_file() and target.resolve() == root / relative,
             f"{path}: {kind} record {relative} is not in the tree; commit the record at that path", update)
-    actual = content_sha(target.read_bytes())
+    committed = head_blob(root, relative, kind, path, update)
+    require(target.read_bytes() == committed,
+            f"{path}: {kind} record {relative} differs from HEAD (uncommitted working-tree changes); "
+            "commit or revert the record at that path", update)
+    actual = content_sha(committed)
     require(actual == digest, f"{path}: {kind} record {relative} has sha256 {actual}, not the sha256 the review names "
             f"({digest}); name the committed record's sha256", update)
+    if kind == "review":
+        accepted = load_accepted_review_records(root)
+        require(accepted.get(relative) == actual,
+                f"{path}: review record {relative} (sha256 {actual}) is not in {ACCEPTED_REVIEW_RECORDS.as_posix()}; "
+                "fi-security adds accepted records there", update)
     return True
 
 
@@ -1139,7 +1226,7 @@ def clickhouse_review_candidates(root, changes, baseline, sources, head=None):
     return result
 
 
-def review_rows(reviews, registry, path):
+def review_rows(reviews, registry, path, root=None):
     """The validated rows of one version of the ClickHouse change-review registry, by path."""
     closed(reviews, {"schema_version", "changes"}, path)
     require(type(reviews["schema_version"]) is int and reviews["schema_version"] == 1 and isinstance(reviews["changes"], list),
@@ -1178,7 +1265,7 @@ def review_history(root, baseline, registry):
         blob = base_bytes(root, commit, relative)
         if blob is None:
             continue
-        rows = review_rows(json.loads(blob), registry, f"{relative}@{commit[:12]}")
+        rows = review_rows(json.loads(blob), registry, f"{relative}@{commit[:12]}", root)
         for path, row in rows.items():
             edges.setdefault(path, {}).setdefault((row["before_sha256"], row["after_sha256"]), row["declaration"])
     return edges
@@ -1259,7 +1346,7 @@ def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry
     """
     path = DATA / "clickhouse-change-reviews.json"
     source_registry(sources)
-    entries = review_rows(reviews, registry, path)
+    entries = review_rows(reviews, registry, path, root)
     candidates = clickhouse_review_candidates(root, changes, baseline, sources)
     missing = [row for row in candidates if row["path"] not in entries]
     require(not missing,
@@ -1461,6 +1548,7 @@ def main(argv=None):
         require(args.base, "PR comparison needs an explicit --base commit/ref", ".github/workflows/backend-ci.yml or your CLI invocation")
         registry = document(root / DATA / "high-volume-tables.json")
         edits = migration_edit_reviews(document(root / EDIT_REVIEWS))
+        load_accepted_review_records(root)
         changes = changed_paths(root, args.base)
         baseline = base_commit(root, args.base)
         migrations, pending_edits = [], []

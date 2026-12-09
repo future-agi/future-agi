@@ -48,6 +48,11 @@ IS_STAGING = ENV_TYPE == "staging"
 # Sentry is enabled in staging/prod by default. An explicit SENTRY_ENABLED env
 # var (also read by settings.py) always wins so the two never diverge.
 _sentry_enabled_override = os.getenv("SENTRY_ENABLED")
+
+
+def with_sentry_log_fields(renderer):
+    """Wrap a structlog renderer so Sentry log fields are preserved."""
+    return renderer
 if _sentry_enabled_override not in (None, ""):
     SENTRY_ENABLED = _sentry_enabled_override.lower() == "true"
 else:

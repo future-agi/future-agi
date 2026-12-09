@@ -87,12 +87,41 @@ export function Fact({ label, children }) {
 
 Fact.propTypes = { label: PropTypes.node, children: PropTypes.node };
 
+function formatLatencyMs(value) {
+  if (!Number.isFinite(value)) return "—";
+  if (value >= 1000) return `${(value / 1000).toFixed(2)} s`;
+  return `${Math.round(value)} ms`;
+}
+
+function formatErrorRate(value) {
+  if (!Number.isFinite(value)) return "—";
+  const pct = value > 1 ? value : value * 100;
+  return `${pct.toFixed(1)}%`;
+}
+
 function HealthCard({ deployment }) {
   const health = useDeploymentHealth(
     deployment.id,
     Boolean(deployment.liveRevision),
   );
   const probe = health.data?.health ?? deployment.health;
+  const restarts =
+    probe?.restarts ??
+    probe?.restartCount ??
+    probe?.restart_count ??
+    deployment.restarts ??
+    null;
+  const p95LatencyMs =
+    probe?.p95LatencyMs ??
+    probe?.p95_latency_ms ??
+    probe?.latencyP95Ms ??
+    deployment.p95LatencyMs ??
+    null;
+  const errorRate =
+    probe?.errorRate ??
+    probe?.error_rate ??
+    deployment.errorRate ??
+    null;
   return (
     <Card
       title="Health"
@@ -123,6 +152,21 @@ function HealthCard({ deployment }) {
             <Fact label="Answered as">Revision {probe.revision}</Fact>
           )}
           <Fact label="Checked">{relativeTime(probe.checkedAt)}</Fact>
+          <Fact label="Restarts">
+            <Box component="span" data-testid="health-restarts">
+              {Number.isFinite(restarts) ? String(restarts) : "—"}
+            </Box>
+          </Fact>
+          <Fact label="p95 latency">
+            <Box component="span" data-testid="health-p95-latency">
+              {formatLatencyMs(p95LatencyMs)}
+            </Box>
+          </Fact>
+          <Fact label="Error rate">
+            <Box component="span" data-testid="health-error-rate">
+              {formatErrorRate(errorRate)}
+            </Box>
+          </Fact>
         </>
       ) : (
         <Typography typography="s2" color="text.secondary">

@@ -413,6 +413,7 @@ publishes them to Kafka instead, for your own fi-property-catalog-consumer.
 {{- /* The observed-attribute spool gets half its default cap: it shares the
 pod's 1Gi emptyDir with the dead-letter file. */ -}}
 {{- $plain := dict
+      "ENV_TYPE" $v.config.envType
       "FI_CH_URL" (printf "http://%s:%s" (include "futureagi.clickhouse.host" $root) (include "futureagi.clickhouse.httpPort" $root))
       "FI_CH_DATABASE" $v.clickhouse.database
       "FI_CH_USERNAME" $v.clickhouse.user

@@ -338,6 +338,9 @@ one.
 - Edit `deploy/seccomp/fa-code-executor.json`, then copy it byte for byte to
   `deploy/helm/futureagi/files/seccomp/fa-code-executor.json`. The test
   compares the two.
+- Record its new sha256 in `deploy/seccomp/SHA256SUMS` (an AppArmor change:
+  in `deploy/apparmor/SHA256SUMS`). Install refuses a profile whose bytes do not
+  match its line, and the test checks both files.
 - Give every new allow rule a `comment` that names the source line that needs
   it.
 - Run
@@ -345,3 +348,9 @@ one.
 - An AppArmor change also needs a host with AppArmor on. Load the profile
   there and run a Python and a JavaScript code evaluation. The test checks
   only the text.
+
+`deploy/seccomp/fa-code-executor.json` is pinned in
+`deploy/seccomp/SHA256SUMS` and checked with the AppArmor profile by
+`bin/lib/sandbox-profile.sh` (during `./bin/install` on a host that loads the
+AppArmor profile); changing the JSON requires a new reviewed line in
+`deploy/seccomp/SHA256SUMS`.
