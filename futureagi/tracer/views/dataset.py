@@ -698,7 +698,7 @@ def _submit_or_run_sync(
             column_span_mapping_data,
             project_id,
             org_id,
-            scope,
+            scope=scope,
         )
     except Exception:
         logger.warning(
@@ -713,7 +713,7 @@ def _submit_or_run_sync(
             column_span_mapping_data,
             project_id,
             org_id,
-            scope,
+            scope=scope,
         )
 
 

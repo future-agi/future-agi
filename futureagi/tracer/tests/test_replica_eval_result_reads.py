@@ -613,7 +613,7 @@ def test_d16_dataset_copy_keeps_result_created_after_freeze(
         ],
         str(observation_span.project_id),
         str(organization.id),
-        export_scope(organization, workspace, user),
+        scope=export_scope(organization, workspace, user),
     )
 
     assert created == {"rows_created": 1, "cells_created": 1}

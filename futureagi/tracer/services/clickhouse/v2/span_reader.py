@@ -2288,6 +2288,37 @@ class CHSpanReader:
         ).result_rows
         return {str(r[0]): str(r[1]) for r in rows}
 
+    def sole_live_trace_ids_for_span_ids(
+        self, span_ids: list[str], *, project_id: str
+    ) -> dict[str, str]:
+        """``{span_id: trace_id}`` for each given span id that exactly one live
+        trace of ``project_id`` holds; an id held by several traces, or by
+        none, is left out.
+
+        A span id can be written under more than one trace of a project, so
+        the id alone does not name its trace. A trace holds the id when the
+        latest version of its copy is not deleted. Every copy in the project
+        counts, whatever its organization tag. Pinned to the project and the
+        ids before anything is read, within the trace-unit caps."""
+        _require_scope("sole_live_trace_ids_for_span_ids", project_id=project_id)
+        ids = tuple(dict.fromkeys(str(span_id) for span_id in span_ids))
+        if not ids:
+            return {}
+        rows = self._client.query(
+            "SELECT id, any(trace_id) AS sole_trace_id FROM ("
+            " SELECT id, trace_id,"
+            " argMax(is_deleted, _version) AS latest_is_deleted"
+            " FROM spans"
+            " PREWHERE project_id = %(pid)s AND id IN %(ids)s"
+            " GROUP BY id, trace_id"
+            ") WHERE latest_is_deleted = 0"
+            " GROUP BY id"
+            " HAVING count() = 1",
+            parameters={"pid": str(project_id), "ids": ids},
+            settings=_TRACE_UNIT_SETTINGS,
+        ).result_rows
+        return {str(span_id): str(trace_id) for span_id, trace_id in rows}
+
     def trace_units(
         self, trace_ids: list[str], *, project_id: str
     ) -> dict[str, TraceUnit]:

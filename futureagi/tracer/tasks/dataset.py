@@ -9,6 +9,7 @@ import uuid
 
 import structlog
 from django.db import DatabaseError, InterfaceError, close_old_connections, transaction
+from django.db.models import Q
 
 from tfc.temporal import temporal_activity
 from tracer.services.clickhouse.v2.span_reader import (
@@ -428,10 +429,12 @@ def _eval_score(log):
 def _eval_metrics_by_pair(pairs, project_id, org_id):
     """``{(trace_id, span_id): {eval key: result}}`` for the exported rows.
 
-    A result is copied only when its recorded owner is the exported row: the
-    row's span and canonical trace, under an eval config of the export's
-    project in the export's organization. A result with no eval config, or one
-    recorded on another trace, project or organization that reuses the span
+    A result is copied only when it names the exported row's span and
+    canonical trace and its owner is the export's project in the export's
+    organization. The owner is the result's eval config or, for a result with
+    no eval config, the Trace row it links to. A result with no eval config
+    and no linked Trace row (a matching trace id alone is not an owner), or
+    one owned by another trace, project or organization that reuses the span
     id, is left out.
     """
     from tracer.models.observation_span import EvalLogger
@@ -439,15 +442,24 @@ def _eval_metrics_by_pair(pairs, project_id, org_id):
     by_pair: dict = {}
     if not pairs:
         return by_pair
+    by_config = Q(
+        custom_eval_config__project_id=project_id,
+        custom_eval_config__project__organization_id=org_id,
+    )
+    by_linked_trace = Q(
+        custom_eval_config__isnull=True,
+        trace__deleted=False,
+        trace__project_id=project_id,
+        trace__project__organization_id=org_id,
+    )
     # Primary: the copy is permanent, and a result the user sees (from
     # ClickHouse) may not have reached a lagging replica yet.
     logs = (
         EvalLogger.objects.using("default")
         .filter(
+            by_config | by_linked_trace,
             observation_span_id__in={span_id for _trace_id, span_id in pairs},
             trace_id__in={trace_id for trace_id, _span_id in pairs},
-            custom_eval_config__project_id=project_id,
-            custom_eval_config__project__organization_id=org_id,
         )
         .order_by("created_at")
     )
@@ -465,31 +477,57 @@ def _eval_metrics_by_pair(pairs, project_id, org_id):
     return by_pair
 
 
+def _sole_live_trace_by_span_id(span_ids, project_id):
+    """``{span_id: canonical trace id}`` for each span id that exactly one live
+    trace of the project holds at export time; an id held by several traces
+    is left out. One read of the ``spans`` rows the export copies from, pinned
+    to the project and to these ids (at most one chunk's)."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    with get_reader() as reader:
+        sole = reader.sole_live_trace_ids_for_span_ids(
+            sorted(span_ids), project_id=str(project_id)
+        )
+    return {span_id: _canonical_trace_id(trace) for span_id, trace in sole.items()}
+
+
 def _annotation_metrics_by_pair(pairs, project_id, org_id):
     """``{(trace_id, span_id): {label name: value}}`` for the exported rows.
 
-    A score is copied only when it records the exported row as its owner: the
-    export's organization and project, and the row's canonical trace and span.
-    A score with no trace or project recorded is left out.
+    A score is copied only when it records the export's organization and
+    project and names the row's span and canonical trace. A score that
+    records no trace names the one live trace of the project that holds its
+    span id at export time; when several traces hold that span id it is left
+    out. A score with no project recorded is left out.
     """
     from model_hub.models.score import Score
 
     by_pair: dict = {}
     if not pairs:
         return by_pair
-    scores = (
+    trace_ids = {trace_id for trace_id, _span_id in pairs}
+    recorded_or_no_trace = Q(trace_id__in=trace_ids) | Q(trace_id__isnull=True)
+    scores = list(
         Score.objects.filter(
+            recorded_or_no_trace,
             organization_id=org_id,
             tracer_project_id=project_id,
-            trace_id__in={trace_id for trace_id, _span_id in pairs},
             observation_span_id__in={span_id for _trace_id, span_id in pairs},
             deleted=False,
         )
         .select_related("label")
         .order_by("created_at")
     )
+    traceless = {str(s.observation_span_id) for s in scores if s.trace_id is None}
+    sole_trace: dict = {}
+    if traceless:
+        sole_trace = _sole_live_trace_by_span_id(traceless, project_id)
     for score in scores:  # ascending, so the most recent wins per label
-        pair = (str(score.trace_id), str(score.observation_span_id))
+        span_id = str(score.observation_span_id)
+        if score.trace_id is None:
+            pair = (sole_trace.get(span_id), span_id)
+        else:
+            pair = (str(score.trace_id), span_id)
         if pair in pairs:
             by_pair.setdefault(pair, {})[score.label.name] = score.value
     return by_pair
@@ -506,6 +544,7 @@ def process_spans_chunk_task(
     column_span_mapping_data,
     project_id=None,
     org_id=None,
+    *,
     scope=None,
 ):
     """
@@ -523,12 +562,12 @@ def process_spans_chunk_task(
             - column_name: Column name (fallback if span_field not provided)
         project_id: The source project the request verified
         org_id: The organization the request verified
-        scope: The request's authorized scope (``export_scope`` in
-            ``tracer.services.dataset_export_scope``). It is checked before
+        scope: Keyword-only. The request's authorized scope (``export_scope``
+            in ``tracer.services.dataset_export_scope``). It is checked before
             any read and again, with the dataset and project rows locked,
-            before the write. A payload without a valid scope writes no
-            rows or cells; a refused chunk marks the Completed columns it
-            maps Failed.
+            before the write. A payload without a valid scope, such as one
+            with only the five positional arguments, writes no rows or cells;
+            a refused chunk marks the Completed columns it maps Failed.
 
     Returns:
         Dict with rows_created and cells_created counts

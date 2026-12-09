@@ -1357,7 +1357,7 @@ class TestProcessSpansChunkTask:
             column_span_mapping_data,
             str(span.project_id),
             str(span.project.organization_id),
-            export_scope(organization, workspace, user),
+            scope=export_scope(organization, workspace, user),
         )
 
         assert result == {"rows_created": 1, "cells_created": 2}
@@ -1427,12 +1427,13 @@ def _dispatched_span_ids(mock_task):
 
 
 def _run_dispatched(dispatched_calls):
-    """Run each dispatched chunk as the worker receives it: serialized, so
-    every id arrives as a string."""
+    """Run each dispatched ``(args, kwargs)`` chunk as the worker receives it:
+    serialized, so every id arrives as a string."""
     from tracer.tasks.dataset import process_spans_chunk_task
 
-    for args in dispatched_calls:
-        process_spans_chunk_task.run_sync(*json.loads(json.dumps(args, default=str)))
+    for call in dispatched_calls:
+        args, kwargs = json.loads(json.dumps(call, default=str))
+        process_spans_chunk_task.run_sync(*args, **kwargs)
 
 
 def _grid_iso(value):
@@ -2014,7 +2015,9 @@ class TestFilteredSelectAllInsertedRows:
                 format="json",
             )
             assert response.status_code == status.HTTP_200_OK, response.json()
-            dispatched_calls = [call.args for call in mock_task.delay.call_args_list]
+            dispatched_calls = [
+                (call.args, call.kwargs) for call in mock_task.delay.call_args_list
+            ]
 
         _run_dispatched(dispatched_calls)
 
@@ -2050,8 +2053,9 @@ def _export_body(project, columns, **selection):
 
 
 def _dispatch_export(client, payload, url=NEW_DATASET_URL):
-    """POST an export through the view. Returns the response and the chunk
-    payloads the view dispatched; the worker does not run."""
+    """POST an export through the view. Returns the response and the
+    ``(args, kwargs)`` of each chunk the view dispatched; the worker does not
+    run."""
     with (
         patch("tracer.views.dataset.process_spans_chunk_task") as mock_task,
         patch(
@@ -2061,7 +2065,8 @@ def _dispatch_export(client, payload, url=NEW_DATASET_URL):
     ):
         mock_task.delay.return_value = None
         response = client.post(url, payload, format="json")
-    return response, [call.args for call in mock_task.delay.call_args_list]
+    calls = mock_task.delay.call_args_list
+    return response, [(call.args, call.kwargs) for call in calls]
 
 
 def _cell_values(dataset_id):
@@ -2072,6 +2077,15 @@ def _cell_values(dataset_id):
         cell.column.name: cell.value
         for cell in Cell.objects.filter(dataset_id=dataset_id).select_related("column")
     }
+
+
+def _label_cells_by_row(dataset_id):
+    """The stored ``labels`` cell of each row of the dataset, in row order."""
+    from model_hub.models.develop_dataset import Cell
+
+    cells = Cell.objects.filter(dataset_id=dataset_id, column__name="labels")
+    values = cells.order_by("row__order").values_list("value", flat=True)
+    return [json.loads(value) for value in values]
 
 
 def _row_count(dataset_id):
@@ -2132,7 +2146,9 @@ def _star_label(project, name="quality"):
     )
 
 
-def _span_score(label, trace_id, span_id, value, *, project_id, annotator=None):
+def _span_score(
+    label, trace_id, span_id, value, *, project_id, annotator=None, organization=None
+):
     return Score.no_workspace_objects.create(
         source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
         observation_span_id=span_id,
@@ -2140,7 +2156,7 @@ def _span_score(label, trace_id, span_id, value, *, project_id, annotator=None):
         label=label,
         value=value,
         annotator=annotator,
-        organization=label.organization,
+        organization=organization or label.organization,
         workspace=label.workspace,
         tracer_project_id=project_id,
     )
@@ -2252,7 +2268,8 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
     ):
         """A time-filtered select-all exports a root span whose id another trace
         of the project and a sibling project also hold. Their later records, a
-        result with no eval config and a score with no project are left out.
+        result with no eval config and no linked Trace row, and a score with no
+        project are left out.
         With the child spans mapped as well, the one persisted row's cells hold
         only its own records and its own child."""
         trace_id = str(uuid.uuid4())
@@ -2296,7 +2313,8 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
             {"rating": 1},
             project_id=sibling.id,
         )
-        # No owner evidence: a result with no eval config, a score with no project.
+        # No owner evidence: a result with no eval config whose trace id has no
+        # Trace row, and a score with no project.
         _eval_result(None, trace_id, span_id, 0.5, eval_type_id="legacy_check")
         _span_score(
             _star_label(observe_project, name="legacy"),
@@ -2323,6 +2341,144 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         assert json.loads(cells["evals"]) == {"groundedness": _eval_cell(1.0)}
         assert json.loads(cells["labels"]) == {"quality": {"rating": 5}}
         assert [child["id"] for child in json.loads(cells["children"])] == [child_id]
+
+    def test_a_traceless_score_is_copied_only_from_the_exports_org_and_project(
+        self,
+        auth_client,
+        user,
+        organization,
+        workspace,
+        observe_project,
+        other_organization,
+        ch_seed,
+    ):
+        """A score that records no trace is copied to the row whose span id one
+        live trace of the project holds. Later ones recorded under another
+        organization (in the same workspace), another project or no project
+        are left out."""
+        trace_id = str(uuid.uuid4())
+        span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
+        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        label = _star_label(observe_project)
+        _span_score(
+            label,
+            None,
+            span_id,
+            {"rating": 4},
+            project_id=observe_project.id,
+            annotator=user,
+        )
+        # Recorded later, so each would replace the row's own value.
+        _span_score(
+            label,
+            None,
+            span_id,
+            {"rating": 1},
+            project_id=observe_project.id,
+            organization=other_organization,
+        )
+        sibling = _observe_project(organization, workspace)
+        _span_score(
+            _star_label(sibling), None, span_id, {"rating": 1}, project_id=sibling.id
+        )
+        _span_score(
+            _star_label(observe_project, name="legacy"),
+            None,
+            span_id,
+            {"rating": 3},
+            project_id=None,
+        )
+
+        payload = _export_body(observe_project, METRIC_COLUMNS, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        _run_dispatched(dispatched)
+
+        cells = _cell_values(get_result(response)["dataset_id"])
+        assert json.loads(cells["labels"]) == {"quality": {"rating": 4}}
+
+    def test_a_traceless_score_is_left_out_once_two_traces_hold_its_span(
+        self, auth_client, user, observe_project, ch_seed
+    ):
+        """A score that records no trace is copied while one live trace of the
+        project holds its span id. Once a second trace of the project holds
+        that span id too, the same chunk, which still exports one row for it,
+        leaves the score out."""
+        trace_id = str(uuid.uuid4())
+        span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
+        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        _span_score(
+            _star_label(observe_project),
+            None,
+            span_id,
+            {"rating": 4},
+            project_id=observe_project.id,
+            annotator=user,
+        )
+        payload = _export_body(observe_project, METRIC_COLUMNS, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        dataset_id = get_result(response)["dataset_id"]
+        _run_dispatched(dispatched)
+
+        ch_seed([ch_only_span_row(observe_project, str(uuid.uuid4()), span_id)])
+        _run_dispatched(dispatched)
+
+        assert _label_cells_by_row(dataset_id) == [{"quality": {"rating": 4}}, {}]
+
+    @pytest.mark.parametrize(
+        "linked_trace_in",
+        ["the_project", "another_project", "another_organization", "no_trace_row"],
+    )
+    def test_a_result_without_an_eval_config_is_owned_through_its_linked_trace(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observe_project,
+        eval_template,
+        other_organization,
+        other_user,
+        ch_seed,
+        linked_trace_in,
+    ):
+        """A result with no eval config, on the row's trace and span ids, is
+        copied when the Trace row it links to is in the exported project and
+        organization. It is left out when that Trace row is in another project
+        or organization, or when its trace id has no Trace row."""
+        trace_id = str(uuid.uuid4())
+        span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
+        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        owner = None
+        if linked_trace_in == "the_project":
+            owner = observe_project
+        elif linked_trace_in == "another_project":
+            owner = _observe_project(organization, workspace)
+        elif linked_trace_in == "another_organization":
+            foreign_workspace = Workspace.objects.create(
+                name=f"Foreign Workspace {uuid.uuid4().hex[:8]}",
+                organization=other_organization,
+                is_default=False,
+                is_active=True,
+                created_by=other_user,
+            )
+            owner = _observe_project(other_organization, foreign_workspace)
+        if owner is not None:
+            Trace.no_workspace_objects.create(id=uuid.UUID(trace_id), project=owner)
+        config = _eval_config(observe_project, eval_template)
+        _eval_result(config, trace_id, span_id, 1.0)
+        _eval_result(None, trace_id, span_id, 0.5, eval_type_id="imported")
+
+        payload = _export_body(observe_project, METRIC_COLUMNS, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        _run_dispatched(dispatched)
+
+        expected = {"groundedness": _eval_cell(1.0)}
+        if linked_trace_in == "the_project":
+            expected["imported"] = _eval_cell(0.5)
+        cells = _cell_values(get_result(response)["dataset_id"])
+        assert json.loads(cells["evals"]) == expected
 
 
 @pytest.mark.integration
@@ -2523,9 +2679,11 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         ch_seed,
         route,
     ):
-        """Both export routes dispatch the request's scope with every chunk. A
-        chunk without it is refused, and no scope is derived from the dataset;
-        the same chunk with its scope writes."""
+        """Both export routes dispatch the request's scope with every chunk, as
+        a keyword after the five positional arguments. A chunk without it, as
+        dispatched before the scope existed, is refused: it writes nothing, no
+        scope is derived from the dataset, and the column it maps shows Failed.
+        The same chunk with its scope writes."""
         trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
         if route == "new":
             url = NEW_DATASET_URL
@@ -2541,21 +2699,29 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         response, dispatched = _dispatch_export(auth_client, payload, url)
         assert response.status_code == status.HTTP_200_OK, response.json()
         dataset_id = get_result(response)["dataset_id"]
-        (chunk,) = dispatched
-        assert chunk[5] == {
-            "v": 1,
-            "organization_id": str(workspace.organization_id),
-            "workspace_id": str(workspace.id),
-            "org_wide": False,
-            "user_id": str(user.id),
+        ((args, kwargs),) = dispatched
+        assert len(args) == 5
+        assert kwargs == {
+            "scope": {
+                "v": 1,
+                "organization_id": str(workspace.organization_id),
+                "workspace_id": str(workspace.id),
+                "org_wide": False,
+                "user_id": str(user.id),
+            }
         }
 
         with pytest.raises(ApplicationError) as refused:
-            _run_dispatched([chunk[:5]])
+            _run_dispatched([(args, {})])
         assert refused.value.type == EXPORT_DENIED
         assert _row_count(dataset_id) == 0
+        assert _column_statuses(dataset_id)["input"] == StatusType.FAILED.value
+        # The scope is never taken from a sixth positional argument.
+        with pytest.raises(TypeError):
+            _run_dispatched([((*args, kwargs["scope"]), {})])
+        assert _row_count(dataset_id) == 0
 
-        _run_dispatched([chunk])
+        _run_dispatched([(args, kwargs)])
         assert _row_count(dataset_id) == 1
 
     def test_without_a_workspace_only_the_organization_wide_grant_exports(
@@ -2597,7 +2763,7 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
         response, dispatched = _dispatch_export(owner_client, payload)
         assert response.status_code == status.HTTP_200_OK, response.json()
-        assert dispatched[0][5]["org_wide"] is True
+        assert dispatched[0][1]["scope"]["org_wide"] is True
         dataset_id = get_result(response)["dataset_id"]
         _run_dispatched(dispatched)
         assert _row_count(dataset_id) == 1
