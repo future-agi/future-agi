@@ -80831,6 +80831,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/DesignUnsupported",
           },
         },
+        untestable_rules: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DesignUntestableRule",
+          },
+          default: [],
+        },
         edits: {
           type: "array",
           items: {
@@ -91946,7 +91953,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReleaseCustomizeRequest: {
-      required: ["suite_id", "name", "change", "idempotency_key"],
+      required: ["suite_id", "name", "idempotency_key"],
       type: "object",
       properties: {
         suite_id: {
@@ -91964,8 +91971,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Change",
           description: "What should change in the copy, in the person's words.",
           type: "string",
+          default: "",
           maxLength: 4000,
-          minLength: 1,
+        },
+        source_selection: {
+          $ref: "#/definitions/HarnessDesignSourceSelection",
         },
         idempotency_key: {
           title: "Idempotency key",
@@ -108040,6 +108050,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Trials",
           type: "integer",
           default: 1,
+          maximum: 20,
+          minimum: 1,
         },
         policy: {
           $ref: "#/definitions/RlPolicy",
@@ -136408,6 +136420,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DesignUntestableRule: {
+      required: ["text", "reason"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          default: "",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        removed: {
+          title: "Removed",
+          type: "boolean",
+          default: false,
+        },
+      },
+      "x-nullable": true,
+    },
     DesignUseCase: {
       required: ["id", "text", "source", "removed", "planned_scenarios"],
       type: "object",
@@ -145923,6 +145961,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             $ref: "#/definitions/HarnessEnvironmentContractItem",
+          },
+          "x-nullable": true,
+        },
+        untestable_rules: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DesignUntestableRule",
           },
           "x-nullable": true,
         },

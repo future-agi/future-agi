@@ -925,6 +925,13 @@ class HarnessEnvironmentWorkerSerializer(serializers.Serializer):
     process = serializers.CharField(required=False, allow_blank=True)
 
 
+class DesignUntestableRuleSerializer(serializers.Serializer):
+    id = serializers.CharField(allow_blank=True, required=False, default="")
+    text = serializers.CharField()
+    reason = serializers.CharField(allow_blank=True)
+    removed = serializers.BooleanField(required=False, default=False)
+
+
 class HarnessEnvironmentContractSerializer(serializers.Serializer):
     """The agent contract as ALK wrote it, passed through, plus how it was built.
 
@@ -964,6 +971,9 @@ class HarnessEnvironmentContractSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, allow_null=True
     )
     hard_constraint_details = HarnessEnvironmentContractItemSerializer(
+        many=True, required=False, allow_null=True
+    )
+    untestable_rules = DesignUntestableRuleSerializer(
         many=True, required=False, allow_null=True
     )
     runtime = serializers.JSONField(required=False, allow_null=True)

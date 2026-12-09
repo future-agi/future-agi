@@ -204271,6 +204271,35 @@
             },
             "x-nullable": true
         },
+        "DesignUntestableRule": {
+            "required": [
+                "text",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "default": ""
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "removed": {
+                    "title": "Removed",
+                    "type": "boolean",
+                    "default": false
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessEnvironmentSchemaColumn": {
             "required": [
                 "name",
@@ -205212,6 +205241,13 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/HarnessEnvironmentContractItem"
+                    },
+                    "x-nullable": true
+                },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
                     },
                     "x-nullable": true
                 },
@@ -207137,6 +207173,13 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/HarnessEnvironmentContractItem"
+                    },
+                    "x-nullable": true
+                },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
                     },
                     "x-nullable": true
                 },
@@ -215088,6 +215131,13 @@
                     "items": {
                         "$ref": "#/definitions/DesignUnsupported"
                     }
+                },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
+                    },
+                    "default": []
                 },
                 "edits": {
                     "type": "array",
@@ -226719,7 +226769,6 @@
             "required": [
                 "suite_id",
                 "name",
-                "change",
                 "idempotency_key"
             ],
             "type": "object",
@@ -226739,8 +226788,11 @@
                     "title": "Change",
                     "description": "What should change in the copy, in the person's words.",
                     "type": "string",
-                    "maxLength": 4000,
-                    "minLength": 1
+                    "default": "",
+                    "maxLength": 4000
+                },
+                "source_selection": {
+                    "$ref": "#/definitions/HarnessDesignSourceSelection"
                 },
                 "idempotency_key": {
                     "title": "Idempotency key",
@@ -230654,7 +230706,9 @@
                 "trials": {
                     "title": "Trials",
                     "type": "integer",
-                    "default": 1
+                    "default": 1,
+                    "maximum": 20,
+                    "minimum": 1
                 },
                 "policy": {
                     "$ref": "#/definitions/RlPolicy"
