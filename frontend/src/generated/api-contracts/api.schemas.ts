@@ -42987,24 +42987,6 @@ export interface RlEvaluationApi {
   ended_at: string;
 }
 
-export interface RlPolicyApi {
-  /** @minLength 1 */
-  base_url: string;
-  /** @minLength 1 */
-  api_key: string;
-}
-
-export interface RlRunRequestApi {
-  env_name?: string;
-  task_specs?: string[];
-  /**
-   * @minimum 1
-   * @maximum 20
-   */
-  trials?: number;
-  policy: RlPolicyApi;
-}
-
 export interface RlPolicyViewApi {
   /** @minLength 1 */
   base_url: string;
@@ -43022,6 +43004,28 @@ export interface RlRunApi {
   policy: RlPolicyViewApi;
   /** @minLength 1 */
   state: string;
+}
+
+export interface RlRunsApi {
+  runs: RlRunApi[];
+}
+
+export interface RlPolicyApi {
+  /** @minLength 1 */
+  base_url: string;
+  /** @minLength 1 */
+  api_key: string;
+}
+
+export interface RlRunRequestApi {
+  env_name?: string;
+  task_specs?: string[];
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  trials?: number;
+  policy: RlPolicyApi;
 }
 
 export interface RlProvenanceApi {
@@ -43053,10 +43057,15 @@ export interface RlEpisodeGradingApi {
   observations: RlObservationsApi;
 }
 
+export type RlTranscriptLineApiToolCallsItem = { [key: string]: unknown };
+
 export interface RlTranscriptLineApi {
   /** @minLength 1 */
   role: string;
   content: string;
+  /** @minLength 1 */
+  kind?: string;
+  tool_calls?: RlTranscriptLineApiToolCallsItem[];
 }
 
 export interface RlEpisodeApi {
@@ -43064,6 +43073,7 @@ export interface RlEpisodeApi {
   /** @minLength 1 */
   task_spec: string;
   trial_index: number;
+  attempt_number: number;
   finished: boolean;
   reward: number;
   grading: RlEpisodeGradingApi;
@@ -67526,6 +67536,24 @@ export type SimulateApiPersonasWorkspacePersonas200 = {
   next?: string;
   previous?: string;
   results: PersonaApi[];
+};
+
+export type SimulateApiRlV1RunsListParams = {
+  env_name?: string;
+};
+
+export type SimulateApiRlV1RunsEpisodesListParams = {
+  finished?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   */
+  offset?: number;
+  include_tool_calls?: boolean;
 };
 
 export type SimulateApiRunTestsListParams = {

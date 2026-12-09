@@ -22,10 +22,16 @@ class RlRunRequestSerializer(serializers.Serializer):
 
     env_name = serializers.CharField(required=False, allow_blank=True)
     task_specs = serializers.ListField(
-        child=serializers.CharField(), required=False, allow_null=True
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+        allow_empty=False,
+        error_messages={
+            "empty": "task_specs must be non-empty, or omit it to run the whole train split."
+        },
     )
     trials = serializers.IntegerField(
-        required=False, default=1, min_value=1, max_value=20
+        required=False, default=1, min_value=1, max_value=100
     )
     policy = RlPolicySerializer()
 
@@ -43,6 +49,14 @@ class RlRunSerializer(serializers.Serializer):
     episodes = serializers.IntegerField()
     policy = RlPolicyViewSerializer()
     state = serializers.CharField()
+
+
+class RlRunsQuerySerializer(serializers.Serializer):
+    env_name = serializers.CharField(required=False, allow_blank=True)
+
+
+class RlRunsSerializer(serializers.Serializer):
+    runs = RlRunSerializer(many=True)
 
 
 class RlReleaseRefSerializer(serializers.Serializer):
@@ -75,17 +89,29 @@ class RlEpisodeGradingSerializer(serializers.Serializer):
 class RlTranscriptLineSerializer(serializers.Serializer):
     role = serializers.CharField()
     content = serializers.CharField(allow_blank=True)
+    kind = serializers.CharField(required=False)
+    tool_calls = serializers.ListField(child=serializers.JSONField(), required=False)
 
 
 class RlEpisodeSerializer(serializers.Serializer):
     episode_id = serializers.UUIDField()
     task_spec = serializers.CharField()
     trial_index = serializers.IntegerField()
+    attempt_number = serializers.IntegerField(allow_null=True)
     finished = serializers.BooleanField()
     reward = serializers.FloatField(allow_null=True)
     grading = RlEpisodeGradingSerializer(allow_null=True)
     transcript = RlTranscriptLineSerializer(many=True, allow_null=True)
     policy_calls = serializers.IntegerField(allow_null=True)
+
+
+class RlRunEpisodesQuerySerializer(serializers.Serializer):
+    finished = serializers.BooleanField(required=False, allow_null=True, default=None)
+    limit = serializers.IntegerField(
+        required=False, min_value=1, max_value=500, allow_null=True, default=None
+    )
+    offset = serializers.IntegerField(required=False, min_value=0, default=0)
+    include_tool_calls = serializers.BooleanField(required=False, default=False)
 
 
 class RlRunEpisodesSerializer(RlRunSerializer):

@@ -46467,6 +46467,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     "/simulate/api/rl/v1/runs/": {
+      get: {
+        operationId: "simulate_api_rl_v1_runs_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          env_name: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlRuns",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
       post: {
         operationId: "simulate_api_rl_v1_runs_create",
         runtimeRequestValidation: true,
@@ -46488,13 +46510,62 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/rl/v1/runs/{run_id}/cancel/": {
+      post: {
+        operationId: "simulate_api_rl_v1_runs_cancel_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/rl/v1/runs/{run_id}/episodes/": {
       get: {
         operationId: "simulate_api_rl_v1_runs_episodes_list",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          finished: {
+            required: false,
+            schema: {
+              type: "boolean",
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 500,
+            },
+          },
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          include_tool_calls: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/RlRunEpisodes",
@@ -108040,11 +108111,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Trials",
           type: "integer",
           default: 1,
-          maximum: 20,
+          maximum: 100,
           minimum: 1,
         },
         policy: {
           $ref: "#/definitions/RlPolicy",
+        },
+      },
+    },
+    RlRuns: {
+      required: ["runs"],
+      type: "object",
+      properties: {
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlRun",
+          },
         },
       },
     },
@@ -157946,6 +158029,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "episode_id",
         "task_spec",
         "trial_index",
+        "attempt_number",
         "finished",
         "reward",
         "grading",
@@ -157967,6 +158051,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         trial_index: {
           title: "Trial index",
           type: "integer",
+        },
+        attempt_number: {
+          title: "Attempt number",
+          type: "integer",
+          "x-nullable": true,
         },
         finished: {
           title: "Finished",
@@ -189460,6 +189549,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         content: {
           title: "Content",
           type: "string",
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        tool_calls: {
+          type: "array",
+          items: {
+            type: "object",
+          },
         },
       },
       "x-nullable": true,

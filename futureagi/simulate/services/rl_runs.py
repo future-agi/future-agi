@@ -232,6 +232,7 @@ def start_run(
             scenario_keys=list(task_specs or []),
             split=TaskSplit.TRAIN,
             trials=trials,
+            max_trials=100,
             idempotency_key=f"rl-run:{idempotency_key or uuid.uuid4()}",
             picks=VersionPicks(
                 environment_version_id=lock.environment_version_id,
@@ -439,13 +440,16 @@ def _observations(body: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
+def _episode(
+    run: HostedHarnessJob, execution, *, include_tool_calls: bool = False
+) -> dict[str, Any]:
     task = execution.source_scenario.scenario_key
     receipt = getattr(execution, "receipt", None)
     episode: dict[str, Any] = {
         "episode_id": str(execution.call_execution_id),
         "task_spec": task,
         "trial_index": execution.trial_index,
+        "attempt_number": None,
         "finished": receipt is not None,
         "reward": None,
         "grading": None,
@@ -469,9 +473,19 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
         # The platform lost this attempt and the run will play it again: no result yet.
         episode["finished"] = False
         return episode
+    raw_attempt = body.get("scenario_attempt")
+    attempt_number = (
+        raw_attempt
+        if isinstance(raw_attempt, int)
+        and not isinstance(raw_attempt, bool)
+        and raw_attempt >= 1
+        else None
+    )
     policy_calls = call.get("policy_calls")
-    value, code = reward(receipt.status, policy_calls, call.get("reward_definition"))
+    reward_definition = call.get("reward_definition")
+    value, code = reward(receipt.status, policy_calls, reward_definition)
     episode.update(
+        attempt_number=attempt_number,
         reward=value,
         policy_calls=policy_calls,
         grading={
@@ -479,17 +493,19 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
             "status": receipt.status,
             "code": code or failure.get("code"),
             "detail": failure.get("message") or body.get("reason"),
-            "reward_definition": REWARD_DEFINITION,
+            "reward_definition": reward_definition or REWARD_DEFINITION,
             "provenance": _provenance(run, task),
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
         },
-        transcript=_transcript(execution.call_execution),
+        transcript=_transcript(
+            execution.call_execution, include_tool_calls=include_tool_calls
+        ),
     )
     return episode
 
 
-def _transcript(call) -> list[dict[str, Any]]:
+def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any]]:
     """The episode's conversation. A hosted chat run stores it as chat messages, one row per
     exchange with each turn in ``content``; a spoken one as transcript lines."""
     lines = [
@@ -498,16 +514,51 @@ def _transcript(call) -> list[dict[str, Any]]:
     ]
     if lines:
         return lines
-    return [
-        {"role": item.get("role") or row.role, "content": item.get("content") or ""}
-        for row in call.chat_messages.all()
-        for item in (row.content or [])
-        if isinstance(item, dict)
-        and item.get("kind") not in ("tool_calls", "tool_call_result")
-    ]
+    out: list[dict[str, Any]] = []
+    for row in call.chat_messages.all():
+        saw_tool_calls = False
+        for item in row.content or []:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("kind")
+            if not include_tool_calls and kind in ("tool_calls", "tool_call_result"):
+                continue
+            entry: dict[str, Any] = {
+                "role": item.get("role") or row.role,
+                "content": item.get("content") or "",
+            }
+            if include_tool_calls:
+                if kind:
+                    entry["kind"] = kind
+                if item.get("tool_calls") is not None:
+                    entry["tool_calls"] = item.get("tool_calls")
+                if kind == "tool_calls":
+                    saw_tool_calls = True
+            out.append(entry)
+        if (
+            include_tool_calls
+            and not saw_tool_calls
+            and getattr(row, "tool_calls", None)
+        ):
+            out.append(
+                {
+                    "role": row.role,
+                    "content": "",
+                    "kind": "tool_calls",
+                    "tool_calls": row.tool_calls,
+                }
+            )
+    return out
 
 
-def episodes(run: HostedHarnessJob) -> list[dict[str, Any]]:
+def episodes(
+    run: HostedHarnessJob,
+    *,
+    finished: bool | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+    include_tool_calls: bool = False,
+) -> list[dict[str, Any]]:
     executions = (
         run.scenario_executions.select_related(
             "source_scenario", "receipt", "call_execution"
@@ -522,13 +573,23 @@ def episodes(run: HostedHarnessJob) -> list[dict[str, Any]]:
             Prefetch(
                 "call_execution__chat_messages",
                 queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
-                    "call_execution_id", "role", "content", "created_at"
+                    "call_execution_id", "role", "content", "tool_calls", "created_at"
                 ),
             ),
         )
         .order_by("source_scenario__scenario_key", "trial_index")
     )
-    return [_episode(run, execution) for execution in executions]
+    items = [
+        _episode(run, execution, include_tool_calls=include_tool_calls)
+        for execution in executions
+    ]
+    if finished is not None:
+        items = [item for item in items if item["finished"] is finished]
+    if offset:
+        items = items[offset:]
+    if limit is not None:
+        items = items[:limit]
+    return items
 
 
 # --- the attempts list and stopping runs -----------------------------------------------------
@@ -538,6 +599,48 @@ def _path_b_runs():
     return HostedHarnessJob.no_workspace_objects.filter(
         split=TaskSplit.TRAIN, payload__metadata__has_key="policy_endpoint"
     )
+
+
+def runs_of(
+    request, env_name: str | None = None, *, limit: int = 100
+) -> list[dict[str, Any]]:
+    """The caller's path-B runs, newest first; ``env_name`` limits them to one environment."""
+    runs = (
+        rl_sessions.rl_scope(
+            request,
+            _path_b_runs(),
+            "locked_version__environment_id",
+        )
+        .select_related("locked_version__environment")
+        .order_by("-created_at")
+    )
+    rows: list[dict[str, Any]] = []
+    for run in runs:
+        if run.locked_version is None:
+            continue
+        if env_name and environment_name(run.locked_version.environment) != env_name:
+            continue
+        rows.append(run_view(run))
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
+    """Request cancellation of a path-B run; idempotent if already cancelling or terminal."""
+    from simulate.services.hosted_harness import (
+        RL_TRAINER_CANCELLED_REASON,
+        request_cancellation,
+    )
+    from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+    run = request_cancellation(run, RL_TRAINER_CANCELLED_REASON)
+    if run.state not in TERMINAL_JOB_STATES:
+        try:
+            cancel_hosted_harness_gateway_workflow(str(run.id))
+        except Exception:
+            logger.exception("rl_run_cancel_signal_failed", run_id=str(run.id))
+    return run
 
 
 def _stoppable_runs():
@@ -704,11 +807,13 @@ __all__ = [
     "POLICY_SECRET_PURPOSE",
     "REWARD_DEFINITION",
     "REWARD_DEFINITION_MISMATCH",
+    "cancel_run",
     "episodes",
     "forget_ended_policy_keys",
     "policy_launch",
     "reward",
     "run_of",
     "run_view",
+    "runs_of",
     "start_run",
 ]

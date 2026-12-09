@@ -102629,11 +102629,35 @@ export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
 });
 
 /**
- * Start a train-split run whose agent calls the trainer's model; the split is not a field.
+ * List or start train-split runs whose agent calls the trainer's model; the split is not a field.
+ */
+export const SimulateApiRlV1RunsListQueryParams = zod.object({
+  env_name: zod.string().optional(),
+});
+
+export const SimulateApiRlV1RunsListResponse = zod.object({
+  runs: zod.array(
+    zod.object({
+      run_id: zod.string().uuid(),
+      env_name: zod.string().min(1),
+      split: zod.string().min(1),
+      task_specs: zod.array(zod.string().min(1)),
+      trials: zod.number(),
+      episodes: zod.number(),
+      policy: zod.object({
+        base_url: zod.string().min(1),
+      }),
+      state: zod.string().min(1),
+    }),
+  ),
+});
+
+/**
+ * List or start train-split runs whose agent calls the trainer's model; the split is not a field.
  */
 
 export const simulateApiRlV1RunsCreateBodyTrialsDefault = 1;
-export const simulateApiRlV1RunsCreateBodyTrialsMax = 20;
+export const simulateApiRlV1RunsCreateBodyTrialsMax = 100;
 
 export const SimulateApiRlV1RunsCreateBody = zod.object({
   env_name: zod.string().optional(),
@@ -102662,8 +102686,54 @@ export const SimulateApiRlV1RunsCreateResponse = zod.object({
   state: zod.string().min(1),
 });
 
+/**
+ * Cancel a live path-B run; idempotent if already cancelling or terminal.
+ */
+export const SimulateApiRlV1RunsCancelCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const SimulateApiRlV1RunsCancelCreateBody = zod.object({});
+
+export const SimulateApiRlV1RunsCancelCreateResponse = zod.object({
+  run_id: zod.string().uuid(),
+  env_name: zod.string().min(1),
+  split: zod.string().min(1),
+  task_specs: zod.array(zod.string().min(1)),
+  trials: zod.number(),
+  episodes: zod.number(),
+  policy: zod.object({
+    base_url: zod.string().min(1),
+  }),
+  state: zod.string().min(1),
+});
+
 export const SimulateApiRlV1RunsEpisodesListParams = zod.object({
   run_id: zod.string(),
+});
+
+export const simulateApiRlV1RunsEpisodesListQueryLimitMax = 500;
+
+export const simulateApiRlV1RunsEpisodesListQueryOffsetDefault = 0;
+export const simulateApiRlV1RunsEpisodesListQueryOffsetMin = 0;
+
+export const simulateApiRlV1RunsEpisodesListQueryIncludeToolCallsDefault =
+  false;
+
+export const SimulateApiRlV1RunsEpisodesListQueryParams = zod.object({
+  finished: zod.boolean().optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlV1RunsEpisodesListQueryLimitMax)
+    .optional(),
+  offset: zod
+    .number()
+    .min(simulateApiRlV1RunsEpisodesListQueryOffsetMin)
+    .default(simulateApiRlV1RunsEpisodesListQueryOffsetDefault),
+  include_tool_calls: zod
+    .boolean()
+    .default(simulateApiRlV1RunsEpisodesListQueryIncludeToolCallsDefault),
 });
 
 export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
@@ -102677,6 +102747,7 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
       episode_id: zod.string().uuid(),
       task_spec: zod.string().min(1),
       trial_index: zod.number(),
+      attempt_number: zod.number(),
       finished: zod.boolean(),
       reward: zod.number(),
       grading: zod.object({
@@ -102705,6 +102776,8 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
         zod.object({
           role: zod.string().min(1),
           content: zod.string(),
+          kind: zod.string().min(1).optional(),
+          tool_calls: zod.array(zod.object({}).passthrough()).optional(),
         }),
       ),
       policy_calls: zod.number(),

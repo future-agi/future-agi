@@ -50,6 +50,7 @@ from simulate.views.rl_front_door import (
     RlAccessView,
     RlEvaluationsView,
     RlEvaluationView,
+    RunCancelView,
     RunEpisodesView,
     RunsView,
     SessionsView,
@@ -415,6 +416,11 @@ urlpatterns = [
         _RL + r"evaluations/(?P<evaluation_id>[^/]+)/?$",
         RlEvaluationView.as_view(),
         name="rl-evaluation",
+    ),
+    re_path(
+        _RL + r"runs/(?P<run_id>[^/]+)/cancel/?$",
+        RunCancelView.as_view(),
+        name="rl-run-cancel",
     ),
     re_path(
         _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",

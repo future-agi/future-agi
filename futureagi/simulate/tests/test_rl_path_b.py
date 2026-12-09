@@ -432,6 +432,7 @@ def _receipt(
     failure=None,
     reward_definition=None,
     sub_goals=(),
+    scenario_attempt=None,
 ):
     call = None
     if status != "skipped":
@@ -466,6 +467,11 @@ def _receipt(
             "failure": failure,
             "sub_goals": list(sub_goals),
             **({"reason": "not run"} if status == "skipped" else {}),
+            **(
+                {"scenario_attempt": scenario_attempt}
+                if scenario_attempt is not None
+                else {}
+            ),
         },
     )
 
@@ -813,6 +819,11 @@ def test_a_receipt_scored_under_another_reward_definition_earns_no_reward(
         # A receipt from before ALK stamped its definition keeps today's mapping.
         (1.0, None),
     ]
+    assert [one["grading"]["reward_definition"] for one in episodes] == [
+        "futureagi.reward.v2",
+        rl_runs.REWARD_DEFINITION,
+        rl_runs.REWARD_DEFINITION,
+    ]
 
 
 def test_reading_episodes_costs_the_same_queries_however_many_there_are(
@@ -922,7 +933,10 @@ def test_the_sweep_forgets_the_keys_of_ended_runs_only(trainer, chat_agent, star
     "body,code",
     [
         ({"trials": "many"}, "trials_invalid"),
+        ({"trials": 0}, "trials_invalid"),
+        ({"trials": 101}, "trials_invalid"),
         ({"task_specs": "one-task"}, "task_specs_invalid"),
+        ({"task_specs": []}, "task_specs_invalid"),
         ({"policy": {**POLICY, "api_key": "  "}}, "policy_invalid"),
     ],
 )
@@ -933,6 +947,22 @@ def test_a_malformed_run_request_is_refused_with_its_fields_code(
 
     assert (response.status_code, response.json()["error"]) == (400, code)
     assert not _stored_keys().exists()
+
+
+def test_null_task_specs_runs_whole_train_split_and_trials_100_is_accepted(
+    trainer, chat_agent, started
+):
+    whole = _start(trainer, {"task_specs": None})
+    assert whole.status_code == 201, whole.content
+    assert sorted(whole.json()["task_specs"]) == _train_tasks(chat_agent)
+
+    hundred = _start(
+        trainer, {"task_specs": _train_tasks(chat_agent)[:1], "trials": 100}
+    )
+    assert hundred.status_code == 201, hundred.content
+    body = hundred.json()
+    assert body["trials"] == 100
+    assert body["episodes"] == 100
 
 
 # --- what the sandbox gets -------------------------------------------------------------------
@@ -1128,3 +1158,229 @@ def test_out_of_credits_never_starts_a_run(trainer, chat_agent, started, monkeyp
         payload__metadata__has_key="policy_endpoint"
     ).exists()
     assert not _stored_keys().exists()
+
+
+# --- WS-3 Path B hardening: attempt_number, cancel, list runs, episode filters -------------
+
+
+def test_episode_attempt_number_reflects_scenario_attempt_and_none_when_unfinished(
+    trainer, chat_agent, started
+):
+    response = _start(
+        trainer, {"trials": 4, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    # Job attempt_number=2 on the sandbox attempt; episode attempt_number must read
+    # receipt.body["scenario_attempt"], not receipt.attempt_number.
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    attempt.attempt_number = 2
+    attempt.save(update_fields=["attempt_number"])
+    executions = list(run.scenario_executions.order_by("trial_index"))
+    _receipt(run, attempt, executions[0], "passed", policy_calls=1, scenario_attempt=1)
+    _receipt(run, attempt, executions[1], "failed", policy_calls=1, scenario_attempt=2)
+    _receipt(
+        run,
+        attempt,
+        executions[2],
+        "errored",
+        failure={
+            "domain": "infrastructure",
+            "code": "sandbox_disappeared",
+            "message": "gone",
+        },
+        scenario_attempt=1,
+    )
+
+    episodes = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"]
+
+    assert [(one["finished"], one["attempt_number"]) for one in episodes] == [
+        (True, 1),
+        (True, 2),
+        # Platform-lost non-terminal episode is unfinished and exposes attempt_number=None.
+        (False, None),
+        (False, None),
+    ]
+
+
+def test_cancel_run_transitions_state_signals_temporal_and_is_idempotent(
+    trainer, chat_agent, started, monkeypatch
+):
+    cancelled_workflows = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        lambda job_id: cancelled_workflows.append(job_id),
+    )
+    run_id = _start(trainer).json()["run_id"]
+
+    response = trainer.post(f"{BASE}/runs/{run_id}/cancel")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert body["run_id"] == run_id
+    assert body["state"] == HostedHarnessJob.State.CLEANING_UP
+    assert cancelled_workflows == [run_id]
+    run = HostedHarnessJob.no_workspace_objects.get(id=run_id)
+    assert run.cancel_reason == "trainer_cancelled"
+
+    # Terminal runs return 200 without re-signaling Temporal.
+    HostedHarnessJob.no_workspace_objects.filter(id=run_id).update(
+        state=HostedHarnessJob.State.CANCELED
+    )
+    cancelled_workflows.clear()
+    again = trainer.post(f"{BASE}/runs/{run_id}/cancel")
+
+    assert again.status_code == 200
+    assert again.json()["state"] == HostedHarnessJob.State.CANCELED
+    assert cancelled_workflows == []
+
+
+def test_cancel_run_enforces_org_path_b_and_env_scoping(
+    trainer, chat_agent, started, user, workspace
+):
+    run_id = _start(trainer).json()["run_id"]
+    ordinary, _ = create_selected_harness_run(
+        chat_agent.environment,
+        scenario_keys=_train_tasks(chat_agent)[:1],
+        trials=1,
+        idempotency_key="ordinary-for-cancel",
+        split="train",
+    )
+    assert _tenant().post(f"{BASE}/runs/{run_id}/cancel").status_code == 404
+    assert trainer.post(f"{BASE}/runs/{ordinary.id}/cancel").status_code == 404
+
+    key = _key(workspace.organization, workspace, user, "rl_trainer")
+    key.simulation_environment_id = uuid.uuid4()
+    key.save(update_fields=["simulation_environment_id"])
+    client = _Client()
+    client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+    assert client.post(f"{BASE}/runs/{run_id}/cancel").status_code == 404
+
+
+def test_list_runs_returns_scoped_path_b_runs_newest_first_with_env_filter(
+    trainer, chat_agent, started, user, workspace, storage
+):
+    other_env = _environment(user, workspace, storage, key="other")
+    _suite(other_env, _scenarios(12))
+    lock_version(
+        other_env,
+        environment_version_id=other_env.environment_version_id,
+        suite_version_id=other_env.suite_version_id,
+        user=user,
+    )
+    other_lock = HarnessLockedVersion.no_workspace_objects.get(environment=other_env)
+    _chat(other_lock, "other-bot")
+
+    # Non-Path-B run must be excluded.
+    create_selected_harness_run(
+        chat_agent.environment,
+        scenario_keys=_train_tasks(chat_agent)[:1],
+        trials=1,
+        idempotency_key="non-path-b-run",
+        split="train",
+    )
+    first_id = _start(trainer, {"env_name": ENV}).json()["run_id"]
+    second_id = _start(trainer, {"env_name": "other-bot"}).json()["run_id"]
+
+    all_runs = trainer.get(f"{BASE}/runs")
+    assert all_runs.status_code == 200, all_runs.content
+    assert [r["run_id"] for r in all_runs.json()["runs"]] == [second_id, first_id]
+
+    filtered = trainer.get(f"{BASE}/runs?env_name=other-bot")
+    assert filtered.status_code == 200
+    assert [r["run_id"] for r in filtered.json()["runs"]] == [second_id]
+
+    # Cross-org trainer sees none of this org's runs.
+    assert _tenant().get(f"{BASE}/runs").json()["runs"] == []
+
+    # Env-bound key sees only its bound environment's runs.
+    key = _key(workspace.organization, workspace, user, "rl_trainer")
+    key.simulation_environment_id = chat_agent.environment_id
+    key.save(update_fields=["simulation_environment_id"])
+    bound = _Client()
+    bound.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+    assert [r["run_id"] for r in bound.get(f"{BASE}/runs").json()["runs"]] == [first_id]
+
+
+def test_episodes_query_filters_pagination_and_include_tool_calls(trainer, finished):
+    from simulate.models.chat_message import ChatMessageModel
+
+    run, executions = finished
+    attempt = run.attempts.order_by("attempt_number").first()
+    # Mark execution[5] as platform-lost while run is non-terminal -> finished=False.
+    _receipt(
+        run,
+        attempt,
+        executions[5],
+        "errored",
+        failure={
+            "domain": "infrastructure",
+            "code": "sandbox_disappeared",
+            "message": "gone",
+        },
+    )
+    call = executions[1].call_execution
+    ChatMessageModel.objects.create(
+        call_execution=call,
+        role="assistant",
+        messages=["", "Done."],
+        content=[
+            {
+                "role": "assistant",
+                "content": "",
+                "kind": "tool_calls",
+                "tool_calls": [{"name": "refund"}],
+            },
+            {"role": "tool", "content": '{"ok": true}', "kind": "tool_call_result"},
+            {"role": "assistant", "content": "Done."},
+        ],
+        session_id=f"alk-chat-{call.id}",
+        organization=run.organization,
+        workspace=run.workspace,
+    )
+
+    finished_only = trainer.get(f"{BASE}/runs/{run.id}/episodes?finished=true")
+    assert finished_only.status_code == 200
+    assert len(finished_only.json()["episodes"]) == 5
+    assert all(ep["finished"] for ep in finished_only.json()["episodes"])
+
+    unfinished_only = trainer.get(f"{BASE}/runs/{run.id}/episodes?finished=false")
+    assert unfinished_only.status_code == 200
+    assert [ep["episode_id"] for ep in unfinished_only.json()["episodes"]] == [
+        str(executions[5].call_execution_id)
+    ]
+
+    paged = trainer.get(f"{BASE}/runs/{run.id}/episodes?finished=true&offset=1&limit=2")
+    assert paged.status_code == 200
+    assert [ep["episode_id"] for ep in paged.json()["episodes"]] == [
+        str(executions[1].call_execution_id),
+        str(executions[2].call_execution_id),
+    ]
+
+    # Default omits tool calls; include_tool_calls=true includes them.
+    default_ep1 = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"][1]
+    assert default_ep1["transcript"] == [{"role": "assistant", "content": "Done."}]
+
+    with_tools_ep1 = trainer.get(
+        f"{BASE}/runs/{run.id}/episodes?include_tool_calls=true"
+    ).json()["episodes"][1]
+    assert with_tools_ep1["transcript"] == [
+        {
+            "role": "assistant",
+            "content": "",
+            "kind": "tool_calls",
+            "tool_calls": [{"name": "refund"}],
+        },
+        {
+            "role": "tool",
+            "content": '{"ok": true}',
+            "kind": "tool_call_result",
+        },
+        {"role": "assistant", "content": "Done."},
+    ]
+
+    # Invalid query params return 400.
+    assert (
+        trainer.get(f"{BASE}/runs/{run.id}/episodes?finished=maybe").status_code == 400
+    )
+    assert trainer.get(f"{BASE}/runs/{run.id}/episodes?limit=0").status_code == 400
+    assert trainer.get(f"{BASE}/runs/{run.id}/episodes?offset=-1").status_code == 400
