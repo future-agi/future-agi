@@ -935,6 +935,7 @@ const TraceDetailDrawerV2 = ({
   const sharedTrace = useSharedIssueTrace(
     sharedToken,
     open && sharedToken ? traceId : null,
+    ...(activeClusterId ? [{ clusterId: activeClusterId }] : []),
   );
   const {
     data: traceData,
@@ -1784,10 +1785,14 @@ const TraceDetailDrawerV2 = ({
                     setSelectedSpanId(target.origin_span_id);
                   }
                 }}
-                onOpenIssue={(cid) => {
-                  onClose?.();
-                  navigate(paths.dashboard.errorFeed.detail(cid));
-                }}
+                onOpenIssue={
+                  readOnly || sharedToken
+                    ? undefined
+                    : (cid) => {
+                        onClose?.();
+                        navigate(paths.dashboard.errorFeed.detail(cid));
+                      }
+                }
                 traceSummary={summary}
                 summaryRootSpanId={rootSpanId}
               />

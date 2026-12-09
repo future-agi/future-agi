@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Box,
   Button,
@@ -1119,8 +1119,25 @@ const EVAL_TYPE_MAP = {
 };
 
 export default function ErrorMetadataPanel({ error }) {
-  const [severity, setSeverityLocal] = useState(error?.severity ?? "high");
-  const [assignee, setAssigneeLocal] = useState(error?.assignees?.[0] ?? null);
+  const errorSeverity = error?.severity ?? "high";
+  const errorAssignee = error?.assignees?.[0] ?? null;
+  const [severity, setSeverityLocal] = useState(errorSeverity);
+  const [assignee, setAssigneeLocal] = useState(errorAssignee);
+  const [relatedOpen, setRelatedOpen] = useState(false);
+  const [idCopied, setIdCopied] = useState(false);
+
+  useEffect(() => {
+    setSeverityLocal(errorSeverity);
+  }, [error?.cluster_id, errorSeverity]);
+
+  useEffect(() => {
+    setAssigneeLocal(errorAssignee);
+  }, [error?.cluster_id, errorAssignee]);
+
+  useEffect(() => {
+    setRelatedOpen(false);
+    setIdCopied(false);
+  }, [error?.cluster_id]);
   // Use the live active org (matches the X-Organization-Id header) instead of
   // the cached user.organization.id, which can drift and 404 the members
   // request (TH-6156).
@@ -1169,10 +1186,24 @@ export default function ErrorMetadataPanel({ error }) {
   const effectiveTraceId =
     selectedTraceId ?? sidebar?.ai_metadata?.trace_id ?? null;
 
-  const [relatedOpen, setRelatedOpen] = useState(false);
-  const [idCopied, setIdCopied] = useState(false);
-
   if (!error) return null;
+
+  const ageDays =
+    sidebar?.timeline?.age_days ??
+    (error.first_seen
+      ? Math.max(
+          0,
+          Math.floor(
+            (Date.now() - new Date(error.first_seen).getTime()) / 86_400_000,
+          ),
+        )
+      : null);
+  const ageLabel =
+    ageDays == null
+      ? null
+      : ageDays === 0
+        ? "< 1 day"
+        : `${ageDays} ${ageDays === 1 ? "day" : "days"}`;
 
   const qualityScores = (sidebar?.evaluations ?? []).map((ev) => ({
     label: ev.label,
@@ -1300,9 +1331,14 @@ export default function ErrorMetadataPanel({ error }) {
               label="Last seen"
               value={error.lastSeenHuman ?? humanizeTime(error.last_seen)}
             />
+            {ageLabel && <MetaRow label="Age" value={ageLabel} />}
             {error.status === "reopened" && error.status_changed_at && (
               <MetaRow
-                label="Reopened"
+                label={
+                  error.status_origin === "manual"
+                    ? "Reopened manually"
+                    : "Reopened"
+                }
                 value={humanizeTime(error.status_changed_at)}
                 icon="solar:restart-linear"
               />

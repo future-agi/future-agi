@@ -1031,7 +1031,7 @@ export default function ErrorFeedDetailView() {
       </Box>
 
       {/* ── Right sidebar ── */}
-      <ErrorMetadataPanel error={currentError} />
+      <ErrorMetadataPanel key={currentError.cluster_id} error={currentError} />
 
       {!shared && (
         <>

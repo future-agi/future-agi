@@ -21,11 +21,11 @@ import ErrorState from "src/components/error-state";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
 import MetricStrip from "src/components/metric-strip";
-import StatusBadge from "src/components/status-badge";
 import { useErrorFeedTraces } from "src/api/errorFeed/error-feed";
 import { useSharedIssue } from "../sharedIssueContext";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { useVoiceCallDetail } from "src/sections/agents/helper";
+import { formatLatency } from "src/sections/projects/LLMTracing/formatters";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import VoiceDetailDrawerV2 from "src/components/VoiceDetailDrawerV2/VoiceDetailDrawerV2";
@@ -45,14 +45,13 @@ const EMPTY_AGG = {
 
 function formatDuration(ms) {
   if (ms == null) return "—";
-  if (ms >= 60_000) {
-    const totalSec = Math.round(ms / 1000);
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
-  }
-  if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.round(ms)}ms`;
+  return formatLatency(ms);
+}
+
+function scoreColor(pct) {
+  if (pct >= 70) return "status.success.fg";
+  if (pct >= 50) return "status.warning.fg";
+  return "status.danger.fg";
 }
 
 function formatStarted(iso) {
@@ -75,7 +74,6 @@ export default function TracesTab({ error }) {
   const copyTimerRef = useRef(null);
 
   const [drawerTraceId, setDrawerTraceId] = useState(null);
-  const [drawerInitialSpanId, setDrawerInitialSpanId] = useState(null);
   const [showUsageCols, setShowUsageCols] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
   const [query, setQuery] = useState("");
@@ -104,7 +102,7 @@ export default function TracesTab({ error }) {
     const q = query.trim().toLowerCase();
     if (!q) return allRows;
     return allRows.filter((r) => {
-      const hay = `${r.id || ""} ${r.input || ""} ${r.why_linked || ""} ${r.origin_alias || ""} ${r.symptom_alias || ""}`.toLowerCase();
+      const hay = `${r.id || ""} ${r.input || ""}`.toLowerCase();
       return hay.includes(q);
     });
   }, [allRows, query]);
@@ -112,7 +110,6 @@ export default function TracesTab({ error }) {
 
   const openRow = useCallback((row) => {
     setDrawerTraceId(row.id);
-    setDrawerInitialSpanId(row.origin_span_id || null);
   }, []);
 
   const traceIndex = rows.findIndex((r) => r.id === drawerTraceId);
@@ -229,15 +226,20 @@ export default function TracesTab({ error }) {
           />
         ) : (
           <Box sx={{ overflowX: "auto" }}>
-            <Table size="small" sx={{ minWidth: 680 }}>
+            <Table size="small" sx={{ minWidth: 640 }}>
               <TableHead>
                 <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
-                  <TableCell sx={{ width: 82, whiteSpace: "nowrap" }}>Status</TableCell>
-                  <TableCell sx={{ minWidth: 185 }}>User request</TableCell>
-                  <TableCell sx={{ minWidth: 165 }}>Why linked</TableCell>
-                  <TableCell sx={{ width: 88, whiteSpace: "nowrap" }}>Path</TableCell>
-                  <TableCell sx={{ width: 96, whiteSpace: "nowrap" }}>Started</TableCell>
-                  <TableCell align="right" sx={{ width: 72, whiteSpace: "nowrap" }}>
+                  <TableCell sx={{ minWidth: 240 }}>User request</TableCell>
+                  <TableCell align="right" sx={{ width: 80, whiteSpace: "nowrap" }}>
+                    Score
+                  </TableCell>
+                  {isVoiceProject && (
+                    <TableCell align="right" sx={{ width: 72, whiteSpace: "nowrap" }}>
+                      Turns
+                    </TableCell>
+                  )}
+                  <TableCell sx={{ width: 112, whiteSpace: "nowrap" }}>Started</TableCell>
+                  <TableCell align="right" sx={{ width: 88, whiteSpace: "nowrap" }}>
                     Duration
                   </TableCell>
                   {showUsageCols && (
@@ -250,20 +252,13 @@ export default function TracesTab({ error }) {
                       </TableCell>
                     </>
                   )}
-                  <TableCell sx={{ width: 94, whiteSpace: "nowrap" }}>Trace ID</TableCell>
+                  <TableCell sx={{ width: 108, whiteSpace: "nowrap" }}>Trace ID</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {rows.map((row) => {
-                  const statusStr = String(row.status || "").toLowerCase();
-                  const isPass = statusStr === "pass" || statusStr === "ok" || statusStr === "passed";
-                  const pathText = row.origin_alias
-                    ? `${row.origin_alias}${
-                        row.symptom_alias && row.symptom_alias !== row.origin_alias
-                          ? ` → ${row.symptom_alias}`
-                          : ""
-                      }`
-                    : "—";
+                  const scorePct =
+                    row.score != null ? Math.round(Number(row.score) * 100) : null;
                   return (
                   <TableRow
                     key={row.id}
@@ -271,14 +266,7 @@ export default function TracesTab({ error }) {
                     onClick={() => openRow(row)}
                     sx={{ cursor: "pointer", height: ROW_HEIGHT.twoLine }}
                   >
-                    <TableCell sx={{ whiteSpace: "nowrap" }}>
-                      <StatusBadge
-                        role={isPass ? "success" : "danger"}
-                        label={isPass ? "Passed" : "Failed"}
-                        size="sm"
-                      />
-                    </TableCell>
-                    <TableCell sx={{ maxWidth: 340, py: 1 }}>
+                    <TableCell sx={{ maxWidth: 420, py: 1 }}>
                       <Tooltip title={row.input || ""} arrow placement="top-start">
                         <Typography
                           typography="s1"
@@ -293,36 +281,30 @@ export default function TracesTab({ error }) {
                           }}
                         >
                           {row.input || "—"}
-                          {row.is_representative ? " · Example" : ""}
                         </Typography>
                       </Tooltip>
                     </TableCell>
-                    <TableCell sx={{ maxWidth: 300, py: 1 }}>
-                      <Tooltip title={row.why_linked || ""} arrow placement="top-start">
-                        <Typography
-                          typography="s3"
-                          color="text.secondary"
-                          sx={{
-                            display: "-webkit-box",
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: "vertical",
-                            overflow: "hidden",
-                            lineHeight: 1.45,
-                          }}
-                        >
-                          {row.why_linked || "Matched cluster signature"}
-                        </Typography>
-                      </Tooltip>
-                    </TableCell>
-                    <TableCell sx={{ whiteSpace: "nowrap" }}>
+                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                       <Typography
                         typography="s1"
-                        color="text.secondary"
-                        sx={{ fontFamily: MONO_FONT }}
+                        fontWeight={scorePct != null ? 500 : 400}
+                        color={scorePct != null ? scoreColor(scorePct) : "text.secondary"}
+                        sx={{ fontFamily: MONO_FONT, fontVariantNumeric: "tabular-nums" }}
                       >
-                        {pathText}
+                        {scorePct != null ? `${scorePct}%` : "—"}
                       </Typography>
                     </TableCell>
+                    {isVoiceProject && (
+                      <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                        <Typography
+                          typography="s1"
+                          color="text.secondary"
+                          sx={{ fontFamily: MONO_FONT, fontVariantNumeric: "tabular-nums" }}
+                        >
+                          {row.turns != null ? row.turns : "—"}
+                        </Typography>
+                      </TableCell>
+                    )}
                     <TableCell sx={{ whiteSpace: "nowrap" }}>
                       <Typography
                         typography="s1"
@@ -332,7 +314,11 @@ export default function TracesTab({ error }) {
                         {formatStarted(row.timestamp)}
                       </Typography>
                     </TableCell>
-                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                    <TableCell
+                      align="right"
+                      data-testid="cell-latency_ms"
+                      sx={{ whiteSpace: "nowrap" }}
+                    >
                       <Typography
                         typography="s1"
                         color="text.primary"
@@ -437,7 +423,6 @@ export default function TracesTab({ error }) {
       ) : (
         <TraceDetailDrawerV2
           traceId={drawerTraceId}
-          initialSpanId={drawerInitialSpanId}
           open={!!drawerTraceId}
           onClose={() => setDrawerTraceId(null)}
           projectId={projectId}

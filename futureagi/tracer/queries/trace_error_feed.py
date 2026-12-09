@@ -171,17 +171,26 @@ def annotate_trace_detail_with_error_feed(
     trace_id: str,
     observation_spans: list[dict[str, Any]],
     cluster_id: str | None = None,
+    restrict_to_cluster: bool = False,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Attach Error Feed issue metadata and causal step annotations onto spans.
 
     Mutates ``span_attributes`` in-place on matching spans inside
     ``observation_spans`` so the trace drawer's Key Path view highlights the
     selected issue's grounded origin -> symptom chain.
+
+    When ``restrict_to_cluster`` is True (used on shared issue links), only the
+    specified ``cluster_id`` is returned and annotated so unrelated issues on
+    the same trace are never leaked.
     """
     issues = list_issues_for_traces(
         project_ids=[project_id],
         trace_ids=[trace_id],
     ).get(str(trace_id), [])
+    if restrict_to_cluster:
+        if not cluster_id:
+            return [], None
+        issues = [item for item in issues if item["cluster_id"] == cluster_id]
     if not issues:
         return [], None
 

@@ -27,6 +27,12 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
   useLinearTeams: mocks.useLinearTeams,
   useCreateLinearIssue: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+vi.mock("src/api/errorFeed/alerts", () => ({
+  useErrorFeedAlerts: () => ({ data: [], isLoading: false }),
+}));
+vi.mock("src/api/integrations", () => ({
+  useIntegrationConnections: () => ({ data: [], isLoading: false }),
+}));
 
 const error = {
   cluster_id: "E-1",
@@ -167,5 +173,62 @@ describe("ErrorMetadataPanel severity not assessed", () => {
       />,
     );
     expect(screen.getByText("Medium")).toBeInTheDocument();
+  });
+});
+
+describe("ErrorMetadataPanel issue switching and details", () => {
+  it("resets severity and owner state when the issue changes", () => {
+    mocks.useOrgMembers.mockReturnValue({
+      data: [
+        { email: "alice@acme.test", name: "Alice" },
+        { email: "bob@acme.test", name: "Bob" },
+      ],
+    });
+    const { rerender } = render(
+      <ErrorMetadataPanel
+        error={{
+          ...error,
+          cluster_id: "E-1",
+          severity: "critical",
+          assignees: ["alice@acme.test"],
+        }}
+      />,
+    );
+    expect(screen.getByText("Critical")).toBeInTheDocument();
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+
+    rerender(
+      <ErrorMetadataPanel
+        error={{
+          ...error,
+          cluster_id: "E-2",
+          severity: "low",
+          assignees: ["bob@acme.test"],
+        }}
+      />,
+    );
+    expect(screen.getByText("Low")).toBeInTheDocument();
+    expect(screen.getByText("Bob")).toBeInTheDocument();
+    expect(screen.queryByText("Critical")).not.toBeInTheDocument();
+    mocks.useOrgMembers.mockReturnValue({ data: [] });
+  });
+
+  it("shows Age and distinguishes manual reopen", () => {
+    useErrorFeedStore.setState({ selectedTraceIdByCluster: {} });
+    render(
+      <SharedIssueContext.Provider value={shared}>
+        <ErrorMetadataPanel
+          error={{
+            ...error,
+            status: "reopened",
+            status_origin: "manual",
+            status_changed_at: "2026-10-22T12:00:00Z",
+          }}
+        />
+      </SharedIssueContext.Provider>,
+    );
+    expect(screen.getByText("Age")).toBeInTheDocument();
+    expect(screen.getByText("5 days")).toBeInTheDocument();
+    expect(screen.getByText("Reopened manually")).toBeInTheDocument();
   });
 });

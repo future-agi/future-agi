@@ -312,6 +312,7 @@ def retrieve_trace_detail_ch(
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
     cluster_id: str | None = None,
+    restrict_to_cluster: bool = False,
 ) -> TraceDetail:
     """V2 trace detail from ClickHouse.
 
@@ -834,6 +835,7 @@ def retrieve_trace_detail_ch(
                 trace_id=str(trace_id),
                 observation_spans=observation_spans_response,
                 cluster_id=cluster_id or None,
+                restrict_to_cluster=restrict_to_cluster,
             )
             if issues:
                 result["issues"] = issues

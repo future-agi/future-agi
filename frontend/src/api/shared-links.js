@@ -79,10 +79,21 @@ export const useSharedIssueSidebar = (token, traceId) => {
 /**
  * One trace of a shared Error Feed issue, read through the issue's share token.
  */
-export const useSharedIssueTrace = (token, traceId) => {
+export const useSharedIssueTrace = (token, traceId, { clusterId } = {}) => {
   return useQuery({
-    queryKey: [SHARED_LINKS_KEY, "issue-trace", token, traceId],
-    queryFn: () => axios.get(endpoints.sharedLinks.issueTrace(token, traceId)),
+    queryKey: [
+      SHARED_LINKS_KEY,
+      "issue-trace",
+      token,
+      traceId,
+      clusterId,
+    ].filter(Boolean),
+    queryFn: () =>
+      clusterId
+        ? axios.get(endpoints.sharedLinks.issueTrace(token, traceId), {
+            params: { cluster_id: clusterId },
+          })
+        : axios.get(endpoints.sharedLinks.issueTrace(token, traceId)),
     select: (d) => d.data?.result,
     enabled: !!token && !!traceId,
     retry: false,

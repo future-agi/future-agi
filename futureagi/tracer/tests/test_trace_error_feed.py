@@ -215,3 +215,76 @@ class TestTraceErrorFeedQueries:
         assert origin_attrs["error_feed.role"] == "origin_span"
         assert symptom_attrs["error_feed.step"] == 2
         assert symptom_attrs["error_feed.role"] == "symptom_span"
+
+        # Shared issue trace mode: restrict strictly to the shared cluster
+        restricted_spans = [
+            {
+                "observation_span": {
+                    "id": "span-root",
+                    "name": "agent.run",
+                    "span_attributes": {},
+                },
+                "children": [
+                    {
+                        "observation_span": {
+                            "id": "span-origin",
+                            "name": "tool.fetch_account",
+                            "span_attributes": {},
+                        },
+                        "children": [],
+                    },
+                    {
+                        "observation_span": {
+                            "id": "span-symptom",
+                            "name": "llm.respond",
+                            "span_attributes": {},
+                        },
+                        "children": [],
+                    },
+                ],
+            }
+        ]
+        scoped_issues, scoped_active = annotate_trace_detail_with_error_feed(
+            project_id=str(observe_project.id),
+            trace_id=str(trace_id),
+            observation_spans=restricted_spans,
+            cluster_id="ISS-B",
+            restrict_to_cluster=True,
+        )
+        assert [item["cluster_id"] for item in scoped_issues] == ["ISS-B"]
+        assert scoped_active == "ISS-B"
+        # ISS-B has origin on span-symptom, not ISS-A's span-origin
+        assert (
+            "error_feed.role"
+            not in restricted_spans[0]["children"][0]["observation_span"][
+                "span_attributes"
+            ]
+        )
+        assert (
+            restricted_spans[0]["children"][1]["observation_span"]["span_attributes"][
+                "error_feed.role"
+            ]
+            == "origin_span"
+        )
+
+        # Unrelated cluster on a restricted read returns empty without mutating spans
+        empty_spans = [
+            {
+                "observation_span": {
+                    "id": "span-root",
+                    "name": "agent.run",
+                    "span_attributes": {},
+                },
+                "children": [],
+            }
+        ]
+        none_issues, none_active = annotate_trace_detail_with_error_feed(
+            project_id=str(observe_project.id),
+            trace_id=str(trace_id),
+            observation_spans=empty_spans,
+            cluster_id="ISS-OTHER",
+            restrict_to_cluster=True,
+        )
+        assert none_issues == []
+        assert none_active is None
+        assert empty_spans[0]["observation_span"]["span_attributes"] == {}
