@@ -367,8 +367,19 @@ else
     rm -f -- "$env_tmp"
     die "Could not merge .env.example; existing .env preserved"
   fi
-  if cmp -s -- "$env_tmp" .env; then
+  # cmp exits 1 when the files differ and 2 when it cannot read one of them,
+  # which must never be taken for "differ": the merged copy would replace a
+  # .env the installer could not compare.
+  env_cmp=0
+  cmp -s -- "$env_tmp" .env || env_cmp=$?
+  if (( env_cmp > 1 )); then
     rm -f -- "$env_tmp"
+    die "Could not compare .env with the merged copy; existing .env preserved"
+  elif (( env_cmp == 0 )); then
+    # Equal bytes, but the private copy still replaces .env (the rename never
+    # follows a symlink), so a .env that was readable by others is private
+    # again after any run.
+    mv -- "$env_tmp" .env
     ok ".env already exists (existing values preserved)"
   else
     mv -- "$env_tmp" .env
@@ -996,6 +1007,22 @@ record_mode
 # email prompt to skip; --skip-user-creation / CI=1 skip without asking.
 # The telemetry notice comes first: the first account's email is part of
 # the registration.
+#
+# A source build's image tags are written first: a compose override can compute
+# a project name or a telemetry setting from them (name:
+# ${FUTURE_AGI_VERSION:-futureagi}), so the render the notice reads, the
+# project check and the account prompt all see the configuration the stack
+# will start with, and nothing later in .env changes whether telemetry is on.
+if (( FROM_SOURCE == 1 )); then
+  set_env_var FUTURE_AGI_VERSION local
+  if (( DISTRIBUTED == 1 )); then
+    # The distributed stack tags these images separately.
+    set_env_var FRONTEND_VERSION local
+    set_env_var AGENTCC_GATEWAY_VERSION local
+    set_env_var FI_COLLECTOR_VERSION local
+  fi
+  ok "FUTURE_AGI_VERSION=local written to .env"
+fi
 telemetry_notice
 
 readonly ACCOUNT_SKIPPED="skipped"
@@ -1085,20 +1112,6 @@ if (( FROM_SOURCE == 1 )); then
     build_local_images distributed
   else
     build_local_images standalone
-  fi
-  set_env_var FUTURE_AGI_VERSION local
-  if (( DISTRIBUTED == 1 )); then
-    # The distributed stack tags these images separately.
-    set_env_var FRONTEND_VERSION local
-    set_env_var AGENTCC_GATEWAY_VERSION local
-    set_env_var FI_COLLECTOR_VERSION local
-  fi
-  ok "FUTURE_AGI_VERSION=local written to .env"
-  # The tag can change the name a compose override computes (name:
-  # ${FUTURE_AGI_VERSION:-futureagi}), so read the project again before
-  # anything is pulled or started.
-  if compose_state_render; then
-    require_render_project " (the FUTURE_AGI_VERSION=local that --from-source writes changes it)"
   fi
 fi
 

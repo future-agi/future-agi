@@ -199,7 +199,13 @@ if (-not (Test-Path '.env')) {
       Die "$writeRefusal`nFUTURE_AGI_TELEMETRY_DISABLED=true was not written to .env."
     }
   }
-  $existingLines = @(Read-EnvLines)
+  # An .env that cannot be read is never taken for an empty one: the merge
+  # would then write the example's defaults over it.
+  try {
+    $existingLines = @(Read-EnvLines)
+  } catch {
+    Die "Could not read .env ($($_.Exception.GetType().Name)); it was left unchanged."
+  }
   $parsedEnv = Get-EnvAssignments $existingLines
   if ($null -ne $parsedEnv.Unclosed) { Die (Get-EnvUnclosedQuoteMessage $parsedEnv.Unclosed) }
   $existingKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -779,6 +785,23 @@ if ($vmProbeRan) {
 # Every preflight check passed, so -Distributed can be recorded now.
 Save-Mode
 
+# ---- source image tags (-FromSource) ----
+# Written before the telemetry notice: a compose override can compute a project
+# name or a telemetry setting from them (name: ${FUTURE_AGI_VERSION:-futureagi}),
+# so the render the notice reads, the project check and the account prompt all
+# see the configuration the stack will start with, and nothing later in .env
+# changes whether telemetry is on.
+if ($FromSource) {
+  Set-EnvValue 'FUTURE_AGI_VERSION' 'local'
+  if ($IsDistributed) {
+    # The distributed stack tags these images separately.
+    Set-EnvValue 'FRONTEND_VERSION' 'local'
+    Set-EnvValue 'AGENTCC_GATEWAY_VERSION' 'local'
+    Set-EnvValue 'FI_COLLECTOR_VERSION' 'local'
+  }
+  Ok "FUTURE_AGI_VERSION=local written to .env"
+}
+
 # ---- collect first-user creds (up-front so the rest runs unattended) ----
 # The telemetry notice comes first: the first account's email is part of the
 # registration.
@@ -868,21 +891,6 @@ if (-not $SkipUserCreation -and -not $NonInteractive) {
 if ($FromSource) {
   Step "Building images from this checkout"
   Build-LocalImages $IsDistributed
-  Set-EnvValue 'FUTURE_AGI_VERSION' 'local'
-  if ($IsDistributed) {
-    # The distributed stack tags these images separately.
-    Set-EnvValue 'FRONTEND_VERSION' 'local'
-    Set-EnvValue 'AGENTCC_GATEWAY_VERSION' 'local'
-    Set-EnvValue 'FI_COLLECTOR_VERSION' 'local'
-  }
-  Ok "FUTURE_AGI_VERSION=local written to .env"
-  # The tag can change the name a compose override computes (name:
-  # ${FUTURE_AGI_VERSION:-futureagi}), so read the project again before
-  # anything is pulled or started.
-  $sourceRender = Get-ComposeRender
-  if ($null -ne $sourceRender.Records) {
-    Assert-RenderProject $sourceRender ' (the FUTURE_AGI_VERSION=local that -FromSource writes changes it)'
-  }
 }
 
 # ---- pull ----

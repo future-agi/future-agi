@@ -93,21 +93,34 @@ function Test-EnvQuoteCloses {
 # text after its `=` or `:`, up to End); and Open, the quote the last one
 # leaves open at the end of Line (its value continues on the next lines), else
 # $null. An unquoted value, or a quote the line does not close, runs to the
-# end of the line. Text that is no assignment ends the scan.
+# end of the line. Text that is no assignment ends the scan; Trailing is then
+# true when that text follows a value the line closed and is not a comment,
+# text Compose cannot read (`A="x" BAD KEY="`).
 function Get-EnvLineStatements {
   param([string]$Line)
   $spaces = Get-EnvSpaceChars
   $isSpace = Get-EnvIsSpaceChars
   $statements = [System.Collections.Generic.List[object]]::new()
   $open = $null
+  $trailing = $false
   $pos = 0
   while ($pos -lt $Line.Length) {
     $tail = $Line.Substring($pos)
     $assignment = Split-EnvLine $tail
-    if ($null -eq $assignment) { break }
+    if ($null -eq $assignment) {
+      $lead = $tail.TrimStart($spaces)
+      if ($statements.Count -gt 0 -and $lead.Length -gt 0 -and
+          -not $lead.StartsWith('#', [StringComparison]::Ordinal)) {
+        $trailing = $true
+      }
+      break
+    }
     # Compose rejects a key with a space in it; so does this, after the first
     # assignment of a line.
-    if ($statements.Count -gt 0 -and $assignment.Key.IndexOf([char]' ') -ge 0) { break }
+    if ($statements.Count -gt 0 -and $assignment.Key.IndexOf([char]' ') -ge 0) {
+      $trailing = $true
+      break
+    }
     $begin = $pos + $tail.Length - $tail.TrimStart($spaces).Length
     $restStart = $Line.Length - $assignment.Rest.Length
     $value = $assignment.Rest.TrimStart($isSpace)
@@ -130,7 +143,7 @@ function Get-EnvLineStatements {
     if (-not $closed) { break }
     $pos = $end
   }
-  [pscustomobject]@{ Statements = $statements.ToArray(); Open = $open }
+  [pscustomobject]@{ Statements = $statements.ToArray(); Open = $open; Trailing = $trailing }
 }
 
 # The assignments of .env (Lines) as Compose reads them: Assignments, each
@@ -140,7 +153,8 @@ function Get-EnvLineStatements {
 # starts and ends in the part of the line it was read from), Shift (where that
 # part starts in the line: after the quote that closes a value begun on an
 # earlier line), Ordinal (its place among the assignments of that part) and
-# Spans (its quoted value continues on a later line). Lines inside a quoted
+# Spans (its quoted value continues on a later line) and Trailing (its line
+# has, after a value it closes, text that is no assignment or comment). Lines inside a quoted
 # value that continues from an earlier line assign nothing. Unclosed is the
 # number of the line (from 1) where a quoted value that is never closed starts
 # (Compose refuses such a file); the lines after it are then read on their
@@ -167,7 +181,7 @@ function Get-EnvAssignments {
           if ($null -ne $assignment) {
             $held.Add([pscustomobject]@{
               Index = $i; Key = $assignment.Key; Rest = $assignment.Rest; Raw = $assignment.Rest
-              Begin = 0; End = 0; Shift = 0; Ordinal = 0; Spans = $false
+              Begin = 0; End = 0; Shift = 0; Ordinal = 0; Spans = $false; Trailing = $false
             })
           }
         }
@@ -192,6 +206,7 @@ function Get-EnvAssignments {
       $entry = [pscustomobject]@{
         Index = $i; Key = $statement.Key; Rest = $statement.Raw; Raw = $statement.Raw
         Begin = $statement.Begin; End = $statement.End; Shift = $shift; Ordinal = $ordinal; Spans = $false
+        Trailing = $scan.Trailing
       }
       $found.Add($entry)
       $ordinal++
@@ -398,6 +413,12 @@ function Format-EnvValue {
 function Get-EnvSetRefusal {
   param([string]$Var, $Parsed)
   if ($null -ne $Parsed.Unclosed) { return (Get-EnvUnclosedQuoteMessage $Parsed.Unclosed) }
+  foreach ($assignment in $Parsed.Assignments) {
+    if ($assignment.Key -cne $Var) { continue }
+    if ($assignment.Trailing) {
+      return "$Var is on line $([int]$assignment.Index + 1) of .env, which has text after a quoted value that is not an assignment, so Docker Compose cannot read .env; fix that line by hand (.env unchanged)"
+    }
+  }
   foreach ($assignment in $Parsed.Assignments) {
     if ($assignment.Key -cne $Var) { continue }
     if ($assignment.Spans) { return "$Var in .env spans more than one line; edit it by hand (.env unchanged)" }

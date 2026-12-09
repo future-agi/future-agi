@@ -418,7 +418,22 @@ stack_services() {
 # and FAGI_STUB_OVERRIDE_ENV's service:KEY=value entries; both come last and
 # so win.
 override_env() {
+  local entry fallback version
   [ -f docker-compose.override.yml ] || return 0
+  version=$(dotenv_value FUTURE_AGI_VERSION)
+  # A value written ${FUTURE_AGI_VERSION:-X} is the tag in .env, else X.
+  override_entries "$1" | while IFS= read -r entry; do
+    case "$entry" in
+      *'${FUTURE_AGI_VERSION:-'*'}')
+        fallback=${entry#*'${FUTURE_AGI_VERSION:-'}
+        fallback=${fallback%'}'}
+        entry="${entry%%=*}=${version:-$fallback}" ;;
+    esac
+    printf '%s\n' "$entry"
+  done
+}
+
+override_entries() {
   awk -v svc="$1" '
     /^[^ ]/ { in_services = ($0 ~ /^services:/); next }
     in_services && /^  [^ ]/ { current = $1; sub(/:$/, "", current); in_env = 0; next }
@@ -2415,8 +2430,9 @@ def test_a_local_tag_without_its_image_points_at_from_source(tmp_path: Path) -> 
 
 def test_from_source_stops_when_its_tag_renames_the_project(tmp_path: Path) -> None:
     """An override naming the project ${FUTURE_AGI_VERSION:-futureagi} starts
-    project `local` once --from-source writes the tag, after both renders; the
-    post-start check would still inspect project futureagi."""
+    project `local` once --from-source writes the tag; the notice's render has
+    the tag, so the install stops there rather than inspecting project
+    futureagi after the start."""
     script, environment, state = _installer_sandbox(tmp_path, CI="1")
     repo = script.parents[1]
     (repo / "docker-compose.override.yml").write_text(
@@ -2440,6 +2456,41 @@ def test_from_source_stops_when_its_tag_renames_the_project(tmp_path: Path) -> N
     assert "Nothing was started." in stderr
     assert not (state / "pull.argv").exists()
     assert not (state / "up.argv").exists()
+
+
+def test_from_source_tags_are_final_before_the_telemetry_notice(
+    tmp_path: Path,
+) -> None:
+    """An override keyed on the image tag reads as off until --from-source
+    writes the tag; the notice has to be read from the configuration with the
+    tag already in .env, so what it says is what the stack starts with."""
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    repo = script.parents[1]
+    (repo / "docker-compose.override.yml").write_text(
+        "services:\n"
+        "  app:\n"
+        "    environment:\n"
+        '      FUTURE_AGI_TELEMETRY_DISABLED: "${FUTURE_AGI_VERSION:-true}"\n',
+        encoding="utf-8",
+    )
+    (repo / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE
+        + "COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml\n",
+        encoding="utf-8",
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--from-source", "--skip-user-creation"
+    )
+
+    assert code == 0, stderr
+    assert _env_values(repo)["FUTURE_AGI_VERSION"] == "local"
+    assert "Telemetry: off in the current Compose configuration" not in stdout
+    assert "Telemetry: off in every container" not in stdout
+    assert "this install registers with" in stdout
+    assert stdout.index("this install registers with") < stdout.index(
+        "Building images from this checkout"
+    )
 
 
 def test_a_render_that_fails_first_and_names_another_project_later_stops_the_install(
@@ -3597,6 +3648,7 @@ class TestInstallersKeepAPinnedCollector:
                 "$Distributed = $true; $IsDistributed = $true; $AppService = 'backend'",
                 f"$FromSource = ${str(from_source).lower()}",
                 "$VmArch = ''; $projectServices = @(); $projectName = 'futureagi'",
+                _power_shell_section(installer, "source image tags (-FromSource)"),
                 _power_shell_section(installer, "build from source (-FromSource)"),
                 _power_shell_section(installer, "pull"),
                 _power_shell_section(installer, "bring up"),
@@ -4474,6 +4526,82 @@ def test_power_shell_example_merge_never_adds_a_key_dotenv_sets_another_way(
     ]
     assert (tmp_path / ".env.example").read_bytes() == decoy_example
     assert (tmp_path / ".env").read_bytes() == DOTENV_DECOY
+
+
+def _power_shell_in_repo(tmp_path: Path, repo: Path, *parts: str):
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'",
+            "function Step { param($m) }",
+            "function Ok { param($m) Write-Output $m }",
+            "function Die { param($m) Write-Output $m; exit 1 }",
+            "$NoTelemetry = $false",
+            f"Set-Location -LiteralPath '{repo}'",
+            *parts,
+        ]
+    )
+    return subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or os.geteuid() == 0,
+    reason="needs a non-root POSIX user to make .env unreadable",
+)
+def test_power_shell_installer_never_overwrites_an_unreadable_env(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".env.example").write_text("NEW_KEY=added\n", encoding="utf-8")
+    env = repo / ".env"
+    env.write_text("SECRET_KEY=synthetic-do-not-print\n", encoding="utf-8")
+    env.chmod(0o000)
+    try:
+        result = _power_shell_in_repo(
+            tmp_path, repo, _power_shell_section(_read(INSTALL_PS1), ".env")
+        )
+    finally:
+        env.chmod(0o600)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "Could not read .env" in result.stdout
+    kept = env.read_text(encoding="utf-8") == "SECRET_KEY=synthetic-do-not-print\n"
+    assert kept, ".env contents changed"
+    assert "synthetic-do-not-print" not in result.stdout + result.stderr
+
+
+def test_power_shell_writer_refuses_an_unparsable_suffix_after_a_quoted_value(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    original = 'FUTURE_AGI_TELEMETRY_DISABLED: "false" BAD KEY="\n'
+    (repo / ".env").write_text(original, encoding="utf-8")
+
+    result = _power_shell_in_repo(
+        tmp_path,
+        repo,
+        "try { Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true' }"
+        " catch { Write-Output $_.Exception.Message }",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FUTURE_AGI_TELEMETRY_DISABLED is on line 1" in result.stdout
+    unchanged = (repo / ".env").read_text(encoding="utf-8") == original
+    assert unchanged, ".env contents changed"
 
 
 # ---------------------------------------------------------------------------
@@ -6772,7 +6900,8 @@ def test_power_shell_from_source_stops_when_its_tag_renames_the_project(
             "$FromSource = $true; $IsDistributed = $false",
             "function Build-LocalImages { param($Distributed) }",
             _power_shell_section(installer, POWER_SHELL_TELEMETRY),
-            _power_shell_section(installer, "build from source (-FromSource)"),
+            _power_shell_section(installer, "source image tags (-FromSource)"),
+            "Show-TelemetryNotice",
             "Write-Output 'went on'",
         ],
     )
