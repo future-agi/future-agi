@@ -66,6 +66,7 @@ type anthropicTool struct {
 	Description    string          `json:"description,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
+	Strict         *bool           `json:"strict,omitempty"`
 }
 
 type anthropicToolChoice struct {
@@ -201,6 +202,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 				Description:    t.Function.Description,
 				InputSchema:    t.Function.Parameters,
 				AllowedCallers: t.AllowedCallers,
+				Strict:         t.Function.Strict,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("encoding tool %q: %w", t.Function.Name, err)
@@ -694,8 +696,7 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 	}
 	var cites []anthropicCitation
 	if err := json.Unmarshal(block.Citations, &cites); err != nil {
-		slog.Warn("anthropic: could not decode citations, dropping them",
-			"error", err)
+		slog.Warn("anthropic: could not decode citations, dropping them", models.ErrorTypeAttr(err))
 		return nil
 	}
 	out := make([]urlCitation, 0, len(cites))
