@@ -6465,9 +6465,19 @@ class HostedHarnessGateway:
         frozen_key = own_key(
             job, metadata.get("authoring_object_key"), AUTHORING_KEY_ROOTS
         )
+        # Validation writes the source-data invariant review and the certificate after
+        # the bundle and the scenarios exist, so a snapshot frozen first lacks them and
+        # a later certify-only check refuses it. Freeze again once they change.
+        evidence = _late_evidence_digest(invariants, certified)
+        late_evidence = bool(
+            frozen_key
+            and job.environment_id is None
+            and evidence
+            and metadata.get(_FROZEN_EVIDENCE_KEY) != evidence
+        )
         if (
             authoring_complete
-            and (not frozen_key or metadata.get("scenario_extend"))
+            and (not frozen_key or metadata.get("scenario_extend") or late_evidence)
             and _freeze_failures(metadata, attempt_number) < FREEZE_FAILURE_LIMIT
         ):
             try:
@@ -6486,6 +6496,8 @@ class HostedHarnessGateway:
                     extending=bool(metadata.get("scenario_extend")),
                     proved_since=getattr(attempt, "created_at", None),
                 )
+                if evidence:
+                    _note_frozen_evidence(job, evidence)
                 job.refresh_from_db()
                 store_build_contract(job, archive=body)
             except Exception:  # noqa: BLE001 - retry on the next poll; do not abort calls
@@ -10150,6 +10162,39 @@ def freeze_authoring_archive(
 
 # A versioned freeze that keeps failing for one attempt stops being retried after this.
 FREEZE_FAILURE_LIMIT = 5
+# The validation evidence the frozen authoring snapshot was taken with.
+_FROZEN_EVIDENCE_KEY = "authoring_frozen_evidence"
+
+
+def _late_evidence_digest(invariants: Any, certification: Any) -> str:
+    """Digest of the evidence validation writes after the scenarios, or ``""`` if none yet."""
+    evidence = {
+        name: value
+        for name, value in (
+            ("source-data-invariants.json", invariants),
+            ("generic-harness/certification.json", certification),
+        )
+        if isinstance(value, dict)
+    }
+    if not evidence:
+        return ""
+    return hashlib.sha256(
+        json.dumps(evidence, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+
+def _note_frozen_evidence(job: HostedHarnessJob, evidence: str) -> None:
+    """Record which validation evidence the snapshot just frozen holds."""
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        payload = dict(locked.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        metadata[_FROZEN_EVIDENCE_KEY] = evidence
+        payload["metadata"] = metadata
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
 
 
 def _freeze_failures(metadata: dict[str, Any], attempt_number: int) -> int:
