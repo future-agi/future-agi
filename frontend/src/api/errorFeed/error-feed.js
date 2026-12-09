@@ -1,6 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
+import {
+  fetchProjectDetail,
+  projectDetailQueryKey,
+} from "src/api/project/project-detail";
 
 // Mirrors `DeepAnalysisResponse.status` on the backend
 // (futureagi/tracer/types/feed_types.py:DeepAnalysisResponse).
@@ -94,10 +103,61 @@ export const useObserveProjectList = (options = {}) => {
     queryKey: KEYS.projects,
     queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
     select: (rows) =>
-      rows.map((project) => ({ value: project.id, label: project.name })),
+      rows.map((project) => ({
+        value: project.id,
+        label: project.name,
+        last30DaysVol: project.last_30_days_vol ?? null,
+        lastActive: project.last_active ?? null,
+      })),
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
+};
+
+// Bound project-detail sampling reads when Error Feed is empty so large orgs
+// never fan out unbounded requests. Prioritize projects that have recent traces.
+const MAX_SCAN_STATUS_PROJECTS = 10;
+
+export const useObserveProjectScanStatus = (
+  projects = [],
+  { enabled = false } = {},
+) => {
+  const validProjects = Array.isArray(projects) ? projects : [];
+  const truncated = validProjects.length > MAX_SCAN_STATUS_PROJECTS;
+  const targets = enabled
+    ? [...validProjects]
+        .sort((a, b) => (b?.last30DaysVol ?? 0) - (a?.last30DaysVol ?? 0))
+        .slice(0, MAX_SCAN_STATUS_PROJECTS)
+    : [];
+
+  const results = useQueries({
+    queries: targets.map((project) => ({
+      queryKey: projectDetailQueryKey(project.value),
+      queryFn: ({ signal }) => fetchProjectDetail(project.value, { signal }),
+      select: (res) => res?.data?.result,
+      enabled: Boolean(enabled && project?.value),
+      staleTime: 60 * 1000,
+      retry: false,
+    })),
+  });
+
+  return {
+    isLoading: results.some((q) => q.isLoading),
+    hasError: results.some((q) => q.isError),
+    truncated,
+    projects: targets.map((project, index) => {
+      const detail = results[index]?.data;
+      const rate = detail?.sampling_rate;
+      return {
+        id: project.value,
+        name: project.label,
+        samplingRate:
+          typeof rate === "number" && Number.isFinite(rate) ? rate : null,
+        last30DaysVol: project.last30DaysVol ?? null,
+        hasTraces: detail?.has_traces === true,
+      };
+    }),
+  };
 };
 
 /**
