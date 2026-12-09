@@ -14,7 +14,6 @@ export default function Actions({ onEditClick, onDeleteClick }) {
           padding: (theme) => theme.spacing(0.625),
         }}
         onClick={onEditClick}
-        aria-label="Edit key"
       >
         <SvgColor
           // @ts-ignore
@@ -33,7 +32,6 @@ export default function Actions({ onEditClick, onDeleteClick }) {
           padding: (theme) => theme.spacing(0.625),
         }}
         onClick={onDeleteClick}
-        aria-label="Delete key"
       >
         <SvgColor
           // @ts-ignore
