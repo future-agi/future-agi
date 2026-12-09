@@ -59,6 +59,14 @@ const lines = (text) =>
   is a caller-side actor of that kind.
 */
 const WORLD_ONLY = "world";
+const CHANNEL_NOTES = {
+  nearby:
+    "Speaks on the call from beside the caller, and takes no action in the world.",
+  "takes-phone":
+    "Takes over the call from the caller partway through, and takes no action in the world.",
+  "second-person":
+    "Writes in the same chat as the caller, and takes no action in the world.",
+};
 const CHANNEL_LABELS = {
   nearby: "Heard nearby",
   "takes-phone": "Takes the phone",
@@ -337,11 +345,15 @@ function ActorForm({
   const others = cast.filter((a) => a.id !== actor?.id);
   const joins = callerKindsFor(voiceEnv ? "voice" : "chat");
   const channels = [
-    { id: WORLD_ONLY, label: "Acts in the world only" },
+    {
+      id: WORLD_ONLY,
+      label: "Acts in the world only",
+      note: "Never speaks in the conversation. Takes part only through the world's actions, like approving a refund.",
+    },
     ...joins.map((k) => ({
       id: k.id,
       label: CHANNEL_LABELS[k.id] || k.label,
-      note: k.note,
+      note: CHANNEL_NOTES[k.id] || k.note,
     })),
   ];
   const channel = caller ? form.kind : WORLD_ONLY;
@@ -727,6 +739,11 @@ function ActorForm({
               );
             })}
           </Stack>
+          <Typography
+            sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
+          >
+            {channels.find((c) => c.id === channel)?.note}
+          </Typography>
         </Box>
       </Stack>
 
