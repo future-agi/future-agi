@@ -316,6 +316,11 @@ def test_grounding_is_unavailable_where_the_evidence_read_fails(
     withheld, kept = seed_kept_and_withheld(seeded, organization, workspace)
     faults = install_faults(monkeypatch)
 
+    # One discarded read first: this test pins the gate, not how long a cold
+    # first read takes inside the smart filter's value wall.
+    grounding.ask(auth_client, seeded, RECORDINGS_KEY)
+    faults.sent.clear()
+
     # Keep twin: with no fault the kept URL is handed to the model.
     response = grounding.ask(auth_client, seeded, RECORDINGS_KEY)
     assert response.status_code == status.HTTP_200_OK, response.content
