@@ -182,14 +182,18 @@ def call_errored(call: CallExecution) -> bool:
 
 
 def locked_call_metadata_update(
-    call_execution_id: Any, mutate: Callable[[dict[str, Any]], bool | None]
+    call_execution_id: Any,
+    mutate: Callable[[dict[str, Any]], bool | None],
+    *,
+    expected_reset: str | None = None,
 ) -> dict[str, Any] | None:
     """Apply ``mutate`` to the call's stored metadata under a row lock.
 
     A caller's in-memory copy can be stale, and saving it whole would drop a
     stamp or CSAT state another worker wrote meanwhile. ``mutate`` returning
     ``False`` declines the write (a latch already closed). Returns the
-    metadata as written, or ``None`` when declined.
+    metadata as written, or ``None`` when declined. With ``expected_reset``,
+    a call reset since the caller bound its attempt also declines the write.
     """
     with transaction.atomic():
         locked = (
@@ -197,6 +201,11 @@ def locked_call_metadata_update(
             .only("id", "call_metadata")
             .get(id=call_execution_id)
         )
+        if expected_reset is not None:
+            from simulate.services.harness_workers import attempt_reset, reset_token
+
+            if reset_token(attempt_reset(call_execution_id)) != expected_reset:
+                return None
         metadata = (
             dict(locked.call_metadata) if isinstance(locked.call_metadata, dict) else {}
         )

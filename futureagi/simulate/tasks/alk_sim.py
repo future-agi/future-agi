@@ -13,6 +13,7 @@ identical CSAT rule prompt, so scores are consistent across paths.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import timedelta
 from uuid import UUID
@@ -23,12 +24,13 @@ from django.utils import timezone
 
 from evaluations.engine.refusals import input_too_large_refusal
 from simulate.constants.csat_score_prompt import CSAT_SCORE_PROMPT
-from simulate.models import CallExecution
+from simulate.models import CallExecution, TestExecution
 from simulate.services.harness_workers import (
     FIRST_READ,
     SECOND_READ,
     attempt_reset,
     mark_read,
+    reset_token,
 )
 from simulate.services.harness_workers import (
     record_call_workers as record_worker_timeline,
@@ -44,6 +46,7 @@ from simulate.services.scoring_status import (
 )
 from simulate.types import CallWorkersRead
 from tfc.logging.temporal import try_activity_info
+from tfc.routers import force_primary
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.storage_client import server_reachable_url
 
@@ -64,9 +67,15 @@ def record_call_workers(payload: dict[str, object]) -> None:
     """Keep which worker did what in one call, and schedule the later read the record says is due."""
     read = CallWorkersRead.parse(payload)
     reset = attempt_reset(read.call_execution_id)
-    current = reset.isoformat() if reset is not None else ""
-    # A call rerun since this read was scheduled is the new attempt's to read.
-    if read.attempt is not None and read.attempt != current:
+    current = reset_token(reset)
+    # Tokenless hosted reads belong to the first attempt. Only a non-hosted
+    # read may bind to a later attempt at delivery.
+    expected = read.attempt
+    if expected is None and reset is not None:
+        expected = reset_token(
+            attempt_reset(read.call_execution_id, non_hosted_only=True)
+        )
+    if expected is not None and expected != current:
         return
     try:
         timeline = record_worker_timeline(
@@ -89,23 +98,30 @@ def record_call_workers(payload: dict[str, object]) -> None:
         )
 
 
-def dispatch_worker_read(call_id: UUID | str) -> None:
+def dispatch_worker_read(call_id: UUID | str, *, attempt: str | None = None) -> None:
     """Read the call's worker timeline once its spans have had time to arrive."""
-    reset = attempt_reset(call_id)
-    # Tied to this attempt, so a rerun before the read runs leaves the new attempt to its own read.
-    read = CallWorkersRead(
-        str(call_id), attempt=reset.isoformat() if reset is not None else ""
-    )
-    try:
-        record_call_workers.apply_async(
-            args=(asdict(read),), start_delay=timedelta(seconds=FIRST_READ)
-        )
-    except Exception:
-        # Said on the call, not dropped: with no read the call would look like one with no other agents.
-        logger.exception(
-            "call_workers_read_dispatch_failed", call_execution_id=str(call_id)
-        )
-        mark_read(call_id, failed=True, attempt=reset)
+    with transaction.atomic() if attempt is not None else nullcontext():
+        if attempt is not None:
+            # A receipt submits its first read before a rerun can replace the call.
+            CallExecution.objects.select_for_update().only("id").get(pk=call_id)
+        reset = attempt_reset(call_id)
+        current = reset_token(reset)
+        if attempt is not None and attempt != current:
+            return
+        read = CallWorkersRead(str(call_id), attempt=current)
+        try:
+            # Bound the broker wait while holding the call lock.
+            options = {"dispatch_timeout_seconds": 30} if attempt is not None else {}
+            record_call_workers.apply_async(
+                args=(asdict(read),),
+                start_delay=timedelta(seconds=FIRST_READ),
+                **options,
+            )
+        except Exception:  # noqa: BLE001 - record broker failures on the call
+            logger.exception(
+                "call_workers_read_dispatch_failed", call_execution_id=str(call_id)
+            )
+            mark_read(call_id, failed=True, attempt=reset)
 
 
 @temporal_activity(
@@ -113,61 +129,93 @@ def dispatch_worker_read(call_id: UUID | str) -> None:
     max_retries=CSAT_MAX_RETRIES,
     queue="tasks_xl",
 )
-def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
+def calculate_alk_voice_csat_score(
+    call_execution_id: str, expected_reset: str | None = None
+) -> None:
     close_old_connections()
-    try:
-        call = CallExecution.objects.select_related(
-            "test_execution", "test_execution__run_test"
-        ).get(id=call_execution_id)
-    except CallExecution.DoesNotExist:
-        logger.warning("alk_csat_call_missing", call_execution_id=call_execution_id)
-        return
+    if expected_reset is None and (
+        CallExecution.no_workspace_objects.using("default")
+        .filter(pk=call_execution_id, test_execution__hosted_harness_job__isnull=False)
+        .exists()
+    ):
+        expected_reset = ""
+    with force_primary() if expected_reset is not None else nullcontext():
+        if (
+            expected_reset is not None
+            and reset_token(attempt_reset(call_execution_id)) != expected_reset
+        ):
+            return
+        try:
+            call = CallExecution.objects.select_related(
+                "test_execution", "test_execution__run_test"
+            ).get(id=call_execution_id)
+        except CallExecution.DoesNotExist:
+            logger.warning("alk_csat_call_missing", call_execution_id=call_execution_id)
+            return
+        _score_call(call, expected_reset)
+
+
+def _score_call(call: CallExecution, expected_reset: str | None) -> None:
+    def finish(status: str, error: str = "", *, score: float | None = None) -> bool:
+        if not _set_csat_state(
+            call, status, error, expected_reset=expected_reset, score=score
+        ):
+            return False
+        if expected_reset is None:
+            settle_run(call.test_execution_id)
+        else:
+            # Use the hosted rerun's run lock so it cannot reset a call between
+            # settlement's readiness check and its status update.
+            with transaction.atomic():
+                TestExecution.no_workspace_objects.select_for_update().only("id").get(
+                    pk=call.test_execution_id
+                )
+                if reset_token(attempt_reset(call.id)) != expected_reset:
+                    return False
+                settle_run(call.test_execution_id)
+        return True
 
     # Idempotency keys on CSAT's own output, not overall_score — the eval path
     # (test_executor) also writes overall_score, so guarding on it would let
     # evals permanently suppress CSAT whenever they win the race.
     existing_csat = (call.conversation_metrics_data or {}).get("csat_score")
     if existing_csat is not None:
-        _set_csat_state(call, "completed")
-        settle_run(call.test_execution_id)
+        finish("completed")
         return
 
     if call.status != CallExecution.CallStatus.COMPLETED:
-        _set_csat_state(call, "skipped", REASON_CSAT_NOT_CONNECTED)
-        logger.info("alk_csat_skipped_not_connected", call_execution_id=str(call.id))
-        settle_run(call.test_execution_id)
+        if finish("skipped", REASON_CSAT_NOT_CONNECTED):
+            logger.info("alk_csat_skipped_not_connected", call_execution_id=str(call.id))
         return
 
     if call_errored(call):
-        _set_csat_state(call, "skipped", REASON_CSAT_CALL_ERRORED)
-        logger.info("alk_csat_skipped_call_errored", call_execution_id=str(call.id))
-        settle_run(call.test_execution_id)
+        if finish("skipped", REASON_CSAT_CALL_ERRORED):
+            logger.info("alk_csat_skipped_call_errored", call_execution_id=str(call.id))
         return
 
     # Nothing to score is an answer, not a failure: no retry and no generic
     # error for a call with neither a recording nor a transcript.
     if not call.recording_url and not _build_transcript_text(call):
-        _set_csat_state(call, "skipped", REASON_CSAT_NO_EVIDENCE)
-        logger.info("alk_csat_skipped_no_evidence", call_execution_id=str(call.id))
-        settle_run(call.test_execution_id)
+        if finish("skipped", REASON_CSAT_NO_EVIDENCE):
+            logger.info("alk_csat_skipped_no_evidence", call_execution_id=str(call.id))
         return
 
-    _set_csat_state(call, "running")
+    if not _set_csat_state(call, "running", expected_reset=expected_reset):
+        return
     try:
         csat_score = _score_from_recording(call)
         if csat_score is None:
             csat_score = _score_from_transcript(call)
         if csat_score is None:
             raise RuntimeError("CSAT scorer returned no result for available evidence")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - record scorer refusals and terminal failures
         if input_too_large_refusal(exc) is not None:
             # Refused before any model call, and every retry would be refused
             # the same way: an answer with its own reason, not a failure.
-            _set_csat_state(call, "skipped", REASON_CSAT_INPUT_TOO_LARGE)
-            logger.info(
-                "alk_csat_skipped_input_too_large", call_execution_id=str(call.id)
-            )
-            settle_run(call.test_execution_id)
+            if finish("skipped", REASON_CSAT_INPUT_TOO_LARGE):
+                logger.info(
+                    "alk_csat_skipped_input_too_large", call_execution_id=str(call.id)
+                )
             return
         logger.exception("alk_csat_failed", call_execution_id=str(call.id))
         if not _is_last_attempt():
@@ -176,27 +224,16 @@ def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
             # the attempt that can still score it instead of completing on a
             # failure that is not final yet.
             raise
-        _set_csat_state(call, "failed", str(exc))
-        settle_run(call.test_execution_id)
-        raise
+        if finish("failed", str(exc)):
+            raise
+        return
 
-    metrics = dict(call.conversation_metrics_data or {})
-    metrics["csat_score"] = csat_score
-    call.conversation_metrics_data = metrics
-    update_fields = ["conversation_metrics_data"]
-    # Only seed overall_score when the eval path hasn't already set it — CSAT is
-    # its own metric and must not clobber an eval-derived overall score.
-    if call.overall_score is None:
-        call.overall_score = csat_score
-        update_fields.append("overall_score")
-    call.save(update_fields=update_fields)
-    _set_csat_state(call, "completed")
-    settle_run(call.test_execution_id)
-    logger.info(
-        "alk_csat_scored",
-        call_execution_id=str(call.id),
-        csat_score=csat_score,
-    )
+    if finish("completed", score=csat_score):
+        logger.info(
+            "alk_csat_scored",
+            call_execution_id=str(call.id),
+            csat_score=csat_score,
+        )
 
 
 def _is_last_attempt(max_retries: int = CSAT_MAX_RETRIES) -> bool:
@@ -319,10 +356,29 @@ def _set_csat_state(
     call: CallExecution,
     status: str,
     error: str = "",
-) -> None:
-    """Record where CSAT reached, re-reading the row so a stale copy cannot revert the eval flags."""
+    *,
+    expected_reset: str | None = None,
+    score: float | None = None,
+) -> bool:
+    """Write CSAT state and any score together, only on the attempt that earned them."""
     with transaction.atomic():
         locked = CallExecution.objects.select_for_update().get(id=call.id)
+        if (
+            expected_reset is not None
+            and reset_token(attempt_reset(call.id)) != expected_reset
+        ):
+            return False
+        update_fields = ["call_metadata"]
+        if score is not None:
+            locked.conversation_metrics_data = {
+                **(locked.conversation_metrics_data or {}),
+                "csat_score": score,
+            }
+            update_fields.append("conversation_metrics_data")
+            # CSAT only seeds the overall score when evaluations haven't set it.
+            if locked.overall_score is None:
+                locked.overall_score = score
+                update_fields.append("overall_score")
         metadata = dict(locked.call_metadata or {})
         metadata["csat_status"] = status
         if status == "running":
@@ -333,5 +389,6 @@ def _set_csat_state(
         else:
             metadata.pop("csat_error", None)
         locked.call_metadata = metadata
-        locked.save(update_fields=["call_metadata"])
+        locked.save(update_fields=update_fields)
     call.call_metadata = metadata
+    return True
