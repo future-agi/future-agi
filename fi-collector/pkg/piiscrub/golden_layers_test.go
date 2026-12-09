@@ -32,7 +32,7 @@ const (
 	// Python masks, Go keeps. Remove this exception once the collector scrubs
 	// the backend's column-source attributes (model, provider, operation name,
 	// request parameters, tags) whole for projects with redaction on.
-	layerColumnSourceReason = "The backend scrubs a model name attribute whole; the collector does not yet."
+	layerColumnSourceReason = "The backend scrubs a model name attribute as a whole value."
 )
 
 var layerExceptions = map[string]layerException{
