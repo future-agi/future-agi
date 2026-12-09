@@ -49158,6 +49158,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": {
+      get: {
+        operationId: "simulate_v3_test_execution_ask_evaluations",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AskEvaluationsResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": {
       get: {
         operationId: "simulate_v3_test_execution_ask_detail",
@@ -73251,6 +73271,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/AskResultRow",
           },
+        },
+      },
+    },
+    AskEvaluationsResponse: {
+      required: ["evaluations", "unavailable"],
+      type: "object",
+      properties: {
+        evaluations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AskEvaluation",
+          },
+        },
+        unavailable: {
+          allOf: [
+            {
+              $ref: "#/definitions/AskRefusal",
+            },
+          ],
+          "x-nullable": true,
         },
       },
     },
@@ -129939,7 +129979,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskQuestion: {
-      required: ["question", "kinds"],
       type: "object",
       properties: {
         question: {
@@ -129991,6 +130030,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
             ],
           },
           minItems: 1,
+        },
+        configured_eval: {
+          $ref: "#/definitions/AskConfiguredEvalRef",
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 255,
+          },
         },
       },
     },
@@ -130080,7 +130130,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AskQuestionSummary: {
-      required: ["key", "name", "answer_type", "labels", "kinds", "counts"],
+      required: [
+        "key",
+        "name",
+        "answer_type",
+        "labels",
+        "kinds",
+        "configured_eval",
+        "counts",
+      ],
       type: "object",
       properties: {
         key: {
@@ -130111,6 +130169,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        configured_eval: {
+          allOf: [
+            {
+              $ref: "#/definitions/AskConfiguredEvalSummary",
+            },
+          ],
+          "x-nullable": true,
         },
         counts: {
           $ref: "#/definitions/AskCounts",
@@ -130190,6 +130256,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AskEvaluation: {
+      required: ["name", "description", "eval_config_id", "inputs"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        inputs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AskEvaluationInput",
+          },
+        },
+      },
+    },
     AskAccepted: {
       required: ["requested", "credits_estimate"],
       type: "object",
@@ -130203,6 +130296,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Credits estimate",
           type: "number",
           "x-nullable": true,
+        },
+        answers: {
+          title: "Answers",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -175363,6 +175461,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AskConfiguredEvalRef: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        eval_config_id: {
+          title: "Eval config id",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
     AskKindCounts: {
       required: ["present", "not_applicable", "not_captured"],
       type: "object",
@@ -175380,6 +175495,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "integer",
+          },
+        },
+      },
+    },
+    AskConfiguredEvalSummary: {
+      required: ["name", "mapping"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        mapping: {
+          title: "Mapping",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
           },
         },
       },
@@ -175437,6 +175571,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         rate: {
           $ref: "#/definitions/AskRate",
+        },
+      },
+    },
+    AskEvaluationInput: {
+      required: ["key", "label", "kind"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "transcript",
+            "agent_instructions",
+            "scenario",
+            "tool_calls",
+            "world_changes",
+            "world_state_end",
+            "world_state_start",
+            "check_results",
+            "agent_traces",
+          ],
+          "x-nullable": true,
         },
       },
     },
