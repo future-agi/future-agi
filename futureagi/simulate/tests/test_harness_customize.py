@@ -284,7 +284,7 @@ class TestSettleCustomization:
     ):
         registered = {}
 
-        def register(environment_dir, suite_dir, *, organization):
+        def register(environment_dir, suite_dir, *, organization, expected_design=None):
             environment = HarnessEnvironmentRelease.no_workspace_objects.create(
                 organization=organization,
                 digest="sha256:" + "c" * 64,
@@ -673,7 +673,7 @@ def test_a_parked_copy_continues_and_seals(
     assert len(scheduled) == 2
 
     # 5. Answered and approved in the chat, the design seals the copy.
-    def register(environment_dir, suite_dir, *, organization):
+    def register(environment_dir, suite_dir, *, organization, expected_design=None):
         environment = HarnessEnvironmentRelease.no_workspace_objects.create(
             organization=organization,
             digest="sha256:" + "c" * 64,

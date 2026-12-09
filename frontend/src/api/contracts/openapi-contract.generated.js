@@ -91946,7 +91946,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReleaseCustomizeRequest: {
-      required: ["suite_id", "name", "change", "idempotency_key"],
+      required: ["suite_id", "name", "idempotency_key"],
       type: "object",
       properties: {
         suite_id: {
@@ -91964,8 +91964,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Change",
           description: "What should change in the copy, in the person's words.",
           type: "string",
+          default: "",
           maxLength: 4000,
-          minLength: 1,
+        },
+        source_selection: {
+          $ref: "#/definitions/HarnessDesignSourceSelection",
         },
         idempotency_key: {
           title: "Idempotency key",

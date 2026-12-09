@@ -8698,7 +8698,10 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
         }
         from simulate.services.harness_designs import is_design
 
-        if is_design(document["metadata"]) or document["metadata"].get("customization"):
+        if is_design(document["metadata"]) or (
+            document["metadata"].get("customization")
+            and payload["metadata"].get("design_source_selection")
+        ):
             design = dict(document["metadata"]["design"])
             if payload["metadata"].get("design_source_selection"):
                 design.pop("documents", None)
