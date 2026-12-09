@@ -8,6 +8,7 @@ import {
 } from "src/utils/Mixpanel";
 import Stack from "@mui/material/Stack";
 import { useLocation } from "react-router-dom";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
 // ----------------------------------------------------------------------
 
@@ -25,6 +26,8 @@ export default function AuthClassicLayout({ children }) {
   return (
     <Stack
       component="main"
+      // Session replay masks text and input values inside this root.
+      className={AUTH_REPLAY_MASK_CLASS}
       direction="row"
       sx={{
         minHeight: "100vh",

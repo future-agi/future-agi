@@ -303,7 +303,7 @@ export interface HarnessEnvironmentSeedOptions {
   /**
    * A finished run with one completed chat call per item, the n-th on the n-th scenario (refunds first): its
    * transcript is the customer's line then `reply` (none at all when `reply` is null), and the run's task checks
-   * ended in `outcome`. Not with `trial`.
+   * ended in `outcome`. Not with `trial`. An empty list is refused.
    */
   chatCalls?: { reply: string | null; outcome: 'passed' | 'failed'; eval?: 'passed' | 'failed' | 'input_missing' }[];
   /**
