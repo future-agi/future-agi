@@ -2,20 +2,12 @@ import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  Stack,
-  TextField,
-} from "@mui/material";
+import { Alert, Box, Button, CircularProgress, Stack } from "@mui/material";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
   agentDetailQueryKey,
   pollWhileChecking,
   toVersion,
-  useChangeVersion,
   useRetryVersion,
 } from "src/api/agents/agentDetail";
 import { useFoundCheck } from "src/api/agents/agentConnect";
@@ -27,33 +19,27 @@ import {
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { LabeledField } from "./bits";
+import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
+import AgentKeysForm from "./AgentKeysForm";
 import {
   STEP_LABEL,
   failureText,
+  isReadingFailure,
   isStalled,
-  missingCredentials,
 } from "./versionLabels";
 
-function CredentialsForm({ agentId, names }) {
-  const { enqueueSnackbar } = useSnackbar();
-  const change = useChangeVersion(agentId);
-  const [values, setValues] = useState({});
-  const complete = names.every((name) => values[name]);
+const KEY_FAILURES = new Set(["credentials_missing", "credentials_rejected"]);
 
-  const submit = (event) => {
-    event.preventDefault();
-    if (!complete) return;
-    change.mutate(
-      {
-        kind: "credentials",
-        secret_values: Object.fromEntries(
-          names.map((name) => [name, values[name]]),
-        ),
-      },
-      {
-        onSuccess: (data) => {
-          setValues({});
+function CredentialsForm({ agentId, rows }) {
+  const { enqueueSnackbar } = useSnackbar();
+  return (
+    <Box data-testid="agent-credentials-form" sx={{ mt: 1.5 }}>
+      <AgentKeysForm
+        agentId={agentId}
+        rows={rows}
+        saveLabel="Save credentials"
+        savesOn="Paste new values. They are saved to the agent as a new version, which is then checked."
+        onSaved={(data) => {
           const label = data?.version?.version_name_display;
           enqueueSnackbar(
             label
@@ -61,57 +47,15 @@ function CredentialsForm({ agentId, names }) {
               : "Credentials saved; the agent is being checked again",
             { variant: "success" },
           );
-        },
-        onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
-      },
-    );
-  };
-
-  return (
-    <Box
-      component="form"
-      onSubmit={submit}
-      data-testid="agent-credentials-form"
-      sx={{ mt: 1.5 }}
-    >
-      <Stack spacing={1.5}>
-        {names.map((name) => (
-          <LabeledField key={name} id={`agent-credential-${name}`} label={name}>
-            <TextField
-              id={`agent-credential-${name}`}
-              type="password"
-              size="small"
-              fullWidth
-              autoComplete="off"
-              value={values[name] ?? ""}
-              onChange={(e) =>
-                setValues((current) => ({
-                  ...current,
-                  [name]: e.target.value,
-                }))
-              }
-            />
-          </LabeledField>
-        ))}
-        <Box>
-          <Button
-            type="submit"
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={!complete || change.isPending}
-          >
-            Save credentials
-          </Button>
-        </Box>
-      </Stack>
+        }}
+      />
     </Box>
   );
 }
 
 CredentialsForm.propTypes = {
   agentId: PropTypes.string.isRequired,
-  names: PropTypes.arrayOf(PropTypes.string).isRequired,
+  rows: PropTypes.arrayOf(PropTypes.object).isRequired,
 };
 
 /**
@@ -261,7 +205,11 @@ export default function AgentReadingState({ agent }) {
 
   if (newest.check === "failed" && newest.checkFailure) {
     const canRetry = canEdit && newest.checkFailure.retryable;
-    const missing = canEdit ? missingCredentials(newest.checkFailure) : [];
+    const failure = newest.checkFailure;
+    const keyRows =
+      canEdit && KEY_FAILURES.has(failure.code)
+        ? valuesToUpdate(failure.missing, failure.invalid, failure.files)
+        : [];
     return (
       <>
         <Alert
@@ -275,9 +223,13 @@ export default function AgentReadingState({ agent }) {
             </Stack>
           }
         >
-          {`Couldn't read ${newest.label}: ${failureText(newest.checkFailure)}`}
-          {missing.length > 0 && (
-            <CredentialsForm agentId={agent.id} names={missing} />
+          {`${
+            isReadingFailure(newest.checkFailure)
+              ? `Couldn't read ${newest.label}`
+              : `Check failed for ${newest.label}`
+          }: ${failureText(newest.checkFailure)}`}
+          {keyRows.length > 0 && (
+            <CredentialsForm agentId={agent.id} rows={keyRows} />
           )}
         </Alert>
         {logsDrawer}

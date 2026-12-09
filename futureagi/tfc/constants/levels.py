@@ -52,6 +52,24 @@ class Level:
         "Workspace Viewer": WORKSPACE_VIEWER,
     }
 
+    # Mapping for a role string held at ORGANIZATION scope. ADMIN and
+    # WORKSPACE_ADMIN share the value 8, so a workspace role string read through
+    # STRING_TO_LEVEL would count as organization Admin. Here a workspace role
+    # is capped at Member: workspace admin and member read as Member, workspace
+    # viewer as Viewer. STRING_TO_LEVEL stays as is for workspace-scope readers.
+    ORG_STRING_TO_LEVEL = {
+        "Owner": OWNER,
+        "Admin": ADMIN,
+        "Member": MEMBER,
+        "Viewer": VIEWER,
+        "workspace_admin": MEMBER,
+        "workspace_member": MEMBER,
+        "workspace_viewer": VIEWER,
+        "Workspace Admin": MEMBER,
+        "Workspace Member": MEMBER,
+        "Workspace Viewer": VIEWER,
+    }
+
     LEVEL_TO_ORG_STRING = {
         OWNER: "Owner",
         ADMIN: "Admin",

@@ -38,6 +38,7 @@ from simulate.serializers.harness_job import (
     HarnessSecretFileUploadResponseSerializer,
     HarnessSecretValuesSerializer,
     HarnessSourceUploadResponseSerializer,
+    RunLimitRefusalSerializer,
 )
 from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationHistoryPageSerializer,
@@ -363,7 +364,13 @@ class HarnessJobViewSet(viewsets.ViewSet):
             message = (
                 coding_agent_failure_message(failure)
                 if metadata.get("coding_agent_key_id")
-                else person_failure_message(failure)
+                else person_failure_message(
+                    failure,
+                    connectors=(response.data.get("credentials") or {}).get(
+                        "detected_connectors"
+                    )
+                    or (),
+                )
             )
             job_status["failure"] = {**failure, "person_message": message}
         return response
@@ -421,7 +428,10 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @viewer_denied("start a paid run")
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
-        responses={202: HarnessRunCreateResponseSerializer},
+        responses={
+            202: HarnessRunCreateResponseSerializer,
+            422: RunLimitRefusalSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])

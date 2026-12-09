@@ -223,7 +223,7 @@
         },
         "recaptcha": {
           "type": "boolean",
-          "description": "[RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail)."
+          "description": "[RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail)."
         },
         "otel": {
           "type": "boolean",
@@ -2414,6 +2414,32 @@
         "extraVolumeMounts": {
           "type": "array",
           "description": "Extra volume mounts."
+        },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod."
+            },
+            "accessMode": {
+              "type": "string",
+              "description": "`ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume."
+            },
+            "size": {
+              "type": "string",
+              "description": "Size of the volume."
+            },
+            "storageClass": {
+              "type": "string",
+              "description": "StorageClass of the volume. Empty: `global.storageClass`, else the cluster default."
+            },
+            "existingClaim": {
+              "type": "string",
+              "description": "An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it."
+            }
+          }
         },
         "nodeSelector": {
           "type": "object",

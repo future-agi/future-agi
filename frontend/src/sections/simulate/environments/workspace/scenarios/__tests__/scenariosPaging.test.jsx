@@ -336,15 +336,11 @@ describe("ScenariosStep — run a selection", () => {
     fireEvent.click(runButton());
 
     await waitFor(() => expect(onStartRun).toHaveBeenCalledTimes(1));
-    const [keys] = onStartRun.mock.calls[0];
-    expect(keys).toHaveLength(59);
-    expect(new Set(keys).size).toBe(59);
-    keys.forEach((k) => expect(k).toMatch(/^key-\d+$/));
-    // Exactly the one un-ticked scenario is left out.
-    const missing = PAGING_ROWS.map((r) => r.scenario_key).filter(
-      (k) => !keys.includes(k),
-    );
-    expect(missing).toHaveLength(1);
+    // No list of the 59: the run takes every scenario but the one un-ticked, named by key.
+    const [keys, , { exclude }] = onStartRun.mock.calls[0];
+    expect(keys).toBeUndefined();
+    expect(exclude).toHaveLength(1);
+    expect(PAGING_ROWS.map((r) => r.scenario_key)).toContain(exclude[0]);
   });
 
   it("runs only the filtered match in all-mode, not the whole suite", async () => {
