@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import json
 import time
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 import structlog
@@ -51,6 +51,9 @@ class MCPConnectorProxy:
         A connector holding any credential is called at its configured URL
         only: credentials are bound to that exact URL and are never sent to
         another path. The other paths are tried only without credentials.
+        (The legacy SSE exchange, ``_legacy_sse_exchange``, also posts to the
+        message endpoint the configured URL's stream advertises, and only on
+        the same origin.)
         """
         if self._holds_credentials(connector):
             return [connector.server_url]
@@ -85,18 +88,34 @@ class MCPConnectorProxy:
                 unique.append(u)
         return unique
 
-    def _parse_response(self, response):
-        """Parse an MCP response — handles both JSON and SSE-wrapped JSON-RPC."""
+    def _parse_response(self, response, request_id=None):
+        """Parse an MCP response — handles both JSON and SSE-wrapped JSON-RPC.
+
+        In an event stream, the answer is the response (``result`` or
+        ``error``) carrying ``request_id``, or an ``error`` with a null id;
+        notifications, server requests and other ids are skipped. A stream
+        that ends without it raises ``ValueError``. ``request_id=None``
+        takes the first response.
+        """
         content_type = response.headers.get("content-type", "")
         if "text/event-stream" in content_type:
-            # SSE response — extract JSON-RPC from event data
-            for line in response.text.splitlines():
-                if line.startswith("data: "):
-                    try:
-                        return json.loads(line[6:])
-                    except json.JSONDecodeError:
-                        continue
-            raise ValueError("No valid JSON-RPC found in SSE response")
+            lines = [*response.text.splitlines(), ""]  # flush the last event
+            for _name, data in self._sse_events(lines, float("inf")):
+                try:
+                    message = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(message, dict) or not (
+                    "result" in message or "error" in message
+                ):
+                    continue
+                if (
+                    request_id is None
+                    or message.get("id") == request_id
+                    or ("error" in message and message.get("id") is None)
+                ):
+                    return message
+            raise ValueError("No matching JSON-RPC response in SSE response")
         return response.json()
 
     def _post_jsonrpc(self, url, payload, headers, timeout=None):
@@ -108,7 +127,7 @@ class MCPConnectorProxy:
         with outbound.client(timeout) as client:
             response = client.post(url, json=payload, headers=headers)
             response.raise_for_status()
-            return self._parse_response(response)
+            return self._parse_response(response, payload.get("id"))
 
     async def _async_post_jsonrpc(self, url, payload, headers, timeout=None):
         """Async version of _post_jsonrpc."""
@@ -116,7 +135,7 @@ class MCPConnectorProxy:
         async with outbound.async_client(timeout) as client:
             response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
-            return self._parse_response(response)
+            return self._parse_response(response, payload.get("id"))
 
     def _initialize_session(self, url, headers, timeout=None):
         """Perform MCP initialize handshake and return the Mcp-Session-Id.
@@ -310,7 +329,91 @@ class MCPConnectorProxy:
             except Exception as e:
                 logger.debug("mcp_endpoint_attempt_failed", url=url, error=str(e))
                 last_error = e
+        if self._legacy_sse_applies(connector, last_error):
+            data = self._legacy_sse_exchange(connector, payload, headers, timeout)
+            return connector.server_url, data
         raise last_error
+
+    @staticmethod
+    def _legacy_sse_applies(connector, error):
+        """An SSE connector whose configured URL refused POST (HTTP 405), the
+        way a legacy-only HTTP+SSE server does."""
+        return (
+            connector.transport == "sse"
+            and isinstance(error, httpx.HTTPStatusError)
+            and error.response.status_code == 405
+        )
+
+    @staticmethod
+    def _sse_events(lines, deadline):
+        """Yield ``(event, data)`` from event-stream lines, until ``deadline``
+        (a ``time.monotonic()`` value; keepalives cannot extend it)."""
+        name, data = "message", []
+        for line in lines:
+            if time.monotonic() > deadline:
+                raise httpx.ReadTimeout("event stream deadline passed")
+            if not line:
+                if data:
+                    yield name, "\n".join(data)
+                name, data = "message", []
+            elif line.startswith("event:"):
+                name = line[6:].strip()
+            elif line.startswith("data:"):
+                data.append(line[5:].removeprefix(" "))
+
+    def _legacy_sse_exchange(self, connector, payload, headers, timeout=None):
+        """Send ``payload`` over the legacy HTTP+SSE transport and return the
+        reply: open the GET event stream at the configured URL, post the
+        initialize handshake and ``payload`` to the message endpoint the
+        stream advertises (same origin only), and read each reply, matched by
+        request id, from the stream."""
+        timeout = timeout or self.TIMEOUT
+        deadline = time.monotonic() + timeout
+        url = connector.server_url
+        stream_headers = {**headers, "Accept": "text/event-stream"}
+        stream_headers.pop("Content-Type", None)
+        with outbound.client(timeout) as client:
+            with client.stream("GET", url, headers=stream_headers) as stream:
+                stream.raise_for_status()
+                events = self._sse_events(stream.iter_lines(), deadline)
+                endpoint = next((d for n, d in events if n == "endpoint"), None)
+                if not endpoint:
+                    raise ValueError("No message endpoint in the event stream")
+                endpoint = urljoin(url, endpoint.strip())
+                if urlparse(endpoint)[:2] != urlparse(url)[:2]:
+                    raise ValueError("Message endpoint is on another origin")
+
+                def send(message):
+                    response = client.post(endpoint, json=message, headers=headers)
+                    response.raise_for_status()
+
+                def reply(request_id):
+                    for name, data in events:
+                        if name != "message":
+                            continue
+                        try:
+                            message = json.loads(data)
+                        except json.JSONDecodeError:
+                            continue
+                        if (
+                            isinstance(message, dict)
+                            and message.get("id") == request_id
+                            and ("result" in message or "error" in message)
+                        ):
+                            return message
+                    raise ValueError("Event stream ended without a reply")
+
+                initialize = {"jsonrpc": "2.0", "id": 0, "method": "initialize"}
+                initialize["params"] = {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "FutureAGI-FalconAI", "version": "1.0.0"},
+                }
+                send(initialize)
+                self._raise_on_rpc_error(reply(0))
+                send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                send(payload)
+                return reply(payload["id"])
 
     async def _async_post_with_fallback(
         self, connector, payload, headers, timeout=None
@@ -366,12 +469,74 @@ class MCPConnectorProxy:
             except Exception as e:
                 logger.debug("mcp_endpoint_attempt_failed", url=url, error=str(e))
                 last_error = e
+        if self._legacy_sse_applies(connector, last_error):
+            # The legacy exchange is blocking; run it off the event loop.
+            data = await asyncio.to_thread(
+                self._legacy_sse_exchange, connector, payload, headers, timeout
+            )
+            return connector.server_url, data
         raise last_error
+
+    MAX_TOOL_PAGES = 100
+
+    def _tools_list_payload(self, cursor=None):
+        """A ``tools/list`` request, for the page after ``cursor`` if given."""
+        params = {"cursor": cursor} if cursor else {}
+        return {
+            "jsonrpc": "2.0",
+            "id": self._next_id(),
+            "method": "tools/list",
+            "params": params,
+        }
+
+    def _tools_page(self, data, cursors):
+        """Return ``(tools, next_cursor)`` from one ``tools/list`` answer.
+
+        ``next_cursor`` is ``None`` on the last page. Raises on a JSON-RPC
+        error, and ``ValueError`` when the catalog does not end: a cursor
+        seen before (recorded in ``cursors``) or more than
+        ``MAX_TOOL_PAGES`` pages.
+        """
+        self._raise_on_rpc_error(data)
+        result = data.get("result") or {}
+        cursor = result.get("nextCursor")
+        if not isinstance(cursor, str) or not cursor:
+            cursor = None
+        elif cursor in cursors or len(cursors) + 1 >= self.MAX_TOOL_PAGES:
+            raise ValueError("The MCP server's tool list does not end")
+        else:
+            cursors.add(cursor)
+        return result.get("tools") or [], cursor
+
+    def _list_tools_sync(self, connector, headers):
+        """Every page of the server's tool catalog, following ``nextCursor``."""
+        tools, cursor, cursors = [], None, set()
+        while True:
+            payload = self._tools_list_payload(cursor)
+            _url, data = self._post_with_fallback(connector, payload, headers)
+            page, cursor = self._tools_page(data, cursors)
+            tools.extend(page)
+            if cursor is None:
+                return tools
+
+    async def _list_tools(self, connector, headers):
+        """Async version of ``_list_tools_sync``."""
+        tools, cursor, cursors = [], None, set()
+        while True:
+            payload = self._tools_list_payload(cursor)
+            _url, data = await self._async_post_with_fallback(
+                connector, payload, headers
+            )
+            page, cursor = self._tools_page(data, cursors)
+            tools.extend(page)
+            if cursor is None:
+                return tools
 
     async def discover_tools(self, connector):
         """Discover available tools from an external MCP server.
 
-        Sends a JSON-RPC tools/list request and caches the result.
+        Sends JSON-RPC tools/list requests, following ``nextCursor`` until
+        the catalog ends, and saves the tools only once every page arrived.
         Tries streamable HTTP first, falls back to SSE endpoint. If the
         connector is pointed at another server meanwhile, nothing is saved
         and the result is a failure.
@@ -379,18 +544,7 @@ class MCPConnectorProxy:
         loaded_target = (connector.server_url, connector.transport)
         try:
             headers = self._build_headers(connector)
-            payload = {
-                "jsonrpc": "2.0",
-                "id": self._next_id(),
-                "method": "tools/list",
-                "params": {},
-            }
-
-            url, data = await self._async_post_with_fallback(
-                connector, payload, headers
-            )
-
-            tools = data.get("result", {}).get("tools", [])
+            tools = await self._list_tools(connector, headers)
 
             # Update connector with discovered tools
             from channels.db import database_sync_to_async
@@ -421,16 +575,7 @@ class MCPConnectorProxy:
         loaded_target = (connector.server_url, connector.transport)
         try:
             headers = self._build_headers(connector)
-            payload = {
-                "jsonrpc": "2.0",
-                "id": self._next_id(),
-                "method": "tools/list",
-                "params": {},
-            }
-
-            url, data = self._post_with_fallback(connector, payload, headers)
-
-            tools = data.get("result", {}).get("tools", [])
+            tools = self._list_tools_sync(connector, headers)
             if not self._save_discovery(connector, tools, loaded_target):
                 return {"success": False, "error": CONNECTOR_CHANGED}
             return {"success": True, "tools": tools, "count": len(tools)}
@@ -467,6 +612,7 @@ class MCPConnectorProxy:
                     url, data = await self._async_post_with_fallback(
                         connector, payload, headers
                     )
+                    self._raise_on_rpc_error(data)
 
                     result = data.get("result", {})
                     # MCP returns content as array of {type, text} blocks
@@ -530,6 +676,7 @@ class MCPConnectorProxy:
             for attempt in range(3):
                 try:
                     url, data = self._post_with_fallback(connector, payload, headers)
+                    self._raise_on_rpc_error(data)
 
                     result = data.get("result", {})
                     content_blocks = result.get("content", [])
@@ -589,6 +736,7 @@ class MCPConnectorProxy:
             url, data = self._post_with_fallback(
                 connector, payload, headers, timeout=10.0
             )
+            self._raise_on_rpc_error(data)
             return {"success": True, "status_code": 200}
         except ConnectorChanged:
             return {"success": False, "error": CONNECTOR_CHANGED}
@@ -597,6 +745,15 @@ class MCPConnectorProxy:
                 "mcp_test_connection_failed", connector=connector.name, error=str(e)
             )
             return {"success": False, "error": outbound.failure_message(e)}
+
+    @staticmethod
+    def _raise_on_rpc_error(data):
+        """Raise ``outbound.RPCError`` when a JSON-RPC answer carries a
+        top-level ``error``, whatever the HTTP status was."""
+        if isinstance(data, dict) and data.get("error") is not None:
+            error = data["error"]
+            code = error.get("code") if isinstance(error, dict) else None
+            raise outbound.RPCError(code)
 
     @staticmethod
     def _connector_changed_tool_result(connector, tool_name):
