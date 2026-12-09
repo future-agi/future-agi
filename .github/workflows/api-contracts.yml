@@ -619,10 +619,17 @@ jobs:
           retention-days: 1
 
       - name: Run annotation/filter contract tests
+        # One pytest-xdist worker per vCPU (4 on ubuntu-latest). Each worker
+        # gets its own test database, ClickHouse database and Redis db
+        # (futureagi/tfc/settings/xdist_isolation.py). worksteal lets an idle
+        # worker take queued tests. --max-worker-restart=0: a crashed worker
+        # would get a fresh id and share a live worker's Redis db.
         env:
           TESTING: "true"
         run: >
           uv run pytest -q --tb=line
+          -n "$(( $(nproc) < 8 ? $(nproc) : 8 ))" --max-worker-restart=0 --dist worksteal
+          --durations=25 --durations-min=1.0
           --ds=tfc.settings.openapi
           tracer/tests/test_filter_contract.py
           tracer/tests/test_filter_api_contract.py
