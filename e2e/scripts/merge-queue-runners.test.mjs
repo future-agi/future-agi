@@ -874,18 +874,16 @@ test("a fork pull request and a merge group not proved fork-free never log in to
       [FORK_SIGNAL_JOB]: { outputs: forks === undefined ? {} : { forks } },
     },
   });
-  // The images job's artifacts reach a leg through `gh run download`, which
-  // reads this run's artifacts: actions read, nothing else added.
+  // Every job but the images job loads that job's artifacts.
   const handedOver = (id) => id !== IMAGES_JOB;
   for (const [id, bakeName] of Object.entries(CACHE_LOGIN_JOBS)) {
     const job = workflow.jobs[id];
-    // The same hosted label and package read as before.
+    // The same hosted label and package read as before: nothing added (the
+    // images reach a leg through download-artifact's own run access).
     assert.equal(job["runs-on"], "ubuntu-latest", id);
     assert.deepEqual(
       job.permissions,
-      handedOver(id)
-        ? { contents: "read", packages: "read", actions: "read" }
-        : { contents: "read", packages: "read" },
+      { contents: "read", packages: "read" },
       id,
     );
     // A leg waits for the images job but never for its success.
@@ -997,15 +995,14 @@ test("a fork pull request and a merge group not proved fork-free never log in to
     const bake = job.steps.findIndex((step) => step.name === bakeName);
     assert.ok(at < bake, id);
     assert.equal(job.steps[bake].if, undefined, id);
-    // A leg's bake step also gets the images job's result and the job token
-    // for `gh run download`; the images job's step gets its matrix entry.
+    // A leg's bake step also gets the images job's result; the images job's
+    // step gets its matrix entry. No token reaches either.
     assert.deepEqual(
       job.steps[bake].env,
       handedOver(id)
         ? {
             DOCKER_CONFIG: PRIVATE_CONFIG,
             E2E_IMAGES: "${{ needs.e2e-images.result }}",
-            GH_TOKEN: "${{ github.token }}",
           }
         : {
             DOCKER_CONFIG: PRIVATE_CONFIG,

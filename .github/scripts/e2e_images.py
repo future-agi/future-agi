@@ -7,9 +7,10 @@ binary) missed the shared layer cache, so every leg rebuilt them.
 `save` runs in the E2E images job, once per image. It bakes one target of
 e2e/stack/docker-bake.hcl with the job's env and bake arguments, then writes
 the image (docker save, zstd) and a manifest to a directory the job uploads
-as an artifact. `load` runs in a leg. For each target the leg would bake, it
-downloads the artifact, checks it, loads it and tags it as the leg's bake
-would have.
+as an artifact. `load` runs in a leg, after the leg downloads the run's
+artifacts into $RUNNER_TEMP/e2e-images (actions/download-artifact, the run's
+own token: no extra permission). For each target the leg would bake, it finds
+the artifact, checks it, loads it and tags it as the leg's bake would have.
 
 The artifact name is the target plus a hash of its resolved bake definition
 (`bake --print`, without tags, cache and output, which do not change the
@@ -36,7 +37,6 @@ BAKE = ("docker", "buildx", "bake", "-f", "e2e/stack/docker-bake.hcl")
 # These choose where the image goes and which caches the build reads; they
 # never change the image itself.
 NOT_THE_IMAGE = {"tags", "cache-from", "cache-to", "output"}
-DOWNLOAD_SECONDS = 300
 LOAD_SECONDS = 300
 
 
@@ -84,11 +84,11 @@ def save(outdir: pathlib.Path, args: list[str]) -> None:
     ref = definition["tags"][0]
     directory = outdir / name
     directory.mkdir(parents=True)
-    with (directory / "image.tar.zst").open("wb") as archive:
-        dump = subprocess.Popen(["docker", "save", ref], stdout=subprocess.PIPE)
-        packed = subprocess.run(["zstd", "-T0", "-3", "-q", "-c"], stdin=dump.stdout, stdout=archive, check=False)
-        dump.stdout.close()
-        require(dump.wait() == 0 and packed.returncode == 0, f"docker save {ref} failed")
+    subprocess.run(
+        ["bash", "-o", "pipefail", "-c", 'docker save "$1" | zstd -T0 -3 -q -o "$2"', "save", ref,
+         str(directory / "image.tar.zst")],
+        check=True,
+    )
     manifest = {
         "run_id": os.environ["GITHUB_RUN_ID"],
         "sha": sha,
@@ -103,39 +103,10 @@ def save(outdir: pathlib.Path, args: list[str]) -> None:
         output.write(f"name={name}\npath={directory}\n")
 
 
-def download(names: list[str], workdir: pathlib.Path, token: str) -> None:
-    """All of a leg's artifacts at once; the backend one dominates."""
-    run = os.environ["GITHUB_RUN_ID"]
-    repo = os.environ["GITHUB_REPOSITORY"]
-    pulls = {
-        name: subprocess.Popen(
-            ["gh", "run", "download", run, "-R", repo, "-n", name, "-D", str(workdir / name)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            # Only gh gets the job token; docker, git and zstd never see it.
-            env={**os.environ, "GH_TOKEN": token},
-        )
-        for name in names
-    }
-    failed = []
-    for name, pull in pulls.items():
-        try:
-            _, err = pull.communicate(timeout=DOWNLOAD_SECONDS)
-        except subprocess.TimeoutExpired:
-            pull.kill()
-            pull.communicate()
-            failed.append(f"{name} (timed out)")
-            continue
-        if pull.returncode != 0:
-            reason = err.strip().splitlines()[-1] if err.strip() else f"gh exited {pull.returncode}"
-            failed.append(f"{name} ({reason})")
-    require(not failed, "no artifact " + ", ".join(failed))
-
-
 def load_one(target: str, definition: dict, directory: pathlib.Path, sha: str) -> str:
-    manifest = json.loads((directory / "manifest.json").read_text())
     name = artifact_name(target, definition)
+    require((directory / "manifest.json").is_file(), f"no artifact {name}")
+    manifest = json.loads((directory / "manifest.json").read_text())
     require(manifest.get("run_id") == os.environ["GITHUB_RUN_ID"], f"{name} is from run {manifest.get('run_id')}")
     require(manifest.get("sha") == sha, f"{name} was built from {manifest.get('sha')}, not {sha}")
     require(manifest.get("target") == target and manifest.get("artifact") == name, f"{name} names another image")
@@ -147,6 +118,7 @@ def load_one(target: str, definition: dict, directory: pathlib.Path, sha: str) -
             )
         except subprocess.TimeoutExpired:
             unpack.kill()
+            unpack.wait()
             raise
         finally:
             unpack.stdout.close()
@@ -159,14 +131,13 @@ def load_one(target: str, definition: dict, directory: pathlib.Path, sha: str) -
     return f"{' '.join(definition['tags'])} {loaded_id}"
 
 
-def load(args: list[str], workdir: pathlib.Path, token: str) -> None:
+def load(args: list[str], workdir: pathlib.Path) -> None:
     sha = checkout_sha()
     targets = plan(args)
-    names = {target: artifact_name(target, definition) for target, definition in targets.items()}
-    download(list(names.values()), workdir, token)
     for target, definition in targets.items():
-        print(f"Loaded {load_one(target, definition, workdir / names[target], sha)} ({names[target]})")
-        shutil.rmtree(workdir / names[target])
+        name = artifact_name(target, definition)
+        print(f"Loaded {load_one(target, definition, workdir / name, sha)} ({name})")
+        shutil.rmtree(workdir / name)
     print(f"Using the {len(targets)} images the E2E images job built from {sha} in this run.")
 
 
@@ -182,10 +153,9 @@ def main(argv: list[str]) -> int:
     if os.environ.get("E2E_IMAGES", "") in ("", "skipped"):
         print(f"No E2E images job in this {os.environ.get('GITHUB_EVENT_NAME')} run; this leg builds its own images.")
         return 1
-    token = os.environ.pop("GH_TOKEN", "")
     workdir = pathlib.Path(os.environ["RUNNER_TEMP"]) / "e2e-images"
     try:
-        load(rest, workdir, token)
+        load(rest, workdir)
         return 0
     except Exception as error:  # noqa: BLE001 - any failure falls back to the leg's own build, logged
         # The one line a reader of the leg's log needs; the bake follows it.

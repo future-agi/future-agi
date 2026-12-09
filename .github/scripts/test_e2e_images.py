@@ -1,10 +1,11 @@
 """Tests for e2e_images.py.
 
-The script runs as a subprocess against fake `docker`, `gh` and `git` on
-PATH (real `zstd`). The fake docker keeps its image store in a JSON file:
-`bake --print` answers with the plan the test sets, a bake "builds" each
-target as an image whose ID the test chooses, and save/load move that ID
-through the archive. The fake gh serves artifacts from a directory.
+The script runs as a subprocess against a fake `docker` and a fake checkout
+HEAD on PATH (real `zstd`). The fake docker keeps its image store in a JSON
+file: `bake --print` answers with the plan the test sets, a bake "builds"
+each target as an image whose ID the test chooses, and save/load move that
+ID through the archive. A donated artifact is copied where the leg's
+download-artifact step would put it.
 """
 
 import json
@@ -47,8 +48,6 @@ FAKE_DOCKER = textwrap.dedent(
     state_path = os.environ["FAKE_STATE"]
     state = json.load(open(state_path))
     args = sys.argv[1:]
-    if "GH_TOKEN" in os.environ:
-        state["saw_token"] = True
     def done():
         json.dump(state, open(state_path, "w"))
         sys.exit(0)
@@ -87,24 +86,6 @@ FAKE_DOCKER = textwrap.dedent(
     """
 )
 
-FAKE_GH = textwrap.dedent(
-    """\
-    #!/usr/bin/env python3
-    import os, shutil, sys
-    args = sys.argv[1:]
-    if os.environ.get("GH_TOKEN") != "fixture-token-not-a-secret":
-        sys.exit("gh: not logged in")
-    name = args[args.index("-n") + 1]
-    dest = args[args.index("-D") + 1]
-    with open(os.environ["FAKE_GH_LOG"], "a") as log:
-        log.write(name + "\\n")
-    source = os.path.join(os.environ["FAKE_ARTIFACTS"], name)
-    if not os.path.isdir(source):
-        sys.exit("no valid artifacts found to download")
-    shutil.copytree(source, dest)
-    """
-)
-
 FAKE_GIT = '#!/bin/sh\necho "$FAKE_HEAD"\n'
 
 
@@ -114,25 +95,22 @@ class Harness(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        for name, body in (("docker", FAKE_DOCKER), ("gh", FAKE_GH), ("git", FAKE_GIT)):
+        for name, body in (("docker", FAKE_DOCKER), ("git", FAKE_GIT)):
             tool = bin_dir / name
             tool.write_text(body)
             tool.chmod(0o755)
         self.state = self.root / "state.json"
         self.state.write_text(json.dumps({"images": {}, "bakes": [], "tags": []}))
         self.plan_file = self.root / "plan.json"
-        self.artifacts = self.root / "artifacts"
-        self.artifacts.mkdir()
-        self.gh_log = self.root / "gh.log"
-        self.gh_log.touch()
         (self.root / "temp").mkdir()
+        # Where the leg's download-artifact step puts the run's artifacts.
+        self.artifacts = self.root / "temp" / "e2e-images"
+        self.artifacts.mkdir()
         zstd = pathlib.Path(shutil.which("zstd")).parent
         self.env = {
             "PATH": f"{bin_dir}:{zstd}:/usr/bin:/bin",
             "FAKE_STATE": str(self.state),
             "FAKE_PLAN": str(self.plan_file),
-            "FAKE_ARTIFACTS": str(self.artifacts),
-            "FAKE_GH_LOG": str(self.gh_log),
             "FAKE_HEAD": SHA,
             "FAKE_BUILD_ID": "sha256:" + "1" * 64,
             "GITHUB_SHA": SHA,
@@ -142,7 +120,6 @@ class Harness(unittest.TestCase):
             "GITHUB_OUTPUT": str(self.root / "output"),
             "RUNNER_TEMP": str(self.root / "temp"),
             "E2E_IMAGES": "success",
-            "GH_TOKEN": "fixture-token-not-a-secret",
         }
 
     def run_script(self, *args, plan, **env):
@@ -186,8 +163,10 @@ class ArtifactName(unittest.TestCase):
 
 class SaveAndLoad(Harness):
     def test_a_leg_loads_and_tags_what_the_donor_built(self):
-        backend = self.donate("backend", BACKEND)
-        frontend = self.donate("frontend", FRONTEND)
+        self.donate("backend", BACKEND)
+        self.donate("frontend", FRONTEND)
+        # An image this leg does not run, downloaded with the rest.
+        self.donate("backend", {**BACKEND, "args": {"IMAGE_VARIANT": "slim"}})
         self.fresh_leg()
         # A Standalone leg tags the same images with its own version.
         leg = {
@@ -201,11 +180,9 @@ class SaveAndLoad(Harness):
         self.assertEqual(store["images"]["futureagi/future-agi:1.2.3"], built)
         self.assertEqual(store["images"]["futureagi/frontend:1.2.3"], built)
         self.assertEqual(store["bakes"], [])
-        # Only gh had the job token.
-        self.assertNotIn("saw_token", store)
-        self.assertEqual(sorted(self.gh_log.read_text().split()), sorted([backend, frontend]))
         self.assertIn(f"Using the 2 images the E2E images job built from {SHA} in this run.", done.stdout)
-        self.assertFalse((self.root / "temp" / "e2e-images").exists())
+        # The downloaded archives are deleted, used or not.
+        self.assertFalse(self.artifacts.exists())
 
     def test_save_records_the_run_the_commit_and_the_image_id(self):
         name = self.donate("backend", BACKEND)
@@ -235,7 +212,7 @@ class Refusals(Harness):
         self.assertEqual(len(lines), 1, done.stdout)
         self.assertIn(reason, lines[0])
         self.assertTrue(lines[0].endswith("this leg builds its own."), lines[0])
-        self.assertFalse((self.root / "temp" / "e2e-images").exists())
+        self.assertFalse(self.artifacts.exists())
 
     def test_a_leg_built_with_other_args_finds_no_image(self):
         self.donate("frontend", FRONTEND)
@@ -280,7 +257,7 @@ class Refusals(Harness):
         self.fresh_leg()
         done = self.run_script("load", "backend", plan={"backend": BACKEND}, FAKE_HEAD="d" * 40)
         self.assert_falls_back(done, "is not the run's commit")
-        self.assertEqual(self.gh_log.read_text(), "")
+        self.assertEqual(self.store()["images"], {})
 
     def test_a_run_without_the_images_job_builds_without_a_warning(self):
         for result in ("skipped", ""):
@@ -289,7 +266,7 @@ class Refusals(Harness):
             self.assertEqual(
                 done.stdout.strip(), "No E2E images job in this merge_group run; this leg builds its own images."
             )
-        self.assertEqual(self.gh_log.read_text(), "")
+        self.assertEqual(self.store()["images"], {})
 
 
 if __name__ == "__main__":

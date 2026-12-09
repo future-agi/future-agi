@@ -921,7 +921,7 @@ jobs:
       && needs.lock-wheels.result == 'success'
       && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
@@ -1064,7 +1064,6 @@ jobs:
     permissions:
       contents: read
       packages: read # The push-only cache publisher has its own token.
-      actions: read # e2e_images.py downloads this run's e2e-images artifacts
     env:
       # The ordinary legs run the complement of the Skills cohorts' cases
       # (playwright.config.ts, scripts/skills-coverage.py ordinary).
@@ -1233,6 +1232,18 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
+
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
@@ -1248,7 +1259,6 @@ jobs:
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
           E2E_IMAGES: ${{ needs.e2e-images.result }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
@@ -1884,7 +1894,6 @@ jobs:
     permissions:
       contents: read
       packages: read # The same read-only build cache as the ordinary legs.
-      actions: read # e2e_images.py downloads this run's e2e-images artifacts
     strategy:
       fail-fast: false
       # Merge groups run all nine cohorts at once: the cohorts use the mock
@@ -2063,6 +2072,18 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
+
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
@@ -2078,7 +2099,6 @@ jobs:
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
           E2E_IMAGES: ${{ needs.e2e-images.result }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
@@ -2345,7 +2365,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-      actions: read # e2e_images.py downloads this run's e2e-images artifacts
     strategy:
       matrix:
         include:
@@ -2501,6 +2520,18 @@ jobs:
             echo "$status" > /tmp/e2e-pull.status
           ' prefetch "${services[@]}" >> /tmp/e2e-pull.log 2>&1 &
 
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
+
       # The backend, frontend and gateway images are always built from this
       # PR's code (see the env block above), in one parallel bake with the
       # registry layer cache (e2e/stack/docker-bake.hcl). The builds were
@@ -2516,7 +2547,6 @@ jobs:
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
           E2E_IMAGES: ${{ needs.e2e-images.result }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
@@ -2862,7 +2892,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-      actions: read # e2e_images.py downloads this run's e2e-images artifacts
     strategy:
       fail-fast: false
       # Each leg boots its own entitled stack and runs a third of the specs,
@@ -2925,6 +2954,17 @@ jobs:
         with:
           name: e2e-lock-wheels
           path: futureagi/docker/lock-wheels
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
       - name: Build the five profile images from the tested commit
         # Use the standard backend as built: this profile mounts its fixtures.
         # docker-bake.hcl gives every stack but Standalone the Dockerfile's
@@ -2936,7 +2976,6 @@ jobs:
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
           E2E_IMAGES: ${{ needs.e2e-images.result }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
@@ -3115,7 +3154,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-      actions: read # e2e_images.py downloads this run's e2e-images artifacts
     env:
       E2E_STACK: error-feed
       IMAGE_TAG: ${{ github.sha }}
@@ -3161,6 +3199,17 @@ jobs:
         with:
           name: e2e-lock-wheels
           path: futureagi/docker/lock-wheels
+      - name: Download the images built once for this run
+        # The e2e-images job's artifacts, with this job's own artifact access
+        # (no extra permission). Skipped where that job did not run (pull
+        # requests). The next build step loads the ones this leg runs; a
+        # missing one only makes the leg bake its images itself.
+        if: needs.e2e-images.result == 'success' || needs.e2e-images.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: e2e-image-*
+          path: ${{ runner.temp }}/e2e-images
       - name: Build the backend image the Error Feed legs run
         # The legs' build, backend only: the migrate needs no other image.
         # The registry login (if any) is in the private Docker config;
@@ -3169,7 +3218,6 @@ jobs:
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/ghcr-ro
           E2E_IMAGES: ${{ needs.e2e-images.result }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"

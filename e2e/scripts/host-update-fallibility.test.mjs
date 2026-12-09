@@ -1398,13 +1398,11 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     actions: "read",
     issues: "read",
   });
-  // Each leg also reads this run's artifacts: the images the e2e-images job
-  // built once (.github/scripts/e2e_images.py). That job reads the build cache
+  // The e2e-images job (.github/scripts/e2e_images.py) reads the build cache
   // as the legs do and writes nothing but its artifact.
   assert.deepEqual(workflow.jobs.e2e.permissions, {
     contents: "read",
     packages: "read",
-    actions: "read",
   });
   assert.deepEqual(workflow.jobs["e2e-images"].permissions, {
     contents: "read",
@@ -1420,7 +1418,6 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     assert.deepEqual(workflow.jobs[id].permissions, {
       contents: "read",
       packages: "read",
-      actions: "read",
     });
   }
   assert.deepEqual(workflow.jobs["skills-journeys"].permissions, {
@@ -1430,7 +1427,6 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   assert.deepEqual(workflow.jobs["error-feed"].permissions, {
     contents: "read",
     packages: "read",
-    actions: "read",
   });
   // The merge-queue runner pool check reads each queued pull request's head repository.
   assert.deepEqual(workflow.jobs["queue-pool"].permissions, {
