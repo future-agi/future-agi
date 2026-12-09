@@ -464,13 +464,17 @@ class _ValueReader(_ValueDashboard):
     def read(self, world, names):
         seeded = self.seeded(world)
         read = lists_tests._read_values(world.organization, seeded)
+        metadata = read.metadata
         values = [row.value for row in read.rows]
-        # The read is a sample (status ``sampled``) wherever it serves a typed
-        # value beside the overflow lane, so only a degraded read, where no
-        # verdict was reached, is unavailable.
+        # As every production caller: an incomplete read under ``sample_limit``
+        # is a sample, even an empty one (the only trace's URL withheld, so no
+        # value is left). Any other code is unavailable: ``query_failed`` is
+        # forced wherever no recording verdict was reached.
         return _Read(
-            read.metadata.query_status == "degraded",
+            not metadata.query_complete
+            and metadata.query_error_code != "sample_limit",
             {name: [v for v in values if v == seeded.urls[name]] for name in names},
+            f"{metadata.query_status}/{metadata.query_error_code}",
         )
 
 
