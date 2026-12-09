@@ -1842,8 +1842,15 @@ class EvaluationRunner:
         # preview, the stored config's own dataset_id and source are left
         # out either way, so the record has the dataset_id and source the
         # runner was built with, or none (readers then use the row's own
-        # source). The mappings below are also written after the stored keys.
-        server_only_keys = () if preview else ("dataset_id", "source")
+        # source). A stored ``inputs_as_text`` is not recorded on either path:
+        # the meter skips its audio check for it, and only a caller of the ask
+        # path sets it. The mappings below are also written after the stored
+        # keys.
+        server_only_keys = (
+            ("inputs_as_text",)
+            if preview
+            else ("dataset_id", "source", "inputs_as_text")
+        )
         api_call_config = merge_under_server_fields(
             server_fields, config, server_only_keys=server_only_keys
         )

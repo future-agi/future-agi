@@ -138,6 +138,7 @@ export const PROGRESS_COPY = {
     `Drafting ${next.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}…`,
   stopping: "Stopping after this batch…",
   ready: (total: number) => `${plural(total, "draft")} ready`,
+  blocked: (total: number) => `${plural(total, "case")} couldn't be drafted`,
   stopped: (done: number, total: number) =>
     `Stopped — ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} drafted`,
   sub: (shortId: string) =>
@@ -183,8 +184,10 @@ export const REASON_TEXT: Record<Exclude<ReasonCode, "">, string> = {
     "The builder didn't draft it: the evidence was too thin, a tool was missing, or it repeats another case.",
   builder_changed_environment:
     "The environment changed while it was drafted, so the draft no longer fits.",
-  drafting_failed: "Drafting failed for this batch.",
-  timed_out: "Drafting took too long and stopped.",
+  drafting_failed:
+    "Drafting failed for this batch. Import the evidence again to retry.",
+  timed_out:
+    "Drafting took too long and stopped. Import the evidence again to retry.",
   unreadable_draft: "The draft couldn't be read back.",
   no_version: "The environment has no saved version to draft against.",
 };
