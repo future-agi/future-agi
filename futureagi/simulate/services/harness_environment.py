@@ -94,14 +94,10 @@ from simulate.services.harness_scenarios import (
     call_actor_entries,
 )
 from simulate.services.run_outcome import outcome_fields, receipt_outcome_counts
-from simulate.services.run_reliability_v3 import scenario_summaries, trial_passes
-from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
+from simulate.services.run_reliability_v3 import run_verdict_summaries
 from simulate.types import ContractCallActor, ContractWorker, worker_enforcement
 
 if TYPE_CHECKING:
-    from django_stubs_ext import WithAnnotations
-
-    from simulate.services.agent_fix_agents import EpochPickable
     from simulate.services.harness_actor_rules import ActorRecord, ActorRules
     from simulate.services.scenario_faults import FaultTarget
 from simulate.utils.ended_reason import canonical_ended_reasons, ended_reason_groups
@@ -361,23 +357,49 @@ def _blank_as_null(expression: Any) -> NullIf:
 
 
 def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
-    pending = ~Q(
-        state__in=_TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
+    """Count environments by list status without scanning JSONB/subqueries on terminal rows."""
+    parked = HostedHarnessJob.State.PARKED
+    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
+    by_state = dict(
+        queryset.order_by()
+        .values("state")
+        .annotate(total=Count("id"))
+        .values_list("state", "total")
     )
-    counts = queryset.order_by().aggregate(
-        pending=Count("id", filter=pending),
-        reading=Count("id", filter=_status_q(STATUS_READING)),
-        awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
-        running=Count("id", filter=_status_q(STATUS_RUNNING)),
-        completed=Count("id", filter=_status_q(STATUS_COMPLETED)),
-        failed=Count("id", filter=_status_q(STATUS_FAILED)),
+    completed = by_state.get(HostedHarnessJob.State.COMPLETED, 0)
+    failed = sum(by_state.get(state, 0) for state in _TERMINAL_FAILED)
+    running = sum(by_state.get(state, 0) for state in _RUN_STATES)
+    parked_count = by_state.get(parked, 0)
+    in_flight = sum(count for state, count in by_state.items() if state not in known)
+
+    if in_flight == 0:
+        return {
+            STATUS_READING: 0,
+            STATUS_AWAITING_APPROVAL: parked_count,
+            STATUS_RUNNING: running,
+            STATUS_COMPLETED: completed,
+            STATUS_FAILED: failed,
+            STATUS_BUILDING: 0,
+        }
+
+    in_flight_counts = (
+        queryset.filter(~Q(state__in=known))
+        .order_by()
+        .aggregate(
+            reading=Count("id", filter=_status_q(STATUS_READING)),
+            awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
+        )
     )
-    counts[STATUS_BUILDING] = (
-        counts.pop("pending")
-        - counts[STATUS_READING]
-        - counts[STATUS_AWAITING_APPROVAL]
-    )
-    return counts
+    reading = in_flight_counts["reading"]
+    awaiting_in_flight = in_flight_counts["awaiting_approval"]
+    return {
+        STATUS_READING: reading,
+        STATUS_AWAITING_APPROVAL: parked_count + awaiting_in_flight,
+        STATUS_RUNNING: running,
+        STATUS_COMPLETED: completed,
+        STATUS_FAILED: failed,
+        STATUS_BUILDING: in_flight - reading - awaiting_in_flight,
+    }
 
 
 def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
@@ -490,7 +512,7 @@ def with_version_contract(
 ) -> QuerySet[HostedHarnessJob]:
     """The list's jobs with the contract each default version records it runs with, read in the same query. Only
     the list reads it: every other read of a job never touches a version's documents."""
-    return queryset.alias(
+    qs = queryset.alias(
         version_contract=Case(
             # A run contract only this revision of the reading recorded, as every other reader takes it.
             When(
@@ -507,6 +529,19 @@ def with_version_contract(
     ).annotate(
         listed_version_contract=_contract_facts(F("version_contract")),
     )
+    if "listed_live_contract" in qs.query.annotations:
+        # Skip detoasting stage_outputs for contract facts when the version already carries one.
+        qs = qs.annotate(
+            listed_live_contract=Case(
+                When(
+                    Q(version_contract__isnull=False) & ~Q(version_contract={}),
+                    then=Value(None, output_field=JSONField()),
+                ),
+                default=_contract_facts(_live_output("contract")),
+                output_field=JSONField(),
+            )
+        )
+    return qs
 
 
 def _listed_version_facts(job: HostedHarnessJob) -> dict[str, Any] | None:
@@ -675,14 +710,23 @@ def environment_row(
 
 
 def environment_rows(
-    jobs: Sequence[WithAnnotations[HostedHarnessJob, EpochPickable]],
+    jobs: Sequence[HostedHarnessJob],
 ) -> list[dict[str, Any]]:
-    """The list's rows, from jobs ``with_epoch_pickable`` annotated."""
+    """The list's rows, batch-hydrating epoch pickability when not pre-annotated."""
     from simulate.services.hosted_harness import environment_agent_versions
 
-    executions = TestExecution.no_workspace_objects.filter(
-        id__in=[job.last_execution_id for job in jobs if job.last_execution_id]
-    ).select_related("agent_version", "run_test")
+    last_ids = [
+        last_id
+        for job in jobs
+        if (last_id := getattr(job, "last_execution_id", None)) is not None
+    ]
+    executions = (
+        TestExecution.no_workspace_objects.filter(id__in=last_ids).select_related(
+            "agent_version", "run_test"
+        )
+        if last_ids
+        else []
+    )
     last_runs = run_summaries(list(executions))
     agents = _agents_by_run_test(jobs)
     build_agents = _agents_by_version(jobs)
@@ -698,16 +742,28 @@ def environment_rows(
     # Count each relation on its own, after pagination: joining both would
     # visit every pairing of a scenario and a run for each environment.
     ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
-    scenario_counts = dict(
-        HostedHarnessScenario.no_workspace_objects.filter(job_id__in=ids, deleted=False)
-        .order_by()
-        .values("job_id")
-        .annotate(total=Count("pk"))
-        .values_list("job_id", "total")
+    scenario_counts = (
+        dict(
+            HostedHarnessScenario.no_workspace_objects.filter(
+                job_id__in=ids, deleted=False
+            )
+            .order_by()
+            .values("job_id")
+            .annotate(total=Count("pk"))
+            .values_list("job_id", "total")
+        )
+        if ids
+        else {}
     )
-    run_counts = environment_run_counts(
-        [job.id for job in jobs if not hasattr(job, "simulation_run_count")]
-    )
+    run_count_ids = [job.id for job in jobs if not hasattr(job, "simulation_run_count")]
+    run_counts = environment_run_counts(run_count_ids) if run_count_ids else {}
+    unannotated_pickable = [job for job in jobs if not hasattr(job, "epoch_pickable")]
+    if unannotated_pickable:
+        from simulate.services.agent_fix_agents import epoch_pickable_ids
+
+        pickable_ids = epoch_pickable_ids(unannotated_pickable)
+    else:
+        pickable_ids = set()
     reading_ids = [
         job.id
         for job in jobs
@@ -743,8 +799,8 @@ def environment_rows(
                 superseded_ids=superseded_ids,
             ),
             "agent": _row_agent(job, agents, build_agents, metadata_agents),
-            "last_run": last_runs.get(job.last_execution_id),
-            "epoch_pickable": job.epoch_pickable,
+            "last_run": last_runs.get(getattr(job, "last_execution_id", None)),
+            "epoch_pickable": getattr(job, "epoch_pickable", job.id in pickable_ids),
         }
         for job in jobs
     ]
@@ -992,32 +1048,12 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
             "environment_version__snapshot_diff",
         )
     }
-    counts = receipt_outcome_counts(job.id for job in jobs.values())
+    counts = receipt_outcome_counts((), jobs=jobs.values())
     history = _scenario_history(
         {job.environment_id for job in jobs.values() if job.environment_id}
     )
-    specs = live_eval_specs_by_run_test({one.run_test_id for one in executions})
-    trials = trial_passes(executions, specs)
-    scenario_rollups = scenario_summaries(executions, trials, specs)
-    # The pass rate the run's own page and compare show, so the agent's pages read the same number.
-    from simulate.services.run_results_v3_page import graded_passes
-
-    graded = graded_passes(executions)
-    run_numbers = dict(
-        TestExecution.no_workspace_objects.filter(id__in=ids)
-        .annotate(
-            run_number=Subquery(
-                user_executions()
-                .filter(
-                    run_test=OuterRef("run_test"),
-                    created_at__lte=OuterRef("created_at"),
-                )
-                .values("run_test")
-                .annotate(total=Count("id"))
-                .values("total")
-            )
-        )
-        .values_list("id", "run_number")
+    trials, scenario_rollups, graded, run_numbers = run_verdict_summaries(
+        executions, include_run_numbers=True
     )
     summaries = {}
     for execution in executions:

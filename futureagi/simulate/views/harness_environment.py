@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from django.conf import settings
@@ -221,7 +221,6 @@ from simulate.services import (
     harness_actors,
     harness_file_roles,
 )
-from simulate.services.agent_fix_agents import with_epoch_pickable
 from simulate.services.agent_fix_issue import import_epoch_blocker, run_import_epoch
 from simulate.services.evidence_drafts import start_drafting, stop_batches
 from simulate.services.evidence_import import (
@@ -2972,26 +2971,45 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
         query = request.validated_query_data
         scoped = self._scoped_jobs(request, designs=True)
-        jobs = with_epoch_pickable(
-            filter_for_list(
-                with_version_contract(annotate_for_list(scoped)),
-                search=query.get("search"),
-                status=query.get("status"),
-                agent_type=query.get("agent_type"),
-            )
+        # Filter and paginate on lightweight ids first so COUNT(*) and page slicing
+        # avoid joins, subqueries and JSONB detoasting on non-page rows.
+        filtered = filter_for_list(
+            scoped,
+            search=query.get("search"),
+            status=query.get("status"),
+            agent_type=query.get("agent_type"),
         )
         agent_definition_id = query.get("agent_definition_id")
         if agent_definition_id is not None:
             # The agent's own environments, as its count has them: a build not yet linked to a
             # test is the agent's through the version it was made from.
-            jobs = jobs.filter(owned_by(agent_definition_id))
+            filtered = filtered.filter(owned_by(agent_definition_id))
         project_id = query.get("project_id")
         if project_id is not None:
             # Environments of the agents whose production traffic is the project.
-            jobs = jobs.filter(owned_by_any(linked_agent_ids(project_id)))
+            filtered = filtered.filter(owned_by_any(linked_agent_ids(project_id)))
         paginator = self.pagination_class()
-        page = paginator.paginate_queryset(jobs, request, view=self)
-        response = paginator.get_paginated_response(environment_rows(page or []))
+        page_id_qs: Any = filtered.order_by("-created_at").values_list("id", flat=True)
+        page_ids: list[UUID] = list(
+            paginator.paginate_queryset(page_id_qs, request, view=self) or []
+        )
+        if page_ids:
+            hydrated_by_id = {
+                job.id: job
+                for job in with_version_contract(
+                    annotate_for_list(
+                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
+                    )
+                )
+            }
+            page = [
+                hydrated_by_id[job_id]
+                for job_id in page_ids
+                if job_id in hydrated_by_id
+            ]
+        else:
+            page = []
+        response = paginator.get_paginated_response(environment_rows(page))
         response.data["status_counts"] = status_counts(scoped)
         return response
 
