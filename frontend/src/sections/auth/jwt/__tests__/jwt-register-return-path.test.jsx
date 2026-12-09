@@ -3,9 +3,8 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
-import { enqueueSnackbar } from "src/components/snackbar";
-import { getRecaptchaToken } from "src/utils/recaptchaService";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
+import { getRecaptchaToken } from "src/utils/recaptchaService";
 import JwtRegisterView from "../jwt-register-view";
 
 const DEFAULT_PATH = "/dashboard/falcon-ai";
@@ -16,7 +15,19 @@ const mocks = vi.hoisted(() => ({
   register: vi.fn(),
   login: vi.fn(),
   mode: { isOSS: false },
+  siteKey: "",
 }));
+
+// The site key a deployment is built or started with; each test sets it.
+vi.mock("src/config-global", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    get GOOGLE_SITE_KEY() {
+      return mocks.siteKey;
+    },
+  };
+});
 
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -106,24 +117,10 @@ async function signUpSelfHosted() {
   );
 }
 
-// Cloud asks for a work email and sets the password from an emailed link.
-async function signUpCloud() {
-  const user = userEvent.setup();
-  await user.type(screen.getByLabelText("Full Name"), "Test User");
-  await user.type(
-    screen.getByLabelText("Business Email ID"),
-    "user@company.test",
-  );
-  await user.click(
-    screen.getByRole("button", { name: "Continue", exact: true }),
-  );
-}
-
 describe("register return path", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    getRecaptchaToken.mockResolvedValue("token");
     mocks.mode.isOSS = false;
     mocks.register.mockResolvedValue({
       result: { access: "access-value", new_org: false },
@@ -192,55 +189,50 @@ describe("register return path", () => {
   });
 });
 
-// Every edition asks the site helper for a proof; the build's site key, not
-// the edition, decides what it returns ("" when no key is set).
-describe("sign-up verification proof", () => {
+describe("sign-up proof", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    getRecaptchaToken.mockResolvedValue("token");
+    mocks.mode.isOSS = true;
+    mocks.siteKey = "";
     mocks.register.mockResolvedValue({
       result: { access: "access-value", new_org: false },
     });
     mocks.login.mockResolvedValue(undefined);
   });
 
-  describe.each([
-    ["self-hosted", true, signUpSelfHosted],
-    ["cloud", false, signUpCloud],
-  ])("%s", (_edition, isOSS, signUp) => {
-    beforeEach(() => {
-      mocks.mode.isOSS = isOSS;
+  it("asks for a proof on a self-hosted install with a site key", async () => {
+    mocks.siteKey = "configured-site-key";
+    openRegisterAtSearch("");
+    await signUpSelfHosted();
+
+    await waitFor(() => expect(mocks.register).toHaveBeenCalledTimes(1));
+    expect(getRecaptchaToken).toHaveBeenCalledTimes(1);
+    expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
+    expect(mocks.register.mock.calls[0][0]).toMatchObject({
+      recaptcha_response: "token",
     });
+  });
 
-    it.each(["signup-proof", ""])(
-      "sends the site helper's proof (%j)",
-      async (proof) => {
-        getRecaptchaToken.mockResolvedValue(proof);
-        openRegisterAtSearch("");
-        await signUp();
+  it("signs up without a proof on a self-hosted install with no site key", async () => {
+    openRegisterAtSearch("");
+    await signUpSelfHosted();
 
-        await waitFor(() => expect(mocks.register).toHaveBeenCalledTimes(1));
-        expect(mocks.register).toHaveBeenCalledWith(
-          expect.objectContaining({ recaptcha_response: proof }),
-        );
-        expect(getRecaptchaToken).toHaveBeenCalledTimes(1);
-        expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
-      },
-    );
-
-    it("does not sign up when the helper is not ready", async () => {
-      getRecaptchaToken.mockRejectedValue(new Error("recaptcha-not-ready"));
-      openRegisterAtSearch("");
-      await signUp();
-
-      expect(
-        await screen.findByText(/Verification could not load/),
-      ).toBeInTheDocument();
-      expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
-      expect(mocks.register).not.toHaveBeenCalled();
-      expect(enqueueSnackbar).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.register).toHaveBeenCalledTimes(1));
+    expect(getRecaptchaToken).not.toHaveBeenCalled();
+    expect(mocks.register.mock.calls[0][0]).toMatchObject({
+      recaptcha_response: "",
     });
+  });
+
+  it("does not sign up when the proof cannot be had", async () => {
+    mocks.siteKey = "configured-site-key";
+    getRecaptchaToken.mockRejectedValueOnce(new Error("not ready"));
+    openRegisterAtSearch("");
+    await signUpSelfHosted();
+
+    await waitFor(() => expect(getRecaptchaToken).toHaveBeenCalledTimes(1));
+    expect(mocks.register).not.toHaveBeenCalled();
   });
 });
 

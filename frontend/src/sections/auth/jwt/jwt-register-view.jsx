@@ -26,6 +26,7 @@ import Iconify from "src/components/iconify";
 import FormProvider, { RHFTextField } from "src/components/hook-form";
 import "./register.css";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
+import { GOOGLE_SITE_KEY } from "src/config-global";
 import PasswordSentView from "./password-sent-view";
 import { useBoolean } from "src/hooks/use-boolean";
 import logger from "src/utils/logger";
@@ -265,16 +266,18 @@ export default function JwtRegisterView() {
     setRecaptchaFailed(false);
     // Progress shows at once: reCAPTCHA can take seconds to load.
     setLoading(true);
-    // Every edition asks the site helper. The build's site key decides the
-    // proof: with no key the helper returns an empty one.
-    let token;
-    try {
-      token = await getRecaptchaToken("signup");
-    } catch (err) {
-      setLoading(false);
-      setRecaptchaFailed(true);
-      trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
-      return;
+    // Cloud sign-up always sends a proof. A self-hosted install sends one when
+    // it has a site key configured, and signs up without one otherwise.
+    let token = "";
+    if (!isOSS || GOOGLE_SITE_KEY) {
+      try {
+        token = await getRecaptchaToken("signup");
+      } catch (err) {
+        setLoading(false);
+        setRecaptchaFailed(true);
+        trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
+        return;
+      }
     }
     try {
       const payload = {
