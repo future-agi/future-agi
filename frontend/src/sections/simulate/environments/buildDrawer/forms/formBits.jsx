@@ -891,7 +891,8 @@ export function FormCard({
 
   const countOk = isValidScenarioCount(scenarioCount);
   const parallelOk = !(
-    build.parallelismEnabled && isParallelismOverLimit(build.parallelismInput)
+    build.parallelismEnabled !== false &&
+    isParallelismOverLimit(build.parallelismInput)
   );
   const footerHint = sampleConnect
     ? hint || null

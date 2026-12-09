@@ -368,7 +368,9 @@ export default function usePanelBuild() {
     result: preflight.data,
     readyToSubmit:
       !createRefusal.length &&
-      !(parallelismEnabled && isParallelismOverLimit(parallelismInput)) &&
+      !(
+        parallelismEnabled !== false && isParallelismOverLimit(parallelismInput)
+      ) &&
       preflight.data?.ready_to_submit === true &&
       !!preflight.data?.credentials,
     committing,
