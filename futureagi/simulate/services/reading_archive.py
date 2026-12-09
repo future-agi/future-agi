@@ -1,0 +1,384 @@
+"""Scope a repository archive to the selected agent subfolder before handing it
+to an ephemeral reading sandbox.
+
+Stored commit archives in object storage stay whole so multiple agents in one
+monorepo share them. Before a reading sandbox starts for a specific subfolder,
+unrelated sibling folders (such as other demos or services in a monorepo) are
+pruned while keeping:
+
+1. Everything inside the selected subfolder.
+2. Direct files in ancestor directories above the subfolder (root manifests,
+   lockfiles, Dockerfiles, and config files that may apply to it).
+3. Any sibling directory explicitly referenced by code, manifests, or symlinks
+   in the subfolder (e.g. a shared library like ``shared/`` or ``packages/core``).
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import posixpath
+import re
+import tarfile
+from pathlib import PurePosixPath
+
+import structlog
+
+logger = structlog.get_logger(__name__)
+
+_MAX_SCAN_FILE_BYTES = 256 * 1024
+_MAX_SCAN_TOTAL_BYTES = 4 * 1024 * 1024
+_MAX_TRANSITIVE_ROUNDS = 4
+_MAX_ARCHIVE_FILES = 200_000
+_MAX_ARCHIVE_INFLATED_BYTES = 512 * 1024 * 1024
+_MAX_LOGGED_SIBLINGS = 20
+
+_CODE_AND_CONFIG_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".mts",
+        ".cts",
+        ".json",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".cfg",
+        ".ini",
+    }
+)
+_CODE_AND_CONFIG_NAMES = frozenset({"dockerfile", "makefile", "justfile"})
+
+_PY_IMPORT_FALLBACK_RE = re.compile(
+    r"^[ \t]*(?:from\s+(\.*)([A-Za-z_][A-Za-z0-9_]*)|import\s+([A-Za-z_][A-Za-z0-9_]*))",
+    re.MULTILINE,
+)
+_REL_PARENT_REF_RE = re.compile(r"(?:\.\./)+[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
+
+
+def _clean_subfolder(subfolder: str | None) -> tuple[str, ...] | None:
+    raw = str(subfolder or "").strip().replace("\\", "/").strip("/")
+    if not raw:
+        return None
+    parts = tuple(raw.split("/"))
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    return parts
+
+
+def _member_parts(name: str) -> tuple[str, ...]:
+    cleaned = name.replace("\\", "/").lstrip("/")
+    parts = [part for part in cleaned.split("/") if part and part != "."]
+    return tuple(parts)
+
+
+def _is_scannable(rel_parts: tuple[str, ...]) -> bool:
+    if not rel_parts:
+        return False
+    filename = rel_parts[-1]
+    lower = filename.lower()
+    if lower in _CODE_AND_CONFIG_NAMES or lower.startswith(
+        ("dockerfile.", "docker-compose")
+    ):
+        return True
+    suffix = PurePosixPath(lower).suffix
+    return suffix in _CODE_AND_CONFIG_SUFFIXES
+
+
+def _python_imported_roots(source: str) -> tuple[set[str], list[tuple[int, str]]]:
+    """Return ``(absolute_top_level_modules, relative_imports)`` for a Python file.
+
+    ``relative_imports`` contains ``(dot_level, module_first_part)`` pairs where
+    ``dot_level >= 2`` climbs out of the file's directory.
+    """
+    absolute: set[str] = set()
+    relative: list[tuple[int, str]] = []
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        for match in _PY_IMPORT_FALLBACK_RE.finditer(source):
+            dots, from_mod, import_mod = match.groups()
+            if from_mod:
+                if dots:
+                    if len(dots) >= 2:
+                        relative.append((len(dots), from_mod))
+                else:
+                    absolute.add(from_mod)
+            elif import_mod:
+                absolute.add(import_mod)
+        return absolute, relative
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = (alias.name or "").split(".", 1)[0]
+                if root:
+                    absolute.add(root)
+        elif isinstance(node, ast.ImportFrom):
+            mod_root = (node.module or "").split(".", 1)[0]
+            if node.level == 0:
+                if mod_root:
+                    absolute.add(mod_root)
+            elif node.level >= 2:
+                if mod_root:
+                    relative.append((node.level, mod_root))
+                else:
+                    for alias in node.names:
+                        name = (alias.name or "").split(".", 1)[0]
+                        if name and name != "*":
+                            relative.append((node.level, name))
+    return absolute, relative
+
+
+def _sibling_key_for_path(
+    rel_parts: tuple[str, ...], sub_parts: tuple[str, ...]
+) -> tuple[str, ...] | None:
+    """If ``rel_parts`` sits inside a sibling directory at any ancestor level of
+    ``sub_parts``, return that sibling directory's path tuple; otherwise ``None``."""
+    for depth in range(len(sub_parts)):
+        if len(rel_parts) <= depth:
+            return None
+        if rel_parts[:depth] != sub_parts[:depth]:
+            return None
+        if rel_parts[depth] != sub_parts[depth]:
+            # A direct file at this ancestor level (len == depth + 1) is NOT a sibling dir;
+            # callers pass directory paths or file paths with len > depth + 1.
+            return rel_parts[: depth + 1]
+    return None
+
+
+def _resolve_relative_target(
+    from_dir: tuple[str, ...], raw_ref: str
+) -> tuple[str, ...] | None:
+    joined = posixpath.normpath(posixpath.join(*from_dir, raw_ref))
+    if joined in (".", "") or joined.startswith(".."):
+        return None
+    return tuple(part for part in joined.split("/") if part and part != ".")
+
+
+def _fallback(source_archive: bytes, subfolder: str, reason: str, **extra) -> bytes:
+    logger.warning(
+        "reading_archive_not_scoped", subfolder=subfolder, reason=reason, **extra
+    )
+    return source_archive
+
+
+def _archive_rel_paths(
+    members: list[tarfile.TarInfo],
+) -> tuple[tuple[str, ...], list[tuple[tarfile.TarInfo, tuple[str, ...]]]] | None:
+    """The archive's root prefix and each member with its path under that root, or
+    ``None`` when a member sits outside the ``source/`` root the others share."""
+    has_source_root = any(
+        (parts := _member_parts(info.name)) and parts[0] == "source" for info in members
+    )
+    root_prefix = ("source",) if has_source_root else ()
+    parsed: list[tuple[tarfile.TarInfo, tuple[str, ...]]] = []
+    for info in members:
+        parts = _member_parts(info.name)
+        if root_prefix and parts and parts[0] != "source":
+            return None
+        parsed.append((info, parts[1:] if root_prefix and parts else parts))
+    return root_prefix, parsed
+
+
+def _sibling_dirs(
+    parsed: list[tuple[tarfile.TarInfo, tuple[str, ...]]], sub_parts: tuple[str, ...]
+) -> set[tuple[str, ...]]:
+    found: set[tuple[str, ...]] = set()
+    for info, rel in parsed:
+        for depth in range(len(sub_parts)):
+            if len(rel) <= depth or rel[:depth] != sub_parts[:depth]:
+                break
+            if rel[depth] != sub_parts[depth]:
+                if info.isdir() or len(rel) > depth + 1:
+                    found.add(rel[: depth + 1])
+                break
+    return found
+
+
+def _scan_payloads(
+    reader: tarfile.TarFile, infos: list[tarfile.TarInfo], budget: int
+) -> tuple[list[tuple[tarfile.TarInfo, str]], int]:
+    """The text of each small code or config file in ``infos``, read in archive order
+    while ``budget`` bytes last, and the bytes read."""
+    texts: list[tuple[tarfile.TarInfo, str]] = []
+    spent = 0
+    for info in sorted(infos, key=lambda one: one.offset_data):
+        if info.size > _MAX_SCAN_FILE_BYTES or spent + info.size > budget:
+            continue
+        extracted = reader.extractfile(info)
+        if extracted is None:
+            continue
+        payload = extracted.read()
+        spent += len(payload)
+        texts.append((info, payload.decode("utf-8", errors="ignore")))
+    return texts, spent
+
+
+def scope_archive_to_subfolder(source_archive: bytes, subfolder: str | None) -> bytes:
+    """Return a tar.gz scoped to ``subfolder`` (plus ancestor files and any
+    referenced sibling directories), or ``source_archive`` unchanged when no
+    scoping applies or the archive cannot be parsed. Only small code and config
+    files are read into memory; kept files are copied across as a stream."""
+    sub_parts = _clean_subfolder(subfolder)
+    if not sub_parts or not source_archive:
+        return source_archive
+    label = "/".join(sub_parts)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(source_archive), mode="r:gz") as reader:
+            return _scope(reader, source_archive, sub_parts, label)
+    except (tarfile.TarError, OSError, EOFError, ValueError):
+        logger.warning(
+            "reading_archive_not_scoped",
+            subfolder=label,
+            reason="unreadable_archive",
+            exc_info=True,
+        )
+        return source_archive
+
+
+def _scope(
+    reader: tarfile.TarFile,
+    source_archive: bytes,
+    sub_parts: tuple[str, ...],
+    label: str,
+) -> bytes:
+    members = reader.getmembers()
+    files = [info for info in members if info.isfile()]
+    inflated = sum(info.size for info in files)
+    if len(files) > _MAX_ARCHIVE_FILES or inflated > _MAX_ARCHIVE_INFLATED_BYTES:
+        return _fallback(
+            source_archive,
+            label,
+            "archive_too_large",
+            files=len(files),
+            inflated_bytes=inflated,
+        )
+    layout = _archive_rel_paths(members)
+    if layout is None:
+        return _fallback(source_archive, label, "entry_outside_source_root")
+    root_prefix, parsed = layout
+    sub_len = len(sub_parts)
+    if not any(
+        rel[:sub_len] == sub_parts and (info.isfile() or info.issym())
+        for info, rel in parsed
+    ):
+        return _fallback(source_archive, label, "subfolder_not_in_archive")
+    sibling_dirs = _sibling_dirs(parsed, sub_parts)
+    if not sibling_dirs:
+        return source_archive
+
+    siblings_by_name: dict[str, set[tuple[str, ...]]] = {}
+    for sib in sibling_dirs:
+        siblings_by_name.setdefault(sib[-1], set()).add(sib)
+        siblings_by_name.setdefault(sib[-1].replace("-", "_"), set()).add(sib)
+
+    kept_siblings: set[tuple[str, ...]] = set()
+    pending_scopes: list[tuple[str, ...]] = [sub_parts]
+    scanned_scopes: set[tuple[str, ...]] = set()
+    budget = _MAX_SCAN_TOTAL_BYTES
+    skipped_files = 0
+
+    def keep(sib: tuple[str, ...] | None) -> None:
+        if sib is not None and sib in sibling_dirs and sib not in kept_siblings:
+            kept_siblings.add(sib)
+            pending_scopes.append(sib)
+
+    def keep_path(target: tuple[str, ...] | None) -> None:
+        if target:
+            keep(_sibling_key_for_path(target, sub_parts))
+
+    rel_of = {id(info): rel for info, rel in parsed}
+    for _round in range(_MAX_TRANSITIVE_ROUNDS + 1):
+        if not pending_scopes:
+            break
+        current_scopes = [one for one in pending_scopes if one not in scanned_scopes]
+        pending_scopes = []
+        scanned_scopes.update(current_scopes)
+        candidates: list[tarfile.TarInfo] = []
+        for info, rel in parsed:
+            if not any(rel[: len(scope)] == scope for scope in current_scopes):
+                continue
+            if (info.issym() or info.islnk()) and info.linkname:
+                if info.islnk():
+                    raw = _member_parts(info.linkname)
+                    keep_path(
+                        raw[1:] if root_prefix and raw and raw[0] == "source" else raw
+                    )
+                else:
+                    keep_path(_resolve_relative_target(rel[:-1], info.linkname))
+            elif info.isfile() and _is_scannable(rel):
+                candidates.append(info)
+        texts, spent = _scan_payloads(reader, candidates, budget)
+        budget -= spent
+        skipped_files += len(candidates) - len(texts)
+        for info, text in texts:
+            rel = rel_of[id(info)]
+            for match in _REL_PARENT_REF_RE.finditer(text):
+                keep_path(_resolve_relative_target(rel[:-1], match.group(0)))
+            if not rel[-1].lower().endswith(".py"):
+                continue
+            abs_mods, rel_mods = _python_imported_roots(text)
+            for mod in abs_mods:
+                for sib in siblings_by_name.get(mod, ()):
+                    keep(sib)
+            file_dir = rel[:-1]
+            for level, mod in rel_mods:
+                climb = level - 1
+                if climb > len(file_dir):
+                    continue
+                base_dir = file_dir[: len(file_dir) - climb]
+                for sib in sibling_dirs:
+                    if sib[:-1] == base_dir and mod in (
+                        sib[-1],
+                        sib[-1].replace("-", "_"),
+                    ):
+                        keep(sib)
+
+    pruned_siblings = sibling_dirs - kept_siblings
+    if not pruned_siblings:
+        return source_archive
+
+    def should_keep(info: tarfile.TarInfo, rel: tuple[str, ...]) -> bool:
+        if not rel or rel[:sub_len] == sub_parts:
+            return True
+        for depth in range(sub_len):
+            if len(rel) <= depth or rel[:depth] != sub_parts[:depth]:
+                return False
+            if rel[depth] == sub_parts[depth]:
+                if len(rel) == depth + 1:
+                    return True
+                continue
+            if len(rel) == depth + 1 and not info.isdir():
+                return True
+            return rel[: depth + 1] in kept_siblings
+        return True
+
+    out = io.BytesIO()
+    kept_count = 0
+    with tarfile.open(fileobj=out, mode="w:gz") as writer:
+        for info, rel in parsed:
+            if not should_keep(info, rel):
+                continue
+            kept_count += 1
+            writer.addfile(info, reader.extractfile(info) if info.isfile() else None)
+
+    logger.info(
+        "reading_archive_scoped_to_subfolder",
+        subfolder=label,
+        pruned_siblings=sorted("/".join(one) for one in pruned_siblings)[
+            :_MAX_LOGGED_SIBLINGS
+        ],
+        pruned_count=len(pruned_siblings),
+        kept_siblings=sorted("/".join(one) for one in kept_siblings)[
+            :_MAX_LOGGED_SIBLINGS
+        ],
+        kept_entries=kept_count,
+        unscanned_files=skipped_files,
+    )
+    return out.getvalue()

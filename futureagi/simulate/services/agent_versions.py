@@ -423,7 +423,15 @@ def version_at_head(
     runtime = _runtime(parent)
     source = _github_source(runtime)
     assert runtime is not None
-    if head_sha.lower() == str(source.get("commit_sha") or "").lower():
+    parent_stands = runtime.preflight_status not in (
+        Status.FAILED,
+        Status.DISCARDED,
+    ) or (runtime.preflight_status == Status.FAILED and trigger == Trigger.PUSH)
+    if (
+        head_sha.lower() == str(source.get("commit_sha") or "").lower()
+        and parent_stands
+    ):
+        _restart_stalled_check(parent)
         return parent, False
     at_head = {
         key: value for key, value in {**source, "commit_sha": head_sha}.items() if value
