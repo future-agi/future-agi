@@ -496,6 +496,34 @@ class TestRunCreate:
 
 
 class TestLaunchHit:
+    def test_a_bundle_run_replays_its_pins_without_certifying_or_authoring_egress(
+        self, user, workspace, storage, gateway, monkeypatch
+    ):
+        environment = _environment(user, workspace, "bundle-run-pins", storage)
+        environment.payload["metadata"].update(
+            provided_bundle=True, provided_bundle_recorded=True
+        )
+        environment.save(update_fields=["payload"])
+        run = _run(environment)
+        pinned_environment_id = run.environment_version_id
+        pinned_suite_id = run.suite_version_id
+        # Move the default after creating the run: its recorded picks still win.
+        _move_defaults(environment)
+        assert environment.environment_version_id != pinned_environment_id
+        with patch(
+            "simulate.services.hosted_harness_gateway._with_certify_egress"
+        ) as egress:
+            _launch(gateway, run)
+        egress.assert_not_called()
+        assert "provided_bundle" not in run.payload["metadata"]
+        assert run.environment_version_id == pinned_environment_id
+        assert run.suite_version_id == pinned_suite_id
+        assert run.payload["metadata"]["assembly"]["outcome"] == "hit"
+        assert "--certify-only" not in _command(gateway)
+        assert "/work/certify-job.json" not in gateway.client.sandbox.fs.uploads
+        replayed = _files(gateway.client.sandbox.fs.uploads["/work/authoring.tar.gz"])
+        assert json.loads(replayed["environment-bundle/manifest.json"]) == MANIFEST
+
     def test_the_cached_bundle_is_replayed_after_a_source_check(
         self, user, workspace, storage, gateway
     ):

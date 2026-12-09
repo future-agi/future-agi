@@ -11,6 +11,7 @@ import {
 
 import Iconify from "src/components/iconify";
 import { COMPARE_COPY } from "../../workspace.constants";
+import { compareRunName } from "./compareCells";
 
 /**
  * Must-pass cases the baseline didn't fail and a compared run does: a red
@@ -29,7 +30,10 @@ export default function MustPassBanner({ runs }) {
       (run.mustPassFailed ?? [])
         .filter((name) => !held.has(name))
         .forEach((name) =>
-          regressed.set(name, [...(regressed.get(name) ?? []), run.ordinal]),
+          regressed.set(name, [
+            ...(regressed.get(name) ?? []),
+            compareRunName(run),
+          ]),
         ),
     );
   if (!regressed.size) return null;
@@ -103,6 +107,7 @@ MustPassBanner.propTypes = {
     PropTypes.shape({
       id: PropTypes.string,
       ordinal: PropTypes.number,
+      checkLabel: PropTypes.string,
       isBaseline: PropTypes.bool,
       mustPassFailed: PropTypes.arrayOf(PropTypes.string),
     }),
