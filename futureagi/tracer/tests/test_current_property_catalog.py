@@ -2217,28 +2217,188 @@ def test_catalog_omits_a_url_with_no_current_source(
     assert any(_SOURCE_MARK in sql for sql, _, _ in catalog_sources.sent)
 
 
+def _hold_urls(store, project, urls, *, link=None):
+    """Each URL on a trace of its own in ``project``; with ``link``, another
+    span of the trace links that call, so a call whose run keeps no recordings
+    decides the trace."""
+    for url in urls:
+        trace = uuid4().hex
+        store.span(project, trace, at=_AT, value=url)
+        if link is not None:
+            store.span(project, trace, at=_AT, link=link)
+
+
+def _cursor_payload(token):
+    return signing.loads(token, salt=PROPERTY_CATALOG_VALUE_CURSOR_SALT)
+
+
 @pytest.mark.integration
 @pytest.mark.django_db
-def test_catalog_cursor_never_holds_withheld_text(
+def test_catalog_cursor_after_a_withheld_value_reads_as_after_a_served_one(
     catalog_sources, organization, workspace
 ):
     withheld = _withheld_call(organization, workspace)
+    # One scope whose first value is withheld, one whose first value is served.
+    withheld_scope = _source_scope()
+    (withheld_project,) = withheld_scope["project_ids"]
+    url, plain = _ordered("https://files.example.test/withheld-{}.wav", "plain-{}")
+    _hold_urls(catalog_sources, withheld_project, [url], link=withheld)
+    catalog_sources.index(withheld_scope, {url: (_AT, _AT), plain: (_AT, _AT)})
+    served_scope = _source_scope()
+    (served_project,) = served_scope["project_ids"]
+    first_kept, second_kept = sorted(
+        (f"https://files.example.test/kept-{index}.wav" for index in range(2)),
+        key=_fingerprint,
+    )
+    _hold_urls(catalog_sources, served_project, [first_kept, second_kept])
+    catalog_sources.index(
+        served_scope, {first_kept: (_AT, _AT), second_kept: (_AT, _AT)}
+    )
+    reader = catalog_sources.reader(organization)
+
+    after_withheld = reader.read_page(
+        scope=withheld_scope, query=_URL_QUERY, page_size=1
+    )
+    after_served = reader.read_page(scope=served_scope, query=_URL_QUERY, page_size=1)
+
+    assert after_withheld.values == () and after_withheld.has_more
+    assert [value.value for value in after_served.values] == [first_kept]
+    assert after_served.has_more
+    withheld_payload = _cursor_payload(after_withheld.next_cursor)
+    served_payload = _cursor_payload(after_served.next_cursor)
+    # Both cursors are one form: the same keys and the same kind of position,
+    # a fingerprint and no text of the value.
+    assert set(withheld_payload) == set(served_payload)
+    for payload, value in ((withheld_payload, url), (served_payload, first_kept)):
+        rank, fingerprint, text = payload["order"]
+        assert (rank, fingerprint, text) == (1, _fingerprint(value), "~")
+        assert value not in json.dumps(payload)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_returns_an_empty_page_with_a_cursor_after_a_full_cap_of_withheld_values(
+    catalog_sources, organization, workspace, monkeypatch
+):
+    withheld = _withheld_call(organization, workspace)
+    monkeypatch.setattr(value_reader, "PROPERTY_CATALOG_URL_VALUES_PER_READ", 2)
     scope = _source_scope()
     (project,) = scope["project_ids"]
-    url, plain = _ordered("https://files.example.test/withheld-{}.wav", "plain-{}")
-    trace = uuid4().hex
-    catalog_sources.span(project, trace, at=_AT, value=url)
-    catalog_sources.span(project, trace, at=_AT, link=withheld)
-    catalog_sources.index(scope, {url: (_AT, _AT), plain: (_AT, _AT)})
+    urls = sorted(
+        (f"https://files.example.test/cap-{index}.pdf" for index in range(5)),
+        key=_fingerprint,
+    )
+    # The first two in the index are withheld, the other three kept.
+    _hold_urls(catalog_sources, project, urls[:2], link=withheld)
+    _hold_urls(catalog_sources, project, urls[2:])
+    catalog_sources.index(scope, dict.fromkeys(urls, (_AT, _AT)))
+    reader = catalog_sources.reader(organization)
 
-    pages = _read_all(catalog_sources.reader(organization), scope, page_size=1)
+    first = reader.read_page(scope=scope, query=_URL_QUERY, page_size=10)
 
-    assert len(pages) == 2 and _served(pages) == [plain]
-    first = pages[0]
     assert first.values == () and first.has_more and first.complete
-    payload = signing.loads(first.next_cursor, salt=PROPERTY_CATALOG_VALUE_CURSOR_SALT)
-    assert payload["order"][2] == "~"
-    assert url not in json.dumps(payload)
+    order = decode_property_catalog_value_cursor(
+        first.next_cursor, scope=scope, query=_URL_QUERY, page_size=10
+    ).order
+    # The normal position of a URL value: its fingerprint, no text.
+    assert order == (1, _fingerprint(urls[1]), "~")
+    cursor_text = json.dumps(_cursor_payload(first.next_cursor))
+    assert all(url not in cursor_text for url in urls)
+    second = reader.read_page(
+        scope=scope, query=_URL_QUERY, page_size=10, cursor_token=first.next_cursor
+    )
+    # The next read advances past the withheld values.
+    assert [value.value for value in second.values] == urls[2:4]
+    assert second.has_more
+    third = reader.read_page(
+        scope=scope, query=_URL_QUERY, page_size=10, cursor_token=second.next_cursor
+    )
+    assert [value.value for value in third.values] == urls[4:]
+    assert not third.has_more and third.next_cursor is None
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_examines_withheld_values_again_and_never_serves_them(
+    catalog_sources, organization, workspace, monkeypatch
+):
+    withheld = _withheld_call(organization, workspace)
+    monkeypatch.setattr(value_reader, "PROPERTY_CATALOG_URL_VALUES_PER_READ", 2)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    urls = sorted(
+        (f"https://files.example.test/again-{index}.pdf" for index in range(4)),
+        key=_fingerprint,
+    )
+    kept_first, withheld_a, withheld_b, kept_last = urls
+    _hold_urls(catalog_sources, project, [kept_first, kept_last])
+    _hold_urls(catalog_sources, project, [withheld_a, withheld_b], link=withheld)
+    catalog_sources.index(scope, dict.fromkeys(urls, (_AT, _AT)))
+    reader = catalog_sources.reader(organization)
+
+    def read(cursor):
+        catalog_sources.sent.clear()
+        page = reader.read_page(
+            scope=scope, query=_URL_QUERY, page_size=10, cursor_token=cursor
+        )
+        examined = {
+            value
+            for sql, params, _ in catalog_sources.sent
+            if _SOURCE_MARK in sql
+            for value in params["sv_values"]
+        }
+        return page, examined
+
+    first, first_examined = read(None)
+    # The read examined the first value and one withheld value, served the
+    # first, and its cursor resumes after the value it served.
+    assert [value.value for value in first.values] == [kept_first]
+    assert first_examined == {kept_first, withheld_a}
+    first_order = decode_property_catalog_value_cursor(
+        first.next_cursor, scope=scope, query=_URL_QUERY, page_size=10
+    ).order
+    assert first_order == (1, _fingerprint(kept_first), "~")
+
+    second, second_examined = read(first.next_cursor)
+    # The withheld value is examined again, and not served.
+    assert withheld_a in second_examined
+    assert second.values == () and second.has_more
+
+    third, third_examined = read(second.next_cursor)
+    assert [value.value for value in third.values] == [kept_last]
+    assert not third.has_more
+    assert withheld_a not in third_examined and withheld_b not in third_examined
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_reaches_the_end_past_more_withheld_values_than_the_cap(
+    catalog_sources, organization, workspace, monkeypatch
+):
+    withheld = _withheld_call(organization, workspace)
+    monkeypatch.setattr(value_reader, "PROPERTY_CATALOG_URL_VALUES_PER_READ", 2)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    urls = [f"https://files.example.test/run-{index}.pdf" for index in range(7)]
+    _hold_urls(catalog_sources, project, urls, link=withheld)
+    catalog_sources.index(scope, dict.fromkeys(urls, (_AT, _AT)))
+
+    # _read_all fails where the cursor never reaches the end of the index.
+    pages = _read_all(catalog_sources.reader(organization), scope)
+
+    assert _served(pages) == []
+    assert all(page.complete for page in pages)
+    # Seven withheld values at two a read: four reads, each cursor further on
+    # than the one before it, and the last page has none.
+    assert len(pages) == 4 and not pages[-1].has_more
+    assert pages[-1].next_cursor is None
+    orders = [
+        decode_property_catalog_value_cursor(
+            page.next_cursor, scope=scope, query=_URL_QUERY, page_size=10
+        ).order
+        for page in pages[:-1]
+    ]
+    assert orders == sorted(set(orders))
 
 
 @pytest.mark.integration

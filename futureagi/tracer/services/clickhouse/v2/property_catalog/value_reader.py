@@ -12,7 +12,10 @@ withheld is left out. A value with no source, of a type the source statement
 does not address, or whose verdict is not reached is left out too, and the
 page is reported incomplete (``PropertyCatalogValuePage.complete``). One read
 verifies at most ``PROPERTY_CATALOG_URL_VALUES_PER_READ`` such values: a page
-holding more ends before the next one, and its cursor resumes there.
+holding more ends before the next one. A cursor resumes after the last value
+served; the values examined after it are examined again by the next read. Where
+a read serves nothing, its cursor resumes after the last value examined, so an
+empty page with ``has_more`` moves on, and no cursor marks a value left out.
 """
 
 from __future__ import annotations
@@ -274,7 +277,12 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
             )
             next_cursor = None
             if has_more:
-                last = values[-1]
+                # The cursor resumes after the last value served, so a value
+                # examined but not served is examined again by the next read.
+                # Where this read served nothing, it resumes after the last
+                # value examined (never empty: the first value is always
+                # examined), so every read moves on.
+                last = served[-1] if served else values[-1]
                 next_cursor = encode_property_catalog_value_cursor(
                     scope=scope,
                     query=query,
@@ -282,9 +290,7 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                     order=(
                         _ATTRIBUTE_TYPE_RANK[last.attribute_type],
                         last.value_fingerprint,
-                        # Every scalar's JSON sorts before "~": the cursor moves
-                        # past a value that is not served without its text.
-                        last.value_json if last in served else "~",
+                        _cursor_value_json(last),
                     ),
                 )
             return PropertyCatalogValuePage(
@@ -592,6 +598,15 @@ def _holds_a_url(value: Any) -> bool:
     ):
         return False
     return bool(strict_mode_value(value) != value)
+
+
+def _cursor_value_json(value: PropertyCatalogValue) -> str:
+    """The text of a value in the position a cursor holds for it. A value
+    holding a URL is held by its fingerprint alone, whether it was served or
+    not, so a cursor reads the same either way and never carries the text of a
+    value that may be withheld; every scalar's JSON sorts before "~", so the
+    cursor still moves past the value. Any other value is held by its JSON."""
+    return "~" if _holds_a_url(value.value) else value.value_json
 
 
 def _within_url_value_cap(values: _Values) -> tuple[_Values, _Values, bool]:
