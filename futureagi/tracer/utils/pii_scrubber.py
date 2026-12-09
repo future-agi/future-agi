@@ -376,6 +376,14 @@ def scrub_pii_in_id(text: str, sign: IdSigner | None) -> str:
 # though ingestion's opt-in scrubbing leaves them in the trace.
 _FINDABLE_ENTITIES = (*_ENTITY_OPERATORS, "PERSON", "LOCATION")
 
+# Replacement token -> entity type mapping for all entities redaction can emit.
+REDACTION_TOKENS: dict[str, str] = {
+    **{
+        _TOKEN_NAMES.get(entity, f"<{entity}>"): entity for entity in _FINDABLE_ENTITIES
+    },
+    "<ADDRESS>": "ADDRESS",
+}
+
 # What find_pii_basic recognises when Presidio is not installed: values with a
 # fixed shape, overlapping matches merged and named for the earlier pattern.
 # Names and addresses have no fixed shape, so it cannot find them.
