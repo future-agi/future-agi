@@ -376,7 +376,7 @@ describe("a hub Ask run's Live dot", () => {
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValue({ id: TASK, status: "pending" });
-    fakes.createTask.mockResolvedValue(TASK);
+    fakes.createTask.mockResolvedValue({ id: TASK });
     render(wrapper()(runView(doneRun())));
     await waitFor(() => expect(fakes.findTask).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("Live")).toBeNull();
