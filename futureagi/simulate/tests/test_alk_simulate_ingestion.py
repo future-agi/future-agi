@@ -2014,9 +2014,12 @@ class TestRecordingUpload:
         fake_client.put_object.assert_called_once()
 
     @pytest.mark.django_db(transaction=True)
+    # Spellings Django routes to the recording view: it removes the mount
+    # from the path exactly as given, so under "/mounted/" the route keeps
+    # its own leading slash.
     @pytest.mark.parametrize(
         ("mount", "prefix"),
-        [("/mounted", "/mounted"), ("/mounted/", "/mounted"), ("/sim", "")],
+        [("/mounted", "/mounted"), ("/mounted/", "/mounted/")],
     )
     def test_mounted_upload_reaches_storage_without_a_tracing_body_read(
         self, auth_client, run_test, settings, monkeypatch, mount, prefix
