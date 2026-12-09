@@ -24,17 +24,32 @@ BAD_PAGE_MESSAGE = (
 )
 
 
+def _walk_keys():
+    """The keys the gateway loads, read on the writer whatever the replica
+    routing: a replica behind the writer can lack a key just created, or
+    serve a key's row from before a change the gateway was already told of.
+    The gateway refuses a row older than the version it has, but a key it
+    does not have yet loads from whatever row it is sent first."""
+    return gateway_loadable_keys().using("default")
+
+
 class APIKeyBulkView(APIView):
     """
     Bulk endpoint for gateway key sync.
     Returns the active keys with their hashes so the gateway can restore
     its in-memory KeyStore on restart and keep it in step after.
 
+    Every response carries ``"versioned": true`` and each key its
+    ``sync_version`` (1 or more): the gateway loads a key row only when its
+    version is at or above the one it has for the key, unless it has the key
+    disabled at or above that version. A gateway reads a walk as versioned
+    only when every page says so.
+
     With ``page_size`` (and ``cursor`` after the first page) the keys come a
     page at a time in a fixed order, and ``next_cursor`` names the next page,
     null on the last. With neither, every key comes in one response, as
     gateways that predate paging read it. A key over the per-key size limit
-    is left out of both.
+    is left out of both. Both read the writer (see _walk_keys).
 
     Authenticated by admin token (not user JWT).
     """
@@ -58,13 +73,14 @@ class APIKeyBulkView(APIView):
             return self._gm.bad_request(BAD_PAGE_MESSAGE)
         try:
             if not query.validated_data:
-                return self._gm.success_response(
-                    gateway_key_payloads(gateway_loadable_keys())
-                )
-            return self._page(query.validated_data)
+                response = self._gm.success_response(gateway_key_payloads(_walk_keys()))
+            else:
+                response = self._page(query.validated_data)
         except Exception as e:
             logger.exception("api_key_bulk_error", error=str(e))
             return self._gm.internal_server_error_response("Internal server error")
+        response.data["versioned"] = True
+        return response
 
     def _page(self, query):
         """One page of keys, ordered by primary key, after ``cursor``.
@@ -78,7 +94,7 @@ class APIKeyBulkView(APIView):
             query.get("page_size", GATEWAY_KEY_PAGE_MAX),
             GATEWAY_KEY_PAGE_MAX,
         )
-        keys = gateway_loadable_keys().order_by("pk")
+        keys = _walk_keys().order_by("pk")
         if query.get("cursor") is not None:
             keys = keys.filter(pk__gt=query["cursor"])
         # One row past the page says whether another page follows.

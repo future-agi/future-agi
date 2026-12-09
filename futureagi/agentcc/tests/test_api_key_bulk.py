@@ -1,5 +1,6 @@
 """Bulk API-key sync endpoint: expires_at wire format, expired-key filtering,
-paging and the per-key size limit."""
+paging, each key's sync_version and the versioned flag, reads on the writer,
+and the per-key size limit."""
 
 import uuid
 from datetime import datetime, timedelta
@@ -7,8 +8,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import structlog
+from django.db import router
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.renderers import JSONRenderer
 from rest_framework.test import APIClient
 
 from agentcc.models import AgentccAPIKey
@@ -23,6 +26,7 @@ from agentcc.serializers.contracts import (
 )
 from agentcc.services import auth_bridge
 from agentcc.views.api_key_bulk import BAD_PAGE_MESSAGE
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 
 ADMIN_TOKEN = "agentcc-admin-secret"
 
@@ -121,6 +125,44 @@ class TestAPIKeyBulkPayload:
         response = APIKeyBulkResponseSerializer(data=body)
         assert response.is_valid(), response.errors
 
+    def test_each_key_carries_its_sync_version(
+        self, admin_client, organization, workspace
+    ):
+        key = _make_key(organization, workspace, "key_v", "9" * 64, None)
+        AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).update(sync_version=7)
+
+        paged = admin_client.get(BULK_URL, {"page_size": 10}).json()
+        unpaged = admin_client.get(BULK_URL).json()
+
+        for body in (paged, unpaged):
+            (item,) = [item for item in body["result"] if item["id"] == "key_v"]
+            assert item["sync_version"] == 7
+
+    def test_bulk_responses_carry_versioned_flag(
+        self, admin_client, organization, workspace
+    ):
+        _make_key(organization, workspace, "key_flag", "8" * 64, None)
+
+        unpaged = admin_client.get(BULK_URL).json()
+        first = admin_client.get(BULK_URL, {"page_size": 1}).json()
+        last = first
+        while last["next_cursor"] is not None:
+            params = {"page_size": 1, "cursor": last["next_cursor"]}
+            last = admin_client.get(BULK_URL, params).json()
+
+        for body in (unpaged, first, last):
+            assert body["versioned"] is True
+            response = APIKeyBulkResponseSerializer(data=body)
+            assert response.is_valid(), response.errors
+
+    def test_an_empty_walk_still_carries_the_flag(self, db, admin_client):
+        unpaged = admin_client.get(BULK_URL).json()
+        paged = admin_client.get(BULK_URL, {"page_size": 5}).json()
+
+        for body in (unpaged, paged):
+            assert _numbered(_ids(body)) == []
+            assert body["versioned"] is True
+
 
 BULK_URL = "/agentcc/api-keys/bulk/"
 
@@ -178,8 +220,9 @@ class TestAPIKeyBulkPaging:
         body = admin_client.get(BULK_URL).json()
 
         assert sorted(_numbered(_ids(body))) == ["gw-page-1", "gw-page-2", "gw-page-3"]
-        # Gateways that predate paging read this response as it was.
-        assert set(body) == {"status", "result"}
+        # Gateways that predate paging read this response as it was; they
+        # ignore the versioned flag.
+        assert set(body) == {"status", "result", "versioned"}
 
     def test_pages_carry_every_key_exactly_once(
         self, admin_client, organization, workspace
@@ -300,6 +343,39 @@ class TestAPIKeyBulkPaging:
         assert f"{1:064x}" not in response.content.decode()
 
 
+@pytest.mark.django_db(transaction=True)
+def test_the_walk_reads_the_writer_with_keys_opted_in_to_the_replica(
+    lagging_replica,  # noqa: F811
+    settings,
+    admin_client,
+    organization,
+    workspace,
+):
+    settings.READ_REPLICA_OPT_IN = ["AgentccAPIKey"]
+    assert router.db_for_read(AgentccAPIKey) == "replica"
+    lagging_replica.freeze()
+    # Written after the replica froze: only the writer has the key, and its
+    # version.
+    key = _numbered_key(organization, workspace, 1, sync_version=4)
+
+    with lagging_replica.capture() as replica_queries:
+        page = admin_client.get(BULK_URL, {"page_size": 10}).json()
+        unpaged = admin_client.get(BULK_URL).json()
+
+    assert replica_queries.captured_queries == []
+    for body in (page, unpaged):
+        (item,) = [
+            item for item in body["result"] if item["id"] == key.gateway_key_id
+        ]
+        assert item["sync_version"] == 4
+    # A read routed to the replica, frozen before the key was written, does
+    # not find it.
+    with lagging_replica.capture() as replica_queries:
+        found = AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).exists()
+    assert len(replica_queries.captured_queries) == 1
+    assert not found
+
+
 class TestSyncPushKeySize:
     @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_sync_does_not_push_a_key_the_pull_leaves_out(
@@ -378,6 +454,19 @@ class TestAPIKeyWriteSize:
 
         assert smaller.is_valid(), smaller.errors
         assert not larger.is_valid()
+
+    def test_a_key_is_measured_at_its_widest_version(self):
+        # A version that counts up never takes a key that fit over the limit.
+        key = _stored_key(allowed_models=["gpt-4o"])
+        widest = {
+            **auth_bridge.gateway_key_payload(key),
+            "sync_version": auth_bridge.SYNC_VERSION_WIDEST,
+        }
+
+        size = auth_bridge.gateway_key_payload_size(key)
+
+        assert size == len(JSONRenderer().render(widest))
+        assert size > len(JSONRenderer().render(auth_bridge.gateway_key_payload(key)))
 
 
 class TestAPIKeyUpdateViewSize:

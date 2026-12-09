@@ -556,6 +556,13 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     providers = serializers.ListField(child=serializers.CharField())
     metadata = serializers.DictField()
     expires_at = serializers.DateTimeField(allow_null=True)
+    sync_version = serializers.IntegerField(
+        min_value=1,
+        help_text="The key's version. It rises with every change to the key "
+        "the gateway loads; the gateway loads this row only when it is at or "
+        "above the version it has for the key, and not when it has the key "
+        "disabled at or above it.",
+    )
 
 
 class APIKeyBulkQuerySerializer(serializers.Serializer):
@@ -575,6 +582,10 @@ class APIKeyBulkQuerySerializer(serializers.Serializer):
 class APIKeyBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = APIKeyBulkItemSerializer(many=True)
+    versioned = serializers.BooleanField(
+        help_text="Always true: every key carries its sync_version. A walk is "
+        "read as versioned only when every page carries it.",
+    )
     next_cursor = serializers.CharField(
         required=False,
         allow_null=True,

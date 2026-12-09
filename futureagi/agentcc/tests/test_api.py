@@ -1125,7 +1125,7 @@ class TestAgentccAPIKeyAPI:
             api_key.save(
                 update_fields=[*kwargs.keys(), "updated_at"],
             )
-            return api_key
+            return api_key, False
 
         mock_bridge.update_key.side_effect = update_key
 
@@ -1306,7 +1306,7 @@ class TestAgentccAPIKeyAPI:
                 for k, v in kwargs.items():
                     setattr(api_key, k, v)
                 api_key.save(update_fields=[*kwargs.keys(), "updated_at"])
-                return api_key
+                return api_key, False
 
             mock_bridge.update_key.side_effect = _update
             response = auth_client.patch(
