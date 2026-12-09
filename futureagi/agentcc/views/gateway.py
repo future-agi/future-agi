@@ -18,6 +18,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
+from agentcc.guardrail_config_validation import check_collision_error
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
     normalize_guardrail_settings,
@@ -807,6 +808,11 @@ class AgentccGatewayViewSet(ViewSet):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
                     if field == "guardrails":
+                        # The merged section, so a patch that removes one of
+                        # two spellings (a null value) repairs a stored config.
+                        reason = check_collision_error(value)
+                        if reason:
+                            raise ValueError(reason)
                         reason = guardrail_settings_error(
                             value, lookups=lookups, submitted=False
                         )

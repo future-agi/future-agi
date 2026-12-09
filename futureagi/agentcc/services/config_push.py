@@ -35,6 +35,7 @@ from agentcc.contracts.gateway_admin import ProviderConfig as GatewayProviderCon
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
+    colliding_check_names,
 )
 from agentcc.guardrail_settings import normalize_saved_guardrail_settings
 from agentcc.models import AgentccOrgConfig
@@ -224,6 +225,11 @@ def error_log_fields(exc):
     status_code = getattr(exc, "status_code", None)
     if isinstance(status_code, int):
         fields["status_code"] = status_code
+    if isinstance(exc, GuardrailCheckCollision):
+        # Check names are config identifiers, not values; bound what is logged.
+        fields["colliding_checks"] = [
+            [_shown_path(first), _shown_path(later)] for first, later in exc.pairs[:5]
+        ]
     if isinstance(exc, ValidationError):
         model = _CONTRACT_MODELS_BY_TITLE.get(exc.title)
         fields["error_locations"] = [
@@ -332,10 +338,33 @@ def _inject_guardrail_credentials(checks, org_id, *, policies=None):
                     del cfg[key]
 
 
+class GuardrailCheckCollision(ValueError):
+    """An org guardrails config names one check twice.
+
+    ``pairs`` holds ``(first, later)`` names that resolve to the same gateway
+    check. No push is built from such a config: picking either spelling could
+    run a weaker setting than the one the operator sees, so the gateway keeps
+    the organization's last good config until the duplicate is removed.
+    """
+
+    def __init__(self, pairs):
+        self.pairs = tuple(pairs)
+        super().__init__("org guardrails name one check twice")
+
+
+def _refuse_colliding_checks(names):
+    pairs = colliding_check_names(names)
+    if pairs:
+        raise GuardrailCheckCollision(pairs)
+
+
 def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
     """
     Transform Django org-config guardrails (rules array) into gateway tenant
     format (checks object map with registry names).
+
+    Raises GuardrailCheckCollision when the section that is pushed names one
+    check twice (by catalog name and alias, or the same name twice).
 
     Django stores: {"rules": [{"name": "pii-detector", "action": "block", ...}], "enabled": true}
     Gateway expects: {"checks": {"pii-detection": {"enabled": true, "action": "block", ...}}}
@@ -354,6 +383,9 @@ def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
 
     # Checks as list (from guardrail_sync — merged policies)
     if isinstance(raw_checks, list) and raw_checks:
+        _refuse_colliding_checks(
+            rule.get("name") for rule in raw_checks if isinstance(rule, dict)
+        )
         # Inject decrypted guardrail credentials (replaces __encrypted__ sentinels)
         _inject_guardrail_credentials(raw_checks, org_id, policies=policies)
 
@@ -386,6 +418,7 @@ def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
 
     # Checks as dict (from frontend saves via OrgConfig)
     if isinstance(raw_checks, dict) and raw_checks:
+        _refuse_colliding_checks(raw_checks)
         # Inject decrypted guardrail credentials (replaces __encrypted__ sentinels)
         _inject_guardrail_credentials(raw_checks, org_id, policies=policies)
 
@@ -422,6 +455,9 @@ def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
             guardrails_data.pop("enabled", None)
         return guardrails_data
 
+    _refuse_colliding_checks(
+        rule.get("name") for rule in rules if isinstance(rule, dict)
+    )
     # Inject decrypted guardrail credentials before transformation
     _inject_guardrail_credentials(rules, org_id, policies=policies)
 
@@ -1610,6 +1646,8 @@ def unbuilt_reason(exc):
     """The reason class logged for an org whose config could not be sent."""
     if isinstance(exc, OrgPayloadUnbuildable):
         return exc.reason
+    if isinstance(exc, GuardrailCheckCollision):
+        return "guardrail_check_collision"
     if isinstance(exc, (ValidationError, ProviderConfigRefused)):
         return "contract_error"
     return "build_error"
@@ -1677,6 +1715,13 @@ def validate_org_config(config):
         # a caller's traceback log would carry it.
         raise OrgConfigRejected(
             f"The gateway cannot accept this config. {fields}"
+        ) from None
+    except GuardrailCheckCollision as e:
+        # Only check names, which the save needs to say so it can be fixed.
+        named = "; ".join(f"'{first}' and '{later}'" for first, later in e.pairs)
+        raise OrgConfigRejected(
+            "The gateway cannot accept this config: guardrails name one check "
+            f"twice ({named}). Keep only one of each."
         ) from None
     except (TypeError, ValueError, OverflowError, RecursionError) as e:
         # Any other error's text can repeat a value from the config.
