@@ -115,14 +115,21 @@ _CREDENTIAL_KEYS = frozenset(
         "cookie",
         "cookies",
         "authorization",
+        "proxy_authorization",
+        "set_cookie",
+        "x_api_key",
         "sec_websocket_protocol",
     }
 )
 # The same names, as they appear in serialized JSON before it is decoded.
 _CREDENTIAL_NAME = re.compile(
     r"query[-_]string|headers|subprotocols|cookie|authorization"
-    r"|sec[-_]websocket[-_]protocol",
+    r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol",
     re.I,
+)
+# One of those names as a quoted JSON key.
+_QUOTED_CREDENTIAL_KEY = re.compile(
+    r'"(?:' + _CREDENTIAL_NAME.pattern + r')"\s*:', re.I
 )
 # A JSON escape of a letter, "-" or "_". An encoder writes those characters as
 # they are, so an escape among them can spell one of the names above.
@@ -373,8 +380,11 @@ class _Snapshot:
     def text(self, value: str, depth: int = 0) -> str:
         """Copy text; ``depth`` is where it sits among the record's containers."""
         clean = sanitize_websocket_text(value)
-        if not value.startswith(("{", "[")) or len(value) > _MAX_JSON:
+        if not value.startswith(("{", "[")):
             return clean
+        if len(value) > _MAX_JSON:
+            # Too long to decode: filtered whole when a key names a credential.
+            return _FILTERED if _QUOTED_CREDENTIAL_KEY.search(value) else clean
         named = bool(_CREDENTIAL_NAME.search(value) or _ESCAPED_NAME.search(value))
         if clean == value and not named:
             return clean

@@ -664,12 +664,49 @@ def test_compact_json_adjacent_query_keeps_credentials_filtered(tmp_path):
 
 def test_json_spelling_a_name_with_escapes_is_decoded(tmp_path):
     logger, handler = server_logger(tmp_path)
-    serialized = r'{"cookie":"session=' + MARKER + '"}'
+    serialized = r'{"\u0063ookie":"' + MARKER + '"}'
 
     logger.info(serialized)
 
     [record] = handler.records
     assert record.msg == '{"cookie": "[Filtered]"}'
+    assert MARKER not in handler.lines[0]
+
+
+def test_json_too_long_to_decode_is_filtered_when_a_key_names_a_credential(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(CEILINGS + "._MAX_JSON", 32)
+    logger, handler = server_logger(tmp_path)
+    padding = "x" * 64
+
+    logger.info('{"cookie": "' + MARKER + '", "pad": "' + padding + '"}')
+    logger.info('{"note": "headers ok", "pad": "' + padding + '"}')
+
+    named, plain = handler.records
+    assert named.msg == "[Filtered]"
+    assert plain.msg == '{"note": "headers ok", "pad": "' + padding + '"}'
+    assert MARKER not in handler.lines[0]
+
+
+def test_more_header_names_are_filtered_by_name(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    pairs = {
+        "Proxy-Authorization": f"Basic {MARKER}",
+        "Set-Cookie": f"session={MARKER}",
+        "X-Api-Key": MARKER,
+        "Accept": "text/plain",
+    }
+
+    logger.info("upstream %s", Headers(pairs))
+
+    [record] = handler.records
+    assert record.args == {
+        "Proxy-Authorization": "[Filtered]",
+        "Set-Cookie": "[Filtered]",
+        "X-Api-Key": "[Filtered]",
+        "Accept": "text/plain",
+    }
     assert MARKER not in handler.lines[0]
 
 
