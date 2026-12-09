@@ -691,7 +691,7 @@ def _documents_archive(job: HostedHarnessJob, listed: list[dict[str, Any]]) -> b
     return raw.getvalue()
 
 
-def _without_terminal_state(checkpoint: bytes) -> bytes:
+def restorable_design_checkpoint(checkpoint: bytes) -> bytes:
     """The checkpoint with the previous attempt's result and finished marker left out."""
     raw = io.BytesIO()
     with (
@@ -783,7 +783,9 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
                 "design_checkpoint_missing", "the design's checkpoint is gone", 409
             )
         # The gateway extracts /work/authoring.tar.gz into the workspace before anything runs.
-        uploads.append(("/work/authoring.tar.gz", _without_terminal_state(checkpoint)))
+        uploads.append(
+            ("/work/authoring.tar.gz", restorable_design_checkpoint(checkpoint))
+        )
     return DesignLaunch(
         uploads=tuple(uploads),
         prepare_command=" && ".join(prepare) or "true",
