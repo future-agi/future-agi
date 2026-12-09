@@ -28,3 +28,16 @@ def unapply_app_from(
         if key[0] == migration[0] and key in applied
     ]
     return executor.migrate([migration], plan=plan)
+
+
+def detach_apps(state: ProjectState | None) -> ProjectState | None:
+    """Drop cached ``StateApps`` before mutating ``state`` in another migration.
+
+    Django's ``MigrationExecutor._migrate_all_backwards`` drops ``state.apps``
+    before mutating ``state`` so the next ``migrate(..., state=...)`` renders a
+    fresh, consistent ``StateApps`` registry rather than partially reloading
+    already-rendered model classes (which can break FK ``related_model`` checks).
+    """
+    if state is not None:
+        state.__dict__.pop("apps", None)
+    return state

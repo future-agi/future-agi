@@ -1598,9 +1598,9 @@ def test_query_settings_legacy_analyzer_matches_new_analyzer(metric_ch):
 
     cases = [
         (recipe(), "overall"),
-        (recipe(), "by_cohort"),
+        (recipe(), "cohort"),
         (recipe(configs=configs, weighting="inverse_probability"), "overall"),
-        (recipe(configs=configs, weighting="inverse_probability"), "by_cohort"),
+        (recipe(configs=configs, weighting="inverse_probability"), "cohort"),
     ]
     for definition, rollup in cases:
         query, params = snapshot_select(
@@ -1624,17 +1624,11 @@ def test_query_settings_legacy_analyzer_matches_new_analyzer(metric_ch):
         col_names = [col[0] for col in legacy_cols]
         legacy_dicts = sorted(
             (dict(zip(col_names, row, strict=True)) for row in legacy_rows),
-            key=lambda item: (
-                str(item.get("cohort_key", "")),
-                str(item.get("cohort_value", "")),
-            ),
+            key=lambda item: str(item.get("group_key", "")),
         )
         new_dicts = sorted(
             (dict(zip(col_names, row, strict=True)) for row in new_rows),
-            key=lambda item: (
-                str(item.get("cohort_key", "")),
-                str(item.get("cohort_value", "")),
-            ),
+            key=lambda item: str(item.get("group_key", "")),
         )
         assert legacy_dicts and len(legacy_dicts) == len(new_dicts)
         for left, right in zip(legacy_dicts, new_dicts, strict=True):

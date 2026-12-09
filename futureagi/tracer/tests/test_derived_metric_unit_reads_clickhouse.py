@@ -110,7 +110,9 @@ def stage(client, definition, scope, ids, now, attempt, generation, **kwargs):
             {", ".join(PAYLOAD_COLUMNS)}
         FROM ({sql})""",
         params,
-        settings=QUERY_SETTINGS,
+        # Production stages unit_values_select via WRITE_SETTINGS (new analyzer);
+        # legacy analyzer explodes unit_aliases / unit_source_keys CTE IN-sets.
+        settings={**QUERY_SETTINGS, "enable_analyzer": 1},
     )
 
 
@@ -286,7 +288,7 @@ def _explain(client, sql, params):
     plan = client.execute(
         "EXPLAIN PLAN actions=1, indexes=1 " + sql,
         params,
-        settings={**QUERY_SETTINGS, "max_result_rows": 0},
+        settings={**QUERY_SETTINGS, "enable_analyzer": 1, "max_result_rows": 0},
     )
     return "\n".join(row[0] for row in plan)
 
