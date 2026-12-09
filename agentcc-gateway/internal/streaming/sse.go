@@ -94,16 +94,16 @@ func (s *SSEWriter) WriteError(apiErr *models.APIError) error {
 // the blank line that ends it included, so a relay that writes Raw forwards
 // the stream unchanged.
 type Event struct {
-	Raw  []byte
-	Name string // the event: field, empty when the event has none
+	Raw         []byte
+	Name        string // the event: field, empty when the event has none
+	fieldsStart int    // offset in Raw after the optional stream byte-order mark
 }
 
-// Data is the event's data: lines, joined by newlines. It is read from Raw on
-// demand, since a relay looks inside only the few events it acts on.
+// Data is the event's data: lines, joined by newlines. It is nil when there
+// are no data lines, so a comment is distinct from an empty payload.
 func (e Event) Data() []byte {
 	var data []byte
-	hasData := false
-	for raw := e.Raw; len(raw) > 0; {
+	for raw := e.Raw[e.fieldsStart:]; len(raw) > 0; {
 		field := raw
 		if i := bytes.IndexAny(raw, "\r\n"); i >= 0 {
 			field = raw[:i]
@@ -114,14 +114,16 @@ func (e Event) Data() []byte {
 		} else {
 			raw = nil
 		}
-		if !bytes.HasPrefix(field, []byte("data:")) {
+		name, value, _ := bytes.Cut(field, []byte(":"))
+		if !bytes.Equal(name, []byte("data")) {
 			continue
 		}
-		if hasData {
+		if data == nil {
+			data = []byte{}
+		} else {
 			data = append(data, '\n')
 		}
-		data = append(data, fieldValue(field, "data:")...)
-		hasData = true
+		data = append(data, bytes.TrimPrefix(value, []byte(" "))...)
 	}
 	return data
 }
@@ -139,7 +141,8 @@ var ErrEventTooLarge = errors.New("stream event larger than 32 MiB")
 // boundaries to act on one event — read usage from it, hold back the last one
 // — without parsing or rewriting the others.
 type EventReader struct {
-	r *bufio.Reader
+	r       *bufio.Reader
+	started bool
 	// afterCR says the last line ended in a CR that was the last byte read.
 	// A LF that follows belongs to that line break.
 	afterCR bool
@@ -163,6 +166,14 @@ func (er *EventReader) Next() (Event, error) {
 			return ev, ErrEventTooLarge
 		}
 		field := bytes.TrimRight(ev.Raw[lineStart:], "\r\n")
+		if !er.started {
+			er.started = true
+			const bom = "\xef\xbb\xbf"
+			if bytes.HasPrefix(field, []byte(bom)) {
+				ev.fieldsStart = len(bom)
+				field = field[ev.fieldsStart:]
+			}
+		}
 		switch {
 		case len(field) == 0:
 			// A blank line ends an event; blank lines before one stay in its Raw.

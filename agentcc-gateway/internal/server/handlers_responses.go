@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -319,27 +320,25 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			fail(readErr)
 			return
 		}
-		eventType := responsesEventType(ev)
-		if strings.HasSuffix(eventType, ".delta") {
-			streamed.addEvent(ev.Data())
+		data := ev.Data()
+		event, apiErr := parseResponsesEvent(ev.Name, data)
+		if apiErr != nil {
+			fail(apiErr)
+			return
 		}
-		if responsesTerminalEvents[eventType] {
-			if data := ev.Data(); readErr == nil || json.Valid(data) {
-				var terminal struct {
-					Response json.RawMessage `json:"response"`
-				}
-				if json.Unmarshal(data, &terminal) == nil {
-					applyResponsesUsage(rc, terminal.Response)
-				}
-				if eventType == "response.failed" {
-					rc.AddError(upstreamStreamError(data))
-				}
-				endRelay(ctx, w, flusher, rc, ev, stream, finalize)
-				return
+		if strings.HasSuffix(event.Type, ".delta") {
+			streamed.addEvent(data)
+		}
+		if responsesTerminalEvents[event.Type] {
+			applyResponsesUsage(rc, event.Response)
+			if event.Type == "response.failed" {
+				rc.AddError(upstreamStreamError(data))
 			}
+			endRelay(ctx, w, flusher, rc, ev, stream, finalize)
+			return
 		}
-		if eventType == "error" {
-			rc.AddError(upstreamStreamError(ev.Data()))
+		if event.Type == "error" {
+			rc.AddError(upstreamStreamError(data))
 		}
 		if len(ev.Raw) > 0 {
 			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
@@ -371,17 +370,32 @@ var responsesTerminalEvents = map[string]bool{
 	"response.failed":     true,
 }
 
-// responsesEventType is an event's type: its event: field, or the type in its
-// payload for an upstream that sends data lines alone.
-func responsesEventType(ev streaming.Event) string {
-	if ev.Name != "" {
-		return ev.Name
+type responsesStreamEvent struct {
+	Type     string          `json:"type"`
+	Response json.RawMessage `json:"response"`
+	Item     struct {
+		Type   string          `json:"type"`
+		Status string          `json:"status"`
+		Error  json.RawMessage `json:"error"`
+	} `json:"item"`
+}
+
+func parseResponsesEvent(name string, data []byte) (responsesStreamEvent, *models.APIError) {
+	var event responsesStreamEvent
+	if data == nil && name != "error" && !responsesTerminalEvents[name] {
+		return event, nil // SSE comment or control frame
 	}
-	var payload struct {
-		Type string `json:"type"`
+	if !utf8.Valid(data) || json.Unmarshal(data, &event) != nil {
+		return event, models.ErrUpstreamProvider(0, "upstream sent an invalid Responses event")
 	}
-	_ = json.Unmarshal(ev.Data(), &payload)
-	return payload.Type
+	// MCP tool errors are item outcomes, even when the item itself failed.
+	if event.Item.Status == "failed" && event.Item.Type != "mcp_call" && event.Item.Type != "mcp_list_tools" {
+		return event, upstreamStreamError(event.Item.Error)
+	}
+	if name != "" {
+		event.Type = name
+	}
+	return event, nil
 }
 
 // applyResponsesUsage moves a Responses API response's model and usage onto

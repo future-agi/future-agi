@@ -504,6 +504,70 @@ func TestUpstreamErrorEventIsRecorded(t *testing.T) {
 	}
 }
 
+func TestResponsesStreamItemOutcome(t *testing.T) {
+	const keepAlive = ": keep-alive\n\n"
+	const malformed = `{"delta":unfinished`
+	const invalidEvent = "upstream sent an invalid Responses event"
+	completion := upstreamStreams["/responses"].tail
+	item := func(fields string) string {
+		return "data: " + `{"type":"response.output_item.done","item":` + fields + "}\n\n"
+	}
+	for _, tc := range []struct {
+		name, frame, wantError string
+	}{
+		{"byte-order mark after a comment is part of the field name", keepAlive + "\xef\xbb\xbfdata: ignored\n\n", ""},
+		{"named heartbeat", "event: heartbeat\n\n", ""},
+		{"named error without data", "event: error\n\n", invalidEvent},
+		{"completed MCP call", item(`{"type":"mcp_call","status":"completed","error":"tool unavailable"}`), ""},
+		{"failed MCP call", item(`{"type":"mcp_call","status":"failed","error":"tool unavailable"}`), ""},
+		{"failed MCP tool listing", item(`{"type":"mcp_list_tools","status":"failed","error":{"message":"tool unavailable"}}`), ""},
+		{"completed message after byte-order mark", "\xef\xbb\xbf" + item(`{"type":"message","status":"completed","error":{"message":"item detail"}}`), ""},
+		{"failed message", item(`{"type":"message","status":"failed","error":{"message":"item unavailable"}}`), "item unavailable"},
+		{"failed message after byte-order mark", "\xef\xbb\xbf" + item(`{"type":"message","status":"failed","error":{"message":"item unavailable"}}`), "item unavailable"},
+		{"failed item without detail", item(`{"type":"function_call","status":"failed"}`), "upstream reported an error in the stream"},
+		{"malformed delta", "event: response.output_text.delta\ndata: " + malformed + "\n\n", invalidEvent},
+		{"malformed completion", "event: response.completed\ndata: " + malformed + "\n\n", invalidEvent},
+		{"completion without data", "\xef\xbb\xbfevent: response.completed\n\n", invalidEvent},
+		{"invalid UTF-8 delta", "event: response.output_text.delta\ndata: {\"delta\":\"\xff\"}\n\n", invalidEvent},
+		{"empty data", "data:\n\n", invalidEvent},
+		{"bare data field", "data\n\n", invalidEvent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wire := tc.frame + completion
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/responses") {
+					io.WriteString(w, `{"data":[]}`)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, wire)
+			}))
+			t.Cleanup(upstream.Close)
+			capture := &capturePlugin{}
+			resp, body := postStream(t, streamingGateway(t, upstream.URL, capture), responsesRoute, nil)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("HTTP status = %d, want 200", resp.StatusCode)
+			}
+			if tc.wantError == "" {
+				if body != wire || capture.status.Load() != http.StatusOK {
+					t.Errorf("recorded %d, stream %q; want 200 and %q", capture.status.Load(), body, wire)
+				}
+				return
+			}
+			want := responsesStreamErrorEvent(models.ErrUpstreamProvider(0, tc.wantError))
+			if body != string(want) {
+				t.Fatalf("stream = %q, want only the mapped error %q", body, want)
+			}
+			if code, message := streamError(t, body); code != "provider_0" || message != tc.wantError {
+				t.Errorf("stream error = %s %q, want provider_0 %q", code, message, tc.wantError)
+			}
+			if got := capture.status.Load(); got != http.StatusBadGateway {
+				t.Errorf("request recorded as %d, want 502", got)
+			}
+		})
+	}
+}
+
 // x-agentcc-include-metadata puts the cost on the terminal event of every
 // streaming route, where the SDKs keep it as an extra field.
 func TestStreamMetadataOnTheTerminalEvent(t *testing.T) {
