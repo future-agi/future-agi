@@ -282,30 +282,54 @@ ScenarioRow.propTypes = {
 function ScenariosSkeleton() {
   return (
     <>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
-        <Box
-          sx={{
-            flex: 1,
-            maxWidth: 420,
-            height: 30,
-            px: 1.5,
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-            border: "1px solid",
-            borderColor: "divider",
-            borderRadius: "6px",
-            color: "text.disabled",
-          }}
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={1}
+        sx={{ mb: 1.5, minWidth: 0 }}
+      >
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ flex: 1, minWidth: 0 }}
         >
-          <Iconify icon="solar:magnifer-linear" width={14} />
-          <Typography sx={{ typography: "s2", color: "text.disabled" }}>
-            {C.scenarios.search}
-          </Typography>
-        </Box>
-        <HeldButton label={C.scenarios.filter} icon="solar:filter-linear" />
-        <HeldButton label={C.scenarios.display} icon="solar:tuning-2-linear" />
-        <Box sx={{ flex: 1 }} />
+          <Box
+            sx={{
+              flex: 1,
+              minWidth: 0,
+              maxWidth: 420,
+              height: 30,
+              px: 1.5,
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              overflow: "hidden",
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "6px",
+              color: "text.disabled",
+            }}
+          >
+            <Iconify
+              icon="solar:magnifer-linear"
+              width={14}
+              sx={{ flexShrink: 0 }}
+            />
+            <Typography
+              noWrap
+              sx={{ typography: "s2", color: "text.disabled", minWidth: 0 }}
+            >
+              {C.scenarios.search}
+            </Typography>
+          </Box>
+          <HeldButton label={C.scenarios.filter} icon="solar:filter-linear" />
+          <HeldButton
+            label={C.scenarios.display}
+            icon="solar:tuning-2-linear"
+          />
+        </Stack>
         <HeldButton label={C.scenarios.add} />
       </Stack>
       <Box

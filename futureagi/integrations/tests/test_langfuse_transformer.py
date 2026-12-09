@@ -401,6 +401,43 @@ class TestTransformScores:
         scores = transformer.transform_scores(trace, TRACE_ID)
         assert scores[0]["output_bool"] is False
 
+    @pytest.mark.parametrize(
+        "score,number,text",
+        [
+            ({"value": "resolved", "dataType": "CATEGORICAL"}, None, "resolved"),
+            (
+                {"value": "resolved", "stringValue": "Resolved"},
+                None,
+                "Resolved",
+            ),
+            ({"value": "0.75"}, 0.75, ""),
+            ({"value": 3}, 3.0, ""),
+            ({"value": "nan"}, None, "nan"),
+            ({"value": 10**400}, None, ""),
+            ({"value": {"label": "x"}}, None, ""),
+            ({"value": None}, None, ""),
+        ],
+        ids=[
+            "categorical-text",
+            "text-with-string-value",
+            "numeric-text",
+            "number",
+            "not-finite",
+            "too-large",
+            "object",
+            "missing",
+        ],
+    )
+    def test_score_value_lands_where_it_can_be_stored(
+        self, transformer, score, number, text
+    ):
+        """Only a finite number reaches the numeric output; text is kept as
+        the score's text, so the trace's write cannot fail on it."""
+        trace = {"scores": [{"id": "s1", "name": "outcome", **score}]}
+        [result] = transformer.transform_scores(trace, TRACE_ID)
+        assert result["output_float"] == number
+        assert result["output_str"] == text
+
 
 # ---------------------------------------------------------------------------
 # _build_eval_attributes

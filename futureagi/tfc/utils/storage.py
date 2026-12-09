@@ -41,6 +41,16 @@ MAX_VIDEO_FILE_SIZE = 200 * 1024 * 1024
 MAX_IMAGE_FILE_SIZE = 50 * 1024 * 1024
 MAX_DOCUMENT_FILE_SIZE = 100 * 1024 * 1024
 
+# Generated keys of uploaded files: <prefix>/<uuid4>.<ext>.
+UPLOAD_KEY_PREFIX = "tempcust"
+
+
+def upload_key_prefix(org_id=None) -> str:
+    """The prefix for an upload's generated key: under the uploader's
+    organization when it is known (``tempcust/<org_id>``), so a reader can
+    tell which organization uploaded the object from its key alone."""
+    return f"{UPLOAD_KEY_PREFIX}/{org_id}" if org_id else UPLOAD_KEY_PREFIX
+
 
 def is_own_storage_url(value, bucket_name):
     """True if the URL is a well-formed reference to our own S3/GCS/MinIO
@@ -430,7 +440,11 @@ def download_document_from_url(doc_url, max_retries=5, timeout=20):
 
 
 def upload_document_to_s3(
-    file_url, bucket_name=os.getenv("MINIO_BUCKET_NAME"), object_key=None, org_id=None
+    file_url,
+    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
+    object_key=None,
+    org_id=None,
+    key_prefix=UPLOAD_KEY_PREFIX,
 ):
     """
     Uploads a document to S3 bucket.
@@ -522,7 +536,7 @@ def upload_document_to_s3(
 
         if _generated_object_key:
             ext = _ext_from_mime(content_type) or "bin"
-            object_key = f"tempcust/{uuid.uuid4()}.{ext}"
+            object_key = f"{key_prefix}/{uuid.uuid4()}.{ext}"
 
         minio_client = get_storage_client()
         ensure_bucket(minio_client, bucket_name)
@@ -586,6 +600,7 @@ def upload_image_to_s3(
     bucket_name=os.getenv("MINIO_BUCKET_NAME"),
     object_key=None,
     org_id=None,
+    key_prefix=UPLOAD_KEY_PREFIX,
 ):
     try:
         # Supported image formats
@@ -659,7 +674,7 @@ def upload_image_to_s3(
             format_detected = "jpeg"
 
         if _generated_object_key:
-            object_key = f"tempcust/{uuid.uuid4()}.{format_detected}"
+            object_key = f"{key_prefix}/{uuid.uuid4()}.{format_detected}"
 
         minio_client = get_storage_client()
         ensure_bucket(minio_client, bucket_name)
@@ -788,6 +803,7 @@ def upload_audio_to_s3_duration(
     object_key=None,
     duration_seconds=None,
     org_id=None,
+    key_prefix=UPLOAD_KEY_PREFIX,
 ):
     try:
         bucket_name = UPLOAD_BUCKET_NAME
@@ -907,7 +923,7 @@ def upload_audio_to_s3_duration(
 
         if _generated_object_key:
             ext = _ext_from_mime(content_type) or audio_format or "mp3"
-            object_key = f"tempcust/{uuid.uuid4()}.{ext}"
+            object_key = f"{key_prefix}/{uuid.uuid4()}.{ext}"
 
         minio_client.put_object(
             bucket_name=bucket_name,

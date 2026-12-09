@@ -1,6 +1,13 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { Box, Link, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Collapse,
+  Link,
+  Stack,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { CHECK_LINE_COPY as C, subGoalLabel } from "./traceTable.constants";
@@ -53,6 +60,7 @@ function subGoalItem(goal, index) {
     key: `goal-${goal.name}-${index}`,
     name: subGoalLabel(goal) || goal.name,
     state,
+    critical: goal.critical === true,
     detail: [
       goal.evidence?.length ? evidenceLabel(goal.evidence) : null,
       goal.reason || null,
@@ -68,7 +76,7 @@ function evalItem(result) {
       ? "passed"
       : result.passed === false
         ? "failed"
-        : ["failed", "timed_out", "skipped"].includes(result.status)
+        : ["failed", "error", "timed_out", "skipped"].includes(result.status)
           ? "not_scored"
           : "waiting";
   return {
@@ -79,8 +87,10 @@ function evalItem(result) {
   };
 }
 
+// Critical ones lead within each state.
 const byState = (one, other) =>
-  ORDER.indexOf(one.state) - ORDER.indexOf(other.state);
+  ORDER.indexOf(one.state) - ORDER.indexOf(other.state) ||
+  Boolean(other.critical) - Boolean(one.critical);
 
 function countLine(kind, items, notEvaluated) {
   const applicable = items.filter((one) => one.state !== "not_applicable");
@@ -90,16 +100,24 @@ function countLine(kind, items, notEvaluated) {
   const failed = count("failed");
   const passed = count("passed");
   const notScored = count("not_scored");
-  const unscored = notScored ? ` · ${C.notScored(notScored)}` : "";
+  const unmeasured = count("unmeasured");
+  const extras = [
+    notScored ? C.notScored(notScored) : null,
+    unmeasured ? C.notMeasured(unmeasured) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const suffix = extras ? ` · ${extras}` : "";
   if (notEvaluated && !failed && !passed) return C.notEvaluated;
   if (!applicable.length) return C.noneApply(items.length);
+  if (unmeasured === applicable.length) return C.notMeasured(unmeasured);
   if (failed)
-    return `${C.failedOf(failed, applicable.length, someApply)}${unscored}`;
+    return `${C.failedOf(failed, applicable.length, someApply)}${suffix}`;
   if (count("waiting") === applicable.length)
     return C.waitingAll(applicable.length);
   if (passed === applicable.length)
     return C.allPassed(kind, applicable.length, someApply);
-  return `${C.passedOf(kind, passed, applicable.length, someApply)}${unscored}`;
+  return `${C.passedOf(kind, passed, applicable.length, someApply)}${suffix}`;
 }
 
 function Row({ item }) {
@@ -137,6 +155,13 @@ function Row({ item }) {
         >
           {item.name}
         </Typography>
+        {item.critical && (
+          <Typography
+            sx={{ typography: "s3", color: "text.tertiary", flexShrink: 0 }}
+          >
+            {C.critical}
+          </Typography>
+        )}
       </Stack>
     </CustomTooltip>
   );
@@ -147,16 +172,18 @@ Row.propTypes = {
     name: PropTypes.string.isRequired,
     state: PropTypes.oneOf(Object.keys(STATE)).isRequired,
     detail: PropTypes.string,
+    critical: PropTypes.bool,
   }).isRequired,
 };
 
 function Group({ kind, items, notEvaluated }) {
   const [open, setOpen] = useState(false);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   if (!items.length) return null;
   const sorted = [...items].sort(byState);
   const allWaiting = sorted.every((one) => one.state === "waiting");
-  const shown = open ? sorted : allWaiting ? [] : sorted.slice(0, SHOWN);
-  const hidden = sorted.length - shown.length;
+  const shown = allWaiting ? [] : sorted.slice(0, SHOWN);
+  const rest = sorted.slice(shown.length);
   return (
     <Stack spacing={0.5} data-testid={`trace-check-group-${kind}`}>
       <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
@@ -168,7 +195,18 @@ function Group({ kind, items, notEvaluated }) {
       {shown.map((item) => (
         <Row key={item.key} item={item} />
       ))}
-      {(hidden > 0 || open) && (
+      <Collapse
+        in={open}
+        timeout={reduceMotion ? 0 : "auto"}
+        unmountOnExit
+      >
+        <Stack spacing={0.5}>
+          {rest.map((item) => (
+            <Row key={item.key} item={item} />
+          ))}
+        </Stack>
+      </Collapse>
+      {rest.length > 0 && (
         <Link
           component="button"
           type="button"
@@ -183,7 +221,7 @@ function Group({ kind, items, notEvaluated }) {
             alignSelf: "flex-start",
           }}
         >
-          {open ? C.showLess : C.showMore(hidden)}
+          {open ? C.showLess : C.showMore}
         </Link>
       )}
     </Stack>
@@ -203,8 +241,20 @@ export default function TraceCheckLines({
   subGoals = [],
   requiredEvals = [],
   notEvaluated = false,
+  finished = false,
 }) {
-  if (!subGoals.length && !requiredEvals.length) return null;
+  // A finished call without sub-goals says so; an empty space read as "nothing to see".
+  const noSubGoals = finished && !subGoals.length && (
+    <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+      {C.noSubGoals}
+    </Typography>
+  );
+  if (!subGoals.length && !requiredEvals.length)
+    return noSubGoals ? (
+      <Box sx={{ mt: 1 }} data-testid="trace-check-lines">
+        {noSubGoals}
+      </Box>
+    ) : null;
   const groups = [
     { kind: "subGoals", items: subGoals.map(subGoalItem) },
     { kind: "evals", items: requiredEvals.map(evalItem) },
@@ -219,6 +269,7 @@ export default function TraceCheckLines({
           notEvaluated={notEvaluated}
         />
       ))}
+      {noSubGoals}
     </Stack>
   );
 }
@@ -229,6 +280,7 @@ TraceCheckLines.propTypes = {
       name: PropTypes.string,
       result: PropTypes.string,
       passed: PropTypes.bool,
+      critical: PropTypes.bool,
       reason: PropTypes.string,
       evidence: PropTypes.arrayOf(PropTypes.string),
     }),
@@ -243,4 +295,6 @@ TraceCheckLines.propTypes = {
     }),
   ),
   notEvaluated: PropTypes.bool,
+  // The call is done, so no sub-goals means it had none.
+  finished: PropTypes.bool,
 };

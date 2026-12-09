@@ -29,6 +29,7 @@ from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
+from agent_playground.utils.reference_locks import reference_versions
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
 logger = structlog.get_logger(__name__)
@@ -453,21 +454,11 @@ def _resolve_ref_graph_version(
 ) -> GraphVersion:
     organization_id = getattr(organization, "id", None)
     workspace_id = getattr(workspace, "id", None)
-
-    queryset = GraphVersion.no_workspace_objects.select_related("graph").filter(
-        id=ref_graph_version_id
-    )
-    accessible_graphs = Q(graph__is_template=True)
-    if organization_id:
-        accessible_graphs |= Q(graph__organization_id=organization_id)
-    queryset = queryset.filter(accessible_graphs)
-    if workspace_id:
-        queryset = queryset.filter(
-            Q(graph__is_template=True) | Q(graph__workspace_id=workspace_id)
-        )
-
+    accessible = reference_versions(organization_id, workspace_id)
+    if not accessible.filter(pk=owner_version.pk, graph__is_template=False).exists():
+        raise GraphVersion.DoesNotExist
     try:
-        ref_version = queryset.get()
+        ref_version = accessible.select_related("graph").get(pk=ref_graph_version_id)
     except GraphVersion.DoesNotExist as exc:
         raise ValidationError("Referenced graph version not found.") from exc
     ref_graph = ref_version.graph
@@ -877,7 +868,11 @@ def _create_ports_from_fe_array(
         ref_port = None
         if ref_port_id:
             try:
-                ref_port = Port.no_workspace_objects.get(id=ref_port_id)
+                ref_port = Port.no_workspace_objects.using("default").get(
+                    pk=ref_port_id,
+                    node__graph_version_id=node.ref_graph_version_id,
+                    node__deleted=False,
+                )
             except Port.DoesNotExist:
                 raise ValidationError(
                     f"Referenced port '{ref_port_id}' not found"

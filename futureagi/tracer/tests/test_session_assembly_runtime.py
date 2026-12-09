@@ -5,6 +5,7 @@ No FixtureAuthority, synthetic pin table, producer enrollment or endpoint claim.
 """
 
 import hashlib
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -47,6 +48,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 # ReadReceipt.gid in reader_lifetime.py.
 READER_GID_PREFIX = "metrics-reader:"
+# The test compose ClickHouse; bin/test may move it (FI_TEST_CH_*_PORT).
+_CH_HTTP_PORT = int(os.environ.get("FI_TEST_CH_HTTP_PORT", "18123"))
+_CH_NATIVE_PORT = int(os.environ.get("FI_TEST_CH_NATIVE_PORT", "19000"))
 
 
 @pytest.fixture(autouse=True)
@@ -103,14 +107,14 @@ def trace_source(live_writer, settings, monkeypatch):
         + "SETTINGS index_granularity = 8192"
     )
     client = clickhouse_connect.get_client(
-        host="127.0.0.1", port=18123, database=database
+        host="127.0.0.1", port=_CH_HTTP_PORT, database=database
     )
     monkeypatch.setattr(trace_writer, "_get_client", lambda: client)
     settings.CLICKHOUSE_V2 = {
         **settings.CLICKHOUSE_V2,
         "CH25_DATABASE": database,
         "CH25_HOST": "127.0.0.1",
-        "CH25_HTTP_PORT": 18123,
+        "CH25_HTTP_PORT": _CH_HTTP_PORT,
     }
     settings.FI_SESSIONS_SOURCE_INTENTS_ENABLED = True
     settings.FI_SESSIONS_SOURCE_INTENT_LANE = "direct-local-mergetree-v1"
@@ -218,7 +222,7 @@ def reader_parts(writer, protocol, compiler):
     shard = writer.store.identity()
     lane = MetricsReadTransport(
         host="127.0.0.1",
-        port=19000 if protocol == "native" else 18123,
+        port=_CH_NATIVE_PORT if protocol == "native" else _CH_HTTP_PORT,
         database=shard[1],
         server_uuid=shard[0],
         protocol=protocol,
@@ -305,7 +309,7 @@ def test_real_live_query_retains_pin_lock_then_publication_and_erasure_progress(
         "big",
         signed=True,
     )
-    client = Client("127.0.0.1", port=19000)
+    client = Client("127.0.0.1", port=_CH_NATIVE_PORT)
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(
             bounded_read,

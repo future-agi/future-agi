@@ -30,7 +30,7 @@ def test_connector_retains_only_provider_project_identity(
         }
     calls = []
 
-    def request(*, method, url, **kwargs):
+    def request(method, url, **kwargs):
         calls.append((method, url))
         root = integration_connection.host_url + "/api/public/traces"
         assert method == "GET"
@@ -44,7 +44,9 @@ def test_connector_retains_only_provider_project_identity(
         response._content = json.dumps(body).encode()
         return response
 
-    monkeypatch.setattr("requests.request", request)
+    monkeypatch.setattr(
+        "integrations.services.langfuse_service.outbound.request", request
+    )
     sync_integration_connection(str(integration_connection.pk))
     assert integration_connection.sync_logs.get().status == SyncStatus.SUCCESS
     assert len(calls) == 2

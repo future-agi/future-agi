@@ -272,12 +272,19 @@ class SkillListView(SkillsView):
             request.workspace,
             None if request.skill_principal.kind == "system_key" else request.user,
         )
+        from simulate.services.agent_skills import skills_used_by_counts
+
         return self.output(
             request,
             s.SkillPage,
             result,
             fetch_counts=usage.fetches_7d_map(ids),
             latest_versions={v.skill_id: v for v in latest},
+            used_by_counts=skills_used_by_counts(
+                ids,
+                organization_id=request.organization.pk,
+                workspace_id=request.workspace.pk,
+            ),
         )
 
     @contract(s.SkillDetail, body=s.CreateSkillRequest, status=201)
@@ -657,9 +664,13 @@ class SkillDraftView(SkillsView):
         )
         return self.output(request, s.DraftOut, result)
 
-    @contract(body=s.EmptyRequest, status=204)
+    @contract(body=s.EmptyRequest, query=s.DiscardDraftQuery, status=204)
     def delete(self, request, skill_id):
-        drafts.discard_draft(skill=self.skill(request, skill_id), user=request.user)
+        drafts.discard_draft(
+            skill=self.skill(request, skill_id),
+            user=request.user,
+            **request.validated_query_data,
+        )
         return Response(status=204)
 
 

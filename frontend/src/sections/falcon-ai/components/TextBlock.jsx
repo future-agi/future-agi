@@ -2,8 +2,8 @@ import React, { useState, useCallback } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
-import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import SafeMarkdown from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
 
 function CodeBlockWrapper({ children, className }) {
@@ -222,7 +222,7 @@ export default function TextBlock({ content }) {
         },
       }}
     >
-      <ReactMarkdown
+      <SafeMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
           code({ className, children, ..._ }) {
@@ -242,7 +242,7 @@ export default function TextBlock({ content }) {
         }}
       >
         {content}
-      </ReactMarkdown>
+      </SafeMarkdown>
     </Box>
   );
 }

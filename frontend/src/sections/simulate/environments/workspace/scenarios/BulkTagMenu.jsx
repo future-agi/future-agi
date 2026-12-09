@@ -9,7 +9,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { enqueueSnackbar } from "notistack";
+import { useSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { TagChip } from "src/components/tag-picker";
 import {
@@ -24,9 +24,10 @@ export default function BulkTagMenu({
   anchorEl,
   onClose,
   count,
-  resolveKeys,
+  resolveRows,
   onDone,
 }) {
+  const { enqueueSnackbar, closeSnackbar } = useSnackbar();
   const open = Boolean(anchorEl);
   const [search, setSearch] = useState("");
   const [newTag, setNewTag] = useState("");
@@ -42,8 +43,21 @@ export default function BulkTagMenu({
 
   const apply = async ({ add = [], remove = [] }) => {
     let scenarioKeys;
+    let undoKeys;
     try {
-      scenarioKeys = (await resolveKeys()).filter(Boolean);
+      const resolvedRows = (await resolveRows()).filter(
+        (row) => row && row.key,
+      );
+      scenarioKeys = resolvedRows.map((row) => row.key);
+      undoKeys = resolvedRows
+        .filter((row) => {
+          const existingTags = Array.isArray(row.tags) ? row.tags : [];
+          if (add.length > 0) {
+            return add.some((tag) => !existingTags.includes(tag));
+          }
+          return remove.some((tag) => existingTags.includes(tag));
+        })
+        .map((row) => row.key);
     } catch {
       enqueueSnackbar(C.failed, { variant: "error" });
       return;
@@ -53,12 +67,37 @@ export default function BulkTagMenu({
       { scenarioKeys, add, remove },
       {
         onSuccess: () => {
-          enqueueSnackbar(
-            add.length
-              ? C.added(add[0], scenarioKeys.length)
-              : C.removed(remove[0], scenarioKeys.length),
-            { variant: "success" },
-          );
+          const message = add.length
+            ? C.added(add[0], scenarioKeys.length)
+            : C.removed(remove[0], scenarioKeys.length);
+          enqueueSnackbar(message, {
+            variant: "success",
+            action:
+              undoKeys.length > 0
+                ? (snackbarKey) => (
+                    <Button
+                      size="small"
+                      color="inherit"
+                      onClick={async () => {
+                        closeSnackbar(snackbarKey);
+                        try {
+                          await change.mutateAsync({
+                            scenarioKeys: undoKeys,
+                            add: remove,
+                            remove: add,
+                          });
+                        } catch (undoError) {
+                          enqueueSnackbar(tagRefusal(undoError), {
+                            variant: "error",
+                          });
+                        }
+                      }}
+                    >
+                      {C.undo}
+                    </Button>
+                  )
+                : undefined,
+          });
           setSearch("");
           setNewTag("");
           onDone?.();
@@ -96,6 +135,9 @@ export default function BulkTagMenu({
       <Box sx={{ p: 1.5, pb: 1 }}>
         <Typography sx={{ typography: "s1", fontWeight: 600 }}>
           {C.bulkTitle(count)}
+        </Typography>
+        <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+          {C.noNewVersion}
         </Typography>
         <TextField
           size="small"
@@ -188,6 +230,6 @@ BulkTagMenu.propTypes = {
   anchorEl: PropTypes.object,
   onClose: PropTypes.func.isRequired,
   count: PropTypes.number.isRequired,
-  resolveKeys: PropTypes.func.isRequired,
+  resolveRows: PropTypes.func.isRequired,
   onDone: PropTypes.func,
 };

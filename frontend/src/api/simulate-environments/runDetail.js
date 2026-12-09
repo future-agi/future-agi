@@ -22,6 +22,7 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
 import { fetchRunCalls, runSummaryKey } from "./runCalls";
+import { scenarioCountsOf } from "./runs";
 
 /**
  * The run/execution DETAIL data source.
@@ -234,7 +235,12 @@ export function useRunDetail(
                 : summary?.outcomes?.passed > 0
                   ? "passed"
                   : "failed",
-      runState: runStateFor(execution.status, execution.stop),
+      runState: runStateFor(execution.status, execution.stop, {
+        errored: summary?.outcomes?.error ?? 0,
+        passed: summary?.outcomes?.passed ?? 0,
+        failed: summary?.outcomes?.failed ?? 0,
+        connectedCalls: execution?.connected_calls ?? 0,
+      }),
       stop: execution.stop ?? null,
       voice: execution.agent_type === "voice",
       stoppable: STOPPABLE_EXECUTION_STATUSES.has(execution.status),
@@ -273,6 +279,9 @@ export function useRunDetail(
             history: execution.resume.history ?? [],
           }
         : null,
+      // List-rate run cost summary (running, provisional or final), limit state,
+      // and late-usage adjustment; null when not applicable.
+      cost: execution.cost ?? null,
       // Re-gradable eval changes or tool-call evaluation turned on since this
       // run was graded; null when nothing changed or the run can't be re-graded.
       regradeAvailable: execution.regrade_available
@@ -292,7 +301,11 @@ export function useRunDetail(
   }, [execution, envName, summary, scoringPending]);
   const stats = useMemo(
     () => ({
-      total: summary?.total ?? 0,
+      // The run's scenarios, as its Test runs table and chips count them; its
+      // calls from a server that only counts calls.
+      total: execution?.scenarios_total ?? summary?.total ?? 0,
+      calls: summary?.total ?? 0,
+      scenarioCounts: scenarioCountsOf(execution),
       passed: summary?.outcomes?.passed ?? 0,
       failed:
         (summary?.outcomes?.failed ?? 0) + (summary?.outcomes?.error ?? 0),
@@ -702,7 +715,8 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
-    durationS: raw.duration ?? raw.duration_seconds ?? null,
+    // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
+    durationS: raw.duration_seconds ?? raw.duration ?? null,
     persona: raw.persona ?? null,
     // Absent without actors or faults.
     trial_state: raw.trial_state ?? null,

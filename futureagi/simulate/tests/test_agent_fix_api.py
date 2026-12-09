@@ -23,13 +23,18 @@ from structlog.testing import capture_logs
 
 from accounts.models import Organization, Workspace
 from conftest import WorkspaceAwareAPIClient
+from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
+    AgentDefinition,
     AgentFixCandidate,
     AgentFixRun,
+    AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
+    HostedHarnessStageOutput,
     RunTest,
+    SimulateEvalConfig,
 )
 from simulate.models import TestExecution as Execution
 from simulate.pydantic_schemas.agent_fix import (
@@ -38,11 +43,14 @@ from simulate.pydantic_schemas.agent_fix import (
     EngineBrief,
     Surface,
 )
+from simulate.selectors.agent_environments import listed_environment_jobs
 from simulate.selectors.agent_fix import (
     LOST_MODELS_SKIPPED_FOR,
     default_max_minutes,
     engine_brief,
+    epoch_environments,
     inventory,
+    judged_sub_goals,
 )
 from simulate.serializers.agent_fix import (
     AgentFixLaunchSerializer,
@@ -50,6 +58,7 @@ from simulate.serializers.agent_fix import (
 )
 from simulate.services import agent_fix_engine as engine
 from simulate.services import agent_fix_github
+from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_fix_agents import VersionedSourceAgent
 from simulate.services.agent_fix_runs import close_fix_run, retry_fix_run
 from simulate.services.harness_environment import (
@@ -137,6 +146,18 @@ def browser_client(api_client, user, workspace):
     client.defaults["HTTP_AUTHORIZATION"] = f"Bearer {token}"
     yield client
     client.stop_workspace_injection()
+
+
+def _approve_models(source_run, models):
+    """Allow ``models`` on ``source_run``'s agent Constraints for tests exercising allowed_models."""
+    agent = source_run.agent_version.agent_definition
+    set_epoch_constraints(
+        agent,
+        {
+            "surfaces": ["prompt", "tools"],
+            "model": {"mode": "approved", "approved": list(models)},
+        },
+    )
 
 
 def _armed(fix_run, *, expires_in=timedelta(hours=1)):
@@ -1154,6 +1175,7 @@ class TestUserApi:
         assert brief["request"]["protected_scenario_keys"] == [KEYS[1]]
 
     def test_a_fix_reads_back_what_it_is_held_to(self, auth_client, source_run):
+        _approve_models(source_run, ["model-a", "model-b"])
         response = auth_client.post(
             f"{BASE}/",
             _launch_body(
@@ -1343,15 +1365,20 @@ class TestUserApi:
         assert options["environment"]["id"] == str(environment.id)
         assert options["agent"]["kind"] == "github"
         assert options["agent"]["version_id"] == str(source_run.agent_version_id)
+        assert options["agent"]["id"] == str(
+            environment.agent_version.agent_definition_id
+        )
+        # Missing Constraints default safely to Prompt and Tools only.
         assert [(one["id"], one["allowed"]) for one in options["surfaces"]] == [
             ("prompt", True),
             ("tools", True),
-            ("settings", True),
-            ("code", True),
+            ("settings", False),
+            ("code", False),
         ]
         # A GitHub agent is not traced: no model it called can be seen.
         assert options["defaults"] == {
-            "surfaces": ["prompt"],
+            "surfaces": ["prompt", "tools"],
+            "locked_paths": [],
             "budget_credits": 1500,
             "max_minutes": 180,
             "allowed_models": [],
@@ -1393,6 +1420,8 @@ class TestUserApi:
     def test_a_constraint_out_of_bounds_starts_nothing(
         self, auth_client, source_run, field, refused, taken
     ):
+        if field == "allowed_models":
+            _approve_models(source_run, taken)
         bad = auth_client.post(
             f"{BASE}/", _launch_body(source_run, **{field: refused}), format="json"
         )
@@ -1428,6 +1457,7 @@ class TestUserApi:
         ) == (True, True)
 
     def test_a_launch_keeps_the_constraints_it_was_given(self, auth_client, source_run):
+        _approve_models(source_run, ["gpt-5-mini"])
         response = auth_client.post(
             f"{BASE}/",
             _launch_body(
@@ -1578,6 +1608,229 @@ class TestUserApi:
         ).json()
 
         assert options["held_back_scenario_keys"] is None
+
+    def test_launch_options_does_not_mark_eval_failed_or_inconclusive_cases_as_passed(
+        self, auth_client, environment
+    ):
+        run = _run(environment, key="eval-only-failures")
+        _receipts(run, {KEYS[0]: {"refunded": True}, KEYS[1]: {"refunded": True}})
+        template = EvalTemplate.objects.create(
+            name="Pass/Fail Eval",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        task_eval = SimulateEvalConfig.objects.create(
+            name="Task completion",
+            eval_template=template,
+            run_test=run.run_test,
+        )
+        coherence_eval = SimulateEvalConfig.objects.create(
+            name="Coherence",
+            eval_template=template,
+            run_test=run.run_test,
+        )
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            call = execution.call_execution
+            if key == KEYS[0]:
+                call.eval_outputs = {
+                    str(task_eval.id): {"status": "Completed", "output": "Failed"},
+                    str(coherence_eval.id): {"status": "Failed", "output": None},
+                }
+            else:
+                call.eval_outputs = {
+                    str(coherence_eval.id): {"status": "Failed", "output": None},
+                }
+            call.save(update_fields=["eval_outputs"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        by_key = {row["key"]: row for row in body["scenarios"]}
+        assert (by_key[KEYS[0]]["passed"], by_key[KEYS[0]]["failing_sub_goals"]) == (
+            False,
+            [],
+        )
+        assert (by_key[KEYS[1]]["passed"], by_key[KEYS[1]]["failing_sub_goals"]) == (
+            None,
+            [],
+        )
+        assert body["suggested"]["target_scenario_keys"] == []
+        assert body["suggested"]["protected_scenario_keys"] == []
+        assert body["blocked"]["code"] == "fix_source_eval_only_failures"
+
+    def test_launch_options_does_not_mark_unmeasured_sub_goals_as_passed(
+        self, auth_client, environment
+    ):
+        run = _run(environment, key="unmeasured-only")
+        _receipts(
+            run,
+            {
+                KEYS[0]: {"refunded": True, "apologised": None},
+                KEYS[1]: {"refunded": True, "apologised": None},
+            },
+        )
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert [row["passed"] for row in body["scenarios"]] == [None, None]
+        assert body["suggested"]["protected_scenario_keys"] == []
+        assert body["blocked"]["code"] == "fix_source_unjudged"
+
+    def test_launch_options_blocks_all_errored_run_with_errored_code(
+        self, auth_client, environment
+    ):
+        run = _run(environment, key="all-errored")
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            call = execution.call_execution
+            call.status = "failed"
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "harness_outcome_status": "errored",
+                "hosted_harness_receipt": {
+                    "scenario_key": key,
+                    "status": "errored",
+                    "failure": {"domain": "infrastructure", "code": "call_failed"},
+                    "sub_goals": [{"name": "refunded", "held": None}],
+                },
+            }
+            call.save(update_fields=["status", "call_metadata"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert [row["passed"] for row in body["scenarios"]] == [None, None]
+        assert body["suggested"]["target_scenario_keys"] == []
+        assert body["suggested"]["protected_scenario_keys"] == []
+        assert body["blocked"]["code"] == "fix_source_errored"
+
+    def test_launch_options_keeps_all_passing_run_unblocked(
+        self, auth_client, environment
+    ):
+        run = _run(environment, key="all-passing")
+        _receipts(run, {KEYS[0]: {"refunded": True}, KEYS[1]: {"refunded": True}})
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        assert [row["passed"] for row in body["scenarios"]] == [True, True]
+        assert body["suggested"]["protected_scenario_keys"] == list(KEYS)
+        assert body["blocked"] is None
+
+    def test_launch_options_blocks_building_environment_as_environment_not_built(
+        self, auth_client, environment, source_run
+    ):
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            environment_version=None,
+            state=HostedHarnessJob.State.RUNNING,
+        )
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["blocked"]["code"] == "environment_not_built"
+
+    def test_launch_options_prefers_eval_only_failures_on_mixed_eval_failed_and_errored_run(
+        self, auth_client, environment
+    ):
+        run = _run(environment, key="mixed-eval-and-errored")
+        _receipts(run, {KEYS[0]: {"refunded": True}, KEYS[1]: {"refunded": True}})
+        template = EvalTemplate.objects.create(
+            name="Mixed Pass/Fail Eval",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        task_eval = SimulateEvalConfig.objects.create(
+            name="Task completion",
+            eval_template=template,
+            run_test=run.run_test,
+        )
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            call = execution.call_execution
+            if key == KEYS[0]:
+                call.eval_outputs = {
+                    str(task_eval.id): {"status": "Completed", "output": "Failed"}
+                }
+                call.save(update_fields=["eval_outputs"])
+            else:
+                call.status = "failed"
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "harness_outcome_status": "errored",
+                    "hosted_harness_receipt": {
+                        "scenario_key": key,
+                        "status": "errored",
+                        "sub_goals": [{"name": "refunded", "held": True}],
+                    },
+                }
+                call.save(update_fields=["status", "call_metadata"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        by_key = {row["key"]: row for row in body["scenarios"]}
+        assert by_key[KEYS[0]]["passed"] is False
+        assert by_key[KEYS[1]]["passed"] is None
+        assert body["suggested"]["protected_scenario_keys"] == []
+        assert body["blocked"]["code"] == "fix_source_eval_only_failures"
+        assert "errored" in body["blocked"]["message"]
+
+    @pytest.mark.parametrize("failure", [None, "missing"])
+    def test_judged_sub_goals_treats_errored_receipt_without_failure_dict_as_unjudged(
+        self, failure
+    ):
+        receipt = {
+            "status": "errored",
+            "sub_goals": [{"name": "refunded", "held": True}],
+        }
+        if failure is None:
+            receipt["failure"] = None
+
+        assert judged_sub_goals(receipt) == {}
+
+    def test_launch_options_blocks_failed_build_environment_as_environment_build_failed(
+        self, auth_client, environment, source_run
+    ):
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            environment_version=None,
+            state=HostedHarnessJob.State.FAILED,
+        )
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(source_run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["blocked"]["code"] == "environment_build_failed"
 
     @pytest.mark.parametrize(
         ("source_kind", "installation", "commit", "ship"),
@@ -1802,25 +2055,262 @@ class TestUserApi:
             == 404
         )
 
+    def test_lists_an_agents_epochs_across_environments_only(
+        self, auth_client, user, workspace, storage, environment, source_run
+    ):
+        from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+        def built(key, name, *, definition=None):
+            job = _environment(user, workspace, key, storage, definition=definition)
+            _proved_on(job, job.environment_version)
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(name=name)
+            job.refresh_from_db()
+            return job
+
+        agent_a = source_run.agent_version.agent_definition
+        second_for_a = built("fix-agent-a-2", "Returns line", definition=agent_a)
+        other_env = built("fix-agent-b-1", "Billing line")
+        agent_b = other_env.agent_version.agent_definition
+        assert agent_b.id != agent_a.id
+
+        a_first = _fix_run(source_run, state=AgentFixRun.State.READY)
+        b_only = _fix_run(_run(other_env, key="b-run-1"), state=AgentFixRun.State.READY)
+        a_second_stopped = _fix_run(
+            _run(second_for_a, key="a-run-2"), state=AgentFixRun.State.STOPPED
+        )
+        a_second_ready = _fix_run(
+            _run(second_for_a, key="a-run-3"), state=AgentFixRun.State.READY
+        )
+
+        def listed(**query):
+            response = auth_client.get(f"{BASE}/", query)
+            assert response.status_code == 200, response.content
+            return response.json()
+
+        for_a = listed(agent_definition_id=str(agent_a.id))
+        assert for_a["count"] == 3
+        assert [one["id"] for one in for_a["results"]] == [
+            str(a_second_ready.id),
+            str(a_second_stopped.id),
+            str(a_first.id),
+        ]
+        assert for_a["environment_counts"] == {
+            str(second_for_a.id): 2,
+            str(environment.id): 1,
+        }
+        assert [one["id"] for one in for_a["environments"]] == [
+            str(second_for_a.id),
+            str(environment.id),
+        ]
+
+        # Narrowing by state, environment_id or search keeps the environment menu scoped to agent_a.
+        for_a_ready = listed(agent_definition_id=str(agent_a.id), state="ready")
+        assert for_a_ready["count"] == 2
+        assert [one["id"] for one in for_a_ready["results"]] == [
+            str(a_second_ready.id),
+            str(a_first.id),
+        ]
+        assert for_a_ready["environment_counts"] == {
+            str(second_for_a.id): 1,
+            str(environment.id): 1,
+        }
+        assert [one["id"] for one in for_a_ready["environments"]] == [
+            str(second_for_a.id),
+            str(environment.id),
+        ]
+
+        for_a_env = listed(
+            agent_definition_id=str(agent_a.id),
+            environment_id=str(second_for_a.id),
+        )
+        assert for_a_env["count"] == 2
+        assert [one["id"] for one in for_a_env["results"]] == [
+            str(a_second_ready.id),
+            str(a_second_stopped.id),
+        ]
+        assert [one["id"] for one in for_a_env["environments"]] == [
+            str(second_for_a.id),
+            str(environment.id),
+        ]
+
+        for_a_search = listed(agent_definition_id=str(agent_a.id), search="returns")
+        assert for_a_search["count"] == 2
+        assert [one["id"] for one in for_a_search["results"]] == [
+            str(a_second_ready.id),
+            str(a_second_stopped.id),
+        ]
+
+        # Another agent's epochs stay isolated; combining with agent_a's environment returns empty.
+        for_b = listed(agent_definition_id=str(agent_b.id))
+        assert for_b["count"] == 1
+        assert [one["id"] for one in for_b["results"]] == [str(b_only.id)]
+        assert [one["id"] for one in for_b["environments"]] == [str(other_env.id)]
+
+        mismatched = listed(
+            agent_definition_id=str(agent_b.id),
+            environment_id=str(environment.id),
+        )
+        assert mismatched["count"] == 0
+        assert mismatched["results"] == []
+        assert mismatched["environment_counts"] == {}
+
+    def test_agent_definition_id_filter_isolates_workspaces_and_handles_empty_and_invalid(
+        self, auth_client, user, workspace, storage, environment, source_run, entitled
+    ):
+        from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+        _fix_run(source_run, state=AgentFixRun.State.READY)
+        other_ws = Workspace.objects.create(
+            name="Other workspace", organization=user.organization, created_by=user
+        )
+        elsewhere = _environment(user, workspace, "fix-other-ws", storage)
+        _proved_on(elsewhere, elsewhere.environment_version)
+        other_agent = elsewhere.agent_version.agent_definition
+        other_fix = _fix_run(
+            _run(elsewhere, key="other-ws-run"), state=AgentFixRun.State.READY
+        )
+        AgentDefinition.no_workspace_objects.filter(id=other_agent.id).update(
+            workspace=other_ws
+        )
+        AgentVersion.no_workspace_objects.filter(
+            agent_definition_id=other_agent.id
+        ).update(workspace=other_ws)
+        HostedHarnessJob.no_workspace_objects.filter(id=elsewhere.id).update(
+            workspace=other_ws
+        )
+        AgentFixRun.no_workspace_objects.filter(id=other_fix.id).update(
+            workspace=other_ws
+        )
+
+        # Cross-workspace agent leaks no epochs or environments.
+        cross = auth_client.get(
+            f"{BASE}/", {"agent_definition_id": str(other_agent.id)}
+        )
+        assert cross.status_code == 200, cross.content
+        assert cross.json()["count"] == 0
+        assert cross.json()["results"] == []
+        assert cross.json()["environment_counts"] == {}
+        assert cross.json()["environments"] == []
+
+        # Unknown agent UUID returns an empty page cleanly.
+        empty = auth_client.get(f"{BASE}/", {"agent_definition_id": str(uuid4())})
+        assert empty.status_code == 200, empty.content
+        assert empty.json()["count"] == 0
+        assert empty.json()["results"] == []
+        assert empty.json()["environment_counts"] == {}
+        assert empty.json()["environments"] == []
+
+        # Non-UUID agent_definition_id is rejected by query validation.
+        bad = auth_client.get(f"{BASE}/", {"agent_definition_id": "not-a-uuid"})
+        assert bad.status_code == 400
+
+        # EE gate still enforces FIX_MY_AGENT when filtering by agent_definition_id.
+        entitled.side_effect = FeatureUnavailable(EEFeature.FIX_MY_AGENT)
+        denied = auth_client.get(
+            f"{BASE}/",
+            {"agent_definition_id": str(source_run.agent_version.agent_definition_id)},
+        )
+        assert denied.status_code == 402
+
     def test_listing_more_environments_costs_no_more_queries(
         self, auth_client, user, workspace, storage, source_run
     ):
         from simulate.tests.test_harness_affected_scenarios import _proved_on
 
-        def queries():
+        agent_a = source_run.agent_version.agent_definition
+
+        def queries(**query):
             with CaptureQueriesContext(connection) as captured:
-                response = auth_client.get(f"{BASE}/")
+                response = auth_client.get(f"{BASE}/", query)
             assert response.status_code == 200, response.content
             return len(captured.captured_queries)
 
         _fix_run(source_run, state=AgentFixRun.State.READY)
         one = queries()
+        one_for_agent = queries(agent_definition_id=str(agent_a.id))
         for index in range(2):
-            job = _environment(user, workspace, f"more-env-{index}", storage)
+            job = _environment(
+                user, workspace, f"more-env-{index}", storage, definition=agent_a
+            )
             _proved_on(job, job.environment_version)
             _fix_run(_run(job, key=f"more-{index}"), state=AgentFixRun.State.READY)
 
         assert queries() == one
+        assert queries(agent_definition_id=str(agent_a.id)) == one_for_agent
+
+    @pytest.mark.parametrize(
+        ("design", "expected"), [({}, None), ({"modality": "chat"}, "chat")]
+    )
+    def test_epoch_menu_uses_design_modality_before_connector(
+        self, workspace, environment, source_run, design, expected
+    ):
+        _fix_run(source_run, state=AgentFixRun.State.READY)
+        payload = environment.payload
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            payload={
+                **payload,
+                "metadata": {**payload.get("metadata", {}), "design": design},
+                "agent": {**payload["agent"], "connector": "retell"},
+            }
+        )
+
+        [row] = epoch_environments(
+            listed_environment_jobs().filter(workspace=workspace)
+        )
+
+        assert row["id"] == str(environment.id)
+        assert row["agent_type"] == expected
+
+    @pytest.mark.parametrize(
+        ("first", "second", "expected"),
+        [
+            ("voice", "chat", "voice"),
+            ("chat", "voice", "chat"),
+            ("\tVoice\n", "voice", "voice"),
+        ],
+    )
+    def test_the_environment_menu_reads_no_payload_or_build_snapshots(
+        self, workspace, environment, source_run, first, second, expected
+    ):
+        _fix_run(source_run, state=AgentFixRun.State.READY)
+        # Under auto, without a version or normalized contract, snapshot order wins.
+        HostedHarnessStageOutput.no_workspace_objects.filter(
+            job=environment, kind="contract"
+        ).update(deleted=True)
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            environment_version=None,
+            payload={
+                **environment.payload,
+                "agent": {**environment.payload["agent"], "connector": "auto"},
+            },
+            stage_outputs=[
+                {"kind": "environment", "data": {"notes": "x" * 200_000}},
+                {"kind": "contract", "data": {"modality": first}},
+                {"kind": "contract", "data": {"modality": second}},
+            ],
+        )
+        projections = []
+
+        def record_columns(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            projections.append({col[0] for col in context["cursor"].description})
+            return result
+
+        with connection.execute_wrapper(record_columns):
+            menu = epoch_environments(
+                listed_environment_jobs().filter(workspace=workspace)
+            )
+
+        assert menu == [
+            {
+                "id": str(environment.id),
+                "name": environment_name(environment),
+                "agent_type": expected,
+            }
+        ]
+        # The query uses snapshots as SQL inputs, not as result columns.
+        [columns] = projections
+        assert columns.isdisjoint({"payload", "stage_outputs", "documents", "data"})
 
     def test_fixes_list_in_pages_with_their_total(
         self, auth_client, environment, source_run

@@ -116,6 +116,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
 			rc.SetMetadata("model_alias", rc.Model)
 			rc.Model = resolved
 			model = resolved
@@ -273,6 +274,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
 			rc.SetMetadata("model_alias", rc.Model)
 			rc.Model = resolved
 			model = resolved
@@ -397,7 +399,8 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 // because that is what the cost plugin prices from; it carries usage only, not
 // a translation of the response.
 func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
-	inputTokens, outputTokens := anthropicfmt.ExtractUsage(respBody)
+	u := anthropicfmt.ExtractUsage(respBody)
+	inputTokens, outputTokens := u.PromptTokens, u.CompletionTokens
 	if inputTokens > 0 {
 		rc.Metadata["input_tokens"] = strconv.Itoa(inputTokens)
 	}
@@ -416,11 +419,7 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 	}
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
-		Usage: &models.Usage{
-			PromptTokens:     inputTokens,
-			CompletionTokens: outputTokens,
-			TotalTokens:      inputTokens + outputTokens,
-		},
+		Usage: u,
 	}
 }
 
@@ -529,7 +528,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	events := streaming.NewEventReader(stream)
 	for {
 		ev, readErr := events.Next()
-		usage.Write(ev.Raw)
+		if ev.Name == "message_start" || ev.Name == "message_delta" || ev.Name == "" {
+			usage.Observe(ev.Data())
+		}
 		if ev.Name == "content_block_delta" {
 			streamed.addEvent(ev.Data())
 		}
@@ -583,11 +584,14 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
-	inputTokens, outputTokens, ok := usage.Usage()
-	if streamed > 0 && !usage.Finished() {
-		outputTokens = estimatedStreamUsage(rc, inputTokens, streamed).CompletionTokens
+	u, ok := usage.Usage()
+	if (ok || streamed > 0) && !usage.Finished() {
+		u.CompletionTokens = estimatedTokens(int(streamed))
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+		rc.Metadata[usageEstimatedKey] = "true"
 		ok = true
 	}
+	inputTokens, outputTokens := u.PromptTokens, u.CompletionTokens
 	if !ok {
 		// Leave rc.Response nil so the cost plugin skips it — a gap is honest
 		// where a zero is not.
@@ -605,11 +609,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 	}
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
-		Usage: &models.Usage{
-			PromptTokens:     inputTokens,
-			CompletionTokens: outputTokens,
-			TotalTokens:      inputTokens + outputTokens,
-		},
+		Usage: u,
 	}
 }
 
@@ -931,7 +931,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", err)
+				slog.Warn("translator stream error", "request_id", rc.RequestID, models.ErrorTypeAttr(err))
 				// The translator reports on errs first, then queues its own
 				// error event. Forward what it queued, or the client never
 				// learns why the stream ended.
@@ -954,7 +954,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", err)
+				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
 				if apiErr := streamEndError(ctx, err); apiErr != nil {
 					writeAnthropicStreamError(w, flusher, rc, apiErr)
 				}
@@ -1012,27 +1012,54 @@ func takeToolNameMapping(req *models.ChatCompletionRequest) map[string]string {
 // streamUsage is what a finished stream reported about itself, and how much
 // output it carried.
 type streamUsage struct {
-	usage *models.Usage
-	model string
-	chars streamedChars
+	usage, provisional *models.Usage
+	model              string
+	chars              streamedChars
+}
+
+func (s *streamUsage) observe(chunk models.StreamChunk) {
+	s.chars.addChunk(chunk)
+	s.observeCounts(chunk)
+	if chunk.Model != "" {
+		s.model = chunk.Model
+	}
+}
+
+func (s *streamUsage) observeCounts(chunk models.StreamChunk) {
+	if chunk.ProvisionalUsage != nil {
+		s.provisional = chunk.ProvisionalUsage
+	}
+	if chunk.Usage != nil {
+		s.usage = chunk.Usage
+	}
+}
+
+func (s *streamUsage) accounted(rc *models.RequestContext) *models.Usage {
+	if s.usage != nil {
+		return s.usage
+	}
+	if s.provisional != nil {
+		u := *s.provisional
+		if u.PromptTokens == 0 {
+			u.PromptTokens = chatPromptTokens(rc.Request)
+		}
+		u.CompletionTokens = estimatedTokens(int(s.chars))
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+		rc.Metadata[usageEstimatedKey] = "true"
+		return &u
+	}
+	if s.chars > 0 {
+		return estimatedStreamUsage(rc, chatPromptTokens(rc.Request), s.chars)
+	}
+	return nil
 }
 
 // teeStreamUsage passes chunks through untouched, keeping the last usage and
 // model. The result travels on a channel so reading it after the drain loop is
 // ordered against the goroutine that wrote it.
-func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan models.StreamChunk, <-chan streamUsage) {
-	out := make(chan models.StreamChunk)
+func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk, initial ...models.StreamChunk) (<-chan models.StreamChunk, <-chan streamUsage) {
+	out := make(chan models.StreamChunk, len(initial))
 	done := make(chan streamUsage, 1)
-
-	record := func(seen *streamUsage, chunk models.StreamChunk) {
-		seen.chars.addChunk(chunk)
-		if chunk.Usage != nil {
-			seen.usage = chunk.Usage
-		}
-		if chunk.Model != "" {
-			seen.model = chunk.Model
-		}
-	}
 
 	go func() {
 		var seen streamUsage
@@ -1041,8 +1068,13 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 			close(done)
 			close(out)
 		}()
+		// The first chunk may already have been read to check stream startup.
+		for _, chunk := range initial {
+			seen.observe(chunk)
+			out <- chunk // Buffered for exactly these initial chunks.
+		}
 		for chunk := range in {
-			record(&seen, chunk)
+			seen.observe(chunk)
 			select {
 			case out <- chunk:
 			case <-ctx.Done():
@@ -1052,7 +1084,7 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 				// and the provider stream. Keep draining so the counts still
 				// arrive, just stop forwarding.
 				for c := range in {
-					record(&seen, c)
+					seen.observe(c)
 				}
 				return
 			}
@@ -1089,9 +1121,7 @@ func applyCanonicalStreamUsage(rc *models.RequestContext, usageCh <-chan streamU
 	if seen.model != "" {
 		rc.ResolvedModel = seen.model
 	}
-	if seen.usage == nil && seen.chars > 0 {
-		seen.usage = estimatedStreamUsage(rc, chatPromptTokens(rc.Request), seen.chars)
-	}
+	seen.usage = seen.accounted(rc)
 	if seen.usage == nil {
 		return
 	}

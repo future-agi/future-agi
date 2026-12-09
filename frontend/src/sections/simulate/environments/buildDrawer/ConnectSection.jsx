@@ -22,7 +22,7 @@ import {
 } from "./drawerStyles";
 import { SectionHead } from "./starts/startBits";
 
-function WayRow({ item, onPick, compact }) {
+function WayRow({ item, onPick, compact, selected = false }) {
   const live = Boolean(item.setup && !item.setup.uiOnly);
   const body = (
     <>
@@ -45,10 +45,19 @@ function WayRow({ item, onPick, compact }) {
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
+            gap: 0.5,
             flexShrink: 0,
+            ...(selected && { borderColor: "text.primary" }),
           }}
         >
-          Connect
+          {selected ? (
+            <>
+              <Iconify icon="solar:check-circle-linear" width={14} />
+              Selected
+            </>
+          ) : (
+            "Connect"
+          )}
         </Box>
       ) : (
         <SoonTag />
@@ -71,8 +80,10 @@ function WayRow({ item, onPick, compact }) {
         <ButtonBase
           onClick={() => onPick(item)}
           aria-label={`Connect ${item.name}`}
+          aria-pressed={selected}
           sx={{
             ...rowSx,
+            ...(selected && { bgcolor: "action.hover" }),
             "&:hover": { bgcolor: "action.hover" },
             "&.Mui-focusVisible": focusRing,
           }}
@@ -89,10 +100,19 @@ WayRow.propTypes = {
   item: PropTypes.object.isRequired,
   onPick: PropTypes.func.isRequired,
   compact: PropTypes.bool,
+  selected: PropTypes.bool,
 };
 
 // A bordered group of ways, two to a line, under an optional one-line head.
-function WayGroup({ title, line, items, onPick, compact = false, children }) {
+function WayGroup({
+  title,
+  line,
+  items,
+  onPick,
+  compact = false,
+  selectedId = null,
+  children,
+}) {
   return (
     <Box sx={PANEL_SX}>
       {title && (
@@ -130,7 +150,13 @@ function WayGroup({ title, line, items, onPick, compact = false, children }) {
           }}
         >
           {items.map((it) => (
-            <WayRow key={it.id} item={it} onPick={onPick} compact={compact} />
+            <WayRow
+              key={it.id}
+              item={it}
+              onPick={onPick}
+              compact={compact}
+              selected={it.id === selectedId}
+            />
           ))}
         </Box>
       )}
@@ -143,6 +169,7 @@ WayGroup.propTypes = {
   items: PropTypes.array.isRequired,
   onPick: PropTypes.func.isRequired,
   compact: PropTypes.bool,
+  selectedId: PropTypes.string,
   children: PropTypes.node,
 };
 
@@ -219,7 +246,7 @@ SearchBox.propTypes = {
  * is, and the MCP link shows only with `onPickMcp`. `aside` sits at the right
  * end of the tabs. `uploadSlot` fills "Without a repository", shown only with one (a node, or
  * `({ item, onPick }) => node`), and `sdkSlot` the rows under "Through our
- * SDK". This file imports nothing from the Agents page, which uses it.
+ * SDK". `selectedId` marks the way whose form is open. This file imports nothing from the Agents page, which uses it.
  */
 export default function ConnectSection({
   onPick,
@@ -230,6 +257,7 @@ export default function ConnectSection({
   aside = null,
   uploadSlot = null,
   sdkSlot = null,
+  selectedId = null,
 }) {
   const inTab = (id) => items.filter((it) => it.tab === id);
   const tabs = CATALOG_TABS.filter((t) => inTab(t.id).length);
@@ -244,7 +272,7 @@ export default function ConnectSection({
   let body;
   if (searching) {
     body = matches.length ? (
-      <WayGroup items={matches} onPick={onPick} />
+      <WayGroup items={matches} onPick={onPick} selectedId={selectedId} />
     ) : (
       <Typography sx={{ ...T13, color: "text.secondary", py: 2 }}>
         No way to connect matches &ldquo;{query.trim()}&rdquo;.
@@ -264,6 +292,7 @@ export default function ConnectSection({
               line={s.line}
               items={ofSection}
               onPick={onPick}
+              selectedId={selectedId}
               compact={s.id === "sdk"}
             >
               {s.id === "sdk" ? sdkSlot : null}
@@ -280,7 +309,9 @@ export default function ConnectSection({
       </Stack>
     );
   } else {
-    body = <WayGroup items={inTab(tab)} onPick={onPick} />;
+    body = (
+      <WayGroup items={inTab(tab)} onPick={onPick} selectedId={selectedId} />
+    );
   }
 
   return (
@@ -361,4 +392,6 @@ ConnectSection.propTypes = {
   aside: PropTypes.node,
   uploadSlot: PropTypes.oneOfType([PropTypes.node, PropTypes.func]),
   sdkSlot: PropTypes.node,
+  // The way whose form is open below, marked Selected.
+  selectedId: PropTypes.string,
 };

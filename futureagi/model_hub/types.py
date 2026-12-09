@@ -187,6 +187,7 @@ class EvalDetailResponse(BaseModel):
     created_by_name: str = ""
     version_count: int = 1
     current_version: str = "V1"
+    has_unsaved_changes: bool = False
     tags: list[str] = Field(default_factory=list)
     check_internet: bool = False
     error_localizer_enabled: bool = False
@@ -236,6 +237,7 @@ class EvalUpdateRequest(BaseModel):
     error_localizer_enabled: bool | None = None
     # Draft → publish
     publish: bool | None = None
+    is_draft: bool = False
     # Template format
     template_format: Literal["mustache", "jinja"] | None = None
 
@@ -272,6 +274,7 @@ class PlaygroundEvalResponse(BaseModel):
     log_id: Optional[str] = None
     ground_truth_examples: Optional[list] = None
     warnings: Optional[list] = None
+    ran_working_copy: bool = False
 
 
 # =============================================================================
@@ -293,7 +296,7 @@ class EvalVersionItem(BaseModel):
     created_by_name: str = ""
     created_by_email: str = ""
     created_at: str = ""
-    # Column-level snapshot fields (mirror _VERSION_SNAPSHOT_FIELDS).
+    # Column-level snapshot fields (mirror VERSION_SNAPSHOT_FIELDS in model_hub/services/eval_template_as_of.py).
     prompt_messages: list = Field(default_factory=list)
     output_type_normalized: str | None = None
     pass_threshold: float | None = None
