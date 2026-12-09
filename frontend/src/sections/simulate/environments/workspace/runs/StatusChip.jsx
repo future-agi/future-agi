@@ -15,6 +15,26 @@ const ROLE_FALLBACK = {
   cancelling: "neutral",
 };
 
+// Stopped and Cancelled are grey like Completed, so they take a square dot:
+// a run that ended on purpose reads differently from one that finished.
+const SQUARE_DOT_STATUSES = new Set(["stopped", "cancelled"]);
+
+function SquareDot() {
+  return (
+    <Box
+      component="span"
+      data-testid="square-dot"
+      sx={{
+        width: 8,
+        height: 8,
+        borderRadius: "2px",
+        flexShrink: 0,
+        bgcolor: "status.neutral.solid",
+      }}
+    />
+  );
+}
+
 // Design system: every run status renders through the shared StatusBadge and
 // the one status map (src/utils/runStatus.js), so it matches every other screen.
 export default function StatusChip({ status, label, tip, attention }) {
@@ -27,6 +47,7 @@ export default function StatusChip({ status, label, tip, attention }) {
     <StatusBadge
       status={key}
       label={label ?? known?.label}
+      icon={SQUARE_DOT_STATUSES.has(status) ? <SquareDot /> : undefined}
       role={
         // A finished run that left calls unfinished is not a clean finish.
         (attention && status === "finished" ? "warning" : undefined) ??

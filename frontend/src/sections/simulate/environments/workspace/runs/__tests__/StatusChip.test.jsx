@@ -44,4 +44,17 @@ describe("StatusChip", () => {
     expect(screen.getByText("Completed")).toBeInTheDocument();
     expect(getComputedStyle(dotOf()).color).not.toBe(clean);
   });
+
+  it.each(["stopped", "cancelled"])(
+    "gives %s a square dot so it differs from Completed",
+    (status) => {
+      renderChip({ status });
+      expect(screen.getByTestId("square-dot")).toBeInTheDocument();
+    },
+  );
+
+  it("keeps the round dot on Completed", () => {
+    renderChip({ status: "finished" });
+    expect(screen.queryByTestId("square-dot")).not.toBeInTheDocument();
+  });
 });
