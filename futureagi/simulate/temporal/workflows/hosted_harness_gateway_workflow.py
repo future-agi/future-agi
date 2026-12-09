@@ -70,6 +70,8 @@ class HostedHarnessGatewayWorkflow:
                 if (
                     isinstance(exc.cause, ApplicationError)
                     and exc.cause.type == "launch_cycle_superseded"
+                    # A history recorded before this return replays its recovery.
+                    and workflow.patched("hosted-harness-launch-superseded")
                 ):
                     # Never project an old worker's outcome onto an explicit rerun.
                     return HostedHarnessGatewayOutput(

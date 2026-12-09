@@ -55,6 +55,7 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     canonical_json_bytes,
     create_hosted_job,
+    next_run_cycle,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -2870,7 +2871,7 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
         metadata = dict(payload.get("metadata") or {})
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
-        metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
+        metadata.update(next_run_cycle(locked))
         payload["metadata"] = metadata
         locked.payload = payload
         locked.state = HostedHarnessJob.State.QUEUED

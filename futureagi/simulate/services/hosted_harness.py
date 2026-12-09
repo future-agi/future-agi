@@ -23,6 +23,7 @@ from simulate.models import (
     HostedHarnessAttempt,
     HostedHarnessCleanupReceipt,
     HostedHarnessConversation,
+    HostedHarnessEvent,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
@@ -2546,7 +2547,7 @@ def rerun_calls_in_run(
                 allocation.execution_key for allocation in allocations
             ),
             # The re-run gets the infrastructure retry budget of a new Run.
-            "attempt_cycle_start": job.current_attempt_number + 1,
+            **next_run_cycle(job),
         }
         next_metadata.pop("usage_limit", None)
         payload["metadata"] = next_metadata
@@ -2820,7 +2821,7 @@ def resume_run(
             RERUN_EXECUTION_KEYS: sorted(
                 allocation.execution_key for allocation in allocations
             ),
-            "attempt_cycle_start": job.current_attempt_number + 1,
+            **next_run_cycle(job),
         }
         next_metadata.pop("usage_limit", None)
         payload["metadata"] = next_metadata
@@ -3317,9 +3318,31 @@ def _check_subfolder_echo(
     )
 
 
+# Job metadata only the platform writes: the ask a started guest still waits for.
+DISPATCH_FOLLOW_UP = "dispatch_follow_up"
+# Job metadata only the platform writes. Every explicit rerun advances it, so a launch
+# left over from an earlier run never matches a later one, even when neither registered
+# an attempt and attempt_cycle_start (the retry budget's start) is the same for both.
+LAUNCH_GENERATION = "launch_generation"
+
+
 def launch_cycle(job: HostedHarnessJob) -> int:
-    start = (job.payload.get("metadata") or {}).get("attempt_cycle_start")
+    """The fence every launch of ``job``'s current run carries."""
+    metadata = job.payload.get("metadata") or {}
+    generation = metadata.get(LAUNCH_GENERATION)
+    if type(generation) is int:
+        return generation
+    start = metadata.get("attempt_cycle_start")
     return start if type(start) is int else 1
+
+
+def next_run_cycle(job: HostedHarnessJob) -> dict[str, int]:
+    """The metadata an explicit rerun of ``job`` starts with: the retry budget of a new
+    run, and a launch fence that no earlier launch of the job carries."""
+    return {
+        "attempt_cycle_start": job.current_attempt_number + 1,
+        LAUNCH_GENERATION: launch_cycle(job) + 1,
+    }
 
 
 def check_launch_cycle(job: HostedHarnessJob, expected: int | None) -> None:
@@ -3338,6 +3361,7 @@ def register_attempt(
     snapshot_digest: str | None = None,
     resume_launched: bool = False,
     expected_cycle: int | None = None,
+    accept_source: Callable[[HostedHarnessJob], None] | None = None,
 ) -> AttemptCapability:
     """Register a job's next attempt. A retry reads its calls here, under the job's lock,
     not only at cleanup: a result that landed in between takes its call out, and when
@@ -3359,6 +3383,8 @@ def register_attempt(
         else:
             delivered = _settle_delivered_retry(job, current)
             if delivered is None:
+                if accept_source is not None:
+                    accept_source(job)
                 return _register_attempt(
                     job_id,
                     endpoint_base_url=endpoint_base_url,
@@ -3444,13 +3470,19 @@ def attempt_already_launched(
         if current.state in _GUEST_STARTED:
             return current
         # A worker from before the dispatch claim may have died after submission.
-        # A receipt is positive evidence that its provisioned guest did start.
+        # A receipt, or any event the platform accepted from the attempt (such as a
+        # call connecting), is positive evidence that its provisioned guest did start.
         if (
             current.state == HostedHarnessAttempt.State.PROVISIONING
             and current.provider_ref
-            and HostedHarnessReceipt.no_workspace_objects.filter(
-                attempt=current
-            ).exists()
+            and (
+                HostedHarnessReceipt.no_workspace_objects.filter(
+                    attempt=current
+                ).exists()
+                or HostedHarnessEvent.no_workspace_objects.filter(
+                    attempt=current, accepted=True
+                ).exists()
+            )
         ):
             return current
     if job.cancel_requested_at is not None:
@@ -3688,14 +3720,86 @@ def _refuse_stopped_launch(job: HostedHarnessJob) -> None:
         raise LaunchStopped()
 
 
-def ensure_launch_not_stopped(attempt: HostedHarnessAttempt) -> None:
-    """Refuse, under the job's lock, to start the guest of a launch whose job had a
-    Stop requested or settled since its sandbox was recorded (LaunchStopped)."""
+def claim_dispatch(
+    attempt: HostedHarnessAttempt,
+    *,
+    expected_cycle: int,
+    follow_up: str | None,
+    endpoint_base_url: str,
+) -> bool:
+    """Claim the start of ``attempt``'s guest (RUNNING) immediately before its command
+    is submitted, in one transaction holding the attempt's and its job's locks.
+
+    A Stop (a person's, a revoked key's or any other) is recorded under the job's lock.
+    One that committed first, or a settled job, starts no guest: LaunchStopped is
+    raised. A Stop that commits after the claim finds a running guest and stops it.
+    An attempt that is no longer the job's current, provisioned one, or a launch a
+    newer run took over, is not claimed (False): whatever moved it on owns it.
+
+    ``follow_up`` names the ask the guest waits for after it starts; it is kept on the
+    job until delivered, so a launch replayed after this worker died still sends it.
+    """
+    with transaction.atomic():
+        # Locked as receipts, events and cleanup lock them: the attempt with its job.
+        locked = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .get(id=attempt.id)
+        )
+        job = locked.job
+        _refuse_stopped_launch(job)
+        if (
+            locked.state != HostedHarnessAttempt.State.PROVISIONING
+            or locked.cleanup_verified_at is not None
+            or job.current_attempt_number != locked.attempt_number
+            or launch_cycle(job) != expected_cycle
+        ):
+            return False
+        now = timezone.now()
+        locked.state = HostedHarnessAttempt.State.RUNNING
+        locked.heartbeat_at = now
+        locked.save(update_fields=["state", "heartbeat_at", "updated_at"])
+        if follow_up is not None:
+            job.payload = {
+                **job.payload,
+                "metadata": {
+                    **(job.payload.get("metadata") or {}),
+                    DISPATCH_FOLLOW_UP: {
+                        "attempt_id": str(locked.id),
+                        "ask": follow_up,
+                        "endpoint_base_url": endpoint_base_url,
+                    },
+                },
+            }
+            job.save(update_fields=["payload", "updated_at"])
+    attempt.state = locked.state
+    attempt.heartbeat_at = locked.heartbeat_at
+    return True
+
+
+def pending_follow_up(
+    job: HostedHarnessJob, attempt: HostedHarnessAttempt
+) -> str | None:
+    """The ask ``attempt``'s guest was started for and that is not yet delivered."""
+    record = (job.payload.get("metadata") or {}).get(DISPATCH_FOLLOW_UP)
+    if not isinstance(record, dict) or record.get("attempt_id") != str(attempt.id):
+        return None
+    ask = record.get("ask")
+    return ask if isinstance(ask, str) else None
+
+
+def follow_up_delivered(attempt: HostedHarnessAttempt) -> None:
+    """Forget the delivered ask of ``attempt``'s guest (claim_dispatch)."""
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=attempt.job_id
         )
-        _refuse_stopped_launch(job)
+        if pending_follow_up(job, attempt) is None:
+            return
+        metadata = dict(job.payload.get("metadata") or {})
+        metadata.pop(DISPATCH_FOLLOW_UP)
+        job.payload = {**job.payload, "metadata": metadata}
+        job.save(update_fields=["payload", "updated_at"])
 
 
 _TERMINAL_STATES = frozenset(
@@ -4918,6 +5022,14 @@ def record_cleanup(
                 "cleanup provider reference does not match the registered lease",
                 status_code=409,
             )
+        if (
+            attempt.cleanup_verified_at is not None
+            and attempt.job.state == HostedHarnessJob.State.COMPLETED
+        ):
+            # Recorded again (a poll that was in flight) after the run completed. A guest
+            # ending that landed since stays on the attempt's record and never demotes
+            # the job, its attempt or its Run (settle_late_run_delivery).
+            return attempt.job
         HostedHarnessCleanupReceipt.no_workspace_objects.get_or_create(
             attempt=attempt,
             defaults={

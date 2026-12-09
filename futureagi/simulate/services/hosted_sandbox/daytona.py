@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 from uuid import UUID
 
@@ -65,9 +65,15 @@ class DaytonaToolboxProxy:
 
 class DaytonaProcessProxy(DaytonaToolboxProxy):
     def recover_command_id(
-        self, session_id: str, _token: UUID, *, request_timeout: int
+        self,
+        session_id: str,
+        _token: UUID,
+        *,
+        request_timeout: int,
+        legacy_others: Collection[str] | None = None,
     ) -> str | None:
-        # Launch creates a dedicated session for its one entrypoint command.
+        # Launch creates a dedicated session for its one entrypoint command, so a
+        # command submitted before recovery tokens existed is found the same way.
         session = self.get_session(session_id, request_timeout=request_timeout)
         return session.commands[0].id if session.commands else None
 

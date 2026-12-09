@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import re
 import shlex
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from typing import Any
 
 import structlog
@@ -52,6 +53,12 @@ def _call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         raise translated from exc
 
 
+def _command_words(process: Any) -> list[str]:
+    """A listed process's command line, as its words."""
+    words = (getattr(process, "cmd", None), *(getattr(process, "args", None) or ()))
+    return [str(word or "") for word in words]
+
+
 class E2BFilesystem:
     def __init__(self, sandbox: Any, os_user: str) -> None:
         self._sandbox = sandbox
@@ -89,6 +96,9 @@ class E2BFilesystem:
 
 class E2BProcess:
     _COMMAND_DIR = "/run/futureagi/provider-commands"
+    # Where a background command's wrapper writes its exit code, named by its token.
+    _EXIT_PATH = re.compile(re.escape(_COMMAND_DIR) + r"/([0-9a-f]{32})\.exit")
+    _EXIT_NAME = re.compile(r"[0-9a-f]{32}\.exit")
     # An ALK image whose harness can run each customer process as its own OS user has this.
     _ISOLATION_MARKER = "/opt/alk/process-isolation"
     # What that harness holds: start a declared user, then stop and remove what it owns.
@@ -229,7 +239,12 @@ class E2BProcess:
         )
 
     def recover_command_id(
-        self, _session_id: str, token: uuid.UUID, *, request_timeout: int
+        self,
+        _session_id: str,
+        token: uuid.UUID,
+        *,
+        request_timeout: int,
+        legacy_others: Collection[str] | None = None,
     ) -> str | None:
         # Even if the worker never received the pid, the wrapper wrote its status
         # and logs under the token allocated before submission. No pid is needed
@@ -248,13 +263,46 @@ class E2BProcess:
             return f"0:{token.hex}"
         processes = _call(self._sandbox.commands.list, request_timeout=request_timeout)
         for process in processes:
-            words = [
-                getattr(process, "cmd", None),
-                *(getattr(process, "args", None) or ()),
-            ]
-            if any(token.hex in str(word or "") for word in words):
+            if any(token.hex in word for word in _command_words(process)):
                 return f"{int(process.pid)}:{token.hex}"
-        return None
+        if legacy_others is None:
+            return None
+        return self._legacy_command_id(processes, legacy_others, request_timeout)
+
+    def _legacy_command_id(
+        self, processes: Sequence[Any], others: Collection[str], request_timeout: int
+    ) -> str | None:
+        """The command submitted before commands carried a recovery token, whose wrapper
+        named a random token of its own. ``others`` identifies the sandbox's other
+        commands, by command id or by part of their command line. The one wrapper left,
+        running or else finished, is taken; with none or several the outcome stays
+        unknown, as a wrong command would be read as the entrypoint's."""
+        skip = {other.partition(":")[2] or other for other in others}
+        running: dict[str, int] = {}
+        for process in processes:
+            words = _command_words(process)
+            if any(part in word for part in skip for word in words):
+                continue
+            for word in words:
+                for found in self._EXIT_PATH.findall(word):
+                    running[found] = int(process.pid)
+        if running:
+            if len(running) != 1:
+                return None
+            ((found, pid),) = running.items()
+            return f"{pid}:{found}"
+        listing = self.exec(
+            f"ls -1 {shlex.quote(self._COMMAND_DIR)} 2>/dev/null",
+            timeout=request_timeout,
+        )
+        finished = {
+            name.removesuffix(".exit")
+            for name in listing.stdout.split()
+            if self._EXIT_NAME.fullmatch(name)
+        } - skip
+        if len(finished) != 1:
+            return None
+        return f"0:{finished.pop()}"
 
     @staticmethod
     def _command_parts(command_id: str) -> tuple[int, str]:

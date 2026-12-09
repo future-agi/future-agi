@@ -1335,6 +1335,13 @@ def test_capability_budget_starts_after_sandbox_provisioning(organization, setti
             joined_locks.append(
                 f'FROM "{attempt._meta.db_table}"' in sql
                 and f'JOIN "{job._meta.db_table}"' in sql
+                and (
+                    "FOR UPDATE OF" not in sql
+                    or all(
+                        f'"{table}"' in sql.partition("FOR UPDATE OF")[2]
+                        for table in (attempt._meta.db_table, job._meta.db_table)
+                    )
+                )
             )
         return execute(sql, params, many, context)
 
