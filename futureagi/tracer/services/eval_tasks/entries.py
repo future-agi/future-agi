@@ -497,12 +497,21 @@ def _record_instant_answer(entry_id, task_id) -> None:
     up when the run finishes."""
     from tracer.services.instant_eval_answers import is_instant_task, record_answer
 
+    def copy_after_commit():
+        try:
+            with transaction.atomic():
+                record_answer(entry_id)
+        except Exception:  # noqa: BLE001 - optional copy; catch-up repairs failures.
+            logger.warning("instant_eval_answer_copy_failed", exc_info=True)
+
     try:
         if not task_id or not is_instant_task(task_id):
             return
-        # A savepoint, so a failed copy can't break a surrounding transaction.
-        with transaction.atomic():
-            record_answer(entry_id)
+        # Recovery may hold an entry lock. Release it before the copy takes the
+        # run lock, matching retirement's Run -> Task -> Entry ordering.
+        # on_commit runs immediately in autocommit, drops rolled-back callbacks,
+        # and leaves an interrupted post-commit copy to the existing catch-up.
+        transaction.on_commit(copy_after_commit)
     except Exception:
         logger.warning("instant_eval_answer_copy_failed", exc_info=True)
 

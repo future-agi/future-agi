@@ -1,9 +1,7 @@
-import io
 from unittest.mock import Mock, patch
 
 import jwt
 import pytest
-import urllib3
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
 from simulate.models import AgentDefinition, AgentVersion
@@ -14,6 +12,7 @@ from simulate.services.agent_definition import (
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from tfc.utils.ssrf_guard import SsrfResponse
 
 pytestmark = pytest.mark.django_db
 
@@ -119,29 +118,28 @@ def test_saving_the_masked_values_back_keeps_the_stored_ones(
     assert socket_agent.websocket_headers == {**HEADERS, "X-New": "new-value"}
 
 
-def _fake_livekit_post():
-    def answer(*args, **kwargs):
-        response = Mock(status_code=200)
-        response.raw = urllib3.HTTPResponse(
-            body=io.BytesIO(b"{}"), preload_content=False
-        )
-        return response
+def _fake_livekit_fetch() -> Mock:
+    """A LiveKit server behind the pinned fetch: every request answers 200 with
+    ``{}``, and the mock records each request's URL and headers."""
+
+    def answer(url: str, **kwargs: object) -> SsrfResponse:
+        return SsrfResponse(200, {}, b"{}", url)
 
     return Mock(side_effect=answer)
 
 
-def _first_request(livekit_post):
+def _first_request(livekit_fetch):
     """The URL and the API key of the first request sent to LiveKit."""
-    call = livekit_post.call_args_list[0]
+    call = livekit_fetch.call_args_list[0]
     token = call.kwargs["headers"]["Authorization"].removeprefix("Bearer ")
     claims = jwt.decode(token, options={"verify_signature": False})
     return call.args[0], claims["iss"]
 
 
 def _check_masked_credentials(organization, workspace, livekit_agent, url):
-    post = _fake_livekit_post()
+    fetch = _fake_livekit_fetch()
     with (
-        patch("simulate.services.harness_credential_probes.requests.post", post),
+        patch("simulate.services.harness_credential_probes.safe_fetch", fetch),
         # The .example hosts do not resolve; address checks are tested elsewhere.
         patch("simulate.services.harness_credential_probes.assert_url_host_public"),
     ):
@@ -155,18 +153,18 @@ def _check_masked_credentials(organization, workspace, livekit_agent, url):
             },
             format="json",
         )
-    return response, post
+    return response, fetch
 
 
 def test_stored_livekit_credentials_go_only_to_the_stored_server(
     organization, workspace, livekit_agent
 ):
-    response, post = _check_masked_credentials(
+    response, fetch = _check_masked_credentials(
         organization, workspace, livekit_agent, STORED_LIVEKIT_URL
     )
 
     assert response.status_code == 200, response.content
-    url, api_key = _first_request(post)
+    url, api_key = _first_request(fetch)
     stored_base = STORED_LIVEKIT_URL.replace("wss://", "https://")
     assert url.startswith(f"{stored_base}/twirp/")
     assert api_key == "APIstoredkey123"
@@ -175,13 +173,13 @@ def test_stored_livekit_credentials_go_only_to_the_stored_server(
 def test_a_check_against_a_new_server_needs_the_key_and_secret_again(
     organization, workspace, livekit_agent
 ):
-    response, post = _check_masked_credentials(
+    response, fetch = _check_masked_credentials(
         organization, workspace, livekit_agent, "wss://someone-else.example"
     )
 
     assert response.status_code == 400, response.content
     assert "API key and secret again" in str(response.data)
-    post.assert_not_called()
+    fetch.assert_not_called()
 
 
 def _edit(client, agent, **fields):
@@ -402,13 +400,13 @@ def test_another_organizations_agent_lends_no_credentials(
         organization=stranger_org
     )
 
-    _, post = _check_masked_credentials(
+    _, fetch = _check_masked_credentials(
         organization, workspace, livekit_agent, "wss://someone-else.example"
     )
 
-    _url, api_key = _first_request(post)
+    _url, api_key = _first_request(fetch)
     assert api_key == MASKED_VALUE
-    token = post.call_args_list[0].kwargs["headers"]["Authorization"]
+    token = fetch.call_args_list[0].kwargs["headers"]["Authorization"]
     # The token is signed with the masked secret, not a stored one.
     jwt.decode(token.removeprefix("Bearer "), MASKED_VALUE, algorithms=["HS256"])
 
