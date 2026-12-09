@@ -18,6 +18,7 @@ class Workspace(BaseModel):
     )
     is_active = models.BooleanField(default=True)
     is_default = models.BooleanField(default=False)
+    allow_production_scenarios = models.BooleanField(default=True, db_default=True)
     created_by = models.ForeignKey(
         "accounts.User", on_delete=models.CASCADE, related_name="created_workspaces"
     )
