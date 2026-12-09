@@ -32,6 +32,7 @@ import {
   REVIEW_POLL_MS,
   evidenceImportKey,
   evidenceImportsKey,
+  refreshReviews,
 } from "./evidenceImports";
 
 export type { ObserveKind };
@@ -180,6 +181,11 @@ export function useEvidenceCase(
   });
 }
 
+// Writes that can move another import's cases: a Reject makes another import's
+// copy of a rejected case the one to draft, and a Merge points repeats at the
+// case it keeps.
+const MOVES_OTHER_IMPORTS = new Set<ImportRoute>(["reject", "merge"]);
+
 // Every write here answers with the review: keep it, and let the strip of
 // draft imports and the full import read again.
 function useReviewWrite<TBody>(
@@ -197,7 +203,12 @@ function useReviewWrite<TBody>(
           body,
         )
       ).data,
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      if (MOVES_OTHER_IMPORTS.has(route)) {
+        // Every review of the environment reads again, as after a discard.
+        // This one then keeps the answer its write returned.
+        await refreshReviews(queryClient, envId);
+      }
       queryClient.setQueryData(evidenceReviewKey(envId, importId), data);
       queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
       queryClient.invalidateQueries({
