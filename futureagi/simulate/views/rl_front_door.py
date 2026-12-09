@@ -242,7 +242,7 @@ class ToolsView(_OrsView):
                 status, content, content_type = rl_sessions.discover_tools(
                     request, playable, fmt
                 )
-                return HttpResponse(content, status=status, content_type=content_type)
+                return rl_sessions.tools_http_response(status, content, content_type)
             if session.state != RlSession.State.READY:
                 return rl_sessions.starting_response()
             return rl_sessions.relay(
@@ -257,9 +257,7 @@ class ToolsView(_OrsView):
         status, content, content_type = rl_sessions.discover_tools(
             request, playable, fmt
         )
-        if status == 503:
-            return rl_sessions.starting_response()
-        return HttpResponse(content, status=status, content_type=content_type)
+        return rl_sessions.tools_http_response(status, content, content_type)
 
 
 class CreateSessionView(_OrsView):

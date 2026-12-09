@@ -557,9 +557,12 @@ def test_discovery_timeout_returns_503_with_headers_and_negative_caches(
     assert r1["X-Backend-State"] == "starting"
     assert r1["Retry-After"] == str(rl_sessions.STARTING_RETRY_SECONDS)
 
-    # Subsequent call within 60s hits shared negative cache instead of booting again.
+    # Subsequent call within 60s hits timeout negative cache -> 503 with remaining Retry-After, no new sandbox.
     r2 = trainer.get(f"{BASE}/{ENV}/tools", {"format": "openai"})
-    assert r2.status_code == 502
+    assert r2.status_code == 503
+    assert r2["X-Backend-State"] == "starting"
+    assert 1 <= int(r2["Retry-After"]) <= rl_sessions._TOOLS_NEGATIVE_SECONDS
+    assert "timed out" in r2.json()["message"]
     assert len(provider.servers) == before_servers
 
 
@@ -569,7 +572,6 @@ def test_cross_pod_flight_key_waits_for_leader_and_uses_cache(ors_lock, monkeypa
         f"{rl_sessions._TOOLS_FLIGHT_CACHE}{rl_sessions._tools_cache_base(playable)}"
     )
     cache_key = rl_sessions._tools_cache_key(playable, "ors")
-    assert rl_sessions._TOOLS_FLIGHT_SECONDS >= 240
 
     # Simulate another pod already holding the distributed flight key.
     rl_sessions._cache_set(flight_key, "1", 60)
@@ -592,6 +594,51 @@ def test_cross_pod_flight_key_waits_for_leader_and_uses_cache(ors_lock, monkeypa
     status, body, _ct = rl_sessions.discover_tools(None, playable, "ors")
     assert status == 200
     assert json.loads(body)["tools"][0]["name"] == "say"
+
+
+def test_follower_past_deadline_returns_503_and_preserves_leader_flight_key(
+    trainer, ors_lock, provider, monkeypatch
+):
+    playable = rl_sessions.Playable.of(ors_lock)
+    flight_key = (
+        f"{rl_sessions._TOOLS_FLIGHT_CACHE}{rl_sessions._tools_cache_base(playable)}"
+    )
+    rl_sessions._cache_set(flight_key, "1", 120)
+    monkeypatch.setattr(rl_sessions, "_DISCOVERY_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(rl_sessions.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        rl_sessions,
+        "open_session",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("follower must not boot a second sandbox")
+        ),
+    )
+
+    resp = trainer.get(f"{BASE}/{ENV}/tools")
+    assert resp.status_code == 503
+    assert resp["X-Backend-State"] == "starting"
+    assert int(resp["Retry-After"]) >= 1
+    assert rl_sessions._cache_get(flight_key) == "1"
+
+
+def test_flight_key_ttl_covers_leader_boot_and_fetches(
+    trainer, ors_lock, provider, monkeypatch
+):
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
+    recorded_ttls: list[int] = []
+    real_add = rl_sessions._cache_add
+
+    def spy_add(key: str, value, timeout: int) -> bool:
+        recorded_ttls.append(timeout)
+        return real_add(key, value, timeout)
+
+    monkeypatch.setattr(rl_sessions, "_cache_add", spy_add)
+    resp = trainer.get(f"{BASE}/{ENV}/tools")
+    assert resp.status_code == 200
+    worst_case_leader = rl_sessions._DISCOVERY_WAIT_SECONDS + len(
+        rl_sessions._TOOL_FORMATS
+    ) * sum(rl_sessions._TOOLS_FETCH_TIMEOUT)
+    assert recorded_ttls and recorded_ttls[0] >= worst_case_leader
 
 
 def test_concurrent_cold_tools_discovery_boots_single_sandbox(

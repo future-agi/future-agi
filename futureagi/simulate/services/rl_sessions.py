@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import secrets
 import threading
 import time
@@ -1056,7 +1057,11 @@ def _warm_tools_cache(
         return None
     status, content, content_type = fetched
     if status != 200:
-        _cache_set(_tools_negative_key(playable), True, _TOOLS_NEGATIVE_SECONDS)
+        _cache_set(
+            _tools_negative_key(playable),
+            {"kind": "unavailable"},
+            _TOOLS_NEGATIVE_SECONDS,
+        )
         return fetched
     _cache_set(_tools_cache_key(playable, target), content, _TOOLS_CACHE_SECONDS)
     for fmt in _TOOL_FORMATS:
@@ -1100,7 +1105,21 @@ def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] 
     cached = _cache_get(_tools_cache_key(playable, fmt))
     if isinstance(cached, (bytes, bytearray)):
         return 200, bytes(cached), "application/json"
-    if _cache_get(_tools_negative_key(playable)):
+    neg = _cache_get(_tools_negative_key(playable))
+    if neg:
+        if isinstance(neg, dict) and neg.get("kind") == "timeout":
+            remaining = max(
+                1,
+                min(
+                    _TOOLS_NEGATIVE_SECONDS,
+                    int(math.ceil(float(neg.get("expires_at", 0)) - time.time())),
+                ),
+            )
+            resp = starting_response(
+                retry_after=remaining,
+                message="tool discovery timed out while the sandbox was starting",
+            )
+            return 503, resp.content, "application/json"
         raise _refuse(
             "tools_unavailable",
             "the environment's sandbox did not return a tool listing",
@@ -1155,18 +1174,33 @@ def discover_tools(
         if hit is not None:
             return hit
 
-        if not _cache_add(flight_key, "1", _TOOLS_FLIGHT_SECONDS):
+        acquired = _cache_add(flight_key, "1", _TOOLS_FLIGHT_SECONDS)
+        if not acquired:
             deadline = time.monotonic() + _DISCOVERY_WAIT_SECONDS
             while time.monotonic() < deadline:
                 hit = _cached_or_negative(playable, normalized)
                 if hit is not None:
                     return hit
                 if _cache_get(flight_key) is None:
-                    break
+                    acquired = _cache_add(flight_key, "1", _TOOLS_FLIGHT_SECONDS)
+                    if acquired:
+                        break
                 time.sleep(0.5)
-            hit = _cached_or_negative(playable, normalized)
-            if hit is not None:
-                return hit
+            else:
+                hit = _cached_or_negative(playable, normalized)
+                if hit is not None:
+                    return hit
+                if _cache_get(flight_key) is not None:
+                    resp = starting_response(
+                        message="tool discovery is still in progress",
+                    )
+                    return 503, resp.content, "application/json"
+                acquired = _cache_add(flight_key, "1", _TOOLS_FLIGHT_SECONDS)
+                if not acquired:
+                    resp = starting_response(
+                        message="tool discovery is still in progress",
+                    )
+                    return 503, resp.content, "application/json"
 
         try:
             session = open_session(request, playable)
@@ -1176,10 +1210,15 @@ def discover_tools(
                     if ready is None:
                         _cache_set(
                             _tools_negative_key(playable),
-                            True,
+                            {
+                                "kind": "timeout",
+                                "expires_at": time.time() + _TOOLS_NEGATIVE_SECONDS,
+                            },
                             _TOOLS_NEGATIVE_SECONDS,
                         )
-                        resp = starting_response()
+                        resp = starting_response(
+                            message="tool discovery timed out while the sandbox was starting",
+                        )
                         return 503, resp.content, "application/json"
                     session = ready
                 preview = _preview(session.provider_ref)
@@ -1191,7 +1230,7 @@ def discover_tools(
                     return warmed
                 _cache_set(
                     _tools_negative_key(playable),
-                    True,
+                    {"kind": "unavailable"},
                     _TOOLS_NEGATIVE_SECONDS,
                 )
                 raise _refuse(
@@ -1202,25 +1241,53 @@ def discover_tools(
             finally:
                 close_session(session)
         finally:
-            _cache_delete(flight_key)
+            if acquired:
+                _cache_delete(flight_key)
 
 
-def starting_response() -> HttpResponse:
+def starting_response(
+    *,
+    retry_after: int | None = None,
+    message: str | None = None,
+) -> HttpResponse:
     """The stock client's signal to keep retrying while a backend comes up."""
+    effective_retry = (
+        STARTING_RETRY_SECONDS if retry_after is None else max(1, int(retry_after))
+    )
+    body: dict[str, Any] = {
+        "error": "session_starting",
+        "message": message or "the session's sandbox is starting",
+        "retryable": True,
+    }
+    if retry_after is not None:
+        body["retry_after"] = effective_retry
     response = HttpResponse(
-        json.dumps(
-            {
-                "error": "session_starting",
-                "message": "the session's sandbox is starting",
-                "retryable": True,
-            }
-        ),
+        json.dumps(body),
         status=503,
         content_type="application/json",
     )
     response["X-Backend-State"] = "starting"
-    response["Retry-After"] = str(STARTING_RETRY_SECONDS)
+    response["Retry-After"] = str(effective_retry)
     return response
+
+
+def tools_http_response(status: int, content: bytes, content_type: str) -> HttpResponse:
+    """Build an HttpResponse from ``discover_tools`` output, preserving 503 retry headers."""
+    if status == 503:
+        retry_after = STARTING_RETRY_SECONDS
+        try:
+            payload = json.loads(content)
+            if isinstance(payload, dict) and isinstance(
+                payload.get("retry_after"), int
+            ):
+                retry_after = max(1, payload["retry_after"])
+        except (ValueError, TypeError):
+            pass
+        response = HttpResponse(content, status=503, content_type=content_type)
+        response["X-Backend-State"] = "starting"
+        response["Retry-After"] = str(retry_after)
+        return response
+    return HttpResponse(content, status=status, content_type=content_type)
 
 
 def ensure_booting(session: RlSession) -> bool:
