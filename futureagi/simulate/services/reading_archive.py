@@ -26,6 +26,7 @@ import tomllib
 from pathlib import PurePosixPath
 
 import structlog
+import yaml
 
 logger = structlog.get_logger(__name__)
 
@@ -65,6 +66,12 @@ _REL_PARENT_REF_RE = re.compile(r"(?:\.\./)+[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*
 _REQUIREMENT_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 _PYPROJECT = "pyproject.toml"
 _PACKAGE_JSON = "package.json"
+_PNPM_WORKSPACE = "pnpm-workspace.yaml"
+_WORKSPACE_KINDS = (
+    (_PYPROJECT, _PYPROJECT),
+    (_PACKAGE_JSON, _PACKAGE_JSON),
+    (_PNPM_WORKSPACE, _PACKAGE_JSON),
+)
 _NPM_DEPENDENCY_KEYS = ("dependencies", "devDependencies", "peerDependencies")
 
 
@@ -245,8 +252,13 @@ def _load_manifest(manifest: str, text: str | None) -> dict | None:
     if text is None:
         return None
     try:
-        data = tomllib.loads(text) if manifest == _PYPROJECT else json.loads(text)
-    except (tomllib.TOMLDecodeError, json.JSONDecodeError):
+        if manifest == _PYPROJECT:
+            data = tomllib.loads(text)
+        elif manifest == _PNPM_WORKSPACE:
+            data = yaml.safe_load(text)
+        else:
+            data = json.loads(text)
+    except (tomllib.TOMLDecodeError, json.JSONDecodeError, yaml.YAMLError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -255,9 +267,12 @@ def _workspace_patterns(manifest: str, root: dict) -> tuple[list[str], list[str]
     if manifest == _PYPROJECT:
         workspace = _table(_table(_table(root.get("tool")).get("uv")).get("workspace"))
         return _strings(workspace.get("members")), _strings(workspace.get("exclude"))
-    workspaces = root.get("workspaces")
-    if isinstance(workspaces, dict):
-        workspaces = workspaces.get("packages")
+    if manifest == _PNPM_WORKSPACE:
+        workspaces = root.get("packages")
+    else:
+        workspaces = root.get("workspaces")
+        if isinstance(workspaces, dict):
+            workspaces = workspaces.get("packages")
     patterns = _strings(workspaces)
     include = [one for one in patterns if not one.startswith("!")]
     exclude = [one[1:] for one in patterns if one.startswith("!")]
@@ -323,37 +338,54 @@ def _workspace_members(
     sub_parts: tuple[str, ...],
     budget: int,
 ) -> tuple[set[tuple[str, ...]], int]:
-    kept: set[tuple[str, ...]] = set()
+    """Keeps every member when one fails to parse or the subfolder depends on none."""
+    texts: dict[tuple[str, ...], str] = {}
+    attempted: set[tuple[str, ...]] = set()
     spent = 0
-    for manifest in (_PYPROJECT, _PACKAGE_JSON):
-        texts, used = _read_texts(reader, files_by_rel, [(manifest,)], budget - spent)
+
+    def read(paths: list[tuple[str, ...]]) -> None:
+        nonlocal spent
+        fresh = [one for one in dict.fromkeys(paths) if one not in attempted]
+        attempted.update(fresh)
+        loaded, used = _read_texts(reader, files_by_rel, fresh, budget - spent)
+        texts.update(loaded)
         spent += used
-        root = _load_manifest(manifest, texts.get((manifest,)))
+
+    roots = [
+        (sub_parts[:depth], workspace_file, manifest)
+        for depth in range(len(sub_parts))
+        for workspace_file, manifest in _WORKSPACE_KINDS
+        if (*sub_parts[:depth], workspace_file) in files_by_rel
+    ]
+    read([(*ws, workspace_file) for ws, workspace_file, _manifest in roots])
+    plans: list[tuple[str, list[tuple[str, ...]]]] = []
+    for ws, workspace_file, manifest in roots:
+        root = _load_manifest(workspace_file, texts.get((*ws, workspace_file)))
         if root is None:
             continue
-        include, exclude = _workspace_patterns(manifest, root)
+        include, exclude = _workspace_patterns(workspace_file, root)
         if not include:
             continue
+        ws_len = len(ws)
         members = sorted(
             rel[:-1]
             for rel in files_by_rel
-            if len(rel) > 1
+            if len(rel) > ws_len + 1
+            and rel[:ws_len] == ws
             and rel[-1] == manifest
             and rel[: len(sub_parts)] != sub_parts
             and sub_parts[: len(rel) - 1] != rel[:-1]
-            and any(_matches_pattern(rel[:-1], one) for one in include)
-            and not any(_matches_pattern(rel[:-1], one) for one in exclude)
+            and any(_matches_pattern(rel[ws_len:-1], one) for one in include)
+            and not any(_matches_pattern(rel[ws_len:-1], one) for one in exclude)
         )
-        if not members:
-            continue
-        own_path = (*sub_parts, manifest)
-        texts, used = _read_texts(
-            reader,
-            files_by_rel,
-            [(*member, manifest) for member in members] + [own_path],
-            budget - spent,
-        )
-        spent += used
+        if members:
+            plans.append((manifest, members))
+    read(
+        [(*member, manifest) for manifest, members in plans for member in members]
+        + [(*sub_parts, manifest) for manifest, _members in plans]
+    )
+    kept: set[tuple[str, ...]] = set()
+    for manifest, members in plans:
         data_by_member: dict[tuple[str, ...], dict] = {}
         members_by_name: dict[str, list[tuple[str, ...]]] = {}
         unresolved = False
@@ -365,7 +397,7 @@ def _workspace_members(
                 continue
             data_by_member[member] = data
             members_by_name.setdefault(name, []).append(member)
-        own = _load_manifest(manifest, texts.get(own_path))
+        own = _load_manifest(manifest, texts.get((*sub_parts, manifest)))
         wanted = (
             _dependency_names(manifest, own) & members_by_name.keys()
             if own is not None

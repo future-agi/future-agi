@@ -306,6 +306,83 @@ class TestScopeArchiveToSubfolder:
             "source/packages/ui/index.ts",
         }
 
+    def test_keeps_pnpm_workspace_members_the_subfolder_depends_on(self):
+        archive = _make_tar_gz(
+            {
+                "source/package.json": '{"name": "mono", "private": true}',
+                "source/pnpm-workspace.yaml": (
+                    "packages:\n  - 'apps/*'\n  - 'packages/*'\n  - '!packages/ui'\n"
+                ),
+                "source/apps/agent/package.json": (
+                    '{"name": "agent", "dependencies": {"@acme/core": "workspace:*"}}'
+                ),
+                "source/apps/agent/index.ts": 'import { tools } from "@acme/core";\n',
+                "source/apps/web/package.json": '{"name": "web"}',
+                "source/apps/web/index.ts": "export {};\n",
+                "source/packages/core/package.json": (
+                    '{"name": "@acme/core", "dependencies": {"@acme/utils": "workspace:^"}}'
+                ),
+                "source/packages/core/index.ts": "export const tools = [];\n",
+                "source/packages/utils/package.json": '{"name": "@acme/utils"}',
+                "source/packages/utils/index.ts": "export const id = 1;\n",
+                "source/packages/ui/package.json": '{"name": "@acme/ui"}',
+                "source/packages/ui/index.ts": "export {};\n",
+                "source/packages/unused/package.json": '{"name": "@acme/unused"}',
+                "source/packages/unused/index.ts": "export {};\n",
+            }
+        )
+
+        names = _tar_member_names(scope_archive_to_subfolder(archive, "apps/agent"))
+
+        assert names == {
+            "source/package.json",
+            "source/pnpm-workspace.yaml",
+            "source/apps/agent/package.json",
+            "source/apps/agent/index.ts",
+            "source/packages/core/package.json",
+            "source/packages/core/index.ts",
+            "source/packages/utils/package.json",
+            "source/packages/utils/index.ts",
+        }
+
+    def test_keeps_members_of_a_workspace_rooted_below_the_repository_root(self):
+        archive = _make_tar_gz(
+            {
+                "source/README.md": "Python and web apps.\n",
+                "source/web/index.ts": "export {};\n",
+                "source/py/pyproject.toml": (
+                    "[project]\nname = 'mono'\n"
+                    "[tool.uv.workspace]\nmembers = ['packages/*', 'apps/*']\n"
+                ),
+                "source/py/apps/agent/pyproject.toml": (
+                    "[project]\nname = 'agent'\ndependencies = ['shared-lib']\n"
+                    "[tool.uv.sources]\nshared-lib = { workspace = true }\n"
+                ),
+                "source/py/apps/agent/main.py": "from shared.tools import lookup\n",
+                "source/py/apps/other/pyproject.toml": "[project]\nname = 'other'\n",
+                "source/py/apps/other/main.py": "print('other')\n",
+                "source/py/packages/shared/pyproject.toml": (
+                    "[project]\nname = 'shared-lib'\n"
+                ),
+                "source/py/packages/shared/shared/tools.py": "def lookup(): pass\n",
+                "source/py/packages/unused/pyproject.toml": (
+                    "[project]\nname = 'unused'\n"
+                ),
+                "source/py/packages/unused/unused/main.py": "print('nope')\n",
+            }
+        )
+
+        names = _tar_member_names(scope_archive_to_subfolder(archive, "py/apps/agent"))
+
+        assert names == {
+            "source/README.md",
+            "source/py/pyproject.toml",
+            "source/py/apps/agent/pyproject.toml",
+            "source/py/apps/agent/main.py",
+            "source/py/packages/shared/pyproject.toml",
+            "source/py/packages/shared/shared/tools.py",
+        }
+
 
 class TestCallLimitDiagnosticsAndRecoveryUnit:
     """DB-free unit tests covering call-limit serialization, SDK log filtering,
