@@ -9580,7 +9580,9 @@ export const ApiCapabilitiesListResponse = zod.object({
 });
 
 /**
- * Public deployment mode and host update status capability for the frontend.
+ * Public deployment mode, host update status capability and, off Future AGI
+Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first
+run screen shows them before anyone has signed in.
  */
 export const apiDeploymentInfoListResponseStatusDefault = true;
 
@@ -9589,6 +9591,13 @@ export const ApiDeploymentInfoListResponse = zod.object({
   result: zod.object({
     mode: zod.enum(["oss", "ee", "cloud"]),
     host_update_status: zod.boolean(),
+    sdk_urls: zod.union([
+      zod.object({
+        api_url: zod.string().min(1),
+        traces_url: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
   }),
 });
 
@@ -12587,6 +12596,28 @@ export const healthListResponseStatusDefault = true;
 
 export const HealthListResponse = zod.object({
   status: zod.boolean().default(healthListResponseStatusDefault),
+  result: zod.string().min(1),
+});
+
+/**
+ * The request passes through the same middleware and the same default
+authentication classes as the sign-up POST. It checks that the cache
+returns this request's freshly written marker, that the database answers
+and is neither a standby in recovery nor read-only, and that token
+encryption works. No credentials, no reCAPTCHA, no user lookup and no
+database writes.
+
+Returns 200 with the ``auth-stack-ok`` marker when every probe passes,
+and 503 with a fixed body when any fails. Which probe failed is logged,
+never returned. The path does not end in ``login/``, ``token/`` or
+``signup/``, so the sign-in IP limits never count or block it.
+ * @summary ``GET /health/auth/``: whether sign-in and sign-up can work, for uptime
+checks.
+ */
+export const healthAuthListResponseStatusDefault = true;
+
+export const HealthAuthListResponse = zod.object({
+  status: zod.boolean().default(healthAuthListResponseStatusDefault),
   result: zod.string().min(1),
 });
 
@@ -25036,6 +25067,7 @@ export const ModelHubEvalTemplatesJudgeAgreementListResponse = zod.object({
 
 /**
  * Update an eval template. Only user-owned templates can be updated.
+Composite evaluators return 400 and must use PATCH /model-hub/eval-templates/<id>/composite/.
  * @summary PUT /model-hub/eval-templates/<id>/update/
  */
 export const ModelHubEvalTemplatesUpdateUpdateParams = zod.object({
@@ -54304,6 +54336,9 @@ export const ModelHubTtsVoicesDeleteParams = zod.object({
   id: zod.string(),
 });
 
+/**
+ * Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/.
+ */
 export const modelHubUpdateEvalTemplateCreateBodyDescriptionDefault = ``;
 export const modelHubUpdateEvalTemplateCreateBodyDescriptionMax = 255;
 
@@ -101069,6 +101104,132 @@ export const simulateApiPersonasDuplicateBodyNameMax = 255;
 
 export const SimulateApiPersonasDuplicateBody = zod.object({
   name: zod.string().min(1).max(simulateApiPersonasDuplicateBodyNameMax),
+});
+
+/**
+ * Start a blind evaluation of a checkpoint on the environment's whole test split.
+ */
+export const simulateApiRlV1EvaluationsCreateBodyCheckpointIdMax = 128;
+
+export const simulateApiRlV1EvaluationsCreateBodyPolicyBaseUrlMax = 2048;
+
+export const simulateApiRlV1EvaluationsCreateBodyPolicyModelMax = 200;
+
+export const simulateApiRlV1EvaluationsCreateBodyTrialsDefault = 1;
+export const simulateApiRlV1EvaluationsCreateBodyTrialsMax = 3;
+
+export const simulateApiRlV1EvaluationsCreateBodyAgentPromptMax = 8000;
+
+export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
+  env_name: zod.string().optional(),
+  checkpoint_id: zod
+    .string()
+    .min(1)
+    .max(simulateApiRlV1EvaluationsCreateBodyCheckpointIdMax),
+  mode: zod.enum(["policy_only", "hosted_agent"]),
+  policy: zod.object({
+    base_url: zod
+      .string()
+      .min(1)
+      .max(simulateApiRlV1EvaluationsCreateBodyPolicyBaseUrlMax),
+    api_key: zod.string().min(1),
+    model: zod
+      .string()
+      .max(simulateApiRlV1EvaluationsCreateBodyPolicyModelMax)
+      .optional(),
+  }),
+  trials: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlV1EvaluationsCreateBodyTrialsMax)
+    .default(simulateApiRlV1EvaluationsCreateBodyTrialsDefault),
+  agent_prompt: zod
+    .string()
+    .max(simulateApiRlV1EvaluationsCreateBodyAgentPromptMax)
+    .optional(),
+});
+
+export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
+  evaluation_id: zod.string().uuid(),
+  env_name: zod.string().min(1),
+  checkpoint_id: zod.string().min(1),
+  mode: zod.string().min(1),
+  split: zod.string().min(1),
+  state: zod.string().min(1),
+  stop_reason: zod.string().min(1),
+  trials_per_task: zod.number(),
+  test_tasks: zod.number(),
+  total: zod.number(),
+  graded: zod.number(),
+  passed: zod.number(),
+  failed: zod.number(),
+  ungraded: zod.number(),
+  running: zod.number(),
+  waiting: zod.number(),
+  ungraded_by: zod.record(zod.string(), zod.number()),
+  pass_rate: zod.number(),
+  pass_rate_wilson_95: zod.array(zod.number()),
+  coverage_too_low: zod.boolean(),
+  limited_validation: zod.boolean(),
+  test_exposures: zod.number(),
+  reward_definition: zod.string().min(1),
+  provenance: zod.object({
+    environment: zod.object({
+      name: zod.string().min(1),
+      digest: zod.string().min(1),
+    }),
+    suite: zod.object({
+      name: zod.string().min(1),
+      digest: zod.string().min(1),
+    }),
+  }),
+  created_at: zod.string().datetime({ offset: true }),
+  ended_at: zod.string().datetime({ offset: true }),
+});
+
+/**
+ * An evaluation's counts and range; never a task.
+ */
+export const SimulateApiRlV1EvaluationsReadParams = zod.object({
+  evaluation_id: zod.string(),
+});
+
+export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
+  evaluation_id: zod.string().uuid(),
+  env_name: zod.string().min(1),
+  checkpoint_id: zod.string().min(1),
+  mode: zod.string().min(1),
+  split: zod.string().min(1),
+  state: zod.string().min(1),
+  stop_reason: zod.string().min(1),
+  trials_per_task: zod.number(),
+  test_tasks: zod.number(),
+  total: zod.number(),
+  graded: zod.number(),
+  passed: zod.number(),
+  failed: zod.number(),
+  ungraded: zod.number(),
+  running: zod.number(),
+  waiting: zod.number(),
+  ungraded_by: zod.record(zod.string(), zod.number()),
+  pass_rate: zod.number(),
+  pass_rate_wilson_95: zod.array(zod.number()),
+  coverage_too_low: zod.boolean(),
+  limited_validation: zod.boolean(),
+  test_exposures: zod.number(),
+  reward_definition: zod.string().min(1),
+  provenance: zod.object({
+    environment: zod.object({
+      name: zod.string().min(1),
+      digest: zod.string().min(1),
+    }),
+    suite: zod.object({
+      name: zod.string().min(1),
+      digest: zod.string().min(1),
+    }),
+  }),
+  created_at: zod.string().datetime({ offset: true }),
+  ended_at: zod.string().datetime({ offset: true }),
 });
 
 /**

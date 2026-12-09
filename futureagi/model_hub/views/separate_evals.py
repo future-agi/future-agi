@@ -6,6 +6,7 @@ import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -153,17 +154,27 @@ from model_hub.utils.eval_playground_call_context import (
 from model_hub.utils.eval_playground_span_context import (
     build_span_context as _build_span_context,
 )
+from model_hub.utils.eval_playground_span_context import (
+    read_trace_spans,
+    span_for_run,
+    span_recordings_withheld,
+    trace_context_for_run,
+)
 from model_hub.utils.evals import prepare_user_eval_config
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
 )
 from model_hub.utils.SQL_queries import SQLQueryHandler
-from model_hub.views.utils.evals import run_eval_func, run_eval_func_task
+from model_hub.views.utils.evals import (
+    PLAYGROUND_CALL_ID_LOG_KEY,
+    run_eval_func,
+    run_eval_func_task,
+)
 from sdk.serializers.contracts import SDKEvaluationDenialResponseSerializer
+from simulate.utils.recording_visibility import normalised_text, recording_url_key
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import get_current_workspace
-from tfc.settings.settings import BASE_URL
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
@@ -186,6 +197,7 @@ from tracer.services.exact_aggregation_cache import (
     read_exact_snapshot,
     read_or_schedule_exact_snapshot,
 )
+from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 logger = structlog.get_logger(__name__)
 
@@ -193,6 +205,383 @@ try:
     from ee.usage.models.usage import APICallLog
 except ImportError:
     APICallLog = None
+
+
+# The call metadata the eval playground hands the judge: the keys the run grader
+# puts in front of it as call context (simulate.temporal.activities.xl
+# ``_build_transcript_data``), less the simulator's own prompt, which the
+# playground keeps out of the eval. Nothing else is passed on, so provider
+# fields, recording artifacts and connection settings stay out of its input.
+PLAYGROUND_CALL_METADATA_KEYS = ("agent_description", "language", "initial_message")
+
+
+def playground_call_metadata(call_metadata: Any) -> dict:
+    """The allow-listed part of a call's metadata, for the playground judge."""
+    if not isinstance(call_metadata, dict):
+        return {}
+    return {
+        key: call_metadata[key]
+        for key in PLAYGROUND_CALL_METADATA_KEYS
+        if key in call_metadata
+    }
+
+
+def _is_recording_key(key: Any) -> bool:
+    """Whether a key of a call's provider data or metadata names a recording."""
+    from simulate.utils.recording_sources import RECORDING_URL_FIELDS
+
+    name = str(key)
+    return name in RECORDING_URL_FIELDS or "recording" in name.lower()
+
+
+def call_recording_urls(call_execution: Any) -> set[str]:
+    """Every recording URL a simulation call holds.
+
+    The call's own recording fields, and any URL held under a recording key
+    of its provider data (``<provider>.recording``, ``recordings``,
+    ``artifact.recording``, ``recordingUrl`` ...) or its metadata (hosted and
+    ALK recording artifacts, stereo recording URLs). Non-empty strings only.
+    """
+    urls = {
+        url.strip()
+        for url in (
+            getattr(call_execution, "recording_url", None),
+            getattr(call_execution, "stereo_recording_url", None),
+        )
+        if isinstance(url, str) and url.strip()
+    }
+    stack = [
+        (getattr(call_execution, "provider_call_data", None), False),
+        (getattr(call_execution, "call_metadata", None), False),
+    ]
+    while stack:
+        item, under_recording = stack.pop()
+        if isinstance(item, str):
+            if under_recording and "://" in item and item.strip():
+                urls.add(item.strip())
+        elif isinstance(item, dict):
+            for key, child in item.items():
+                stack.append((child, under_recording or _is_recording_key(key)))
+        elif isinstance(item, (list, tuple)):
+            stack.extend((child, under_recording) for child in item)
+    return urls
+
+
+def _strings_in(value: Any):
+    """Every string in a request payload, dict keys included."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield item
+        elif isinstance(item, dict):
+            stack.extend(key for key in item if isinstance(key, str))
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+
+
+# How recording URLs are normalised and recognised is shared with the read
+# paths that withhold them (``simulate.utils.recording_visibility``), so a
+# URL the playground refuses is the same URL a read path leaves out.
+_normalised_text = normalised_text
+_recording_url_key = recording_url_key
+
+
+def payload_holds_any(payload: Any, urls: set[str]) -> bool:
+    """Whether any string in ``payload`` holds one of ``urls``.
+
+    Both sides are normalised first (``_normalised_text``), and a URL is
+    looked for by its host and path (``_recording_url_key``), so a
+    re-encoded, escaped, re-cased or re-queried copy of it is found too.
+    """
+    keys = {
+        _recording_url_key(url) for url in urls if isinstance(url, str) and url.strip()
+    }
+    keys.discard("")
+    if not keys:
+        return False
+    for text in _strings_in(payload):
+        normalised = _normalised_text(text)
+        if any(key in normalised for key in keys):
+            return True
+    return False
+
+
+CALL_UNAVAILABLE_MESSAGE = "The selected simulation call is unavailable."
+
+
+@dataclass
+class PlaygroundCall:
+    """A simulation call as the eval playground hands it to the judge."""
+
+    context: dict
+    recording_urls: set[str]
+    artifact_level: str | None
+    keeps_recordings: bool
+    call_execution: Any = None
+
+
+def named_call_id(call_id: Any, call_context: Any) -> str | None:
+    """The simulation call an eval playground request names, if any.
+
+    ``call_id`` when sent; otherwise the ``id`` of the request's
+    ``call_context``, which is how a call detail sent whole names its call.
+    """
+    if call_id:
+        return str(call_id)
+    if isinstance(call_context, dict):
+        context_id = call_context.get("id")
+        if context_id is not None and str(context_id).strip():
+            return str(context_id).strip()
+    return None
+
+
+def load_playground_call(request, org, call_id, run_test_id=None):
+    """The call context the eval playground builds for a simulation call.
+
+    The call is looked up in the request's organization and workspace, and
+    in its run test when the request names one. Returns a ``PlaygroundCall``,
+    or ``None`` when no such call is found or it cannot be read (an id that is
+    not a call id included). The recording is offered only where the run's
+    environment keeps one, and the call's metadata is reduced to
+    ``PLAYGROUND_CALL_METADATA_KEYS``. A context the caller sent is never
+    used in its place.
+    """
+    try:
+        from simulate.models.test_execution import CallExecution, CallTranscript
+        from simulate.services.harness_evals import (
+            harness_artifact_level,
+            recordings_kept,
+        )
+        from simulate.utils.recording_visibility import _bounded_lookup
+        from simulate.utils.speaker_roles import SpeakerRoleResolver
+        from simulate.views.scoping import run_test_workspace_filter
+
+        calls = CallExecution.objects.filter(
+            run_test_workspace_filter(request, "test_execution__run_test"),
+            id=call_id,
+            test_execution__run_test__organization=org,
+            test_execution__run_test__deleted=False,
+            test_execution__deleted=False,
+            deleted=False,
+        )
+        if run_test_id is not None:
+            calls = calls.filter(test_execution__run_test_id=run_test_id)
+        call = calls.select_related("test_execution__run_test").first()
+        if call is None:
+            return None
+
+        # Filter out system prompt and normalise speaker labels via the
+        # resolver so the simulator persona never reaches the eval.
+        provider = SpeakerRoleResolver.detect_provider(call.provider_call_data)
+        is_outbound = SpeakerRoleResolver.detect_is_outbound(call)
+        transcript_rows = CallTranscript.objects.filter(
+            call_execution_id=call.id,
+            speaker_role__in=SpeakerRoleResolver.get_conversational_roles(),
+        ).order_by("start_time_ms")[:200]
+        # The recording is offered only where the run's environment keeps one.
+        # The level is read under the recording lookups' own statement timeout.
+        with _bounded_lookup():
+            artifact_level = harness_artifact_level(call.test_execution.run_test_id)
+        keeps_recordings = recordings_kept(artifact_level)
+        context = {
+            "id": str(call.id),
+            "status": call.status,
+            "call_type": call.call_type,
+            "simulation_call_type": call.simulation_call_type,
+            "phone_number": call.phone_number,
+            "started_at": str(call.started_at) if call.started_at else None,
+            "ended_at": str(call.ended_at) if call.ended_at else None,
+            "duration_seconds": call.duration_seconds,
+            **({"recording_url": call.recording_url} if keeps_recordings else {}),
+            "call_summary": call.call_summary,
+            "ended_reason": call.ended_reason,
+            "overall_score": (
+                float(call.overall_score) if call.overall_score is not None else None
+            ),
+            "error_message": call.error_message,
+            "message_count": call.message_count,
+            "response_time_ms": call.response_time_ms,
+            "call_metadata": playground_call_metadata(call.call_metadata),
+            "analysis_data": call.analysis_data or {},
+            "evaluation_data": call.evaluation_data or {},
+            "eval_outputs": call.eval_outputs or {},
+            "logs_summary": call.logs_summary,
+            "scenario": build_eval_playground_scenario_context(call),
+            "transcript": [
+                {
+                    "speaker": SpeakerRoleResolver.get_eval_role_label(
+                        row.speaker_role,
+                        provider=provider,
+                        is_outbound=is_outbound,
+                    ),
+                    "content": row.content,
+                    "start_ms": row.start_time_ms,
+                }
+                for row in transcript_rows
+            ],
+        }
+        return PlaygroundCall(
+            context=context,
+            recording_urls=call_recording_urls(call),
+            artifact_level=artifact_level,
+            keeps_recordings=keeps_recordings,
+            call_execution=call,
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure leaves the call unavailable
+        logger.warning(
+            "playground_call_unavailable",
+            call_id=str(call_id),
+            error_type=type(exc).__name__,
+        )
+        return None
+
+
+def playground_recording_refusal(call, judge_inputs: Any) -> str | None:
+    """Why ``judge_inputs`` may not be handed to the judge, or ``None``.
+
+    ``judge_inputs`` are the final values the judge would be given. Where the
+    named call's environment keeps no recordings, inputs that hold any
+    recording of the call are refused, in the run grader's wording.
+    """
+    if call is None or call.keeps_recordings:
+        return None
+    if not payload_holds_any(judge_inputs, call.recording_urls):
+        return None
+    return (
+        "This evaluation's inputs include the call recording, which this "
+        f"environment's artifact level ({call.artifact_level}) does not keep."
+    )
+
+
+def logged_run_recording_refusal(
+    request, org, log_config: Any, feedback: Any = None
+) -> str | None:
+    """Why a logged eval playground run may not be used again, or ``None``.
+
+    A run on a simulation call logs the call's id
+    (``PLAYGROUND_CALL_ID_LOG_KEY``). Its logged config, the inputs a
+    recalculate runs again and the feedback example is built from included,
+    and the ``feedback`` sent with it are checked against that call as a new
+    playground run is (``playground_recording_refusal``): refused only where
+    they hold one of the call's recordings and its run keeps none.
+
+    A call the caller can no longer open as a playground call (deleted since,
+    or in another workspace of the organization) is checked the same way
+    through ``_out_of_scope_call_refusal``: refused as unavailable only on a
+    match at a level that keeps no recordings, otherwise allowed. A log that
+    names no call, or a call that is not in the organization at all, is not
+    checked: nothing ties it to a recording.
+    """
+    if not isinstance(log_config, dict):
+        return None
+    call_id = log_config.get(PLAYGROUND_CALL_ID_LOG_KEY)
+    if not call_id:
+        return None
+    inputs = {"log": log_config, "feedback": feedback}
+    call = load_playground_call(request, org, str(call_id))
+    if call is None:
+        return _out_of_scope_call_refusal(org, str(call_id), inputs)
+    return playground_recording_refusal(call, inputs)
+
+
+def _out_of_scope_call_refusal(org, call_id: str, inputs: Any) -> str | None:
+    """``logged_run_recording_refusal`` for a call outside the caller's scope.
+
+    The call is looked up in ``org`` only, through the plain manager, so a
+    deleted call or one in another workspace is found. Where its run keeps
+    no recordings and ``inputs`` hold one of the call's recordings, the run
+    is refused as unavailable; any other case, a call not found included,
+    is allowed.
+    """
+    from simulate.models.test_execution import CallExecution
+    from simulate.services.harness_evals import harness_artifact_level, recordings_kept
+    from simulate.utils.recording_visibility import _bounded_lookup
+
+    try:
+        call_uuid = uuid.UUID(str(call_id))
+    except (TypeError, ValueError, AttributeError):
+        # An id that is not a call id names no call. Any other failure below
+        # reaches the view's handler rather than letting the run through.
+        return None
+    call = (
+        CallExecution._base_manager.filter(
+            id=call_uuid, test_execution__run_test__organization=org
+        )
+        .select_related("test_execution")
+        .first()
+    )
+    if call is None:
+        return None
+    # Read under the recording lookups' own statement timeout.
+    with _bounded_lookup():
+        artifact_level = harness_artifact_level(call.test_execution.run_test_id)
+    if recordings_kept(artifact_level):
+        return None
+    if not payload_holds_any(inputs, call_recording_urls(call)):
+        return None
+    return CALL_UNAVAILABLE_MESSAGE
+
+
+def playground_call_context_for_run(call, call_context: Any) -> Any:
+    """The final ``call_context`` handed to the judge for a named call.
+
+    Where the named call's run keeps no recordings, every URL is left out of
+    the whole context (``without_urls``), however it was built: by
+    ``load_playground_call``, or for a hosted harness call by
+    ``call_context_for``, whose transcript, tool calls and world records
+    may quote one. The context keeps its type, so a hosted harness call's
+    context is still read as one. Where the run keeps its recordings, or no
+    call is named, the context is returned as it is.
+    """
+    from common.utils.data_injection import HostedCallContext
+    from simulate.utils.recording_visibility import without_urls
+
+    if call is None or call.keeps_recordings or not isinstance(call_context, dict):
+        return call_context
+    served = without_urls(call_context)
+    if isinstance(call_context, HostedCallContext):
+        return HostedCallContext(served)
+    return served
+
+
+def composite_call_context(request, org, req, child_links) -> tuple[Any, str | None]:
+    """The call context a composite playground run hands its children.
+
+    Returns ``(call_context, refusal)``. A ``call_context`` whose ``id`` names
+    a simulation call in the request's organization and workspace is
+    replaced by the context the single playground builds for that call, and
+    the run is refused where its final inputs hold a recording the call's
+    environment does not keep; otherwise the context is handed on as
+    ``playground_call_context_for_run`` serves it. An ``id`` that names no
+    such call is refused as unavailable rather than passed on. A context
+    with no ``id`` names no call and is passed on as sent.
+    """
+    call_id = named_call_id(None, req.call_context)
+    if call_id is None:
+        return req.call_context, None
+    call = load_playground_call(request, org, call_id)
+    if call is None:
+        return None, CALL_UNAVAILABLE_MESSAGE
+    refusal = playground_recording_refusal(
+        call,
+        {
+            "mapping": req.mapping,
+            "config": req.config,
+            # Each child runs with its link config laid over ``config``.
+            "child_configs": [getattr(link, "config", None) for link in child_links],
+            "input_data_types": req.input_data_types,
+            "row_context": req.row_context,
+            "span_context": req.span_context,
+            "trace_context": req.trace_context,
+            "session_context": req.session_context,
+            "call_context": call.context,
+        },
+    )
+    if refusal:
+        return None, refusal
+    return playground_call_context_for_run(call, call.context), None
 
 
 def apply_filters(row_data, filters):
@@ -3441,6 +3830,10 @@ class EvalTemplateDetailView(APIView):
 _NON_GRADED_UPDATE_KEYS = frozenset(
     {"name", "description", "tags", "publish", "is_draft"}
 )
+_COMPOSITE_SINGLE_UPDATE_REFUSAL = (
+    "Composite evaluators cannot be updated on this route. "
+    "Update them through the composite evaluator endpoint instead."
+)
 _NULLABLE_GRADED_UPDATE_KEYS = frozenset({"choice_scores", "jev_mapping"})
 _EVAL_TYPE_ID_MAP = {
     "agent": "AgentEvaluator",
@@ -3518,6 +3911,7 @@ class EvalTemplateUpdateView(APIView):
     PUT /model-hub/eval-templates/<id>/update/
 
     Update an eval template. Only user-owned templates can be updated.
+    Composite evaluators return 400 and must use PATCH /model-hub/eval-templates/<id>/composite/.
     """
 
     _gm = GeneralMethods()
@@ -3568,15 +3962,22 @@ class EvalTemplateUpdateView(APIView):
                     # Verify workspace-scoped visibility before locking through
                     # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
                     # the nullable side of BaseModelManager's workspace LEFT JOIN).
-                    if not EvalTemplate.objects.filter(
-                        id=template_id,
-                        organization=organization,
-                        owner=OwnerChoices.USER.value,
-                        deleted=False,
-                    ).exists():
+                    row = (
+                        EvalTemplate.objects.filter(
+                            id=template_id,
+                            organization=organization,
+                            owner=OwnerChoices.USER.value,
+                            deleted=False,
+                        )
+                        .values("template_type")
+                        .first()
+                    )
+                    if row is None:
                         return self._gm.not_found(
                             "Eval template not found or cannot be edited (system templates are read-only)."
                         )
+                    if row["template_type"] == COMPOSITE:
+                        return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
                     try:
                         template = (
                             EvalTemplate.no_workspace_objects.select_for_update().get(
@@ -3606,6 +4007,9 @@ class EvalTemplateUpdateView(APIView):
                         return self._gm.not_found(
                             "Eval template not found or cannot be edited (system templates are read-only)."
                         )
+
+                    if template.template_type == COMPOSITE:
+                        return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
 
                     if _metadata_update_needs_row_lock(template):
                         try:
@@ -5396,6 +5800,14 @@ class CompositeEvalExecuteView(APIView):
 
             workspace = getattr(request, "workspace", None)
 
+            # A call detail sent as call_context names its call by id: the
+            # server's context for that call is used, as in the playground.
+            call_context, refusal = composite_call_context(
+                request, org, req, child_links
+            )
+            if refusal:
+                return self._gm.bad_request(refusal)
+
             outcome = execute_composite_children_sync(
                 parent=parent,
                 child_links=child_links,
@@ -5409,7 +5821,7 @@ class CompositeEvalExecuteView(APIView):
                 span_context=req.span_context,
                 trace_context=req.trace_context,
                 session_context=req.session_context,
-                call_context=req.call_context,
+                call_context=call_context,
                 error_localizer=req.error_localizer,
                 source="composite_eval",
                 prepared_children=prepared_children,
@@ -5567,6 +5979,14 @@ class CompositeEvalAdhocExecuteView(APIView):
                 )
                 child_links.append(link)
 
+            # As in the saved composite's run: a call detail's id names its
+            # call, whose server-built context is used.
+            call_context, refusal = composite_call_context(
+                request, org, req, child_links
+            )
+            if refusal:
+                return self._gm.bad_request(refusal)
+
             prepared_children = {}
             for link in child_links:
                 child_key = str(link.child_id)
@@ -5598,7 +6018,7 @@ class CompositeEvalAdhocExecuteView(APIView):
                 span_context=req.span_context,
                 trace_context=req.trace_context,
                 session_context=req.session_context,
-                call_context=req.call_context,
+                call_context=call_context,
                 error_localizer=req.error_localizer,
                 source="composite_eval_adhoc",
                 prepared_children=prepared_children,
@@ -7439,6 +7859,7 @@ class EvalPlayGroundAPIView(APIView):
                     # below maps both.
                     from tracer.models.project import Project
                     from tracer.services.clickhouse.v2 import get_reader
+                    from tracer.services.simulation_recordings import trace_row_metadata
 
                     # Pinned to the org's projects: the same span id can
                     # exist in another organization.
@@ -7456,8 +7877,37 @@ class EvalPlayGroundAPIView(APIView):
                             id=_s.project_id, organization=org
                         ).exists()
                     ):
-                        span_context = _build_span_context(
+                        # A span is handed over without recordings where it,
+                        # any other span of its trace, or the metadata of
+                        # its trace's Postgres trace row is linked to a
+                        # simulation call of this organization whose run
+                        # keeps no recordings, as the trace context is. A
+                        # trace over the trace detail's bound raises where
+                        # the span or a span read names a call or a
+                        # simulation mark, or the organization has any
+                        # simulation call, and no span context is handed
+                        # over.
+                        _span_context = _build_span_context(
                             _chspan_to_eval_playground_view(_s)
+                        )
+                        _memo: dict = {}
+                        with get_reader() as reader:
+                            _trace_spans = read_trace_spans(
+                                reader,
+                                _s.trace_id,
+                                _s.project_id,
+                                org,
+                                span=_span_context,
+                                memo=_memo,
+                            )
+                        span_context = span_for_run(
+                            _span_context,
+                            org,
+                            _memo,
+                            trace_spans=_trace_spans,
+                            trace_metadata=trace_row_metadata(
+                                _s.trace_id, _s.project_id
+                            ),
                         )
                 except Exception as _e:
                     logger.warning(f"Failed to fetch span {_span_id}: {_e}")
@@ -7496,7 +7946,7 @@ class EvalPlayGroundAPIView(APIView):
                             for s in _ch_spans[:200]
                         ]
 
-                        trace_context = {
+                        _built_trace_context = {
                             "id": str(_t.id),
                             "project_id": (
                                 str(_t.project_id) if _t.project_id else None
@@ -7524,6 +7974,17 @@ class EvalPlayGroundAPIView(APIView):
                             "end_time": (str(_agg_end) if _agg_end else None),
                             "spans": _span_summaries,
                         }
+                        # A trace whose spans, or whose trace row's own
+                        # metadata, link a simulation call of this
+                        # organization whose run keeps no recordings is
+                        # handed over without them, as its spans are. Set
+                        # only once checked, so a failed check hands over no
+                        # trace context at all.
+                        trace_context = trace_context_for_run(
+                            _built_trace_context,
+                            [_chspan_to_eval_playground_view(s) for s in _ch_spans],
+                            org,
+                        )
                 except Exception as _e:
                     logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")
             if session_context is None and _session_id:
@@ -7669,11 +8130,20 @@ class EvalPlayGroundAPIView(APIView):
                     project_id=_map_project_id,
                 )
                 try:
-                    resolved_session_mapping = _process_session_mapping(
-                        dict(mapping_paths),
-                        _ss_for_mapping,
-                        template_id,
-                    )
+                    # Spans linked to a simulation call of this organization
+                    # whose run keeps no recordings, or of a trace another span
+                    # of which is, are read without them and with no URL at
+                    # all: a path to one of their recordings reads as not
+                    # found. The decision here comes from the spans; unlike
+                    # the span id path above (``span_for_run``), a link held
+                    # only in the trace row's own metadata is not read, and
+                    # the trace row's own fields are served as they are.
+                    with span_recordings_withheld(org):
+                        resolved_session_mapping = _process_session_mapping(
+                            dict(mapping_paths),
+                            _ss_for_mapping,
+                            template_id,
+                        )
                 except ValueError as ve:
                     return self._gm.bad_request(str(ve))
                 logger.info(
@@ -7690,99 +8160,31 @@ class EvalPlayGroundAPIView(APIView):
                 _merged.update(mapping or {})
                 mapping = _merged
 
+            # A named call's context is always built here, from call_id or else
+            # from the id of the call_context sent; the caller's own context
+            # is not used. A named call that is not found is refused.
+            _playground_call = None
             _hosted_ce = None
-            if call_context is None and _call_id:
+            _named_call_id = named_call_id(_call_id, call_context)
+            if _named_call_id:
+                _playground_call = load_playground_call(
+                    request, org, _named_call_id, run_test_id=_run_test_id
+                )
+                if _playground_call is None:
+                    return self._gm.bad_request(CALL_UNAVAILABLE_MESSAGE)
+                call_context = _playground_call.context
                 try:
-                    from simulate.models.test_execution import (
-                        CallExecution,
-                        CallTranscript,
-                    )
-                    from simulate.utils.speaker_roles import SpeakerRoleResolver
-                    from simulate.views.scoping import run_test_workspace_filter
-
-                    _ce = (
-                        CallExecution.objects.select_related("test_execution__run_test")
-                        .filter(
-                            run_test_workspace_filter(
-                                request, "test_execution__run_test"
-                            ),
-                            id=_call_id,
-                            test_execution__run_test_id=_run_test_id,
-                            test_execution__run_test__organization=org,
-                            test_execution__run_test__deleted=False,
-                            test_execution__deleted=False,
-                            deleted=False,
-                        )
-                        .first()
-                    )
-                    if _ce:
-                        # Filter out system prompt and normalise speaker labels via
-                        # the resolver so the simulator persona never reaches the eval.
-                        _ce_provider = SpeakerRoleResolver.detect_provider(
-                            _ce.provider_call_data
-                        )
-                        _ce_is_outbound = SpeakerRoleResolver.detect_is_outbound(_ce)
-                        _conversational_roles = (
-                            SpeakerRoleResolver.get_conversational_roles()
-                        )
-                        _transcript_rows = CallTranscript.objects.filter(
-                            call_execution_id=_ce.id,
-                            speaker_role__in=_conversational_roles,
-                        ).order_by("start_time_ms")[:200]
-                        call_context = {
-                            "id": str(_ce.id),
-                            "status": _ce.status,
-                            "call_type": _ce.call_type,
-                            "simulation_call_type": _ce.simulation_call_type,
-                            "phone_number": _ce.phone_number,
-                            "started_at": (
-                                str(_ce.started_at) if _ce.started_at else None
-                            ),
-                            "ended_at": str(_ce.ended_at) if _ce.ended_at else None,
-                            "duration_seconds": _ce.duration_seconds,
-                            "recording_url": _ce.recording_url,
-                            "call_summary": _ce.call_summary,
-                            "ended_reason": _ce.ended_reason,
-                            "overall_score": (
-                                float(_ce.overall_score)
-                                if _ce.overall_score is not None
-                                else None
-                            ),
-                            "error_message": _ce.error_message,
-                            "message_count": _ce.message_count,
-                            "response_time_ms": _ce.response_time_ms,
-                            "call_metadata": _ce.call_metadata or {},
-                            "analysis_data": _ce.analysis_data or {},
-                            "evaluation_data": _ce.evaluation_data or {},
-                            "eval_outputs": _ce.eval_outputs or {},
-                            "logs_summary": _ce.logs_summary,
-                            "scenario": build_eval_playground_scenario_context(_ce),
-                            "transcript": [
-                                {
-                                    "speaker": SpeakerRoleResolver.get_eval_role_label(
-                                        t.speaker_role,
-                                        provider=_ce_provider,
-                                        is_outbound=_ce_is_outbound,
-                                    ),
-                                    "content": t.content,
-                                    "start_ms": t.start_time_ms,
-                                }
-                                for t in _transcript_rows
-                            ],
-                        }
-                    else:
-                        return self._gm.bad_request(
-                            "The selected simulation call is unavailable."
-                        )
                     from simulate.services.harness_call_context import is_harness_call
 
-                    if is_harness_call(_ce):
-                        _hosted_ce = _ce
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch call {_call_id}: {_e}")
-                    return self._gm.bad_request(
-                        "The selected simulation call is unavailable."
+                    if is_harness_call(_playground_call.call_execution):
+                        _hosted_ce = _playground_call.call_execution
+                except Exception as _e:  # noqa: BLE001 - failure refuses the call
+                    logger.warning(
+                        "playground_call_unclassified",
+                        call_id=str(_named_call_id),
+                        error_type=type(_e).__name__,
                     )
+                    return self._gm.bad_request(CALL_UNAVAILABLE_MESSAGE)
 
             if isinstance(runtime_config, dict):
                 config_params = runtime_config.get("params", {})
@@ -7836,6 +8238,31 @@ class EvalPlayGroundAPIView(APIView):
                     or call_context
                 )
 
+            # Checked on the final values handed to the judge, so the span,
+            # trace and session contexts built above from ids are covered too.
+            _refusal = playground_recording_refusal(
+                _playground_call,
+                {
+                    "mapping": mapping,
+                    "config": runtime_config,
+                    "input_data_types": input_data_types,
+                    "row_context": row_context,
+                    "span_context": span_context,
+                    "trace_context": trace_context,
+                    "session_context": session_context,
+                    "call_context": call_context,
+                },
+            )
+            if _refusal:
+                return self._gm.bad_request(_refusal)
+
+            # The final call context, after the hosted harness override above:
+            # where the named call's run keeps no recordings, it is handed
+            # over with no URL in it.
+            call_context = playground_call_context_for_run(
+                _playground_call, call_context
+            )
+
             try:
                 # Run the evaluation with the provided config
                 response = run_eval_func(
@@ -7856,6 +8283,11 @@ class EvalPlayGroundAPIView(APIView):
                     call_context=call_context,
                     use_working_copy=use_working_copy,
                     resolved_version=resolved_version,
+                    # The call found above, by the id it was found by, so a
+                    # recalculate from this run's log is checked against it.
+                    playground_call_id=(
+                        _playground_call.context["id"] if _playground_call else None
+                    ),
                 )
 
                 return self._gm.success_response(
@@ -7955,6 +8387,7 @@ class EvalCodeSnippetAPIView(APIView):
                 model = ModelChoices.TURING_LARGE.value
 
             code = EVAL_PLAYGROUND_PYTHON_CODE.format(
+                sdk_base_url_export(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 eval_template.name,
@@ -7969,14 +8402,14 @@ class EvalCodeSnippetAPIView(APIView):
                 "error_localizer": error_localizer,
             }
             curl_code = EVAL_PLAYGROUND_CURL_CODE.format(
-                BASE_URL,
+                sdk_api_url(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 json.dumps(data),
             )
 
             js_code = EVAL_PLAYGROUND_JS_CODE.format(
-                BASE_URL,
+                sdk_api_url(),
                 SDK_API_KEY_PLACEHOLDER,
                 SDK_SECRET_KEY_PLACEHOLDER,
                 json.dumps(data),
@@ -8041,6 +8474,18 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 row_dict = config.get("mappings", {})
             except APICallLog.DoesNotExist:
                 return self._gm.bad_request("Invalid Evaluation Id provided")
+
+            # The logged inputs become an example for later runs below, and a
+            # recalculate runs them again: both are checked first against the
+            # simulation call the run was checked against, as a new run is.
+            _refusal = logged_run_recording_refusal(
+                request,
+                getattr(request, "organization", None) or request.user.organization,
+                config,
+                {"value": value, "explanation": explanation},
+            )
+            if _refusal:
+                return self._gm.bad_request(_refusal)
 
             try:
                 feedback = Feedback.objects.get(
@@ -8125,6 +8570,10 @@ class EvalPlayGroundFeedbackAPIView(APIView):
                 safe_input_data_types = json.loads(
                     json.dumps(input_data_types, default=str)
                 )
+                # A run checked against a call (``logged_run_recording_refusal``
+                # above) names it in the new log as well: the task reads it
+                # from the log named by ``log_id``, so no argument is added
+                # that a worker on another release would not accept.
                 run_eval_func_task.delay(
                     safe_values,
                     str(log.source_id),
@@ -8156,6 +8605,8 @@ class EvalPlayGroundFeedbackAPIView(APIView):
 
 
 class UpdateEvalTemplateView(APIView):
+    """Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/."""
+
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -8208,15 +8659,22 @@ class UpdateEvalTemplateView(APIView):
                 # Verify workspace-scoped visibility before locking through
                 # no_workspace_objects (Postgres rejects SELECT FOR UPDATE on
                 # the nullable side of BaseModelManager's workspace LEFT JOIN).
-                if not EvalTemplate.objects.filter(
-                    id=eval_template_id,
-                    organization=org,
-                    owner=OwnerChoices.USER.value,
-                    deleted=False,
-                ).exists():
+                row = (
+                    EvalTemplate.objects.filter(
+                        id=eval_template_id,
+                        organization=org,
+                        owner=OwnerChoices.USER.value,
+                        deleted=False,
+                    )
+                    .values("template_type")
+                    .first()
+                )
+                if row is None:
                     return self._gm.bad_request(
                         get_error_message("MISSING_EVAL_TEMPLATE")
                     )
+                if row["template_type"] == COMPOSITE:
+                    return self._gm.bad_request(_COMPOSITE_SINGLE_UPDATE_REFUSAL)
 
                 try:
                     eval_template = (

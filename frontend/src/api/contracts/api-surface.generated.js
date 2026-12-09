@@ -279,6 +279,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
     },
     health: {
       "/health/": ["get"],
+      "/health/auth/": ["get"],
     },
     integrations: {
       "/integrations/connections/": ["get", "post"],
@@ -1439,6 +1440,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/personas/workspace/": ["get"],
       "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
       "/simulate/api/personas/{id}/duplicate/": ["post"],
+      "/simulate/api/rl/v1/evaluations/": ["post"],
+      "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
       "/simulate/api/rl/v1/runs/": ["post"],
       "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
       "/simulate/api/run-policy/": ["get", "put"],
@@ -2169,6 +2172,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/falcon-ai/skills/": ["get", "post"],
   "/falcon-ai/skills/{skill_id}/": ["delete", "get", "patch"],
   "/health/": ["get"],
+  "/health/auth/": ["get"],
   "/integrations/connections/": ["get", "post"],
   "/integrations/connections/validate/": ["post"],
   "/integrations/connections/{connection_id}/repositories/": ["get"],
@@ -3246,6 +3250,8 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/personas/workspace/": ["get"],
   "/simulate/api/personas/{id}/": ["delete", "get", "patch", "put"],
   "/simulate/api/personas/{id}/duplicate/": ["post"],
+  "/simulate/api/rl/v1/evaluations/": ["post"],
+  "/simulate/api/rl/v1/evaluations/{evaluation_id}/": ["get"],
   "/simulate/api/rl/v1/runs/": ["post"],
   "/simulate/api/rl/v1/runs/{run_id}/episodes/": ["get"],
   "/simulate/api/run-policy/": ["get", "put"],

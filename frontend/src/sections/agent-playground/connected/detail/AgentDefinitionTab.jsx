@@ -1,9 +1,11 @@
 import PropTypes from "prop-types";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { format } from "date-fns";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Link, Stack, Typography } from "@mui/material";
+import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
+  toVersion,
   useAgentEnvironments,
   useAgentVersion,
   useStoredAgent,
@@ -34,6 +36,7 @@ import ObservabilityToggle, {
 import AgentEnvValues from "./AgentEnvValues";
 import useAgentRoute from "./useAgentRoute";
 import useClampOverflow from "./useClampOverflow";
+import { STEP_LABEL, failureText, isReadingFailure } from "./versionLabels";
 
 const TRACED = new Set(["traceai", "opentelemetry"]);
 
@@ -278,6 +281,13 @@ export default function AgentDefinitionTab() {
     isLoading,
     isError,
   } = useAgentVersion(agentId, versionId);
+  const versionsList = useAgentDefinitionVersions({
+    selectedAgentId: agent && !versionId ? agentId : undefined,
+  });
+  const newest = useMemo(() => {
+    const first = (versionsList.data?.pages?.[0]?.results ?? []).map(toVersion);
+    return first.find((v) => v.check !== "discarded") ?? null;
+  }, [versionsList.data]);
   const environments = useAgentEnvironments(agentId);
 
   const kind = version?.agentKind ?? agent?.agentKind ?? null;
@@ -285,7 +295,12 @@ export default function AgentDefinitionTab() {
   // would always 404.
   const stored = useStoredAgent(agentId, versionId, { enabled: !!kind });
 
-  const loading = !agent || isLoading || stored.isLoading;
+  const loading =
+    !agent ||
+    isLoading ||
+    stored.isLoading ||
+    (!versionId && versionsList.isLoading);
+  const versionLabel = version?.label ?? newest?.label ?? null;
   const isCode = kind === "source";
   const details = stored.data;
   const traced = TRACED.has(details?.agent?.instrumentation);
@@ -312,7 +327,25 @@ export default function AgentDefinitionTab() {
   let configNote = null;
   let configuration = null;
   if (!versionId) {
-    configuration = <Note>No definition stored for this version</Note>;
+    if (newest?.check === "pending") {
+      configuration = (
+        <Note>{`${STEP_LABEL[newest.checkStep] || "Checking"} ${newest.label} — its definition will appear here once reading finishes.`}</Note>
+      );
+    } else if (newest?.check === "failed") {
+      configuration = (
+        <Note tone="warning">
+          {newest.checkFailure
+            ? `${
+                isReadingFailure(newest.checkFailure)
+                  ? `Couldn't read ${newest.label}`
+                  : `Check failed for ${newest.label}`
+              }: ${failureText(newest.checkFailure)}`
+            : `Reading ${newest.label} failed before a definition could be stored.`}
+        </Note>
+      );
+    } else {
+      configuration = <Note>No definition stored for this version</Note>;
+    }
   } else if (isError && !version) {
     configuration = <Note>Couldn&apos;t load this version</Note>;
   } else if (stored.isError) {
@@ -480,16 +513,16 @@ export default function AgentDefinitionTab() {
     <Stack spacing={2}>
       <Stack direction="row" alignItems="center" spacing={1}>
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          Definition of
+          {loading || versionLabel ? "Definition of" : "Definition"}
         </Typography>
         {loading ? (
           <LineSkeleton width={28} />
         ) : (
-          version && (
+          versionLabel && (
             <Typography
               sx={{ typography: "s2_1", fontFamily: MONO, fontWeight: 500 }}
             >
-              {version.label}
+              {versionLabel}
             </Typography>
           )
         )}

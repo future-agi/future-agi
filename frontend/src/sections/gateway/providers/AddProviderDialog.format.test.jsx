@@ -169,6 +169,8 @@ describe("provider format transitions", () => {
           api_format: DEEPGRAM_API_FORMAT,
           api_key: "synthetic-provider-key",
           models: ["synthetic-model"],
+          // Adding never replaces a saved provider.
+          create_only: true,
         },
       }),
       expect.any(Object),
@@ -244,6 +246,42 @@ describe("provider format transitions", () => {
       api_format: "anthropic",
       api_key: "synthetic-provider-key",
     });
+  });
+
+  it("keeps every format for a saved provider whose ID is now a preset", async () => {
+    // A custom provider could be saved as "openrouter" before the preset
+    // existed, so its ID alone does not fix its adapter.
+    renderDialog({
+      name: "openrouter",
+      config: {
+        base_url: "https://router.example.test/v1",
+        api_format: "openai",
+        models: ["synthetic-model"],
+      },
+    });
+    expect(formatField()).toHaveTextContent("openai");
+    expect(formatField()).not.toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(formatField());
+    await userEvent.click(
+      screen.getByRole("option", {
+        name: "System One (decision models)",
+        exact: true,
+      }),
+    );
+    expect(formatField()).toHaveTextContent("System One (decision models)");
+
+    // A new format takes the key typed again.
+    await enterKeyAndSave("synthetic-provider-key");
+    expect(updateMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "openrouter",
+        config: expect.objectContaining({
+          api_format: "systemone",
+          api_key: "synthetic-provider-key",
+        }),
+      }),
+      expect.any(Object),
+    );
   });
 
   it("edits native Azure deployments without listing catalogue models", async () => {

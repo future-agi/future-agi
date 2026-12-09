@@ -35,12 +35,13 @@ pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True)]
 def protocol_client(user, workspace, monkeypatch):
     @asynccontextmanager
     async def connect(key_workspace=None, expires_at=None, key_user=None):
+        bound = key_workspace or workspace
         credentials = await sync_to_async(OrgApiKey.objects.create)(
             name="MCP transport test",
             api_key=f"mcp-transport-{uuid4().hex}",
             secret_key=uuid4().hex,
-            organization=user.organization,
-            workspace=key_workspace or workspace,
+            organization_id=bound.organization_id,
+            workspace=bound,
             user=key_user or user,
             type="mcp",
             expires_at=expires_at,
@@ -308,9 +309,10 @@ async def _issue_access_token(user, workspace):
     await sync_to_async(cache.set)(
         f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), CODE_TTL
     )
-    issued = await _oauth_provider().exchange_authorization_code(
-        _REVOCATION_CLIENT, code
-    )
+    provider = _oauth_provider()
+    if await provider.get_client(_REVOCATION_CLIENT.client_id) is None:
+        await provider.register_client(_REVOCATION_CLIENT)
+    issued = await provider.exchange_authorization_code(_REVOCATION_CLIENT, code)
     return issued.access_token
 
 
@@ -845,7 +847,27 @@ async def test_protocol_builds_and_reads_a_dashboard(protocol_client, user, work
         assert dashboard_id in {d["id"] for d in listing.structuredContent["result"]}
 
 
-async def test_protocol_applies_tool_group_changes(protocol_client, user, workspace):
+@pytest.mark.requires_ee
+async def test_protocol_daily_limit_uses_enterprise_plan(
+    protocol_client, subscription_plan, seed_call_counts, user
+):
+    _, day = seed_call_counts(5000)
+    async with protocol_client() as client:
+        result = await client.call_tool("whoami", {})
+
+    if subscription_plan == "enterprise":
+        assert not result.isError, result
+        assert result.structuredContent["id"] == str(user.id)
+        assert cache.get(day) == 5001
+    else:
+        assert result.isError
+        assert result.structuredContent["error"]["code"] == "RATE_LIMITED"
+        assert cache.get(day) == 5000
+
+
+async def test_protocol_applies_tool_group_changes(
+    protocol_client, user, workspace, other_workspace_member, seed_call_counts
+):
     async with protocol_client() as client:
         first = await client.call_tool("list_datasets", {})
         assert not first.isError, first
@@ -863,9 +885,24 @@ async def test_protocol_applies_tool_group_changes(protocol_client, user, worksp
         await sync_to_async(disable_datasets)()
         listing = await client.list_tools()
         assert "list_datasets" not in {tool.name for tool in listing.tools}
+        minute, day = seed_call_counts(4999)
         denied = await client.call_tool("list_datasets", {})
         assert denied.isError
         assert "disabled" in denied.content[0].text.lower()
+        assert denied.structuredContent["error"]["code"] == "FORBIDDEN"
+        assert cache.get(minute) is None
+        assert cache.get(day) == 4999
+
+    member, other = other_workspace_member
+    async with protocol_client(key_workspace=other, key_user=member) as client:
+        admitted = await client.call_tool("whoami", {})
+        assert not admitted.isError, admitted
+        assert admitted.structuredContent["id"] == str(member.id)
+        assert cache.get(day) == 5000
+        limited = await client.call_tool("whoami", {})
+        assert limited.isError
+        assert limited.structuredContent["error"]["code"] == "RATE_LIMITED"
+        assert cache.get(day) == 5000
 
 
 async def test_protocol_dataset_columns_and_evaluation_setup(
