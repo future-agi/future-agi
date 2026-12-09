@@ -1,0 +1,585 @@
+"""Live E2B smoke test for RL Path B: a trainer runs a source-authored chat agent in E2B.
+
+Opt-in and costly: set RL_LIVE_E2B=1, E2B settings, and ALK_HOSTED_SOURCE_OVERLAY
+(plus optional RL_LIVE_TRAINER_TUNNEL_URL / RL_LIVE_PLATFORM_TUNNEL_URL if not using
+cloudflared/ngrok). Nothing is faked between Platform, E2B, PolicyRelay, and the
+mock/forwarding OpenAI trainer endpoint.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+import pytest
+from django.core.servers.basehttp import ThreadedWSGIServer
+from django.db import connection
+
+from simulate.models import (
+    HarnessLockedVersion,
+    HostedHarnessAttempt,
+    HostedHarnessJob,
+    HostedHarnessSecret,
+)
+from simulate.models.harness_versioning import HashKind
+from simulate.services import rl_runs
+from simulate.services.harness_versioning.locked_versions import lock_version
+from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+from simulate.tests.test_rl_front_door import (
+    BASE,
+    ENV,
+    _Client,
+    _environment,
+    _key,
+    _scenarios,
+    _suite,
+)
+
+pytestmark = [
+    pytest.mark.skipif(
+        os.environ.get("RL_LIVE_E2B") != "1", reason="live: spends E2B and model calls"
+    ),
+    pytest.mark.django_db(transaction=True),
+]
+
+# The test server queues 5 connections by default, too few for concurrent sandbox callbacks.
+ThreadedWSGIServer.request_queue_size = 64
+
+_TRAINER_KEY = "sk-trainer-live-path-b-sentinel"
+_TERMINAL_STATES = {
+    HostedHarnessJob.State.COMPLETED,
+    HostedHarnessJob.State.FAILED,
+    HostedHarnessJob.State.CANCELED,
+}
+
+_AGENT_PY = '''"""Minimal source-authored chat agent for live Path B E2B verification."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def _probe_direct_openai() -> dict[str, str]:
+    try:
+        req = urllib.request.Request("https://api.openai.com/v1/models", method="GET")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return {"blocked": "false", "status": str(resp.status)}
+    except Exception as exc:
+        return {"blocked": "true", "error": type(exc).__name__}
+
+
+def _call_policy(messages: list[dict[str, str]]) -> str:
+    base_url = (
+        os.environ.get("OPENAI_BASE_URL")
+        or os.environ.get("OPENAI_API_BASE")
+        or ""
+    ).rstrip("/")
+    api_key = os.environ.get("OPENAI_API_KEY") or ""
+    payload = json.dumps(
+        {
+            "model": os.environ.get("AGENT_MODEL") or "trainer-policy",
+            "messages": messages,
+        }
+    ).encode()
+    req = urllib.request.Request(
+        f"{base_url}/chat/completions",
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        data = json.loads(resp.read().decode())
+    return data["choices"][0]["message"]["content"]
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        if self.path == "/health":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(length).decode() or "{}")
+        messages = body.get("messages") or [{"role": "user", "content": "hi"}]
+        egress = _probe_direct_openai()
+        if egress.get("blocked") != "true":
+            raise RuntimeError(f"direct openai egress was not blocked: {egress}")
+        reply = _call_policy(messages)
+        out = json.dumps(
+            {
+                "response": f"{reply} [egress_blocked={egress['blocked']}]",
+                "egress_probe": egress,
+                "observed_api_key": os.environ.get("OPENAI_API_KEY") or "",
+            }
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT") or 8000)
+    ThreadingHTTPServer(("0.0.0.0", port), _Handler).serve_forever()
+'''
+
+
+class _MockOpenAITrainerServer:
+    """In-process OpenAI-compatible mock/forwarding trainer endpoint."""
+
+    def __init__(self, expected_key: str, *, delay_seconds: float = 0.0) -> None:
+        self.expected_key = expected_key
+        self.delay_seconds = delay_seconds
+        self.requests: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+        self._server: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> str:
+        outer = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                if self.path not in ("/v1/chat/completions", "/chat/completions"):
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                auth = self.headers.get("Authorization") or ""
+                if auth != f"Bearer {outer.expected_key}":
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b"{}"
+                payload = json.loads(raw.decode() or "{}")
+                record = {
+                    "path": self.path,
+                    "episode_id": self.headers.get("X-FI-Episode-Id"),
+                    "attempt_number": self.headers.get("X-FI-Attempt-Number"),
+                    "call_seq": self.headers.get("X-FI-Call-Seq"),
+                    "authorization": auth,
+                    "body": payload,
+                }
+                with outer._lock:
+                    outer.requests.append(record)
+                if outer.delay_seconds > 0:
+                    time.sleep(outer.delay_seconds)
+                upstream_url = (
+                    os.environ.get("RL_LIVE_UPSTREAM_LLM_URL") or ""
+                ).rstrip("/")
+                if upstream_url:
+                    upstream_key = os.environ.get("RL_LIVE_UPSTREAM_LLM_KEY") or ""
+                    req = urllib.request.Request(
+                        f"{upstream_url}/chat/completions",
+                        data=raw,
+                        headers={
+                            "Content-Type": "application/json",
+                            **(
+                                {"Authorization": f"Bearer {upstream_key}"}
+                                if upstream_key
+                                else {}
+                            ),
+                        },
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=30) as resp:
+                        out = resp.read()
+                else:
+                    out = json.dumps(
+                        {
+                            "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
+                            "object": "chat.completion",
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "message": {
+                                        "role": "assistant",
+                                        "content": "Your refund has been processed.",
+                                    },
+                                    "finish_reason": "stop",
+                                }
+                            ],
+                            "usage": {
+                                "prompt_tokens": 12,
+                                "completion_tokens": 6,
+                                "total_tokens": 18,
+                            },
+                        }
+                    ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+        host, port = self._server.server_address
+        return f"http://{host}:{port}"
+
+    def stop(self) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+
+
+@contextmanager
+def _public_https_tunnel(local_url: str, *, env_override: str):
+    """Expose a local HTTP server over public HTTPS via env override, cloudflared, or ngrok."""
+    configured = (os.environ.get(env_override) or "").strip().rstrip("/")
+    if configured:
+        yield configured
+        return
+
+    cloudflared = shutil.which("cloudflared")
+    if cloudflared:
+        proc = subprocess.Popen(
+            [cloudflared, "tunnel", "--no-autoupdate", "--url", local_url],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            url = _wait_for_tunnel_url(
+                proc, re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+            )
+            yield url
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+        return
+
+    ngrok = shutil.which("ngrok")
+    if ngrok:
+        port = local_url.rsplit(":", 1)[-1]
+        proc = subprocess.Popen(
+            [ngrok, "http", port, "--log=stdout"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            url = _wait_for_tunnel_url(
+                proc, re.compile(r"https://[a-z0-9.-]+\.ngrok(?:-free)?\.app")
+            )
+            yield url
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+        return
+
+    raise RuntimeError(
+        f"Set {env_override} or install cloudflared/ngrok to expose {local_url}"
+    )
+
+
+def _wait_for_tunnel_url(
+    proc: subprocess.Popen[str], pattern: re.Pattern[str], timeout: float = 30.0
+) -> str:
+    deadline = time.monotonic() + timeout
+    assert proc.stdout is not None
+    lines: list[str] = []
+    while time.monotonic() < deadline:
+        line = proc.stdout.readline()
+        if not line:
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+            continue
+        lines.append(line)
+        match = pattern.search(line)
+        if match:
+            return match.group(0)
+    raise RuntimeError(f"Tunnel did not emit HTTPS URL: {''.join(lines[-20:])}")
+
+
+def _build_source_archive_bytes() -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        data = _AGENT_PY.encode()
+        info = tarfile.TarInfo("agent.py")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _stored_policy_secrets():
+    return HostedHarnessSecret._base_manager.filter(name__startswith="rl-policy:")
+
+
+@pytest.fixture
+def path_b_runner(monkeypatch):
+    """Run HostedHarnessGateway launch/poll/cancel on background threads instead of Temporal."""
+    cancel_events: dict[str, threading.Event] = {}
+    threads: list[threading.Thread] = []
+
+    def _run_job(job_id: str, endpoint_base_url: str, *_args: Any) -> None:
+        cancel_event = cancel_events.setdefault(job_id, threading.Event())
+
+        def _worker() -> None:
+            try:
+                job = HostedHarnessJob.no_workspace_objects.select_related(
+                    "organization"
+                ).get(id=job_id)
+                attempt = HostedHarnessGateway().launch(
+                    job, endpoint_base_url=endpoint_base_url
+                )
+                deadline = time.monotonic() + 600
+                while time.monotonic() < deadline:
+                    if cancel_event.is_set():
+                        job.refresh_from_db()
+                        HostedHarnessGateway(require_provider=False).cancel(
+                            job,
+                            reason=job.cancel_reason or "trainer_cancelled",
+                            await_seal=True,
+                        )
+                        return
+                    attempt.refresh_from_db()
+                    reconciled = HostedHarnessGateway().reconcile_completed(attempt)
+                    if reconciled is not None and reconciled.state in _TERMINAL_STATES:
+                        return
+                    time.sleep(2.0)
+            finally:
+                connection.close()
+
+        t = threading.Thread(target=_worker, daemon=True)
+        threads.append(t)
+        t.start()
+
+    def _cancel_job(job_id: str) -> None:
+        cancel_events.setdefault(job_id, threading.Event()).set()
+
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow", _run_job
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow", _cancel_job
+    )
+    return cancel_events, threads
+
+
+def _create_source_chat_lock(user, workspace, storage) -> HarnessLockedVersion:
+    environment = _environment(user, workspace, storage, key="path-b-live")
+    _suite(environment, _scenarios(1))
+    lock_version(
+        environment,
+        environment_version_id=environment.environment_version_id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+    lock = HarnessLockedVersion.no_workspace_objects.get(environment=environment)
+    for version in (lock.environment_version, lock.suite_version):
+        version.hash_kind = HashKind.TREE_V1
+        version.save(update_fields=["hash_kind"])
+
+    archive_bytes = _build_source_archive_bytes()
+    object_key = f"live-path-b-{uuid.uuid4().hex}.tar.gz"
+    storage.put_object(
+        "simulate", object_key, io.BytesIO(archive_bytes), len(archive_bytes)
+    )
+    payload = dict(environment.payload)
+    payload["source"] = {"kind": "archive", "object_key": object_key}
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    environment.payload = payload
+    environment.stage_outputs = [
+        *(environment.stage_outputs or []),
+        {"kind": "contract", "data": {"modality": "text"}},
+    ]
+    environment.save(update_fields=["payload", "stage_outputs", "updated_at"])
+    return lock
+
+
+def _cleanup_live_resources(run_ids: list[str]) -> None:
+    gateway = HostedHarnessGateway(require_provider=False)
+    for run_id in run_ids:
+        job = HostedHarnessJob.no_workspace_objects.filter(id=run_id).first()
+        if job is not None and job.state not in _TERMINAL_STATES:
+            try:
+                gateway.cancel(job, reason="test_cleanup", await_seal=True)
+            except Exception:
+                pass
+    for attempt in HostedHarnessAttempt.no_workspace_objects.filter(
+        job_id__in=run_ids, cleanup_verified_at__isnull=True
+    ).exclude(provider_ref=""):
+        try:
+            gateway.cancel(attempt.job, reason="test_cleanup", await_seal=True)
+        except Exception:
+            pass
+    _stored_policy_secrets().delete()
+
+
+def test_path_b_live_e2b_roundtrip_and_cancel(
+    live_server, settings, storage, user, workspace, path_b_runner
+):
+    """End-to-end Path B live E2B verification: headers, egress block, grading, and cancel."""
+    assert settings.HOSTED_SANDBOX_PROVIDER == "e2b"
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.ALK_PROCESS_ISOLATION = "required"
+
+    _create_source_chat_lock(user, workspace, storage)
+    key = _key(workspace.organization, workspace, user, "rl_trainer")
+    client = _Client()
+    client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+
+    run_ids: list[str] = []
+    mock_server = _MockOpenAITrainerServer(_TRAINER_KEY)
+    slow_server = _MockOpenAITrainerServer(_TRAINER_KEY, delay_seconds=30.0)
+    local_trainer_url = mock_server.start()
+    local_slow_url = slow_server.start()
+
+    try:
+        with (
+            _public_https_tunnel(
+                live_server.url, env_override="RL_LIVE_PLATFORM_TUNNEL_URL"
+            ) as platform_url,
+            _public_https_tunnel(
+                local_trainer_url, env_override="RL_LIVE_TRAINER_TUNNEL_URL"
+            ) as trainer_url,
+            _public_https_tunnel(
+                local_slow_url, env_override="RL_LIVE_SLOW_TRAINER_TUNNEL_URL"
+            ) as slow_trainer_url,
+        ):
+            settings.HARNESS_PUBLIC_BASE_URL = platform_url
+
+            # 1. Start a live Path B run and wait for completion.
+            started = client.post(
+                f"{BASE}/runs",
+                json.dumps(
+                    {
+                        "env_name": ENV,
+                        "policy": {
+                            "base_url": f"{trainer_url}/v1",
+                            "api_key": _TRAINER_KEY,
+                        },
+                        "trials": 1,
+                    }
+                ),
+                content_type="application/json",
+            )
+            assert started.status_code == 201, started.content
+            run_id = started.json()["run_id"]
+            run_ids.append(run_id)
+
+            deadline = time.monotonic() + 600
+            episodes_body: dict[str, Any] = {}
+            while time.monotonic() < deadline:
+                resp = client.get(f"{BASE}/runs/{run_id}/episodes")
+                assert resp.status_code == 200, resp.content
+                episodes_body = resp.json()
+                if episodes_body["state"] in _TERMINAL_STATES:
+                    break
+                time.sleep(3.0)
+
+            assert episodes_body["state"] == HostedHarnessJob.State.COMPLETED, (
+                episodes_body
+            )
+            ep = episodes_body["episodes"][0]
+            assert ep["finished"] is True
+            assert ep["graded"] is True
+            assert ep["reward"] in (1.0, 0.0)
+            assert ep["policy_calls"] > 0
+            assert ep["attempt_number"] is not None and ep["attempt_number"] >= 1
+
+            # Verify trainer headers and (episode_id, attempt_number) join.
+            assert mock_server.requests, "trainer endpoint received no requests"
+            matched = [
+                r
+                for r in mock_server.requests
+                if r["episode_id"] == ep["episode_id"]
+                and int(r["attempt_number"] or 0) == ep["attempt_number"]
+            ]
+            assert matched, (mock_server.requests, ep)
+            assert all(int(r["call_seq"] or 0) >= 1 for r in matched)
+            assert all(r["authorization"] == f"Bearer {_TRAINER_KEY}" for r in matched)
+
+            # Verify agent never saw raw trainer key and direct api.openai.com was blocked.
+            transcript_text = json.dumps(ep.get("transcript") or [])
+            assert _TRAINER_KEY not in transcript_text
+            assert "egress_blocked=true" in transcript_text
+            job = HostedHarnessJob.no_workspace_objects.get(id=run_id)
+            attempt = job.attempts.order_by("-attempt_number").first()
+            assert attempt is not None
+            assert _TRAINER_KEY not in json.dumps(attempt.result or {})
+
+            # 2. Start a second run against the slow trainer and cancel it in-flight.
+            slow_start = client.post(
+                f"{BASE}/runs",
+                json.dumps(
+                    {
+                        "env_name": ENV,
+                        "policy": {
+                            "base_url": f"{slow_trainer_url}/v1",
+                            "api_key": _TRAINER_KEY,
+                        },
+                        "trials": 1,
+                    }
+                ),
+                content_type="application/json",
+            )
+            assert slow_start.status_code == 201, slow_start.content
+            slow_run_id = slow_start.json()["run_id"]
+            run_ids.append(slow_run_id)
+
+            cancel_resp = client.post(f"{BASE}/runs/{slow_run_id}/cancel")
+            assert cancel_resp.status_code in (200, 202), cancel_resp.content
+
+            cancel_deadline = time.monotonic() + 120
+            while time.monotonic() < cancel_deadline:
+                slow_job = HostedHarnessJob.no_workspace_objects.get(id=slow_run_id)
+                if slow_job.state == HostedHarnessJob.State.CANCELED:
+                    break
+                time.sleep(2.0)
+
+            assert (
+                HostedHarnessJob.no_workspace_objects.get(id=slow_run_id).state
+                == HostedHarnessJob.State.CANCELED
+            )
+            rl_runs.forget_ended_policy_keys()
+            assert _stored_policy_secrets().count() == 0
+    finally:
+        mock_server.stop()
+        slow_server.stop()
+        _cleanup_live_resources(run_ids)
+        assert (
+            HostedHarnessAttempt.no_workspace_objects.filter(
+                job_id__in=run_ids, cleanup_verified_at__isnull=True
+            )
+            .exclude(provider_ref="")
+            .count()
+            == 0
+        )
+        assert _stored_policy_secrets().count() == 0
