@@ -174,6 +174,19 @@ NO_ORGANIZATION_WRITE_PATHS = (
     "/accounts/organizations/new/",
 )
 NO_ORGANIZATION_READ_PREFIX = "/accounts/"
+# Someone in no organization still reads and manages their own account and
+# sign-in, and creates an organization; on these routes a selection left over
+# from an organization they have left is set aside.
+NO_ORGANIZATION_SELF_SERVICE_PATHS = (
+    *NO_ORGANIZATION_WRITE_PATHS,
+    "/accounts/user-info/",
+    "/accounts/update-user-full-name/",
+    "/accounts/onboarding/",
+    "/accounts/logout/",
+    "/accounts/2fa/",
+    "/accounts/passkey/",
+    "/accounts/passkeys/",
+)
 
 
 def _is_workspace_write(request) -> bool:
@@ -288,6 +301,17 @@ def _is_workspace_write_exempt_view(request):
         getattr(getattr(view_cls, handler_name, None), "_read_query_post", False)
         is True
     )
+
+
+def _bound_workspace_id(org_api_key):
+    """The workspace an API key is limited to, if any.
+
+    The organization's system key acts for the whole organization: its
+    workspace is a default, not a limit.
+    """
+    if org_api_key is None or org_api_key.type == "system":
+        return None
+    return org_api_key.workspace_id
 
 
 def is_coding_agent_key(request) -> bool:
@@ -504,8 +528,6 @@ class APIKeyAuthentication(BaseAuthentication):
         organization = self._resolve_organization(request, user)
 
         if not organization:
-            if explicit_scope_id(request, "workspace") is not None:
-                raise selection_denied(request, "workspace")
             if not request.path.startswith(NO_ORGANIZATION_READ_PREFIX) or (
                 _is_workspace_write(request)
                 and not request.path.startswith(NO_ORGANIZATION_WRITE_PATHS)
@@ -518,6 +540,7 @@ class APIKeyAuthentication(BaseAuthentication):
                     method=request.method,
                 )
                 raise PermissionDenied(NO_ORGANIZATION_WRITE_DENIED)
+            self._refuse_selection_without_organization(request)
             self._bind_request_scope(request, organization=None, workspace=None)
             return
 
@@ -584,9 +607,11 @@ class APIKeyAuthentication(BaseAuthentication):
         3. user.config["currentOrganizationId"] (last switched org)
         4. First active OrganizationMembership
         5. user.organization (legacy FK fallback)
-        """
-        from accounts.models.organization_membership import OrganizationMembership
 
+        An explicit organization the user cannot use is refused, except for
+        someone in no organization at all: they get None, and with it the
+        no-organization answers of ``_set_workspace_context``.
+        """
         logger = structlog.get_logger("auth.resolve_org")
 
         bound_id = credential_organization_id(request)
@@ -599,10 +624,20 @@ class APIKeyAuthentication(BaseAuthentication):
 
         if org_id is not None:
             org = Organization.objects.filter(pk=org_id).first()
-            if org is None or not user.can_access_organization(org):
-                raise selection_denied(request, "organization")
-            logger.debug("org_resolved", source="explicit", org_id=str(org.id))
-            return org
+            if org is not None and user.can_access_organization(org):
+                logger.debug("org_resolved", source="explicit", org_id=str(org.id))
+                return org
+            if self._default_organization(user) is None:
+                return None
+            raise selection_denied(request, "organization")
+
+        return self._default_organization(user)
+
+    def _default_organization(self, user):
+        """The organization a request without a selection resolves to, if any."""
+        from accounts.models.organization_membership import OrganizationMembership
+
+        logger = structlog.get_logger("auth.resolve_org")
 
         # 3. Last-switched org from user config
         # Read config fresh from DB since the cached user object (from token
@@ -663,11 +698,20 @@ class APIKeyAuthentication(BaseAuthentication):
         """Get the requested workspace from headers, query params, or API key."""
 
         key = getattr(request, "org_api_key", None)
-        bound_id = key.workspace_id if key is not None else None
-        selected = explicit_scope_id(request, "workspace", bound_id=bound_id)
-        workspace_id = selected if selected is not None else bound_id
-        if workspace_id is None:
-            return None
+        bound_id = _bound_workspace_id(key)
+        selected = explicit_scope_id(
+            request, "workspace", bound_id=bound_id, bound_route_only=True
+        )
+        if bound_id is not None:
+            # A workspace-bound key acts in its own workspace; a header or query
+            # parameter naming another does not move it. The admin and member
+            # checks refuse such a request, saying the key acts only in its own
+            # workspace.
+            workspace_id = bound_id
+        elif selected is not None:
+            workspace_id = selected
+        else:
+            return self._key_default_workspace(key, user, organization)
 
         workspace = Workspace.no_workspace_objects.filter(
             pk=workspace_id, organization=organization, is_active=True
@@ -680,6 +724,39 @@ class APIKeyAuthentication(BaseAuthentication):
             # A live workspace with no membership is not a stale tab selection.
             raise PermissionDenied("Access denied to this workspace")
         return workspace
+
+    def _key_default_workspace(self, key, user, organization):
+        """The system key's workspace, used when nothing is selected.
+
+        It is used only while active and usable by the key's user; otherwise the
+        user's default workspace answers, as for a request without a key.
+        """
+        workspace = getattr(key, "workspace", None)
+        if (
+            workspace is None
+            or workspace.deleted
+            or not workspace.is_active
+            or workspace.organization_id != organization.id
+            or not self._user_has_workspace_access(user, workspace)
+        ):
+            return None
+        return workspace
+
+    @staticmethod
+    def _refuse_selection_without_organization(request):
+        """Refuse a selection made by someone in no organization.
+
+        A selection left over from an organization they have left is set aside
+        on the routes that let them read and manage their own account and
+        sign-in, and create an organization.
+        """
+        workspace_id = explicit_scope_id(request, "workspace")
+        if request.path.startswith(NO_ORGANIZATION_SELF_SERVICE_PATHS):
+            return
+        if explicit_scope_id(request, "organization") is not None:
+            raise selection_denied(request, "organization")
+        if workspace_id is not None:
+            raise selection_denied(request, "workspace")
 
     def _user_has_workspace_access(self, user, workspace):
         """Check if user has access to the workspace"""

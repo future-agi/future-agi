@@ -274,22 +274,32 @@ def test_key_bindings_apply_to_directory_paths(
     assert response.data["code"] == "tenant_selection_unavailable"
 
 
-@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize("with_workspace", [False, True])
 def test_select_sibling_workspace_with_system_key(
-    auth_user, org_primary, ws_primary, ws_primary_staging, bound
+    auth_user, org_primary, ws_primary, ws_primary_staging, with_workspace
 ):
-    binding = ws_primary if bound else None
-    client = _client_for(auth_user, org_primary, binding, "system")
+    # The system key acts for its whole organization; its own workspace is only
+    # the default when nothing is selected.
+    key_workspace = ws_primary if with_workspace else None
+    client = _client_for(auth_user, org_primary, key_workspace, "system")
     response = client.get(
         "/accounts/user-info/",
         HTTP_X_WORKSPACE_ID=str(ws_primary_staging.pk),
     )
-    if bound:
-        assert response.status_code == 403
-        assert response.data["code"] == "tenant_selection_unavailable"
-    else:
-        assert response.status_code == 200
-        assert response.data["default_workspace_id"] == str(ws_primary_staging.pk)
+    assert response.status_code == 200
+    assert response.data["default_workspace_id"] == str(ws_primary_staging.pk)
+
+
+def test_bound_key_naming_a_sibling_workspace_stays_in_its_own(
+    auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    client = _client_for(auth_user, org_primary, ws_primary, "user")
+    response = client.get(
+        "/accounts/user-info/",
+        HTTP_X_WORKSPACE_ID=str(ws_primary_staging.pk),
+    )
+    assert response.status_code == 200
+    assert response.data["default_workspace_id"] == str(ws_primary.pk)
 
 
 # ---------------------------------------------------------------------------
