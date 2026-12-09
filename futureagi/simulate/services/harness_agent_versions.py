@@ -4465,9 +4465,9 @@ def bind_version(
     version chosen again here. The agent's row is locked first, and locked again
     where the caller already holds it, which waits on nothing. No runtime row is
     locked here: the version's runtime row is read as it stands, so a bind never
-    waits on a second runtime row of the agent. A caller that holds no other runtime row of
-    the agent locks that row itself, after the agent's. The version is checked as
-    ``readiness`` says:
+    waits on a second runtime row of the agent. A caller that holds no other
+    runtime row of the agent locks that row itself, after the agent's. The version
+    is checked as ``readiness`` says:
 
     - ``named``: what was found about the agent is confirmed, and the version's
       check passed (or it is legacy); a version with no runtime row passes.
