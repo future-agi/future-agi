@@ -48,10 +48,10 @@ from simulate.tests.test_rerun_calls_in_run import (
     BASE_URL,
     _finish,
     _persona,
+    _receipt as _receipt,
     finished_run_capability as finished_run_capability,
     workflow as workflow,
 )
-from simulate.tests.test_run_resume import CALL
 from simulate.views.hosted_harness import HostedHarnessAttemptViewSet
 
 pytestmark = pytest.mark.django_db
@@ -94,27 +94,6 @@ def _superseded() -> Iterator[None]:
     assert refused.value.status_code == 409
     assert refused.value.code == "attempt_superseded"
     assert not callbacks
-
-
-def _receipt(
-    attempt: HostedHarnessAttempt, key: str, scenario_id: object
-) -> dict[str, Any]:
-    body = {
-        "schema_version": "futureagi.harness-result.v1",
-        "job_id": str(attempt.job_id),
-        "attempt_id": str(attempt.pk),
-        "attempt_number": attempt.attempt_number,
-        "scenario_key": key,
-        "scenario_id": str(scenario_id),
-        "scenario_attempt": 1,
-        "world_index": 0,
-        "status": "passed",
-        "sub_goals": [],
-        "evaluations": [],
-        "call": CALL.copy(),
-        "failure": None,
-    }
-    return {**body, "digest": canonical_digest(body)}
 
 
 def _post_result(capability: AttemptCapability, body: dict[str, Any]) -> Response:
