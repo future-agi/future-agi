@@ -185,7 +185,9 @@ def _score_call(call: CallExecution, expected_reset: str | None) -> None:
 
     if call.status != CallExecution.CallStatus.COMPLETED:
         if finish("skipped", REASON_CSAT_NOT_CONNECTED):
-            logger.info("alk_csat_skipped_not_connected", call_execution_id=str(call.id))
+            logger.info(
+                "alk_csat_skipped_not_connected", call_execution_id=str(call.id)
+            )
         return
 
     if call_errored(call):
