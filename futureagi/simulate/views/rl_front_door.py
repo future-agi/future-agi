@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 from django.http import HttpResponse, JsonResponse
 from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.negotiation import BaseContentNegotiation
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -81,9 +81,19 @@ class _ProtocolReply(BaseContentNegotiation):
         return renderers[0], renderers[0].media_type
 
 
+class _HasOrgApiKey(BasePermission):
+    message = (
+        "RL endpoints require API key authentication; "
+        "OAuth and browser-session bearer tokens are not accepted."
+    )
+
+    def has_permission(self, request, view):
+        return getattr(request, "org_api_key", None) is not None
+
+
 class _TrainerView(APIView):
     authentication_classes = [TrainerApiKeyAuthentication]
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, _HasOrgApiKey]
     content_negotiation_class = _ProtocolReply
 
     def handle_exception(self, exc):

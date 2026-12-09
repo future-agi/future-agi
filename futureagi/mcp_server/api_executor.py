@@ -321,6 +321,14 @@ class DjangoAPIExecutor:
         # a view reads less for a token that holds only a coding agent's tools.
         cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
 
+        # Tools that bind runs to an API key must fail closed when called without one
+        # (e.g. OAuth or browser-session bearer callers).
+        if tool.requires_api_key and context.api_key is None:
+            raise APIExecutionError(
+                "RL tools require API key authentication; OAuth and browser-session bearer tokens are not accepted.",
+                status_code=403,
+            )
+
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.
         if context.api_key is not None:
@@ -460,13 +468,22 @@ class DjangoAPIExecutor:
         if unwrap and isinstance(data, dict) and unwrap in data:
             data = data[unwrap]
         for dotted in tool.response.get("omit", []):
-            *parents, leaf = dotted.split(".")
-            target = data
-            for key in parents:
-                target = target.get(key) if isinstance(target, dict) else None
-            if isinstance(target, dict):
-                target.pop(leaf, None)
+            _omit_path(data, dotted.split("."))
         return data
+
+
+def _omit_path(target: Any, parts: list[str]) -> None:
+    if isinstance(target, list):
+        for item in target:
+            _omit_path(item, parts)
+        return
+    if not isinstance(target, dict) or not parts:
+        return
+    head, *rest = parts
+    if not rest:
+        target.pop(head, None)
+    elif head in target:
+        _omit_path(target[head], rest)
 
 
 executor = DjangoAPIExecutor()
