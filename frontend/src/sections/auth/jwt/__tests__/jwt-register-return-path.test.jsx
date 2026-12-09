@@ -3,6 +3,7 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { paths } from "src/routes/paths";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import JwtRegisterView from "../jwt-register-view";
 
 const DEFAULT_PATH = "/dashboard/falcon-ai";
@@ -94,12 +95,12 @@ function openRegisterAt(returnTo) {
 
 async function signUpSelfHosted() {
   const user = userEvent.setup();
-  await user.type(screen.getByLabelText("Full Name"), "Test User");
-  await user.type(screen.getByLabelText("Email ID"), "user@example.com");
-  await user.type(screen.getByLabelText("Set Password"), "password-1");
-  await user.type(screen.getByLabelText("Confirm Password"), "password-1");
+  await user.type(screen.getByLabelText("Full name"), "Test User");
+  await user.type(screen.getByLabelText("Email address"), "user@example.com");
+  await user.type(screen.getByLabelText("Set password"), "password-1");
+  await user.type(screen.getByLabelText("Confirm password"), "password-1");
   await user.click(
-    screen.getByRole("button", { name: "Continue", exact: true }),
+    screen.getByRole("button", { name: "Create account", exact: true }),
   );
 }
 
@@ -120,9 +121,11 @@ describe("register return path", () => {
       async (returnTo) => {
         openRegisterAt(returnTo);
 
-        await userEvent.setup().click(
-          screen.getByRole("button", { name: "Continue with SSO/SAML" }),
-        );
+        await userEvent
+          .setup()
+          .click(
+            screen.getByRole("button", { name: "Continue with SSO/SAML" }),
+          );
 
         expect(mocks.navigate).toHaveBeenCalledWith(paths.auth.jwt.sso);
         expect(localStorage.getItem("redirectUrl")).toBeNull();
@@ -132,9 +135,9 @@ describe("register return path", () => {
     it("stores an in-app path", async () => {
       openRegisterAt("/mcp/authorize?request_id=x");
 
-      await userEvent.setup().click(
-        screen.getByRole("button", { name: "Continue with SSO/SAML" }),
-      );
+      await userEvent
+        .setup()
+        .click(screen.getByRole("button", { name: "Continue with SSO/SAML" }));
 
       expect(mocks.navigate).toHaveBeenCalledWith(paths.auth.jwt.sso);
       expect(localStorage.getItem("redirectUrl")).toBe(
@@ -204,5 +207,21 @@ describe("register UTM params", () => {
       screen.getByRole("button", { name: "Continue with SSO/SAML" }),
     ).toBeInTheDocument();
     expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
+  });
+});
+
+describe("register replay masking", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    mocks.mode.isOSS = true;
+  });
+
+  it("renders the sign-up form under the replay text-mask class", () => {
+    openRegisterAtSearch("");
+
+    expect(
+      screen.getByLabelText("Email address").closest(`.${AUTH_REPLAY_MASK_CLASS}`),
+    ).not.toBeNull();
   });
 });

@@ -442,6 +442,7 @@ export default function TrendCard({
   runs,
   runId,
   order,
+  taxonomy,
   currentSegments,
   sharedTaxonomy,
   onSelectRun,
@@ -451,8 +452,8 @@ export default function TrendCard({
   const theme = useTheme();
   const mode = theme.palette.mode;
   const { series, rows } = useMemo(
-    () => buildAreaSeries(runs, { order, mode }),
-    [runs, order, mode],
+    () => buildAreaSeries(runs, { order, taxonomy, mode }),
+    [runs, order, taxonomy, mode],
   );
   const current = rows.find((row) => row.runId === runId);
   const chart = rows.length >= 2;
@@ -599,6 +600,7 @@ TrendCard.propTypes = {
   runs: PropTypes.array.isRequired,
   runId: PropTypes.string,
   order: PropTypes.array.isRequired,
+  taxonomy: PropTypes.object,
   currentSegments: PropTypes.array,
   sharedTaxonomy: PropTypes.bool,
   onSelectRun: PropTypes.func.isRequired,

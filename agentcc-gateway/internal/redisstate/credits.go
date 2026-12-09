@@ -69,6 +69,31 @@ func (s *CreditStore) GetBalance(keyID string) (int64, bool) {
 	return balance, true
 }
 
+// HasBalance reports whether a balance is stored for keyID at all. GetBalance
+// cannot tell, since it reads a missing balance as zero. ok is false when Redis
+// could not be asked.
+func (s *CreditStore) HasBalance(keyID string) (exists, ok bool) {
+	if s.client == nil || !s.client.Available() {
+		return false, false
+	}
+
+	var n int64
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		var err error
+		n, err = rdb.Exists(ctx, s.prefix+keyID).Result()
+		return err
+	})
+
+	if err != nil {
+		slog.Debug("redis credit lookup failed", "key", keyID, "error", err)
+		return false, false
+	}
+	return n > 0, true
+}
+
 // DeductMicros atomically checks balance and deducts microdollars.
 // Returns (newBalance, true) on success, or (-1, false) if unavailable.
 // Returns the raw Redis result even if balance goes negative (caller decides).

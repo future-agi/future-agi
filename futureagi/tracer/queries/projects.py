@@ -1,4 +1,4 @@
-"""Read-side queryset filters for the project list.
+"""Read-side project scopes and project list filters.
 
 Houses the ``filters`` JSON → queryset translation for
 ``ProjectView.list_projects`` so the view stays thin and the logic is
@@ -27,10 +27,31 @@ from django.db.models.functions import Cast, JSONObject
 
 from simulate.models.agent_definition import AgentDefinition
 from simulate.models.agent_setup import AgentVersionSetup
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.base_viewset import _reads_every_workspace
 from tracer.models.project import Project
 from tracer.utils.filters import normalize_filter_item
 
 logger = structlog.get_logger(__name__)
+
+
+def projects_for_config_request(request) -> QuerySet[Project]:
+    """Projects visible to this task or eval configuration request.
+
+    A default workspace also sees the organization's projects that have no
+    workspace (created before workspaces), as the project list does.
+    """
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return Project.no_workspace_objects.none()
+
+    projects = Project.no_workspace_objects.filter(organization=organization)
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        return projects.filter(workspace_scope_q(Project, workspace))
+    if _reads_every_workspace(request):
+        return projects
+    return projects.none()
 
 
 def _tag_substring_filter(
