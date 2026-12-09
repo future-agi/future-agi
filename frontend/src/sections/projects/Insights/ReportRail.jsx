@@ -581,6 +581,7 @@ export default function ReportRail({
   onDeleted,
 }) {
   const queryClient = useQueryClient();
+  const { inHub } = useInsightsHub();
   const configs = configsQuery.data || [];
   // The page says the project is gone; the list adds no second error.
   const projectGone =
@@ -654,7 +655,8 @@ export default function ReportRail({
             fontWeight={600}
             sx={{ flex: 1 }}
           >
-            Insights
+            {/* The hub's tab is Reports; on Observe the page is Insights. */}
+            {inHub ? "Reports" : "Insights"}
           </Typography>
           <Button
             size="small"

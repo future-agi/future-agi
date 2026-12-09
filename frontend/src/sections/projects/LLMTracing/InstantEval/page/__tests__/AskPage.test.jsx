@@ -219,6 +219,7 @@ vi.mock("../viz", async (importOriginal) => ({
 
 import AskPage from "../AskPage";
 import { fetchRowIds } from "../useAskRows";
+import RecentQuestions from "src/sections/insights-hub/RecentQuestions.jsx";
 import {
   presetWindow,
   viewSeed,
@@ -308,6 +309,7 @@ function renderAt(path, { hub = false, client: suppliedClient } = {}) {
               </InsightsHubContext.Provider>
             }
           />
+          <Route path="/dashboard/insights/ask" element={<RecentQuestions />} />
           <Route path="*" element={<Where />} />
         </Routes>
       </MemoryRouter>
@@ -507,6 +509,71 @@ beforeEach(() => {
   fakes.historyError = null;
   globalThis.sessionStorage?.clear?.();
   globalThis.localStorage?.clear?.();
+});
+
+it("shows a newly started question on returning to an empty picker", async () => {
+  const client = new QueryClient();
+  const picker = "/dashboard/insights/ask";
+  let runs = [];
+  const get = vi.spyOn(axios, "get").mockImplementation(async (url) => {
+    if (url === "/api/capabilities/")
+      return { data: { features: { instant_eval: { allowed: true } } } };
+    if (url === "/tracer/instant-eval/recent/")
+      return { data: { status: true, result: { runs } } };
+    throw new Error(`Unexpected read: ${url}`);
+  });
+  try {
+    const first = renderAt(picker, { client });
+    await screen.findByText("No questions asked yet");
+    first.unmount();
+
+    fakes.startAskRun.mockImplementationOnce(async () => {
+      runs = [
+        {
+          task_id: "task-new",
+          name: QUESTION,
+          created_at: new Date().toISOString(),
+          status: "pending",
+          run_type: "historical",
+          unit: "sessions",
+          reads: "transcript",
+          rows: 1000,
+          config_ids: [CONFIG],
+          questions: [QUESTION],
+          counts: {},
+          answered: 0,
+          pending: 1000,
+          project_id: PROJECT,
+          project_name: "Support",
+          answer_type: "yes_no",
+          labels: ["Yes", "No"],
+        },
+      ];
+      return { taskId: "task-new", questions: QUESTIONS };
+    });
+    const project = renderAt(`/dashboard/insights/${PROJECT}/ask?new=1&unit=sessions`, {
+      client,
+      hub: true,
+    });
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Ask Jev about a sample of 1,000 sessions",
+      }),
+    );
+    await waitFor(() => expect(where().params.run).toBe("task-new"));
+    project.unmount();
+
+    renderAt(picker, { client });
+    expect(await screen.findByText(QUESTION)).toBeVisible();
+    expect(screen.queryByText("No questions asked yet")).toBeNull();
+  } finally {
+    client.clear();
+    get.mockRestore();
+  }
 });
 
 describe("a new question the server holds for its confirm", () => {
@@ -1743,6 +1810,39 @@ describe("a run whose project was deleted", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Ask Jev a question about each row")).toBeNull();
+  });
+});
+
+describe("?state=empty", () => {
+  beforeEach(() => {
+    fakes.runs = [historyItem("task-sessions", "sessions", QUESTION)];
+    fakes.askRuns["task-sessions"] = doneRun;
+    globalThis.localStorage.setItem("ask-rail-collapsed", "0");
+  });
+
+  it("previews the first visit in the Insights hub, over past questions", () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?state=empty`, { hub: true });
+    expect(
+      screen.getByRole("heading", {
+        name: "Ask Jev a question about each row",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Ask about recent sessions" }),
+    ).toBeInTheDocument();
+    const rail = screen.getByRole("navigation", { name: "Past questions" });
+    expect(within(rail).getByText("No questions yet")).toBeInTheDocument();
+    // The latest run is not opened.
+    expect(where().params).toEqual({ state: "empty" });
+  });
+
+  it("changes nothing on the Observe page", () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?state=empty`);
+    expect(where().params).toEqual({
+      run: "task-sessions",
+      unit: "sessions",
+      tab: "sessions",
+    });
   });
 });
 

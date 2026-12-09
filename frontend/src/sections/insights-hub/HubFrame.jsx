@@ -1,10 +1,33 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+} from "react";
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
-import { Box, MenuItem, Select } from "@mui/material";
-import { useNavigate } from "react-router-dom";
+import {
+  Autocomplete,
+  Box,
+  ButtonBase,
+  IconButton,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
+import { enqueueSnackbar } from "notistack";
+import {
+  Link as RouterLink,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import PageHeader from "src/components/page-header";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import FixedTab from "src/components/observe-tabs/FixedTab";
+import Iconify from "src/components/iconify";
+import CustomPopover, { usePopover } from "src/components/custom-popover";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useObserveProjectList } from "src/api/errorFeed/error-feed";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { Events, trackEvent } from "src/utils/Mixpanel";
@@ -12,11 +35,18 @@ import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { InsightsHubContext } from "./hubContext";
 import { HUB_TABS, hubPath } from "./insightsHubLinks";
+import { useTopicsTabEnabled } from "./topicsTabFlag";
 
 // The Insights hub's chrome: title, project picker, tab row, then the tab.
-// No toolbar row: Ask and Reports bring their own scope controls.
+// No toolbar row: each tab brings its own controls (Topics its lens switch,
+// Ask and Reports their scope).
 
 const TAB_META = {
+  [HUB_TABS.TOPICS]: {
+    label: "Topics",
+    icon: "solar:widget-4-linear",
+    feature: CAPABILITY.INSIGHTS,
+  },
   [HUB_TABS.ASK]: {
     label: "Ask",
     icon: "solar:chat-round-line-linear",
@@ -32,31 +62,365 @@ const TAB_META = {
 const HUB_INFO =
   "Ask answers one question for every row. Reports find patterns in a sample.";
 
+// Each tab's question is its tooltip on the tab row. With Topics on, the ⓘ
+// beside the title opens "How they fit together" instead of HUB_INFO: the
+// project's tabs in order, each a link to it under its question, and the
+// hand-offs from Topics.
+const TAB_QUESTION = {
+  [HUB_TABS.TOPICS]: "What's happening?",
+  [HUB_TABS.ASK]: "Is this happening?",
+  [HUB_TABS.REPORTS]: "Why is it happening?",
+};
+const TAB_NOTE = { [HUB_TABS.ASK]: "Checked on every row" };
+const HAND_OFFS = [
+  [HUB_TABS.TOPICS, HUB_TABS.ASK, "Check one thing"],
+  [HUB_TABS.TOPICS, HUB_TABS.REPORTS, "Explain a topic"],
+];
+
+function FitTab({ tab, projectId, isActive, locked = false, onPick }) {
+  const { label, icon } = TAB_META[tab];
+  const { pathname, search, hash } = useLocation();
+  const disabled = !projectId;
+  const sx = {
+    flex: 1,
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: 1,
+    p: 1,
+    borderRadius: 1,
+    textAlign: "left",
+    color: "text.primary",
+    textDecoration: "none",
+  };
+  const focusRing = {
+    outline: (t) => `2px solid ${t.palette.border.focus}`,
+    outlineOffset: -2,
+  };
+  const body = (
+    <>
+      <Box
+        sx={{
+          width: 28,
+          height: 28,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+          bgcolor: "background.paper",
+          color: disabled ? "text.disabled" : "text.primary",
+        }}
+      >
+        <Iconify icon={icon} width={16} />
+      </Box>
+      <Box sx={{ minWidth: 0 }}>
+        <Typography
+          variant="s1"
+          component="span"
+          sx={{
+            display: "block",
+            fontWeight: 600,
+            color: disabled ? "text.disabled" : "text.primary",
+          }}
+        >
+          {TAB_QUESTION[tab]}
+        </Typography>
+        <Typography
+          variant="s3"
+          component="span"
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 0.5,
+            fontWeight: 500,
+            color: "text.tertiary",
+          }}
+        >
+          {label}
+          {/* As on the tab row: the link still opens, onto the upgrade gate. */}
+          {locked && <EnterpriseMark compact />}
+        </Typography>
+        {TAB_NOTE[tab] && (
+          <Typography
+            variant="s3"
+            component="span"
+            sx={{ display: "block", color: "text.tertiary" }}
+          >
+            {TAB_NOTE[tab]}
+          </Typography>
+        )}
+      </Box>
+    </>
+  );
+  const name = `${label}, ${TAB_QUESTION[tab]}${
+    locked ? ", Enterprise feature" : ""
+  }`;
+
+  // The pick-a-project page has no project to open a tab for.
+  if (disabled) {
+    return (
+      <CustomTooltip
+        show
+        describeChild
+        title="Pick a project first"
+        placement="bottom"
+        arrow
+        size="small"
+        type="black"
+      >
+        <Box
+          component="span"
+          role="link"
+          aria-label={name}
+          aria-disabled="true"
+          tabIndex={0}
+          sx={{ ...sx, cursor: "not-allowed", "&:focus-visible": focusRing }}
+        >
+          {body}
+        </Box>
+      </CustomTooltip>
+    );
+  }
+  return (
+    <ButtonBase
+      component={RouterLink}
+      // The open tab's link is the page as it stands (its report or run), so
+      // copying it or opening it in a new tab keeps them.
+      to={isActive ? { pathname, search, hash } : hubPath(projectId, tab)}
+      aria-label={name}
+      aria-current={isActive ? "page" : undefined}
+      onClick={(event) => {
+        // Through the tab row's handler: it records the change and keeps the
+        // open tab's URL. A modified click opens a new tab as a link does.
+        if (
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey ||
+          event.button !== 0
+        )
+          return;
+        event.preventDefault();
+        onPick(tab);
+      }}
+      sx={{
+        ...sx,
+        bgcolor: isActive ? "action.selected" : "transparent",
+        "&:hover": { bgcolor: isActive ? "action.selected" : "action.hover" },
+        "&.Mui-focusVisible": focusRing,
+      }}
+    >
+      {body}
+    </ButtonBase>
+  );
+}
+
+FitTab.propTypes = {
+  tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
+  projectId: PropTypes.string,
+  isActive: PropTypes.bool.isRequired,
+  locked: PropTypes.bool,
+  onPick: PropTypes.func.isRequired,
+};
+
+function HubFit({ projectId, activeTab, tabs, denied, onPick }) {
+  const popover = usePopover();
+  const titleId = useId();
+  const dialogId = useId();
+  const open = Boolean(popover.open);
+  const handOffs = HAND_OFFS.filter(
+    ([from, to]) => tabs.includes(from) && tabs.includes(to),
+  );
+  const pick = (tab) => {
+    popover.onClose();
+    onPick(tab);
+  };
+
+  return (
+    <>
+      <IconButton
+        size="small"
+        aria-label="How they fit together"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? dialogId : undefined}
+        onClick={popover.onOpen}
+        sx={{ p: 0.25, color: "text.disabled" }}
+      >
+        <Iconify icon="solar:info-circle-linear" width={14} />
+      </IconButton>
+      <CustomPopover
+        open={popover.open}
+        onClose={popover.onClose}
+        arrow="top-left"
+        hiddenArrow
+        sx={{ p: 1.5, width: 400 }}
+        // The paper is what takes focus on open, so it is the named dialog.
+        slotProps={{
+          paper: {
+            role: "dialog",
+            id: dialogId,
+            "aria-labelledby": titleId,
+            "aria-modal": true,
+          },
+        }}
+      >
+        <Box>
+          <Typography
+            id={titleId}
+            variant="m3"
+            component="h2"
+            sx={{ fontWeight: 600, color: "text.primary", mb: 1 }}
+          >
+            How they fit together
+          </Typography>
+          <Box sx={{ display: "flex", alignItems: "stretch" }}>
+            {tabs.map((tab, index) => (
+              <React.Fragment key={tab}>
+                {index > 0 && (
+                  <Box
+                    aria-hidden
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      px: 0.5,
+                      color: "text.disabled",
+                    }}
+                  >
+                    <Iconify icon="solar:arrow-right-linear" width={16} />
+                  </Box>
+                )}
+                <FitTab
+                  tab={tab}
+                  projectId={projectId}
+                  isActive={tab === activeTab}
+                  locked={Boolean(denied[TAB_META[tab].feature])}
+                  onPick={pick}
+                />
+              </React.Fragment>
+            ))}
+          </Box>
+          {handOffs.length > 0 && (
+            <Box
+              component="ul"
+              aria-label="Hand-offs"
+              sx={{
+                listStyle: "none",
+                m: 0,
+                mt: 1,
+                p: 0,
+                px: 1,
+                pt: 1,
+                borderTop: "1px solid",
+                borderColor: "divider",
+                display: "flex",
+                flexWrap: "wrap",
+                columnGap: 2,
+                rowGap: 0.5,
+              }}
+            >
+              {handOffs.map(([from, to, label]) => (
+                <Box
+                  component="li"
+                  key={`${from}-${to}`}
+                  sx={{ display: "inline-flex", alignItems: "center", gap: 1 }}
+                >
+                  <Typography
+                    variant="s3"
+                    component="span"
+                    sx={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 0.5,
+                      fontWeight: 500,
+                      color: "text.primary",
+                    }}
+                  >
+                    {TAB_META[from].label}
+                    <Iconify
+                      icon="solar:arrow-right-linear"
+                      width={12}
+                      sx={{ color: "text.tertiary" }}
+                    />
+                    <Box component="span" sx={visuallyHidden}>
+                      {" to "}
+                    </Box>
+                    {TAB_META[to].label}
+                  </Typography>
+                  <Box component="span" sx={visuallyHidden}>
+                    {": "}
+                  </Box>
+                  <Typography
+                    variant="s3"
+                    component="span"
+                    sx={{ color: "text.secondary" }}
+                  >
+                    {label}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+          )}
+        </Box>
+      </CustomPopover>
+    </>
+  );
+}
+
+HubFit.propTypes = {
+  projectId: PropTypes.string,
+  activeTab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
+  tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS)))
+    .isRequired,
+  denied: PropTypes.objectOf(PropTypes.bool).isRequired,
+  onPick: PropTypes.func.isRequired,
+};
+
+// Searchable: type part of a name to narrow the list.
 function ProjectPicker({ projectId, onChange }) {
   const projects = useObserveProjectList();
   const options = projects.data ?? [];
   // A project the list does not hold (still loading, or a bad link) shows
   // the placeholder instead of an out-of-range value.
-  const value = options.some((o) => o.value === projectId) ? projectId : "";
+  const value = options.find((o) => o.value === projectId) ?? null;
   return (
-    <Select
+    <Autocomplete
       size="small"
+      options={options}
       value={value}
-      displayEmpty
+      disableClearable
+      autoHighlight
       disabled={projects.isLoading}
-      onChange={(event) => onChange(event.target.value)}
-      inputProps={{ "aria-label": "Project" }}
-      renderValue={(selected) =>
-        options.find((o) => o.value === selected)?.label ?? "Select project"
+      isOptionEqualToValue={(option, selected) =>
+        option.value === selected.value
       }
-      sx={{ minWidth: 200 }}
-    >
-      {options.map((option) => (
-        <MenuItem key={option.value} value={option.value}>
+      getOptionLabel={(option) => option.label}
+      noOptionsText={
+        projects.isError ? "Could not load projects" : "No matching project"
+      }
+      // Keyed by id: two projects may share a name.
+      renderOption={({ key, ...props }, option) => (
+        <li {...props} key={option.value}>
           {option.label}
-        </MenuItem>
-      ))}
-    </Select>
+        </li>
+      )}
+      onChange={(_event, option) => {
+        if (!option || option.value === projectId) return;
+        enqueueSnackbar(`Showing ${option.label}`, { variant: "info" });
+        onChange(option.value);
+      }}
+      renderInput={(params) => (
+        <TextField
+          {...params}
+          placeholder="Select project"
+          inputProps={{ ...params.inputProps, "aria-label": "Project" }}
+        />
+      )}
+      sx={{ width: 240 }}
+    />
   );
 }
 
@@ -73,6 +437,7 @@ export default function HubFrame({
   children,
 }) {
   const navigate = useNavigate();
+  const topicsOn = useTopicsTabEnabled();
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
   const denied = {
@@ -140,7 +505,18 @@ export default function HubFrame({
           <Box sx={{ px: 2, pt: 2, flexShrink: 0 }}>
             <PageHeader
               title="Insights"
-              info={HUB_INFO}
+              info={topicsOn ? undefined : HUB_INFO}
+              infoButton={
+                topicsOn ? (
+                  <HubFit
+                    projectId={projectId}
+                    activeTab={activeTab}
+                    tabs={tabs}
+                    denied={denied}
+                    onPick={handleTab}
+                  />
+                ) : undefined
+              }
               actions={
                 <ProjectPicker projectId={projectId} onChange={setProject} />
               }
@@ -164,6 +540,7 @@ export default function HubFrame({
                 tabKey={key}
                 label={TAB_META[key].label}
                 icon={TAB_META[key].icon}
+                tooltip={TAB_QUESTION[key]}
                 isActive={key === activeTab}
                 locked={denied[TAB_META[key].feature]}
                 onClick={handleTab}

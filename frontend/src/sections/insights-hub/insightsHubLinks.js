@@ -7,6 +7,7 @@ import { paths } from "src/routes/paths";
 // Observe copies of Ask and Insights; they do not use these links yet.
 
 export const HUB_TABS = Object.freeze({
+  TOPICS: "topics",
   ASK: "ask",
   REPORTS: "reports",
 });
@@ -17,15 +18,17 @@ export const SIMULATOR_SOURCE = "simulator";
 
 export const isHubTab = (value) => Object.values(HUB_TABS).includes(value);
 
-/** The tabs a project's hub shows, in order. */
-export const hubTabsFor = (source) =>
+/** The tabs a project's hub shows, in order. Topics needs its flag on. */
+export const hubTabsFor = (source, topics = false) =>
   source === SIMULATOR_SOURCE
     ? [HUB_TABS.ASK]
-    : [HUB_TABS.ASK, HUB_TABS.REPORTS];
+    : [...(topics ? [HUB_TABS.TOPICS] : []), HUB_TABS.ASK, HUB_TABS.REPORTS];
 
 /** The tab a project opens on when the link names none. */
-export const defaultHubTab = (source) =>
-  source === SIMULATOR_SOURCE ? HUB_TABS.ASK : HUB_TABS.REPORTS;
+// Topics where it is on, else Reports; Ask on a voice project.
+export const defaultHubTab = (source, topics = false) =>
+  hubTabsFor(source, topics).find((tab) => tab !== HUB_TABS.ASK) ??
+  HUB_TABS.ASK;
 
 /**
  * The hub path for a project and tab. Without a tab it is the project's

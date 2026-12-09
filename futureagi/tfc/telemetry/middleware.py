@@ -79,6 +79,7 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # An agent step's detail carries its raw port payloads and error message,
     # and is polled while the step runs.
     "/agent-playground/executions/*/nodes/",
+    "/tracer/instant-eval/recent/",
 )
 
 
