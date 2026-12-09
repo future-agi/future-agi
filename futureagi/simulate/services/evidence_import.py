@@ -1201,8 +1201,11 @@ def _promote_duplicates(
     With ``relink_own_repeats`` (a rejection, which keeps the import), the import's
     own repeats of a case another import's copy replaced repeat that copy from then
     on, so adding it records their sources too. A discard takes them away with the
-    import. An own repeat is never promoted: its import rejected that conversation."""
-    duplicates = (
+    import. An own repeat is never promoted: its import rejected that conversation,
+    and a later discard of the copy's import relinks it, at most, but never makes
+    it a case to draft. A repeat is relinked only to a case holding the same
+    conversation, or to the copy this promotion made the case to draft."""
+    candidates = (
         EvidenceImportCase.objects.select_for_update(of=("self",))
         .filter(duplicate_of__in=leaving)
         .exclude(evidence_import=evidence_import)
@@ -1210,6 +1213,12 @@ def _promote_duplicates(
         .select_related("evidence_import")
         .order_by("evidence_import__created_at", "position")
     )
+    duplicates, rejected_repeats = [], []
+    for case in candidates:
+        if str(case.id) in _relinked_on_reject(case.evidence_import):
+            rejected_repeats.append(case)
+        else:
+            duplicates.append(case)
     by_import = defaultdict(list)
     for case in duplicates:
         by_import[case.evidence_import_id].append(case)
@@ -1222,6 +1231,7 @@ def _promote_duplicates(
     by_departing: dict[Any, Any] = {}
     by_digest: dict[Any, Any] = {}
     replaced = set()
+    promoted = set()
     now = timezone.now()
     for preferred, group in _promotion_candidates(duplicates):
         current = held[preferred.evidence_import_id].of(
@@ -1240,12 +1250,21 @@ def _promote_duplicates(
         for case in group:
             if first is case:
                 replaced.add(str(case.duplicate_of_id))
+                promoted.add(case.id)
                 case.status = EvidenceImportCase.Status.PENDING
                 case.duplicate_of_id = None
             else:
                 case.duplicate_of_id = first.id
             case.updated_at = now
             case.save(update_fields=["status", "duplicate_of", "updated_at"])
+    # Repeats a Reject relinked stay repeats: they follow a replacement of the
+    # same conversation, or keep pointing where they did.
+    for case in rejected_repeats:
+        replacement = by_departing.get(case.duplicate_of_id)
+        if replacement is not None and _same_conversation(replacement, case, promoted):
+            case.duplicate_of_id = replacement.id
+            case.updated_at = now
+            case.save(update_fields=["duplicate_of", "updated_at"])
     if relink_own_repeats and by_departing:
         own_repeats = (
             EvidenceImportCase.objects.select_for_update(of=("self",))
@@ -1255,11 +1274,35 @@ def _promote_duplicates(
             )
             .exclude(id__in=leaving)
         )
+        relinked = []
         for case in own_repeats:
-            case.duplicate_of_id = by_departing[case.duplicate_of_id].id
+            replacement = by_departing[case.duplicate_of_id]
+            if not _same_conversation(replacement, case, promoted):
+                continue
+            case.duplicate_of_id = replacement.id
             case.updated_at = now
             case.save(update_fields=["duplicate_of", "updated_at"])
+            relinked.append(str(case.id))
+        if relinked:
+            evidence_import.refresh_from_db(using="default", fields=["selection"])
+            selection = evidence_import.selection or {}
+            evidence_import.selection = {
+                **selection,
+                _RELINKED_ON_REJECT: sorted(
+                    set(selection.get(_RELINKED_ON_REJECT, [])) | set(relinked)
+                ),
+            }
+            evidence_import.save(update_fields=["selection", "updated_at"])
     return replaced
+
+
+def _same_conversation(replacement, case, promoted) -> bool:
+    """Whether ``case`` may repeat ``replacement``: a case holding the same
+    conversation, or, with no fingerprint to compare, the copy this promotion
+    made the case to draft."""
+    if replacement.content_digest and case.content_digest:
+        return replacement.content_digest == case.content_digest
+    return replacement.id in promoted
 
 
 def add_to_suite(
@@ -1625,6 +1668,12 @@ def _locked_cases(
 
 
 _PROMOTED_ON_REJECT = "promoted_on_reject_case_ids"
+# An import's own repeats a Reject relinked to another import's copy.
+_RELINKED_ON_REJECT = "relinked_on_reject_case_ids"
+
+
+def _relinked_on_reject(evidence_import: EvidenceImport) -> set[str]:
+    return set((evidence_import.selection or {}).get(_RELINKED_ON_REJECT, []))
 
 
 def _replaced_on_reject(evidence_import: EvidenceImport) -> set[str]:

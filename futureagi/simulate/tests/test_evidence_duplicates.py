@@ -753,6 +753,120 @@ class TestReview:
             (again["id"], [SESSION]),
         ]
 
+    def _rejected_with_a_relinked_repeat(self, client, environment, project):
+        """An import's original and its same-import repeat, a later import's copy,
+        and a Reject of the original that relinked the repeat to the copy."""
+        found = {SESSION: _evidence(), OTHER: _evidence(OTHER)}
+        made = _sessions(client, environment, project, found, [SESSION, OTHER])
+        original, repeat = _stored(made)
+        again = _sessions(
+            client, environment, project, {SESSION: found[SESSION]}, [SESSION]
+        )
+        [copy] = _stored(again)
+        EvidenceImportCase.objects.filter(id=original.id).update(
+            status=EvidenceImportCase.Status.DRAFTED
+        )
+        reject_cases(
+            EvidenceImport.no_workspace_objects.get(id=made["id"]),
+            [str(original.id)],
+            reason="Not a real failure",
+        )
+        repeat.refresh_from_db()
+        assert (repeat.status, repeat.duplicate_of_id) == ("duplicate", copy.id)
+        return made, again, repeat
+
+    def test_discarding_the_copy_never_makes_a_relinked_repeat_a_case(
+        self, client, environment, project
+    ):
+        made, again, repeat = self._rejected_with_a_relinked_repeat(
+            client, environment, project
+        )
+
+        discarded = EvidenceImport.no_workspace_objects.get(id=again["id"])
+        assert discard_evidence_import(discarded) is True
+
+        repeat.refresh_from_db()
+        # Its own import rejected that conversation: it stays a repeat.
+        assert repeat.status == "duplicate"
+        cases = EvidenceImportCase.objects.filter(evidence_import_id=made["id"])
+        statuses = set(cases.values_list("status", flat=True))
+        assert statuses == {"rejected", "duplicate"}
+
+    def test_reject_relinks_no_repeat_to_another_conversation(
+        self, client, environment, project
+    ):
+        found = {SESSION: _evidence(), OTHER: _evidence(OTHER)}
+        made = _sessions(client, environment, project, found, [SESSION, OTHER])
+        original, repeat = _stored(made)
+        again = _sessions(
+            client, environment, project, {SESSION: found[SESSION]}, [SESSION]
+        )
+        [copy] = _stored(again)
+        # The copy no longer holds the repeat's conversation.
+        EvidenceImportCase.objects.filter(id=copy.id).update(
+            content_digest="another-conversation"
+        )
+        EvidenceImportCase.objects.filter(id=original.id).update(
+            status=EvidenceImportCase.Status.DRAFTED
+        )
+
+        reject_cases(
+            EvidenceImport.no_workspace_objects.get(id=made["id"]),
+            [str(original.id)],
+            reason="Not a real failure",
+        )
+
+        repeat.refresh_from_db()
+        assert (repeat.status, repeat.duplicate_of_id) == ("duplicate", original.id)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_an_undo_that_waits_for_a_reject_sees_the_copy_it_promoted(
+        self, environment, user
+    ):
+        first = _transcript_import(environment, user, "original")
+        second = _transcript_import(environment, user, "copy")
+        original = first.cases.get()
+        copy = second.cases.get()
+        assert copy.duplicate_of_id == original.id
+        first.cases.update(status=EvidenceImportCase.Status.BLOCKED)
+        # The Undo request read its import before the Reject committed.
+        stale = EvidenceImport.no_workspace_objects.get(id=first.id)
+        promoting, resume = threading.Event(), threading.Event()
+        promote = evidence_import_service._promote_duplicates
+
+        def paused(*args, **kwargs):
+            replaced = promote(*args, **kwargs)
+            promoting.set()
+            resume.wait(timeout=30)
+            return replaced
+
+        errors, refused = [], []
+        with patch.object(evidence_import_service, "_promote_duplicates", paused):
+            rejecting = _in_thread(
+                lambda: reject_cases(
+                    first, [str(original.id)], reason="Not a real failure"
+                ),
+                errors,
+            )
+            assert promoting.wait(timeout=30)
+            undoing = _in_thread(
+                lambda: unreject_cases(stale, [str(original.id)]), refused
+            )
+            # Undo waits for the environment's lock the Reject holds.
+            undoing.join(timeout=_BLOCKED)
+            resume.set()
+            rejecting.join(timeout=30)
+            undoing.join(timeout=30)
+
+        assert not errors
+        [refusal] = refused
+        assert isinstance(refusal, HostedHarnessError)
+        assert refusal.code == "case_copy_promoted"
+        original.refresh_from_db()
+        copy.refresh_from_db()
+        assert original.status == "rejected"
+        assert (copy.status, copy.duplicate_of_id) == ("pending", None)
+
     @pytest.mark.parametrize("selection", ["single", "batch", "stale_batch"])
     def test_undo_with_a_promoted_copy_changes_no_case(
         self, client, environment, user, selection

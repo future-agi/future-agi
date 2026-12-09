@@ -87,6 +87,7 @@ from simulate.serializers.evidence_import import (
     EvidenceImportDraftSerializer,
     EvidenceImportListItemSerializer,
     EvidenceImportMergeSerializer,
+    EvidenceImportRefusalSerializer,
     EvidenceImportRejectSerializer,
     EvidenceImportReviewSerializer,
     EvidenceImportRunEpochSerializer,
@@ -2541,7 +2542,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         request_serializer=EvidenceCaseIdsSerializer,
         responses={
             200: EvidenceImportReviewSerializer,
-            409: ApiErrorWithDetailsResponseSerializer,
+            409: EvidenceImportRefusalSerializer,
         },
         reject_unknown_fields=True,
         operation_id="simulate_api_harness-environments_unreject_evidence_cases",
