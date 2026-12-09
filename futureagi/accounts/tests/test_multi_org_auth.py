@@ -30,6 +30,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from model_hub.models.run_prompt import PromptTemplate
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -300,6 +301,145 @@ def test_bound_key_naming_a_sibling_workspace_stays_in_its_own(
     )
     assert response.status_code == 200
     assert response.data["default_workspace_id"] == str(ws_primary.pk)
+
+
+@pytest.mark.parametrize("named_by", ["header", "query"])
+def test_bound_key_naming_another_workspace_reads_and_writes_its_own(
+    auth_user, org_primary, ws_primary, ws_primary_staging, named_by
+):
+    """A bound key naming another workspace reads and writes in its own."""
+    own = PromptTemplate.no_workspace_objects.create(
+        name="Own prompt", organization=org_primary, workspace=ws_primary
+    )
+    other = PromptTemplate.no_workspace_objects.create(
+        name="Other prompt", organization=org_primary, workspace=ws_primary_staging
+    )
+    # The key is bound to the default workspace; each request names the other one.
+    client = _client_for(auth_user, org_primary, ws_primary, "user")
+    url = "/model-hub/prompt-templates/"
+    selection = {}
+    if named_by == "header":
+        selection["HTTP_X_WORKSPACE_ID"] = str(ws_primary_staging.pk)
+    else:
+        url = f"{url}?workspace_id={ws_primary_staging.pk}"
+
+    listed = client.get(url, **selection)
+
+    assert listed.status_code == 200, listed.data
+    listed_ids = {row["id"] for row in listed.data["results"]}
+    assert str(own.pk) in listed_ids
+    assert str(other.pk) not in listed_ids
+
+    clear_workspace_context()
+    created = client.post(url, {"name": "Key prompt"}, format="json", **selection)
+
+    assert created.status_code == 201, created.data
+    row = PromptTemplate.no_workspace_objects.get(pk=created.data["id"])
+    assert row.workspace_id == ws_primary.pk
+    staging = PromptTemplate.no_workspace_objects.filter(workspace=ws_primary_staging)
+    assert list(staging) == [other]
+
+
+def _seat(membership, workspace):
+    """Give the member of ``membership`` a Member seat in ``workspace``."""
+    WorkspaceMembership.no_workspace_objects.create(
+        workspace=workspace,
+        user=membership.user,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=membership,
+    )
+
+
+def test_system_key_selects_only_a_workspace_its_user_can_use(
+    auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    """The system key may select only a workspace its user can use."""
+    # The key's user is a Member with a seat in the key's own workspace only.
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=auth_user, organization=org_primary
+    )
+    membership.role = OrganizationRoles.MEMBER
+    membership.level = Level.MEMBER
+    membership.save()
+    _seat(membership, ws_primary)
+    client = _client_for(auth_user, org_primary, ws_primary, "system")
+    selection = {"HTTP_X_WORKSPACE_ID": str(ws_primary_staging.pk)}
+
+    response = client.get("/accounts/user-info/", **selection)
+
+    assert response.status_code == 403, response.data
+    assert response.data["code"] == "permission_denied"
+    assert response.data["detail"] == "Access denied to this workspace"
+
+    _seat(membership, ws_primary_staging)
+    response = client.get("/accounts/user-info/", **selection)
+
+    assert response.status_code == 200, response.data
+    assert response.data["default_workspace_id"] == str(ws_primary_staging.pk)
+
+
+def test_system_key_default_is_its_workspace_only_while_active(
+    auth_instance, auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    """With no selection, the system key uses its workspace only while active."""
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=org_primary, workspace=ws_primary_staging, type="system"
+    )
+    pair = {"X-Api-Key": key.api_key, "X-Secret-Key": key.secret_key}
+
+    request = _make_request(headers=dict(pair))
+    assert auth_instance.authenticate(request) == (auth_user, None)
+    assert request.workspace.pk == ws_primary_staging.pk
+
+    Workspace.no_workspace_objects.filter(pk=ws_primary_staging.pk).update(
+        is_active=False
+    )
+    clear_workspace_context()
+    request = _make_request(headers=dict(pair))
+    auth_instance.authenticate(request)
+
+    # The user's default workspace answers instead of the inactive one.
+    assert request.workspace.pk == ws_primary.pk
+
+
+@pytest.mark.parametrize("scope", ["organization", "workspace"])
+def test_leftover_selection_is_refused_outside_self_service_routes(
+    org_primary, ws_primary, scope
+):
+    """A leftover selection from someone in no organization is refused, except on
+    the routes where they manage their own account and sign-in."""
+    user = User.objects.create_user(
+        email="departed@test.com",
+        password="testpass123",
+        name="Departed",
+        organization=org_primary,
+        organization_role=OrganizationRoles.MEMBER,
+        config={},
+    )
+    # They have left the organization that their selection still names.
+    OrganizationMembership.no_workspace_objects.create(
+        user=user,
+        organization=org_primary,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=False,
+    )
+    client = _client_for(user, None, None, "session")
+    target = org_primary if scope == "organization" else ws_primary
+    selection = {f"HTTP_X_{scope.upper()}_ID": str(target.pk)}
+    assert client.get("/accounts/organizations/").status_code == 200
+
+    response = client.get("/accounts/organizations/", **selection)
+
+    assert response.status_code == 403, response.data
+    assert response.data["code"] == "tenant_selection_unavailable"
+    assert response.data["detail"] == f"Access denied to this {scope}"
+
+    response = client.get("/accounts/user-info/", **selection)
+
+    assert response.status_code == 200, response.data
+    assert response.data["requires_org_setup"] is True
 
 
 # ---------------------------------------------------------------------------
