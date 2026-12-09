@@ -227,25 +227,28 @@ class TaskRangeView(_OrsView):
 
 
 class ToolsView(_OrsView):
-    """ORS tool discovery: relays in-session when ``X-Session-ID`` is given, or serves the
-    sandbox's own cached/discovered ``ListToolsOutput`` when called before a session."""
+    """ORS tool discovery: relays in-session when ``X-Session-ID`` is ``READY``, keeps
+    ``503 starting`` while ``STARTING``, and serves the sandbox's cached/discovered
+    ``ListToolsOutput`` both sessionlessly and for ``OPEN`` sessions (which stock
+    ``openreward`` creates before calling ``GET /tools``)."""
 
     def get(self, request, env_name=None):
         fmt = request.GET.get("format")
         if _sid(request):
             session = rl_sessions.live_session(request, _sid(request))
             _session_environment(request, session, env_name)
+            playable = rl_sessions.Playable.of_session(session)
             if session.state == RlSession.State.OPEN:
-                raise HostedHarnessError(
-                    "episode_missing", "call /create first", status_code=400
+                status, content, content_type = rl_sessions.discover_tools(
+                    request, playable, fmt
                 )
+                return HttpResponse(content, status=status, content_type=content_type)
             if session.state != RlSession.State.READY:
                 return rl_sessions.starting_response()
-            name = rl_sessions.Playable.of_session(session).name
             return rl_sessions.relay(
                 session,
                 "GET",
-                f"{name}/tools",
+                f"{playable.name}/tools",
                 b"",
                 accept=request.headers.get("Accept", "*/*"),
                 query=urlencode({"format": fmt}) if fmt else "",

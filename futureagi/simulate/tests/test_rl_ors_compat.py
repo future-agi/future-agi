@@ -267,32 +267,37 @@ def test_pre_session_tools_works_for_built_lock_and_matches_in_session(
     assert _call(client, "post", "/delete_session", sid).status_code == 200
 
 
-def test_in_session_tools_preserves_open_and_starting_status(
+def test_in_session_tools_serves_open_and_preserves_starting_status(
     trainer, ors_lock, provider, monkeypatch
 ):
+    """Exact `openreward==0.1.170` call order: POST /create_session -> GET /tools with
+    X-Session-ID (OPEN) -> POST /create (STARTING keeps 503)."""
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
     sid = _open(trainer)
     open_resp = trainer.get(
         f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV
     )
-    assert open_resp.status_code == 400
-    assert open_resp.json()["error"] == "episode_missing"
+    assert open_resp.status_code == 200, open_resp.content
+    assert "say" in [t["name"] for t in open_resp.json()["tools"]]
 
+    sid_starting = _open(trainer)
     monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
     starting_create = trainer.post(
         f"{BASE}/create",
         data=json.dumps({"split": "train", "index": 0}),
         content_type="application/json",
-        HTTP_X_SESSION_ID=sid,
+        HTTP_X_SESSION_ID=sid_starting,
         HTTP_X_DEPLOYMENT=ENV,
     )
     assert starting_create.status_code == 503
 
     starting_tools = trainer.get(
-        f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV
+        f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid_starting, HTTP_X_DEPLOYMENT=ENV
     )
     assert starting_tools.status_code == 503
     assert starting_tools["X-Backend-State"] == "starting"
     assert _call(trainer, "post", "/delete_session", sid).status_code == 200
+    assert _call(trainer, "post", "/delete_session", sid_starting).status_code == 200
 
 
 def test_num_tasks_task_and_task_range_enforce_train_split(trainer, ors_lock, provider):
