@@ -38,6 +38,7 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     create_hosted_job,
     create_selected_harness_run,
+    max_executions_per_run,
     provision_scenarios,
     record_cleanup,
     register_attempt,
@@ -2333,6 +2334,8 @@ def test_selected_run_size_cap_comes_from_settings(user, workspace):
     assert refused.value.code == "run_too_large"
     assert refused.value.status_code == 400
     assert "3" in refused.value.message
+    assert "4" in refused.value.message
+    assert "select fewer scenarios" in refused.value.message
 
     with override_settings(HARNESS_MAX_EXECUTIONS_PER_RUN=4):
         run, created = create_selected_harness_run(
@@ -2343,6 +2346,11 @@ def test_selected_run_size_cap_comes_from_settings(user, workspace):
         )
     assert created is True
     assert run.test_execution.trials == 2
+
+
+def test_max_executions_per_run_reads_the_setting_with_no_fallback(settings):
+    settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 1234
+    assert max_executions_per_run() == 1234
 
 
 @pytest.mark.django_db
@@ -2408,6 +2416,171 @@ def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
     assert refused.value.code == "run_too_large"
     assert refused.value.status_code == 400
     assert "20 executions" in refused.value.message
+
+
+_E2B_PARALLEL: dict[str, object] = {
+    "HOSTED_SANDBOX_PROVIDER": "e2b",
+    "ALK_E2B_MAX_TTL_SECONDS": 1800,
+    "ALK_E2B_TEMPLATE_REFERENCE": "alk-hosted-e2b:build-1",
+    "ALK_E2B_TEMPLATE_BUILD_ID": "build-1",
+    "ALK_E2B_TEMPLATE_CPU_UNITS": 4,
+    "ALK_E2B_TEMPLATE_MEMORY_MB": 8192,
+    "ALK_E2B_TEMPLATE_DISK_GB": 10,
+    "HARNESS_RESOURCE_PROFILES": [],
+    "HARNESS_PARALLELISM_ENABLED": True,
+    "HARNESS_PARALLEL_SNAPSHOT_DIGESTS": ["build-1"],
+}
+
+
+def _authored_three_scenarios(user, workspace, key: str, parallelism: int = 1):
+    environment, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=3),
+        idempotency_key=key,
+        workspace=workspace,
+    )
+    attempt = register_attempt(
+        environment.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+    provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": "E2B lifetime suite",
+            "modality": "text",
+            "personas": [
+                {"scenario_key": "scenario-a", "name": "A", "persona": {"name": "A"}},
+                {"scenario_key": "scenario-b", "name": "B", "persona": {"name": "B"}},
+                {"scenario_key": "scenario-c", "name": "C", "persona": {"name": "C"}},
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    payload = dict(environment.payload)
+    payload["runtime"] = {**payload["runtime"], "parallelism": parallelism}
+    metadata = dict(payload.get("metadata") or {})
+    metadata["authoring_object_key"] = "harness/environments/authored.tar.gz"
+    payload["metadata"] = metadata
+    environment.payload = payload
+    environment.state = environment.State.COMPLETED
+    environment.current_stage = "completed"
+    environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+    return environment
+
+
+@pytest.mark.django_db
+def test_selected_run_duration_counts_admitted_parallel_slots(user, workspace):
+    environment = _authored_three_scenarios(
+        user, workspace, "e2b-parallel-slots-env", parallelism=4
+    )
+
+    with override_settings(**_E2B_PARALLEL):
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=["scenario-a", "scenario-b", "scenario-c"],
+                trials=7,
+                idempotency_key="overlong-parallel-e2b-run",
+            )
+
+        assert not environment.simulation_runs.exists()
+        run, created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a", "scenario-b"],
+            trials=10,
+            idempotency_key="exact-parallel-e2b-run",
+        )
+
+    assert refused.value.code == "run_too_large"
+    assert refused.value.status_code == 400
+    assert "20 executions" in refused.value.message
+    assert created is True
+    assert run.payload["runtime"]["max_duration_seconds"] == 1800
+    assert run.payload["runtime"]["parallelism"] == 4
+
+
+@pytest.mark.django_db
+def test_selected_run_parallelism_argument_counts_before_the_estimate(user, workspace):
+    environment = _authored_three_scenarios(
+        user, workspace, "e2b-parallel-arg-env", parallelism=1
+    )
+
+    with override_settings(**_E2B_PARALLEL):
+        run, created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a", "scenario-b"],
+            trials=10,
+            parallelism=4,
+            idempotency_key="parallel-arg-run",
+        )
+
+    assert created is True
+    assert run.payload["runtime"]["max_duration_seconds"] == 1800
+    assert run.payload["runtime"]["parallelism"] == 4
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "denial",
+    [
+        {"HARNESS_PARALLELISM_ENABLED": False},
+        {"HARNESS_PARALLEL_SNAPSHOT_DIGESTS": ["other-build"]},
+    ],
+)
+def test_selected_run_estimate_uses_one_slot_when_parallelism_is_not_admitted(
+    user, workspace, denial
+):
+    environment = _authored_three_scenarios(
+        user, workspace, "e2b-parallel-denied-env", parallelism=4
+    )
+
+    with override_settings(**{**_E2B_PARALLEL, **denial}):
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=["scenario-a", "scenario-b"],
+                trials=10,
+                idempotency_key="denied-parallel-run",
+            )
+
+    assert refused.value.code == "run_too_large"
+    assert refused.value.status_code == 400
+    assert "5 executions" in refused.value.message
+    assert not environment.simulation_runs.exists()
+
+
+@pytest.mark.django_db
+def test_selected_run_refuses_when_sandbox_capacity_is_unavailable(user, workspace):
+    environment = _authored_three_scenarios(
+        user, workspace, "e2b-no-capacity-env", parallelism=4
+    )
+    vapi_only_profile = [
+        {
+            "name": "p",
+            "connectors": ["vapi"],
+            "cpu_units": 4,
+            "memory_mb": 8192,
+            "disk_gb": 10,
+            "max_parallelism": 4,
+            "snapshot_name": "s",
+            "snapshot_digest": "build-1",
+        }
+    ]
+
+    with override_settings(
+        **{**_E2B_PARALLEL, "HARNESS_RESOURCE_PROFILES": vapi_only_profile}
+    ):
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=["scenario-a"],
+                trials=1,
+                idempotency_key="unavailable-capacity-run",
+            )
+
+    assert refused.value.code == "sandbox_capacity_unavailable"
+    assert refused.value.status_code == 503
+    assert not environment.simulation_runs.exists()
 
 
 def test_sandbox_preflight_answers_every_declared_field():

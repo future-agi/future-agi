@@ -78,6 +78,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
     create_selected_harness_run,
+    max_executions_per_run,
 )
 from simulate.services.hosted_harness_gateway import acquire_source_archive
 from simulate.temporal.client import (
@@ -204,7 +205,7 @@ def start_verify_change(
     target_set = set(target_keys)
     held_back = [key for key in split.held_back_keys if key in target_set]
     protected_keys = split.protected_keys[:SCENARIOS_MAX]
-    cap = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    cap = max_executions_per_run()
     all_keys = list(dict.fromkeys([*held_back, *target_keys, *protected_keys]))
     if len(all_keys) > cap:
         raise HostedHarnessError(
@@ -539,7 +540,7 @@ def start_recheck_fix_run(
             "This epoch has no scenarios to re-check.",
             status_code=422,
         )
-    cap = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+    cap = max_executions_per_run()
     if len(all_keys) > cap:
         raise HostedHarnessError(
             "fix_verify_too_many_scenarios",
@@ -887,7 +888,7 @@ def advance_verify_change(fix_run_id: str) -> bool:
         .first()
     )
     if check_run is None:
-        cap = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
+        cap = max_executions_per_run()
         all_keys = list(
             dict.fromkeys(
                 [
