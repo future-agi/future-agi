@@ -22,7 +22,10 @@ _SWEEP_BATCH_LIMIT = 200
 def seal_hosted_harness_usage(attempt_id: str) -> dict:
     """Replay one attempt's usage onto the billing rails and mark its cleanup receipt."""
     from simulate.models import HostedHarnessAttempt, HostedHarnessCleanupReceipt
-    from simulate.services.harness_usage import replay_harness_usage
+    from simulate.services.harness_usage import (
+        finalize_run_cost,
+        replay_harness_usage,
+    )
 
     attempt = HostedHarnessAttempt.no_workspace_objects.get(id=attempt_id)
     with transaction.atomic():
@@ -36,6 +39,7 @@ def seal_hosted_harness_usage(attempt_id: str) -> dict:
         details["usage_sealed_at"] = timezone.now().isoformat()
         receipt.details = details
         receipt.save(update_fields=["details", "updated_at"])
+    finalize_run_cost(attempt.job_id)
     return {"attempt_id": str(attempt.id), "sealed": True}
 
 

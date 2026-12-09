@@ -17,6 +17,7 @@ const FAKE_KEY = 'e2e-vapi-key-not-real';
 // A phone agent is saved without any provider read (provider_profile.py reads_at_connect), so it
 // gives the no-row check a row it must find in the same table and organization.
 const CONTROL_NUMBER = '+14155551234';
+const CONTROL_PROMPT = 'You answer the clinic line.';
 // PlatformConnectFlow.jsx COMMIT_MESSAGE and payload(): the body the phone form posts.
 const FORM_COMMIT_MESSAGE = 'Connected from Agents';
 // futureagi/simulate/services/provider_profile.py connect_document: the refusal and its code.
@@ -109,6 +110,7 @@ test(
         inbound: true,
         target_speaks_first: false,
         contact_number: CONTROL_NUMBER,
+        system_prompt: CONTROL_PROMPT,
       });
       await testInfo.attach('control', { contentType: 'application/json',
         body: JSON.stringify({ controlName, controlId: control.agent.id }) });

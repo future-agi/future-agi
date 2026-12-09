@@ -73,7 +73,7 @@ func (s *SSEWriter) WriteRaw(data []byte) error {
 func (s *SSEWriter) WriteError(apiErr *models.APIError) error {
 	errResp := models.ErrorResponse{
 		Error: models.ErrorDetail{
-			Message: apiErr.Message,
+			Message: models.RedactForCaller(apiErr.Message),
 			Type:    apiErr.Type,
 			Code:    apiErr.Code,
 		},

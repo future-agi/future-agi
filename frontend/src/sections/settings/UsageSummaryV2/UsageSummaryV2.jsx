@@ -34,6 +34,8 @@ import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency, fUsage } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
+import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
+import SimulationRunLimitCard from "./SimulationRunLimitCard";
 import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
 
@@ -695,6 +697,7 @@ export default function UsageSummaryV2() {
     await queryClient.invalidateQueries({
       queryKey: ["v2-workspace-breakdown"],
     });
+    await queryClient.invalidateQueries({ queryKey: runPolicyKey });
     setIsRefreshing(false);
   }, [queryClient]);
 
@@ -993,6 +996,9 @@ export default function UsageSummaryV2() {
           />
         </Section>
       )}
+
+      {/* ── Simulation Per-Run Credit Limit ── */}
+      <SimulationRunLimitCard />
 
       {/* ── Dimension Detail (chart + workspace breakdown) ── */}
       {overview?.dimensions?.length > 0 && (

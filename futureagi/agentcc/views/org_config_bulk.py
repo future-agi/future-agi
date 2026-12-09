@@ -1,4 +1,9 @@
+from typing import NamedTuple
+from uuid import UUID
+
 import structlog
+from django.core.cache import caches
+from django_redis.cache import RedisCache
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
@@ -10,11 +15,91 @@ from agentcc.serializers.contracts import (
     AgentccErrorResponseSerializer,
     OrgConfigBulkResponseSerializer,
 )
-from agentcc.services.config_push import _build_payload
+from agentcc.services.config_push import (
+    BULK_RESULT_MAX_BYTES,
+    OrgPayloadUnbuildable,
+    _build_payload,
+    error_log_fields,
+    log_org_config_unbuilt,
+    remember_last_bulk_unbuilt,
+    rendered_org_payload,
+    unbuilt_reason,
+)
 from tfc.routers import uses_db
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+_WARNING_TTL = 3600
+
+
+class _Unbuilt(NamedTuple):
+    org_id: str
+    row_id: UUID
+    version: int
+    reason: str
+    error_fields: dict[str, object]
+
+    @classmethod
+    def from_error(cls, org_id, row_id, version, exc):
+        # Keep only the log fields, not the traceback and its config payload.
+        return cls(org_id, row_id, version, unbuilt_reason(exc), error_log_fields(exc))
+
+    @property
+    def warning_key(self) -> str:
+        return (
+            f"agentcc:org_config_bulk:warn:{self.org_id}:{self.row_id}:"
+            f"{self.version}:{self.reason}"
+        )
+
+
+def _claim_warnings(unbuilt: list[_Unbuilt]) -> list[bool]:
+    backend = caches["default"]
+    if isinstance(backend, RedisCache):
+        client = backend.client.get_client(write=True)
+        with client.pipeline(transaction=False) as pipe:
+            for row in unbuilt:
+                key = backend.make_key(row.warning_key)
+                pipe.set(key, 1, nx=True, ex=_WARNING_TTL)
+            replies = pipe.execute()
+        # redis-py returns True for OK and None for an existing NX key. Do
+        # not suppress any warnings until the whole reply is accounted for.
+        if (
+            not isinstance(replies, (list, tuple))
+            or len(replies) != len(unbuilt)
+            or any(reply is not True and reply is not None for reply in replies)
+        ):
+            raise ValueError("Unexpected SET NX replies")
+        return [reply is True for reply in replies]
+
+    claims = [backend.add(row.warning_key, 1, timeout=_WARNING_TTL) for row in unbuilt]
+    if not all(isinstance(claim, bool) for claim in claims):
+        raise ValueError("Unexpected cache.add reply")
+    return claims
+
+
+def _record_and_warn_unbuilt(unbuilt: list[_Unbuilt]) -> list[str]:
+    skipped = sorted(row.org_id for row in unbuilt)
+    try:
+        claims = _claim_warnings(unbuilt) if unbuilt else []
+    except Exception:  # noqa: BLE001 - a cache failure must not hide an unbuilt org
+        claims = None
+
+    # Claim first so marker writes cannot evict this sync's last-unbuilt record.
+    # Replace the record even if there were no omissions or the claims failed.
+    recorded = remember_last_bulk_unbuilt(skipped)
+    if not recorded or claims is None:
+        logger.warning(
+            "org_config_bulk_warning_cache_failed", skipped_count=len(unbuilt)
+        )
+        claims = [True] * len(unbuilt)
+
+    for row, claimed in zip(unbuilt, claims, strict=True):
+        if claimed:
+            log_org_config_unbuilt(
+                row.org_id, row.reason, version=row.version, **row.error_fields
+            )
+    return skipped
 
 
 class OrgConfigBulkView(APIView):
@@ -47,29 +132,48 @@ class OrgConfigBulkView(APIView):
                 )
                 .filter(is_active=True, deleted=False)
                 .select_related("organization")
+                .order_by("organization_id")
             )
 
-            result = {}
-            skipped = []
+            unbuilt = []
+            built = []
             for cfg in configs:
                 org_id = str(cfg.organization_id)
                 try:
-                    result[org_id] = _build_payload(org_id, cfg)
-                except Exception as e:
-                    # One org's payload must not fail the response for every
-                    # org. The gateway drops an org that is absent from both
-                    # result and unbuilt_org_ids, so naming it here keeps its
-                    # last good config. Saves are validated before a version
-                    # becomes active, so this path is for a payload that stops
-                    # building for another reason.
-                    skipped.append(org_id)
-                    logger.warning(
-                        "org_config_bulk_org_skipped",
-                        org_id=org_id,
-                        version=cfg.version,
-                        error=str(e),
-                    )
+                    payload = _build_payload(org_id, cfg)
+                    # Rendered here as the response renders it, so a payload
+                    # the gateway cannot read (a number that is not finite or
+                    # out of its range, text that is not valid UTF-8), or one
+                    # over the per-org size limit, fails this org only, not
+                    # the response for every org.
+                    size = len(rendered_org_payload(payload)) + len(org_id) + 4
+                except Exception as e:  # noqa: BLE001 - one org never fails the sync
+                    unbuilt.append(_Unbuilt.from_error(org_id, cfg.pk, cfg.version, e))
+                    continue
+                built.append((size, org_id, cfg.pk, cfg.version, payload))
 
+            # The gateway decodes none of a response over its read limit, so
+            # the orgs the budget has no room for are left out. It is filled
+            # smallest first (org id between equal sizes): an org is only
+            # ever left out for orgs no larger than itself, so the ones left
+            # out are the largest, not the ones whose ids sort last.
+            result = {}
+            result_bytes = 0
+            for size, org_id, row_id, version, payload in sorted(
+                built, key=lambda item: item[:2]
+            ):
+                if result_bytes + size > BULK_RESULT_MAX_BYTES:
+                    unbuilt.append(
+                        _Unbuilt.from_error(
+                            org_id, row_id, version, OrgPayloadUnbuildable("too_large")
+                        )
+                    )
+                    continue
+                result[org_id] = payload
+                result_bytes += size
+
+            # The gateway needs every unbuilt ID, even when its warning is quiet.
+            skipped = _record_and_warn_unbuilt(unbuilt)
             if skipped:
                 logger.error(
                     "org_config_bulk_partial",
@@ -81,5 +185,7 @@ class OrgConfigBulkView(APIView):
             response.data["unbuilt_org_ids"] = skipped
             return response
         except Exception as e:
-            logger.exception("org_config_bulk_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            logger.warning("org_config_bulk_error", **error_log_fields(e))
+            return self._gm.bad_request(
+                f"Org configs could not be listed ({type(e).__name__})."
+            )

@@ -112,12 +112,15 @@ class TraceErrorAnalysisView(APIView):
             workspace = getattr(request, "workspace", None)
             workspace_id = workspace.id if workspace else None
 
-            analysis = self.db.get_analysis_by_trace_id(
-                trace_id,
-                (
-                    getattr(request, "organization", None) or request.user.organization
-                ).id,
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            project_ids = self.db.get_analysis_project_ids(
+                organization.id if organization else None,
                 workspace_id=workspace_id,
+            )
+            analysis = self.db.get_analysis_by_trace_id(
+                trace_id, project_ids=project_ids
             )
 
             if not analysis:

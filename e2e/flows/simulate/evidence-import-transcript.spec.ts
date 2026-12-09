@@ -2,6 +2,7 @@ import type { Page, Request } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { seedEnvironment } from '../../lib/environment-seed';
 
 // Coverage this flow does not claim, and what covers it instead:
@@ -97,7 +98,7 @@ test(
     // Seeding + eight UI_READY browser steps (tab, drawer, refusal, back, create, drafting,
     // strip, review).
     test.setTimeout(300_000);
-    const suffix = `${testInfo.workerIndex}-${[...String(Date.now())].join('_')}`;
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const ask = `e2e-ask-${suffix}`;
     const email = `e2e-${suffix}@example.com`;
     const name = `e2e-sim4-${suffix}`;

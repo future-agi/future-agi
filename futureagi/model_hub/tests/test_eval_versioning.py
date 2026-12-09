@@ -504,7 +504,7 @@ class TestDraftPublishLifecycle:
     - /update/ keystrokes mutate live row only (no versions)
     - /update/ with publish=true creates V1 lazily
     - Re-publish is idempotent
-    - Post-publish updates do not create new versions
+    - Post-publish draft keystroke updates (is_draft=true) do not create new versions
     For each eval_type the FE supports.
     """
 
@@ -618,12 +618,12 @@ class TestDraftPublishLifecycle:
         auth_client.put(_update_url(template_id), {"publish": True}, format="json")
         auth_client.put(
             _update_url(template_id),
-            {"instructions": "Evaluate {{x}} carefully"},
+            {"instructions": "Evaluate {{x}} carefully", "is_draft": True},
             format="json",
         )
         auth_client.put(
             _update_url(template_id),
-            {"instructions": "Evaluate {{x}} carefully and twice"},
+            {"instructions": "Evaluate {{x}} carefully and twice", "is_draft": True},
             format="json",
         )
         assert (
@@ -1889,6 +1889,13 @@ class TestMaybePinNewVersion:
         )
         uem.save()
         assert uem.pinned_version_id != v1.id
+        # On a versionless template, the first column edit seeds the row's
+        # default version (version 1) before pinning the two column edits as
+        # versions 2 (local `v1`) and 3.
+        count_before_switch = EvalTemplateVersion.objects.filter(
+            eval_template=user_template
+        ).count()
+        assert count_before_switch == 3
 
         # Simulate "switch back to v1 with no changes": set v1 as baseline, send v1's config
         uem.pinned_version = v1
@@ -1903,7 +1910,7 @@ class TestMaybePinNewVersion:
         version_count = EvalTemplateVersion.objects.filter(
             eval_template=user_template
         ).count()
-        assert version_count == 2, (
+        assert version_count == count_before_switch, (
             f"No new version should be created, found {version_count}"
         )
 
