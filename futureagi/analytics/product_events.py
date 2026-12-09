@@ -132,7 +132,8 @@ class ProductEventTracker:
         return self.posthog.client
 
     def _is_enabled(self) -> bool:
-        return self.client is not None
+        # The tracker's check includes a self-hosted install's off switch.
+        return self.posthog.is_enabled
 
     def reset_profile_cache(self) -> None:
         """Forget which profiles events have written (for tests)."""
@@ -158,9 +159,9 @@ class ProductEventTracker:
         user's distinct id. Without a user nothing is written (and the group
         is not remembered as written, so a later event with a user still
         writes it)."""
-        client = self.client
-        if client is None or user_id is None:
+        if not self._is_enabled() or user_id is None:
             return
+        client = self.client
         try:
             client.group_identify(
                 group_type=ORGANIZATION_GROUP,

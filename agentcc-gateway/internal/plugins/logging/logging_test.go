@@ -270,6 +270,55 @@ func TestBuildRecord_GenericError(t *testing.T) {
 	}
 }
 
+// A provider's error text can quote the request's provider key; the request
+// log records the message without it.
+func TestBuildRecord_ErrorMessageOmitsProviderKey(t *testing.T) {
+	ownKey := "org-provider-credential-" + strings.Repeat("6", 16)
+	shapedKey := "sk-proj-" + strings.Repeat("Lm4", 12)
+
+	for name, err := range map[string]error{
+		"api error": &models.APIError{Status: 401, Code: "provider_authentication_error", Message: "invalid key " + ownKey + " or " + shapedKey},
+		"plain":     errors.New("invalid key " + ownKey + " or " + shapedKey),
+	} {
+		rc := newRC()
+		rc.AddLogSecrets(ownKey)
+		rc.Errors = []error{err}
+
+		rec := buildRecord(rc, enabledCfg())
+
+		if strings.Contains(rec.ErrorMessage, ownKey) || strings.Contains(rec.ErrorMessage, shapedKey) {
+			t.Errorf("%s: the provider key reached the request log", name)
+		}
+		if !strings.Contains(rec.ErrorMessage, "invalid key") {
+			t.Errorf("%s: the request log lost the error detail", name)
+		}
+	}
+}
+
+// A configured provider's key, registered for the gateway rather than on the
+// request, is left out of the request log too.
+func TestBuildRecord_ErrorMessageOmitsConfiguredKey(t *testing.T) {
+	configKey := "record-config-credential-" + strings.Repeat("6", 16)
+	models.AddConfigSecrets(configKey)
+
+	for name, err := range map[string]error{
+		"api error": &models.APIError{Status: 401, Code: "provider_authentication_error", Message: "invalid key " + configKey},
+		"plain":     errors.New("invalid key " + configKey),
+	} {
+		rc := newRC()
+		rc.Errors = []error{err}
+
+		rec := buildRecord(rc, enabledCfg())
+
+		if strings.Contains(rec.ErrorMessage, configKey) {
+			t.Errorf("%s: the configured key reached the request log", name)
+		}
+		if !strings.Contains(rec.ErrorMessage, "invalid key") {
+			t.Errorf("%s: the request log lost the error detail", name)
+		}
+	}
+}
+
 func TestBuildRecord_Timeout(t *testing.T) {
 	rc := newRC()
 	rc.Flags.Timeout = true

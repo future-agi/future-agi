@@ -110,3 +110,19 @@ def raise_if_evaluation_denied(result):
     denial = result.get("denial")
     if isinstance(denial, dict):
         raise EvaluationDenied(denial["message"], code=denial["code"], details=denial)
+
+
+class NothingMeasured(EvaluationDenied):
+    """A run whose whole dataset was refused before anything was sent.
+
+    Each row's refusal is a not-measured row, not an error. Only when the
+    baseline measured no row at all does the run stop, with the row
+    refusal's code and message, and it is not retried: every retry would be
+    refused the same way.
+    """
+
+    def __init__(self, message, *, code):
+        super().__init__(message, code=code)
+
+    def _response(self, general_methods):
+        return general_methods.bad_request(str(self))

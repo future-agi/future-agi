@@ -30,6 +30,26 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
   deleteHarnessEnvironment: vi.fn(),
 }));
 
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useHarnessReleases: () => ({ data: [], isLoading: false, error: null }),
+  useHarnessCatalogue: () => ({
+    data: { results: [], total: 0, filtered_total: 0, facets: {} },
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+  useRecordCatalogueInterest: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useAddCatalogueOpenEnvironment: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+}));
+
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   ...(await importOriginal()),
   trackEvent: vi.fn(),
@@ -147,7 +167,7 @@ describe("EnvironmentsHome", () => {
     expect(screen.queryByText("Connect your agent")).toBeNull();
   });
 
-  it("opens the drawer from the empty list's Build an environment button", async () => {
+  it("renders the Build environment catalog inline when empty and hides both build buttons", async () => {
     const user = userEvent.setup();
     listHarnessEnvironments.mockResolvedValue({
       ...HARNESS_ENVS,
@@ -156,11 +176,25 @@ describe("EnvironmentsHome", () => {
     });
     renderHome("/dashboard/simulate/environments?tab=my-environments");
 
+    const fromCodeRow = await screen.findByRole("listitem", {
+      name: "Build from code",
+    });
+    expect(fromCodeRow).toBeInTheDocument();
+    expect(screen.getByText("Connect your agent")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Build from scratch" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Build environment" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Build an environment" }),
+    ).toBeNull();
+
     await user.click(
-      await screen.findByRole("button", { name: "Build an environment" }),
+      within(fromCodeRow).getByRole("button", { name: "Open setup" }),
     );
-    expect(await screen.findByText("Connect your agent")).toBeInTheDocument();
-    expect(lastSearch).toBe("?tab=my-environments&build=");
+    expect(lastSearch).toBe("?tab=my-environments&build=from-code");
   });
 
   it("switches tabs and writes the choice to the url", async () => {
@@ -183,7 +217,7 @@ describe("EnvironmentsHome", () => {
       renderHome(`/dashboard/simulate/environments?tab=${tab}`);
 
       await user.click(
-        screen.getByRole("button", { name: "Build environment" }),
+        await screen.findByRole("button", { name: "Build environment" }),
       );
       expect(await screen.findByText("Connect your agent")).toBeInTheDocument();
       expect(lastSearch).toBe(`?tab=${tab}&build=`);
@@ -279,5 +313,31 @@ describe("EnvironmentsHome", () => {
     renderHome("/dashboard/simulate/environments");
     const tab = screen.getByRole("tab", { name: /^My environments/ });
     expect(await within(tab).findByText("1")).toBeInTheDocument();
+  });
+
+  it("opens the Catalogue inside the SideDrawer over EnvironmentsHome on ?view=worlds and clears params on close", async () => {
+    const user = userEvent.setup();
+    renderHome(
+      "/dashboard/simulate/environments?tab=personas&view=worlds&source=open_environments",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Catalogue" }),
+    ).toBeInTheDocument();
+    expect(
+      document.querySelector(
+        '.MuiDrawer-paper [data-catalogue-surface="drawer"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      screen.getByRole("tab", { name: "Personas", hidden: true }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(lastSearch).toBe("?tab=personas");
+    expect(screen.getByRole("tab", { name: "Personas" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 });

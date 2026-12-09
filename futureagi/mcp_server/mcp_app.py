@@ -14,6 +14,8 @@ from contextvars import ContextVar
 import structlog
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db.models import Q
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -80,8 +82,12 @@ class APIKeyExpired(Exception):
     """The key pair matched a key whose ``expires_at`` has passed."""
 
 
+class WorkspaceDenied(Exception):
+    """The key has no usable workspace for this request."""
+
+
 def _authenticate_and_set_context(
-    api_key: str, secret_key: str
+    api_key: str, secret_key: str, workspace_id: str | None = None
 ) -> MCPRequestContext | None:
     """Authenticate via API key and set per-request context.
 
@@ -130,6 +136,12 @@ def _authenticate_and_set_context(
             "mcp_auth_coding_agent_key_refused", org=str(org_api_key.organization)
         )
         return None
+    # An RL trainer's key may call only the RL front door.
+    if org_api_key.type == "rl_trainer":
+        logger.warning(
+            "mcp_auth_rl_trainer_key_refused", org=str(org_api_key.organization)
+        )
+        return None
 
     # A system key acts as its organization's earliest linked user and is refused
     # if that user is deactivated or not an active member; it never acts as a later
@@ -147,7 +159,8 @@ def _authenticate_and_set_context(
     # A user who is no longer a member of the key's organization is refused
     # the same way, as the OAuth entry does.
     organization = org_api_key.organization
-    if user.get_membership_level(organization) is None:
+    membership = user.get_membership(organization)
+    if organization is None or membership is None:
         logger.warning(
             "mcp_auth_not_a_member",
             key_type=org_api_key.type,
@@ -156,12 +169,35 @@ def _authenticate_and_set_context(
         )
         return None
 
-    workspace = (
-        org_api_key.workspace
-        or Workspace.objects.all()
-        .filter(organization=organization, is_default=True, is_active=True)
-        .first()
-    )
+    workspace = org_api_key.workspace
+    if workspace is not None:
+        if workspace.organization_id != organization.id or workspace.deleted:
+            raise WorkspaceDenied
+    else:
+        workspaces = Workspace.objects.filter(organization=organization, is_active=True)
+        if not user.has_global_workspace_access(organization):
+            workspaces = workspaces.filter(
+                Q(memberships__organization_membership=membership)
+                | Q(memberships__organization_membership__isnull=True),
+                memberships__user=user,
+                memberships__is_active=True,
+                memberships__deleted=False,
+            )
+        elif not workspace_id:
+            workspaces = workspaces.filter(is_default=True)
+
+        if workspace_id:
+            try:
+                workspace = workspaces.filter(pk=workspace_id).first()
+            except (ValueError, ValidationError):
+                workspace = None
+        else:
+            # Prefer the default when it is accessible; otherwise use the
+            # member's first active workspace, without creating a membership.
+            workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
+        if workspace is None:
+            logger.warning("mcp_auth_workspace_denied", org=str(organization))
+            raise WorkspaceDenied
 
     return _bind_context(
         MCPRequestContext(
@@ -630,8 +666,16 @@ async def _mcp_streamable_with_auth(scope, receive, send):
 
         try:
             context = await sync_to_async(_authenticate_and_set_context)(
-                api_key, secret_key
+                api_key, secret_key, headers_str.get("x-workspace-id") or None
             )
+        except WorkspaceDenied:
+            response = StarletteResponse(
+                content='{"error":"access_denied","error_description":"Access denied to this workspace"}',
+                status_code=403,
+                headers={"Content-Type": "application/json"},
+            )
+            await response(scope, receive, send)
+            return
         except APIKeyExpired:
             response = StarletteResponse(
                 content=json.dumps(

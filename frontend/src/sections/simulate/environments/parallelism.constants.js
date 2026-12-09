@@ -7,6 +7,9 @@
 // Offering 5-8 was offering a guaranteed 400.
 export const MAX_PARALLELISM = 4;
 
+export const isParallelismOverLimit = (value) =>
+  Number(value) > MAX_PARALLELISM;
+
 export const clampParallelism = (value) =>
   Math.min(MAX_PARALLELISM, Math.max(1, Math.trunc(Number(value) || 1)));
 

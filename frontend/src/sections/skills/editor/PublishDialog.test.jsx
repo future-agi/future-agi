@@ -389,7 +389,7 @@ it('keeps production visible but unavailable while a credential warning is open'
 });
 
 describe('UXF-09: the label rule beside the label choice', () => {
-  const RULE = "Production is a protected label: only workspace admins can move it, and automation can't.";
+  const RULE = "Production is a protected label: only workspace or organization admins can move it, and automation can't.";
   it("states the skill's current rule for a member, with no Change rules link", async () => {
     const member = { ...skill, protectedLabelNames: ['production'], permissions: { canManageLabelProtection: false, canRunTests: true } };
     api.currentSkill = member;
@@ -418,14 +418,14 @@ describe('UXF-09: the label rule beside the label choice', () => {
   it('uses the server copy of the rules over the dialog prop', () => {
     api.currentSkill = { ...skill, protectedLabelNames: ['staging'] };
     renderDialog();
-    expect(screen.getByText("Staging is a protected label: only workspace admins can move it, and automation can't.")).toBeInTheDocument();
+    expect(screen.getByText("Staging is a protected label: only workspace or organization admins can move it, and automation can't.")).toBeInTheDocument();
     expect(screen.queryByText(RULE)).not.toBeInTheDocument();
   });
 });
 
 // UXF-09 / UXF-11: the rule note and what each label choice does are shown before any tick.
 describe('release label choices before ticking', () => {
-  const RULE = "Production is a protected label: only workspace admins can move it, and automation can't.";
+  const RULE = "Production is a protected label: only workspace or organization admins can move it, and automation can't.";
   it('shows the rule and each choice\'s effect with nothing ticked, and keeps the checkbox names', async () => {
     const admin = { ...skill, latestVersion: 2, labels: [{ name: 'production', version: 2, canMove: true }], protectedLabelNames: ['production'], permissions: { canManageLabelProtection: true, canRunTests: true } };
     api.currentSkill = admin;

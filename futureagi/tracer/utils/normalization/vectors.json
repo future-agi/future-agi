@@ -270,5 +270,330 @@
       "fi.span.kind": "INTERNAL",
       "fi.observation.category": "timing"
     }
+  },
+  {
+    "name": "anthropic-12.56.0-runner",
+    "scope": {
+      "name": "com.anthropic.sdk.csharp",
+      "version": "12.56.0"
+    },
+    "attributes": {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.request.model": "claude-test",
+      "gen_ai.conversation.id": "native-session"
+    },
+    "expected": {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.request.model": "claude-test",
+      "gen_ai.conversation.id": "native-session",
+      "fi.normalization.profile": "anthropic-csharp-native-12.56-13.3",
+      "fi.span.kind": "AGENT",
+      "fi.source.operation": "invoke_agent",
+      "session.id": "native-session"
+    }
+  },
+  {
+    "name": "anthropic-13.3.0-runner",
+    "scope": {
+      "name": "com.anthropic.sdk.csharp",
+      "version": "13.3.0"
+    },
+    "attributes": {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.request.model": "claude-test",
+      "gen_ai.conversation.id": "native-session"
+    },
+    "expected": {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.request.model": "claude-test",
+      "gen_ai.conversation.id": "native-session",
+      "fi.normalization.profile": "anthropic-csharp-native-12.56-13.3",
+      "fi.span.kind": "AGENT",
+      "fi.source.operation": "invoke_agent",
+      "session.id": "native-session"
+    }
+  },
+  {
+    "name": "com.anthropic.sdk.csharp-13.3.1-unqualified",
+    "scope": {
+      "name": "com.anthropic.sdk.csharp",
+      "version": "13.3.1"
+    },
+    "attributes": {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.conversation.id": "unqualified"
+    },
+    "expected": {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.conversation.id": "unqualified"
+    }
+  },
+  {
+    "name": "ordinary-13.3.0-unqualified",
+    "scope": {
+      "name": "ordinary",
+      "version": "13.3.0"
+    },
+    "attributes": {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.conversation.id": "unqualified"
+    },
+    "expected": {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.conversation.id": "unqualified"
+    }
+  },
+  {
+    "name": "anthropic-present-session-''",
+    "scope": {
+      "name": "com.anthropic.sdk.csharp",
+      "version": "13.3.0"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": ""
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "",
+      "fi.normalization.profile": "anthropic-csharp-native-12.56-13.3"
+    }
+  },
+  {
+    "name": "anthropic-present-session-0",
+    "scope": {
+      "name": "com.anthropic.sdk.csharp",
+      "version": "13.3.0"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": 0
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": 0,
+      "fi.normalization.profile": "anthropic-csharp-native-12.56-13.3"
+    }
+  },
+  {
+    "name": "anthropic-present-session-False",
+    "scope": {
+      "name": "com.anthropic.sdk.csharp",
+      "version": "13.3.0"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": false
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": false,
+      "fi.normalization.profile": "anthropic-csharp-native-12.56-13.3"
+    }
+  },
+  {
+    "name": "anthropic-null-session-falls-back",
+    "scope": {
+      "name": "com.anthropic.sdk.csharp",
+      "version": "13.3.0"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": null
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "anthropic-csharp-native-12.56-13.3"
+    }
+  },
+  {
+    "name": "github-copilot-cli-1.0.98-empty-session-falls-back",
+    "scope": {
+      "name": "github.copilot",
+      "version": "1.0.98"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": ""
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "github-copilot-cli-1.0.98"
+    }
+  },
+  {
+    "name": "github-copilot-cli-1.0.98-zero-session-falls-back",
+    "scope": {
+      "name": "github.copilot",
+      "version": "1.0.98"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": 0
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "github-copilot-cli-1.0.98"
+    }
+  },
+  {
+    "name": "github-copilot-cli-1.0.98-false-session-falls-back",
+    "scope": {
+      "name": "github.copilot",
+      "version": "1.0.98"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": false
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "github-copilot-cli-1.0.98"
+    }
+  },
+  {
+    "name": "github-copilot-native-1.0.100-1-and-1.0.106-empty-session-falls-back",
+    "scope": {
+      "name": "github.copilot",
+      "version": "1.0.100-1"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": ""
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "github-copilot-native-1.0.100-1-and-1.0.106"
+    }
+  },
+  {
+    "name": "github-copilot-native-1.0.100-1-and-1.0.106-zero-session-falls-back",
+    "scope": {
+      "name": "github.copilot",
+      "version": "1.0.100-1"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": 0
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "github-copilot-native-1.0.100-1-and-1.0.106"
+    }
+  },
+  {
+    "name": "github-copilot-native-1.0.100-1-and-1.0.106-false-session-falls-back",
+    "scope": {
+      "name": "github.copilot",
+      "version": "1.0.100-1"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": false
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "github-copilot-native-1.0.100-1-and-1.0.106"
+    }
+  },
+  {
+    "name": "vscode-agent-host-unversioned-empty-session-falls-back",
+    "scope": {
+      "name": "vscode.agent-host"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": ""
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "vscode-agent-host-unversioned"
+    }
+  },
+  {
+    "name": "vscode-agent-host-unversioned-zero-session-falls-back",
+    "scope": {
+      "name": "vscode.agent-host"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": 0
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "vscode-agent-host-unversioned"
+    }
+  },
+  {
+    "name": "vscode-agent-host-unversioned-false-session-falls-back",
+    "scope": {
+      "name": "vscode.agent-host"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": false
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "vscode-agent-host-unversioned"
+    }
+  },
+  {
+    "name": "gemini-cli-tracer-v1-empty-session-falls-back",
+    "scope": {
+      "name": "gemini-cli",
+      "version": "v1"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": ""
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "gemini-cli-tracer-v1"
+    }
+  },
+  {
+    "name": "gemini-cli-tracer-v1-zero-session-falls-back",
+    "scope": {
+      "name": "gemini-cli",
+      "version": "v1"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": 0
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "gemini-cli-tracer-v1"
+    }
+  },
+  {
+    "name": "gemini-cli-tracer-v1-false-session-falls-back",
+    "scope": {
+      "name": "gemini-cli",
+      "version": "v1"
+    },
+    "attributes": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": false
+    },
+    "expected": {
+      "gen_ai.conversation.id": "fallback",
+      "session.id": "fallback",
+      "fi.normalization.profile": "gemini-cli-tracer-v1"
+    }
   }
 ]

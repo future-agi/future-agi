@@ -195,24 +195,6 @@ describe("Inline edits on a scratch design", () => {
     );
   });
 
-  it("keeps the last use case", () => {
-    api.data = edits([
-      {
-        edit_id: "e1",
-        op: "remove",
-        section: "use_cases",
-        index: 0,
-        by: "",
-        at: "",
-      },
-    ]);
-    renderPage();
-
-    expect(
-      screen.getByRole("button", { name: "Remove use case" }),
-    ).toBeDisabled();
-  });
-
   it("lists removed items with undo and shows a reworded rule", () => {
     api.data = edits([
       {

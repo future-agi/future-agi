@@ -80,12 +80,14 @@ const pagesOf = (active, broken = null) => {
 };
 
 const render = () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  client.setQueryData(["agents", "connect", "availability"], {
+    reading_enabled: true,
+  });
   baseRender(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <ReadyEnvironmentPanel item={{ world, initialTab: "start" }} />
     </QueryClientProvider>,
   );

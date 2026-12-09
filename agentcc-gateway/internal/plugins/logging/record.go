@@ -162,7 +162,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		var apiErr *models.APIError
 		if errors.As(lastErr, &apiErr) {
 			rec.StatusCode = apiErr.Status
-			rec.ErrorMessage = apiErr.Message
+			rec.ErrorMessage = rc.RedactForLog(apiErr.Message)
 			rec.ErrorCode = apiErr.Code
 			if rc.EndpointType == "decision" {
 				// A vendor's error text can quote the decision's content back;
@@ -173,7 +173,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 			if rec.StatusCode == 0 {
 				rec.StatusCode = 500
 			}
-			rec.ErrorMessage = lastErr.Error()
+			rec.ErrorMessage = rc.RedactForLog(lastErr.Error())
 		}
 	}
 
