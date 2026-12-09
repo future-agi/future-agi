@@ -24,6 +24,7 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import { DataTable, DataTablePagination } from "src/components/data-table";
+import AgentTypeFilter from "src/components/scenarios/AgentTypeFilter";
 import { ShowComponent } from "src/components/show";
 import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 
@@ -269,6 +270,7 @@ const RunTestsContent = ({
   const queryClient = useQueryClient();
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [agentType, setAgentType] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [testToDelete, setTestToDelete] = useState(null);
@@ -332,12 +334,20 @@ const RunTestsContent = ({
       search: debouncedSearchQuery,
       simulation_type: simulationType,
       summary: true,
+      ...(agentType && { agent_type: agentType }),
     };
     if (simulationType === SIMULATION_TYPE.PROMPT && promptTemplateId) {
       params.prompt_template_id = promptTemplateId;
     }
     return params;
-  }, [page, pageSize, debouncedSearchQuery, simulationType, promptTemplateId]);
+  }, [
+    page,
+    pageSize,
+    debouncedSearchQuery,
+    simulationType,
+    promptTemplateId,
+    agentType,
+  ]);
 
   const { isPending, data } = useQuery({
     queryKey: [
@@ -347,6 +357,7 @@ const RunTestsContent = ({
       page,
       pageSize,
       debouncedSearchQuery,
+      agentType,
     ],
     queryFn: () => axios.get(endpoints.runTests.list, { params: queryParams }),
     select: (d) => d.data,
@@ -357,8 +368,10 @@ const RunTestsContent = ({
   const total = data?.count ?? 0;
   const hasData = items.length > 0;
 
-  const showEmptyScreen =
-    !isPending && data && total === 0 && debouncedSearchQuery === "";
+  const hasFilters = Boolean(debouncedSearchQuery || agentType);
+  const showEmptyScreen = !isPending && data && total === 0 && !hasFilters;
+  // Every prompt simulation is Chat, so a type filter adds nothing there.
+  const showAgentTypeFilter = simulationType !== SIMULATION_TYPE.PROMPT;
 
   const canManage =
     RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role] &&
@@ -580,34 +593,52 @@ const RunTestsContent = ({
           />
         ) : (
           <>
-            {/* Search + create */}
             <Box
               sx={{
                 display: "flex",
+                flexWrap: "wrap",
                 justifyContent: "space-between",
                 alignItems: "center",
                 gap: 2,
               }}
             >
               <ShowComponent condition={showSearch}>
-                <FormSearchField
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setPage(0);
-                  }}
-                  size="small"
-                  placeholder="Search"
+                <Box
                   sx={{
-                    minWidth: "250px",
-                    "& .MuiOutlinedInput-root": { height: "30px" },
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 1,
                   }}
-                />
+                >
+                  <FormSearchField
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setPage(0);
+                    }}
+                    size="small"
+                    placeholder="Search"
+                    sx={{
+                      minWidth: "250px",
+                      "& .MuiOutlinedInput-root": { height: "30px" },
+                    }}
+                  />
+                  <ShowComponent condition={showAgentTypeFilter}>
+                    <AgentTypeFilter
+                      value={agentType}
+                      onChange={(value) => {
+                        setAgentType(value);
+                        setPage(0);
+                      }}
+                    />
+                  </ShowComponent>
+                </Box>
               </ShowComponent>
               <ShowComponent condition={!showSearch}>
                 <Box />
               </ShowComponent>
-              <ShowComponent condition={hasData || debouncedSearchQuery !== ""}>
+              <ShowComponent condition={hasData || hasFilters}>
                 <Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}>
                   <ShowComponent condition={showHeader}>
                     <Button

@@ -12,6 +12,7 @@ import SvgColor from "src/components/svg-color";
 import PageHeader from "src/components/page-header";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { DataTable, DataTablePagination } from "src/components/data-table";
+import AgentTypeFilter from "src/components/scenarios/AgentTypeFilter";
 import DeleteScenarioDialog from "src/components/scenarios/DeleteScenarioDialog";
 import EditScenarioDialog from "src/components/scenarios/EditScenarioDialog";
 import ScenarioActionMenu from "src/components/scenarios/ScenariosActionMenu";
@@ -94,6 +95,7 @@ function Scenarios() {
   const queryClient = useQueryClient();
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [agentType, setAgentType] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
 
@@ -105,13 +107,14 @@ function Scenarios() {
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["scenarios", page, pageSize, debouncedSearchQuery],
+    queryKey: ["scenarios", page, pageSize, debouncedSearchQuery, agentType],
     queryFn: () =>
       axios.get(endpoints.scenarios.list, {
         params: {
           page: page + 1,
           limit: pageSize,
           search: debouncedSearchQuery,
+          ...(agentType && { agent_type: agentType }),
         },
       }),
     select: (d) => d.data,
@@ -129,7 +132,7 @@ function Scenarios() {
   const total = data?.count ?? 0;
 
   const showEmptyScreen =
-    !isLoading && data && total === 0 && debouncedSearchQuery === "";
+    !isLoading && data && total === 0 && !debouncedSearchQuery && !agentType;
 
   const handleRowClick = useCallback(
     (row) => {
@@ -309,12 +312,12 @@ function Scenarios() {
               }
             />
 
-            {/* Search */}
             <Box
               sx={{
                 display: "flex",
-                justifyContent: "space-between",
+                flexWrap: "wrap",
                 alignItems: "center",
+                gap: 1,
               }}
             >
               <FormSearchField
@@ -327,6 +330,13 @@ function Scenarios() {
                 searchQuery={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
+                  setPage(0);
+                }}
+              />
+              <AgentTypeFilter
+                value={agentType}
+                onChange={(value) => {
+                  setAgentType(value);
                   setPage(0);
                 }}
               />
