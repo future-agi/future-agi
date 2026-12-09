@@ -487,11 +487,7 @@ def list_environments(request) -> list[str]:
             digest__in=_published_locks(request).values("environment_version__hash")
         )
         .values_list("name", flat=True),
-        *(
-            served_name(lock)
-            for lock in _built_locks(request).defer("rl_published_tools")
-            if _listed(lock)
-        ),
+        *(served_name(lock) for lock in _built_locks(request) if _listed(lock)),
     }
     ready = (
         set()
@@ -554,28 +550,46 @@ def verify_request_pin(request, playable: Playable) -> None:
     verify_playable_pin(playable, lock_id=lock_id, release_digest=release_digest)
 
 
+def _verify_pin_values(
+    *,
+    actual_lock_id: Any,
+    env_digest: str,
+    suite_digest: str,
+    lock_id: str | None,
+    release_digest: str | None,
+    subject: str,
+) -> None:
+    if lock_id is not None:
+        normalized_lock_id = normalize_lock_id(lock_id)
+        if actual_lock_id is None or str(actual_lock_id).lower() != normalized_lock_id:
+            raise _refuse(
+                "lock_mismatch",
+                f"{subject} is not on locked version {lock_id!r}.",
+                409,
+            )
+    if release_digest is not None and release_digest not in (
+        env_digest,
+        suite_digest,
+        f"{env_digest}:{suite_digest}",
+    ):
+        raise _refuse(
+            "lock_mismatch",
+            f"{subject} is not on release digest {release_digest!r}.",
+            409,
+        )
+
+
 def verify_lock_pin(request, lock: HarnessLockedVersion) -> None:
     """Refuse 409 ``lock_mismatch`` when caller-pinned lock id or version digest differs."""
     lock_id, release_digest = pin_from_request(request)
-    if lock_id is not None and str(lock.id).lower() != lock_id:
-        raise _refuse(
-            "lock_mismatch",
-            f"Lock {lock.id} does not match pinned lock {lock_id!r}.",
-            409,
-        )
-    if release_digest is not None:
-        env_digest = lock.environment_version.hash
-        suite_digest = lock.suite_version.hash
-        if release_digest not in (
-            env_digest,
-            suite_digest,
-            f"{env_digest}:{suite_digest}",
-        ):
-            raise _refuse(
-                "lock_mismatch",
-                f"Lock {lock.id} does not match pinned release digest {release_digest!r}.",
-                409,
-            )
+    _verify_pin_values(
+        actual_lock_id=lock.id,
+        env_digest=lock.environment_version.hash,
+        suite_digest=lock.suite_version.hash,
+        lock_id=lock_id,
+        release_digest=release_digest,
+        subject=f"Lock {lock.id}",
+    )
 
 
 def verify_playable_pin(
@@ -585,28 +599,25 @@ def verify_playable_pin(
     release_digest: str | None = None,
 ) -> None:
     """Refuse 409 ``lock_mismatch`` when caller-pinned lock id or release digest differs."""
-    if lock_id is not None:
-        normalized_lock_id = normalize_lock_id(lock_id)
-        if playable.lock is None or str(playable.lock.id).lower() != normalized_lock_id:
-            raise _refuse(
-                "lock_mismatch",
-                f"Environment {playable.public_name!r} is not on locked version {lock_id!r}.",
-                409,
-            )
-    if release_digest is not None:
-        record = playable.release_record
-        env_digest = record["environment"]["digest"]
-        suite_digest = record["suite"]["digest"]
-        if release_digest not in (
-            env_digest,
-            suite_digest,
-            f"{env_digest}:{suite_digest}",
-        ):
-            raise _refuse(
-                "lock_mismatch",
-                f"Environment {playable.public_name!r} is not on release digest {release_digest!r}.",
-                409,
-            )
+    record = playable.release_record
+    _verify_pin_values(
+        actual_lock_id=playable.lock.id if playable.lock is not None else None,
+        env_digest=record["environment"]["digest"],
+        suite_digest=record["suite"]["digest"],
+        lock_id=lock_id,
+        release_digest=release_digest,
+        subject=f"Environment {playable.public_name!r}",
+    )
+
+
+def verify_session_environment(playable: Playable, env_name: str | None) -> None:
+    """Refuse 404 when a path or X-Deployment names a different environment than the session's."""
+    if env_name and env_name != playable.public_name:
+        raise _refuse(
+            "environment_not_found",
+            f"No environment named {env_name!r}.",
+            404,
+        )
 
 
 def resolve_playable(request, env_name: str | None) -> Playable:
@@ -1216,12 +1227,7 @@ def tools_response(
     if sid:
         session = live_session(request, sid)
         playable = Playable.of_session(session)
-        if env_name and env_name != playable.public_name:
-            raise _refuse(
-                "environment_not_found",
-                f"No environment named {env_name!r}.",
-                404,
-            )
+        verify_session_environment(playable, env_name)
         verify_request_pin(request, playable)
         if session.state == RlSession.State.READY:
             from urllib.parse import urlencode
@@ -1789,54 +1795,66 @@ def _boot(session: RlSession, provider: hosted_sandbox.SandboxRuntimeProvider) -
 _ALK_ERROR_INSPECT_MAX_BYTES = 64 * 1024
 
 
-def _is_alk_ors_error(upstream: requests.Response) -> bool:
-    """Whether a 503/504 came from ALK's own sandbox server rather than the provider edge."""
+def _inspect_alk_ors_error(upstream: requests.Response) -> tuple[bool, bytes, bool]:
+    """Inspect a 503/504 response without mutating ``upstream`` private attributes.
+
+    Returns ``(is_alk_error, pre_read_bytes, stream_eof)`` so streaming callers can replay
+    any already-read bytes (including when giving up past the 64 KiB cap) without loss.
+    """
     if upstream.headers.get("X-ORS-Server") == "alk":
-        return True
+        return True, b"", False
     content_type = (
         (upstream.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
     )
     if content_type != "application/json" and not content_type.endswith("+json"):
-        return False
+        return False, b"", False
     raw_len = upstream.headers.get("Content-Length")
     if raw_len is not None:
         try:
             if int(raw_len) > _ALK_ERROR_INSPECT_MAX_BYTES:
-                return False
+                return False, b"", False
         except ValueError:
             pass
+    pre_read = b""
+    stream_eof = False
     try:
         if getattr(upstream, "_content_consumed", False) or not hasattr(
             upstream, "iter_content"
         ):
             raw = getattr(upstream, "content", b"") or b""
             if len(raw) > _ALK_ERROR_INSPECT_MAX_BYTES:
-                return False
+                return False, b"", False
         else:
-            chunks = []
+            chunks: list[bytes] = []
             total = 0
             for chunk in upstream.iter_content(chunk_size=8192):
                 if not chunk:
                     continue
+                chunks.append(chunk)
                 total += len(chunk)
                 if total > _ALK_ERROR_INSPECT_MAX_BYTES:
-                    return False
-                chunks.append(chunk)
+                    return False, b"".join(chunks), False
             raw = b"".join(chunks)
-            upstream._content = raw
-            upstream._content_consumed = True
+            pre_read = raw
+            stream_eof = True
         body = json.loads(raw)
     except Exception:  # noqa: BLE001 - treat unreadable JSON as edge error
-        return False
+        return False, pre_read, stream_eof
     if not isinstance(body, dict) or "detail" not in body:
-        return False
+        return False, pre_read, stream_eof
     detail = body["detail"]
     if isinstance(detail, str):
-        return bool(_ALK_DETAIL_RE.match(detail))
-    return isinstance(detail, dict) and "error" in detail
+        return bool(_ALK_DETAIL_RE.match(detail)), pre_read, stream_eof
+    return isinstance(detail, dict) and "error" in detail, pre_read, stream_eof
 
 
-def _upstream(
+def _is_alk_ors_error(upstream: requests.Response) -> bool:
+    """Whether a 503/504 came from ALK's own sandbox server rather than the provider edge."""
+    is_alk, _, _ = _inspect_alk_ors_error(upstream)
+    return is_alk
+
+
+def _send_upstream(
     session: RlSession,
     method: str,
     path: str,
@@ -1845,7 +1863,7 @@ def _upstream(
     stream: bool,
     accept: str = "*/*",
     query: str = "",
-) -> requests.Response:
+) -> tuple[requests.Response, bytes, bool]:
     """One call to the session's sandbox. Only the protocol's own headers go upstream: the
     trainer's API key and cookies never leave Platform."""
     if len(body) > MAX_REQUEST_BYTES:
@@ -1886,6 +1904,8 @@ def _upstream(
             status_code=502,
             retryable=True,
         ) from exc
+    prefix = b""
+    prefix_eof = False
     if upstream.status_code == 502:
         # A provider's edge answers for a sandbox that is gone with a 502 of its own; a live
         # sandbox's 502 is its answer and is relayed as it came. Pop cached preview so stale
@@ -1894,12 +1914,29 @@ def _upstream(
         if _sandbox_gone(session):
             upstream.close()
             raise _sandbox_lost(session)
-    elif upstream.status_code in (503, 504) and not _is_alk_ors_error(upstream):
-        _PREVIEWS.pop(session.provider_ref, None)
-        if _sandbox_gone(session, gone_statuses=frozenset({404, 502})):
-            upstream.close()
-            raise _sandbox_lost(session)
-    return upstream
+    elif upstream.status_code in (503, 504):
+        is_alk, prefix, prefix_eof = _inspect_alk_ors_error(upstream)
+        if not is_alk:
+            _PREVIEWS.pop(session.provider_ref, None)
+            if _sandbox_gone(session, gone_statuses=frozenset({404, 502})):
+                upstream.close()
+                raise _sandbox_lost(session)
+    return upstream, prefix, prefix_eof
+
+
+def _upstream(
+    session: RlSession,
+    method: str,
+    path: str,
+    body: bytes,
+    *,
+    stream: bool,
+    accept: str = "*/*",
+    query: str = "",
+) -> requests.Response:
+    return _send_upstream(
+        session, method, path, body, stream=stream, accept=accept, query=query
+    )[0]
 
 
 def _sandbox_lost(session: RlSession) -> HostedHarnessError:
@@ -1972,15 +2009,33 @@ def _next_chunk(chunks: Iterator[bytes]) -> bytes | None:
 
 
 async def _chunks(
-    upstream: requests.Response, *, event_stream: bool, on_done=None
+    upstream: requests.Response,
+    *,
+    event_stream: bool,
+    on_done=None,
+    prefix: bytes = b"",
+    prefix_eof: bool = False,
 ) -> AsyncIterator[bytes]:
     # Off the request's thread: a slow chunk must hold neither it nor its teardown.
     read = sync_to_async(_next_chunk, thread_sensitive=False)
-    chunks = upstream.iter_content(chunk_size=None)
+    chunks = None if prefix_eof else upstream.iter_content(chunk_size=None)
     sent = 0
     seen: list[bytes] = []
     try:
-        while (chunk := await read(chunks)) is not None:
+        if prefix:
+            sent += len(prefix)
+            if sent > MAX_RESPONSE_BYTES:
+                logger.warning(
+                    "rl_relay_response_too_large", limit_bytes=MAX_RESPONSE_BYTES
+                )
+                if event_stream:
+                    yield b"\n\nevent: error\ndata: response_too_large\n\n"
+                    return
+                raise _too_large()
+            if on_done is not None:
+                seen.append(prefix)
+            yield prefix
+        while chunks is not None and (chunk := await read(chunks)) is not None:
             sent += len(chunk)
             if sent > MAX_RESPONSE_BYTES:
                 # The status is sent, so the trainer must see the cut, never a short success.
@@ -2017,7 +2072,7 @@ def relay(
     comes, so a long tool call's SSE reaches the trainer chunk by chunk. A tool call's
     answer is also kept on the session's record once it has been sent. ``query`` is the
     already-vetted query string, if any (the tools listing's ``format``)."""
-    upstream = _upstream(
+    upstream, prefix, prefix_eof = _send_upstream(
         session, method, path, body, stream=True, accept=accept, query=query
     )
     if int(upstream.headers.get("Content-Length") or 0) > MAX_RESPONSE_BYTES:
@@ -2034,7 +2089,13 @@ def relay(
             record_call(session_id, body, answer)
 
     response = StreamingHttpResponse(
-        _chunks(upstream, event_stream=event_stream, on_done=on_done),
+        _chunks(
+            upstream,
+            event_stream=event_stream,
+            on_done=on_done,
+            prefix=prefix,
+            prefix_eof=prefix_eof,
+        ),
         status=upstream.status_code,
     )
     for name, value in upstream.headers.items():

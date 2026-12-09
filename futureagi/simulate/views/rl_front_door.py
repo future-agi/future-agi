@@ -54,11 +54,9 @@ def _named(request, env_name: str | None) -> str | None:
 
 def _session_environment(request, session: RlSession, env_name: str | None) -> None:
     """A path or X-Deployment naming another environment than the session's is a 404."""
-    named = _named(request, env_name)
-    if named and named != rl_sessions.Playable.of_session(session).public_name:
-        raise HostedHarnessError(
-            "environment_not_found", f"No environment named {named!r}.", status_code=404
-        )
+    rl_sessions.verify_session_environment(
+        rl_sessions.Playable.of_session(session), _named(request, env_name)
+    )
 
 
 def _playable(request, env_name: str | None) -> rl_sessions.Playable:
@@ -232,9 +230,6 @@ class DeleteView(_OrsView):
 
     def post(self, request):
         session = rl_sessions.session_of(request, _sid(request))
-        rl_sessions.verify_request_pin(
-            request, rl_sessions.Playable.of_session(session)
-        )
         if session.state == RlSession.State.READY:
             status, content, content_type = rl_sessions.relay_buffered(
                 session, "POST", "delete", b""

@@ -164,18 +164,26 @@ def test_sealed_rl_data_rejects_oversized_and_invalid_shapes():
         }
         assert assembly._sealed_rl_data(payload) is None
 
-    # Unsupported version or mismatched bundle_digest is rejected cleanly.
-    bad_ver = {
-        "rl-serve.json": json.dumps(
-            {
-                "version": 2,
-                "bundle_digest": "sha256:" + "a" * 64,
-                "unserved": {},
-                "published_tools": _TOOLS_PAYLOAD,
-            }
-        ).encode()
-    }
-    assert assembly._sealed_rl_data(bad_ver) is None
+    # Unsupported or missing version or mismatched bundle_digest is rejected cleanly.
+    for ver_payload in (
+        {
+            "bundle_digest": "sha256:" + "a" * 64,
+            "unserved": {},
+            "published_tools": _TOOLS_PAYLOAD,
+        },
+        {
+            "version": 2,
+            "bundle_digest": "sha256:" + "a" * 64,
+            "unserved": {},
+            "published_tools": _TOOLS_PAYLOAD,
+        },
+    ):
+        assert (
+            assembly._sealed_rl_data(
+                {"rl-serve.json": json.dumps(ver_payload).encode()}
+            )
+            is None
+        )
 
     mismatched_digest = _sealed_payload(
         {"t1": "judged_only"}, bundle_digest="sha256:" + "f" * 64
@@ -288,7 +296,6 @@ def test_lock_persists_unserved_from_certify_report(
     assert rl_built.published_tools(new_lock) == _TOOLS_PAYLOAD
     new_lock.refresh_from_db()
     assert new_lock.rl_unserved is None
-    assert new_lock.rl_published_tools is None
 
 
 def test_certify_data_ignores_mismatched_bundle(lock):
@@ -560,8 +567,7 @@ def test_legacy_lock_without_certify_data_lists_and_uses_redis(
         if split == TaskSplit.TRAIN
     )[0]
     built.rl_unserved = None
-    built.rl_published_tools = None
-    built.save(update_fields=["rl_unserved", "rl_published_tools"])
+    built.save(update_fields=["rl_unserved"])
 
     cache.clear()
     cache.set(
@@ -649,8 +655,23 @@ def test_session_call_and_ready_tools_enforce_pin_headers(
     runtime = _attach_agent_runtime(built.environment, commit="pin-1")
     key = assembly.bundle_key(runtime, built.environment_version, built.suite_version)
     built.rl_unserved = {"bundle_digest": key, "unserved": {}}
-    built.rl_published_tools = {"bundle_digest": key, **_TOOLS_PAYLOAD}
-    built.save(update_fields=["rl_unserved", "rl_published_tools"])
+    built.save(update_fields=["rl_unserved"])
+    HarnessAssembledBundle._base_manager.create(
+        job=built.environment,
+        organization_id=built.environment.organization_id,
+        agent_version=runtime.agent_version,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        assembly_key=key,
+        state=HarnessAssembledBundle.State.READY,
+        object_key="harness-sealed/pin-1.tar.gz",
+        bundle_digest=key,
+        rl_certify_data={
+            "bundle_digest": key,
+            "unserved": {},
+            "published_tools": _TOOLS_PAYLOAD,
+        },
+    )
     monkeypatch.setattr(rl_built, "refusal", lambda _lock: None)
 
     from simulate.tests.test_rl_front_door import STREAM, FakeSandbox, _content, _events
@@ -745,8 +766,22 @@ def test_built_lock_tools_listing_formats_match_contract(lock, monkeypatch):
         ],
         "speech_tool": "say",
     }
-    built.rl_published_tools = {"bundle_digest": key, **built_tools}
-    built.save(update_fields=["rl_published_tools"])
+    HarnessAssembledBundle._base_manager.create(
+        job=built.environment,
+        organization_id=built.environment.organization_id,
+        agent_version=runtime.agent_version,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        assembly_key=key,
+        state=HarnessAssembledBundle.State.READY,
+        object_key="harness-sealed/tp-1.tar.gz",
+        bundle_digest=key,
+        rl_certify_data={
+            "bundle_digest": key,
+            "unserved": {},
+            "published_tools": built_tools,
+        },
+    )
     monkeypatch.setattr(rl_built, "refusal", lambda _lock: None)
 
     expected_terminal_desc = rl_sessions._TERMINAL_DESCRIPTION
@@ -1298,15 +1333,21 @@ def test_sandbox_gone_503_504_and_body_cap_and_502_preview_pop(lock, monkeypatch
         )
         assert rl_sessions._sandbox_gone(session, gone_statuses=frozenset({404, 502}))
 
-    # _is_alk_ors_error caps body reads at _ALK_ERROR_INSPECT_MAX_BYTES.
+    # _inspect_alk_ors_error caps body reads at _ALK_ERROR_INSPECT_MAX_BYTES and keeps
+    # already-read bytes so streamed 503/504 relays do not truncate.
+    chunk_a = b"x" * (rl_sessions._ALK_ERROR_INSPECT_MAX_BYTES + 1)
+    chunk_b = b"tail-bytes"
+    oversized_iter = iter([chunk_a, chunk_b])
     oversized_resp = SimpleNamespace(
         headers={"Content-Type": "application/json"},
         _content_consumed=False,
-        iter_content=lambda chunk_size=8192: iter(
-            [b"x" * (rl_sessions._ALK_ERROR_INSPECT_MAX_BYTES + 1)]
-        ),
+        iter_content=lambda chunk_size=8192: oversized_iter,
     )
-    assert not rl_sessions._is_alk_ors_error(oversized_resp)
+    is_alk, pre_read, stream_eof = rl_sessions._inspect_alk_ors_error(oversized_resp)
+    assert not is_alk
+    assert not stream_eof
+    assert pre_read == chunk_a
+    assert list(oversized_iter) == [chunk_b]
 
     # 502 from upstream pops _PREVIEWS even when _sandbox_gone returns False.
     rl_sessions._PREVIEWS[session.provider_ref] = (
@@ -1336,8 +1377,6 @@ def test_legacy_built_lock_with_live_session_tools_falls_back_to_relay_semantics
     from simulate.models import RlSession
 
     built = authored(lock, "legacy-tools-relay")
-    built.rl_published_tools = None
-    built.save(update_fields=["rl_published_tools"])
     monkeypatch.setattr(rl_built, "refusal", lambda _lock: None)
     cache.clear()
 
@@ -1389,7 +1428,7 @@ def test_runs_and_session_episode_routes_enforce_pin_headers(
         last_seen_at=timezone.now(),
         expires_at=timezone.now() + timedelta(hours=1),
     )
-    for route in ("create", "ping", "delete", "call"):
+    for route in ("create", "ping", "call"):
         resp = trainer.post(
             f"{BASE}/{route}",
             data=json.dumps({}),
@@ -1399,6 +1438,17 @@ def test_runs_and_session_episode_routes_enforce_pin_headers(
         )
         assert resp.status_code == 409, f"{route} returned {resp.status_code}"
         assert resp.json()["error"] == "lock_mismatch"
+
+    # Teardown (/delete and /delete_session) must succeed even with a stale pin.
+    for teardown_route in ("delete", "delete_session"):
+        resp = trainer.post(
+            f"{BASE}/{teardown_route}",
+            data=json.dumps({}),
+            content_type="application/json",
+            HTTP_X_SESSION_ID=str(session.id),
+            HTTP_X_LOCK_ID=wrong_lock_id,
+        )
+        assert resp.status_code == 200, f"{teardown_route} returned {resp.status_code}"
 
     # POST /runs/ enforces X-Lock-Id via rl_runs._authored_lock.
     run_resp = trainer.post(

@@ -360,10 +360,9 @@ class HarnessLockedVersion(BaseModel):
         related_name="+",
     )
     comparable_with_ready = models.BooleanField(null=True, blank=True)
-    # Pre-computed at lock time from HarnessAssembledBundle.rl_certify_data (keyed by
-    # bundle) so list_environments, POST /tasks, and GET /tools never read archives.
+    # Live-reported unserved scenarios for this lock (keyed by bundle_digest), written
+    # on sandbox boot so list_environments and POST /tasks reflect live sandbox answers.
     rl_unserved = models.JSONField(null=True, blank=True)
-    rl_published_tools = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_harness_locked_version"

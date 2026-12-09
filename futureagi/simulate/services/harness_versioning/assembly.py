@@ -17,7 +17,7 @@ import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, TypeGuard
 
 import structlog
 from django.conf import settings
@@ -437,7 +437,7 @@ def _seal(read: Any, seeded: bool, sha256: str) -> Seal | None:
 _MAX_RL_SERVE_BYTES = 1024 * 1024
 
 
-def valid_published_tools(published_tools: Any) -> bool:
+def valid_published_tools(published_tools: Any) -> TypeGuard[dict[str, Any]]:
     """Whether ``published_tools`` has the expected dict shape and valid tool entries."""
     return (
         isinstance(published_tools, dict)
@@ -480,7 +480,7 @@ def _sealed_rl_data(
         logger.warning("rl_serve_rejected", reason="invalid_shape")
         return None
     version = data.get("version")
-    if version is not None and (isinstance(version, bool) or version != 1):
+    if isinstance(version, bool) or version != 1:
         logger.warning("rl_serve_rejected", reason="invalid_version")
         return None
     if expected_bundle_digest is not None:

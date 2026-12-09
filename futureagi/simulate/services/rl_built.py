@@ -346,18 +346,6 @@ def published_tools(lock: HarnessLockedVersion) -> dict[str, Any]:
     cached = cache.get(_tools_key(lock, digest))
     if assembly.valid_published_tools(cached):
         return cached
-    stored = lock.rl_published_tools
-    if (
-        isinstance(stored, dict)
-        and stored.get("bundle_digest") == digest
-        and assembly.valid_published_tools(stored)
-    ):
-        payload = {
-            "tools": [dict(tool) for tool in stored["tools"]],
-            "speech_tool": stored["speech_tool"],
-        }
-        cache.set(_tools_key(lock, digest), payload, _TOOLS_SECONDS)
-        return payload
     pt = data.get("published_tools") if isinstance(data, dict) else None
     if assembly.valid_published_tools(pt):
         payload = {
