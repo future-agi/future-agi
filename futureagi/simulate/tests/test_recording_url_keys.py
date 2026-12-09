@@ -4,7 +4,12 @@ import json
 
 import pytest
 
-from simulate.utils.recording_visibility import withhold_every_url, without_urls
+from simulate.utils.recording_visibility import (
+    withhold_every_url,
+    withhold_span_payload,
+    without_recordings,
+    without_urls,
+)
 
 
 def test_without_urls_keeps_only_entries_whose_keys_hold_no_url():
@@ -56,3 +61,39 @@ def test_withhold_every_url_drops_url_keys_in_place():
 
     assert served is data
     assert list(data.items()) == [("status", "ended"), (5, "")]
+
+
+def test_without_urls_writes_back_json_text_with_an_escaped_duplicate_key():
+    # The first value is a URL spelt with a JSON escape; the duplicate key's
+    # last value wins when read, so nothing reads as changed.
+    text = '{"a":"https\\u003a//x.test/a","a":"ok"}'
+
+    served = without_urls(text)
+
+    assert "x.test" not in served
+    assert json.loads(served) == {"a": "ok"}
+
+
+def test_without_urls_serves_json_text_past_the_depth_limit_empty():
+    # JSON text whose escape reads as a URL only once decoded, held as text
+    # in text past the depth the scrubber reads.
+    text = '{"k":"https\\u003a//x.test/a"}'
+    for _ in range(17):
+        text = json.dumps({"k": text})
+
+    served = without_urls(text)
+
+    assert "x.test" not in served
+    assert "u003a" not in served
+
+
+def test_a_recording_held_as_a_key_is_withheld_in_recording_only_mode():
+    payload = {
+        "recording_files": {"https://x.test/a.wav": "stereo"},
+        "status": "ended",
+    }
+
+    assert without_recordings({"turn": payload}) == {"turn": {"status": "ended"}}
+    served = withhold_span_payload(dict(payload))
+    assert served["recording_files"] is None
+    assert served["status"] == "ended"

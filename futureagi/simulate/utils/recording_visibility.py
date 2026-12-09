@@ -778,6 +778,8 @@ def _holds_url(value: Any) -> bool:
             if _is_url_text(item):
                 return True
         elif isinstance(item, dict):
+            # A key holding a URL counts too.
+            stack.extend(key for key in item if isinstance(key, str))
             stack.extend(item.values())
         elif isinstance(item, (list, tuple)):
             stack.extend(item)
@@ -1194,16 +1196,20 @@ def _text_without_urls(text: str, depth: int) -> str:
     text is read and written back without them; any other text has each URL
     in it cut out (``_blank_url_text``)."""
     raw = _unwrapped_json_text(text.strip())
-    if raw is None or depth >= _MAX_TEXT_DEPTH:
+    if raw is None:
         return _blank_url_text(text) if _is_url_text(text) else text
+    if depth >= _MAX_TEXT_DEPTH:
+        # Too many texts deep to read: served empty, whatever it holds.
+        return ""
     # A key may only read as a URL after its JSON escapes are decoded.
     try:
         parsed = json.loads(raw)
     except (ValueError, RecursionError):
         return _blank_url_text(text)
     scrubbed, changed = _container_without_urls(parsed, depth + 1)
-    # A duplicate key can discard a URL that was present in the source text.
-    if not changed and not _is_url_text(raw):
+    # A duplicate key can discard a URL that was present in the source text,
+    # spelt plainly or with JSON escapes, so such text is written back.
+    if not changed and "\\" not in raw and not _is_url_text(raw):
         return text
     try:
         return json.dumps(scrubbed)
