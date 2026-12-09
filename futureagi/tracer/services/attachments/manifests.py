@@ -219,4 +219,10 @@ def read_manifest(viewer, authority, *, recording_id, parent, finalized_only=Fal
     now = timezone.now()
     for occurrence_id in ids:
         check_readable(rows.get(occurrence_id), scope, source, now, ready=True)
+    # Where the authority applies the recording gate
+    # (``recording_gate.RecordingGatedAuthority``), a segment it withholds
+    # withholds the whole manifest.
+    withheld = getattr(authority, "withheld_attachments", None)
+    if callable(withheld) and withheld(scope, list(rows.values())):
+        raise not_found()
     return manifest

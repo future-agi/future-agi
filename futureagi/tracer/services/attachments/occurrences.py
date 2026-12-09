@@ -228,7 +228,17 @@ def get_occurrence(
     if row is None:
         raise not_found()
     check_readable(row, scope, state, timezone.now(), ready=ready)
+    if row.attachment_id in withheld_attachments(authority, scope, [row]):
+        raise not_found()
     return row, scope, min(row.expires_at, row.source_expires_at, state.expires_at)
+
+
+def withheld_attachments(authority, scope, rows):
+    """The attachments of ``rows`` the recording gate withholds, where
+    ``authority`` applies it (``recording_gate.RecordingGatedAuthority``);
+    none for any other authority."""
+    withheld = getattr(authority, "withheld_attachments", None)
+    return withheld(scope, rows) if callable(withheld) else set()
 
 
 def metadata(row, scope, expires_at):
@@ -341,7 +351,12 @@ def list_occurrences(
         _read_source_spans,
         read_spans,
     )
+    from tracer.services.attachments.recording_gate import RecordingGatedAuthority
 
+    # The recording gate is applied over the batch authority, not under it.
+    gate = authority if isinstance(authority, RecordingGatedAuthority) else None
+    if gate is not None:
+        authority = gate.authority
     if type(authority) is LiveAuthority and authority.span_reader is clickhouse_span:
         spans = (
             _read_source_spans(
@@ -356,6 +371,9 @@ def list_occurrences(
         authority = _BatchSources(_MemoAuthority(authority), spans, Retention())
     else:
         authority = _MemoAuthority(authority)
+    if gate is not None:
+        authority = gate.over(authority)
+    withheld = withheld_attachments(authority, scope, candidates[:500])
     now = timezone.now()
     for row in candidates[:500]:
         try:
@@ -364,6 +382,8 @@ def list_occurrences(
             )
             check_readable(row, scope, state, now)
         except AttachmentError:
+            continue
+        if row.attachment_id in withheld:
             continue
         if len(items) == limit:
             return {"items": items, "next_cursor": encode_cursor(binding, last)}

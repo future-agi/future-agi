@@ -66,6 +66,7 @@ from tracer.services.attachments import (
 from tracer.services.attachments.authority import LiveAuthority
 from tracer.services.attachments.contract import AttachmentError
 from tracer.services.attachments.control_plane import standalone_audio_facts
+from tracer.services.attachments.recording_gate import RecordingGatedAuthority
 from tracer.services.attachments.view_enrichment import (
     RECORDING_PURPOSE,
     recording_projection,
@@ -144,6 +145,18 @@ ERRORS = {
 def authority():
     """The production read authority. Tests replace this single seam."""
     return LiveAuthority()
+
+
+def read_authority():
+    """``authority()`` under the simulation recording gate, for one request.
+
+    Every route that serves an occurrence, a recording preview, a manifest, a
+    playback grant or media bytes reads through it: a trace the trace and
+    voice views serve without recordings serves no attachment either
+    (``recording_gate``). Deletion and the media-session exchange read
+    ``authority()`` itself: neither serves anything of a recording.
+    """
+    return RecordingGatedAuthority(authority())
 
 
 def admission_binding(*, operation):
@@ -556,7 +569,7 @@ class AttachmentOccurrencesView(AttachmentView):
             raise AttachmentError("invalid_request")
         page = occurrences.list_occurrences(
             viewer,
-            authority(),
+            read_authority(),
             trace_id=trace_id,
             parent_span_id=span_id,
             limit=int(limit),
@@ -577,7 +590,9 @@ class AttachmentOccurrencesView(AttachmentView):
         self.key(request)
         viewer = self.viewer(request, project_id)
         body = self.body(request, "LinkRequest")
-        return json_response(occurrences.link(viewer, authority(), body), status=201)
+        return json_response(
+            occurrences.link(viewer, read_authority(), body), status=201
+        )
 
 
 class AttachmentOccurrenceView(AttachmentView):
@@ -608,7 +623,7 @@ class RecordingPreviewView(AttachmentView):
     )
     def get(self, request, project_id, occurrence_id):
         viewer = self.viewer(request, project_id)
-        auth = authority()
+        auth = read_authority()
         parent = occurrences.Parent.parse(self.parent_query(request))
         row, scope, expiry = occurrences.get_occurrence(
             viewer, auth, occurrence_id, parent
@@ -675,7 +690,7 @@ class AttachmentResolveView(AttachmentView):
             {
                 "items": playback.resolve(
                     viewer,
-                    authority(),
+                    read_authority(),
                     body["items"],
                     media_session_id=request.headers.get(playback.SESSION_HEADER),
                 )
@@ -721,7 +736,7 @@ class AttachmentManifestView(AttachmentView):
         return json_response(
             manifests.read_manifest(
                 viewer,
-                authority(),
+                read_authority(),
                 recording_id=recording_id,
                 parent=self.parent_query(request),
             )
@@ -827,7 +842,7 @@ class AttachmentMediaView(AttachmentView):
             media_session_id=media_session_id,
             occurrence_id=occurrence_id,
             grant_token=grant_id,
-            authority=authority(),
+            authority=read_authority(),
             storage=None,  # media_response resolves the authorized asset's binding
             origin=origin,
         )

@@ -976,12 +976,12 @@ jobs:
           PYTHONPATH: .ci
         run: |
           set -euo pipefail
-          if [ -n "$ISOLATED_MODULE" ]; then
+          if [ -n "${ISOLATED_MODULE:-}" ]; then
             # The service creates only test_tfc; these modules assert their own ClickHouse database.
             curl -sS --fail --max-time 30 "http://127.0.0.1:${FI_CH_TEST_SIDECAR_HTTP_PORT}/" \
-              --data-binary "CREATE DATABASE IF NOT EXISTS ${ISOLATED_DB}"
-            exec env "$ISOLATED_GATE=1" PG_TEST_DB="$ISOLATED_DB" CH_DATABASE="$ISOLATED_DB" CH25_DATABASE="$ISOLATED_DB" \
-              uv run pytest -q -ra "tracer/tests/$ISOLATED_MODULE.py" --junitxml="junit-${{ matrix.group }}.xml"
+              --data-binary "CREATE DATABASE IF NOT EXISTS ${ISOLATED_DB:-}"
+            exec env "${ISOLATED_GATE:-}=1" PG_TEST_DB="${ISOLATED_DB:-}" CH_DATABASE="${ISOLATED_DB:-}" CH25_DATABASE="${ISOLATED_DB:-}" \
+              uv run pytest -q -ra "tracer/tests/${ISOLATED_MODULE:-}.py" --junitxml="junit-${{ matrix.group }}.xml"
           fi
           mkdir -p "$RUNNER_TEMP/shard-receipt"
           ee=oss
@@ -1572,12 +1572,12 @@ jobs:
 
   attachment-schema-isolated:
     name: Attachment schema qualification
-    # changes reads queue-pool (skipped unless BACKEND_QUEUE_RUNNER is
-    # blacksmith), so the condition starts with !cancelled() and names changes
-    # itself: implicit success() would skip this job below that ancestor.
-    needs: changes
+    # queue-pool (skipped unless BACKEND_QUEUE_RUNNER is blacksmith) is read
+    # only for its runner answer, so the condition starts with !cancelled() and
+    # names changes itself: implicit success() would skip this job below it.
+    needs: [changes, queue-pool]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     services:
       postgres:
@@ -1603,12 +1603,14 @@ jobs:
       PYTHONHASHSEED: "0"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - uses: astral-sh/setup-uv@v5
         with:
-          enable-cache: true
+          enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
           cache-dependency-glob: futureagi/uv.lock
       - name: Install decoder sandbox and its per-app user namespace policy
         run: |
