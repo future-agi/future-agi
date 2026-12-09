@@ -288,8 +288,28 @@ const EvalDetailPage = () => {
     viewingVersion && !(viewingVersion.is_default ?? viewingVersion.isDefault),
   );
 
-  // Baseline form state of the server row (never a viewed version).
+  // Reset per-eval refs and transient UI state before baseline sync runs.
+  const initialLoadDone = useRef(false);
   const baselineFormStateRef = useRef(null);
+  const prevEvalIdRef = useRef(evalId);
+  const [navResetTick, setNavResetTick] = useState(0);
+  useEffect(() => {
+    if (prevEvalIdRef.current === evalId) return;
+    prevEvalIdRef.current = evalId;
+    initialLoadDone.current = false;
+    baselineFormStateRef.current = null;
+    viewingVersionRef.current = null;
+    setViewingVersion(null);
+    setIsDirty(false);
+    setTestPassed(false);
+    setTestError(null);
+    setTestRanWorkingCopy(false);
+    setIsTesting(false);
+    setCustomTagInput("");
+    setNavResetTick((n) => n + 1);
+  }, [evalId]);
+
+  // Baseline form state of the server row (never a viewed version).
   useEffect(() => {
     if (evalData && !isComposite) {
       const prevBaseline = baselineFormStateRef.current;
@@ -491,20 +511,6 @@ const EvalDetailPage = () => {
   }, [isDirty]);
 
   // Populate form from API data — skip when viewing a specific version
-  const initialLoadDone = useRef(false);
-  const prevEvalIdRef = useRef(evalId);
-  const [navResetTick, setNavResetTick] = useState(0);
-  useEffect(() => {
-    if (prevEvalIdRef.current === evalId) return;
-    prevEvalIdRef.current = evalId;
-    initialLoadDone.current = false;
-    baselineFormStateRef.current = null;
-    viewingVersionRef.current = null;
-    setViewingVersion(null);
-    setIsDirty(false);
-    setNavResetTick((n) => n + 1);
-  }, [evalId]);
-
   useEffect(() => {
     if (evalData && !viewingVersion) {
       const isCustom = evalData.owner !== "system";

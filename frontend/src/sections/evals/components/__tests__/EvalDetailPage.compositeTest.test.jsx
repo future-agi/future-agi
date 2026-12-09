@@ -489,11 +489,18 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
     await waitFor(() => expect(mocks.playground.unsavedChanges).toBe(true));
   });
 
-  it("resets version badge and viewing banner when navigating to a duplicated composite", async () => {
+  it("resets version badge, viewing banner, and test state when navigating to a duplicated composite", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(<EvalDetailPage />);
+    render(<EvalDetailPage />);
     await waitFor(() => expect(runComposite()).toBeEnabled());
     expect(screen.getByText("V2")).toBeInTheDocument();
+    expect(window.location.search).toBe("?v=2");
+
+    // Run a test before duplicating so we also verify transient test state clears.
+    await user.click(runComposite());
+    await waitFor(() =>
+      expect(screen.getByText("Test completed")).toBeInTheDocument(),
+    );
 
     const cloneV1 = {
       id: "composite-2-v1",
@@ -507,28 +514,36 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
         children: CHILDREN,
       },
     };
-    // Case 1: navigating directly from default V2 to a duplicated V1 clone.
-    window.history.replaceState({}, "", "/");
-    mocks.evalId = "composite-2";
-    mocks.data = {
-      ...mocks.data,
-      id: "composite-2",
-      name: "Support quality copy",
-      current_version: "V1",
+    const triggerDuplicateTo = async (nextId, nextName, nextVersion) => {
+      mocks.duplicate.mockImplementationOnce((_name, callbacks) => {
+        mocks.evalId = nextId;
+        mocks.data = {
+          ...mocks.data,
+          id: nextId,
+          name: nextName,
+          current_version: "V1",
+        };
+        mocks.composite = {
+          ...mocks.composite,
+          id: nextId,
+          name: nextName,
+        };
+        mocks.versions = { versions: [nextVersion] };
+        callbacks?.onSuccess?.({ eval_template_id: nextId });
+      });
+      await user.click(screen.getByRole("button", { name: "More actions" }));
+      await user.click(screen.getByText("Duplicate"));
     };
-    mocks.composite = {
-      ...mocks.composite,
-      id: "composite-2",
-      name: "Support quality copy",
-    };
-    mocks.versions = { versions: [cloneV1] };
 
-    rerender(<EvalDetailPage />);
+    // Case 1: navigating from default V2 to a duplicated V1 clone via Duplicate onSuccess.
+    await triggerDuplicateTo("composite-2", "Support quality copy", cloneV1);
 
     await waitFor(() => expect(screen.getByText("V1")).toBeInTheDocument());
     expect(screen.queryByText("V2")).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?v=1");
+    expect(screen.queryByText("Test completed")).not.toBeInTheDocument();
 
-    // Case 2: viewing a non-default older version banner on composite-2, then moving to composite-3.
+    // Case 2: viewing a non-default older version banner on composite-2, then duplicating to composite-3.
     await user.click(screen.getByRole("button", { name: "View V1" }));
     await waitFor(() =>
       expect(
@@ -537,22 +552,11 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
     );
 
     const cloneV1Second = { ...cloneV1, id: "composite-3-v1" };
-    window.history.replaceState({}, "", "/");
-    mocks.evalId = "composite-3";
-    mocks.data = {
-      ...mocks.data,
-      id: "composite-3",
-      name: "Support quality copy 2",
-      current_version: "V1",
-    };
-    mocks.composite = {
-      ...mocks.composite,
-      id: "composite-3",
-      name: "Support quality copy 2",
-    };
-    mocks.versions = { versions: [cloneV1Second] };
-
-    rerender(<EvalDetailPage />);
+    await triggerDuplicateTo(
+      "composite-3",
+      "Support quality copy 2",
+      cloneV1Second,
+    );
 
     await waitFor(() =>
       expect(
@@ -560,6 +564,7 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
       ).not.toBeInTheDocument(),
     );
     expect(screen.getByText("V1")).toBeInTheDocument();
+    expect(window.location.search).toBe("?v=1");
   });
 
   it("shows the backend refusal message when duplicating a composite fails", async () => {
@@ -574,10 +579,7 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
     render(<EvalDetailPage />);
     await waitFor(() => expect(runComposite()).toBeEnabled());
 
-    const menuButton = document
-      .querySelector('[data-icon="solar:menu-dots-bold"]')
-      .closest("button");
-    await user.click(menuButton);
+    await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(screen.getByText("Duplicate"));
 
     expect(mocks.duplicate).toHaveBeenCalledTimes(1);
