@@ -886,8 +886,9 @@ def _place_all(
     # A certificate made before the check recorded it, or one that did not run it, reports nothing.
     judge_failed = evidence.checks.get("judge_reachable") == "failed"
     by_id = {row["id"]: row for row in rows}
-    voice = _voice(pairing)
-    reach = _door_reach(pairing)
+    contract = contract_of(pairing)
+    voice = _voice(pairing, contract=contract)
+    reach = _door_reach(pairing, contract=contract)
     many = len(kept) > 1 or trials > 1
     holds = case_holds(pairing, evidence)
     bypassed = frozenset(bypassed_workers(workers))
@@ -952,10 +953,13 @@ def _dropped_tokens(bundle: HarnessAssembledBundle | None) -> frozenset[str]:
     )
 
 
-def _door_reach(pairing: Pairing) -> dict[str, bool]:
+def _door_reach(
+    pairing: Pairing, *, contract: Mapping[str, Any] | None = None
+) -> dict[str, bool]:
     """Whether the world's door stands in front of each contract tool, by tool name and by the world action a fault
     names."""
-    return door_reach(contract_of(pairing), include_routes=True)
+    resolved = contract_of(pairing) if contract is None else contract
+    return door_reach(resolved, include_routes=True)
 
 
 def _needs_a_missing_door(case: CaseNeeds, reach: Mapping[str, bool]) -> bool:
@@ -968,9 +972,9 @@ def _needs_a_missing_door(case: CaseNeeds, reach: Mapping[str, bool]) -> bool:
     return any(reach.get(action) is False for action in case.door if action != ACTING)
 
 
-def _voice(pairing: Pairing) -> bool:
-    contract = contract_of(pairing)
-    modality = contract.get("modality") if isinstance(contract, Mapping) else None
+def _voice(pairing: Pairing, *, contract: Mapping[str, Any] | None = None) -> bool:
+    resolved = contract_of(pairing) if contract is None else contract
+    modality = resolved.get("modality") if isinstance(resolved, Mapping) else None
     return str(modality or "").lower() == "voice"
 
 

@@ -9,22 +9,26 @@ from simulate.selectors.environment_documents import RUN_CONTRACT_VERSION
 from simulate.services.harness_readiness.evidence import (
     Evidence,
     _build_certification,
+    contract_of,
 )
 from simulate.services.harness_readiness.release import release_checks_for
-from simulate.services.harness_readiness.rules import rows
+from simulate.services.harness_readiness.rules import _agent_gap, rows
 from simulate.services.harness_readiness.selection import (
     NO_DOOR_ROW,
     _door_reach,
     _needs_a_missing_door,
+    _voice,
     selection_report,
 )
 from simulate.services.harness_scenario_needs import CaseNeeds, door_needs
 from simulate.services.harness_tool_reach import door_reach
+from simulate.services.harness_versioning import archives
 from simulate.tests.test_harness_readiness import (
     PASSED,
     _certify,
     _environment,
     _pairing,
+    _with_a2,
 )
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("readiness_on")]
@@ -282,3 +286,108 @@ def test_shared_door_reach_handles_tool_and_route_keys():
         "lookup": True,
         "closure": False,
     }
+
+
+def test_contract_of_reads_each_pairs_own_bundle_on_same_environment_version(
+    user, workspace, storage
+):
+    environment, a2 = _with_a2(user, workspace, storage, "rd-two-bundles")
+    pairing_a1 = _pairing(environment)
+    pairing_a2 = _pairing(environment, agent=a2)
+
+    contract_a1 = {
+        "runtime": {"language": "python"},
+        "tools": [{"name": "issue_refund"}],
+        "tool_entrypoints": [
+            {
+                "tool": "issue_refund",
+                "mode": "service",
+                "endpoint": "refunds/issue",
+                "method": "POST",
+            }
+        ],
+    }
+    contract_a2 = {
+        "runtime": {"language": "python"},
+        "tools": [{"name": "issue_refund"}],
+        "tool_entrypoints": [{"tool": "issue_refund", "mode": "unreachable"}],
+    }
+    _certify(
+        environment,
+        storage,
+        pairing=pairing_a1,
+        tools=[{"tool": "issue_refund", "availability": "certified", "reason": ""}],
+        routed=["issue_refund"],
+        sealed={archives.SEALED_CONTRACT: contract_a1},
+    )
+    _certify(
+        environment,
+        storage,
+        pairing=pairing_a2,
+        tools=[{"tool": "issue_refund", "availability": "certified", "reason": ""}],
+        routed=["issue_refund"],
+        sealed={archives.SEALED_CONTRACT: contract_a2},
+    )
+
+    assert (
+        contract_of(pairing_a1)["tool_entrypoints"] == contract_a1["tool_entrypoints"]
+    )
+    assert (
+        contract_of(pairing_a2)["tool_entrypoints"] == contract_a2["tool_entrypoints"]
+    )
+    assert _door_reach(pairing_a1) == {"issue_refund": True, "refunds.issue": True}
+    assert _door_reach(pairing_a2) == {"issue_refund": False}
+
+
+def test_service_entrypoint_with_endpoint_only_clears_structural_and_door_reach():
+    authored = {
+        "runtime": {"language": "python"},
+        "tools": [{"name": "get_order"}],
+        "tool_entrypoints": [{"tool": "get_order", "mode": "unreachable"}],
+    }
+    run_contract = {
+        "runtime": {"language": "python"},
+        "tools": [{"name": "get_order"}],
+        "tool_entrypoints": [
+            {
+                "tool": "get_order",
+                "mode": "service",
+                "endpoint": "/orders/get",
+                "method": "POST",
+            }
+        ],
+    }
+    pairing = _version_pairing(authored, run_contract)
+    by_id = {
+        row["id"]: row
+        for row in rows(pairing, _evidence_for(["get_order"]), None, runs=[])
+    }
+    assert by_id["tool_routing"]["status"] == "supported"
+    assert by_id["tool_routing"]["reason_code"] is None
+    assert _door_reach(pairing) == {"get_order": True, "orders.get": True}
+
+
+def test_voice_and_agent_gap_follow_run_contract():
+    authored = {
+        "modality": "chat",
+        "runtime": {"language": "python"},
+        "tools": [{"name": "issue_refund"}],
+        "tool_entrypoints": [
+            {"tool": "issue_refund", "mode": "service", "service": "tools-api"}
+        ],
+    }
+    run_contract = {
+        "modality": "voice",
+        "runtime": {"language": "python"},
+        "tools": [{"name": "issue_refund"}, {"name": "get_order"}],
+        "tool_entrypoints": [
+            {"tool": "issue_refund", "mode": "service", "service": "tools-api"},
+            {"tool": "get_order", "mode": "service", "service": "tools-api"},
+        ],
+    }
+    pairing = _version_pairing(authored, run_contract)
+    pairing.agent_version = SimpleNamespace(id="agent-2")
+    pairing.environment_version.agent_version_id = None
+
+    assert _voice(pairing) is True
+    assert _agent_gap(pairing, [{"name": "issue_refund"}, {"name": "get_order"}]) == {}
