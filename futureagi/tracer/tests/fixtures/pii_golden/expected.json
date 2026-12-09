@@ -144,6 +144,100 @@
       "scrubbed": {
         "\u0130NPUT.VALUE": "user@example.com"
       }
+    },
+    "attr-whole-dated-model-01": {
+      "scrubbed": {
+        "gen_ai.request.model": "gpt-4o-2024-08-06"
+      }
+    },
+    "attr-whole-dated-model-02": {
+      "scrubbed": {
+        "llm.model_name": "claude-3-5-sonnet-20241022"
+      }
+    },
+    "attr-whole-int-01": {
+      "scrubbed": {
+        "gen_ai.request.parameters": "<CREDIT_CARD>",
+        "llm.model_name": 42
+      }
+    },
+    "attr-whole-langfuse-model-01": {
+      "scrubbed": {
+        "langfuse.observation.model.name": "<EMAIL_ADDRESS>",
+        "langfuse.observation.model.parameters": "{\"user\": \"<EMAIL_ADDRESS>\", \"max_tokens\": 256}"
+      }
+    },
+    "attr-whole-metadata-01": {
+      "scrubbed": {
+        "metadata": "{\"customer\": \"<EMAIL_ADDRESS>\", \"tier\": \"gold\"}",
+        "user.metadata": {
+          "email": "<EMAIL_ADDRESS>",
+          "plan": "pro"
+        }
+      }
+    },
+    "attr-whole-mixed-case-01": {
+      "scrubbed": {
+        "LLM.Model_Name": "<EMAIL_ADDRESS>",
+        "Langfuse.Observation.Model.Name": "<EMAIL_ADDRESS>",
+        "Tag.Tags": [
+          "<EMAIL_ADDRESS>"
+        ],
+        "USER.METADATA": "<EMAIL_ADDRESS>"
+      }
+    },
+    "attr-whole-model-01": {
+      "scrubbed": {
+        "gen_ai.request.model": "gpt-4o for <EMAIL_ADDRESS>",
+        "gen_ai.response.model": "gpt-4o",
+        "llm.model_name": "<EMAIL_ADDRESS>",
+        "llm.request.model": "ring <PHONE_NUMBER>"
+      }
+    },
+    "attr-whole-negative-01": {
+      "scrubbed": {
+        "langfuse.observation.modelx": "user@example.com",
+        "llm.invocation_parameters.temperature": "user@example.com",
+        "llm.prompt.model": "user@example.com"
+      }
+    },
+    "attr-whole-operation-01": {
+      "scrubbed": {
+        "gen_ai.operation.name": "chat for <EMAIL_ADDRESS>"
+      }
+    },
+    "attr-whole-params-json-01": {
+      "scrubbed": {
+        "llm.invocation_parameters": "{\"max_tokens\": 256, \"extra_body\": {\"user\": \"<EMAIL_ADDRESS>\"}}"
+      }
+    },
+    "attr-whole-params-map-01": {
+      "scrubbed": {
+        "gen_ai.request.parameters": {
+          "extra_body": {
+            "user": "<EMAIL_ADDRESS>"
+          },
+          "max_tokens": 256
+        }
+      }
+    },
+    "attr-whole-provider-01": {
+      "scrubbed": {
+        "gen_ai.provider.name": "<EMAIL_ADDRESS>",
+        "gen_ai.system": "<PHONE_NUMBER>",
+        "llm.provider": "anthropic",
+        "llm.system": "openai",
+        "llm.vendor": "acme <EMAIL_ADDRESS>"
+      }
+    },
+    "attr-whole-tags-01": {
+      "scrubbed": {
+        "tag.tags": [
+          "vip",
+          "<EMAIL_ADDRESS>",
+          "<PHONE_NUMBER>"
+        ]
+      }
     }
   },
   "presidio_version": "2.2.362",
