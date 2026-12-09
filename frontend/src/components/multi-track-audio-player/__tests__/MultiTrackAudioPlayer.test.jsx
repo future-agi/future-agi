@@ -471,11 +471,13 @@ describe("VoiceAudioBridge transcript seeks", () => {
     );
   };
 
-  const player = (customer) => (
+  const player = (customer, { id, mounted = true } = {}) => (
     <VoiceAudioScope>
-      <VoiceAudioBridge
-        data={{ status: "completed", recordings: { customer } }}
-      />
+      {mounted ? (
+        <VoiceAudioBridge
+          data={{ id, status: "completed", recordings: { customer } }}
+        />
+      ) : null}
       <SeekButton />
     </VoiceAudioScope>
   );
@@ -528,6 +530,58 @@ describe("VoiceAudioBridge transcript seeks", () => {
     expect(nextSeek).not.toHaveBeenCalled();
     expect(replacementSeek).toHaveBeenCalledWith(12);
     expect(replacementSeek).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a seek queued for a call whose recording never loads once another call is shown", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(player(TRACKS[0].url, { id: "call-a" }));
+    act(() => latest().succeed());
+
+    rerender(player("https://example.invalid/b.wav", { id: "call-b" }));
+    const failed = latest();
+    const failedSeek = vi.spyOn(failed, "setTime");
+    failMedia(medias.length - 1, NETWORK);
+    await screen.findByText(FAILED_COPY);
+    await user.click(screen.getByRole("button", { name: /seek to row/i }));
+    expect(failedSeek).not.toHaveBeenCalled();
+
+    rerender(player("https://example.invalid/c.wav", { id: "call-c" }));
+    const next = latest();
+    expect(next).not.toBe(failed);
+    const nextSeek = vi.spyOn(next, "setTime");
+    act(() => next.succeed());
+    await waitFor(() =>
+      expect(screen.queryByText(LOADING_COPY)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /play-pause/i })).toBeEnabled();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(nextSeek).not.toHaveBeenCalled();
+    expect(failedSeek).not.toHaveBeenCalled();
+  });
+
+  it("applies a seek made while the bridge is unmounted once it mounts and its player is ready", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(player(TRACKS[0].url, { id: "call-a" }));
+    const original = latest();
+    const originalSeek = vi.spyOn(original, "setTime");
+    act(() => original.succeed());
+
+    rerender(player(TRACKS[0].url, { id: "call-a", mounted: false }));
+    await user.click(screen.getByRole("button", { name: /seek to row/i }));
+    expect(instances).toHaveLength(1);
+
+    rerender(player(TRACKS[0].url, { id: "call-a" }));
+    const remounted = latest();
+    expect(remounted).not.toBe(original);
+    const remountedSeek = vi.spyOn(remounted, "setTime");
+    act(() => remounted.succeed());
+
+    await waitFor(() => expect(remountedSeek).toHaveBeenCalledWith(12));
+    expect(remountedSeek).toHaveBeenCalledTimes(1);
+    expect(originalSeek).not.toHaveBeenCalled();
   });
 });
 

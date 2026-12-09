@@ -10,7 +10,7 @@ import { create } from "src/utils/zustand";
  * The audio player captures the wavesurfer-multitrack instance on ready and
  * publishes time updates here. The transcript reads `currentTime` + calls
  * `seekTo` to jump playback. The bridge clears its player on disposal so seeks
- * wait for the next ready player.
+ * wait for the next ready player of the same call.
  */
 const audioState = (set, get) => ({
   multitrack: null,
@@ -20,7 +20,9 @@ const audioState = (set, get) => ({
   isPlaying: false,
   // A seek requested before the audio bridge has mounted (e.g. user
   // clicked ▶ on a checklist step while on the Graph tab). The audio
-  // bridge consumes this on first ready so the seek still lands.
+  // bridge consumes this on first ready so the seek still lands. It belongs
+  // to the call it was made on: the bridge drops it when the drawer moves
+  // to another call before any player is ready.
   pendingSeek: null,
 
   setInstance: ({ multitrack, wavesurfers }) => {
@@ -84,6 +86,13 @@ const audioState = (set, get) => ({
       });
     }
     set({ currentTime: time });
+  },
+
+  // A ready player never holds a queued seek, so only a store waiting for its
+  // next player has one to drop.
+  dropPendingSeek: () => {
+    if (get().multitrack || get().pendingSeek == null) return;
+    set({ pendingSeek: null });
   },
 
   clearInstance: (multitrack) => {

@@ -30,6 +30,7 @@ const VoiceAudioBridge = ({ data }) => {
   const setDuration = useVoiceAudioStore((s) => s.setDuration);
   const setIsPlaying = useVoiceAudioStore((s) => s.setIsPlaying);
   const clearInstance = useVoiceAudioStore((s) => s.clearInstance);
+  const dropPendingSeek = useVoiceAudioStore((s) => s.dropPendingSeek);
 
   const stopPolling = useCallback(() => {
     if (rafRef.current !== null) {
@@ -158,6 +159,18 @@ const VoiceAudioBridge = ({ data }) => {
   useEffect(() => {
     return () => releaseInstance(multitrackRef.current);
   }, [releaseInstance]);
+
+  // A seek queued while no player is ready belongs to the call it was made
+  // on. When the drawer shows another call in place, drop it so it never
+  // lands on that call's recording. The call this bridge mounts with keeps
+  // it: a seek made before the bridge mounted is meant for that call.
+  const callId = data?.id;
+  const callIdRef = useRef(callId);
+  useEffect(() => {
+    if (callIdRef.current === callId) return;
+    callIdRef.current = callId;
+    dropPendingSeek();
+  }, [callId, dropPendingSeek]);
 
   return (
     <Box ref={containerRef} sx={{ width: "100%", minWidth: 0 }}>
