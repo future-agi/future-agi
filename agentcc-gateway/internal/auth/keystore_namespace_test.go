@@ -20,9 +20,16 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return &logs
 }
 
+// syncPaths are the ways a control-plane key set reaches the store: a full
+// load, an import, and a walk's load (as SyncKeysFromControlPlane makes it).
+// Their rows carry no version, as from a legacy control plane, so the walk's
+// load is not versioned.
 var syncPaths = map[string]func(*KeyStore, []SyncedKey) int{
 	"SyncFromHashes": (*KeyStore).SyncFromHashes,
 	"LoadFromHashes": (*KeyStore).LoadFromHashes,
+	"loadWalk": func(ks *KeyStore, keys []SyncedKey) int {
+		return ks.loadWalk(keys, ks.beginWalk(), false)
+	},
 }
 
 // Config-file keys are counted in their own cfg_ namespace, never key_.

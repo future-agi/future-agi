@@ -53,20 +53,64 @@ var (
 )
 
 // keySyncPage is one page of the control plane's key set:
-// {"status": true, "result": [...], "next_cursor": "..."}. Fields the gateway
-// does not know are ignored: refusing them would leave an older gateway with
-// no synced keys behind a newer control plane. A control plane that predates
-// paging ignores the page parameters and sends every key with no next_cursor,
-// which reads as a single, last page.
+// {"status": true, "result": [...], "next_cursor": "...", "versioned": true}.
+// Fields the gateway does not know are ignored: refusing them would leave an
+// older gateway with no synced keys behind a newer control plane. A control
+// plane that predates paging ignores the page parameters and sends every key
+// with no next_cursor, which reads as a single, last page.
 type keySyncPage struct {
 	Status     bool              `json:"status"`
 	Result     []json.RawMessage `json:"result"`
 	NextCursor *string           `json:"next_cursor"`
+	// Versioned is true when every row of the page carries its sync_version.
+	// It is the only sign of a versioned walk: a control plane that predates
+	// versions sends no flag, and the values of the rows never decide it.
+	Versioned *bool `json:"versioned"`
+}
+
+// versioned reports whether the page says its rows are versioned.
+func (p *keySyncPage) versioned() bool {
+	return p.Versioned != nil && *p.Versioned
+}
+
+// syncedKeyRow is one key as a page carries it: the contract's SyncedKey, and
+// sync_version, the control plane's version of the key. A versioned page
+// carries it on every row, a whole number of 1 or more; in a page that is not
+// versioned it is not read (see rowVersion).
+type syncedKeyRow struct {
+	gatewayadmin.SyncedKey
+	SyncVersion json.RawMessage `json:"sync_version"`
+}
+
+// rowVersion reads the sync_version of a versioned row. It reports false when
+// the row has none, or one that is not a whole number of 1 or more.
+func (r *syncedKeyRow) rowVersion() (int64, bool) {
+	if len(r.SyncVersion) == 0 {
+		return 0, false
+	}
+	var v *int64
+	if err := json.Unmarshal(r.SyncVersion, &v); err != nil || v == nil || *v < 1 {
+		return 0, false
+	}
+	return *v, true
 }
 
 // SyncKeysFromControlPlane fetches all active API key hashes from the Django
 // control plane, a page at a time, and loads them into the KeyStore once the
-// last page has arrived, as one set (see KeyStore.SyncFromHashes). It times
+// last page has arrived, as one set (see KeyStore.loadWalk). The walk is
+// versioned when every page says so ("versioned": true): each key comes with
+// the control plane's version of it, and a row loads only at the version the
+// store keeps for the key or above, and never for a key disabled at its
+// version or above. A walk whose pages all lack the flag is a legacy walk,
+// from a control plane that predates versions, and loads as before versions
+// existed; pages that disagree on the flag fail the walk, and nothing loads.
+// Either way, a revoke or an update applied while the pages are read is
+// never undone by the load, and a key created meanwhile is never dropped (see
+// KeyStore.applyWalkLocked). Walks that overlap, as the startup, periodic and
+// after-subscribe walks can, load in the order they began: when a walk that
+// began after this one has already loaded its set, this walk's set does not
+// load, and it returns nil, since that later walk read the control plane
+// after this one began. It times
 // each page and the whole walk itself (keySyncPageTimeout, keySyncTimeout), so
 // ctx is for ending it early, as on shutdown: a short timeout on ctx would be
 // spent across every page. A failure on any page leaves the store as it was
@@ -82,11 +126,19 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 	walkCtx, endWalk := context.WithTimeout(ctx, keySyncTimeout)
 	defer endWalk()
 
-	// Every page is read before any key is loaded: SyncFromHashes replaces
-	// the synced keys with the set it is given, so loading part of the set
-	// would drop the keys on the pages that did not arrive.
+	// Recorded before the first page is read. A page can be read before the
+	// control plane stores a change that reaches this gateway as a notice
+	// while the walk goes on; the load tells by it which keys such a notice
+	// reached after this point, and whether a walk that began after this one
+	// has loaded first.
+	start := ks.beginWalk()
+
+	// Every page is read before any key is loaded: the load drops the synced
+	// keys the set leaves out, so loading part of the set would drop the keys
+	// on the pages that did not arrive.
 	var keys []SyncedKey
 	received, setBytes, pages := 0, 0, 0
+	versioned := false
 	cursor := ""
 	for {
 		if pages == keySyncMaxPages {
@@ -100,6 +152,14 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 			}
 			return err
 		}
+		if pages == 0 {
+			versioned = page.versioned()
+		} else if page.versioned() != versioned {
+			// Pages from control planes of different releases, as during a
+			// rolling deploy. The next walk reads the set again.
+			return fmt.Errorf("key sync: the pages from %s disagree on whether the key set is versioned (page %d)",
+				endpoint, pages+1)
+		}
 		pages++
 
 		for _, raw := range page.Result {
@@ -108,7 +168,7 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 		if setBytes > keySyncMaxBytes {
 			return fmt.Errorf("key sync: the key set from %s is over %d bytes", endpoint, keySyncMaxBytes)
 		}
-		keys = appendSyncedKeys(keys, page.Result, received)
+		keys = appendSyncedKeys(keys, page.Result, received, versioned)
 		received += len(page.Result)
 
 		if page.NextCursor == nil || *page.NextCursor == "" {
@@ -121,18 +181,20 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 	}
 
 	// No keys is normal until the first one is created, and every periodic
-	// sync sees it. SyncFromHashes warns if it would drop keys synced earlier.
+	// sync sees it. An empty set changes nothing; the load warns if synced
+	// keys are held.
 	if received == 0 {
 		slog.Debug("key sync: control plane returned empty key set",
 			"url", endpoint,
 		)
 	}
 
-	loaded := ks.SyncFromHashes(keys)
+	loaded := ks.loadWalk(keys, start, versioned)
 	slog.Info("key sync from control plane completed",
 		"keys_received", received,
 		"keys_synced", loaded,
 		"pages", pages,
+		"versioned", versioned,
 	)
 	return nil
 }
@@ -183,23 +245,34 @@ func fetchKeySyncPage(ctx context.Context, endpoint, adminToken, cursor string) 
 // appendSyncedKeys appends the keys of one page that the store can load. A key
 // over syncedKeyMaxBytes or a malformed one is left out rather than failing
 // the sync: it could not authenticate anyway, and every other key would go
-// with it. first is the position of the page's first key in the whole set.
-func appendSyncedKeys(keys []SyncedKey, page []json.RawMessage, first int) []SyncedKey {
+// with it. In a versioned walk each key takes the sync_version its row
+// carries, and a row without one, or with one below 1, is malformed; in a
+// legacy walk the field is not read. first is the position of the page's
+// first key in the whole set.
+func appendSyncedKeys(keys []SyncedKey, page []json.RawMessage, first int, versioned bool) []SyncedKey {
 	for i, raw := range page {
 		if len(raw) > syncedKeyMaxBytes {
 			slog.Warn("key sync: leaving out a key over the size limit",
 				"index", first+i, "bytes", len(raw), "limit", syncedKeyMaxBytes)
 			continue
 		}
-		var row gatewayadmin.SyncedKey
+		var row syncedKeyRow
 		if err := json.Unmarshal(raw, &row); err != nil {
 			slog.Warn("key sync: leaving out a malformed key", "index", first+i, "error", err)
 			continue
 		}
-		key, err := SyncedKeyFromContract(&row)
+		key, err := SyncedKeyFromContract(&row.SyncedKey)
 		if err != nil {
 			slog.Warn("key sync: leaving out a malformed key", "index", first+i, "error", err)
 			continue
+		}
+		if versioned {
+			v, ok := row.rowVersion()
+			if !ok {
+				slog.Warn("key sync: leaving out a key without a sync_version of 1 or more", "index", first+i)
+				continue
+			}
+			key.Version = v
 		}
 		keys = append(keys, key)
 	}
