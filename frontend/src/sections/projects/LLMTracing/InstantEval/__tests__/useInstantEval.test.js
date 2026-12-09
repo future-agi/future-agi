@@ -911,6 +911,46 @@ describe("Keep answering", () => {
     });
   });
 
+  it("matches a saved run's My annotations to whoever started it", async () => {
+    const MINE = {
+      column_id: "my_annotations",
+      filter_config: { filter_type: "boolean", filter_op: "equals" },
+    };
+    const THEIRS = {
+      ...MINE,
+      filter_config: { ...MINE.filter_config, user_id: "u2" },
+    };
+    serveTasks([
+      [
+        taskRow("theirs", {
+          filters_applied: { project_id: "p1", filters: [THEIRS] },
+        }),
+      ],
+    ]);
+    // The run's filters as the server kept them, read by u1: u2's task.
+    expect(
+      (await find({ scopeFilters: [THEIRS, DATE_ITEM], bound: true })).id,
+    ).toBe("theirs");
+    // Read as this user's own view, another person's annotations are refused
+    // rather than swapped for this user's (liveViewFilters).
+    await expect(
+      find({ scopeFilters: [THEIRS, DATE_ITEM] }),
+    ).rejects.toBeInstanceOf(LiveTaskUnchecked);
+    // A saved run's filter that names no one can't be matched.
+    await expect(
+      find({ scopeFilters: [MINE, DATE_ITEM], bound: true }),
+    ).rejects.toBeInstanceOf(LiveTaskUnchecked);
+  });
+
+  it("reads past a matching task the caller turns down", async () => {
+    serveTasks([[taskRow("paused", { status: "paused" }), taskRow("live-1")]]);
+    // Keep answering's duplicate check takes any match, paused too.
+    expect((await find()).id).toBe("paused");
+    expect(
+      (await find({ accept: (task) => task.status === "running" })).id,
+    ).toBe("live-1");
+  });
+
   it("starts a live task over the view's filters, without its window", async () => {
     http.post.mockResolvedValue(ok({ id: "live-3" }));
     expect(
