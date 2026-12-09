@@ -378,4 +378,21 @@ describe("Version menu", () => {
       answer({ id: "version-1", version_number: 1, is_default: true });
     });
   });
+
+  it("disables Set as Default while the mutation is pending without showing the unsaved-changes hint", async () => {
+    mocks.setDefaultPending = true;
+    const { menu } = await openOlderVersionMenu({
+      isComposite: false,
+      unsavedChanges: false,
+    });
+    const item = within(menu).getByRole("menuitem", { name: "Set as Default" });
+
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(
+      within(menu).queryByText("Save or discard your changes first"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(item);
+    expect(mocks.setDefault).not.toHaveBeenCalled();
+  });
 });

@@ -4472,7 +4472,7 @@ class EvalTemplateVersionListView(APIView):
                         # Derived; tolerate camelCase from older FE round-trips.
                         choices=cs.get("choices") or [],
                         choices_map=cs.get("choices_map") or cs.get("choicesMap") or {},
-                        multi_choice=bool(cs.get("multi_choice", False)),
+                        multi_choice=v.multi_choice,
                     )
                 )
 

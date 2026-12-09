@@ -261,10 +261,13 @@ test('EVAL-E2E-025: Set as Default on a single evaluator switches to the new def
   await test.step('run unedited Test Evaluation on V1 and confirm reload stays clean', async () => {
     await testTab.click();
     const editorView = page.locator('.monaco-editor .view-lines').first();
+    const editor = page.locator('.monaco-editor textarea.inputarea').first();
+    await expect(editor).toBeVisible({ timeout: UI_READY });
     await expect(editorView).toContainText('"input"', { timeout: UI_READY });
-    await editorView.click();
-    await page.keyboard.press('ControlOrMeta+a');
-    await page.keyboard.press('Backspace');
+    await editor.focus();
+    await expect(editor).toBeFocused({ timeout: UI_READY });
+    await editor.press('ControlOrMeta+a');
+    await editor.press('Backspace');
     await page.keyboard.insertText(JSON.stringify({ input: sampleInput }));
     await expect(editorView).toContainText(sampleInput, { timeout: UI_READY });
     await expect(page.getByText('Invalid JSON', { exact: true })).toBeHidden({ timeout: UI_READY });

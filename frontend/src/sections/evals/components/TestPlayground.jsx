@@ -674,8 +674,8 @@ const TestPlayground = React.forwardRef(
       isSystemEval = false,
       onReadyChange,
       useWorkingCopy = false,
-      // The page's form has changes not saved yet: setting a composite's
-      // version as default would load it over them.
+      // The page's form has changes not saved yet: setting a version as
+      // default would load it over them.
       unsavedChanges = false,
     },
     ref,

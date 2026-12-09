@@ -637,12 +637,14 @@ describe("evalUpdatePayload", () => {
       template_format: "jinja",
       output_type: "pass_fail",
       pass_threshold: 0.9,
+      multi_choice: true,
       error_localizer_enabled: true,
       config: {
         output: "Pass/Fail",
         eval_type_id: "CustomPromptEvaluator",
         rule_prompt: "Saved V2: check {{input}}",
         template_format: "jinja",
+        multi_choice: true,
         error_localizer_enabled: true,
       },
     });
@@ -654,6 +656,7 @@ describe("evalUpdatePayload", () => {
       criteria: "Saved V1: check {{input}}",
       output_type_normalized: "percentage",
       pass_threshold: 0.4,
+      multi_choice: false,
       error_localizer_enabled: false,
       config_snapshot: {
         eval_type_id: "CustomPromptEvaluator",
@@ -663,6 +666,7 @@ describe("evalUpdatePayload", () => {
 
     const form = deriveEvalFormStateFromVersion(v1AsNewDefault, staleV2Row);
     expect(form.passThreshold).toBe(0.4);
+    expect(form.multiChoice).toBe(false);
     expect(form.errorLocalizerEnabled).toBe(false);
     expect(form.outputType).toBe("percentage");
     expect(form.templateFormat).toBe("mustache");
@@ -674,6 +678,7 @@ describe("evalUpdatePayload", () => {
       template_format: "mustache",
       output_type: "percentage",
       pass_threshold: 0.4,
+      multi_choice: false,
       error_localizer_enabled: false,
       config: {
         eval_type_id: "CustomPromptEvaluator",
@@ -700,6 +705,7 @@ describe("evalUpdatePayload", () => {
       instructions: "Saved V2: check {{input}}",
       template_format: "jinja",
       pass_threshold: 0.9,
+      multi_choice: true,
       error_localizer_enabled: true,
       config: {
         output: "Pass/Fail",
@@ -716,6 +722,7 @@ describe("evalUpdatePayload", () => {
       criteria: "Saved V1: check {{input}}",
       output_type_normalized: null,
       pass_threshold: null,
+      multi_choice: null,
       error_localizer_enabled: null,
       config_snapshot: {
         output: "Pass/Fail",
@@ -726,6 +733,7 @@ describe("evalUpdatePayload", () => {
 
     const form = deriveEvalFormStateFromVersion(legacyV1NullCols, staleV2Row);
     expect(form.passThreshold).toBe(0.9);
+    expect(form.multiChoice).toBe(true);
     expect(form.errorLocalizerEnabled).toBe(true);
     expect(form.templateFormat).toBe("mustache");
   });

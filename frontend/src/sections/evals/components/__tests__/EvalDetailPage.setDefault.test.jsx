@@ -137,6 +137,7 @@ const V1_VERSION = {
   criteria: "Saved V1: check {{input}}",
   output_type_normalized: "pass_fail",
   pass_threshold: 0.4,
+  multi_choice: false,
   error_localizer_enabled: false,
   config_snapshot: {
     output: "Pass/Fail",
@@ -154,12 +155,14 @@ const V2_VERSION = {
   criteria: "Saved V2: check {{input}}",
   output_type_normalized: "pass_fail",
   pass_threshold: 0.9,
+  multi_choice: true,
   error_localizer_enabled: true,
   config_snapshot: {
     output: "Pass/Fail",
     eval_type_id: "CustomPromptEvaluator",
     rule_prompt: "Saved V2: check {{input}}",
     model: "turing_large",
+    multi_choice: true,
   },
 };
 
@@ -172,6 +175,7 @@ const V2_DETAIL = {
   model: "turing_large",
   output_type: "pass_fail",
   pass_threshold: 0.9,
+  multi_choice: true,
   error_localizer_enabled: true,
   current_version: "V2",
   has_unsaved_changes: false,
@@ -182,6 +186,7 @@ const V2_DETAIL = {
     eval_type_id: "CustomPromptEvaluator",
     rule_prompt: "Saved V2: check {{input}}",
     model: "turing_large",
+    multi_choice: true,
   },
 };
 
@@ -189,6 +194,7 @@ const V1_DETAIL = {
   ...V2_DETAIL,
   instructions: "Saved V1: check {{input}}",
   pass_threshold: 0.4,
+  multi_choice: false,
   error_localizer_enabled: false,
   current_version: "V1",
   config: {

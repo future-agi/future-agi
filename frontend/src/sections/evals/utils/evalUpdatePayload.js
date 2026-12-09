@@ -237,6 +237,7 @@ export const deriveEvalFormStateFromVersion = (versionToLoad, evalData) => {
     multiChoice:
       config.multiChoice ??
       config.multi_choice ??
+      versionToLoad?.multi_choice ??
       (canInheritSnapshotColumns
         ? evalData.multi_choice ?? rowConfig.multi_choice
         : undefined) ??

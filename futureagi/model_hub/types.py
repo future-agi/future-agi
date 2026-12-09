@@ -306,7 +306,7 @@ class EvalVersionItem(BaseModel):
     # Derived from config_snapshot for FE label rendering.
     choices: list = Field(default_factory=list)
     choices_map: dict = Field(default_factory=dict)
-    multi_choice: bool = False
+    multi_choice: bool | None = None
 
 
 class EvalVersionListResponse(BaseModel):
