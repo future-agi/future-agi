@@ -18,12 +18,14 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid as _uuid
+from collections.abc import Coroutine
 from typing import Any, Awaitable, Callable, Optional
 
 import structlog
 from asgiref.sync import sync_to_async
 from django.db import DatabaseError, close_old_connections, transaction
 
+from ee.agenthub.cluster_rca.tools import TERMINAL_TOOL_NAME
 from ee.agenthub.cluster_rca.types import (
     RcaErrorEvent,
     RcaReasoningEvent,
@@ -47,6 +49,13 @@ _DONE = object()
 # How often a worker waiting for its step's check looks again at whether the
 # run was stopped or its stream ended. The check's own result wakes it at once.
 _STEP_CHECK_POLL_SECONDS = 0.2
+
+# Same text Falcon's own loop gives a tool call once the workspace can no
+# longer be used.
+_WORKSPACE_REFUSAL = "Access denied to this workspace"
+_WORKSPACE_CHECK_FAILED = "Could not verify workspace access. Please try again."
+# How long the worker thread waits for the socket's workspace check.
+_WORKSPACE_CHECK_TIMEOUT_S = 30.0
 
 
 def _resolve_cluster(
@@ -308,12 +317,19 @@ async def run_cluster_rca(
     context_info: Optional[dict],
     user_message: str,
     send_callback: SendCallback,
+    workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
 ) -> Optional[dict]:
     """Run the cluster-RCA agent and stream it over Falcon's socket.
 
     Returns an assistant-message result dict (same shape as ``AgentLoop.run``)
     on success, or ``None`` if no cluster could be resolved from context — in
     which case the caller should fall through to the normal Falcon loop.
+
+    ``workspace_check`` is the chat socket's workspace check. The agent runs
+    it before every tool call and before a forced or fallback synthesis. The
+    worker checks again before sending the synthesis, persisting it, or posting
+    to a linked issue. A refusal closes the socket; an inconclusive check ends
+    the turn without declaring the workspace unavailable.
     """
     ctx = context_info or {}
     label = ctx.get("entity_id") or ctx.get("cluster_id")
@@ -423,6 +439,22 @@ async def run_cluster_rca(
             step_checked.wait(_STEP_CHECK_POLL_SECONDS)
         return False
 
+    def _deferred_step_allowed() -> bool:
+        """Release a step whose start frame is queued until the run ends.
+
+        That frame is not checked as it is sent, so the worker reads the run's
+        access itself before the step is dispatched. A refusal, or a read that
+        fails, ends the run.
+        """
+        if stop_event.is_set():
+            return False
+        if access_refused is not None:
+            close_old_connections()
+        if _access_has_ended(access_ended, access_refused):
+            stop_event.set()
+            return False
+        return True
+
     # Ordered investigation trail, persisted to rca_trace so the Analyze tab can
     # replay the full run (reasoning + steps + synthesis) on reload. Reasoning is
     # capped to bound storage; tool results are already token-budgeted upstream.
@@ -433,6 +465,7 @@ async def run_cluster_rca(
     # would burn the full LLM spend and then discard the result. A client
     # disconnect cancels neither; the run goes on.
     trace: list[dict] = []
+    pending_events: list[tuple[str, dict]] = []
     call_counter = 0
     open_call_id: Optional[str] = None
 
@@ -484,14 +517,51 @@ async def run_cluster_rca(
                     "suggested_questions": payload.get("suggested_questions", []),
                 }
             )
-        loop.call_soon_threadsafe(events_q.put_nowait, (event_type, payload))
+        # The terminal tool's *arguments* contain the diagnosis too. Hold the
+        # stream from the first synthesis-bearing event to preserve its order
+        # and to keep refused arguments out of both frames and the chat log.
+        event = (event_type, payload)
+        if workspace_check is not None and (
+            pending_events
+            or event_type == "synthesis"
+            or (event_type == "tool_call" and payload.get("tool") == TERMINAL_TOOL_NAME)
+        ):
+            pending_events.append(event)
+            if step_checked is not None:
+                return _deferred_step_allowed()
+            return None
+        loop.call_soon_threadsafe(events_q.put_nowait, event)
         if step_checked is not None:
             return _await_step_check(step_checked)
         return None
 
+    workspace_error: str | None = None
+
+    def workspace_allows() -> bool:
+        """Fail closed on lookup errors, but only a negative check revokes access."""
+        nonlocal workspace_error
+        if workspace_check is None:
+            return True
+        pending = None
+        try:
+            pending = asyncio.run_coroutine_threadsafe(workspace_check(), loop)
+            allowed = pending.result(timeout=_WORKSPACE_CHECK_TIMEOUT_S)
+        except Exception:
+            if pending is not None:
+                pending.cancel()
+            logger.exception(
+                "cluster_rca_bridge_workspace_check_failed", cluster_id=cluster_uuid
+            )
+            workspace_error = _WORKSPACE_CHECK_FAILED
+            return False
+        if not allowed:
+            workspace_error = _WORKSPACE_REFUSAL
+        return bool(allowed)
+
     def run_agent() -> Any:
         from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
 
+        nonlocal workspace_error
         try:
             agent = ClusterAnalysisAgent(
                 cluster_id=cluster_uuid,
@@ -499,38 +569,59 @@ async def run_cluster_rca(
                 question=user_message or None,
                 on_event=on_event,
                 stop_event=stop_event,
+                workspace_check=workspace_allows,
             )
             result = agent.run()
-            # Persist from the thread so the result outlives a consumer
-            # coroutine cancelled mid-run by an explicit Stop.
-            #
-            # A run whose access ended stores and posts nothing, even when its
-            # last turn finished after the stop. Neither does a run whose
-            # socket has recorded a refusal, also after an explicit Stop ended
-            # the task and before the refusal stopped the run. Both are read
-            # right before each write (see _persist_synthesis).
-            #
-            # The gate inside refuses only a run whose synthesis is the
-            # deterministic last-resort text: that restates the evidence rather
-            # than concluding it, so writing it here would overwrite an earlier
-            # completed diagnosis and posting it would hand a linked ticket a
-            # finished-looking result the run never reached. A synthesis the
-            # model wrote itself — even one a budget pushed it to write — is a
-            # diagnosis and persists as it always has.
-            try:
-                close_old_connections()
-                persist_run_result(
-                    cluster_uuid,
-                    result,
-                    error_count,
-                    trace,
-                    access_ended=access_ended,
-                    access_refused=access_refused,
+            # The workspace can go away during the run. A run the agent ended
+            # on the workspace check, or one whose workspace is gone by now,
+            # writes nothing to the cluster and posts nothing.
+            if (
+                workspace_error is not None
+                or getattr(result, "terminated_reason", None) == "workspace_unavailable"
+                or not workspace_allows()
+            ):
+                workspace_error = workspace_error or _WORKSPACE_REFUSAL
+                logger.info(
+                    "cluster_rca_bridge_skipped_persist_workspace_check",
+                    cluster_id=cluster_uuid,
                 )
-            except Exception:
-                logger.exception(
-                    "cluster_rca_bridge_persist_failed", cluster_id=cluster_uuid
-                )
+            else:
+                # Frames kept back for the workspace check go out only while
+                # the run's access has not ended.
+                if not access_ended.is_set():
+                    for event in pending_events:
+                        loop.call_soon_threadsafe(events_q.put_nowait, event)
+                # Persist from the thread so the result outlives a consumer
+                # coroutine cancelled mid-run by an explicit Stop.
+                #
+                # A run whose access ended stores and posts nothing, even when
+                # its last turn finished after the stop. Neither does a run
+                # whose socket has recorded a refusal, also after an explicit
+                # Stop ended the task and before the refusal stopped the run.
+                # Both are read right before each write (see
+                # _persist_synthesis).
+                #
+                # The gate inside refuses only a run whose synthesis is the
+                # deterministic last-resort text: that restates the evidence
+                # rather than concluding it, so writing it here would overwrite
+                # an earlier completed diagnosis and posting it would hand a
+                # linked ticket a finished-looking result the run never reached.
+                # A synthesis the model wrote itself — even one a budget pushed
+                # it to write — is a diagnosis and persists as it always has.
+                try:
+                    close_old_connections()
+                    persist_run_result(
+                        cluster_uuid,
+                        result,
+                        error_count,
+                        trace,
+                        access_ended=access_ended,
+                        access_refused=access_refused,
+                    )
+                except Exception:
+                    logger.exception(
+                        "cluster_rca_bridge_persist_failed", cluster_id=cluster_uuid
+                    )
             # Billed here, once, for every run: also one that was stopped or
             # stored nothing. The consumer may stop this coroutine before the
             # result reaches it, so it bills none of this spend (the result
@@ -652,10 +743,34 @@ async def run_cluster_rca(
             "title": None,
         }
 
-    # Persistence already happened in the worker thread (run_agent) — the
-    # coroutine only formats the chat message and closes the stream.
+    # A run whose access ended hands back no result (see _access_has_ended).
     if access_ended.is_set():
         raise asyncio.CancelledError
+
+    if workspace_error is not None:
+        await send_callback(
+            RcaErrorEvent(
+                message_id=assistant_message_id, error=workspace_error
+            ).to_frame()
+        )
+        return {
+            "id": assistant_message_id,
+            "content": "",
+            "tool_calls": tool_calls_log,
+            "completion_card": None,
+            "model_used": "cluster-rca",
+            "mode": "cluster_rca",
+            "input_tokens": 0,
+            "output_tokens": 0,
+            # The worker thread has billed the run's spend (see run_agent).
+            "cost_usd": 0.0,
+            "title": None,
+            # Only a confirmed refusal tells AgentLoop to close the socket.
+            "workspace_unavailable": workspace_error == _WORKSPACE_REFUSAL,
+        }
+
+    # Persistence already happened in the worker thread (run_agent) — the
+    # coroutine only formats the chat message and closes the stream.
     synthesis_obj = result.synthesis
     content = ""
     if synthesis_obj is not None:

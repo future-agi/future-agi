@@ -12,6 +12,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
 import {
   isTracingPrAvailable,
@@ -366,6 +367,7 @@ export default function SendTracesSetup({
   const [promptPreview, setPromptPreview] = useState(false);
   const [codeOpen, setCodeOpen] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sdkUrls = useSdkUrls();
 
   useEffect(
     () => () => {
@@ -379,8 +381,13 @@ export default function SendTracesSetup({
     language: autoLang,
     project: safeProject,
     entry: entry || "",
+    sdkUrls,
   });
-  const promptText = codingAgentPrompt({ project: safeProject, snippets });
+  const promptText = codingAgentPrompt({
+    project: safeProject,
+    snippets,
+    sdkUrls,
+  });
   const showDraftPr =
     Boolean(agentId) &&
     source === "github" &&

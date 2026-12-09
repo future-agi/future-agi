@@ -496,6 +496,135 @@ class TestAgentFlagsTheTextItProduced:
         assert result.synthesis_is_last_resort is False
 
 
+def _call(call_id, name, arguments):
+    return SimpleNamespace(
+        id=call_id, function=SimpleNamespace(name=name, arguments=arguments)
+    )
+
+
+_SUBMIT_ARGS = (
+    '{"synthesis": "Auth pool exhaustion causes the timeout.", '
+    '"fix": "Enlarge the pool.", "confidence": "M"}'
+)
+
+
+class TestWorkspaceCheckEndsTheRun:
+    """Falcon chat passes its workspace check; the agent runs it before every
+    tool call and stops as soon as it fails."""
+
+    def test_check_failing_after_the_first_tool_stops_the_run(self):
+        agent = TestAgentFlagsTheTextItProduced._loop_agent()
+        agent.max_turns = 5
+        answers = [True]
+        agent._workspace_check = lambda: answers.pop(0) if answers else False
+        executed = []
+
+        def _execute_tool(name, args):
+            executed.append(name)
+            if name == "submit_synthesis":
+                return agent._tool_submit_synthesis(**args)
+            return {"items": [], "total_count": 0}
+
+        agent._execute_tool = _execute_tool
+        model_calls = []
+
+        def _fake(_client, **kwargs):
+            model_calls.append(kwargs)
+            return TestAgentFlagsTheTextItProduced._reply(
+                tool_calls=[
+                    _call("call-1", "list", '{"dimension": "traces"}'),
+                    _call("call-2", "submit_synthesis", _SUBMIT_ARGS),
+                ]
+            )
+
+        with patch("ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=_fake):
+            result = agent.run()
+
+        assert executed == ["list"], "a tool ran after the workspace check failed"
+        assert len(model_calls) == 1, "the model was called again"
+        assert result.terminated_reason == "workspace_unavailable"
+        assert result.synthesis is None
+
+    @staticmethod
+    def _forced_submit():
+        return TestAgentFlagsTheTextItProduced._reply(
+            tool_calls=[_call("call-forced", "submit_synthesis", _SUBMIT_ARGS)]
+        )
+
+    @staticmethod
+    def _forced_run(answers, forced_reply):
+        """A loop that stops with no conclusion, then the forced call.
+
+        The check answers from ``answers``, then False. Returns the result, the
+        tools executed, the model calls and the ``(type, payload)`` events.
+        """
+        agent = TestAgentFlagsTheTextItProduced._loop_agent()
+        agent._workspace_check = lambda: answers.pop(0) if answers else False
+        executed = []
+        events = []
+
+        def _execute_tool(name, args):
+            executed.append(name)
+            return agent._tool_submit_synthesis(**args)
+
+        def _on_event(event_type, payload):
+            events.append((event_type, payload))
+
+        agent._execute_tool = _execute_tool
+        agent.on_event = _on_event
+        reply = TestAgentFlagsTheTextItProduced._reply
+        replies = [reply(finish="stop"), forced_reply]
+        model_calls = []
+
+        def _fake(_client, **kwargs):
+            model_calls.append(kwargs)
+            return replies.pop(0)
+
+        with patch("ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=_fake):
+            result = agent.run()
+        return result, executed, model_calls, events
+
+    def test_forced_synthesis_is_not_written_once_the_check_fails(self):
+        """The check fails before the forced call, so none is made."""
+        result, executed, model_calls, events = self._forced_run(
+            [], self._forced_submit()
+        )
+
+        assert executed == []
+        assert len(model_calls) == 1, "the forced call went out"
+        assert result.synthesis is None, "not even the fallback text is written"
+        assert result.synthesis_is_last_resort is False
+        assert result.terminated_reason == "workspace_unavailable"
+        [done] = [payload for kind, payload in events if kind == "done"]
+        assert done["terminated_reason"] == "workspace_unavailable"
+        assert "synthesis" not in [kind for kind, _payload in events]
+
+    def test_forced_submit_is_refused_when_access_ends_during_the_forced_call(self):
+        result, executed, model_calls, events = self._forced_run(
+            [True], self._forced_submit()
+        )
+
+        assert executed == [], "the forced submit_synthesis ran"
+        assert len(model_calls) == 2
+        assert result.synthesis is None
+        assert result.terminated_reason == "workspace_unavailable"
+        assert "synthesis" not in [kind for kind, _payload in events]
+
+    def test_fallback_is_not_written_when_access_ends_during_the_forced_call(self):
+        """The model declines the forced call and the check now fails. The
+        deterministic fallback is a synthesis too, so it is not written."""
+        result, executed, model_calls, events = self._forced_run(
+            [True], TestAgentFlagsTheTextItProduced._reply(finish="stop")
+        )
+
+        assert executed == []
+        assert len(model_calls) == 2
+        assert result.synthesis is None, "the fallback text was written"
+        assert result.synthesis_is_last_resort is False
+        assert result.terminated_reason == "workspace_unavailable"
+        assert "synthesis" not in [kind for kind, _payload in events]
+
+
 class _AlreadySet:
     """A stop signal the run sees set on its first check."""
 
