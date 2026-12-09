@@ -1,11 +1,12 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { Request, Response } from '@playwright/test';
+import type { Page, Request, Response, TestInfo } from '@playwright/test';
 import { newBackendRequest } from '../../lib/backend-request';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace, type OtlpAttributes } from '../../lib/otlp';
 import { E2E } from '../../lib/env';
-import { POLL } from '../../lib/state-probe';
+import { POLL, type StateProbe } from '../../lib/state-probe';
+import type { TestActor } from '../../lib/provisioning';
 import { flowAnnotation } from '../../lib/flow-meta';
 // Public routes: tracer/urls.py; ProjectSerializer; TraceVoiceCallListQuerySerializer;
 // dashboard serializers. CallLogs/helper.jsx uses readQuery on this same list.
@@ -83,25 +84,20 @@ const leaf = (column: string, type: 'text' | 'number', op: 'in' | 'equals', valu
     filter_op: op, filter_value: value, ...(custom && op === 'in' ? { attribute_value_types: (value as unknown[]).map(() => 'string') } : {}) },
 });
 
-test('OBS-E2E-008: native and custom voice filters select only the current project calls', {
-  tag: ['@flow'],
-  annotation: flowAnnotation({ id: 'OBS-E2E-008', area: 'observe',
-    userGoal: 'Discover voice-call properties and use their native and custom filters to find exactly the calls belonging to the selected project',
-    steps: ['ingest two distinct synthetic calls and scoped non-call/sibling controls',
-      "open the project's call table and discover native and custom filter properties",
-      'choose call status, identity and numeric filters and read exact matching calls',
-      'choose root and child custom suggestions, including multiple and zero matches',
-      'clear the filter, inspect the sibling project and refresh the primary call table'],
-    backendChecks: [
-      'authoritative conversation roots, child spans and non-call controls retain their exact project and actor scope',
-      'voice definitions and scoped native/custom values preserve their canonical identities, types and metric eligibility',
-      'actual voice UI requests and complete call-list pages return exactly the independently expected calls for positive, multiple, zero and refreshed scopes',
-    ],
-  }),
-}, async ({ page, actor, probe }, testInfo) => {
-  // 15 source + 60 catalog + 45*60 UI (opening, picker open, 25 property searches, picker
-  // close, 7 native, 5 custom, 5 final-scope actions) + 45 headroom = 2820s. Every UI step is UI_READY.
-  test.setTimeout(2_820_000);
+// One user journey, run as four tests that each seed their own two projects and four calls, so the
+// stages that do not depend on each other run on separate workers instead of one 227 s chain.
+//   discovery: catalog API contracts, call table, native/custom property eligibility (UI 1a, 1b)
+//   status:    root-native status, call ID, latency and cost filters (UI 2)
+//   routes:    root/child custom suggestions, multiple and zero matches (UI 3)
+//   scope:     sibling project scope and a fresh primary document, after a document change (UI 4)
+// A stage that ended filtered runs one explicit `clear` last, because the next stage used to open with it.
+type Part = 'discovery' | 'status' | 'routes' | 'scope';
+// Test ceilings: 15 s source + 60 s catalog + 60 s per UI step + 45 s headroom, in UI steps.
+const UI_STEPS: Record<Part, number> = { discovery: 28, status: 9, routes: 7, scope: 4 };
+const voiceFlow = async (part: Part, { page, actor, probe }: { page: Page; actor: TestActor; probe: StateProbe },
+  testInfo: TestInfo) => {
+  // Every UI step is UI_READY.
+  test.setTimeout((15 + 60 + 45 + UI_STEPS[part] * 60) * 1000);
   page.setDefaultTimeout(UI_READY);
   const prefix = `e2e-obs8-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const routeKey = `${prefix}.route`, childKey = `${prefix}.child`;
@@ -189,10 +185,13 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
       expect(defaults).toStrictEqual([{ id: actor.workspaceId }]);
     } else expect(keys[0].workspace_id).toBe(actor.workspaceId);
     await attach('key-scope-no-secrets', keys);
-    for (const label of ['primary', 'sibling']) {
+    // Independent creates run together; the results are read back in label order, so primary stays first.
+    const created = await Promise.all(['primary', 'sibling'].map(async label => {
       const payload = { name: `${prefix}-${label}`, model_type: 'GenerativeLLM', trace_type: 'observe', source: 'simulator' };
       const response = await req.post(E2E.apiUrl + PROJECT, { headers, data: payload });
-      const body = await response.json() as { result: { project_id: string; name: string } };
+      return { payload, response, body: await response.json() as { result: { project_id: string; name: string } } };
+    }));
+    for (const { payload, response, body } of created) {
       evidence.push({ phase: 'public project create', status: response.status(), payload, body });
       expect(response.status()).toBe(200); expect(body.result.name).toBe(payload.name);
       expect(body.result.project_id).toMatch(/^[0-9a-f-]{36}$/);
@@ -220,14 +219,14 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
         rootAttrs, childAttrs, status: b ? 'failed' : 'completed', duration, cost, latency, eligible: code !== 'N' });
     }
     await attach('seed-identities-before-ingestion', { prefix, projects, facts });
-    for (const f of facts) {
-      expect(await sendTrace(req, { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey,
-        projectName: f.project.name, rootName: `${prefix}.${f.code}`, childName: `${prefix}.${f.code}.child`,
-        traceId: f.traceId, rootSpanId: f.root, childSpanId: f.child,
-        startTimeUnixNano: BigInt(f.at) * 1_000_000n, endTimeUnixNano: BigInt(f.at + f.duration * 1000) * 1_000_000n,
-        rootAttributes: f.rootAttrs, childAttributes: f.childAttrs, resourceAttributes: { project_type: 'observe' },
-      })).toStrictEqual({ traceId: f.traceId, spanIds: [f.root, f.child], projectName: f.project.name });
-    }
+    // Four independent exports; readiness is polled below, so their order is not part of any check.
+    const sent = await Promise.all(facts.map(f => sendTrace(req, { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey,
+      secretKey: actor.secretKey, projectName: f.project.name, rootName: `${prefix}.${f.code}`, childName: `${prefix}.${f.code}.child`,
+      traceId: f.traceId, rootSpanId: f.root, childSpanId: f.child,
+      startTimeUnixNano: BigInt(f.at) * 1_000_000n, endTimeUnixNano: BigInt(f.at + f.duration * 1000) * 1_000_000n,
+      rootAttributes: f.rootAttrs, childAttributes: f.childAttrs, resourceAttributes: { project_type: 'observe' },
+    })));
+    facts.forEach((f, i) => expect(sent[i]).toStrictEqual({ traceId: f.traceId, spanIds: [f.root, f.child], projectName: f.project.name }));
     const [a, b, , s] = facts;
     const projectRows = () => probe.pg<{ id: string; name: string; organization_id: string; workspace_id: string; source: string }>(
       'SELECT id,name,organization_id,workspace_id,source FROM tracer_project WHERE id=ANY($1::uuid[]) AND deleted=false ORDER BY id', [projects.map(p => p.id)]);
@@ -362,7 +361,10 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
         ready = await indexed();
       }
       expect(ready).toStrictEqual(complete);
-      for (const role of ['', 'metric', 'dimension']) {
+      // Every stage waits for the custom values it reads; the API contracts below are asserted once, in discovery.
+      if (part !== 'discovery') return;
+      // These reads are independent of each other, so they run together; every assertion is unchanged.
+      await Promise.all(['', 'metric', 'dimension'].map(async role => {
         const rows = await catalog(primary, 'system_metric', role), voice = rows.filter(m => m.property_id.startsWith(VOICE_ID));
         const expected = [...(role !== 'metric' ? DIMENSIONS.map(name => ({ property_id: VOICE_ID + name, type: 'string', role: 'dimension' })) : []),
           ...(role !== 'dimension' ? NUMBERS.map(name => ({ property_id: VOICE_ID + name, type: 'number', role: 'metric' })) : [])];
@@ -371,15 +373,15 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
         for (const [name, unit] of Object.entries({ duration: 's', cost_cents: 'cents', avg_agent_latency_ms: 'ms', agent_talk_percentage: '%' })) {
           if (role !== 'dimension') expect(voice.find(m => m.property_id === VOICE_ID + name)!.unit).toBe(unit);
         }
-      }
-      for (const project of projects) {
+      }));
+      await Promise.all(projects.map(async project => {
         const expected = project === primary ? [a, b] : [s];
-        for (const source of ['voice_calls', 'traces']) for (const name of DIMENSIONS) {
+        await Promise.all(['voice_calls', 'traces'].flatMap(source => DIMENSIONS.map(async name => {
           const actual = await values(project, VOICE_ID + name, source);
           const exact = expected.map(f => name === 'call_status' ? f.status : name === 'call_id' ? f.callId : f.rootAttrs[name]);
           expect(sorted(actual.map(v => v.value))).toStrictEqual(sorted([...new Set(exact)]));
           expect(actual.every(v => typeof v.value === 'string')).toBe(true);
-        }
+        })));
         expect((await catalog(project, 'custom_attribute', '', routeKey)).map(m => m.property_id)).toStrictEqual([`custom_attribute:${routeKey}`]);
         expect((await catalog(project, 'custom_attribute', '', childKey)).map(m => m.property_id))
           .toStrictEqual(project === primary ? [`custom_attribute:${childKey}`] : []);
@@ -387,7 +389,7 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
           .toStrictEqual(sorted((project === primary ? ['alpha', 'beta'] : [`${prefix}-sibling-only`]).map(value => ({ value, type: 'string' }))));
         expect((await values(project, `custom_attribute:${childKey}`, 'traces')).map(v => ({ value: v.value, type: v.type })))
           .toStrictEqual(project === primary ? [{ value: childValue, type: 'string' }] : []);
-      }
+      }));
       await walkCalls({ project_id: primary.id, page_size: 1, cursor_mode: true, remove_simulation_calls: false, filters: [] }, [a, b]);
       // This is a LOAD-BEARING independent native no-match witness: the child
       // has this raw status, but only conversation roots define call status.
@@ -671,8 +673,9 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
       expect(await browserScope(currentProject)).toStrictEqual(openScope);
       evidence.push({ phase: 'UI case', name: c.name, expected: expectedRows(c.expected), selected });
     };
-    await test.step('UI 1a: call table and identity columns', () => open(primary), { timeout: UI_READY });
-    await test.step('UI 1b: native/custom property eligibility', async () => {
+    // UI 1a opens the primary call table. The status and routes stages need it as their start; scope opens its own pages.
+    if (part !== 'scope') await test.step('UI 1a: call table and identity columns', () => open(primary), { timeout: UI_READY });
+    if (part === 'discovery') await test.step('UI 1b: native/custom property eligibility', async () => {
       const mark = captures.length;
       await test.step('open the property picker', async () => {
         await page.getByRole('button', { name: 'Filter', exact: true }).click();
@@ -750,7 +753,7 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
       // of voice definitions and trace value transport. No request is forced.
       for (const c of captures.slice(mark).filter(c => c.path === '/tracer/eval-attributes/')) expect(c.query.source).toBe('spans');
     });
-    await test.step('UI 2: root-native status, call ID, latency and cost', async () => {
+    if (part === 'status') await test.step('UI 2: root-native status, call ID, latency and cost', async () => {
       const cases: Case[] = [
         { name: 'completed', leaf: leaf('call_status', 'text', 'in', ['completed']), expected: [a], control: 'choices' },
         { name: 'failed', leaf: leaf('call_status', 'text', 'in', ['failed']), expected: [b], control: 'choices' },
@@ -763,8 +766,10 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
         { name: 'cost cents', leaf: leaf('cost_cents', 'number', 'equals', 250), expected: [b], control: 'number' },
       ];
       for (const c of cases) await test.step(c.name, () => select(c), { timeout: UI_READY });
+      // The routes stage used to start with this clear (select clears a filtered table first).
+      await test.step('clear', clear, { timeout: UI_READY });
     });
-    await test.step('UI 3: root/child suggestions, multiple and complete zero matches', async () => {
+    if (part === 'routes') await test.step('UI 3: root/child suggestions, multiple and complete zero matches', async () => {
       for (const [name, choices, expected, manual] of [
         ['route alpha excludes ordinary root', ['alpha'], [a], false], ['route beta', ['beta'], [b], false],
         ['both routes', ['alpha', 'beta'], [a, b], false], ['route zero', [missing], [], true],
@@ -777,10 +782,11 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
       // that same child's native call status/ID into the voice-root vocabulary.
       await test.step('child-only custom matches B', () => select({ name: 'child-only custom matches B',
         leaf: leaf(childKey, 'text', 'in', [childValue], true), expected: [b], control: 'choices' }), { timeout: UI_READY });
-    });
-    await test.step('UI 4: clear, sibling scope and fresh primary refresh', async () => {
-      // Five page-level actions, each under its own UI_READY (CI cut the single stage at 60.0 s).
+      // UI 4 used to start with this clear.
       await test.step('clear', clear, { timeout: UI_READY });
+    });
+    if (part === 'scope') await test.step('UI 4: sibling scope and fresh primary refresh', async () => {
+      // Four page-level actions, each under its own UI_READY (CI cut the single stage at 60.0 s).
       await test.step('open sibling', () => open(sibling), { timeout: UI_READY });
       await test.step('sibling same call spelling', () => select({ name: 'sibling same call spelling',
         leaf: leaf(routeKey, 'text', 'in', [`${prefix}-sibling-only`], true), expected: [s], control: 'choices' }), { timeout: UI_READY });
@@ -856,4 +862,29 @@ test('OBS-E2E-008: native and custom voice filters select only the current proje
       exclusions: ['telephony/providers/media', 'voice detail/export', 'voice-native foreign-organization/revocation security',
         'all extended metric expressions/dashboard aggregates', 'implicit workspace fallback authentication'] });
   }
-});
+};
+
+test('OBS-E2E-008: native and custom voice filters select only the current project calls', {
+  tag: ['@flow'],
+  annotation: flowAnnotation({ id: 'OBS-E2E-008', area: 'observe',
+    userGoal: 'Discover voice-call properties and use their native and custom filters to find exactly the calls belonging to the selected project',
+    steps: ['ingest two distinct synthetic calls and scoped non-call/sibling controls',
+      "open the project's call table and discover native and custom filter properties",
+      'choose call status, identity and numeric filters and read exact matching calls',
+      'choose root and child custom suggestions, including multiple and zero matches',
+      'clear the filter, inspect the sibling project and refresh the primary call table'],
+    backendChecks: [
+      'authoritative conversation roots, child spans and non-call controls retain their exact project and actor scope',
+      'voice definitions and scoped native/custom values preserve their canonical identities, types and metric eligibility',
+      'actual voice UI requests and complete call-list pages return exactly the independently expected calls for positive, multiple, zero and refreshed scopes',
+    ],
+  }),
+}, ({ page, actor, probe }, testInfo) => voiceFlow('discovery', { page, actor, probe }, testInfo));
+// The other three stages carry no @flow tag or annotation: the flow catalog needs one id per flow, and these
+// are parts of OBS-E2E-008. The id prefix in each title keeps quarantine matching (lib/quarantine.ts) intact.
+test('OBS-E2E-008: status stage, native status, call ID, latency and cost filters select only the current project calls',
+  ({ page, actor, probe }, testInfo) => voiceFlow('status', { page, actor, probe }, testInfo));
+test('OBS-E2E-008: routes stage, root and child custom suggestions select only the current project calls',
+  ({ page, actor, probe }, testInfo) => voiceFlow('routes', { page, actor, probe }, testInfo));
+test('OBS-E2E-008: scope stage, the sibling project and a fresh primary document keep their own call scope',
+  ({ page, actor, probe }, testInfo) => voiceFlow('scope', { page, actor, probe }, testInfo));
