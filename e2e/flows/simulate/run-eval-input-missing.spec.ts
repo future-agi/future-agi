@@ -14,11 +14,23 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // Every browser expect's budget: one action's first paint beside other workers.
 const UI_READY = 60_000;
 
-// The run page, pinned from frontend/src/routes/sections/dashboard.jsx (environments/:envId/runs/:testId/:executionId),
-// as flows/simulate/run-evaluate-tab.spec.ts opens it; its tab "Analytics" from
+// The way to the run, by clicks after sign-in, pinned as flows/simulate/run-ask-ticked-calls.spec.ts pins it:
+// frontend/src/layouts/dashboard/config-navigation.jsx:297 (the sidebar's "Environment" link);
+// sections/simulate/environments/components/EnvironmentFilters.jsx:170 (the list's search box; the worker's org is
+// shared with other specs, so the list is searched by the seeded name); workspace/workspace.constants.js:31-35 (the
+// Runs tab, "Runs" and a count badge); workspace/runs/summary/SummaryTable.jsx:222,254,295 (a run's row opens the run;
+// its box is "Select <run label>", and the label's text is clicked). The run page's route, only read to confirm where
+// the clicks landed: frontend/src/routes/sections/dashboard.jsx (environments/:envId, runs/:testId/:executionId).
+const NAV_ENVIRONMENT = 'Environment';
+const ENV_SEARCH = 'Search by name, agent or status';
+const RUNS_TAB = /^Runs\b/;
+const RUN_BOX_PREFIX = 'Select ';
+const RUN_ROW_BOX = new RegExp(`^${RUN_BOX_PREFIX}`);
+// The environment's detail (frontend/src/api/simulate-environments/harnessEnvironments.js:22): overview.name is the
+// name the environments list shows (e2e/lib/harness_environment_seed.py sets it).
+const environmentDetail = (env: string) => `/simulate/api/harness-environments/${env}/`;
+// The run page's tab "Analytics", from
 // frontend/src/sections/simulate/environments/workspace/runs/detail/RunDetail.jsx (<Tab value="analytics">).
-const runPage = (env: string, runTest: string, run: string) =>
-  `/dashboard/simulate/environments/${env}/runs/${runTest}/${run}`;
 const ANALYTICS_TAB = 'Analytics';
 // frontend/src/utils/axios.js endpoints.runResultsV3.analytics, as useRunAnalytics
 // (frontend/src/api/simulate-environments/runAnalytics.js) calls it; the view returns build_run_analytics as is
@@ -37,17 +49,18 @@ interface EvalRow {
   id: string; name: string; passed: number; failed: number; measured: number; errored: number;
   input_missing: number; missing: number; pass_rate: number | null;
 }
+interface EnvironmentDetail { overview: { name: string } }
 interface StoredRow { status?: string; reason_code?: string; missing_fields?: string[]; reason?: string; output?: unknown }
 
 const getOf = (path: string) => (response: Response) =>
   response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith(path);
 
 test(
-  'SIM-E2E-094: a person reads a finished run\'s eval table and sees a call whose eval input was empty counted as input missing, not as could not run',
+  'SIM-E2E-097: a person reads a finished run\'s eval table and sees a call whose eval input was empty counted as input missing, not as could not run',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-094',
+      id: 'SIM-E2E-097',
       area: 'simulate',
       userGoal:
         'A person signs in, opens a finished run\'s Analytics tab and reads its eval table: a call whose eval had no input to grade is counted under "Input missing", outside "Passed / evaluated" and "Could not run". Not claimed: the graders\' write of that result (the stack runs no simulation runner; the backend tests cover it).',
@@ -55,7 +68,8 @@ test(
         'seed a finished run of three chat calls graded by one minted eval (lib/simulate-seed.ts, seedHarnessEnvironment with chatCalls and chatEval): a passed it, b failed it, c\'s input was missing',
         'read each call\'s stored result for the eval from Postgres',
         'sign in through the sign-in page',
-        'open the run\'s page and click its Analytics tab',
+        'reach the run by clicks: Environment in the sidebar, a search for the seeded environment, its Runs tab and the run',
+        'click the run\'s Analytics tab',
         'read the Evaluations table',
       ],
       backendChecks: [
@@ -66,10 +80,11 @@ test(
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // Sign-in UI_READY 60 s + page and tab 60 s + the analytics wait 2 × UI_READY 120 s + three table reads at
-    // UI_READY 180 s = 420 s at most, plus the seed and the Postgres read, which carry no budget of their own; the
-    // 600 s ceiling leaves headroom beside other workers.
-    test.setTimeout(600_000);
+    // Each browser step carries its own timeout, so this ceiling bounds every wait: sign-in 2 × UI_READY 120 s, the
+    // environments list, the search, the run and the Analytics tab at UI_READY 240 s, the analytics wait 2 × UI_READY
+    // 120 s, the header 60 s and the row 2 × UI_READY 120 s = 660 s at most, plus 40 s for the seed, the Postgres
+    // read and the environment's name, which carry no budget of their own.
+    test.setTimeout(700_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const evalName = `e2e-input-missing-${suffix}`;
 
@@ -113,17 +128,43 @@ test(
     });
     expect(rowOf(c)?.reason).toEqual(expect.stringMatching(/\S/));
 
+    // The name the environments list shows, read before the browser opens.
+    const envName = (await actor.api.get<EnvironmentDetail>(environmentDetail(seed.environmentId))).overview.name;
+    await testInfo.attach('environment-name', { contentType: 'text/plain', body: envName });
+    expect(envName).toMatch(/^e2e-harness-/);
+
     // Step 3.
     await test.step('sign in through the sign-in page', async () => {
       await signInThroughPage(page, actor, { timeout: UI_READY });
-    });
+      // Wait out the redirect after sign-in before the first sidebar click.
+      await expect(page).toHaveURL(/\/dashboard\//, { timeout: UI_READY });
+    }, { timeout: 2 * UI_READY });
 
-    // Step 4: wait for the analytics answer from before the page opens, whichever moment the page asks for it.
+    // Step 4: by clicks, as a person reaches a run.
+    await test.step('open the environments list', async () => {
+      await page.getByRole('link', { name: NAV_ENVIRONMENT, exact: true }).click({ timeout: UI_READY });
+      await expect(page).toHaveURL(/\/dashboard\/simulate\/environments\b/, { timeout: UI_READY });
+    }, { timeout: UI_READY });
+    await test.step('search for the environment and open it', async () => {
+      await page.getByPlaceholder(ENV_SEARCH).fill(envName, { timeout: UI_READY });
+      await page.getByRole('row').filter({ hasText: envName }).getByText(envName, { exact: true })
+        .click({ timeout: UI_READY });
+      await expect(page).toHaveURL(new RegExp(`/environments/${seed.environmentId}\\b`), { timeout: UI_READY });
+    }, { timeout: UI_READY });
+    await test.step('open its run', async () => {
+      await page.getByRole('tab', { name: RUNS_TAB }).click({ timeout: UI_READY });
+      const runBox = page.getByRole('checkbox', { name: RUN_ROW_BOX });
+      await expect(runBox).toHaveCount(1, { timeout: UI_READY });
+      const runLabel = (await runBox.getAttribute('aria-label', { timeout: UI_READY }))!.slice(RUN_BOX_PREFIX.length);
+      await page.getByRole('row').filter({ has: runBox }).getByText(runLabel).click({ timeout: UI_READY });
+      await expect(page).toHaveURL(new RegExp(`/runs/${seed.runTestId}/${runId}\\b`), { timeout: UI_READY });
+    }, { timeout: UI_READY });
+
+    // Step 5: the page asks for the analytics once its tab opens, so the listener is set just before the click.
     const analyticsSeen = page.waitForResponse(getOf(analyticsRoute(runId)), { timeout: 2 * UI_READY });
-    await test.step('open the run and its Analytics tab', async () => {
-      await page.goto(runPage(seed.environmentId, seed.runTestId!, runId));
+    await test.step('click the Analytics tab', async () => {
       await page.getByRole('tab', { name: ANALYTICS_TAB, exact: true }).click({ timeout: UI_READY });
-    });
+    }, { timeout: UI_READY });
     const analytics = await analyticsSeen;
     // Attached as text before anything is parsed, so a failed answer still shows its status and body in the report.
     const raw = await analytics.text();
@@ -139,16 +180,16 @@ test(
       pass_rate: 50,
     })]);
 
-    // Check 3 (step 5): the table, header and its one row, cell by cell. The Pass rate cell holds a bar, no text.
+    // Check 3 (step 6): the table, header and its one row, cell by cell. The Pass rate cell holds a bar, no text.
     const table = page.getByRole('region', { name: EVALUATIONS, exact: true }).getByRole('table');
     await test.step('read the Evaluations table header', async () => {
       await expect(table.locator('thead th')).toHaveText(HEADERS, { timeout: UI_READY });
-    });
+    }, { timeout: UI_READY });
     await test.step('read the Evaluations table row', async () => {
       const rows = table.locator('tbody tr');
       await expect(rows).toHaveCount(1, { timeout: UI_READY });
       await expect(rows.first().locator('td')).toHaveText(
         [evalName, '', '50%', '1 / 2', '0', '1', '0'], { timeout: UI_READY });
-    });
+    }, { timeout: 2 * UI_READY });
   },
 );
