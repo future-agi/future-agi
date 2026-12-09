@@ -149,7 +149,8 @@ class BuildContextPolicyTests(unittest.TestCase):
     def test_ci_runs_on_ignore_and_dockerfile_changes(self):
         # The workflow's pull_request and push path lists each start Update CI;
         # its `changes` job then selects jobs with UPDATE_CI_PATHS in
-        # .github/scripts/ci_scope.py.
+        # .github/scripts/ci_scope.py, which UPDATE_CI_PR_PATHS (pull
+        # requests) keeps these from.
         workflow = (ROOT / '.github/workflows/update-ci.yml').read_text()
         policy = (ROOT / '.github/scripts/ci_scope.py').read_text()
         for pattern in ('"**/.dockerignore"', '"**/*.dockerignore"', '"**/Dockerfile*"'):
