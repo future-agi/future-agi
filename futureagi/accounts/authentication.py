@@ -884,6 +884,30 @@ class APIKeyAuthentication(BaseAuthentication):
         return default_workspace
 
 
+class MemberWorkspaceAuthentication(APIKeyAuthentication):
+    """Resolve a bound key on member endpoints without assigning a workspace."""
+
+    def _get_requested_workspace(self, request, user, organization):
+        from tfc.permissions.rbac import (
+            BOUND_KEY_OTHER_WORKSPACE,
+            _is_workspace_bound_key,
+        )
+
+        if not _is_workspace_bound_key(request):
+            return super()._get_requested_workspace(request, user, organization)
+
+        workspace = request.org_api_key.workspace
+        if (
+            workspace is None
+            or workspace.deleted
+            or not workspace.is_active
+            or workspace.organization_id != organization.pk
+        ):
+            raise PermissionDenied(BOUND_KEY_OTHER_WORKSPACE)
+        # The caller checks the user's read and write access to this workspace.
+        return workspace
+
+
 class LangfuseBasicAuthentication(APIKeyAuthentication):
     """Authenticate Langfuse SDK requests that use HTTP Basic Auth.
 

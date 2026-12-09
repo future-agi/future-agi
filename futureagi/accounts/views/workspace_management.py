@@ -26,13 +26,14 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.invite_tokens import invite_token_generator
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.permissions import MemberWorkspaceScope, RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     DeactivateUserResponseSerializer,
@@ -98,6 +99,7 @@ from tfc.constants.roles import RoleMapping
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.rbac import (
     BOUND_KEY_OTHER_WORKSPACE,
+    _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
 from tfc.permissions.utils import can_invite_at_level
@@ -743,10 +745,32 @@ class WorkspaceInviteAPIView(APIView):
             return self._gm.bad_request("Error in inviting users to workspace")
 
 
+def _user_list_membership_role(memberships):
+    """Return the active organization grant as a role on each listed user."""
+    cases = []
+    for level, role in sorted(Level.LEVEL_TO_ORG_STRING.items(), reverse=True):
+        if level == Level.ADMIN:
+            grant = org_admin_q()
+        else:
+            legacy_roles = [
+                name
+                for name, value in Level.ORG_STRING_TO_LEVEL.items()
+                if value == level
+            ]
+            grant = Q(level__gte=level) | Q(level__isnull=True, role__in=legacy_roles)
+        cases.append(When(grant, then=Value(role)))
+    return Subquery(
+        memberships.filter(user_id=OuterRef("pk"))
+        .annotate(list_role=Case(*cases, output_field=CharField()))
+        .values("list_role")[:1]
+    )
+
+
 class UserListAPIView(APIView):
     """API for getting paginated list of users with filtering at workspace level"""
 
-    permission_classes = [IsAuthenticated]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope]
     _gm = GeneralMethods()
     pagination_class = ExtendedPageNumberPagination
 
@@ -797,6 +821,8 @@ class UserListAPIView(APIView):
                         )
                     except Workspace.DoesNotExist:
                         return self._gm.bad_request("No workspace context available")
+            if bound_key_names_other_workspace(request, current_workspace.id):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
             # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
             org_role = resolve_org_role(user, organization)
@@ -823,26 +849,32 @@ class UserListAPIView(APIView):
                     get_error_message("UNAUTHORIZED_ACCESS")
                 )
 
-            # Build base queryset: include users who either
-            # - are explicit members of the current workspace, or
-            # - have an organization-level role implying workspace access (Owner/Admin/Member/Viewer)
-            allowed_org_roles = [
-                OrganizationRoles.OWNER,
-                OrganizationRoles.ADMIN,
-                OrganizationRoles.MEMBER,
-                OrganizationRoles.MEMBER_VIEW_ONLY,
-            ]
-
-            org_user_ids = OrganizationMembership.no_workspace_objects.filter(
+            workspace_user_ids = WorkspaceMembership.no_workspace_objects.filter(
+                workspace=current_workspace, is_active=True
+            ).values("user_id")
+            memberships = OrganizationMembership.no_workspace_objects.filter(
                 organization=organization, is_active=True
-            ).values_list("user_id", flat=True)
-            users = User.objects.filter(id__in=org_user_ids).filter(
-                Q(
-                    id__in=WorkspaceMembership.no_workspace_objects.filter(
-                        workspace=current_workspace, is_active=True
-                    ).values_list("user_id", flat=True)
+            )
+            bound_key = _is_workspace_bound_key(request)
+            if bound_key:
+                # Organization admins have access without a workspace membership.
+                include_by_role = org_admin_q()
+                list_org_role = _user_list_membership_role(memberships)
+            else:
+                include_by_role = Q(
+                    user__organization_role__in=[
+                        OrganizationRoles.OWNER,
+                        OrganizationRoles.ADMIN,
+                        OrganizationRoles.MEMBER,
+                        OrganizationRoles.MEMBER_VIEW_ONLY,
+                    ]
                 )
-                | Q(organization_role__in=allowed_org_roles)
+                list_org_role = F("organization_role")
+            org_user_ids = memberships.filter(
+                Q(user_id__in=workspace_user_ids) | include_by_role
+            ).values("user_id")
+            users = User.objects.filter(id__in=org_user_ids).annotate(
+                list_org_role=list_org_role
             )
 
             # Apply search filter
@@ -917,17 +949,6 @@ class UserListAPIView(APIView):
 
             # 3) Rank mappings (higher number = higher precedence)
             # Normalize everything to workspace-level for display/filter/sort
-            org_role_rank = Case(
-                When(organization_role=OrganizationRoles.OWNER, then=Value(70)),
-                When(organization_role=OrganizationRoles.ADMIN, then=Value(60)),
-                When(organization_role=OrganizationRoles.MEMBER, then=Value(40)),
-                When(
-                    organization_role=OrganizationRoles.MEMBER_VIEW_ONLY, then=Value(20)
-                ),
-                default=Value(0),
-                output_field=IntegerField(),
-            )
-
             ws_role_rank = Case(
                 When(ws_role=OrganizationRoles.WORKSPACE_ADMIN, then=Value(50)),
                 When(ws_role=OrganizationRoles.WORKSPACE_MEMBER, then=Value(30)),
@@ -939,24 +960,20 @@ class UserListAPIView(APIView):
             # Derived workspace-rank from org role
             org_as_ws_rank = Case(
                 When(
-                    organization_role__in=[
+                    list_org_role__in=[
                         OrganizationRoles.OWNER,
                         OrganizationRoles.ADMIN,
                     ],
                     then=Value(50),
                 ),
-                When(organization_role=OrganizationRoles.MEMBER, then=Value(30)),
-                When(
-                    organization_role=OrganizationRoles.MEMBER_VIEW_ONLY, then=Value(10)
-                ),
+                When(list_org_role=OrganizationRoles.MEMBER, then=Value(30)),
+                When(list_org_role=OrganizationRoles.MEMBER_VIEW_ONLY, then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             )
 
-            users = users.annotate(
-                org_role_rank=org_role_rank,
-                ws_role_rank=ws_role_rank,
-                org_as_ws_rank=org_as_ws_rank,
+            users = users.alias(
+                ws_role_rank=ws_role_rank, org_as_ws_rank=org_as_ws_rank
             )
 
             # 4) Effective workspace role and rank, plus status
@@ -964,7 +981,7 @@ class UserListAPIView(APIView):
                 When(
                     Q(org_as_ws_rank__gte=F("ws_role_rank"))
                     & Q(
-                        organization_role__in=[
+                        list_org_role__in=[
                             OrganizationRoles.OWNER,
                             OrganizationRoles.ADMIN,
                         ]
@@ -973,12 +990,12 @@ class UserListAPIView(APIView):
                 ),
                 When(
                     Q(org_as_ws_rank__gte=F("ws_role_rank"))
-                    & Q(organization_role=OrganizationRoles.MEMBER),
+                    & Q(list_org_role=OrganizationRoles.MEMBER),
                     then=Value(OrganizationRoles.WORKSPACE_MEMBER),
                 ),
                 When(
                     Q(org_as_ws_rank__gte=F("ws_role_rank"))
-                    & Q(organization_role=OrganizationRoles.MEMBER_VIEW_ONLY),
+                    & Q(list_org_role=OrganizationRoles.MEMBER_VIEW_ONLY),
                     then=Value(OrganizationRoles.WORKSPACE_VIEWER),
                 ),
                 default=Coalesce(
@@ -987,7 +1004,7 @@ class UserListAPIView(APIView):
                 output_field=CharField(),
             )
 
-            users = users.annotate(
+            users = users.alias(
                 computed_workspace_role=effective_role,
                 computed_role_rank=Greatest(F("org_as_ws_rank"), F("ws_role_rank")),
                 computed_status=Case(
@@ -1018,7 +1035,9 @@ class UserListAPIView(APIView):
 
             # Serialize results with context for role determination
             serializer = UserListSerializer(
-                paginated_users, many=True, context={"request": request}
+                paginated_users,
+                many=True,
+                context={"request": request, "use_list_org_role": bound_key},
             )
 
             # Add workspace context to response
@@ -1052,16 +1071,11 @@ class UserListAPIView(APIView):
                             else None
                         )
                     except WorkspaceMembership.DoesNotExist:
-                        # Derive workspace role from organization role for non-members
-                        # If organization_role is None, user is workspace-only, so no default role
-                        if user_obj.organization_role:
-                            user_data["workspace_role"] = (
-                                RoleMapping.get_workspace_role(
-                                    user_obj.organization_role
-                                )
-                            )
-                        else:
-                            user_data["workspace_role"] = None
+                        user_data["workspace_role"] = (
+                            RoleMapping.get_workspace_role(user_obj.list_org_role)
+                            if user_obj.list_org_role
+                            else None
+                        )
                         user_data["workspace_member_since"] = ""
                         user_data["invited_by"] = None
 

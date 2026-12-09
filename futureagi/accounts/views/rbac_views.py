@@ -13,11 +13,16 @@ from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.permissions import (
+    MemberWorkspaceScope,
+    RefuseOrgApiKeyChanges,
+    WorkspaceMemberChangePermission,
+)
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
     InviteCancelSerializer,
@@ -1605,7 +1610,8 @@ class WorkspaceMemberListAPIView(APIView):
     Org Admin+ users who auto-access are included with derived WS Admin role.
     """
 
-    permission_classes = [IsAuthenticated]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope]
 
     @validated_request(
         query_serializer=WorkspaceMemberListRequestSerializer,
@@ -1657,7 +1663,8 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
     Update a member's workspace role.
     """
 
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, WorkspaceMemberChangePermission]
 
     @validated_request(
         request_serializer=WorkspaceMemberRoleUpdateSerializer,
@@ -1761,7 +1768,8 @@ class WorkspaceMemberRemoveAPIView(APIView):
     Remove a member from a workspace only (keeps org membership).
     """
 
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, WorkspaceMemberChangePermission]
 
     @validated_request(
         request_serializer=WorkspaceMemberRemoveSerializer,
