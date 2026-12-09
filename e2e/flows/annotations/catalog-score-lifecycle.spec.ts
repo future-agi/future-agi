@@ -29,6 +29,28 @@ type ListPage = { result: { table: { trace_id: string; span_id?: string }[]; met
   query_status: string; query_error_code: string | null; total_rows_is_lower_bound: boolean;
 } } };
 
+// Replaces the label's old filter value with its new one inside a captured
+// UI request, keeping each value's wire type. Fails unless exactly one value
+// was replaced, so a changed filter shape cannot turn the check into a no-op.
+function swapFilterValue(params: Record<string, string>, label: Label) {
+  const [from, to] = label.filter;
+  let replaced = 0;
+  const swap = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(swap);
+    if ((typeof value === 'string' || typeof value === 'number') && String(value) === String(from)) {
+      replaced += 1;
+      return typeof value === 'number' ? Number(to) : String(to);
+    }
+    return value;
+  };
+  const filters: Filter[] = (JSON.parse(params.filters) as Filter[]).map(f => f.column_id !== label.id ? f
+    : { ...f, filter_config: { ...f.filter_config, filter_value: swap(f.filter_config.filter_value) } });
+  if (replaced !== 1) throw new Error(`expected one filter value ${String(from)} to swap for ${label.name}, `
+    + `replaced ${replaced}: ${params.filters}`);
+  return { params: { ...params, filters: JSON.stringify(filters) },
+    filter: filters.find(f => f.column_id === label.id)! };
+}
+
 for (const targetKind of ['trace', 'span'] as const) {
   const flowId = targetKind === 'trace' ? 'ANNOT-E2E-002' : 'ANNOT-E2E-003';
   test(`${flowId}: corrected ${targetKind} annotations change exact filter matches`, {
@@ -166,6 +188,56 @@ for (const targetKind of ['trace', 'span'] as const) {
       query_error_code: null, total_rows_is_lower_bound: false,
     });
 
+    // The filter each label's phase-0 UI pass built, replayed through the
+    // list API after the correction.
+    const uiFilters = new Map<string, { params: Record<string, string>; filter: Filter }>();
+    const uiAfterCorrection = labels.find(l => l.type === 'categorical' && l.settings.multi_choice)!;
+    // Opens the page, applies one annotation filter through the real filter
+    // UI, and checks the response, the grid and an API replay of the request.
+    const filterThroughUi = async (label: Label, phase: 0 | 1, wanted: 0 | 1) => {
+      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('button', { name: 'Filter', exact: true }).click();
+      await page.getByRole('button', { name: 'Property', exact: true }).first().click();
+      await page.getByPlaceholder('Search properties...').fill(label.name);
+      await page.locator(`[data-filter-property-option="${label.id}"][data-filter-property-category="annotation"]`).click();
+      const ready = page.waitForResponse(r => {
+        if (new URL(r.url()).pathname !== listPath || r.request().method() === 'OPTIONS') return false;
+        const params = r.request().method() === 'POST' ? r.request().postDataJSON() : Object.fromEntries(new URL(r.url()).searchParams);
+        const filters: Filter[] = JSON.parse(params.filters);
+        const value = filters.find(f => f.column_id === label.id)?.filter_config.filter_value;
+        return value !== undefined && JSON.stringify(value).includes(String(label.filter[wanted]));
+      }, { timeout: UI_READY });
+      if (label.type === 'star' || label.type === 'numeric') await page.getByPlaceholder('Value', { exact: true }).fill(String(label.filter[wanted]));
+      else if (label.type === 'text') await page.getByPlaceholder('Enter text...', { exact: true }).fill(String(label.filter[wanted]));
+      else {
+        await page.locator(`[data-filter-value-trigger="${label.id}"]`).click();
+        // CATEGORICAL_OPS/THUMBS_OPS default to single-value "is";
+        // the displayed thumbs label differs from its stable API value.
+        await page.locator(`[data-filter-value-option="${label.filter[wanted]}"][role="radio"]`).click();
+        await page.keyboard.press('Escape');
+      }
+      await page.keyboard.press('Escape');
+      const response = await ready;
+      expect(response.status()).toBe(200);
+      const body = await response.json() as ListPage;
+      const params: Record<string, string> = response.request().method() === 'POST' ? response.request().postDataJSON()
+        : Object.fromEntries(new URL(response.url()).searchParams);
+      const filters: Filter[] = JSON.parse(params.filters);
+      const filter = filters.find(f => f.column_id === label.id)!;
+      expect(filter.filter_config.col_type).toBe('ANNOTATION');
+      expect(filter.property_id).toBe(`annotation:${label.id}`);
+      const expected = phase === wanted ? [sourceId] : [];
+      expect(body.result.table.map(r => r[rowId])).toEqual(expected);
+      complete(body);
+      await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual(phase === wanted ? [isSpan ? targetName : sourceId] : []);
+      const replay = await actor.api.post<ListPage>(listPath, params);
+      complete(replay);
+      expect(replay.result.table.map(r => r[rowId])).toEqual(expected);
+      await testInfo.attach(`filter-${label.type}-${label.id}-${phase}-${wanted}`,
+        { body: JSON.stringify({ params, body, replay }), contentType: 'application/json' });
+      return { params, filter };
+    };
+
     for (const phase of [0, 1] as const) {
       await test.step(`UI: ${phase ? 'correct' : 'submit'} all six native controls`, async () => {
         await page.goto(url, { waitUntil: 'domcontentloaded' });
@@ -242,48 +314,33 @@ for (const targetKind of ['trace', 'span'] as const) {
           const values = await actor.api.post<{ result: { values: { value: string }[] } }>(VALUES,
             { source: 'traces', property_id: `annotation:${label.id}`, project_ids: projectId, page_size: 25 });
           expect(values.result.values.map(v => v.value).sort()).toEqual([...label.choices].sort());
-          for (const wanted of phase ? [0, 1] as const : [0] as const) {
-            await page.goto(url, { waitUntil: 'domcontentloaded' });
-            await page.getByRole('button', { name: 'Filter', exact: true }).click();
-            await page.getByRole('button', { name: 'Property', exact: true }).first().click();
-            await page.getByPlaceholder('Search properties...').fill(label.name);
-            await page.locator(`[data-filter-property-option="${label.id}"][data-filter-property-category="annotation"]`).click();
-            const ready = page.waitForResponse(r => {
-              if (new URL(r.url()).pathname !== listPath || r.request().method() === 'OPTIONS') return false;
-              const params = r.request().method() === 'POST' ? r.request().postDataJSON() : Object.fromEntries(new URL(r.url()).searchParams);
-              const filters: Filter[] = JSON.parse(params.filters);
-              const value = filters.find(f => f.column_id === label.id)?.filter_config.filter_value;
-              return value !== undefined && JSON.stringify(value).includes(String(label.filter[wanted]));
-            }, { timeout: UI_READY });
-            if (label.type === 'star' || label.type === 'numeric') await page.getByPlaceholder('Value', { exact: true }).fill(String(label.filter[wanted]));
-            else if (label.type === 'text') await page.getByPlaceholder('Enter text...', { exact: true }).fill(String(label.filter[wanted]));
-            else {
-              await page.locator(`[data-filter-value-trigger="${label.id}"]`).click();
-              // CATEGORICAL_OPS/THUMBS_OPS default to single-value "is";
-              // the displayed thumbs label differs from its stable API value.
-              await page.locator(`[data-filter-value-option="${label.filter[wanted]}"][role="radio"]`).click();
-              await page.keyboard.press('Escape');
-            }
-            await page.keyboard.press('Escape');
-            const response = await ready;
-            expect(response.status()).toBe(200);
-            const body = await response.json() as ListPage;
-            const params = response.request().method() === 'POST' ? response.request().postDataJSON()
-              : Object.fromEntries(new URL(response.url()).searchParams);
-            const filters: Filter[] = JSON.parse(params.filters);
-            const filter = filters.find(f => f.column_id === label.id)!;
-            expect(filter.filter_config.col_type).toBe('ANNOTATION');
-            expect(filter.property_id).toBe(`annotation:${label.id}`);
-            const expected = phase === wanted ? [sourceId] : [];
-            expect(body.result.table.map(r => r[rowId])).toEqual(expected);
-            complete(body);
-            await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual(phase === wanted ? [isSpan ? targetName : sourceId] : []);
+          if (!phase) {
+            // Every label type through the real filter UI once: this captures
+            // the exact wire filter the UI builds for that type.
+            uiFilters.set(label.id, await filterThroughUi(label, 0, 0));
+            continue;
+          }
+          // After the correction: the UI-built filter for the OLD value (which
+          // matched in phase 0) must match nothing, and the same filter with
+          // only its value changed to the NEW one must match the target. The
+          // positive match proves the swapped filter is well formed, so the
+          // empty one cannot pass on a malformed body.
+          const captured = uiFilters.get(label.id)!;
+          const swapped = swapFilterValue(captured.params, label);
+          for (const [wanted, params] of [[0, captured.params], [1, swapped.params]] as const) {
             const replay = await actor.api.post<ListPage>(listPath, params);
             complete(replay);
-            expect(replay.result.table.map(r => r[rowId])).toEqual(expected);
-            if (phase === 1 && wanted === 1) savedFilters.push({ labelId: label.id, filter });
-            await testInfo.attach(`filter-${label.type}-${label.id}-${phase}-${wanted}`,
-              { body: JSON.stringify({ params, body, replay }), contentType: 'application/json' });
+            expect(replay.result.table.map(r => r[rowId])).toEqual(wanted ? [sourceId] : []);
+            await testInfo.attach(`filter-${label.type}-${label.id}-1-${wanted}-api`,
+              { body: JSON.stringify({ params, replay }), contentType: 'application/json' });
+          }
+          savedFilters.push({ labelId: label.id, filter: swapped.filter });
+          if (label.id === uiAfterCorrection.id) {
+            // One full UI pass after the correction, on the label whose drawer
+            // correction is the most involved. Its UI-built filter must equal
+            // the swapped one the other labels are checked with.
+            const ui = await filterThroughUi(label, 1, 1);
+            expect(ui.filter).toEqual(swapped.filter);
           }
         }
       });
