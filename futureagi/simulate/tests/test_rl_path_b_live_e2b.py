@@ -69,7 +69,7 @@ from simulate.tests.test_rl_front_door import (
     _scenarios,
     _suite,
 )
-from tfc.utils.storage_client import get_storage_client
+from tfc.utils import storage_client
 
 pytestmark = [
     pytest.mark.skipif(
@@ -350,25 +350,63 @@ def _wait_for_tunnel_url(
     raise RuntimeError(f"Tunnel did not emit HTTPS URL: {''.join(lines[-20:])}")
 
 
-@pytest.fixture
-def storage():
-    """Require local MinIO storage so live E2B tests never write to shared cloud buckets."""
-    backend = os.environ.get("STORAGE_BACKEND", "s3").strip().lower()
-    endpoint = (
-        os.environ.get("S3_ENDPOINT")
-        or os.environ.get("S3_ENDPOINT_URL")
-        or os.environ.get("MINIO_URL")
-        or ""
-    ).strip()
-    host = (
+_LOCAL_MINIO_HOSTS = frozenset({"localhost", "127.0.0.1", "minio"})
+
+
+def _endpoint_hostname(raw_endpoint: str) -> str:
+    endpoint = raw_endpoint.strip()
+    if not endpoint:
+        return ""
+    return (
         urlsplit(endpoint if "://" in endpoint else f"//{endpoint}").hostname or ""
     ).lower()
-    if backend != "minio" or host not in {"localhost", "127.0.0.1", "minio"}:
+
+
+def _require_local_minio_storage():
+    """Require local MinIO storage so live E2B tests never write to shared cloud buckets."""
+    env_backend = os.environ.get("STORAGE_BACKEND", "s3").strip().lower()
+    cached_backend = str(getattr(storage_client, "STORAGE_BACKEND", "")).strip().lower()
+    if env_backend != "minio" or cached_backend != "minio":
         pytest.skip(
             "Live E2B storage tests require STORAGE_BACKEND=minio on a local endpoint "
             "(localhost, 127.0.0.1, or minio)."
         )
-    return get_storage_client()
+
+    endpoint = (
+        os.environ.get("S3_ENDPOINT") or os.environ.get("S3_ENDPOINT_URL") or ""
+    ).strip()
+    if _endpoint_hostname(endpoint) not in _LOCAL_MINIO_HOSTS:
+        pytest.skip(
+            "Live E2B storage tests require S3_ENDPOINT or S3_ENDPOINT_URL on a local "
+            "MinIO endpoint (localhost, 127.0.0.1, or minio)."
+        )
+
+    cached_client = getattr(storage_client, "_client", None)
+    if cached_client is not None:
+        cached_host = _endpoint_hostname(
+            str(getattr(getattr(cached_client, "_base_url", None), "host", ""))
+        )
+        if cached_host not in _LOCAL_MINIO_HOSTS:
+            pytest.skip(
+                "Live E2B storage tests require a local MinIO storage client; "
+                f"cached client points to {cached_host or 'unknown'}."
+            )
+
+    client = storage_client.get_storage_client()
+    client_host = _endpoint_hostname(
+        str(getattr(getattr(client, "_base_url", None), "host", ""))
+    )
+    if client_host not in _LOCAL_MINIO_HOSTS:
+        pytest.skip(
+            "Live E2B storage tests require a local MinIO storage client; "
+            f"resolved client points to {client_host or 'unknown'}."
+        )
+    return client
+
+
+@pytest.fixture
+def storage():
+    return _require_local_minio_storage()
 
 
 def _stored_policy_secrets():

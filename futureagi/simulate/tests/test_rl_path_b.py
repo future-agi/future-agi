@@ -2386,3 +2386,37 @@ def test_live_e2b_source_chat_lock_starts_run_with_certify_enabled_and_world_ir(
     tree = archives.read_archive(archives.get_archive(archive_key))
     assert "generic-harness/world-ir.json" in tree
     assert "world.sqlite" in tree
+
+
+def test_live_e2b_storage_guard_rejects_non_local_and_cached_cloud_clients(monkeypatch):
+    """Live E2B storage guard must check S3_ENDPOINT/S3_ENDPOINT_URL and cached client state."""
+    from minio import Minio
+
+    from simulate.tests.test_rl_path_b_live_e2b import _require_local_minio_storage
+    from tfc.utils import storage_client
+
+    monkeypatch.setenv("STORAGE_BACKEND", "minio")
+    monkeypatch.setenv("MINIO_URL", "http://localhost:9000")
+    monkeypatch.delenv("S3_ENDPOINT", raising=False)
+    monkeypatch.delenv("S3_ENDPOINT_URL", raising=False)
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+    monkeypatch.setattr(storage_client, "_client", None)
+
+    with pytest.raises(pytest.skip.Exception):
+        _require_local_minio_storage()
+
+    monkeypatch.setenv("S3_ENDPOINT", "http://localhost:9000")
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "s3")
+    with pytest.raises(pytest.skip.Exception):
+        _require_local_minio_storage()
+
+    monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "minio")
+    monkeypatch.setattr(
+        storage_client, "_client", Minio("s3.amazonaws.com", secure=True)
+    )
+    with pytest.raises(pytest.skip.Exception):
+        _require_local_minio_storage()
+
+    monkeypatch.setattr(storage_client, "_client", None)
+    client = _require_local_minio_storage()
+    assert client._base_url.host == "localhost:9000"
