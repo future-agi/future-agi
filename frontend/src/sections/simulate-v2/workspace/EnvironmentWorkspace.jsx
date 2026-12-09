@@ -5079,7 +5079,9 @@ export default function EnvironmentWorkspace() {
             <Stack
               direction="row"
               alignItems="center"
-              spacing={2}
+              flexWrap="wrap"
+              columnGap={2}
+              rowGap={1}
               sx={{ flexShrink: 0, px: 2.5, pt: 1.5, minWidth: 0 }}
             >
               <SegmentedTabs
@@ -5089,6 +5091,7 @@ export default function EnvironmentWorkspace() {
                   go(v);
                 }}
                 aria-label={`${activeGroup.label} views`}
+                sx={{ flexShrink: 0 }}
               >
                 {activeGroup.kids.map((t) => (
                   <Tab
@@ -5109,7 +5112,7 @@ export default function EnvironmentWorkspace() {
               </SegmentedTabs>
               {/* What the two training scores mean, beside the switch. */}
               {activeTab === "rl-training" && (
-                <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
+                <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0, flexShrink: 0 }}>
                   <Typography
                     noWrap
                     sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
