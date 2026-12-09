@@ -673,7 +673,7 @@ def test_json_spelling_a_name_with_escapes_is_decoded(tmp_path):
     assert MARKER not in handler.lines[0]
 
 
-def test_json_too_long_to_decode_is_filtered_when_a_key_names_a_credential(
+def test_json_too_long_to_decode_is_filtered_when_it_names_a_credential(
     tmp_path, monkeypatch
 ):
     monkeypatch.setattr(CEILINGS + "._MAX_JSON", 32)
@@ -688,11 +688,16 @@ def test_json_too_long_to_decode_is_filtered_when_a_key_names_a_credential(
     nested = '{\\"authorization\\": \\"' + MARKER + '\\"}'
     logger.info('{"body": "' + nested + '", "pad": "' + padding + '"}')
     logger.info("{'cookie': '" + MARKER + "', 'pad': '" + padding + "'}")
+    twice = '{\\\\\\"cookie\\\\\\": \\\\\\"' + MARKER + '\\\\\\"}'
+    logger.info('{"body": "' + twice + '", "pad": "' + padding + '"}')
+    logger.info(r'{\u0022cookie\u0022: "' + MARKER + '", "pad": "' + padding + '"}')
+    logger.info("{'h': 'Cookie: " + MARKER + "', 'pad': '" + padding + "'}")
     logger.info('{"note": "headers ok", "pad": "' + padding + '"}')
+    logger.info('{"note": "all good", "pad": "' + padding + '"}')
 
     *named, plain = handler.records
-    assert [record.msg for record in named] == ["[Filtered]"] * 7
-    assert plain.msg == '{"note": "headers ok", "pad": "' + padding + '"}'
+    assert [record.msg for record in named] == ["[Filtered]"] * 11
+    assert plain.msg == '{"note": "all good", "pad": "' + padding + '"}'
     assert not [line for line in handler.lines if MARKER in line]
 
 

@@ -42,9 +42,7 @@ case and as text or bytes. So is the token of a "bearer." subprotocol.
 Serialized JSON that names one of them, or spells a letter of a name as an
 escape, is decoded and its fields are projected, within the record's ceilings
 and a limit on JSON nested inside its text. Such JSON that does not decode
-within them is filtered whole. JSON too long to decode is filtered whole when
-one of the names appears in it as a quoted token or an escape could spell one,
-and is scanned as other text is otherwise.
+within them, or is too long to decode, is filtered whole.
 """
 
 import functools
@@ -127,14 +125,6 @@ _CREDENTIAL_KEYS = frozenset(
 _CREDENTIAL_NAME = re.compile(
     r"query[-_]string|headers|subprotocols|cookie|authorization"
     r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol",
-    re.I,
-)
-# A credential key as a quoted token, in any letter case, with "-" or "_": in
-# double or single quotes, escaped or not, as a key, a pair's name or a repr.
-_QUOTED_CREDENTIAL_NAME = re.compile(
-    r"""\\?["'](?:"""
-    + "|".join(sorted(key.replace("_", "[-_]") for key in _CREDENTIAL_KEYS))
-    + r""")\\?["']""",
     re.I,
 )
 # A JSON escape of a letter, "-" or "_". An encoder writes those characters as
@@ -389,9 +379,9 @@ class _Snapshot:
         if not value.startswith(("{", "[")):
             return clean
         if len(value) > _MAX_JSON:
-            # Too long to decode: filtered whole when a quoted token names a
-            # credential or an escape could spell one.
-            if _QUOTED_CREDENTIAL_NAME.search(value) or _ESCAPED_NAME.search(value):
+            # Too long to decode: filtered whole on the same names and escapes
+            # that send shorter text to be decoded.
+            if _CREDENTIAL_NAME.search(value) or _ESCAPED_NAME.search(value):
                 return _FILTERED
             return clean
         named = bool(_CREDENTIAL_NAME.search(value) or _ESCAPED_NAME.search(value))
