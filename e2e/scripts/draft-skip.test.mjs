@@ -147,13 +147,6 @@ const SUPERSEDE_BY_REF = {
     "${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}",
   group: BY_REF.group,
 };
-// E2E CI also cancels a superseded run of a push to dev (one group, "dev-push"),
-// and supersedes in the merge queue as SUPERSEDE_BY_REF does.
-const E2E_BY_REF = {
-  cancel:
-    "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'merge_group' && github.run_attempt == '1') }}",
-  group: BY_REF.group,
-};
 // A re-run (attempt 2 or later) of a pull request run never cancels. The
 // ready_for_review run is attempt 1, so it still cancels a draft's run.
 const FRONTEND_BY_REF = {
@@ -221,7 +214,7 @@ const WORKFLOWS = {
   },
   "e2e-ci.yml": {
     types: TYPES,
-    concurrency: E2E_BY_REF,
+    concurrency: SUPERSEDE_BY_REF,
     notice: true,
     gate: ["e2e-tests", "E2E Tests Pass"],
     heavy: [
