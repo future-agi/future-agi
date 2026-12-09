@@ -593,10 +593,15 @@ class APIKeyAuthentication(BaseAuthentication):
             workspace=workspace,
             no_workspace_access=no_workspace_access,
         )
+        # The mark also goes into the workspace context, which the model
+        # managers and the scope helpers without a request read: no
+        # workspace-owned rows while no workspace is bound. Every other request
+        # binds it False.
         set_workspace_context(
             workspace=workspace,
             organization=organization,
             user=user,
+            no_workspace_access=no_workspace_access,
         )
 
     def _resolve_organization(self, request, user):

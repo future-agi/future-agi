@@ -49,6 +49,9 @@ PRIVATE_FILTER = "_request_workspace_filter"
 SEATLESS = [
     pytest.param(Level.MEMBER, OrganizationRoles.MEMBER, id="member"),
     pytest.param(Level.VIEWER, OrganizationRoles.MEMBER_VIEW_ONLY, id="viewer"),
+    # The older stored organization row ("workspace_admin", 8), which reads
+    # as Member: below organization Admin.
+    pytest.param(Level.ADMIN, OrganizationRoles.WORKSPACE_ADMIN, id="sub_admin"),
 ]
 
 # Each request-bound workspace filter that answers a request with no
@@ -376,6 +379,7 @@ def test_request_bound_filters_read_nothing_for_a_seatless_caller(scope, target)
     for level, role in (
         (Level.MEMBER, OrganizationRoles.MEMBER),
         (Level.VIEWER, OrganizationRoles.MEMBER_VIEW_ONLY),
+        (Level.ADMIN, OrganizationRoles.WORKSPACE_ADMIN),
     ):
         seatless = _org_user(scope.org, level, role)
         marked = _signed_in_request(seatless, scope.org)

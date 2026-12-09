@@ -20,7 +20,11 @@ from model_hub.views.utils.dataset_limit import (
     dataset_limit_reached_response,
 )
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    no_rows_q,
+    withholds_workspace_rows,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
@@ -315,6 +319,10 @@ def _request_workspace(request):
 
 def _workspace_scope_q(field_name, workspace, organization):
     if not workspace:
+        # Inside a request that reads no workspace rows, no row; otherwise the
+        # organization filter is the whole scope.
+        if withholds_workspace_rows():
+            return no_rows_q()
         return Q()
 
     if getattr(workspace, "is_default", False):

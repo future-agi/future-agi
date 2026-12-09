@@ -4,6 +4,8 @@ from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 from django.db.models import Model, QuerySet
 
+from tfc.middleware.workspace_context import no_workspace_access_bound
+
 M = TypeVar("M", bound=Model)
 
 #: Request attribute that authentication sets on every request it binds a scope
@@ -151,6 +153,23 @@ def has_no_workspace_access(request: Any) -> bool:
     return getattr(request, NO_WORKSPACE_ACCESS, False) is True
 
 
+def withholds_workspace_rows(request: Any = None) -> bool:
+    """Whether a read that resolved no workspace answers no workspace rows.
+
+    True when authentication marked ``request``, or while it has bound a marked
+    request's context (``no_workspace_access_bound``), so a read that has no
+    request object at hand answers the same. Only marked HTTP requests set
+    either; tasks, jobs and management commands, Admins and Owners without a
+    workspace, and every other request get False.
+    """
+    return has_no_workspace_access(request) or no_workspace_access_bound()
+
+
+def no_rows_q() -> models.Q:
+    """A filter that matches no row."""
+    return models.Q(pk__isnull=True)
+
+
 def reads_no_workspace_rows(request: Any) -> bool:
     """Whether ``request`` reads no workspace-owned rows at all.
 
@@ -174,16 +193,17 @@ def no_workspace_q(request: Any) -> models.Q:
 
     ``Q()`` (every workspace of the organization) for an organization Admin or
     Owner; a filter that matches no row when :func:`reads_no_workspace_rows`
-    holds for a signed-in caller or for a marked request. A request object with
+    holds for a signed-in caller, for a marked request, or inside a marked
+    request's context (:func:`withholds_workspace_rows`). A request object with
     no signed-in user, as internal jobs build one, keeps ``Q()``.
     """
-    if has_no_workspace_access(request):
-        return models.Q(pk__isnull=True)
+    if withholds_workspace_rows(request):
+        return no_rows_q()
     user = getattr(request, "user", None)
     if getattr(user, "is_authenticated", False) is not True:
         return models.Q()
     if reads_no_workspace_rows(request):
-        return models.Q(pk__isnull=True)
+        return no_rows_q()
     return models.Q()
 
 

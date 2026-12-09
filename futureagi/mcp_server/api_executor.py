@@ -27,6 +27,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
     restored_workspace_context,
     restores_workspace_context,
     set_workspace_context,
@@ -42,8 +43,9 @@ def ensure_urlconf_loaded() -> None:
     during that import. Django's HTTP path clears the workspace context before
     resolving; the MCP path binds the caller's workspace first, so a cold worker
     whose first request is an MCP call would pin those querysets to one tenant.
+    A context marked ``no_workspace_access`` would pin them to no rows.
     """
-    if get_current_workspace() is not None:
+    if get_current_workspace() is not None or no_workspace_access_bound():
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -55,15 +57,25 @@ def load_urlconf_outside_workspace() -> None:
     In-process callers such as Falcon bind the caller's workspace before each
     tool call, so they cannot use ``ensure_urlconf_loaded`` directly.
     """
-    saved = (get_current_workspace(), get_current_organization(), get_current_user())
-    if saved[0] is None:
+    saved = (
+        get_current_workspace(),
+        get_current_organization(),
+        get_current_user(),
+        no_workspace_access_bound(),
+    )
+    if saved[0] is None and not saved[3]:
         ensure_urlconf_loaded()
         return
     clear_workspace_context()
     try:
         ensure_urlconf_loaded()
     finally:
-        set_workspace_context(workspace=saved[0], organization=saved[1], user=saved[2])
+        set_workspace_context(
+            workspace=saved[0],
+            organization=saved[1],
+            user=saved[2],
+            no_workspace_access=saved[3],
+        )
 
 
 _NAME_ONLY_VALIDATORS = frozenset(
@@ -231,6 +243,7 @@ class DjangoAPIExecutor:
             workspace=get_current_workspace(),
             organization=get_current_organization(),
             user=get_current_user(),
+            no_workspace_access=no_workspace_access_bound(),
         ):
             return await sync_to_async(self.execute_sync, thread_sensitive=True)(
                 tool, arguments, context

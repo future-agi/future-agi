@@ -6,6 +6,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
 )
 
 
@@ -58,17 +59,30 @@ class WorkspaceAutoAssignMixin:
         super().save(*args, **kwargs)
 
 
+def _context_workspace_scope(queryset, model):
+    """``queryset`` limited to the context's workspace, by the managers' rule.
+
+    A bound workspace limits a model with a ``workspace`` field to that
+    workspace. With none bound, a context marked ``no_workspace_access`` (see
+    ``no_workspace_access_bound``) gets no row of such a model; otherwise the
+    queryset is unchanged, as in tasks, jobs and management commands.
+    """
+    if not _has_db_field(model, "workspace"):
+        return queryset
+    current_workspace = get_current_workspace()
+    if current_workspace:
+        return queryset.filter(workspace_scope_q(model, current_workspace))
+    if no_workspace_access_bound():
+        return queryset.none()
+    return queryset
+
+
 class BaseModelManager(models.Manager):
     def get_queryset(self):
         queryset = super().get_queryset()
 
-        # Get the model class for field checking
-        model = self.model
-
-        # Apply workspace filtering if workspace context is set
-        current_workspace = get_current_workspace()
-        if current_workspace and _has_db_field(model, "workspace"):
-            queryset = queryset.filter(workspace_scope_q(model, current_workspace))
+        # Apply workspace filtering from the workspace context
+        queryset = _context_workspace_scope(queryset, self.model)
 
         # Apply soft delete filter
         return queryset.filter(deleted=False)
@@ -78,13 +92,8 @@ class AllObjectsManager(models.Manager):
     def get_queryset(self):
         queryset = super().get_queryset()
 
-        # Get the model class for field checking
-        model = self.model
-
-        # Apply workspace filtering if workspace context is set
-        current_workspace = get_current_workspace()
-        if current_workspace and _has_db_field(model, "workspace"):
-            queryset = queryset.filter(workspace_scope_q(model, current_workspace))
+        # Apply workspace filtering from the workspace context
+        queryset = _context_workspace_scope(queryset, self.model)
 
         # Note: No soft delete filter for all_objects
         return queryset

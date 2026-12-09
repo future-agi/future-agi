@@ -10,7 +10,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_workspace,
 )
-from tfc.utils.base_viewset import no_workspace_q
+from tfc.utils.base_viewset import no_workspace_q, withholds_workspace_rows
 
 
 def request_organization(request=None):
@@ -38,10 +38,11 @@ def request_workspace_filter(request=None, field_name="workspace"):
 
     With no workspace, a request reads every workspace only for an
     organization Admin or Owner and none otherwise (``no_workspace_q``).
-    Without a request (tasks) the current context's workspace is used as is.
+    Without a request (tasks) the current context's workspace is used as is;
+    inside a request that reads no workspace rows, no rows.
     """
     workspace = request_workspace(request)
-    if workspace is None and request is not None:
+    if workspace is None and (request is not None or withholds_workspace_rows()):
         return no_workspace_q(request)
     return workspace_filter(workspace, field_name=field_name)
 

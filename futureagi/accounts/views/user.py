@@ -60,6 +60,7 @@ from model_hub.models.experiments import ExperimentsTable
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.base_viewset import has_no_workspace_access
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
@@ -667,7 +668,15 @@ def get_user_info(request):
         or user.config.get("defaultWorkspaceId")
     )
 
-    if current_workspace_id:
+    if has_no_workspace_access(request):
+        # Authentication resolved no workspace for this caller (below
+        # organization Admin, with no seat in a workspace of the organization),
+        # so none is named, not even the organization's default workspace.
+        data["default_workspace_id"] = None
+        data["default_workspace_name"] = None
+        data["default_workspace_display_name"] = None
+        data["default_workspace_role"] = None
+    elif current_workspace_id:
         try:
             current_workspace = Workspace.objects.get(
                 id=current_workspace_id, organization=current_org, is_active=True
