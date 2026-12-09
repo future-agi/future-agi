@@ -1315,7 +1315,12 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   assert.match(validation.run, /requires stack=distributed/);
   assert.match(validation.run, /exit 1/);
   // lock-wheels: the run's verified URL-pinned wheels for the backend build.
-  assert.deepEqual(workflow.jobs.e2e.needs, ["changes", "lock-wheels"]);
+  // queue-forks: a merge group's fork answer for the read-only cache login.
+  assert.deepEqual(workflow.jobs.e2e.needs, [
+    "changes",
+    "lock-wheels",
+    "queue-forks",
+  ]);
   const steps = workflow.jobs.e2e.steps;
   const normal = steps.findIndex((step) => step.name === "Run E2E suite");
   const proof = steps[normal + 1];
@@ -1420,6 +1425,11 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     contents: "read",
     "pull-requests": "read",
   });
+  // The same fork check, run on every merge group for the cache login.
+  assert.deepEqual(workflow.jobs["queue-forks"].permissions, {
+    contents: "read",
+    "pull-requests": "read",
+  });
   assert.deepEqual(
     Object.keys(workflow.jobs)
       .filter((id) => workflow.jobs[id].permissions)
@@ -1429,6 +1439,8 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       "changes",
       "e2e",
       "error-feed",
+      "error-feed-db-control",
+      "queue-forks",
       "queue-pool",
       "report",
       "skills",
@@ -1521,6 +1533,6 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   }
   assert.equal(
     steps.find((step) => step.name === "Save Playwright browser cache").if,
-    "github.event_name == 'push' && steps.pw-cache.outputs.cache-hit != 'true'",
+    "(github.event_name == 'push' || github.event_name == 'schedule') && steps.pw-cache.outputs.cache-hit != 'true'",
   );
 });

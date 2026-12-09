@@ -153,6 +153,15 @@ func (k *APIKey) GetLastUsedAt() *time.Time {
 	return k.lastUsedAt.Load()
 }
 
+// configKeyIDPrefix starts the counted ids of config-file keys. Control-plane
+// keys have key_ ids, counted on older gateways and random since, so the two
+// namespaces never meet.
+const configKeyIDPrefix = "cfg_"
+
+// legacyConfigKeyIDPrefix is the prefix config-file keys had before they got
+// their own namespace. A credit balance stored then is still keyed key_N.
+const legacyConfigKeyIDPrefix = "key_"
+
 // KeyStore manages API keys.
 type KeyStore struct {
 	mu      sync.RWMutex
@@ -173,6 +182,13 @@ type KeyStore struct {
 
 	// monoNow reads the store's monotonic clock. Tests replace it.
 	monoNow func() time.Duration
+
+	// legacyConfigIDs holds the key_N id each managed config key had before
+	// config keys moved to cfg_N. It is fixed once NewKeyStore returns.
+	legacyConfigIDs map[string]bool
+	// legacyBalanceHeld reports whether a credit balance is still stored under
+	// one of those ids. Nil when there is no shared credit store.
+	legacyBalanceHeld func(id string) bool
 }
 
 // NewKeyStore creates a KeyStore from config.
@@ -194,11 +210,17 @@ func NewKeyStore(cfg config.AuthConfig) *KeyStore {
 		prefix := keyPrefix(keyCfg.Key)
 
 		ks.counter++
-		id := fmt.Sprintf("key_%d", ks.counter)
+		id := fmt.Sprintf("%s%d", configKeyIDPrefix, ks.counter)
 
 		keyType := keyCfg.KeyType
 		if keyType == "" {
 			keyType = "byok"
+		}
+		if keyType == "managed" {
+			if ks.legacyConfigIDs == nil {
+				ks.legacyConfigIDs = make(map[string]bool)
+			}
+			ks.legacyConfigIDs[fmt.Sprintf("%s%d", legacyConfigKeyIDPrefix, ks.counter)] = true
 		}
 
 		key := &APIKey{
@@ -533,6 +555,8 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 // into the store. Keys whose hash already exists are skipped (config.yaml wins).
 // Returns the number of new keys added.
 func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
+	refused := ks.legacyBalanceRefusals(keys)
+
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
@@ -550,7 +574,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		if id == "" {
 			id = newKeyID()
 		}
-		if idTaken(ks.byID, id, sk) {
+		if refused[id] || idTaken(ks.byID, id, sk) {
 			continue
 		}
 
@@ -572,10 +596,14 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // Returns the number of keys loaded from the incoming set. A key sync pull
 // applies its response with ApplyPulledKeys instead.
 func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
+	// The legacy balance check reads the credit store, so it runs before the
+	// lock. The empty-set guard runs under the lock, in syncFromHashesLocked.
+	refused := ks.legacyBalanceRefusals(keys)
+
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
-	loaded, _ := ks.syncFromHashesLocked(keys)
+	loaded, _ := ks.syncFromHashesLocked(keys, refused)
 	return loaded
 }
 
@@ -610,22 +638,25 @@ func (ks *KeyStore) pullSupersededLocked(p KeySyncPull) bool {
 // when one has, and then the store is left as it is. An empty set the guard
 // refuses does not count as applied.
 func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int, ok bool) {
+	refused := ks.legacyBalanceRefusals(keys)
+
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
 	if ks.pullSupersededLocked(p) {
 		return 0, false
 	}
-	loaded, replaced := ks.syncFromHashesLocked(keys)
+	loaded, replaced := ks.syncFromHashesLocked(keys, refused)
 	if replaced {
 		ks.appliedPullSeq = p.seq
 	}
 	return loaded, true
 }
 
-// syncFromHashesLocked is SyncFromHashes. replaced is false when the guard
-// refused an empty set. The caller holds ks.mu.
-func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey) (loaded int, replaced bool) {
+// syncFromHashesLocked is SyncFromHashes. refused names the ids that must not
+// load (legacyBalanceRefusals, read before the lock). replaced is false when
+// the guard refused an empty set. The caller holds ks.mu.
+func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool) (loaded int, replaced bool) {
 	// Guard: refuse to wipe all keys when the control plane returns an
 	// empty set. This protects against transient errors (DB timeout,
 	// partial response) that would otherwise cause a full blackout. Only a
@@ -659,7 +690,7 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey) (loaded int, replaced
 		if id == "" {
 			id = newKeyID()
 		}
-		if idTaken(ks.byID, id, sk) {
+		if refused[id] || idTaken(ks.byID, id, sk) {
 			continue
 		}
 
@@ -748,6 +779,52 @@ func idTaken(byID map[string]*APIKey, id string, sk SyncedKey) bool {
 	slog.Warn("key sync: skipping key whose id belongs to another key",
 		"id", id, "name", sk.Name, "existing_name", existing.Name, "existing_source", existing.Source)
 	return true
+}
+
+// SetLegacyConfigBalanceCheck sets how the store learns whether a credit
+// balance is still stored under a managed config key's legacy key_N id. Set it
+// before the first sync.
+func (ks *KeyStore) SetLegacyConfigBalanceCheck(held func(id string) bool) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	ks.legacyBalanceHeld = held
+}
+
+// legacyBalanceRefusals returns the ids in keys that must not load because a
+// managed config key's legacy balance is still stored under them: a synced key
+// with that id would spend it. Postgres stays the authority for balances, so
+// nothing is moved or deleted; the key is refused until the balance is gone.
+// It runs before the store is locked because the check can call Redis, and it
+// logs each refused id once, with the id only.
+func (ks *KeyStore) legacyBalanceRefusals(keys []SyncedKey) map[string]bool {
+	if len(ks.legacyConfigIDs) == 0 {
+		return nil
+	}
+	ks.mu.RLock()
+	held := ks.legacyBalanceHeld
+	ks.mu.RUnlock()
+	if held == nil {
+		return nil
+	}
+
+	var refused map[string]bool
+	checked := make(map[string]bool)
+	for _, sk := range keys {
+		if !ks.legacyConfigIDs[sk.ID] || checked[sk.ID] {
+			continue
+		}
+		checked[sk.ID] = true
+		if !held(sk.ID) {
+			continue
+		}
+		if refused == nil {
+			refused = make(map[string]bool)
+		}
+		refused[sk.ID] = true
+		slog.Warn("key sync: refusing key whose id holds a config key's legacy credit balance",
+			"code", "legacy_config_balance", "id", sk.ID)
+	}
+	return refused
 }
 
 // --- Helpers ---
