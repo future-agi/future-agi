@@ -1193,39 +1193,55 @@ def _text_without_urls(text: str, depth: int) -> str:
     """``text`` with every URL in it cut out: a JSON object or list held as
     text is read and written back without them; any other text has each URL
     in it cut out (``_blank_url_text``)."""
-    parsed = _parsed_json_text(text)
-    if parsed is None:
+    raw = _unwrapped_json_text(text.strip())
+    if raw is None or depth >= _MAX_TEXT_DEPTH:
         return _blank_url_text(text) if _is_url_text(text) else text
-    if parsed is _UNPARSABLE or depth >= _MAX_TEXT_DEPTH:
-        return _blank_url_text(text)
+    # A key may only read as a URL after its JSON escapes are decoded.
     try:
-        return json.dumps(_without_urls(parsed, depth + 1))
-    except (RecursionError, TypeError, ValueError):
+        parsed = json.loads(raw)
+    except (ValueError, RecursionError):
         return _blank_url_text(text)
+    scrubbed, changed = _container_without_urls(parsed, depth + 1)
+    # A duplicate key can discard a URL that was present in the source text.
+    if not changed and not _is_url_text(raw):
+        return text
+    try:
+        return json.dumps(scrubbed)
+    except (RecursionError, TypeError, ValueError):
+        # The original text can still hold a URL in an escaped key.
+        return ""
 
 
-def _without_urls(value: Any, depth: int = 0) -> Any:
-    """``without_urls`` of ``value``, walked with an explicit stack, so no
-    nesting depth raises ``RecursionError``. Key and list order are kept."""
-    if isinstance(value, str):
-        return _text_without_urls(value, depth)
-    if not isinstance(value, (dict, list, tuple)):
-        return value
+def _container_without_urls(value: Any, depth: int) -> tuple[Any, bool]:
+    """Copy the container in order and report whether a URL was removed."""
     root = _empty_like(value)
+    changed = False
     stack = [(value, root)]
     while stack:
         source, target = stack.pop()
         items = source.items() if isinstance(source, dict) else enumerate(source)
         for key, child in items:
+            if isinstance(key, str) and _is_url_text(key):
+                changed = True
+                continue
             if isinstance(child, (dict, list, tuple)):
                 copy = _empty_like(child)
                 stack.append((child, copy))
             elif isinstance(child, str):
                 copy = _text_without_urls(child, depth)
+                changed = changed or copy != child
             else:
                 copy = child
             _put(target, key, copy)
-    return root
+    return root, changed
+
+
+def _without_urls(value: Any) -> Any:
+    if isinstance(value, str):
+        return _text_without_urls(value, 0)
+    if isinstance(value, (dict, list, tuple)):
+        return _container_without_urls(value, 0)[0]
+    return value
 
 
 def without_urls(value: Any) -> Any:
@@ -1238,14 +1254,18 @@ def without_urls(value: Any) -> Any:
     nothing, or ``EVERY_URL_KEYS``). Rather than serve them, every URL is
     left out, recording or not: a string that is a URL reads empty, a URL
     inside other text is cut out of it, and a JSON object or list held as
-    text is written back without its URLs. Anything not a string is kept.
+    text is written back without its URLs. An entry whose key holds a URL
+    is left out.
     """
     return _without_urls(value)
 
 
 def withhold_every_url(data: dict) -> dict:
-    """``data``, a served payload, with every value passed through
-    ``without_urls``. Changes ``data`` in place and returns it."""
+    """Return ``data`` itself with entries whose keys hold URLs left out and
+    every remaining value passed through ``without_urls``."""
     for key, value in list(data.items()):
-        data[key] = without_urls(value)
+        if isinstance(key, str) and _is_url_text(key):
+            del data[key]
+        else:
+            data[key] = without_urls(value)
     return data
