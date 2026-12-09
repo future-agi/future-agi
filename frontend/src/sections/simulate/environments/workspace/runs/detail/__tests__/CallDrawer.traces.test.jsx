@@ -1,23 +1,13 @@
 /* eslint-disable react/prop-types */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import {
-  QueryCache,
-  QueryClient,
-  QueryClientProvider,
-} from "@tanstack/react-query";
-import { enqueueSnackbar } from "notistack";
-import axios from "src/utils/axios";
-import { handleError } from "src/utils/queryErrorHandler";
 import { useLLMTracingStore } from "src/sections/projects/LLMTracing/states";
 
 // The real call drawer, Traces panel and trace-drawer header run here; only the
 // data hooks and the two heavy drawers' bodies are stood in for.
 const mocks = vi.hoisted(() => ({
   traces: { projectId: null, traces: [], isError: false },
-  useCallTraces: vi.fn(),
-  refetch: vi.fn(),
   hasWorkers: false,
   voiceTabs: [],
 }));
@@ -27,7 +17,12 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => {
   const actual = await importOriginal();
-  const voiceData = { id: "voice-1", transcript: [], actors_enabled: true };
+  // The same detail on every render, as the query cache hands it back, so the voice drawer's tab list is rebuilt
+  // only when one of its inputs changes.
+  const voiceDetail = {
+    data: { id: "voice-1", transcript: [], actors_enabled: true },
+    isPending: false,
+  };
   return {
     ...actual,
     useCallDetail: () => ({ callDetail: null, isLoading: false }),
@@ -35,10 +30,8 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => {
     useTrialRoutes: () => ({ data: undefined }),
     // A call not read yet is pending, as the next call is while its detail loads.
     useCallExecutionV3Detail: (id) =>
-      id === "voice-1"
-        ? { data: voiceData, isPending: false }
-        : { data: undefined, isPending: true },
-    useCallTraces: mocks.useCallTraces,
+      id === "voice-1" ? voiceDetail : { data: undefined, isPending: true },
+    useCallTraces: () => mocks.traces,
   };
 });
 
@@ -137,36 +130,32 @@ const URL_KEY = "traceDetailDrawerOpen";
 const urlHasTrace = () =>
   new URLSearchParams(window.location.search).has(URL_KEY);
 
-const renderChat = (props = {}, options) =>
-  render(
-    <CallDrawer
-      task={chatTask}
-      executionId="run-1"
-      agentType="text"
-      onClose={() => {}}
-      {...props}
-    />,
-    options,
-  );
+const chatDrawer = (props = {}) => (
+  <CallDrawer
+    task={chatTask}
+    executionId="run-1"
+    agentType="text"
+    onClose={() => {}}
+    {...props}
+  />
+);
 
-const renderVoice = (props = {}, options) =>
-  render(
-    <CallDrawer
-      task={voiceTask}
-      executionId="run-1"
-      agentType="voice"
-      onClose={() => {}}
-      {...props}
-    />,
-    options,
-  );
+const voiceDrawer = (props = {}) => (
+  <CallDrawer
+    task={voiceTask}
+    executionId="run-1"
+    agentType="voice"
+    onClose={() => {}}
+    {...props}
+  />
+);
+
+const renderChat = (props = {}) => render(chatDrawer(props));
+
+const renderVoice = (props = {}) => render(voiceDrawer(props));
 
 beforeEach(() => {
   mocks.traces = { projectId: "hidden-project", traces: ROWS, isError: false };
-  mocks.useCallTraces.mockImplementation(() => ({
-    ...mocks.traces,
-    refetch: mocks.refetch,
-  }));
   mocks.hasWorkers = false;
 });
 
@@ -174,141 +163,163 @@ afterEach(() => {
   useLLMTracingStore.getState().setTraceDetailDrawerOpen(null);
 });
 
-describe.each([
-  { kind: "chat", renderDrawer: renderChat, tabRole: "tab" },
-  { kind: "voice", renderDrawer: renderVoice, tabRole: "button" },
-])("CallDrawer — $kind call traces", ({ renderDrawer, tabRole }) => {
-  const openTraces = async (user, options) => {
-    renderDrawer({}, options);
-    await user.click(screen.getByRole(tabRole, { name: "Traces" }));
-  };
-
-  it("says only that there is no trace when the read returns no rows", async () => {
+describe("CallDrawer — a call with no trace", () => {
+  beforeEach(() => {
     mocks.traces = { projectId: null, traces: [], isError: false };
-    await openTraces(userEvent.setup());
+  });
+
+  it("shows the Traces tab on a chat call, saying only that there is no trace", async () => {
+    const user = userEvent.setup();
+    renderChat();
+
+    await user.click(screen.getByRole("tab", { name: "Traces" }));
 
     expect(screen.getByText("No trace for this call")).toBeInTheDocument();
     expect(screen.queryByText(/code didn't send/)).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Retry" }),
-    ).not.toBeInTheDocument();
   });
 
-  it("retries the call's traces from the error state", async () => {
+  it("shows the Traces tab on a voice call, saying only that there is no trace", async () => {
     const user = userEvent.setup();
-    mocks.traces = { projectId: null, traces: [], isError: true };
-    mocks.refetch.mockClear();
-    await openTraces(user);
+    renderVoice();
 
-    expect(
-      screen.getByText("Couldn't load this call's traces."),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(mocks.refetch.mock.calls).toEqual([[]]);
+    await user.click(screen.getByRole("button", { name: "Traces" }));
+
+    expect(screen.getByText("No trace for this call")).toBeInTheDocument();
+    expect(screen.queryByText(/code didn't send/)).not.toBeInTheDocument();
   });
+});
 
-  describe("trace requests", () => {
-    const unavailable = { statusCode: 503, result: "Service unavailable" };
-    let client;
-    let get;
+// The chat drawer renders the Traces panel itself; the voice drawer hands it to the voice panel inside a memoised
+// tab list, so every value the panel reads must also rebuild that list.
+describe.each([
+  { kind: "chat", drawer: chatDrawer, tabRole: "tab" },
+  { kind: "voice", drawer: voiceDrawer, tabRole: "button" },
+])("CallDrawer — reading a $kind call's traces again", ({ drawer, tabRole }) => {
+  // One empty list across renders, as the hook keeps its rows, so a render with the hook's next answer changes only
+  // what a case sets.
+  const NONE = [];
+  const LOAD_ERROR = "Couldn't load this call's traces.";
+  const REFRESH_ERROR = "Couldn't refresh this call's traces.";
+  const retryButton = () => screen.queryByRole("button", { name: "Retry" });
+  const loader = () =>
+    screen.queryByRole("progressbar", { name: "Loading call traces" });
 
-    beforeEach(async () => {
-      const { useCallTraces } = await vi.importActual(
-        "src/api/simulate-environments/runDetail",
-      );
-      mocks.useCallTraces.mockImplementation(useCallTraces);
-      client = new QueryClient({
-        queryCache: new QueryCache({ onError: handleError }),
-        defaultOptions: { queries: { retry: false } },
-      });
-      get = vi.spyOn(axios, "get").mockRejectedValue(unavailable);
-      enqueueSnackbar.mockClear();
-    });
-
-    afterEach(() => get.mockRestore());
-
-    const openWithClient = (user) =>
-      openTraces(user, {
-        wrapper: ({ children }) => (
-          <QueryClientProvider client={client}>{children}</QueryClientProvider>
-        ),
-      });
-
-    const holdRows = () => {
-      let finish;
-      get.mockReturnValueOnce(
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-      );
-      return () =>
-        finish({
-          data: {
-            project_id: "hidden-project",
-            traces: [{ trace_id: "trace-1", name: "book_ride" }],
-          },
-        });
+  // Opens the drawer on its Traces tab with the hook answering `traces`; `answer` renders it again with the next one.
+  const openTraces = async (traces) => {
+    mocks.traces = traces;
+    const user = userEvent.setup();
+    const { rerender } = render(drawer());
+    await user.click(screen.getByRole(tabRole, { name: "Traces" }));
+    const answer = (next) => {
+      mocks.traces = next;
+      rerender(drawer());
     };
+    return { user, answer };
+  };
 
-    it("reports retry errors inline and shows loading until rows arrive", async () => {
-      const user = userEvent.setup();
-      await openWithClient(user);
-      await user.click(await screen.findByRole("button", { name: "Retry" }));
-      await waitFor(() => {
-        expect(get).toHaveBeenCalledTimes(2);
-        expect(client.isFetching()).toBe(0);
-        expect(
-          screen.getByText("Couldn't load this call's traces."),
-        ).toBeVisible();
-      });
-      expect(enqueueSnackbar).not.toHaveBeenCalled();
+  it("offers Retry only once a read fails, and reads the call's traces again from it", async () => {
+    const refetch = vi.fn();
+    const empty = { projectId: null, traces: NONE, isError: false, refetch };
+    const { user, answer } = await openTraces(empty);
+    expect(screen.getByText("No trace for this call")).toBeInTheDocument();
+    expect(retryButton()).not.toBeInTheDocument();
 
-      const finish = holdRows();
-      await user.click(screen.getByRole("button", { name: "Retry" }));
-      expect(
-        await screen.findByRole("progressbar", { name: "Loading call traces" }),
-      ).toBeVisible();
-      expect(
-        screen.queryByText("No trace for this call"),
-      ).not.toBeInTheDocument();
-      await act(async () => finish());
-      expect(await screen.findByText("book_ride")).toBeVisible();
-    });
+    answer({ ...empty, isError: true });
+    expect(screen.getByText(LOAD_ERROR)).toBeInTheDocument();
+    await user.click(retryButton());
 
-    it("shows loading in place of Retry while a retry after an empty result and a failed refresh reads", async () => {
-      const user = userEvent.setup();
-      get.mockResolvedValueOnce({ data: { project_id: null, traces: [] } });
-      await openWithClient(user);
-      expect(await screen.findByText("No trace for this call")).toBeVisible();
-      await act(async () => {
-        await client.refetchQueries({
-          queryKey: ["simulation-call-traces-v3"],
-        });
-      });
-
-      const finish = holdRows();
-      await user.click(await screen.findByRole("button", { name: "Retry" }));
-      expect(
-        await screen.findByRole("progressbar", { name: "Loading call traces" }),
-      ).toBeVisible();
-      expect(
-        screen.queryByRole("button", { name: "Retry" }),
-      ).not.toBeInTheDocument();
-      expect(get).toHaveBeenCalledTimes(3);
-      await act(async () => finish());
-      expect(await screen.findByText("book_ride")).toBeVisible();
-      expect(get).toHaveBeenCalledTimes(3);
-    });
+    expect(refetch.mock.calls).toEqual([[]]);
   });
 
-  it("shows cached rows without Retry when a refresh fails", async () => {
-    mocks.traces.isError = true;
-    await openTraces(userEvent.setup());
+  it("reads again with the refetch the hook gave on its latest render", async () => {
+    const first = vi.fn();
+    const latest = vi.fn();
+    const failed = {
+      projectId: null,
+      traces: NONE,
+      isError: true,
+      refetch: first,
+    };
+    const { user, answer } = await openTraces(failed);
 
-    expect(screen.getByText("book_ride")).toBeInTheDocument();
+    answer({ ...failed, refetch: latest });
+    await user.click(retryButton());
+
+    expect(latest.mock.calls).toEqual([[]]);
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it("shows the loader while a retry reads, then the rows it returns", async () => {
+    const refetch = vi.fn();
+    const failed = {
+      projectId: null,
+      traces: NONE,
+      isError: true,
+      isFetching: false,
+      refetch,
+    };
+    const { answer } = await openTraces(failed);
+    expect(retryButton()).toBeInTheDocument();
+
+    answer({ ...failed, isFetching: true });
+    expect(loader()).toBeInTheDocument();
+    expect(retryButton()).not.toBeInTheDocument();
+    expect(screen.queryByText(LOAD_ERROR)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Retry" }),
+      screen.queryByText("No trace for this call"),
     ).not.toBeInTheDocument();
+
+    answer({
+      projectId: "hidden-project",
+      traces: ROWS,
+      isError: false,
+      isFetching: false,
+      refetch,
+    });
+    expect(screen.getByText("book_ride")).toBeInTheDocument();
+    expect(loader()).not.toBeInTheDocument();
+  });
+
+  it("shows the loader, not that there is no trace, until the first read answers", async () => {
+    const reading = {
+      projectId: null,
+      traces: NONE,
+      isError: false,
+      isLoading: true,
+      isFetching: true,
+      refetch: vi.fn(),
+    };
+    const { answer } = await openTraces(reading);
+    expect(loader()).toBeInTheDocument();
+    expect(
+      screen.queryByText("No trace for this call"),
+    ).not.toBeInTheDocument();
+
+    answer({ ...reading, isLoading: false, isFetching: false });
+    expect(screen.getByText("No trace for this call")).toBeInTheDocument();
+    expect(loader()).not.toBeInTheDocument();
+    expect(retryButton()).not.toBeInTheDocument();
+  });
+
+  it("keeps the cached rows when a refresh fails, says so, and reads again from its Retry", async () => {
+    const refetch = vi.fn();
+    const rows = {
+      projectId: "hidden-project",
+      traces: ROWS,
+      isError: false,
+      refetch,
+    };
+    const { user, answer } = await openTraces(rows);
+    expect(screen.queryByText(REFRESH_ERROR)).not.toBeInTheDocument();
+    expect(retryButton()).not.toBeInTheDocument();
+
+    answer({ ...rows, isError: true });
+    expect(screen.getByText("book_ride")).toBeInTheDocument();
+    expect(screen.getByText(REFRESH_ERROR)).toBeInTheDocument();
+    expect(screen.queryByText(LOAD_ERROR)).not.toBeInTheDocument();
+    await user.click(retryButton());
+
+    expect(refetch.mock.calls).toEqual([[]]);
   });
 });
 

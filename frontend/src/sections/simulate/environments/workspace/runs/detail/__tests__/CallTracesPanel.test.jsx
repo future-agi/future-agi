@@ -178,47 +178,16 @@ describe("CallTracesPanel", () => {
       screen.getByText("Couldn't load this call's traces."),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("trace-drawer")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
-  it("reads the call's traces again from Retry, with no arguments", () => {
-    const onRetry = vi.fn();
-    renderPanel({ traces: [], projectId: null, isError: true, onRetry });
-
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-
-    expect(onRetry.mock.calls).toEqual([[]]);
-  });
-
-  it("shows the loader in place of Retry while a retry reads", () => {
-    renderPanel({
-      traces: [],
-      projectId: null,
-      isError: true,
-      isFetching: true,
-      onRetry: vi.fn(),
-    });
-
-    expect(
-      screen.getByRole("progressbar", { name: CALL_TRACES_COPY.loading }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(screen.queryByText(CALL_TRACES_COPY.error)).not.toBeInTheDocument();
-  });
-
-  it("keeps the rows it has while a refresh after a failed one reads", () => {
-    renderPanel({ isError: true, isFetching: true, onRetry: vi.fn() });
-
-    expect(screen.getByText("book_ride")).toBeInTheDocument();
-    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  });
-
-  it("keeps the rows it has when a background refetch fails", () => {
+  it("keeps the rows it has when a background refetch fails, and says the refresh failed", () => {
     renderPanel({ isError: true });
 
     expect(screen.getByText("book_ride")).toBeInTheDocument();
     expect(screen.queryByText(CALL_TRACES_COPY.error)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(CALL_TRACES_COPY.refreshError),
+    ).toBeInTheDocument();
   });
 
   it("shows the error words only when there is nothing to show", () => {
@@ -227,19 +196,100 @@ describe("CallTracesPanel", () => {
     expect(screen.getByText(CALL_TRACES_COPY.error)).toBeInTheDocument();
   });
 
-  it("shows a loader while the call's traces are first read", () => {
-    renderPanel({ traces: [], isLoading: true, isFetching: true });
+  describe("reading again", () => {
+    const retryButton = () => screen.queryByRole("button", { name: "Retry" });
 
-    expect(
-      screen.getByRole("progressbar", { name: CALL_TRACES_COPY.loading }),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(CALL_TRACES_COPY.empty)).not.toBeInTheDocument();
-  });
+    it("offers no Retry when its owner gives no way to read again", () => {
+      renderPanel({ traces: [], projectId: null, isError: true });
 
-  it("keeps saying there is no trace while that result refreshes", () => {
-    renderPanel({ traces: [], isFetching: true });
+      expect(screen.getByText(CALL_TRACES_COPY.error)).toBeInTheDocument();
+      expect(retryButton()).toBeNull();
+    });
 
-    expect(screen.getByText(CALL_TRACES_COPY.empty)).toBeInTheDocument();
-    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+    it("reads the call's traces again from Retry, passing no arguments", () => {
+      const onRetry = vi.fn();
+      renderPanel({ traces: [], projectId: null, isError: true, onRetry });
+
+      fireEvent.click(retryButton());
+
+      expect(onRetry.mock.calls).toEqual([[]]);
+    });
+
+    it("shows the loader in place of the error and Retry while a retry reads", () => {
+      renderPanel({
+        traces: [],
+        projectId: null,
+        isError: true,
+        isFetching: true,
+        onRetry: vi.fn(),
+      });
+
+      expect(
+        screen.getByRole("progressbar", { name: CALL_TRACES_COPY.loading }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(CALL_TRACES_COPY.error),
+      ).not.toBeInTheDocument();
+      expect(retryButton()).toBeNull();
+    });
+
+    it("shows the loader, not that there is no trace, while nothing has been read yet", () => {
+      renderPanel({
+        traces: [],
+        projectId: null,
+        isLoading: true,
+        isFetching: true,
+        onRetry: vi.fn(),
+      });
+
+      expect(
+        screen.getByRole("progressbar", { name: CALL_TRACES_COPY.loading }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(CALL_TRACES_COPY.empty),
+      ).not.toBeInTheDocument();
+    });
+
+    it("keeps saying there is no trace while an empty result refreshes", () => {
+      renderPanel({ traces: [], isFetching: true, onRetry: vi.fn() });
+
+      expect(screen.getByText(CALL_TRACES_COPY.empty)).toBeInTheDocument();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      expect(retryButton()).toBeNull();
+    });
+
+    it("reads the cached rows again from the refresh note's Retry, passing no arguments", () => {
+      const onRetry = vi.fn();
+      renderPanel({ isError: true, onRetry });
+
+      expect(screen.getByText("book_ride")).toBeInTheDocument();
+      expect(
+        screen.getByText(CALL_TRACES_COPY.refreshError),
+      ).toBeInTheDocument();
+      fireEvent.click(retryButton());
+
+      expect(onRetry.mock.calls).toEqual([[]]);
+    });
+
+    it("keeps the cached rows and drops the refresh note while that Retry reads", () => {
+      renderPanel({ isError: true, isFetching: true, onRetry: vi.fn() });
+
+      expect(screen.getByText("book_ride")).toBeInTheDocument();
+      expect(
+        screen.queryByText(CALL_TRACES_COPY.refreshError),
+      ).not.toBeInTheDocument();
+      expect(retryButton()).toBeNull();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+    });
+
+    it("says nothing about refreshing over rows that read fine", () => {
+      renderPanel({ onRetry: vi.fn() });
+
+      expect(screen.getByText("book_ride")).toBeInTheDocument();
+      expect(
+        screen.queryByText(CALL_TRACES_COPY.refreshError),
+      ).not.toBeInTheDocument();
+      expect(retryButton()).toBeNull();
+    });
   });
 });

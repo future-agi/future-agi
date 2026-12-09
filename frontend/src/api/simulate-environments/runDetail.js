@@ -948,8 +948,9 @@ export function useCallTraces(executionId, callExecutionId) {
       return response.data;
     },
     enabled: !!executionId && !!callExecutionId,
-    // A failed read shows in the Traces panel with a Retry, not as a toast.
-    meta: { errorHandled: true },
+    // No meta.errorHandled, so a failed read gets the app's usual error toast. The drawer reads this on every tab
+    // (the Participants trace links use it too); the Traces panel, which also shows the failure with a Retry, is on
+    // one tab only.
   });
   const traces = useMemo(
     () => (query.data?.traces ?? []).map(traceRow),
@@ -959,9 +960,10 @@ export function useCallTraces(executionId, callExecutionId) {
     projectId: query.data?.project_id ?? null,
     traces,
     isError: query.isError,
-    // Nothing read yet and a read in flight; a refresh only fetches.
+    // A read in flight while this call has no successful result yet; a read after one keeps it and only fetches.
     isLoading: query.isLoading,
     isFetching: query.isFetching,
+    // Reads this call's traces again, under the same key.
     refetch: query.refetch,
   };
 }
