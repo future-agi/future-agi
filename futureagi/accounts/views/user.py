@@ -50,8 +50,9 @@ from accounts.services.auth_security_rate import (
     account_attempt_keys,
     account_failure_limit,
     login_attempt_keys,
-    record_account_failure,
     record_login_failure,
+    release_account_attempt,
+    reserve_account_attempt,
 )
 from accounts.services.simulate_access import restrict_simulate_to_environments
 from accounts.services.token_service import (
@@ -134,13 +135,28 @@ def _finish_password_step(user, remember_me):
 class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
 
-    def _failed_credentials(self, email, client_ip):
-        # Counted for this peer and email, and for the email from every peer,
-        # so more peers cannot add guesses on one account. An email with no
-        # account is counted the same way. A verified password clears this
-        # peer's count and the account count.
+    def _account_blocked(self, seconds_left):
+        """The answer to a sign-in while the account, or this peer for it, is
+        blocked for ``seconds_left`` more seconds."""
+        return self._gm.bad_request(
+            {
+                "error": (
+                    "Account temporarily blocked. "
+                    f"Please try again in {int(seconds_left / 60)} minutes."
+                ),
+                "error_code": "LOGIN_ACCOUNT_BLOCKED",
+                "blocked": True,
+                "block_time_remaining": int(seconds_left),
+            }
+        )
+
+    def _failed_credentials(self, email, client_ip, account_failures):
+        # Counted for this peer and email. ``account_failures`` is the account
+        # count with this attempt in it, reserved before the password check
+        # and kept as this failure, so more peers cannot add guesses on one
+        # account. An email with no account is counted the same way. A
+        # verified password clears this peer's count and the account count.
         failures = record_login_failure(email, client_ip)
-        account_failures = record_account_failure(email)
         remaining = django_settings.MAX_LOGIN_ATTEMPTS - failures
         # Only this peer's count is reported: the account count includes others.
         account_blocked = account_failures >= account_failure_limit()
@@ -184,6 +200,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
     def post(self, request, *args, **kwargs):
         # Log lines name the account by id, never by address.
         account_id = "unknown account"
+        # The email of the account attempt this request reserved, until a wrong
+        # password keeps it as a failure or a verified password settles it.
+        reserved_for = None
         try:
             validated_data = request.validated_data
             email = validated_data["email"].lower()
@@ -199,15 +218,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 current_time = time.time()
 
                 if current_time < block_expiry:
-                    minutes_left = int((block_expiry - current_time) / 60)
-                    return self._gm.bad_request(
-                        {
-                            "error": f"Account temporarily blocked. Please try again in {minutes_left} minutes.",
-                            "error_code": "LOGIN_ACCOUNT_BLOCKED",
-                            "blocked": True,
-                            "block_time_remaining": int(block_expiry - current_time),
-                        }
-                    )
+                    return self._account_blocked(block_expiry - current_time)
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
@@ -227,6 +238,15 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             else:
                 logger.info("login_recaptcha_skipped", reason="local_host")
 
+            # One attempt from the account count of the email, every peer's
+            # together, reserved before the lookup and the password check.
+            # Past the account's limit the sign-in is answered as blocked and
+            # no password is checked.
+            account_failures = reserve_account_attempt(email)
+            if account_failures is None:
+                return self._account_blocked(django_settings.FAILED_ATTEMPTS_TIMEOUT)
+            reserved_for = email
+
             try:
                 # Query without an is_active filter: a deactivated account is
                 # reported only once its password has been verified.
@@ -234,17 +254,27 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 account_id = str(user.id)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
-                return self._failed_credentials(email, client_ip)
+                # The reserved attempt stays in the account count as this
+                # failure.
+                reserved_for = None
+                return self._failed_credentials(email, client_ip, account_failures)
 
             # --- Password check (must come before any token issuance) ---
             password_entered = validated_data["password"]
             if not check_password(password_entered, user.password):
-                return self._failed_credentials(email, client_ip)
+                # The reserved attempt stays in the account count as this
+                # failure.
+                reserved_for = None
+                return self._failed_credentials(email, client_ip, account_failures)
 
             # The account state is reported, and settings saved, only after the
             # password has been verified, so every account answers a wrong
             # password the same way.
             if not user.is_active:
+                # A verified password is no failed guess: its attempt is given
+                # back.
+                reserved_for = None
+                release_account_attempt(email)
                 logger.warning("login_deactivated_user", user_id=account_id)
                 return self._gm.bad_request(
                     {
@@ -259,6 +289,10 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 # then saves remember_me.
                 tokens = _finish_password_step(user, remember_me)
             except CredentialStateChanged:
+                # The password matched the one it was checked against: its
+                # attempt is given back.
+                reserved_for = None
+                release_account_attempt(email)
                 return self._gm.bad_request(
                     {
                         "error": "Credentials changed; sign in again.",
@@ -270,6 +304,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # account's attempts, for a two-factor challenge and a plain sign-in
             # alike.
             cache.delete_many([block_key, attempts_key, account_attempts_key])
+            reserved_for = None
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
 
@@ -340,12 +375,16 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             return response
 
         except INFRASTRUCTURE_ERRORS as exc:
-            # The cache may be what is down, so don't touch the attempt counter.
+            # No failure is counted, and the account attempt this request
+            # reserved is given back. The store may be what is down: a failed
+            # give-back is only logged.
             logger.exception(
                 "login_infrastructure_unavailable",
                 user_id=account_id,
                 error_type=type(exc).__name__,
             )
+            if reserved_for is not None:
+                release_account_attempt(reserved_for)
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 login_service_unavailable_result(),
@@ -357,6 +396,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # exception, hiding the real cause (TH-3463).
             email = request.data.get("email", "").lower()
             logger.exception("login_unexpected_error", user_id=account_id)
+            # The account attempt this request reserved is given back.
+            if reserved_for is not None:
+                release_account_attempt(reserved_for)
 
             return self._gm.bad_request(
                 {

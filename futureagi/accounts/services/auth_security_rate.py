@@ -23,9 +23,11 @@ The identity is the email; a refresh is keyed on its refresh token, and a
 marketplace verification on its marketplace token. A token reaches a key only
 as a keyed digest.
 
-Failed sign-ins are counted per peer and email, and per email from every peer
-together, up to MAX_LOGIN_ATTEMPTS_PER_ACCOUNT (default three times
-MAX_LOGIN_ATTEMPTS), so more peers cannot add guesses on one account.
+Failed sign-ins are counted per peer and email. Each sign-in also reserves one
+attempt in the count of its email, shared by every peer, before its password is
+checked. Past MAX_LOGIN_ATTEMPTS_PER_ACCOUNT (default three times
+MAX_LOGIN_ATTEMPTS) the sign-in is answered as blocked with no password check,
+so more peers, at once or one after another, cannot add guesses on one account.
 """
 
 import hashlib
@@ -161,11 +163,29 @@ def record_login_failure(email, client_ip):
     return _count_failure(login_attempt_keys(email, client_ip)[0])
 
 
-def record_account_failure(email):
-    return _count_failure(account_attempt_keys(email)[0])
+def reserve_account_attempt(email):
+    """Reserve one attempt in the count of the email, shared by every peer,
+    before its password is checked, and return the count with it.
+
+    Past account_failure_limit() the attempt is given back at once and None is
+    returned: the sign-in is refused with no password check, and the window
+    keeps its end. A wrong password keeps the attempt as its failure, a
+    verified password deletes the count, and release_account_attempt gives
+    back an attempt that ends in neither.
+    """
+    return _count_failure(account_attempt_keys(email)[0], account_failure_limit())
 
 
-def _count_failure(key):
+def release_account_attempt(email):
+    """Give back one attempt reserve_account_attempt took. A failed give-back
+    is logged and raises nothing: the count still ends with its window."""
+    _give_back(account_attempt_keys(email)[0])
+
+
+def _count_failure(key, limit=None):
+    """Add one to the count at ``key`` and return the new count. Past
+    ``limit`` the one is given back, None is returned, and the window keeps
+    its end."""
     timeout = settings.FAILED_ATTEMPTS_TIMEOUT
     for _ in range(2):
         if cache.add(key, 1, timeout):
@@ -176,9 +196,25 @@ def _count_failure(key):
             # The key expired or a successful login removed it. Never set a
             # replacement count over a competing worker's increment.
             continue
+        if limit is not None and count > limit:
+            _give_back(key)
+            return None
         cache.touch(key, timeout)
         return count
     raise redis.RedisError("Login counter unavailable")
+
+
+def _give_back(key):
+    try:
+        cache.decr(key)
+    except ValueError:
+        # The count expired, or a verified password or a reset deleted it.
+        return
+    except Exception as exc:  # noqa: BLE001 - store boundary; the window ends it
+        logger.warning(
+            "login_account_release_failed",
+            error_type=type(exc).__name__,
+        )
 
 
 def admission_route(path):

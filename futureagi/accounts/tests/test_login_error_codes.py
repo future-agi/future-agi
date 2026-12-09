@@ -15,6 +15,8 @@ Covers:
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event, Semaphore
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -26,7 +28,10 @@ from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
 from rest_framework import status
 
-from accounts.services.auth_security_rate import login_attempt_keys
+from accounts.services.auth_security_rate import (
+    account_attempt_keys,
+    login_attempt_keys,
+)
 from tfc.utils.error_codes import LOGIN_ERROR_CODES
 
 
@@ -297,6 +302,75 @@ class TestAccountBlockedErrorCode:
         assert codes == ["LOGIN_INVALID_CREDENTIALS"] * 2 + ["LOGIN_TOO_MANY_ATTEMPTS"]
         fresh = _attempt(api_client, email, "testpassword123", "192.0.2.30")
         assert _result(fresh)["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+
+    def test_parallel_guesses_check_at_most_the_account_limit(self, user, settings):
+        """Eight wrong passwords for one account from eight peers at once: three
+        are checked, the account's limit, and the others are answered as
+        blocked. A correct password sent while those three checks run is
+        answered as blocked too, with no check and no tokens."""
+        from django.contrib.auth.hashers import check_password
+
+        from accounts.views.user import CustomTokenObtainPairView
+
+        settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 3
+        guesses, wrong = 8, "wrong-password"
+        view = CustomTokenObtainPairView.as_view()
+        checked = []
+        start, gate, arrived = Barrier(guesses), Event(), Semaphore(0)
+
+        def counted_check(password, encoded):
+            checked.append(password)
+            if password == wrong:
+                # An admitted guess waits in its check until every guess is in.
+                arrived.release()
+                gate.wait(timeout=10)
+            return check_password(password, encoded)
+
+        def sign_in(password, peer):
+            request = RequestFactory().post(
+                "/accounts/token/",
+                data={"email": user.email, "password": password},
+                content_type="application/json",
+                REMOTE_ADDR=peer,
+            )
+            data = view(request).data
+            return data.get("result", data)
+
+        def guess(n):
+            start.wait(timeout=10)
+            code = sign_in(wrong, f"192.0.2.{100 + n}")["error_code"]
+            if code == "LOGIN_ACCOUNT_BLOCKED":
+                # Answered with no password check.
+                arrived.release()
+            return code
+
+        with (
+            patch("accounts.views.user.check_password", side_effect=counted_check),
+            # Worker threads have database connections of their own, which do
+            # not see this test's account: the lookup hands it to the view.
+            patch("accounts.views.user.User.objects.select_related") as lookup,
+            ThreadPoolExecutor(max_workers=guesses) as pool,
+        ):
+            lookup.return_value.get.return_value = user
+            futures = [pool.submit(guess, n) for n in range(guesses)]
+            try:
+                # Each guess is in its password check or already answered.
+                assert all(arrived.acquire(timeout=10) for _ in range(guesses))
+                correct = sign_in("testpassword123", "192.0.2.200")
+            finally:
+                gate.set()
+            codes = sorted(future.result(timeout=10) for future in futures)
+
+        assert "access" not in correct
+        assert correct["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
+        assert checked == [wrong] * 3
+        assert codes == (
+            ["LOGIN_ACCOUNT_BLOCKED"] * 5
+            + ["LOGIN_INVALID_CREDENTIALS"] * 2
+            + ["LOGIN_TOO_MANY_ATTEMPTS"]
+        )
+        # The refused attempts were given back: the count is the three checks.
+        assert cache.get(account_attempt_keys(user.email)[0]) == 3
 
     def test_a_verified_password_clears_the_account_count(
         self, api_client, user, settings
@@ -668,6 +742,25 @@ class TestUnexpectedErrorCode:
         assert "remaining_attempts" not in result
         assert cache.get(_keys(user.email)[0]) is None
 
+    def test_unexpected_error_gives_back_the_account_attempt(
+        self,
+        api_client,
+        user,
+        settings,
+    ):
+        """With an account limit of one, the sign-in after an unexpected error
+        still has its attempt."""
+        settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 1
+        with patch(
+            "accounts.views.user.check_password",
+            side_effect=RuntimeError("boom"),
+        ):
+            resp = _login(api_client, user.email)
+        assert _result(resp)["error_code"] == "LOGIN_UNEXPECTED_ERROR"
+        # Reserved before the check, then given back.
+        assert cache.get(account_attempt_keys(user.email)[0]) == 0
+        assert _login(api_client, user.email).status_code == status.HTTP_200_OK
+
 
 # ---------------------------------------------------------------------------
 # 6b. View — LOGIN_SERVICE_UNAVAILABLE (infrastructure, not credentials)
@@ -729,6 +822,26 @@ class TestInfrastructureErrorCode:
         # Once the database is back, the right password still works.
         resp = _login(api_client, user.email)
         assert resp.status_code == status.HTTP_200_OK
+
+    def test_database_error_gives_back_the_account_attempt(
+        self,
+        api_client,
+        user,
+        settings,
+    ):
+        """With an account limit of one, the sign-in after a 503 still has its
+        attempt."""
+        settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 1
+        with patch(
+            "accounts.views.user.check_password",
+            side_effect=OperationalError("server closed the connection"),
+        ):
+            resp = _login(api_client, user.email)
+
+        self._assert_service_unavailable(resp)
+        # Reserved before the check, then given back.
+        assert cache.get(account_attempt_keys(user.email)[0]) == 0
+        assert _login(api_client, user.email).status_code == status.HTTP_200_OK
 
     @pytest.mark.parametrize(
         "error",

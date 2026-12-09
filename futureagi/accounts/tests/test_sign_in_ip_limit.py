@@ -156,6 +156,39 @@ def test_parallel_failures_get_distinct_counts():
         assert sorted(pool.map(record, range(8))) == list(range(1, 9))
 
 
+@pytest.mark.parametrize("shared", [False, True], ids=["local", "redis"])
+def test_parallel_account_reservations_admit_only_the_account_limit(shared, settings):
+    """Eight reservations for one email at once: the first three counts are
+    handed out, the others are refused and given back."""
+    if shared:
+        _use_test_redis(settings)
+    settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 3
+    email = "case@example.test"
+    start = Barrier(8)
+
+    def reserve(_):
+        start.wait(timeout=10)
+        return admission.reserve_account_attempt(email)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        counts = list(pool.map(reserve, range(8)))
+    assert sorted(count for count in counts if count is not None) == [1, 2, 3]
+    assert counts.count(None) == 5
+    key = admission.account_attempt_keys(email)[0]
+    assert admission.cache.get(key) == 3
+    admission.release_account_attempt(email)
+    assert admission.reserve_account_attempt(email) == 3
+
+
+def test_a_failed_account_give_back_is_logged_and_raises_nothing():
+    with patch.object(admission, "cache") as store, capture_logs() as logs:
+        store.decr.side_effect = RedisConnectionError("store unavailable")
+        admission.release_account_attempt("case@example.test")
+    failed = [e for e in logs if e["event"] == "login_account_release_failed"]
+    assert [e["error_type"] for e in failed] == ["ConnectionError"]
+    assert "example.test" not in str(logs)
+
+
 def test_unlisted_proxy_does_not_change_the_admission_peer(settings):
     # Unset: the peer budget is skipped, and the peer and identity budget (two)
     # still keys on the connection, whatever the header says.
