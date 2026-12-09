@@ -18,8 +18,8 @@ import (
 )
 
 type vertexSeen struct {
-	path, auth, apiKey, version string
-	body                        map[string]any
+	path, auth, apiKey, version, beta string
+	body                              map[string]any
 }
 
 // fakeMetadata serves tok-1, tok-2, ... so a refresh is observable.
@@ -43,7 +43,7 @@ func newTestVertex(t *testing.T, basePath string, handler func(w http.ResponseWr
 	fakeMetadata(t)
 	var seen []vertexSeen
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s := vertexSeen{path: r.URL.Path, auth: r.Header.Get("Authorization"), apiKey: r.Header.Get("x-api-key"), version: r.Header.Get("anthropic-version")}
+		s := vertexSeen{path: r.URL.Path, auth: r.Header.Get("Authorization"), apiKey: r.Header.Get("x-api-key"), version: r.Header.Get("anthropic-version"), beta: r.Header.Get("anthropic-beta")}
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &s.body)
 		seen = append(seen, s)
@@ -53,7 +53,8 @@ func newTestVertex(t *testing.T, basePath string, handler func(w http.ResponseWr
 	v, err := NewVertex("vertex_anthropic", config.ProviderConfig{
 		BaseURL: srv.URL + basePath,
 		APIKey:  "must-not-be-sent",
-		Headers: map[string]string{"anthropic-beta": "beta-a, beta-b"},
+		// Mixed case on purpose: header keys must match case-insensitively.
+		Headers: map[string]string{"Anthropic-Beta": "beta-a, beta-b", "Anthropic-Version": "2023-06-01", "X-Api-Key": "must-not-be-sent"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -92,8 +93,8 @@ func TestVertex_NonStream_URLHeadersBodyUsage(t *testing.T) {
 			if want := tc.base + "/publishers/anthropic/models/claude-haiku-5-5:rawPredict"; s.path != want {
 				t.Errorf("path = %q, want %q", s.path, want)
 			}
-			if s.auth != "Bearer tok-1" || s.apiKey != "" || s.version != "" {
-				t.Errorf("auth=%q x-api-key=%q anthropic-version=%q", s.auth, s.apiKey, s.version)
+			if s.auth != "Bearer tok-1" || s.apiKey != "" || s.version != "" || s.beta != "" {
+				t.Errorf("auth=%q x-api-key=%q anthropic-version=%q anthropic-beta=%q", s.auth, s.apiKey, s.version, s.beta)
 			}
 			if _, ok := s.body["model"]; ok {
 				t.Error("body carries model")

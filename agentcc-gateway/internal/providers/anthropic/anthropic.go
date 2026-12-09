@@ -97,7 +97,10 @@ func (p *Provider) newChatRequest(ctx context.Context, ar *anthropicRequest) (*h
 		target = fmt.Sprintf("%s/publishers/anthropic/models/%s:%s", p.baseURL, url.PathEscape(ar.Model), action)
 		ar.Model = ""
 		ar.AnthropicVersion = vertexAnthropicVersion
-		if beta := p.headers["anthropic-beta"]; beta != "" {
+		for k, beta := range p.headers {
+			if !strings.EqualFold(k, "anthropic-beta") || beta == "" {
+				continue
+			}
 			for _, b := range strings.Split(beta, ",") {
 				ar.AnthropicBeta = append(ar.AnthropicBeta, strings.TrimSpace(b))
 			}
@@ -521,7 +524,7 @@ func (p *Provider) setHeaders(req *http.Request) {
 		p.setBearer(req)
 		for k, v := range p.headers {
 			// Version and betas travel in the body; never forward an Anthropic key to Google.
-			if k != "anthropic-version" && k != "anthropic-beta" && !strings.EqualFold(k, "x-api-key") {
+			if !strings.EqualFold(k, "anthropic-version") && !strings.EqualFold(k, "anthropic-beta") && !strings.EqualFold(k, "x-api-key") {
 				req.Header.Set(k, v)
 			}
 		}
