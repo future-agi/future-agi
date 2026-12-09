@@ -372,11 +372,7 @@ def _graph_active_users(ch_client, *items) -> int:
     return int(buckets[0]["active_users"]) if buckets else 0
 
 
-@pytest.mark.parametrize(
-    ("operation", "value", "expected_labels"), MODEL_EXPECTED, ids=OPERATION_IDS
-)
-@pytest.mark.parametrize("column_id", ["model", "trace_name"])
-def test_model_and_trace_name_leaves_are_the_any_span_answer(
+def _check_model_and_trace_name_leaves_are_the_any_span_answer(
     ch_client, seeded, column_id, operation, value, expected_labels
 ):
     expected = set(expected_labels)
@@ -386,7 +382,7 @@ def test_model_and_trace_name_leaves_are_the_any_span_answer(
     assert _graph_active_users(ch_client, item) == len(expected)
 
 
-def test_two_leaves_on_one_column_are_decided_independently(ch_client, seeded):
+def _check_two_leaves_on_one_column_are_decided_independently(ch_client, seeded):
     # "model contains gpt AND model is_null": only C has both a gpt span and
     # an empty one. Each leaf reads its own any-span decision from the same
     # statement, as each is its own countIf in the graph.
@@ -395,10 +391,7 @@ def test_two_leaves_on_one_column_are_decided_independently(ch_client, seeded):
     assert _graph_members(ch_client, seeded, *items) == {"C"}
 
 
-@pytest.mark.parametrize("col_type", ["SYSTEM_METRIC", None], ids=["system", "none"])
-@pytest.mark.parametrize("column_id", sorted(USER_NATIVE_SPAN_DIMENSIONS))
-@pytest.mark.parametrize(("operation", "value"), OPERATIONS, ids=OPERATION_IDS)
-def test_every_native_leaf_matches_the_users_graph_on_the_deployed_schema(
+def _check_every_native_leaf_matches_the_users_graph_on_the_deployed_schema(
     ch_client, seeded, column_id, operation, value, col_type
 ):
     item = _leaf(column_id, operation, value, col_type=col_type)
@@ -417,13 +410,7 @@ NEWEST_EXPECTED = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("operation", "value", "col_type", "expected"),
-    NEWEST_EXPECTED,
-    ids=["equals", "not_equals-no-family"],
-)
-@pytest.mark.parametrize("column_id", ["model", "trace_name"])
-def test_the_native_statement_returns_each_users_newest_witnessed_span(
+def _check_the_native_statement_returns_each_users_newest_witnessed_span(
     ch_client, seeded, column_id, operation, value, col_type, expected
 ):
     item = _leaf(column_id, operation, value, col_type=col_type)
@@ -454,3 +441,42 @@ def test_the_native_statement_returns_each_users_newest_witnessed_span(
     assert newest == {
         label: start + timedelta(hours=hours) for label, hours in expected.items()
     }
+
+
+def test_native_span_dimension_parity_on_deployed_schema(ch_client, seeded, subtests):
+    """Run all 145 native-leaf parity checks against one ``seeded`` fixture build."""
+    for column_id in ("model", "trace_name"):
+        for (operation, value, expected_labels), op_id in zip(
+            MODEL_EXPECTED, OPERATION_IDS, strict=True
+        ):
+            with subtests.test(msg="any-span", column_id=column_id, op=op_id):
+                _check_model_and_trace_name_leaves_are_the_any_span_answer(
+                    ch_client, seeded, column_id, operation, value, expected_labels
+                )
+    with subtests.test(msg="two-leaves-one-column"):
+        _check_two_leaves_on_one_column_are_decided_independently(ch_client, seeded)
+    for col_type in ("SYSTEM_METRIC", None):
+        for column_id in sorted(USER_NATIVE_SPAN_DIMENSIONS):
+            for (operation, value), op_id in zip(
+                OPERATIONS, OPERATION_IDS, strict=True
+            ):
+                with subtests.test(
+                    msg="deployed-schema",
+                    col_type=col_type or "none",
+                    column_id=column_id,
+                    op=op_id,
+                ):
+                    _check_every_native_leaf_matches_the_users_graph_on_the_deployed_schema(
+                        ch_client, seeded, column_id, operation, value, col_type
+                    )
+    for column_id in ("model", "trace_name"):
+        for operation, value, col_type, expected in NEWEST_EXPECTED:
+            with subtests.test(
+                msg="newest-witnessed",
+                column_id=column_id,
+                op=operation,
+                col_type=col_type or "none",
+            ):
+                _check_the_native_statement_returns_each_users_newest_witnessed_span(
+                    ch_client, seeded, column_id, operation, value, col_type, expected
+                )
