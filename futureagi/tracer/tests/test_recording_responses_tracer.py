@@ -1,0 +1,1067 @@
+"""Recording URLs of simulation calls on the tracer trace responses.
+
+The trace row list and the trace comparison serve a trace row as the trace
+detail serves its header: where its trace is linked, by a span of it or by
+the row's own metadata, to a simulation call whose run keeps no recordings,
+the recordings of every span of the trace and the call's own are left out of
+the row under any key. A row whose trace has no span in the trace store, in
+an organization that has a simulation call, cannot be decided and is served
+with no URL at all. The trace row list reads the spans of its page under a
+wall of its own: each statement goes to the store with what is left of it as
+its server-side cap, none is sent once the wall has run out, and a page whose
+gate fails or ends past the wall is unavailable (503), as is a trace
+comparison whose gate fails.
+
+The trace detail serves a withheld trace without recordings in every part
+of each span entry, its eval scores, annotations and eval rollup included,
+and is unavailable (503) where a recording lookup fails; so is the span
+detail. A trace linked only by the metadata of its trace row is withheld
+too, on the trace detail, the span detail, the shared trace and the voice
+call detail alike. The span detail serves the eval metrics of a withheld span
+with every recording quoted in their text cut out, the rest of the text kept.
+
+The trace detail, the span detail, the shared trace and the voice call
+detail serve a withheld trace with no URL at all, in every field, also where
+the organization is known and every link names a call of it: a URL that
+names no recording is left out with the recordings.
+
+Rows of a run that keeps its recordings are served as they are stored. The
+trace store reads are stood in for.
+"""
+
+import json
+import uuid
+from contextlib import nullcontext
+from types import SimpleNamespace
+
+import pytest
+from clickhouse_driver.errors import NetworkError
+from django.db import OperationalError
+from rest_framework import status
+
+from model_hub.tests.test_eval_playground_call_recording_gate import (
+    NO_RECORDING_LEVELS,
+    RECORDING_URL,
+    STEREO_URL,
+)
+from simulate.utils import recording_visibility
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
+from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
+from tracer.tests.test_simulation_call_recordings import (
+    ALL_URLS,
+    CALL_URL,
+    CHILD_ATTRIBUTES,
+    _call_with_own_urls,
+    _trace_row,
+    linked_attributes,
+    linked_call,
+    span_row,
+)
+
+pytestmark = pytest.mark.django_db
+
+# Every recording a trace row of ``_trace_row`` or a span of
+# ``linked_attributes`` holds, and the linked call's own.
+WITHHELD_URLS = (CALL_URL, *ALL_URLS)
+# A URL that names no recording: served where the run keeps its recordings,
+# and left out of a withheld trace with every other URL.
+DOCS_URL = "https://docs.example.test/page"
+
+
+def _assert_no_url(payload):
+    assert "://" not in json.dumps(payload, default=str)
+
+
+def _with_docs(attributes):
+    """``attributes`` holding ``DOCS_URL`` too, under a key that names no
+    recording and quoted in a sentence."""
+    return {**attributes, "docs.page": DOCS_URL, "docs.note": f"See {DOCS_URL} now"}
+
+
+def _docs_row():
+    """A trace row whose metadata, input and output hold ``DOCS_URL``."""
+    return {
+        "metadata": {"help": DOCS_URL, "note": "kept"},
+        "input": {"transcript": "hello", "page": DOCS_URL},
+        "output": f"done, see {DOCS_URL}",
+    }
+
+
+class _TraceStore:
+    """The trace store the trace responses read the spans of their traces
+    from: each trace's spans by trace id, and the keyword arguments of every
+    statement sent. ``error``, when set, is raised for every statement."""
+
+    def __init__(self, monkeypatch):
+        self.spans: dict[str, list[dict]] = {}
+        self.calls: list[dict] = []
+        self.error: Exception | None = None
+        store = self
+
+        class _Service:
+            def execute_ch_query(self, query, params, **kwargs):
+                store.calls.append(kwargs)
+                if store.error is not None:
+                    raise store.error
+                return SimpleNamespace(
+                    data=[
+                        {
+                            "trace_id": trace_id,
+                            "attrs_string": attributes,
+                            "attrs_number": {},
+                            "attrs_bool": {},
+                            "attributes_extra": "{}",
+                            "metadata": "{}",
+                        }
+                        for trace_id in params["tids"]
+                        for attributes in store.spans.get(str(trace_id), ())
+                    ]
+                )
+
+        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", _Service)
+
+    def add(self, trace_id, *spans):
+        self.spans[str(trace_id)] = list(spans)
+
+
+@pytest.fixture
+def store(monkeypatch):
+    return _TraceStore(monkeypatch)
+
+
+def _add_trace(project, store, name, spans, row=None, project_version=None):
+    """A trace row named ``name`` holding ``row`` (``_trace_row`` where none is
+    given), whose trace holds ``spans`` in the trace store."""
+    from tracer.models.trace import Trace
+
+    trace_id = str(uuid.uuid4())
+    Trace.objects.create(
+        id=trace_id,
+        project=project,
+        project_version=project_version,
+        name=name,
+        **(row or _trace_row()),
+    )
+    store.add(trace_id, *spans)
+    return trace_id
+
+
+def _trace_list_response(client, project):
+    return client.get("/tracer/trace/", {"project_id": str(project.id), "limit": 50})
+
+
+def _trace_rows(client, project):
+    """The trace rows of the project's list page, by name."""
+    response = _trace_list_response(client, project)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    return {row["name"]: row for row in body.get("result", body)["results"]}
+
+
+def assert_served_as_stored(row, stored=None):
+    stored = stored or _trace_row()
+    assert row["metadata"] == stored["metadata"]
+    assert row["input"] == stored["input"]
+    assert row["output"] == stored["output"]
+
+
+def assert_no_recording(row):
+    served = json.dumps(row, default=str)
+    for url in WITHHELD_URLS:
+        assert url not in served
+    # Everything that is not a recording is served as before.
+    assert row["metadata"]["note"] == "kept"
+    assert row["input"]["transcript"] == "hello"
+    assert "done" in json.dumps(row["output"], default=str)
+
+
+def assert_unavailable(response):
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["code"] == "service_unavailable"
+    served = response.content.decode()
+    for url in WITHHELD_URLS:
+        assert url not in served
+
+
+def _fail_lookups(monkeypatch):
+    """Make the lookup of the linked calls' levels fail as a lost database
+    connection does."""
+
+    def unavailable(*args, **kwargs):
+        raise OperationalError("lookup unavailable")
+
+    monkeypatch.setattr(recording_visibility, "withheld_linked_call_ids", unavailable)
+
+
+# --- Trace row list --------------------------------------------------------------
+
+# Where the trace links its call: its root span, a child span, or the trace
+# row's own metadata.
+LINK_PLACES = ("root", "child", "row-metadata")
+
+
+def _linked_trace(project, store, name, call_id, place):
+    """A trace row linked to ``call_id`` at ``place``; returns the row as
+    stored."""
+    spans = [linked_attributes(call_id if place == "root" else None)]
+    if place == "child":
+        spans.append({**CHILD_ATTRIBUTES, SIMULATION_MARK_KEY: str(call_id)})
+    row = _trace_row()
+    if place == "row-metadata":
+        row["metadata"] = {**row["metadata"], "call_execution_id": str(call_id)}
+    _add_trace(project, store, name, spans, row)
+    return row
+
+
+@pytest.mark.parametrize("place", LINK_PLACES)
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_the_trace_row_list_serves_no_recording_of_a_withheld_trace(
+    auth_client, observe_project, organization, workspace, store, level, place
+):
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+    _linked_trace(observe_project, store, "linked", withheld.id, place)
+    kept_row = _linked_trace(observe_project, store, "kept", kept.id, place)
+    _add_trace(observe_project, store, "other", [linked_attributes(None)])
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert_no_recording(rows["linked"])
+    # The other rows of the page are served as they are stored.
+    assert_served_as_stored(rows["kept"], kept_row)
+    assert_served_as_stored(rows["other"])
+
+
+def test_the_trace_row_list_serves_a_trace_with_no_span_read_with_no_url(
+    auth_client, observe_project, organization, workspace, store
+):
+    # The organization has a simulation call, so a trace the store holds no
+    # span of may link one: it is served with no URL at all. A trace whose
+    # spans were read and link no call is served as it is stored.
+    linked_call(organization, workspace, "full")
+    _add_trace(observe_project, store, "no-span", [])
+    _add_trace(observe_project, store, "read", [{"call.status": "ended"}])
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    unread = rows["no-span"]
+    assert "://" not in json.dumps(unread, default=str)
+    assert unread["metadata"]["note"] == "kept"
+    assert unread["input"]["transcript"] == "hello"
+    assert "done" in json.dumps(unread["output"], default=str)
+    assert_served_as_stored(rows["read"])
+
+
+def test_the_trace_row_list_serves_a_trace_with_no_span_as_stored_without_calls(
+    auth_client, observe_project, store
+):
+    # The control of the test above: in an organization with no simulation
+    # call no span can link one, so the trace is served as it is stored.
+    _add_trace(observe_project, store, "no-span", [])
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert_served_as_stored(rows["no-span"])
+    assert store.calls == []
+
+
+def test_the_trace_row_list_sends_each_trace_read_with_a_server_cap(
+    auth_client, observe_project, organization, workspace, store
+):
+    from tracer.views import trace as trace_views
+
+    call = _call_with_own_urls(organization, workspace, "traces")
+    _linked_trace(observe_project, store, "linked", call.id, "root")
+
+    rows = _trace_rows(auth_client, observe_project)
+
+    assert_no_recording(rows["linked"])
+    assert store.calls
+    for sent in store.calls:
+        cap = sent["server_execution_cap_ms"]
+        assert isinstance(cap, int)
+        assert 0 < cap <= trace_views.TRACE_LIST_ENRICHMENT_TIMEOUT_MS
+
+
+def test_the_trace_row_list_is_unavailable_where_its_gate_runs_out_of_time(
+    auth_client, observe_project, organization, workspace, store, monkeypatch
+):
+    from tracer.views import trace as trace_views
+
+    # A wall shorter than any statement may be sent with.
+    monkeypatch.setattr(trace_views, "TRACE_ROW_RECORDING_GATE_WALL_MS", 1)
+    call = _call_with_own_urls(organization, workspace, "traces")
+    _linked_trace(observe_project, store, "linked", call.id, "root")
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_unavailable(response)
+    # No statement is sent past the wall.
+    assert store.calls == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [ReadDeadlineExceeded("read deadline"), NetworkError("store unavailable")],
+    ids=["deadline", "network"],
+)
+def test_the_trace_row_list_is_unavailable_where_its_trace_read_fails(
+    auth_client, observe_project, organization, workspace, store, error
+):
+    call = _call_with_own_urls(organization, workspace, "traces")
+    _linked_trace(observe_project, store, "linked", call.id, "root")
+    store.error = error
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_unavailable(response)
+
+
+def test_the_trace_row_list_is_unavailable_where_a_recording_lookup_fails(
+    auth_client, observe_project, organization, workspace, store, monkeypatch
+):
+    call = _call_with_own_urls(organization, workspace, "traces")
+    _linked_trace(observe_project, store, "linked", call.id, "root")
+    _fail_lookups(monkeypatch)
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_unavailable(response)
+
+
+def test_the_trace_row_list_is_unavailable_where_its_gate_ends_past_its_wall(
+    auth_client, observe_project, organization, workspace, store, monkeypatch
+):
+    from tracer.views import trace as trace_views
+
+    # The store answers in time; the wall runs out while the calls the spans
+    # link are looked up.
+    call = _call_with_own_urls(organization, workspace, "traces")
+    _linked_trace(observe_project, store, "linked", call.id, "root")
+    lookup = recording_visibility.withheld_linked_call_ids
+
+    def late(*args, **kwargs):
+        monkeypatch.setattr(trace_views.ReadDeadline, "elapsed_ms", lambda _: 1e9)
+        return lookup(*args, **kwargs)
+
+    monkeypatch.setattr(recording_visibility, "withheld_linked_call_ids", late)
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_unavailable(response)
+    assert len(store.calls) == 1
+
+
+# --- Trace comparison ------------------------------------------------------------
+
+
+def _compare(client, versions):
+    return client.post(
+        "/tracer/trace/compare_traces/",
+        {"project_version_ids": [str(version.id) for version in versions]},
+        format="json",
+    )
+
+
+@pytest.fixture
+def compared(project, project_version, store):
+    """Two versions of the project, each with one trace of the same input,
+    and a function that links each version's trace to a call."""
+    from tracer.models.project_version import ProjectVersion
+
+    second = ProjectVersion.objects.create(
+        project=project, name="Second Run", version="v2", metadata={}
+    )
+
+    def link(first_call, second_call):
+        for version, call in ((project_version, first_call), (second, second_call)):
+            _add_trace(
+                project,
+                store,
+                f"call-{version.version}",
+                [linked_attributes(call.id)],
+                project_version=version,
+            )
+        return project_version, second
+
+    return link
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_the_trace_comparison_serves_no_recording_of_a_withheld_trace(
+    auth_client, organization, workspace, compared, level
+):
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+    first, second = compared(withheld, kept)
+
+    response = _compare(auth_client, [first, second])
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    comparison = response.json()["result"]["trace_comparison"]
+    assert_no_recording(comparison[str(first.id)])
+    assert_served_as_stored(comparison[str(second.id)])
+
+
+def test_the_trace_comparison_is_unavailable_where_its_trace_read_fails(
+    auth_client, organization, workspace, compared, store
+):
+    withheld = _call_with_own_urls(organization, workspace, "traces")
+    kept = _call_with_own_urls(organization, workspace, "full")
+    first, second = compared(withheld, kept)
+    store.error = ReadDeadlineExceeded("read deadline")
+
+    response = _compare(auth_client, [first, second])
+
+    assert_unavailable(response)
+
+
+# --- Trace detail ----------------------------------------------------------------
+
+# An annotation of the root span holding a copy of the linked call's own
+# recording, as a value and quoted in a note, and an eval explanation that
+# quotes a recording of the root span in a sentence.
+ANNOTATION_VALUE = {"audio": CALL_URL, "note": f"kept, heard at {CALL_URL}."}
+EXPLANATION = f"Heard {STEREO_URL}, then silence."
+
+
+@pytest.fixture
+def scored_trace_detail(
+    auth_client, observe_project, organization, workspace, monkeypatch
+):
+    """GET the trace detail of a trace whose root span has ``attributes`` and
+    carries an eval score whose explanation and an annotation whose value
+    hold a copy of a recording, with a trace row holding ``row`` when
+    given."""
+    from model_hub.models.evals_metric import EvalTemplate
+    from tracer.models.custom_eval_config import CustomEvalConfig
+    from tracer.models.trace import Trace
+    from tracer.services.clickhouse.v2 import trace_detail_reads
+
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    template = EvalTemplate.objects.create(
+        name=f"score-{uuid.uuid4().hex[:8]}",
+        description="A score",
+        organization=organization,
+        workspace=workspace,
+        config={"output": "score"},
+    )
+    config = CustomEvalConfig.objects.create(
+        name="score",
+        project=observe_project,
+        eval_template=template,
+        config={},
+        mapping={},
+        filters={},
+    )
+
+    def get(attributes, row=None):
+        trace_id = str(uuid.uuid4())
+        if row is not None:
+            # The trace row the header is read from.
+            Trace.objects.create(
+                id=trace_id, project=observe_project, name="call", **row
+            )
+        root = span_row(observe_project, attributes, span_id="root", trace_id=trace_id)
+        child = span_row(
+            observe_project, CHILD_ATTRIBUTES, trace_id=trace_id, parent="root"
+        )
+        detail = TraceDetailRead(
+            project_id=str(observe_project.id),
+            spans=(root, child),
+            eval_config_ids=(str(config.id),),
+            evals=(
+                {
+                    "span_id": "root",
+                    "eval_config_id": str(config.id),
+                    "output_float": 0.5,
+                    "status": "completed",
+                    "eval_explanation": EXPLANATION,
+                    "target_type": "span",
+                },
+            ),
+            annotations=(
+                {
+                    "span_id": "root",
+                    "label_id": str(uuid.uuid4()),
+                    "value": json.dumps(ANNOTATION_VALUE),
+                },
+            ),
+            query_count=3,
+            elapsed_ms=1.0,
+        )
+
+        def read(**kwargs):
+            # The project's eval configs are resolved as the real read does.
+            kwargs["eval_config_ids_resolver"](str(observe_project.id))
+            return detail
+
+        monkeypatch.setattr(trace_detail_reads, "read_trace_detail", read)
+        return auth_client.get(f"/tracer/trace/{trace_id}/")
+
+    return get
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_trace_detail_withholds_the_scores_and_annotations_of_a_withheld_trace(
+    scored_trace_detail, organization, workspace, level
+):
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+
+    withheld_response = scored_trace_detail(linked_attributes(withheld.id))
+    kept_response = scored_trace_detail(linked_attributes(kept.id))
+
+    assert withheld_response.status_code == status.HTTP_200_OK
+    result = withheld_response.json()["result"]
+    served = json.dumps(result, default=str)
+    for url in WITHHELD_URLS:
+        assert url not in served
+    root = result["observation_spans"][0]
+    # Only the recordings are cut out of the text that quotes them.
+    assert "then silence" in root["eval_scores"][0]["explanation"]
+    assert "then silence" in json.dumps(root["eval_rollup"], default=str)
+    value = root["annotations"][0]["value"]
+    assert "audio" not in value
+    assert value["note"].startswith("kept, heard at")
+    # A trace of a run that keeps its recordings is served as it is read.
+    assert kept_response.status_code == status.HTTP_200_OK
+    kept_root = kept_response.json()["result"]["observation_spans"][0]
+    assert kept_root["eval_scores"][0]["explanation"] == EXPLANATION
+    assert kept_root["annotations"][0]["value"] == ANNOTATION_VALUE
+    assert EXPLANATION in json.dumps(kept_root["eval_rollup"], default=str)
+
+
+def _row_linked_to(call):
+    """A trace row of ``_trace_row`` whose own metadata links ``call``."""
+    row = _trace_row()
+    row["metadata"] = {**row["metadata"], "call_execution_id": str(call.id)}
+    return row
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_trace_detail_withholds_a_trace_linked_in_its_trace_row_metadata_only(
+    scored_trace_detail, organization, workspace, level
+):
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+    withheld_row, kept_row = _row_linked_to(withheld), _row_linked_to(kept)
+
+    # No span of either trace links a call: only its trace row does.
+    withheld_response = scored_trace_detail(linked_attributes(None), row=withheld_row)
+    kept_response = scored_trace_detail(linked_attributes(None), row=kept_row)
+
+    assert withheld_response.status_code == status.HTTP_200_OK
+    result = withheld_response.json()["result"]
+    served = json.dumps(result, default=str)
+    for url in WITHHELD_URLS:
+        assert url not in served
+    # The header and every span of the trace are served without them.
+    assert_no_recording(result["trace"])
+    root = result["observation_spans"][0]
+    assert "then silence" in root["eval_scores"][0]["explanation"]
+    # A trace of a run that keeps its recordings is served as it is read.
+    assert kept_response.status_code == status.HTTP_200_OK
+    kept_result = kept_response.json()["result"]
+    assert kept_result["trace"]["metadata"] == kept_row["metadata"]
+    assert kept_result["trace"]["input"] == kept_row["input"]
+    kept_root = kept_result["observation_spans"][0]
+    assert kept_root["eval_scores"][0]["explanation"] == EXPLANATION
+    assert kept_root["annotations"][0]["value"] == ANNOTATION_VALUE
+
+
+def test_trace_detail_is_unavailable_where_a_recording_lookup_fails(
+    scored_trace_detail, organization, workspace, monkeypatch
+):
+    call = _call_with_own_urls(organization, workspace, "traces")
+    _fail_lookups(monkeypatch)
+
+    response = scored_trace_detail(linked_attributes(call.id))
+
+    assert_unavailable(response)
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_trace_detail_serves_a_withheld_trace_with_no_url_at_all(
+    scored_trace_detail, organization, workspace, level
+):
+    # The organization is known and the link names a call of it: every URL
+    # is left out all the same, not only the recordings.
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+
+    withheld_response = scored_trace_detail(
+        _with_docs(linked_attributes(withheld.id)), row=_docs_row()
+    )
+    kept_response = scored_trace_detail(
+        _with_docs(linked_attributes(kept.id)), row=_docs_row()
+    )
+
+    assert withheld_response.status_code == status.HTTP_200_OK
+    result = withheld_response.json()["result"]
+    _assert_no_url(result)
+    # Only the URLs are left out: the rest is served.
+    trace = result["trace"]
+    assert trace["metadata"]["note"] == "kept"
+    assert trace["input"]["transcript"] == "hello"
+    assert trace["output"].startswith("done, see")
+    served = json.dumps(result, default=str)
+    assert "customer-ended-call" in served
+    assert "alloy" in served
+    # A trace of a run that keeps its recordings is served as it is read.
+    assert kept_response.status_code == status.HTTP_200_OK
+    kept_result = kept_response.json()["result"]
+    assert kept_result["trace"]["metadata"] == _docs_row()["metadata"]
+    assert kept_result["trace"]["input"] == _docs_row()["input"]
+    assert kept_result["trace"]["output"] == _docs_row()["output"]
+    kept_served = json.dumps(kept_result, default=str)
+    assert f"See {DOCS_URL} now" in kept_served
+    assert STEREO_URL in kept_served
+    kept_root = kept_result["observation_spans"][0]
+    assert kept_root["eval_scores"][0]["explanation"] == EXPLANATION
+
+
+# --- Span detail -----------------------------------------------------------------
+
+# The message of an eval of the span that errored, quoting the linked call's
+# own recording in a sentence.
+ERROR_MESSAGE = f"Could not fetch {CALL_URL}: timed out."
+
+
+@pytest.fixture
+def scored_span_detail(auth_client, observe_project, monkeypatch):
+    """GET the span detail of a span with ``attributes`` whose eval metrics
+    quote a copy of a recording: a score's explanation (``explanation``) and
+    the message of an eval that errored. ``fields`` replace those of the
+    span's row."""
+    from tracer.services.clickhouse.v2 import trace_detail_reads
+    from tracer.views import observation_span as views
+
+    monkeypatch.setattr(views, "V2AnalyticsQueryService", lambda: object())
+
+    def get(attributes, explanation=EXPLANATION, **fields):
+        row = {**span_row(observe_project, attributes), **fields}
+        evals = [
+            {
+                "span_id": row["id"],
+                "eval_config_id": str(uuid.uuid4()),
+                "output_float": 0.5,
+                "status": "completed",
+                "eval_explanation": explanation,
+            },
+            {
+                "span_id": row["id"],
+                "eval_config_id": str(uuid.uuid4()),
+                "error": True,
+                "error_message": ERROR_MESSAGE,
+                "status": "errored",
+            },
+        ]
+        monkeypatch.setattr(
+            trace_detail_reads,
+            "read_span_detail",
+            lambda **_: SimpleNamespace(spans=[row], evals=evals),
+        )
+        return auth_client.get(f"/tracer/observation-span/{row['id']}/")
+
+    return get
+
+
+def _explanations(result):
+    return sorted(entry["explanation"] for entry in result["evals_metrics"].values())
+
+
+def _metrics_but_text(result):
+    """Each eval metric of a span detail with its explanation left out."""
+    return sorted(
+        json.dumps(
+            {key: value for key, value in entry.items() if key != "explanation"},
+            sort_keys=True,
+        )
+        for entry in result["evals_metrics"].values()
+    )
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_span_detail_withholds_the_eval_metrics_of_a_withheld_span(
+    scored_span_detail, organization, workspace, level
+):
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+
+    withheld_response = scored_span_detail(linked_attributes(withheld.id))
+    kept_response = scored_span_detail(linked_attributes(kept.id))
+
+    assert withheld_response.status_code == status.HTTP_200_OK
+    result = withheld_response.json()["result"]
+    served = json.dumps(result, default=str)
+    for url in WITHHELD_URLS:
+        assert url not in served
+    # Only the recordings are cut out of the text that quotes them.
+    error_text, score_text = _explanations(result)
+    assert error_text.startswith("Could not fetch")
+    assert "timed out" in error_text
+    assert score_text.startswith("Heard")
+    assert "then silence" in score_text
+    assert result["observation_span"]["span_attributes"]["call.status"] == "ended"
+    # A span of a run that keeps its recordings is served as it is read.
+    assert kept_response.status_code == status.HTTP_200_OK
+    kept_result = kept_response.json()["result"]
+    assert _explanations(kept_result) == sorted([EXPLANATION, ERROR_MESSAGE])
+    assert _metrics_but_text(kept_result) == _metrics_but_text(result)
+    kept_attributes = kept_result["observation_span"]["span_attributes"]
+    assert kept_attributes["conversation.recording.stereo"] == STEREO_URL
+
+
+# An eval explanation that quotes a URL that names no recording.
+DOCS_EXPLANATION = f"Read {DOCS_URL} before scoring."
+
+
+def _docs_span_fields():
+    """The input, output and metadata of a span row, each holding
+    ``DOCS_URL``."""
+    return {
+        "input": json.dumps({"question": f"See {DOCS_URL} first"}),
+        "output": json.dumps({"answer": "booked", "page": DOCS_URL}),
+        "metadata_json": json.dumps({"help": DOCS_URL}),
+    }
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_span_detail_serves_a_withheld_span_with_no_url_at_all(
+    scored_span_detail, organization, workspace, level
+):
+    # The organization is known and the link names a call of it: every URL
+    # is left out all the same, the eval metrics' included.
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+
+    withheld_response = scored_span_detail(
+        _with_docs(linked_attributes(withheld.id)),
+        DOCS_EXPLANATION,
+        **_docs_span_fields(),
+    )
+    kept_response = scored_span_detail(
+        _with_docs(linked_attributes(kept.id)),
+        DOCS_EXPLANATION,
+        **_docs_span_fields(),
+    )
+
+    assert withheld_response.status_code == status.HTTP_200_OK
+    result = withheld_response.json()["result"]
+    _assert_no_url(result)
+    # Only the URLs are left out: the rest is served.
+    error_text, score_text = _explanations(result)
+    assert error_text.startswith("Could not fetch")
+    assert score_text.startswith("Read")
+    assert "before scoring" in score_text
+    span = result["observation_span"]
+    assert span["span_attributes"]["call.status"] == "ended"
+    assert span["input"]["question"].startswith("See")
+    assert span["output"]["answer"] == "booked"
+    # A span of a run that keeps its recordings is served as it is read.
+    assert kept_response.status_code == status.HTTP_200_OK
+    kept_result = kept_response.json()["result"]
+    assert _explanations(kept_result) == sorted([DOCS_EXPLANATION, ERROR_MESSAGE])
+    kept_span = kept_result["observation_span"]
+    assert kept_span["input"] == {"question": f"See {DOCS_URL} first"}
+    assert kept_span["output"] == {"answer": "booked", "page": DOCS_URL}
+    assert kept_span["metadata"] == {"help": DOCS_URL}
+    assert kept_span["span_attributes"]["docs.page"] == DOCS_URL
+    assert kept_span["span_attributes"]["conversation.recording.stereo"] == STEREO_URL
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_span_detail_withholds_a_span_linked_in_its_trace_row_metadata_only(
+    scored_span_detail, observe_project, organization, workspace, level
+):
+    from tracer.models.trace import Trace
+
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+
+    def trace_of(call):
+        """A trace whose trace row alone links ``call``; returns its id."""
+        trace_id = str(uuid.uuid4())
+        Trace.objects.create(
+            id=trace_id, project=observe_project, name="call", **_row_linked_to(call)
+        )
+        return trace_id
+
+    # The span links no call itself: only its trace row does.
+    withheld_response = scored_span_detail(
+        _with_docs(linked_attributes(None)),
+        DOCS_EXPLANATION,
+        trace_id=trace_of(withheld),
+        **_docs_span_fields(),
+    )
+    kept_response = scored_span_detail(
+        _with_docs(linked_attributes(None)),
+        DOCS_EXPLANATION,
+        trace_id=trace_of(kept),
+        **_docs_span_fields(),
+    )
+
+    assert withheld_response.status_code == status.HTTP_200_OK
+    result = withheld_response.json()["result"]
+    # The span and its eval metrics are served with no URL at all.
+    _assert_no_url(result)
+    error_text, score_text = _explanations(result)
+    assert error_text.startswith("Could not fetch")
+    assert score_text.startswith("Read")
+    assert "before scoring" in score_text
+    span = result["observation_span"]
+    assert span["span_attributes"]["call.status"] == "ended"
+    assert span["output"]["answer"] == "booked"
+    # A span of a run that keeps its recordings is served as it is read.
+    assert kept_response.status_code == status.HTTP_200_OK
+    kept_result = kept_response.json()["result"]
+    assert _explanations(kept_result) == sorted([DOCS_EXPLANATION, ERROR_MESSAGE])
+    kept_span = kept_result["observation_span"]
+    assert kept_span["metadata"] == {"help": DOCS_URL}
+    assert kept_span["span_attributes"]["docs.page"] == DOCS_URL
+    assert kept_span["span_attributes"]["conversation.recording.stereo"] == STEREO_URL
+
+
+def test_span_detail_is_unavailable_where_a_recording_lookup_fails(
+    auth_client, observe_project, organization, workspace, monkeypatch
+):
+    from tracer.services.clickhouse.v2 import trace_detail_reads
+    from tracer.views import observation_span as views
+
+    call = _call_with_own_urls(organization, workspace, "traces")
+    row = span_row(observe_project, linked_attributes(call.id))
+    monkeypatch.setattr(views, "V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr(
+        trace_detail_reads,
+        "read_span_detail",
+        lambda **_: SimpleNamespace(spans=[row], evals=[]),
+    )
+    _fail_lookups(monkeypatch)
+
+    response = auth_client.get(f"/tracer/observation-span/{row['id']}/")
+
+    assert_unavailable(response)
+
+
+# --- Shared trace ----------------------------------------------------------------
+
+
+@pytest.fixture
+def shared_trace(observe_project, organization, workspace, monkeypatch):
+    """Resolve a shared link of the organization to a trace whose trace row
+    holds ``row`` (``_docs_row`` where none is given) and whose root span,
+    read from the trace store, links the given call (none for ``None``) and
+    holds ``DOCS_URL``, with a child span under it."""
+    from tracer.models.trace import Trace
+    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.views import shared_link
+
+    monkeypatch.setattr(
+        shared_link, "_get_shared_trace_project_id", lambda *_: str(observe_project.id)
+    )
+    monkeypatch.setattr(CHSpanReader, "to_django_dict", staticmethod(lambda s: s))
+
+    def get(call_id, row=None):
+        trace_id = str(uuid.uuid4())
+        Trace.objects.create(
+            id=trace_id, project=observe_project, name="call", **(row or _docs_row())
+        )
+        root_id, child_id = uuid.uuid4().hex[:16], uuid.uuid4().hex[:16]
+        spans = [
+            {
+                "id": root_id,
+                "parent_span_id": None,
+                "name": "conversation",
+                "input": f"See {DOCS_URL} first",
+                "output": "customer-ended-call",
+                "metadata": {"help": DOCS_URL},
+                "span_attributes": _with_docs(linked_attributes(call_id)),
+            },
+            {
+                "id": child_id,
+                "parent_span_id": root_id,
+                "name": "tts",
+                "input": "Hello",
+                "output": {"page": DOCS_URL, "voice": "alloy"},
+                "metadata": {},
+                "span_attributes": dict(CHILD_ATTRIBUTES),
+            },
+        ]
+        reader = SimpleNamespace(list_by_trace=lambda *_, **__: spans)
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
+        )
+        link = SimpleNamespace(
+            id=uuid.uuid4(),
+            resource_type="trace",
+            resource_id=trace_id,
+            organization=organization,
+            workspace=workspace,
+        )
+        return shared_link._resolve_resource(link)
+
+    return get
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_a_shared_trace_serves_a_withheld_trace_with_no_url_at_all(
+    shared_trace, organization, workspace, level
+):
+    # The link's organization is known and the link names a call of it:
+    # every URL is left out all the same, the trace row's included.
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+
+    data = shared_trace(withheld.id)
+    kept_data = shared_trace(kept.id)
+
+    assert data is not None
+    _assert_no_url(data)
+    # Only the URLs are left out: the rest is served.
+    assert data["summary"]["total_spans"] == 2
+    trace = data["trace"]
+    assert trace["metadata"]["note"] == "kept"
+    assert trace["input"]["transcript"] == "hello"
+    assert trace["output"].startswith("done, see")
+    served = json.dumps(data, default=str)
+    assert "customer-ended-call" in served
+    assert "alloy" in served
+    # A trace of a run that keeps its recordings is served as it is read.
+    assert kept_data is not None
+    assert kept_data["trace"]["metadata"] == _docs_row()["metadata"]
+    assert kept_data["trace"]["input"] == _docs_row()["input"]
+    assert kept_data["trace"]["output"] == _docs_row()["output"]
+    kept_root = kept_data["observation_spans"][0]["observation_span"]
+    assert kept_root["input"] == f"See {DOCS_URL} first"
+    assert kept_root["metadata"] == {"help": DOCS_URL}
+    assert kept_root["span_attributes"]["docs.page"] == DOCS_URL
+    assert STEREO_URL in json.dumps(kept_data, default=str)
+
+
+def _docs_row_linked_to(call):
+    """A trace row of ``_docs_row`` whose own metadata links ``call``."""
+    row = _docs_row()
+    row["metadata"] = {**row["metadata"], "call_execution_id": str(call.id)}
+    return row
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_a_shared_trace_withholds_a_trace_linked_in_its_trace_row_metadata_only(
+    shared_trace, organization, workspace, level
+):
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+    withheld_row, kept_row = _docs_row_linked_to(withheld), _docs_row_linked_to(kept)
+
+    # No span of either trace links a call: only its trace row does.
+    data = shared_trace(None, row=withheld_row)
+    kept_data = shared_trace(None, row=kept_row)
+
+    assert data is not None
+    # The spans and the header are served with no URL at all.
+    _assert_no_url(data)
+    assert data["summary"]["total_spans"] == 2
+    trace = data["trace"]
+    assert trace["metadata"]["note"] == "kept"
+    assert trace["metadata"]["call_execution_id"] == str(withheld.id)
+    assert trace["input"]["transcript"] == "hello"
+    assert trace["output"].startswith("done, see")
+    served = json.dumps(data, default=str)
+    assert "customer-ended-call" in served
+    assert "alloy" in served
+    # A trace of a run that keeps its recordings is served as it is read.
+    assert kept_data is not None
+    assert kept_data["trace"]["metadata"] == kept_row["metadata"]
+    assert kept_data["trace"]["input"] == kept_row["input"]
+    assert kept_data["trace"]["output"] == kept_row["output"]
+    kept_root = kept_data["observation_spans"][0]["observation_span"]
+    assert kept_root["input"] == f"See {DOCS_URL} first"
+    assert kept_root["metadata"] == {"help": DOCS_URL}
+    assert kept_root["span_attributes"]["docs.page"] == DOCS_URL
+    assert STEREO_URL in json.dumps(kept_data, default=str)
+
+
+# --- Voice call detail -----------------------------------------------------------
+
+
+@pytest.fixture
+def voice_call_detail(auth_client, observe_project, monkeypatch):
+    """GET the voice call detail of a call whose root span has ``attributes``,
+    with a child span under it, and whose trace row holds ``row``. The
+    provider log is read as naming a provider call id no call holds."""
+    from tracer.models.trace import Trace
+
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
+    monkeypatch.setattr(
+        "tracer.views.trace.ObservabilityService.process_raw_logs",
+        lambda *_args, **_kwargs: {
+            "call_id": "provider-call",
+            "recording_url": RECORDING_URL,
+            "stereo_recording_url": STEREO_URL,
+            "ended_reason": "customer-ended-call",
+        },
+    )
+
+    def get(attributes, row):
+        trace_id = str(uuid.uuid4())
+        Trace.objects.create(id=trace_id, project=observe_project, name="call", **row)
+        root = span_row(observe_project, attributes, span_id="root", trace_id=trace_id)
+        child = span_row(
+            observe_project, dict(CHILD_ATTRIBUTES), trace_id=trace_id, parent="root"
+        )
+        child["observation_type"] = "tts"
+        detail = TraceDetailRead(
+            project_id=str(observe_project.id),
+            spans=(root, child),
+            eval_config_ids=(),
+            evals=(),
+            annotations=(),
+            query_count=3,
+            elapsed_ms=1.0,
+        )
+        monkeypatch.setattr(
+            "tracer.views.trace.read_trace_detail", lambda **_kwargs: detail
+        )
+        response = auth_client.get(
+            "/tracer/trace/voice_call_detail/", {"trace_id": trace_id}
+        )
+        assert response.status_code == status.HTTP_200_OK, response.content
+        return response.json()["result"]
+
+    return get
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_voice_call_detail_withholds_a_call_linked_in_its_trace_row_metadata_only(
+    voice_call_detail, organization, workspace, level
+):
+    withheld = _call_with_own_urls(organization, workspace, level)
+    kept = _call_with_own_urls(organization, workspace, "full")
+    withheld_row, kept_row = _row_linked_to(withheld), _row_linked_to(kept)
+
+    # No span of either call links a call: only its trace row does.
+    result = voice_call_detail(_with_docs(linked_attributes(None)), withheld_row)
+    kept_result = voice_call_detail(_with_docs(linked_attributes(None)), kept_row)
+
+    served = json.dumps(result, default=str)
+    for url in WITHHELD_URLS:
+        assert url not in served
+    # Every other URL is left out too: the call is served with no URL at all.
+    _assert_no_url(result)
+    assert result["recording_available"] is False
+    assert result["ended_reason"] == "customer-ended-call"
+    root, child = result["observation_span"]
+    assert root["span_attributes"]["call.status"] == "ended"
+    assert "customer-ended-call" in root["span_attributes"]["raw_log"]
+    assert child["span_attributes"] == {"tts.voice": "alloy"}
+    # A call of a run that keeps its recordings is served as it is read.
+    assert kept_result["recording_available"] is True
+    assert kept_result["recording_url"] == RECORDING_URL
+    assert kept_result["recording"]["stereo_url"] == STEREO_URL
+    kept_root, kept_child = kept_result["observation_span"]
+    assert kept_root["span_attributes"]["docs.page"] == DOCS_URL
+    assert kept_root["span_attributes"]["docs.note"] == f"See {DOCS_URL} now"
+    assert kept_root["span_attributes"]["conversation.recording.stereo"] == STEREO_URL
+    assert kept_child["span_attributes"] == CHILD_ATTRIBUTES

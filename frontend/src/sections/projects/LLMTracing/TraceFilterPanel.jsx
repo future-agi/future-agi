@@ -2016,7 +2016,7 @@ const clickOnActivationKey = (event) => {
   event.currentTarget.click();
 };
 
-function PropertyPicker({
+export function PropertyPicker({
   anchorEl,
   open,
   onClose,
