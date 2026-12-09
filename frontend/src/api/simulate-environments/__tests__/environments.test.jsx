@@ -622,6 +622,10 @@ describe("useAddRunEvaluation", () => {
     expect(invalidate).not.toHaveBeenCalledWith({
       queryKey: ["harness-environment", "env-1"],
     });
+    // The run page behind it does refetch, so it shows grading without a reload.
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["simulation-run-results-v3", "ex-1"],
+    });
   });
 
   // The 202 carries counts, not the detail — so nothing may be written into
