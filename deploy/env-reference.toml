@@ -623,6 +623,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error. A simulation run must fit in it: 360 seconds for each wave of scenarios the sandbox runs at once, so a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
+    keys = ["AGENT_FIX_E2B_TEMPLATE_REFERENCE"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "E2B template reference for the Epoch improvement engine sandbox (built on the hosted ALK template). Required to launch full Epoch runs; while empty, full Epoch launches fail with `fix_sandbox_unavailable`."
+
+    [[part.section.row]]
     keys = ["HARNESS_PROVIDER"]
     default = "`daytona` in the compose files (`hosted` in code; both mean the platform-managed path)"
     setups = ["S", "D", "H"]
@@ -939,6 +945,18 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "`20`"
     setups = ["S", "D", "H"]
     text = "How many RL sandboxes one organization's trainers may hold at once; each runs one session's own world on the sandbox template's size. A session over the cap is refused with 429 and `Retry-After`, not queued, and the SDK waits it out. Raise it as far as the sandbox provider's quota allows. Zero, a negative number or anything not a whole number stops the backend at startup."
+
+    [[part.section.row]]
+    keys = ["RL_SESSION_REQUIRE_ISOLATION"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Whether an RL session sandbox must run the agent's code as its own OS user, away from the hidden checks. True refuses a session whose sandbox image cannot isolate (the trainer gets 410 `sandbox_isolation_unavailable`). False still isolates on marker images and still refuses when the runtime reports `unavailable` or omits isolation (deploy the agent-learning-kit isolation release and rebuild the E2B template before enabling or deploying this); Daytona cannot isolate, so it needs false."
+
+    [[part.section.row]]
+    keys = ["RL_READY_WITHHELD"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated ready world names withheld from the RL catalogue and new sessions (for example when a release gate fails); running evaluations on that world are stopped (`release_removed`), while standalone sessions already running finish."
 
     [[part.section.row]]
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
