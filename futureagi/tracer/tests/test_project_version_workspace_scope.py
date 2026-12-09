@@ -13,7 +13,7 @@ from model_hub.models.ai_model import AIModel
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.models.eval_task import EvalTaskStatus
+from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
@@ -331,6 +331,11 @@ class TestProjectVersionWorkspaceScopeAPI:
         )
         other_unit = instant(project, now, unit="traces", row_id=source.pk)
         other_copy = instant(other_project, now, unit="spans", row_id=source.pk)
+        # The version delete retires every in-flight run of its project; these
+        # finished copies show which materialized copies match the version span.
+        EvalTask._base_manager.filter(
+            pk__in=[task.pk, sibling_copy[0].pk, parallel_copy[0].pk, other_unit[0].pk]
+        ).update(status=EvalTaskStatus.COMPLETED)
         paused: list[str] = []
         monkeypatch.setattr(
             "tracer.services.project_deletion._pause_eval_task_workflows", paused.extend
@@ -379,18 +384,70 @@ class TestProjectVersionWorkspaceScopeAPI:
         assert not InstantEvalRow.objects.filter(task=task).exists()
         assert not InstantEvalAnswer.objects.filter(task=task).exists()
         assert paused == [str(task.pk)]
-        for kept_task, kept_run, kept_row in (
-            sibling_copy,
-            parallel_copy,
-            other_unit,
-            other_copy,
+        for (kept_task, kept_run, kept_row), kept_status in (
+            (sibling_copy, EvalTaskStatus.COMPLETED),
+            (parallel_copy, EvalTaskStatus.COMPLETED),
+            (other_unit, EvalTaskStatus.COMPLETED),
+            (other_copy, EvalTaskStatus.RUNNING),
         ):
             kept_task.refresh_from_db()
             kept_run.refresh_from_db()
-            assert not kept_task.deleted and kept_task.status == EvalTaskStatus.RUNNING
+            assert not kept_task.deleted and kept_task.status == kept_status
             assert kept_run.cancelled_at is None and kept_run.answers_version == 0
             assert InstantEvalRow.objects.filter(pk=kept_row.pk).exists()
             assert InstantEvalAnswer.objects.filter(row=kept_row).exists()
+
+    @pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
+    def test_delete_version_only_spans_advances_generation_and_retires_in_flight_run(
+        self,
+        auth_client,
+        project,
+        project_version,
+        organization,
+        user,
+        bulk,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+    ):
+        trace = Trace.objects.create(project=project, name="Retained trace")
+        span = _span(trace, project_version)
+        assert not Trace.all_objects.filter(project_version=project_version).exists()
+        now = timezone.now()
+        # The run is reading the version span and has not written its row yet,
+        # so no materialized copy names the span.
+        task, run, _ = instant(project, now, unit="spans", row_id=span.pk)
+        InstantEvalAnswer.objects.filter(task=task).delete()
+        InstantEvalRow.objects.filter(task=task).delete()
+        _, other_project, _, _, _ = make_same_org_other_workspace_run(
+            organization, user
+        )
+        other_task, other_run, other_row = instant(other_project, now)
+        paused: list[str] = []
+        monkeypatch.setattr(
+            "tracer.services.project_deletion._pause_eval_task_workflows", paused.extend
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _delete_version(auth_client, project_version, bulk=bulk)
+
+        project.refresh_from_db()
+        other_project.refresh_from_db()
+        assert project.analysis_source_generation == 1
+        assert other_project.analysis_source_generation == 0
+        span.refresh_from_db()
+        trace.refresh_from_db()
+        assert span.deleted is True
+        assert trace.deleted is False
+        task.refresh_from_db()
+        run.refresh_from_db()
+        assert task.deleted is True and task.status == EvalTaskStatus.DELETED
+        assert run.cancelled_at is not None and run.answers_version == 1
+        assert paused == [str(task.pk)]
+        other_task.refresh_from_db()
+        other_run.refresh_from_db()
+        assert other_task.deleted is False
+        assert other_task.status == EvalTaskStatus.RUNNING
+        assert other_run.cancelled_at is None and other_run.answers_version == 0
+        assert InstantEvalRow.objects.filter(pk=other_row.pk).exists()
 
     @pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
     @pytest.mark.parametrize(

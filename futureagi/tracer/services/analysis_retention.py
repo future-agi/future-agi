@@ -519,6 +519,42 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
 
 
 @primary_required
+def fence_analysis_sources(project: Project) -> int:
+    """Advance the project's source epoch and retire its in-flight Instant runs.
+
+    Source deletion calls this once per project before its copy sweeps. A run
+    still reading source data has no copy to match yet, so every pending or
+    running Instant run of the project is retired here.
+    """
+    from tracer.models.project import Project
+
+    # Writers lock project before run and compare the epoch captured before
+    # reading. This also fences the first write, when no copied rows exist.
+    # Under an outer transaction this lock deliberately remains held until its
+    # commit; no Insights path takes a project lock after config/run locks.
+    Project._base_manager.using("default").filter(pk=project.pk).update(
+        analysis_source_generation=F("analysis_source_generation") + 1
+    )
+    active = InstantEvalRun.objects.filter(
+        project_id=project.pk,
+        cancelled_at__isnull=True,
+        eval_task__status__in=[EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING],
+    )
+    instant_count = 0
+    while True:
+        task_ids = list(
+            active.order_by("pk").values_list("eval_task_id", flat=True)[:BATCH_SIZE]
+        )
+        if not task_ids:
+            break
+        for task_id in task_ids:
+            instant_count += _retire_instant_task(
+                task_id, organization_id=project.organization_id
+            )
+    return instant_count
+
+
+@primary_required
 def retire_analysis_sources(
     *, project_id, trace_ids=(), session_ids=()
 ) -> dict[str, int]:
@@ -573,29 +609,7 @@ def retire_analysis_sources(
                 project_id=str(project_id),
                 exc_info=True,
             )
-    # Writers lock project before run and compare the epoch captured before
-    # reading. This also fences the first write, when no copied rows exist.
-    # Under an outer transaction this lock deliberately remains held until its
-    # commit; no Insights path takes a project lock after config/run locks.
-    Project._base_manager.using("default").filter(pk=project_id).update(
-        analysis_source_generation=F("analysis_source_generation") + 1
-    )
-    active = InstantEvalRun.objects.filter(
-        project_id=project_id,
-        cancelled_at__isnull=True,
-        eval_task__status__in=[EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING],
-    )
-    instant_count = 0
-    while True:
-        task_ids = list(
-            active.order_by("pk").values_list("eval_task_id", flat=True)[:BATCH_SIZE]
-        )
-        if not task_ids:
-            break
-        for task_id in task_ids:
-            instant_count += _retire_instant_task(
-                task_id, organization_id=project.organization_id
-            )
+    instant_count = fence_analysis_sources(project)
     copied_sources = (
         Q(unit="traces", row_id__in=trace_ids)
         | Q(trace_id__in=trace_ids)

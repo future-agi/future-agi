@@ -54,7 +54,10 @@ from tracer.serializers.project_version import (
     ProjectVersionRunsQuerySerializer,
     ProjectVersionSerializer,
 )
-from tracer.services.analysis_retention import retire_instant_tasks_for_spans
+from tracer.services.analysis_retention import (
+    fence_analysis_sources,
+    retire_instant_tasks_for_spans,
+)
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.bounded_csv import escape_csv_formula
@@ -108,12 +111,16 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     return Q(**{workspace_field: workspace})
 
 
-def _retire_version_only_span_evaluations(project_version, retired_trace_ids):
+def _retire_version_only_span_evaluations(
+    project_version, retired_trace_ids, fenced_project_ids
+):
     """Retire Instant span copies and configured eval results of version spans.
 
     A span's version FK is independent of its trace's, so the trace tree does
     not reach spans whose trace is outside the deleted versions' trace set.
     The caller holds the project fence inside a transaction on "default".
+    ``fenced_project_ids`` names projects whose analysis epoch this delete has
+    already advanced; a project is added once its version-only spans fence it.
     """
     project_id = project_version.project_id
     spans = ObservationSpan.no_workspace_objects.using("default").filter(
@@ -129,6 +136,12 @@ def _retire_version_only_span_evaluations(project_version, retired_trace_ids):
         .iterator(chunk_size=_VERSION_SPAN_BATCH_SIZE)
     )
     while sources := list(islice(selected, _VERSION_SPAN_BATCH_SIZE)):
+        if project_id not in fenced_project_ids:
+            # Without a trace of this project in the delete, the trace tree did
+            # not advance its analysis epoch or retire its in-flight Instant
+            # runs. Do both once, before the first copy and eval sweep.
+            fence_analysis_sources(project_version.project)
+            fenced_project_ids.add(project_id)
         # Instant tasks are tombstoned under their lock before the eval sweep,
         # matching the trace tree's ordering.
         retire_instant_tasks_for_spans(project_version.project, sources)
@@ -169,6 +182,8 @@ def _soft_delete_project_version_tree(project_versions):
         # capture trace/session lineage before the source rows are tombstoned.
         _soft_delete_trace_tree(traces)
         retired_trace_ids = [trace.id for trace in traces]
+        # The trace tree advanced the analysis epoch of each of these projects.
+        fenced_project_ids = {trace.project_id for trace in traces}
 
         now = timezone.now()
         deleted_ids = []
@@ -176,7 +191,9 @@ def _soft_delete_project_version_tree(project_versions):
             project_version.winner_version.update(deleted=True, deleted_at=now)
             # Spans outside the trace set keep derived evaluation state until
             # it is retired here, before their tombstone below.
-            _retire_version_only_span_evaluations(project_version, retired_trace_ids)
+            _retire_version_only_span_evaluations(
+                project_version, retired_trace_ids, fenced_project_ids
+            )
             # Span and trace version FKs are independently nullable. Preserve
             # the direct version cascade even for spans outside its trace set.
             # Spans of another project keep their own lifecycle.
