@@ -102659,6 +102659,8 @@ export const SimulateApiRlV1RunsListResponse = zod.object({
 export const simulateApiRlV1RunsCreateBodyTrialsDefault = 1;
 export const simulateApiRlV1RunsCreateBodyTrialsMax = 100;
 
+export const simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault = `header`;
+
 export const SimulateApiRlV1RunsCreateBody = zod.object({
   env_name: zod.string().optional(),
   task_specs: zod.array(zod.string().min(1)).optional(),
@@ -102670,6 +102672,9 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
   policy: zod.object({
     base_url: zod.string().min(1),
     api_key: zod.string().min(1),
+    url_mode: zod
+      .enum(["header", "path"])
+      .default(simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault),
   }),
 });
 

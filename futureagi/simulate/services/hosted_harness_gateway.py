@@ -3152,14 +3152,16 @@ def attach_observability_export_secret_refs(
     return dispatched
 
 
-def _with_policy_endpoint(payload: Mapping[str, Any], base_url: str) -> dict[str, Any]:
+def _with_policy_endpoint(
+    payload: Mapping[str, Any], base_url: str, url_mode: str = "header"
+) -> dict[str, Any]:
     """A copy of the document naming the trainer's endpoint and a value-free ref for its key,
     which ALK hands only to the relay in front of the agent (RL path B)."""
     from simulate.services.rl_runs import POLICY_SECRET_ALIAS, POLICY_SECRET_PURPOSE
 
     document = dict(payload)
     metadata = dict(document.get("metadata") or {})
-    metadata["policy_endpoint"] = {"base_url": base_url}
+    metadata["policy_endpoint"] = {"base_url": base_url, "url_mode": url_mode}
     document["metadata"] = metadata
     agent = dict(document.get("agent") or {})
     agent["secret_refs"] = {
@@ -4604,7 +4606,9 @@ class HostedHarnessGateway:
             _with_simulation_mark(dispatch_payload, simulation_mark), job
         )
         if policy is not None:
-            dispatch_payload = _with_policy_endpoint(dispatch_payload, policy[0])
+            dispatch_payload = _with_policy_endpoint(
+                dispatch_payload, policy[0], policy[2]
+            )
         registered_snapshot_digest = (
             capacity.snapshot_digest or self.client.runtime_digest
         )

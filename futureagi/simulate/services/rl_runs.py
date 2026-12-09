@@ -76,10 +76,13 @@ def _refuse(code: str, message: str, status_code: int = 400) -> HostedHarnessErr
 # --- POST /rl/runs ---------------------------------------------------------------------------
 
 
-def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
-    """The trainer's endpoint as (base URL, key): public HTTPS only. Its shape is the
-    request serializer's; this checks where it points."""
+def _policy(policy: Mapping[str, str]) -> tuple[str, str, str]:
+    """The trainer's endpoint as (base URL, key, url_mode): public HTTPS only. Its shape is
+    the request serializer's; this checks where it points."""
     base_url, api_key = policy["base_url"], policy["api_key"]
+    url_mode = policy.get("url_mode", "header")
+    if url_mode not in ("header", "path"):
+        raise _refuse("policy_invalid", "policy.url_mode must be 'header' or 'path'.")
     try:
         target = urlsplit(base_url)
         scheme, hostname = target.scheme, target.hostname
@@ -105,7 +108,7 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
             "policy.base_url must be a public host: your environment reaches only public"
             " HTTPS endpoints, never a private network.",
         ) from exc
-    return base_url.rstrip("/"), api_key
+    return base_url.rstrip("/"), api_key, url_mode
 
 
 def _require_eligible(environment: HostedHarnessJob) -> None:
@@ -209,7 +212,7 @@ def start_run(
 
     rl_sessions.require_admissions_open()
     task_specs, trials = body.get("task_specs"), body["trials"]
-    base_url, api_key = _policy(body["policy"])
+    base_url, api_key, url_mode = _policy(body["policy"])
     lock = _authored_lock(
         request, body.get("env_name") or request.headers.get("X-Deployment")
     )
@@ -225,7 +228,7 @@ def start_run(
         name=f"{_POLICY_SECRET_PREFIX}{uuid.uuid4()}",
         encrypted_value=api_key,
     )
-    endpoint = {"base_url": base_url, "secret": secret.name}
+    endpoint = {"base_url": base_url, "secret": secret.name, "url_mode": url_mode}
     try:
         run, created = create_selected_harness_run(
             environment,
@@ -312,8 +315,8 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
 # --- what the sandbox gets -------------------------------------------------------------------
 
 
-def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
-    """A path-B run's (base URL, key) for its sandbox; None for every other run."""
+def policy_launch(job: HostedHarnessJob) -> tuple[str, str, str] | None:
+    """A path-B run's (base URL, key, url_mode) for its sandbox; None for every other run."""
     endpoint = (job.payload.get("metadata") or {}).get("policy_endpoint")
     if not endpoint:
         return None
@@ -326,7 +329,7 @@ def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
             "the trainer endpoint's key is no longer stored",
             422,
         )
-    return endpoint["base_url"], secret.get_value()
+    return endpoint["base_url"], secret.get_value(), endpoint.get("url_mode", "header")
 
 
 def forget_ended_policy_keys() -> int:

@@ -158097,6 +158097,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        url_mode: {
+          title: "Url mode",
+          type: "string",
+          enum: ["header", "path"],
+          default: "header",
+        },
       },
     },
     AnalyticsExecution: {

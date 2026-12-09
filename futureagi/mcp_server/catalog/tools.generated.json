@@ -18607,7 +18607,7 @@
             "title": "Trials",
             "type": "integer",
             "default": 1,
-            "maximum": 20,
+            "maximum": 100,
             "minimum": 1
           },
           "policy": {
@@ -18643,6 +18643,15 @@
                 "title": "Api key",
                 "type": "string",
                 "minLength": 1
+              },
+              "url_mode": {
+                "title": "Url mode",
+                "type": "string",
+                "enum": [
+                  "header",
+                  "path"
+                ],
+                "default": "header"
               }
             }
           }
@@ -18688,6 +18697,37 @@
         "properties": {
           "run_id": {
             "type": "string"
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0
+          },
+          "include_tool_calls": {
+            "type": "boolean",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -18708,7 +18748,12 @@
           "path": [
             "run_id"
           ],
-          "query": [],
+          "query": [
+            "finished",
+            "limit",
+            "offset",
+            "include_tool_calls"
+          ],
           "body": []
         }
       },

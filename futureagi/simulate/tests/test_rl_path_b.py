@@ -263,7 +263,7 @@ def test_the_key_is_stored_encrypted_and_never_echoed_or_kept_in_the_run(
     assert (
         secret.encrypted_value.startswith("enc::") and KEY not in secret.encrypted_value
     )
-    assert rl_runs.policy_launch(run) == (POLICY["base_url"], KEY)
+    assert rl_runs.policy_launch(run) == (POLICY["base_url"], KEY, "header")
 
 
 def test_a_repeated_request_answers_with_its_run_and_stores_no_second_key(
@@ -890,7 +890,7 @@ def test_a_repeat_after_the_scheduler_failed_runs_the_run_with_the_new_key(
     assert list(_stored_keys().values_list("name", flat=True)) == [
         run.payload["metadata"]["policy_endpoint"]["secret"]
     ]
-    assert rl_runs.policy_launch(run) == (POLICY["base_url"], KEY)
+    assert rl_runs.policy_launch(run) == (POLICY["base_url"], KEY, "header")
 
 
 def test_an_ended_runs_calls_cannot_be_rerun(trainer, chat_agent, started, settings):
@@ -926,7 +926,7 @@ def test_the_sweep_forgets_the_keys_of_ended_runs_only(trainer, chat_agent, star
     assert list(_stored_keys().values_list("name", flat=True)) == [
         live.payload["metadata"]["policy_endpoint"]["secret"]
     ]
-    assert rl_runs.policy_launch(live) == (POLICY["base_url"], KEY)
+    assert rl_runs.policy_launch(live) == (POLICY["base_url"], KEY, "header")
 
 
 @pytest.mark.parametrize(
@@ -1012,7 +1012,10 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
         document if isinstance(document, bytes) else document.encode()
     )
     job = json.loads(document)
-    assert job["metadata"]["policy_endpoint"] == {"base_url": POLICY["base_url"]}
+    assert job["metadata"]["policy_endpoint"] == {
+        "base_url": POLICY["base_url"],
+        "url_mode": "header",
+    }
     assert job["agent"]["secret_refs"][rl_runs.POLICY_SECRET_ALIAS] == {
         "manager": "platform-config",
         "key": rl_runs.POLICY_SECRET_ALIAS,
@@ -1020,6 +1023,61 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
     }
     assert "trainer.example.com" in client.params.allowed_domains
     assert "trainer.example.com" in job["metadata"]["egress_allowed_hosts"]
+
+
+def test_policy_url_mode_path_persists_and_forwards_through_launch(
+    trainer,
+    chat_agent,
+    started,
+    settings,
+    monkeypatch,
+):
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    response = _start(trainer, {"policy": {**POLICY, "url_mode": "path"}})
+    assert response.status_code == 201, response.content
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    assert run.payload["metadata"]["policy_endpoint"]["url_mode"] == "path"
+    assert rl_runs.policy_launch(run) == (POLICY["base_url"], KEY, "path")
+
+    run.payload = {
+        **run.payload,
+        "source": {
+            "kind": "remote",
+            "endpoint": "https://agent.example.com",
+            "visibility": "public",
+        },
+    }
+    run.save(update_fields=["payload", "updated_at"])
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "k",
+        },
+    )
+
+    gateway.launch(run, endpoint_base_url="https://platform.example.com")
+
+    job = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    assert job["metadata"]["policy_endpoint"] == {
+        "base_url": POLICY["base_url"],
+        "url_mode": "path",
+    }
+
+
+def test_policy_url_mode_invalid_is_refused(trainer, chat_agent, started):
+    response = _start(trainer, {"policy": {**POLICY, "url_mode": "query"}})
+    assert response.status_code == 400
+    assert response.json()["error"] == "policy_invalid"
+    assert not HostedHarnessSecret.no_workspace_objects.exists()
+    assert started == []
 
 
 @pytest.mark.parametrize(

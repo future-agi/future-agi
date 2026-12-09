@@ -8,11 +8,14 @@ class RlPolicySerializer(serializers.Serializer):
 
     base_url = serializers.CharField()
     api_key = serializers.CharField(write_only=True, trim_whitespace=True)
+    url_mode = serializers.ChoiceField(
+        choices=("header", "path"), required=False, default="header"
+    )
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and set(data) - set(self.fields):
             raise serializers.ValidationError(
-                "policy is {base_url, api_key} and nothing else."
+                "policy is {base_url, api_key, url_mode} and nothing else."
             )
         return super().to_internal_value(data)
 

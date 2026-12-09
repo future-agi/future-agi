@@ -43010,11 +43010,20 @@ export interface RlRunsApi {
   runs: RlRunApi[];
 }
 
+export type RlPolicyApiUrlMode =
+  (typeof RlPolicyApiUrlMode)[keyof typeof RlPolicyApiUrlMode];
+
+export const RlPolicyApiUrlMode = {
+  header: "header",
+  path: "path",
+} as const;
+
 export interface RlPolicyApi {
   /** @minLength 1 */
   base_url: string;
   /** @minLength 1 */
   api_key: string;
+  url_mode?: RlPolicyApiUrlMode;
 }
 
 export interface RlRunRequestApi {
