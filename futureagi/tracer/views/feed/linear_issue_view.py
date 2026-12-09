@@ -154,30 +154,44 @@ def _build_issue_description(cluster: TraceErrorGroup, trace_id: str | None) -> 
     return "\n\n".join(parts)
 
 
-def _linear_connection_for_request(request):
-    """Return the request scope's usable Linear connection, or None.
+def _linear_request_organization(request):
+    """Return the organization this request may use Linear in, or None.
 
     Only the organization and workspace that authentication resolved for
     this request (after confirming an active membership) are used. The
     user's stored organization is never consulted: it can still name an
     organization the user has switched away from or no longer belongs to.
-    Returns None when no organization was resolved, when the resolved
-    workspace is outside it, or when no usable connection exists.
+    Returns None when no organization was resolved or when the resolved
+    workspace is outside it. A request with no resolved workspace may use
+    the organization only when the user is an Admin or Owner of it.
+    """
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return None
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        if str(workspace.organization_id) != str(organization.id):
+            return None
+        return organization
+    has_global_access = getattr(request.user, "has_global_workspace_access", None)
+    if has_global_access is None or not has_global_access(organization):
+        return None
+    return organization
+
+
+def _linear_connection_in_scope(organization, workspace):
+    """Return the newest usable Linear connection in this scope, or None.
+
+    ``workspace`` None spans the organization; callers pass None only for a
+    request whose user is an Admin or Owner of the organization.
     """
     from integrations.models.integration_connection import (
         ConnectionStatus,
         IntegrationConnection,
     )
 
-    organization = getattr(request, "organization", None)
-    if organization is None:
-        return None
-
     scope = Q(organization=organization)
-    workspace = getattr(request, "workspace", None)
     if workspace is not None:
-        if str(workspace.organization_id) != str(organization.id):
-            return None
         if getattr(workspace, "is_default", False):
             # Same rule as the default model manager: the default workspace
             # also sees rows saved under its organization's default workspace.
@@ -198,6 +212,38 @@ def _linear_connection_for_request(request):
         .order_by("-created_at")
         .first()
     )
+
+
+def _linear_connection_for_request(request):
+    """Return the request scope's usable Linear connection, or None."""
+    organization = _linear_request_organization(request)
+    if organization is None:
+        return None
+    return _linear_connection_in_scope(
+        organization, getattr(request, "workspace", None)
+    )
+
+
+def _linear_connection_for_cluster(request, cluster):
+    """Return the Linear connection of the cluster's own workspace, or None.
+
+    An issue goes only to the Linear account connected in the workspace that
+    owns the cluster's project, whichever workspace the request resolved.
+    Returns None when the request may not use the organization, when the
+    project is outside it, or when the project has no workspace.
+    """
+    organization = _linear_request_organization(request)
+    if organization is None:
+        return None
+    project = cluster.project
+    workspace = project.workspace
+    if (
+        workspace is None
+        or str(project.organization_id) != str(organization.id)
+        or str(workspace.organization_id) != str(organization.id)
+    ):
+        return None
+    return _linear_connection_in_scope(organization, workspace)
 
 
 class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
@@ -234,8 +280,8 @@ class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
                 }
             )
 
-        # Find the active Linear connection for the request's organization
-        connection = _linear_connection_for_request(request)
+        # Find the active Linear connection of the cluster's own workspace
+        connection = _linear_connection_for_cluster(request, cluster)
         if connection is None:
             return self._gm.bad_request(
                 "No active Linear integration found. "
