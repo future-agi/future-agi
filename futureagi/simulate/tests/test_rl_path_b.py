@@ -1414,3 +1414,74 @@ def test_setting_off_does_not_log_unisolated_when_per_user(
     assert session.state == session.State.READY
     assert second.status_code == 200
     assert not any(entry["event"] == "rl_session_unisolated" for entry in logged)
+
+
+def test_runs_pinning_accepts_matching_lock_and_digest(trainer, chat_agent, started):
+    from simulate.services.rl_sessions import Playable
+
+    record = Playable.of(chat_agent).release_record
+    env_digest = record["environment"]["digest"]
+    suite_digest = record["suite"]["digest"]
+
+    assert _start(trainer, {"lock_id": str(chat_agent.id)}).status_code == 201
+    assert _start(trainer, {"lock_id": str(chat_agent.id).upper()}).status_code == 201
+    assert _start(trainer, HTTP_X_LOCK_ID=str(chat_agent.id)).status_code == 201
+    assert _start(trainer, HTTP_X_LOCK_ID=str(chat_agent.id).upper()).status_code == 201
+    assert (
+        _start(
+            trainer,
+            {"lock_id": str(chat_agent.id)},
+            HTTP_X_LOCK_ID=str(chat_agent.id).upper(),
+        ).status_code
+        == 201
+    )
+    assert _start(trainer, {"lock_id": None, "release_digest": None}).status_code == 201
+    assert _start(trainer, {"release_digest": ""}).status_code == 201
+    for digest in (env_digest, suite_digest, f"{env_digest}:{suite_digest}"):
+        assert _start(trainer, {"release_digest": digest}).status_code == 201
+    assert _start(trainer, HTTP_X_RELEASE_DIGEST=env_digest).status_code == 201
+    assert (
+        _start(
+            trainer,
+            {"lock_id": str(chat_agent.id), "release_digest": env_digest},
+            HTTP_X_LOCK_ID=str(chat_agent.id).upper(),
+            HTTP_X_RELEASE_DIGEST=env_digest,
+        ).status_code
+        == 201
+    )
+
+
+def test_runs_pinning_refuses_malformed_and_mismatched_pins(
+    trainer, chat_agent, started
+):
+    bad_header = _start(trainer, HTTP_X_LOCK_ID="not-a-uuid")
+    assert bad_header.status_code == 400
+    assert bad_header.json()["error"] == "invalid_lock_id"
+
+    bad_body = _start(trainer, {"lock_id": "not-a-uuid"})
+    assert bad_body.status_code == 400
+    assert bad_body.json()["error"] == "lock_id_invalid"
+
+    other_id = str(uuid.uuid4())
+    cases = [
+        ({"lock_id": other_id}, {}),
+        ({}, {"HTTP_X_LOCK_ID": other_id}),
+        ({"release_digest": "sha256:" + "0" * 64}, {}),
+        ({}, {"HTTP_X_RELEASE_DIGEST": "sha256:" + "0" * 64}),
+        ({"lock_id": other_id}, {"HTTP_X_LOCK_ID": str(chat_agent.id)}),
+        ({"lock_id": str(chat_agent.id)}, {"HTTP_X_LOCK_ID": other_id}),
+        (
+            {"release_digest": "sha256:" + "1" * 64},
+            {"HTTP_X_RELEASE_DIGEST": "sha256:" + "2" * 64},
+        ),
+    ]
+    for body, headers in cases:
+        response = _start(trainer, body, **headers)
+        assert response.status_code == 409, (body, headers, response.content)
+        assert response.json()["error"] == "lock_mismatch"
+
+    assert not started
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        payload__metadata__has_key="policy_endpoint"
+    ).exists()
+    assert not _stored_keys().exists()

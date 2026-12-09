@@ -27,6 +27,10 @@ class RlRunRequestSerializer(serializers.Serializer):
     trials = serializers.IntegerField(
         required=False, default=1, min_value=1, max_value=20
     )
+    lock_id = serializers.UUIDField(required=False, allow_null=True)
+    release_digest = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=160
+    )
     policy = RlPolicySerializer()
 
 

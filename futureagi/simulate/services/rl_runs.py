@@ -194,6 +194,40 @@ def _forget_policy_key(organization_id: Any, name: str) -> None:
     ).delete()
 
 
+def _resolve_pin_value(
+    header_value: str | None, body_value: str | None, field_name: str
+) -> str | None:
+    """Return the single pin value from header or body, or refuse on conflict."""
+    if header_value and body_value and header_value != body_value:
+        raise _refuse(
+            "lock_mismatch",
+            f"Conflicting {field_name} values between header and request body.",
+            409,
+        )
+    return header_value or body_value
+
+
+def _verify_run_pin(
+    request, body: Mapping[str, Any], lock: HarnessLockedVersion
+) -> None:
+    """Enforce optional lock_id / release_digest pinning from headers or request body."""
+    header_lock_id, header_digest = rl_sessions.pin_from_request(request)
+    raw_lock_id = body.get("lock_id")
+    body_lock_id = rl_sessions.normalize_lock_id(
+        str(raw_lock_id) if raw_lock_id is not None else None
+    )
+    body_digest = (body.get("release_digest") or "").strip() or None
+    lock_id = _resolve_pin_value(header_lock_id, body_lock_id, "lock_id")
+    release_digest = _resolve_pin_value(header_digest, body_digest, "release_digest")
+    if lock_id is None and release_digest is None:
+        return
+    rl_sessions.verify_playable_pin(
+        rl_sessions.Playable.of(lock),
+        lock_id=lock_id,
+        release_digest=release_digest,
+    )
+
+
 def start_run(
     request, body: Mapping[str, Any], *, idempotency_key: str | None
 ) -> tuple[HostedHarnessJob, bool]:
@@ -215,6 +249,7 @@ def start_run(
     lock = _authored_lock(
         request, body.get("env_name") or request.headers.get("X-Deployment")
     )
+    _verify_run_pin(request, body, lock)
     roster = locked_version_splits(lock.id).splits
     for task in task_specs or ():
         rl_sessions.require_train_task(roster, task)
