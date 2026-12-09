@@ -934,7 +934,7 @@ _TOOLS_NEGATIVE_CACHE = "rl_sandbox_tools_neg:v1:"
 _TOOLS_FLIGHT_CACHE = "rl_sandbox_tools_flight:v1:"
 _TOOLS_CACHE_SECONDS = 7 * 24 * 60 * 60
 _TOOLS_NEGATIVE_SECONDS = 60
-_TOOLS_FLIGHT_SECONDS = 150
+_TOOLS_FLIGHT_SECONDS = 240
 _TOOLS_FETCH_TIMEOUT = (5.0, 15.0)
 _DISCOVERY_WAIT_SECONDS = 120.0
 _FLIGHTS_GUARD = threading.Lock()
@@ -1008,8 +1008,8 @@ def _tools_cache_key(playable: Playable, fmt: str) -> str:
     return f"{_TOOLS_CACHE}{_tools_cache_base(playable)}:{fmt}"
 
 
-def _tools_negative_key(playable: Playable, fmt: str) -> str:
-    return f"{_TOOLS_NEGATIVE_CACHE}{_tools_cache_base(playable)}:{fmt}"
+def _tools_negative_key(playable: Playable) -> str:
+    return f"{_TOOLS_NEGATIVE_CACHE}{_tools_cache_base(playable)}"
 
 
 def _fetch_sandbox_tools(
@@ -1056,7 +1056,7 @@ def _warm_tools_cache(
         return None
     status, content, content_type = fetched
     if status != 200:
-        _cache_set(_tools_negative_key(playable, target), True, _TOOLS_NEGATIVE_SECONDS)
+        _cache_set(_tools_negative_key(playable), True, _TOOLS_NEGATIVE_SECONDS)
         return fetched
     _cache_set(_tools_cache_key(playable, target), content, _TOOLS_CACHE_SECONDS)
     for fmt in _TOOL_FORMATS:
@@ -1100,7 +1100,7 @@ def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] 
     cached = _cache_get(_tools_cache_key(playable, fmt))
     if isinstance(cached, (bytes, bytearray)):
         return 200, bytes(cached), "application/json"
-    if _cache_get(_tools_negative_key(playable, fmt)):
+    if _cache_get(_tools_negative_key(playable)):
         raise _refuse(
             "tools_unavailable",
             "the environment's sandbox did not return a tool listing",
@@ -1174,6 +1174,11 @@ def discover_tools(
                 if not ensure_booting(session):
                     ready = wait_for_boot(session, timeout=_DISCOVERY_WAIT_SECONDS)
                     if ready is None:
+                        _cache_set(
+                            _tools_negative_key(playable),
+                            True,
+                            _TOOLS_NEGATIVE_SECONDS,
+                        )
                         resp = starting_response()
                         return 503, resp.content, "application/json"
                     session = ready
@@ -1185,7 +1190,7 @@ def discover_tools(
                 if warmed is not None and warmed[0] == 200:
                     return warmed
                 _cache_set(
-                    _tools_negative_key(playable, normalized),
+                    _tools_negative_key(playable),
                     True,
                     _TOOLS_NEGATIVE_SECONDS,
                 )

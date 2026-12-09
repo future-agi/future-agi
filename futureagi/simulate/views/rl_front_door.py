@@ -257,6 +257,8 @@ class ToolsView(_OrsView):
         status, content, content_type = rl_sessions.discover_tools(
             request, playable, fmt
         )
+        if status == 503:
+            return rl_sessions.starting_response()
         return HttpResponse(content, status=status, content_type=content_type)
 
 

@@ -539,10 +539,59 @@ def test_discovery_closes_session_and_caches_negative_on_non_200(
     )
     servers_after_first = len(provider.servers)
 
-    # Second call hits short negative cache -> no new sandbox booted.
-    r2 = trainer.get(f"{BASE}/{ENV}/tools")
+    # Second call (even with a different format!) hits shared negative cache -> no new sandbox.
+    r2 = trainer.get(f"{BASE}/{ENV}/tools", {"format": "openai"})
     assert r2.status_code == 502
     assert len(provider.servers) == servers_after_first
+
+
+def test_discovery_timeout_returns_503_with_headers_and_negative_caches(
+    trainer, ors_lock, provider, monkeypatch
+):
+    monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
+    monkeypatch.setattr(rl_sessions, "wait_for_boot", lambda _s, timeout=120.0: None)
+    before_servers = len(provider.servers)
+
+    r1 = trainer.get(f"{BASE}/{ENV}/tools")
+    assert r1.status_code == 503
+    assert r1["X-Backend-State"] == "starting"
+    assert r1["Retry-After"] == str(rl_sessions.STARTING_RETRY_SECONDS)
+
+    # Subsequent call within 60s hits shared negative cache instead of booting again.
+    r2 = trainer.get(f"{BASE}/{ENV}/tools", {"format": "openai"})
+    assert r2.status_code == 502
+    assert len(provider.servers) == before_servers
+
+
+def test_cross_pod_flight_key_waits_for_leader_and_uses_cache(ors_lock, monkeypatch):
+    playable = rl_sessions.Playable.of(ors_lock)
+    flight_key = (
+        f"{rl_sessions._TOOLS_FLIGHT_CACHE}{rl_sessions._tools_cache_base(playable)}"
+    )
+    cache_key = rl_sessions._tools_cache_key(playable, "ors")
+    assert rl_sessions._TOOLS_FLIGHT_SECONDS >= 240
+
+    # Simulate another pod already holding the distributed flight key.
+    rl_sessions._cache_set(flight_key, "1", 60)
+    monkeypatch.setattr(
+        rl_sessions,
+        "open_session",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not open")),
+    )
+    monkeypatch.setattr(rl_sessions, "_ready_session_for", lambda _r, _p: None)
+
+    def populate_on_sleep(_sec):
+        rl_sessions._cache_set(
+            cache_key,
+            b'{"tools": [{"name": "say"}], "terminal_tool": {"name": "end_conversation", "arg": null}}',
+            60,
+        )
+        rl_sessions._cache_delete(flight_key)
+
+    monkeypatch.setattr(rl_sessions.time, "sleep", populate_on_sleep)
+    status, body, _ct = rl_sessions.discover_tools(None, playable, "ors")
+    assert status == 200
+    assert json.loads(body)["tools"][0]["name"] == "say"
 
 
 def test_concurrent_cold_tools_discovery_boots_single_sandbox(
