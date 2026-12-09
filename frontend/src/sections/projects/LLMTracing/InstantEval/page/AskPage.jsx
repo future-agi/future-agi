@@ -19,9 +19,6 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
-import ErrorState from "src/components/error-state";
-import InsightsReplayScope from "src/components/insights-replay-scope";
-import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { paths } from "src/routes/paths";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
@@ -44,7 +41,6 @@ import {
   HISTORY_KEY,
   LIVE_TASKS_KEY,
   SAVED_QUESTIONS_KEY,
-  canonicalUuid,
   startAskRun,
   useInstantEvalHistory,
   useInstantEvals,
@@ -53,8 +49,8 @@ import { answerLabels } from "../instantEvalPayloads";
 import { draftsFromQuestions } from "../instantEvalUnits";
 import AskComposer from "./AskComposer";
 import AskRail from "./AskRail";
-import AskRunView, { AskRunReadError } from "./AskRunView";
-import { RERUNNABLE_STATES, askRunKeys, isNotFound, useAskRun } from "./useAskRun";
+import AskRunView from "./AskRunView";
+import { RERUNNABLE_STATES, isNotFound, useAskRun } from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
 import {
   ASK_RUN_PARAM,
@@ -100,7 +96,6 @@ function RunPane({
   onDeleted,
   onLiveSaved,
 }) {
-  const { inHub } = useInsightsHub();
   const run = useAskRun({
     projectId,
     taskId,
@@ -136,12 +131,6 @@ function RunPane({
       onFinished?.();
     }
   }, [run.status, onFinished]);
-  if (run.unavailable)
-    return inHub ? (
-      <ErrorState title="This run is unavailable" />
-    ) : (
-      <AskRunReadError run={run} />
-    );
   return (
     <AskRunView
       projectId={projectId}
@@ -406,39 +395,22 @@ export default function AskPage() {
   };
   // A deleted run leaves History's cached pages at once: with no run chosen
   // the page opens the newest one, which must not be the run just deleted.
-  const afterDelete = async (taskId) => {
-    const cacheId = (id) => canonicalUuid(id) ?? id;
-    const project = cacheId(observeId);
-    const deleted = cacheId(taskId);
-    const inProject = (id) => cacheId(id) === project;
-    const isDeleted = (id) => cacheId(id) === deleted;
-    const history = {
-      queryKey: [HISTORY_KEY],
-      predicate: ({ queryKey }) => inProject(queryKey[1]),
-    };
-    const detailKinds = Object.values(askRunKeys).map((key) => key(observeId, taskId)[0]);
-    const detail = {
-      predicate: ({ queryKey: [kind, projectId, id] }) =>
-        detailKinds.includes(kind) && inProject(projectId) && isDeleted(id),
-    };
-    await Promise.all([history, detail].map((filter) => queryClient.cancelQueries(filter)));
-    queryClient.removeQueries(detail);
-    setLaunches((current) =>
-      Object.fromEntries(Object.entries(current).filter(([id]) => !isDeleted(id))),
-    );
-    setOpenProgress(null);
+  const afterDelete = (taskId) => {
     const withoutRun = (data) =>
       data?.pages
         ? {
             ...data,
             pages: data.pages.map((page) => ({
               ...page,
-              runs: (page.runs || []).filter((run) => !isDeleted(run.task_id)),
+              runs: (page.runs || []).filter((run) => run.task_id !== taskId),
             })),
           }
         : data;
-    queryClient.setQueriesData(history, withoutRun);
-    queryClient.invalidateQueries(history);
+    queryClient.setQueriesData(
+      { queryKey: [HISTORY_KEY, observeId] },
+      withoutRun,
+    );
+    refreshHistory();
     setStartError(null);
     go({}, { replace: true });
   };

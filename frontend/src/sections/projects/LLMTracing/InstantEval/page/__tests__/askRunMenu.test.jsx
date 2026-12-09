@@ -209,6 +209,7 @@ describe("Delete", () => {
     expect(
       await screen.findByText("The run couldn't be deleted."),
     ).toBeInTheDocument();
+    // Only a stalled run is paused and tried again.
     expect(http.post).toHaveBeenCalledTimes(1);
   });
 
@@ -217,20 +218,54 @@ describe("Delete", () => {
     statusCode: 400,
     result: "Cannot delete running eval tasks. Pause them first.",
   };
-  it("keeps a run resumed while Delete was open and reads its status again", async () => {
-    const run = runOf(STALLED);
-    const onDeleted = vi.fn();
-    renderRun(run, { onDeleted });
+  const confirmDelete = async () => {
     openMenu();
     fireEvent.click(item("Delete"));
-    // Another editor has resumed it since this summary was read.
-    http.post.mockRejectedValueOnce(RUNNING_REFUSAL);
     await act(async () =>
-      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" })),
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: "Delete",
+        }),
+      ),
     );
-    expect(await screen.findByText(RUNNING_REFUSAL.result)).toBeInTheDocument();
-    expect(http.post).toHaveBeenCalledTimes(1);
-    expect(run.refetch).toHaveBeenCalledTimes(1);
+  };
+
+  it("pauses a stalled run the server still counts as running, then deletes it", async () => {
+    http.post
+      .mockRejectedValueOnce(RUNNING_REFUSAL)
+      .mockResolvedValue({ data: { status: true, result: {} } });
+    const onDeleted = vi.fn();
+    renderRun(runOf(STALLED), { onDeleted });
+    await confirmDelete();
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith("task-1"));
+    const urls = http.post.mock.calls.map(([url]) => url);
+    expect(urls).toHaveLength(3);
+    expect(urls[0]).toContain("mark_eval_tasks_deleted");
+    expect(urls[1]).toContain("pause_eval_task");
+    expect(urls[1]).not.toContain("unpause");
+    expect(urls[1]).toContain("task-1");
+    expect(urls[2]).toContain("mark_eval_tasks_deleted");
+    expect(onDeleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why a stalled run wasn't deleted when the retry is refused too", async () => {
+    http.post
+      .mockRejectedValueOnce(RUNNING_REFUSAL)
+      .mockRejectedValueOnce({
+        statusCode: 400,
+        result: "Only running tasks can be paused.",
+      })
+      .mockRejectedValueOnce(RUNNING_REFUSAL);
+    const onDeleted = vi.fn();
+    renderRun(runOf(STALLED), { onDeleted });
+    await confirmDelete();
+    expect(
+      await screen.findByText(RUNNING_REFUSAL.result),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Only running tasks/)).toBeNull();
+    const urls = http.post.mock.calls.map(([url]) => url);
+    expect(urls).toHaveLength(3);
+    expect(urls[2]).toContain("mark_eval_tasks_deleted");
     expect(onDeleted).not.toHaveBeenCalled();
   });
 

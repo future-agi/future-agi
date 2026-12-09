@@ -266,12 +266,9 @@ const where = () => {
   return { path: url.pathname, params: Object.fromEntries(url.searchParams) };
 };
 
-// The Insights hub mounts the same page inside its frame, under its own path.
-const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
-
-// `hub`: mounted as the Insights hub mounts it, at any path.
-function renderAt(path, { hub = false, client: suppliedClient } = {}) {
-  const client = suppliedClient || new QueryClient({
+// `hub`: mounted as the Insights hub mounts it.
+function renderAt(path, { hub = false } = {}) {
+  const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const hubContext = {
@@ -3930,59 +3927,15 @@ describe("the run's menu in the Insights hub", () => {
   });
 
   it("deletes the run, refreshes History and opens another run", async () => {
-    const actual = await vi.importActual("../../useInstantEval");
-    const detail = await vi.importActual("../useAskRun");
-    spies.push(
-      vi.spyOn(await import("../../useInstantEval"), "useInstantEvalHistory").mockImplementation(actual.useInstantEvalHistory),
-      vi.spyOn(await import("../useAskRun"), "useAskRun").mockImplementation(detail.useAskRun),
-    );
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const project = "a0123456-b789-40ab-8cde-123456789abc";
-    const id = "b1234567-abcd-4123-8abc-123456789abc";
-    const alias = id.toUpperCase();
-    const open = (projectId, taskId) =>
-      `/dashboard/observe/${projectId}/ask?run=${taskId}&unit=sessions&tab=sessions`;
-    const historyKey = [actual.HISTORY_KEY, project, "", ""];
-    const aliasHistoryKey = [actual.HISTORY_KEY, project.toUpperCase(), "", ""];
-    const runRow = (taskId, question) => ({
-      task_id: taskId, unit: "sessions", status: "completed",
-      created_at: new Date().toISOString(), rows: 3, answered: 3,
-      config_ids: [taskId], questions: [question],
-    });
-    client.setQueryData(historyKey, {
-      pages: [{ page: 0, hasMore: false, runs: [runRow(id, "Latest question?"), runRow("task-older", "Older question?")] }],
-      pageParams: [0],
-    });
-    client.setQueryData(aliasHistoryKey, client.getQueryData(historyKey));
-    const tz = detail.viewerTimeZone();
-    const seedDetail = (projectId, taskId) => {
-      const keys = [
-        detail.askRunKeys.summary(projectId, taskId, tz),
-        [...detail.askRunKeys.records(projectId, taskId, tz), 3, 3, false, null],
-        [...detail.askRunKeys.rows(projectId, taskId), { answer: "Yes" }],
-      ];
-      client.setQueryData(keys[0], {
-        ...doneRun.summary, status: "completed", unit: "sessions", answered: 3,
-        questions: [{ config_id: CONFIG, question: QUESTION, answer_type: "yes_no" }],
-      });
-      client.setQueryData(keys[1], doneRun.records);
-      client.setQueryData(keys[2], { pages: [{ rows: doneRun.records }] });
-      return keys;
-    };
-    const keys = [...seedDetail(project, id), ...seedDetail(project.toUpperCase(), alias)];
-    const otherProject = detail.askRunKeys.summary("cccccccc-cccc-4ccc-8ccc-cccccccccccc", id, tz);
-    const otherRun = detail.askRunKeys.summary(project, "task-older", tz);
-    client.setQueryData(otherProject, { total: 1 });
-    client.setQueryData(otherRun, { total: 2 });
-    const get = vi.spyOn(axios, "get").mockImplementation(() => new Promise(() => {}));
-    const post = vi.spyOn(axios, "post").mockResolvedValue({ data: { status: true, result: {} } });
-    spies.push(get, post);
-    globalThis.localStorage.setItem("ask-rail-collapsed", "0");
-    const view = renderAt(open(project.toUpperCase(), alias), { hub: true, client });
-    const card = { name: "Open the run: Latest question?" };
-    expect(screen.getByRole("link", card)).toBeInTheDocument();
-    const read = get.mock.calls.find(([url]) => url === endpoints.project.instantEvalSummary());
-    expect(read[1].signal.aborted).toBe(false);
+    const { HISTORY_KEY } = await vi.importActual("../../useInstantEval");
+    fakes.askRuns["task-sessions"] = doneRun;
+    fakes.runs = [historyItem("task-older", "sessions", "Older question?")];
+    const post = vi
+      .spyOn(axios, "post")
+      .mockResolvedValue({ data: { status: true, result: {} } });
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    spies.push(post, invalidate);
+    renderAt(OPEN, { hub: true });
     openMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
     await act(async () => {
@@ -3993,47 +3946,12 @@ describe("the run's menu in the Insights hub", () => {
       );
     });
     expect(post).toHaveBeenCalledWith(endpoints.project.markEvalsDeleted(), {
-      eval_task_ids: [alias],
+      eval_task_ids: ["task-sessions"],
     });
-    expect(read[1].signal.aborted).toBe(true);
-    expect(get.mock.calls.some(([url]) => url === endpoints.project.instantEvalRuns())).toBe(true);
-    for (const key of [historyKey, aliasHistoryKey]) {
-      expect(client.getQueryData(key).pages[0].runs.map((row) => row.task_id)).toEqual(["task-older"]);
-    }
-    expect(screen.queryByRole("link", card)).toBeNull();
-    keys.forEach((key) => expect(client.getQueryData(key)).toBeUndefined());
-    expect(client.getQueryData(otherProject)).toEqual({ total: 1 });
-    expect(client.getQueryData(otherRun)).toEqual({ total: 2 });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: [HISTORY_KEY, PROJECT],
+    });
     await waitFor(() => expect(where().params.run).toBe("task-older"));
-    view.unmount();
-    get.mockRejectedValue({ statusCode: 404 });
-    renderAt(open(project, id), { hub: true, client });
-    expect(screen.queryByText(QUESTION)).toBeNull();
-    expect(await screen.findByText("This run is unavailable")).toBeInTheDocument();
-  });
-
-  it.each([
-    [403, /This run couldn't be loaded/],
-    [404, /This run can't be opened/],
-  ])("shows the Observe read error after a %i refresh", async (statusCode, message) => {
-    const detail = await vi.importActual("../useAskRun");
-    spies.push(vi.spyOn(await import("../useAskRun"), "useAskRun").mockImplementation(detail.useAskRun));
-    const client = new QueryClient();
-    const key = detail.askRunKeys.summary(PROJECT, "task-sessions", detail.viewerTimeZone());
-    client.setQueryData(key, {
-      ...doneRun.summary, status: "completed", unit: "sessions", answered: 3,
-      questions: [{ config_id: CONFIG, question: QUESTION, answer_type: "yes_no" }],
-    });
-    let deny;
-    spies.push(vi.spyOn(axios, "get").mockImplementation((url) => new Promise((_, reject) => {
-      if (url === endpoints.project.instantEvalSummary()) deny = reject;
-    })));
-    renderAt(OPEN, { client });
-    expect(screen.getByRole("heading", { name: QUESTION })).toBeInTheDocument();
-    await act(async () => deny({ statusCode }));
-    expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: QUESTION })).toBeNull();
-    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
   });
 
   it("isn't there on the Observe Ask page", () => {

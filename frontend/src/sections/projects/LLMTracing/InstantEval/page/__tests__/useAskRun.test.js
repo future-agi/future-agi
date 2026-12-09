@@ -237,23 +237,6 @@ describe("useAskRun", () => {
     expect(calls("/summary")).toHaveLength(reads);
   });
 
-  it.each([401, 403, 404])("withdraws previously readable run detail on %i", async (statusCode) => {
-    http.get.mockImplementation((url) => Promise.resolve(ok(
-      url === "/summary" ? summary({ answered: 1 }) : { rows: [row("s1", "Yes")] },
-    )));
-    const { result } = renderHook(() => useAskRun({
-      projectId: "p1", taskId: "task-1", tz: "UTC", questions: [{ question: QUESTION }],
-    }), { wrapper: wrapper() });
-    await tick(0);
-    await tick(0);
-    expect(result.current.records[0].id).toBe("s1");
-    http.get.mockRejectedValue({ statusCode });
-    await tick(SUMMARY_POLL_MS);
-    expect(result.current).toMatchObject({
-      status: "error", summary: null, records: null, questions: [], unavailable: true,
-    });
-  });
-
   it("doesn't retry a summary the server refused", async () => {
     http.get.mockImplementation(() =>
       Promise.reject(Object.assign(new Error("gone"), { statusCode: 404 })),

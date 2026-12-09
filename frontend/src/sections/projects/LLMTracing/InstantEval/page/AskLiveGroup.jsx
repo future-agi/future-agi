@@ -4,7 +4,6 @@ import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { useNavigate } from "react-router-dom";
-import ErrorState from "src/components/error-state";
 import StatusBadge from "src/components/status-badge";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import {
@@ -19,11 +18,14 @@ import {
   useLiveTaskCount,
 } from "../useInstantEval";
 
+// Only the first cards read their counts: each is a request of its own.
+const COUNTED_CARDS = 10;
+
 // One live question: its pulsing dot, how many answers it has saved, and
 // Stop. The card opens the task, where its answers and logs are.
-function LiveCard({ task, onStop, stopping, canStop }) {
+function LiveCard({ task, onStop, stopping, canStop, counted = true }) {
   const navigate = useNavigate();
-  const count = useLiveTaskCount(task.taskId);
+  const count = useLiveTaskCount(task.taskId, { enabled: counted });
   const noun = unitMeta(task.unit).noun;
   const running = task.status === "running";
   // One question: rows answered. Several: answers, a row giving one each.
@@ -126,6 +128,8 @@ LiveCard.propTypes = {
   onStop: PropTypes.func.isRequired,
   stopping: PropTypes.bool,
   canStop: PropTypes.bool,
+  // Whether this card reads its answer count.
+  counted: PropTypes.bool,
 };
 
 /**
@@ -133,8 +137,7 @@ LiveCard.propTypes = {
  * every new row as it arrives. Hidden when there are none.
  */
 export default function AskLiveGroup({ projectId, query = "" }) {
-  const [page, setPage] = useState(0);
-  const live = useLiveQuestions(projectId, { page });
+  const live = useLiveQuestions(projectId);
   const queryClient = useQueryClient();
   const canRun = useCanStartRuns();
   const [stopping, setStopping] = useState(null);
@@ -143,19 +146,21 @@ export default function AskLiveGroup({ projectId, query = "" }) {
   const tasks = needle
     ? live.tasks.filter((task) => task.question.toLowerCase().includes(needle))
     : live.tasks;
-  if (!tasks.length && !live.hasMore && !page && !live.isError && !error) return null;
+  if (!tasks.length) return null;
   const stop = async (task) => {
     setStopping(task.taskId);
     setError(null);
     try {
       await stopLiveTask(task.taskId);
       enqueueSnackbar("Stopped. The answers so far are kept.");
+      await queryClient.invalidateQueries({
+        queryKey: [LIVE_TASKS_KEY, projectId],
+      });
     } catch (stopError) {
       setError(
         getSafeActionErrorMessage(stopError, "Couldn't stop it. Try again."),
       );
     } finally {
-      await queryClient.invalidateQueries({ queryKey: [LIVE_TASKS_KEY, projectId] });
       setStopping(null);
     }
   };
@@ -187,39 +192,18 @@ export default function AskLiveGroup({ projectId, query = "" }) {
           {error}
         </Typography>
       )}
-      {live.isError ? (
-        <ErrorState
-          title="Couldn't load live questions"
-          onRetry={() => live.refetch()}
-        />
-      ) : (
-        <Stack spacing={1}>
-          {tasks.map((task) => (
-            <LiveCard
-              key={task.taskId}
-              task={task}
-              onStop={stop}
-              stopping={stopping === task.taskId}
-              canStop={canRun}
-            />
-          ))}
-          {!tasks.length && !live.isLoading && (live.hasMore || page > 0) && (
-            <Typography variant="s3" color="text.secondary">
-              No live matches on this page.
-            </Typography>
-          )}
-        </Stack>
-      )}
-      {(page > 0 || live.hasMore) && (
-        <Stack direction="row" spacing={1}>
-          <Button size="small" disabled={!page} onClick={() => setPage(page - 1)}>
-            Previous
-          </Button>
-          <Button size="small" disabled={!live.hasMore} onClick={() => setPage(page + 1)}>
-            Next
-          </Button>
-        </Stack>
-      )}
+      <Stack spacing={1}>
+        {tasks.map((task, index) => (
+          <LiveCard
+            key={task.taskId}
+            task={task}
+            onStop={stop}
+            stopping={stopping === task.taskId}
+            canStop={canRun}
+            counted={index < COUNTED_CARDS}
+          />
+        ))}
+      </Stack>
     </Box>
   );
 }
