@@ -4150,6 +4150,7 @@ def check_creation_credentials(
         scan["scanned_files"],
         scan["required_files"],
         scan["api_keys"],
+        scan.get("optional_api_keys", ()),
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.

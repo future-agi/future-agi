@@ -1299,7 +1299,10 @@ def _connector_credential_readiness(
     detected = [name for name in detected_connectors if name in CONNECTOR_ALIASES]
     missing = [] if remote else missing_provider_credentials(agent, detected)
     present = present_provider_aliases(agent)
-    required_files = set() if remote else set(required_credential_files)
+    file_aliases = set() if remote else set(required_credential_files)
+    required_files = _required_credential_files(
+        payload, file_aliases, [*source_api_keys, *optional_source_api_keys]
+    )
     missing.extend(sorted(required_files - present))
     provided = present | {
         str(name).upper()
@@ -1363,10 +1366,14 @@ def _connector_credential_readiness(
             "provider": "Google Vertex AI",
             "purpose": "Agent service-account credential file",
             "kind": "file",
-            "required": True,
-            "status": "configured" if alias in present else "missing",
+            "required": alias in required_files,
+            "status": (
+                "configured"
+                if alias in present
+                else ("missing" if alias in required_files else "optional")
+            ),
         }
-        for alias in sorted(required_files)
+        for alias in sorted(file_aliases)
     )
     requirements.extend(
         {
@@ -1460,6 +1467,28 @@ def scan_parts(
     )
 
 
+def _required_credential_files(
+    payload, required_files, source_api_keys, held=()
+) -> set[str]:
+    """The scanned credential files a run must upload: not the Vertex ADC file when
+    the run carries a model-provider key its code reads, since such code runs on
+    whichever provider it is given."""
+    from simulate.services.harness_credential_probes import LLM_API_KEYS
+    from simulate.services.hosted_harness_gateway import TARGET_GOOGLE_ADC_ALIAS
+
+    carried = {
+        str(name).upper()
+        for name in (
+            *(payload["agent"].get("secret_refs") or {}),
+            *(payload["source"].get("environment_values") or {}),
+            *held,
+        )
+    }
+    if LLM_API_KEYS & set(source_api_keys) & carried:
+        return set(required_files) - {TARGET_GOOGLE_ADC_ALIAS}
+    return set(required_files)
+
+
 def _validate_required_credential_files(
     organization, payload, workspace_id=None, available_names=()
 ):
@@ -1468,12 +1497,15 @@ def _validate_required_credential_files(
     from simulate.services.hosted_harness import HostedHarnessError
 
     analysis = _preflight_source_connectors(organization, payload, workspace_id)
-    required_files = scan_parts(analysis)[1]
+    _, required_files, _, api_keys, optional_api_keys = scan_parts(analysis)
     present = {
         str(alias).upper()
         for alias in (*(payload["agent"].get("secret_refs") or {}), *available_names)
     }
-    missing = sorted(set(required_files) - present)
+    required = _required_credential_files(
+        payload, required_files, [*api_keys, *optional_api_keys], available_names
+    )
+    missing = sorted(required - present)
     if missing:
         raise HostedHarnessError(
             "credential_file_required",
@@ -1871,7 +1903,11 @@ def run_preflight_checks(
         source_error,
         scanned,
         secret_readiness["missing"],
-        required_files,
+        sorted(
+            _required_credential_files(
+                secret_payload, required_files, [*api_keys, *optional_api_keys]
+            )
+        ),
         secret_probe,
         str(secret_payload["agent"].get("connector") or ""),
     )
