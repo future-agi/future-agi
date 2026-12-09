@@ -22,8 +22,9 @@ from rest_framework.test import APIClient
 from accounts.admin import CustomUserAdmin, OrganizationAdmin
 from accounts.invite_tokens import invite_token_generator
 from accounts.models.organization import Organization
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import DEACTIVATION_SOURCE_STAFF, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -223,9 +224,8 @@ def _invite(user, workspace, email):
         client.stop_workspace_injection()
 
 
-def _pending_invitee_of_a_deleted_inviter(label):
-    """An address an Admin invited, then the Admin's account was deleted
-    before the invitee joined."""
+def _inviter_in(label):
+    """An organization, a workspace, and an Admin who invites people to it."""
     organization, workspace = _organization_with_workspace(label)
     inviter = _account(
         f"{label}-inviter",
@@ -233,33 +233,85 @@ def _pending_invitee_of_a_deleted_inviter(label):
         organization_role=OrganizationRoles.ADMIN,
     )
     _org_member(inviter, organization, level=Level.ADMIN)
-    email = f"{label}-invitee-{uuid.uuid4().hex[:8]}@futureagi.com"
-    response = _invite(inviter, workspace, email)
-    assert response.status_code == 200, response.json()
-    invitee = User.objects.get(email=email)
-    assert invitee.invited_by_id == inviter.pk
-    assert invitee.is_active is False
-
-    inviter.delete()
-
-    invitee.refresh_from_db()
-    assert invitee.invited_by_id is None
-    return organization, workspace, invitee
+    return organization, workspace, inviter
 
 
 @pytest.mark.django_db
 class TestDeletingAnInviterOfSomeoneStillJoining:
-    def test_the_invitee_is_still_waiting_to_join(self):
-        _, _, invitee = _pending_invitee_of_a_deleted_inviter("waiting")
+    def test_the_invitee_goes_with_the_inviter_and_can_be_invited_again(self):
+        organization, workspace, inviter = _inviter_in("joining")
+        email = f"joining-invitee-{uuid.uuid4().hex[:8]}@futureagi.com"
+        response = _invite(inviter, workspace, email)
+        assert response.status_code == 200, response.json()
+        invitee = User.objects.get(email=email)
+        assert invitee.invited_by_id == inviter.pk
+        assert invitee.is_active is False
 
-        assert invitee.ever_activated is False
-        assert invitee.is_deactivated is False
-        assert not User.objects.filter(User.ever_activated_q(), pk=invitee.pk).exists()
+        inviter.delete()
 
-    def test_the_invitee_can_join_by_the_link(self):
-        _, _, invitee = _pending_invitee_of_a_deleted_inviter("link")
-        uid = urlsafe_base64_encode(force_bytes(invitee.pk))
-        token = invite_token_generator.make_token(invitee)
+        assert not User.objects.filter(email=email).exists()
+        assert not OrganizationInvite.objects.filter(
+            target_email__iexact=email, status=InviteStatus.PENDING
+        ).exists()
+        owner = OrganizationMembership.no_workspace_objects.get(
+            organization=organization, level=Level.OWNER
+        ).user
+        again = _invite(owner, workspace, email)
+        assert again.status_code == 200, again.json()
+        result = again.json().get("result", again.json())
+        assert email in result["invited"]
+
+    def test_activated_and_deactivated_invitees_stay_with_the_link_cleared(self):
+        organization, _, inviter = _inviter_in("stays")
+        joined = _account(
+            "joined",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+            invited_by=inviter,
+        )
+        turned_off = _account(
+            "turned-off",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+            invited_by=inviter,
+        )
+        assert turned_off.deactivate_account(DEACTIVATION_SOURCE_STAFF)
+
+        inviter.delete()
+
+        joined.refresh_from_db()
+        assert joined.invited_by_id is None
+        assert joined.is_active is True
+        turned_off.refresh_from_db()
+        assert turned_off.invited_by_id is None
+        assert turned_off.is_active is False
+        assert turned_off.deactivation_source == DEACTIVATION_SOURCE_STAFF
+        assert turned_off.is_deactivated
+
+
+@pytest.mark.django_db
+class TestAFallbackOnlyAccountThatWasTurnedOff:
+    @pytest.mark.parametrize("by", ["staff", "organization"])
+    def test_its_invite_link_is_refused(self, by):
+        organization = Organization.objects.create(name=f"Fallback {by} Org")
+        account = _account(
+            "fallback-only",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+            is_active=False,
+        )
+        source = DEACTIVATION_SOURCE_STAFF if by == "staff" else str(organization.id)
+        User._base_manager.filter(pk=account.pk).update(
+            activated_at=None, deactivation_source=source
+        )
+        account.refresh_from_db()
+        # Active before activation was recorded: an organization and no
+        # inviter is the only proof it was ever on.
+        assert account.invited_by_id is None
+        assert account.activated_at is None
+        assert account.is_deactivated
+        uid = urlsafe_base64_encode(force_bytes(account.pk))
+        token = invite_token_generator.make_token(account)
 
         response = APIClient().post(
             f"/accounts/accept-invitation/{uid}/{token}/",
@@ -267,23 +319,10 @@ class TestDeletingAnInviterOfSomeoneStillJoining:
             format="json",
         )
 
-        assert response.status_code == 200, response.json()
-        invitee.refresh_from_db()
-        assert invitee.is_active is True
-
-    def test_the_address_can_be_invited_again(self):
-        organization, workspace, invitee = _pending_invitee_of_a_deleted_inviter(
-            "again"
-        )
-        owner = OrganizationMembership.no_workspace_objects.get(
-            organization=organization, level=Level.OWNER
-        ).user
-
-        response = _invite(owner, workspace, invitee.email)
-
-        assert response.status_code == 200, response.json()
-        result = response.json().get("result", response.json())
-        assert invitee.email in result["invited"]
+        assert response.status_code == 400, response.json()
+        account.refresh_from_db()
+        assert account.is_active is False
+        assert account.deactivation_source == source
 
 
 @pytest.mark.django_db
