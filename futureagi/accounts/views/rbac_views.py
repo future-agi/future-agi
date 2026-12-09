@@ -173,10 +173,10 @@ def _membership_removed(account, organization, email):
     turned off, so that only Reactivate or an organization Admin brings it back.
 
     Only this organization's rows decide. An inactive membership here that
-    still waits on an invite this organization sent, one that can still be
-    accepted, is a pending invite, whatever the account does elsewhere. An
-    account that has never been active and was only invited, its invite
-    pending or expired, is not a removed member either.
+    still has an invite pending from this organization, expired or not, is a
+    pending invite, whatever the account does elsewhere. An account that has
+    never been active and was only invited, its invite pending or expired, is
+    not a removed member either.
     """
     if (
         removed_membership_refusal(account, organization, email)
@@ -188,12 +188,11 @@ def _membership_removed(account, organization, email):
     ).exists()
     if not waiting_row:
         return True
-    pending_invites = OrganizationInvite.objects.filter(
+    return not OrganizationInvite.objects.filter(
         organization=organization,
         target_email__iexact=email,
         status=InviteStatus.PENDING,
-    )
-    return not any(not invite.is_expired for invite in pending_invites)
+    ).exists()
 
 
 def _still_a_member(organization, account):

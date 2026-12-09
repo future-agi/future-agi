@@ -1026,8 +1026,9 @@ class TestRemovedMemberInvite:
         result = resp.json().get("result", resp.json())
         assert "outsider@example.com" in result["invited"]
 
+    @pytest.mark.parametrize("expired", [False, True])
     def test_ws_admin_resend_answers_the_same_for_someone_active_elsewhere(
-        self, organization, workspace, user
+        self, organization, workspace, user, expired
     ):
         other_org = Organization.objects.create(name="Elsewhere Org")
         set_workspace_context(organization=other_org)
@@ -1049,25 +1050,49 @@ class TestRemovedMemberInvite:
         )
         addresses = ["active-elsewhere@example.com", "brand-new@example.com"]
         client = _make_client(ws_admin, workspace)
+        answers = {}
+        resend_mails = {}
         try:
-            with patch("accounts.views.rbac_views.send_invite_email"):
-                answers = {}
-                for address in addresses:
-                    payload = _invite_payload(address, Level.VIEWER, workspace)
+            for address in addresses:
+                payload = _invite_payload(address, Level.VIEWER, workspace)
+                with patch("accounts.views.rbac_views.send_invite_email"):
                     first = client.post(INVITE_URL, payload, format="json")
-                    resent = client.post(INVITE_URL, payload, format="json")
-                    answers[address] = (first, resent)
+                assert first.status_code == status.HTTP_200_OK, first.json()
+                if expired:
+                    OrganizationInvite.objects.filter(
+                        organization=organization, target_email=address
+                    ).update(created_at=timezone.now() - timedelta(days=8))
+                with patch("accounts.views.rbac_views.send_invite_email") as send:
+                    answers[address] = client.post(INVITE_URL, payload, format="json")
+                resend_mails[address] = [call.args[0] for call in send.call_args_list]
         finally:
             client.stop_workspace_injection()
 
-        for address, (first, resent) in answers.items():
-            assert first.status_code == status.HTTP_200_OK, first.json()
+        # The same answer, rows and mail for both: nothing outside this
+        # organization shows.
+        for address, resent in answers.items():
             assert resent.status_code == status.HTTP_200_OK, resent.json()
             result = resent.json().get("result", resent.json())
             assert address in result["invited"]
+            assert resend_mails[address] == [address]
+            membership = OrganizationMembership.all_objects.get(
+                user__email=address, organization=organization
+            )
+            assert membership.is_active is False
+            assert membership.deleted is False
+            invite = OrganizationInvite.objects.get(
+                organization=organization, target_email=address
+            )
+            assert invite.status == InviteStatus.PENDING
+            assert invite.is_expired is expired
+        first_body, second_body = (
+            set(answers[a].json().get("result", answers[a].json())) for a in addresses
+        )
+        assert first_body == second_body
 
+    @pytest.mark.parametrize("deleted", [False, True])
     def test_a_removal_between_the_read_and_the_write_is_not_undone(
-        self, organization, workspace
+        self, organization, workspace, deleted
     ):
         member = _make_user_with_role(
             organization, "member-race@futureagi.com", "Member", Level.MEMBER
@@ -1083,10 +1108,11 @@ class TestRemovedMemberInvite:
 
         def removed_meanwhile(*args, **kwargs):
             # An org Admin's removal commits after the view read the member as
-            # active and before it writes.
+            # active and before it writes. Removal leaves the row turned off;
+            # the deleted state is checked too.
             OrganizationMembership.all_objects.filter(
                 user=member, organization=organization
-            ).update(is_active=False, deleted=True)
+            ).update(is_active=False, deleted=deleted)
             return True
 
         client = _make_client(ws_admin, workspace)
@@ -1118,7 +1144,7 @@ class TestRemovedMemberInvite:
             user=member, organization=organization
         )
         assert membership.is_active is False
-        assert membership.deleted is True
+        assert membership.deleted is deleted
         assert not WorkspaceMembership._base_manager.filter(
             user=member, workspace=workspace, is_active=True
         ).exists()
@@ -1148,8 +1174,9 @@ class TestRemovedMemberInvite:
             return real_revocable(*args, **kwargs)
 
         try:
-            with patch("accounts.views.rbac_views.send_invite_email"):
+            with patch("accounts.views.rbac_views.send_invite_email") as send:
                 first = client.post(INVITE_URL, payload, format="json")
+                send.reset_mock()
                 with patch(
                     "accounts.views.rbac_views._revocable_workspace_ids",
                     side_effect=removed_after_the_check,
@@ -1162,6 +1189,7 @@ class TestRemovedMemberInvite:
         assert resent.status_code == status.HTTP_200_OK, resent.json()
         result = resent.json().get("result", resent.json())
         assert "joining-later@example.com" not in result["invited"]
+        send.assert_not_called()
         membership = OrganizationMembership.all_objects.get(
             user__email="joining-later@example.com", organization=organization
         )
