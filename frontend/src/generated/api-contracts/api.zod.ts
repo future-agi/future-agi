@@ -115741,7 +115741,7 @@ export const TracerAlertsListResponse = zod.object({
 
 export const tracerAlertsCreateBodyOccurrenceThresholdMax = 1000000;
 
-export const tracerAlertsCreateBodyEmailRecipientsMax = 50;
+export const tracerAlertsCreateBodyEmailRecipientsMax = 10;
 
 export const tracerAlertsCreateBodyCooldownSecondsMin = 0;
 
@@ -115890,7 +115890,7 @@ export const TracerAlertsPartialUpdateParams = zod.object({
 
 export const tracerAlertsPartialUpdateBodyOccurrenceThresholdMax = 1000000;
 
-export const tracerAlertsPartialUpdateBodyEmailRecipientsMax = 50;
+export const tracerAlertsPartialUpdateBodyEmailRecipientsMax = 10;
 
 export const tracerAlertsPartialUpdateBodyCooldownSecondsMin = 0;
 
@@ -137679,7 +137679,12 @@ export const tracerFeedIssuesListQueryOffsetDefault = 0;
 export const tracerFeedIssuesListQueryOffsetMin = 0;
 
 export const TracerFeedIssuesListQueryParams = zod.object({
-  project_id: zod.string().uuid().optional(),
+  project_id: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional project UUID or comma-separated list of project UUIDs.",
+    ),
   search: zod.string().optional(),
   status: zod
     .enum(["escalating", "for_review", "reopened", "acknowledged", "resolved"])
@@ -137797,7 +137802,12 @@ export const TracerFeedIssuesListResponse = zod.object({
  */
 
 export const TracerFeedIssuesStatsListQueryParams = zod.object({
-  project_id: zod.string().uuid().optional(),
+  project_id: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional project UUID or comma-separated list of project UUIDs.",
+    ),
   time_range_days: zod.number().min(1).optional(),
 });
 
@@ -141749,13 +141759,13 @@ export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemFixLaye
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemConfidenceMax = 2;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemTitleMax = 256;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemTitleMax = 512;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTitleMax = 256;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTitleMax = 512;
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaWorkflowTypeMax = 64;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaRootCauseMax = 4000;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaRootCauseMax = 32000;
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTriggerSpanIdMax = 128;
 
@@ -141763,25 +141773,25 @@ export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaTrig
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaSymptomSpanIdMax = 128;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaCausalChainItemMax = 400;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaCausalChainItemMax = 2000;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaCausalChainMax = 20;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaCausalChainMax = 50;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaUserImpactMax = 2000;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaUserImpactMax = 16000;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaSuggestedFixMax = 2000;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaSuggestedFixMax = 16000;
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaEvidenceRefsItemMax = 128;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaEvidenceRefsMax = 50;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaEvidenceRefsMax = 200;
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaLinkedTracesItemMax = 128;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaLinkedTracesMax = 50;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaLinkedTracesMax = 200;
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaMediaIdsItemMax = 128;
 
-export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaMediaIdsMax = 50;
+export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemRcaMediaIdsMax = 200;
 
 export const tracerInternalErrorFeedV2ReportsCreateBodyResultFindingsItemAttributionOriginSpanIdMax = 64;
 
@@ -149229,6 +149239,15 @@ export const TracerSharedTracesReadParams = zod.object({
   trace_id: zod.string(),
 });
 
+export const TracerSharedTracesReadQueryParams = zod.object({
+  cluster_id: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional Error Feed cluster ID; responses remain restricted to the shared issue.",
+    ),
+});
+
 export const tracerSharedTracesReadResponseStatusDefault = true;
 
 export const tracerSharedTracesReadResponseResultCostCoverageKnownSubtotalMin = 0;
@@ -152322,7 +152341,7 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
         ),
       )
       .describe(
-        "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
+        "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
       ),
     config: zod.array(
       zod.object({

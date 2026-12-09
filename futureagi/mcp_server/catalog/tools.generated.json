@@ -6314,7 +6314,7 @@
         "properties": {
           "project_id": {
             "type": "string",
-            "format": "uuid"
+            "description": "Optional project UUID or comma-separated list of project UUIDs."
           },
           "search": {
             "type": "string"

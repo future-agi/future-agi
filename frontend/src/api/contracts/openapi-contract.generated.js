@@ -52654,7 +52654,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              format: "uuid",
             },
           },
           search: {
@@ -52782,7 +52781,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              format: "uuid",
             },
           },
           time_range_days: {
@@ -58200,10 +58198,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/shared/{token}/traces/{trace_id}/": {
       get: {
         operationId: "tracer_shared_traces_read",
-        runtimeRequestValidation: false,
-        runtimeResponseValidation: false,
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          cluster_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/TraceDetailResponse",
@@ -72139,7 +72144,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             format: "email",
             minLength: 1,
           },
-          maxItems: 50,
+          maxItems: 10,
         },
         cooldown_seconds: {
           title: "Cooldown seconds",
@@ -172125,7 +172130,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         table: {
           description:
-            "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span.",
+            "Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).",
           type: "array",
           items: {
             type: "object",
@@ -188784,7 +188789,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         title: {
           title: "Title",
           type: "string",
-          maxLength: 256,
+          maxLength: 512,
           "x-nullable": true,
         },
         rca: {
@@ -203072,7 +203077,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         title: {
           title: "Title",
           type: "string",
-          maxLength: 256,
+          maxLength: 512,
           "x-nullable": true,
         },
         severity: {
@@ -203090,7 +203095,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         root_cause: {
           title: "Root cause",
           type: "string",
-          maxLength: 4000,
+          maxLength: 32000,
           "x-nullable": true,
         },
         trigger_span_id: {
@@ -203115,21 +203120,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "array",
           items: {
             type: "string",
-            maxLength: 400,
+            maxLength: 2000,
             minLength: 1,
           },
-          maxItems: 20,
+          maxItems: 50,
         },
         user_impact: {
           title: "User impact",
           type: "string",
-          maxLength: 2000,
+          maxLength: 16000,
           "x-nullable": true,
         },
         suggested_fix: {
           title: "Suggested fix",
           type: "string",
-          maxLength: 2000,
+          maxLength: 16000,
           "x-nullable": true,
         },
         evidence_refs: {
@@ -203139,7 +203144,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             maxLength: 128,
             minLength: 1,
           },
-          maxItems: 50,
+          maxItems: 200,
         },
         linked_traces: {
           type: "array",
@@ -203148,7 +203153,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             maxLength: 128,
             minLength: 1,
           },
-          maxItems: 50,
+          maxItems: 200,
         },
         media_ids: {
           type: "array",
@@ -203157,7 +203162,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             maxLength: 128,
             minLength: 1,
           },
-          maxItems: 50,
+          maxItems: 200,
         },
       },
       "x-nullable": true,

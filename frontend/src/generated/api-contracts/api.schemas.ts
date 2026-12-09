@@ -48557,7 +48557,7 @@ export interface AlertWriteRequestApi {
   slack_connection_id?: string;
   slack_channel_id?: string;
   email_enabled?: boolean;
-  /** @maxItems 50 */
+  /** @maxItems 10 */
   email_recipients?: string[];
   /** @minimum 0 */
   cooldown_seconds?: number;
@@ -56047,12 +56047,12 @@ export const InvestigationRcaApiSeverity = {
 } as const;
 
 export interface InvestigationRcaApi {
-  /** @maxLength 256 */
+  /** @maxLength 512 */
   title?: string;
   severity?: InvestigationRcaApiSeverity;
   /** @maxLength 64 */
   workflow_type?: string;
-  /** @maxLength 4000 */
+  /** @maxLength 32000 */
   root_cause?: string;
   /** @maxLength 128 */
   trigger_span_id?: string;
@@ -56060,17 +56060,17 @@ export interface InvestigationRcaApi {
   trigger_span_alias?: string;
   /** @maxLength 128 */
   symptom_span_id?: string;
-  /** @maxItems 20 */
+  /** @maxItems 50 */
   causal_chain?: string[];
-  /** @maxLength 2000 */
+  /** @maxLength 16000 */
   user_impact?: string;
-  /** @maxLength 2000 */
+  /** @maxLength 16000 */
   suggested_fix?: string;
-  /** @maxItems 50 */
+  /** @maxItems 200 */
   evidence_refs?: string[];
-  /** @maxItems 50 */
+  /** @maxItems 200 */
   linked_traces?: string[];
-  /** @maxItems 50 */
+  /** @maxItems 200 */
   media_ids?: string[];
 }
 
@@ -56152,7 +56152,7 @@ export interface InvestigationFindingApi {
    */
   confidence?: string;
   severity?: InvestigationFindingApiSeverity;
-  /** @maxLength 256 */
+  /** @maxLength 512 */
   title?: string;
   rca?: InvestigationRcaApi;
   attribution: FindingAttributionApi;
@@ -59766,7 +59766,7 @@ export interface TraceObserveListResultApi {
   /** Capture coverage for returned rows only, keyed by project ID then trace ID. Omitted entries retain legacy presentation; never implies complete capture. */
   trace_capture_coverage?: TraceObserveListResultApiTraceCaptureCoverage;
   metadata: TraceObserveListMetadataApi;
-  /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. */
+  /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id). */
   table: TraceObserveListResultApiTableItem[];
   config: TraceObserveColumnConfigApi[];
 }
@@ -68651,6 +68651,9 @@ export type TracerEvalTaskUnpauseEvalTaskParams = {
 };
 
 export type TracerFeedIssuesListParams = {
+  /**
+   * Optional project UUID or comma-separated list of project UUIDs.
+   */
   project_id?: string;
   search?: string;
   status?: TracerFeedIssuesListStatus;
@@ -68724,6 +68727,9 @@ export const TracerFeedIssuesListSortDir = {
 } as const;
 
 export type TracerFeedIssuesStatsListParams = {
+  /**
+   * Optional project UUID or comma-separated list of project UUIDs.
+   */
   project_id?: string;
   /**
    * @minimum 1
@@ -69655,6 +69661,13 @@ export type TracerSharedSidebarListParams = {
    * @minLength 1
    */
   trace_id?: string;
+};
+
+export type TracerSharedTracesReadParams = {
+  /**
+   * Optional Error Feed cluster ID; responses remain restricted to the shared issue.
+   */
+  cluster_id?: string;
 };
 
 export type TracerSqlQueryListParams = {
