@@ -44,15 +44,33 @@ export function listRunTestExecutions(
     .then((res) => res.data);
 }
 
+// A run's scenarios by result from the server's flat `scenarios_*` fields, with
+// the scored ones the pass rate divides by; null from a server without them.
+export function scenarioCountsOf(raw) {
+  if (raw?.scenarios_passed == null) return null;
+  const passed = raw.scenarios_passed;
+  const flaky = raw.scenarios_flaky ?? 0;
+  const failed = raw.scenarios_failed ?? 0;
+  return {
+    passed,
+    flaky,
+    failed,
+    running: raw.scenarios_running ?? 0,
+    not_scored: raw.scenarios_not_scored ?? 0,
+    scored: passed + flaky + failed,
+  };
+}
+
 // Maps one raw execution row to the workspace run shape. The camelCase field
 // mapping mirrors the product's TestRunsGrid over the same `results[]`:
-// `success_rate` is a 0–100 percentage; `total_chats` (chat/prompt) falls back
-// to `calls_attempted` (voice). `passed`/`failed` are derived from the success
-// rate since the payload carries no per-outcome counts, and there is no run
-// name field, so `label` is assigned by `mapExecutions` from the server count
-// and order (kept out of this pure mapper). `executionId` mirrors `id` so a row
-// click routes into the
-// reused product execution detail.
+// `total_chats` (chat/prompt) falls back to `calls_attempted` (voice). The
+// per-outcome counts come from `outcome_*`; only a row without them falls back
+// to `completed_calls`/`failed_calls`, or to counts derived from the 0–100
+// `success_rate`. The displayed pass rate is `graded_pass_rate` alone, never
+// `success_rate`. There is no run name field, so `label` is assigned by
+// `mapExecutions` from the server count and order (kept out of this pure
+// mapper). `executionId` mirrors `id` so a row click routes into the reused
+// product execution detail.
 export function executionToRun(raw) {
   const total =
     raw?.total_calls ??
@@ -75,16 +93,41 @@ export function executionToRun(raw) {
     id: raw?.id,
     executionId: raw?.id,
     status: raw.outcome_status,
-    // The run's trial pass, 0-100, as its own page reads it; null when no trial passed or failed.
-    passRate: raw.trial_pass_rate,
+    // The run's pass rate, 0-100, as its run page and compare read it (`graded_pass_rate`: calls passed over calls
+    // that passed or failed); null when none did, or when an older server sends no such field. The trial pass below
+    // is the run's reliability, not shown as this.
+    passRate: raw.graded_pass_rate ?? null,
+    passPassed: raw.graded_passed,
+    passMeasured: raw.graded_measured,
     trialsPassed: raw.trials_passed,
     trialsEvaluated: raw.trials_evaluated,
     trialsInconclusive: raw.trials_inconclusive,
+    // Scenarios that passed every trial, 0-100, and the counts behind it; null
+    // from a server that only counts calls.
+    scenarioPassRate: raw.scenario_pass_rate ?? null,
+    scenarioCounts: scenarioCountsOf(raw),
+    // The change from the run before it, as the server reads it: points of
+    // scenario pass and flaky scenarios; null for the first run.
+    previousRunId: raw.previous_run_id ?? null,
+    deltaScenarioPassRate: raw.delta_scenario_pass_rate ?? null,
+    deltaFlaky: raw.delta_flaky ?? null,
     // The run's lifecycle for the Status column — `status` above is a verdict
     // (passed/failed), this is where the run is (queued/running/completed).
-    runState: runStateFor(raw.status, raw.stop),
+    runState: runStateFor(
+      raw.status,
+      raw.stop,
+      hasOutcomes || raw?.outcome_errored != null
+        ? {
+            errored: raw?.outcome_errored ?? errored,
+            passed,
+            failed,
+            connectedCalls: raw?.connected_calls ?? 0,
+          }
+        : null,
+    ),
     executionStatus: raw.status?.toLowerCase(),
     stop: raw?.stop ?? null,
+    unfinished: raw?.unfinished ?? null,
     voice: raw?.agent_type === "voice",
     // Only a run that hasn't finished and isn't already stopping can be stopped.
     stoppable: STOPPABLE_RUN_STATUSES.includes(raw?.status),

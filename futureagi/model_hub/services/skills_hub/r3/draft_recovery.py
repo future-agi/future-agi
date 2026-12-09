@@ -101,7 +101,9 @@ def checkpoint_draft_locked(
             "The 20 retained checkpoints are full. Export or wait for expiry.",
             status=429,
         )
-    _validate_payload(draft.files, draft.note)
+    # The draft is already stored: a lowered bound must not block preserving it
+    # while the author shrinks it to fit.
+    _validate_payload(draft.files, draft.note, stored=True)
     payload = {field: copy.deepcopy(getattr(draft, field)) for field in _PAYLOAD_FIELDS}
     return rows.create(
         organization_id=principal.scope.organization_id,

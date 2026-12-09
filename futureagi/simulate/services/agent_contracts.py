@@ -338,8 +338,9 @@ def store_environment_version_contract(environment_version_id: UUID) -> bool:
 
 
 def _frozen_authoring_archive(job) -> bytes | None:
-    metadata = (job.payload or {}).get("metadata") or {}
-    key = str(metadata.get("authoring_object_key") or "").strip()
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
+    key = own_authoring_key(job)
     if not key:
         return None
     response = None

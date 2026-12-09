@@ -18,6 +18,9 @@ from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.harness_design_contract import (
     apply_edits_to_contract,
     build_proposal,
+    detect_untestable_rules,
+    merge_untestable_rules,
+    normalize_untestable_rule,
 )
 from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
@@ -45,6 +48,9 @@ READING = "reading"
 READING_STAGE = "understanding_agent"
 READING_FAILED = "reading_failed"
 READING_TIMED_OUT = "reading_timed_out"
+# The design names an agent version outside the environment's organization and
+# workspace; reading it again cannot help.
+AGENT_VERSION_UNAVAILABLE = "agent_version_unavailable"
 SourceKind = HarnessAgentVersionRuntime.SourceKind
 _CODE_SOURCES = (SourceKind.GITHUB, SourceKind.ARCHIVE)
 _CONFIGURED_SOURCES = (SourceKind.PHONE, SourceKind.LIVEKIT)
@@ -268,13 +274,41 @@ def begin_design_review(
     if contract is None or runtime is None:
         contract = None
         if runtime is None or not getattr(runtime, "agent_version_id", None):
+            named = str(
+                ((job.payload or {}).get("metadata") or {}).get("agent_version_id")
+                or ""
+            )
+            if named and job.agent_version_id and named != str(job.agent_version_id):
+                # The build named a version it couldn't find: read that one or
+                # none, never the job's own in its place.
+                _close_reading(
+                    job,
+                    {"agent_version_id": named},
+                    code="version_not_readable",
+                    message=(
+                        "The agent version this build names couldn't be read. "
+                        "Pick the version again, or another version, and build again."
+                    ),
+                    retryable=False,
+                )
+                return
             runtime = _side_row(job.agent_version_id) if job.agent_version_id else None
         if runtime is None or not review_applies(runtime):
             job.state = HostedHarnessJob.State.QUEUED
             job.current_stage = "queued"
             job.save(update_fields=["state", "current_stage", "updated_at"])
             return
-    _build_as_read(job, runtime)
+    try:
+        _build_as_read(job, runtime)
+    except HostedHarnessError as exc:
+        _close_reading(
+            job,
+            {"agent_version_id": str(runtime.agent_version_id)},
+            code=exc.code,
+            message=exc.message,
+            retryable=exc.retryable,
+        )
+        return
     if contract is None:
         contract = stored_read_contract(runtime.agent_version_id)
     if contract is not None:
@@ -344,10 +378,14 @@ def refreshed_agent(
 
 
 def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
+    from simulate.services.harness_agent_versions import ADMITTED_VERSION_KEY
+
     metadata = dict((job.payload or {}).get("metadata") or {})
     metadata[BUILD_PIN_KEY] = str(runtime.agent_version_id)
-    if metadata.get("agent_version_id"):
-        metadata["agent_version_id"] = str(runtime.agent_version_id)
+    # The version reviewed and built is the one the job says it was admitted with.
+    for key in ("agent_version_id", ADMITTED_VERSION_KEY):
+        if metadata.get(key):
+            metadata[key] = str(runtime.agent_version_id)
     job.agent_version = runtime.agent_version
     job.payload = {**(job.payload or {}), "metadata": metadata}
     job.save(update_fields=["agent_version", "payload", "updated_at"])
@@ -567,7 +605,17 @@ def open_review_after_reading(
         if waiting is None:
             return "closed"
         job, review = waiting
-        runtime = _side_row(review.get("agent_version_id"))
+        runtime = _side_row(review.get("agent_version_id"), job=job)
+        if runtime is None and not _named_version_in_scope(job, review):
+            # Reading again names the same version, so this is not offered again.
+            _close_reading(
+                job,
+                review,
+                code=AGENT_VERSION_UNAVAILABLE,
+                message="This agent version isn't available to this environment.",
+                retryable=False,
+            )
+            return "failed"
         contract = (
             stored_read_contract(runtime.agent_version_id)
             if runtime is not None
@@ -627,12 +675,26 @@ def _effective(proposal: dict[str, Any], edits: list[dict[str, Any]]) -> dict[st
     return view
 
 
-def agent_changed(review: dict[str, Any]) -> bool:
+def _named_version_in_scope(job: HostedHarnessJob, review: dict[str, Any]) -> bool:
+    """Whether the agent version the design names, if any, is one of the job's
+    organization and workspace."""
+    version_id = review.get("agent_version_id")
+    if not version_id:
+        return True
+    from simulate.services.harness_versioning.read import version_in_scope
+
+    return version_in_scope(job, version_id)
+
+
+def agent_changed(job: HostedHarnessJob, review: dict[str, Any]) -> bool:
     """Whether the agent version's stored contract was read again since this design
     was read. A build seeded from the reading replaces the contract under a new key
-    but keeps the reading's record, so only a different record is a changed agent."""
+    but keeps the reading's record, so only a different record is a changed agent.
+    Only a version of the job's organization and workspace is looked at."""
     version_id = review.get("agent_version_id")
     if not version_id or not review.get("source_contract_key"):
+        return False
+    if not _named_version_in_scope(job, review):
         return False
     from simulate.services.agent_contracts import (
         reading_digest,
@@ -675,16 +737,93 @@ def _with_ids(edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def extract_runtime_untestable_rules(
+    job: HostedHarnessJob,
+    rules: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect untestable_rules emitted in ALK's stage_outputs artifacts."""
+    rule_list = rules or []
+    rules_by_id = {str(rule["id"]): rule for rule in rule_list if rule.get("id")}
+    rules_by_text = {
+        str(rule["text"]).strip().casefold(): rule
+        for rule in rule_list
+        if str(rule.get("text") or "").strip()
+    }
+    found: list[dict[str, Any]] = []
+    for output in getattr(job, "stage_outputs", None) or []:
+        if not isinstance(output, dict):
+            continue
+        data = output.get("data")
+        candidates = []
+        if isinstance(data, dict) and isinstance(data.get("untestable_rules"), list):
+            candidates.extend(data["untestable_rules"])
+        elif isinstance(output.get("untestable_rules"), list):
+            candidates.extend(output["untestable_rules"])
+        for raw in candidates:
+            entry = normalize_untestable_rule(raw, rules_by_id, rules_by_text)
+            if entry is not None:
+                found.append(entry)
+    return found
+
+
+def _merge_untestable_rules(
+    view: dict[str, Any],
+    runtime_entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    all_rules = view.get("rules") or []
+    kept_rules = [rule for rule in all_rules if not rule.get("removed")]
+    removed_tools = {
+        tool["id"] for tool in view.get("tools") or [] if tool.get("removed")
+    }
+    removed_tables = {
+        table["id"] for table in view.get("tables") or [] if table.get("removed")
+    }
+    rules_by_id = {str(rule["id"]): rule for rule in all_rules if rule.get("id")}
+    rules_by_text = {
+        str(rule["text"]).strip().casefold(): rule
+        for rule in all_rules
+        if str(rule.get("text") or "").strip()
+    }
+    explicit_entries: list[dict[str, Any]] = []
+    for entry in view.get("untestable_rules") or []:
+        if not isinstance(entry, dict):
+            continue
+        kept_reasons = [
+            part.strip()
+            for part in str(entry.get("reason") or "").split(";")
+            if part.strip()
+            and not part.strip().startswith(
+                ("References unsupported tool ", "References removed ")
+            )
+        ]
+        if kept_reasons:
+            explicit_entries.append({**entry, "reason": "; ".join(kept_reasons)})
+
+    dynamic_entries = detect_untestable_rules(
+        kept_rules,
+        view.get("unsupported") or [],
+        removed_tools=removed_tools,
+        removed_tables=removed_tables,
+    )
+    return merge_untestable_rules(
+        [*explicit_entries, *dynamic_entries, *runtime_entries],
+        rules_by_id=rules_by_id,
+        rules_by_text=rules_by_text,
+        include_removed=True,
+    )
+
+
 def design_document(job: HostedHarnessJob) -> dict[str, Any]:
     review = review_for(job)
     edits = review.get("edits") or []
     view = _effective(review.get("proposal") or {}, edits)
     removed_tools = {tool["id"] for tool in view.get("tools") or [] if tool["removed"]}
+    runtime_untestable = extract_runtime_untestable_rules(job, view.get("rules") or [])
     return {
         "environment_id": str(job.id),
         "status": review.get("status") or AWAITING_APPROVAL,
         "agent_version_id": review.get("agent_version_id"),
-        "agent_changed": agent_changed(review),
+        "agent_changed": agent_changed(job, review),
         "scenario_count": view.get("scenario_count") or 0,
         "tables": view.get("tables") or [],
         "tools": view.get("tools") or [],
@@ -694,13 +833,14 @@ def design_document(job: HostedHarnessJob) -> dict[str, Any]:
             "description": "",
             "channel": "chat",
             **(view.get("brief") or {}),
-            "agent": _agent_label(review.get("agent_version_id")),
+            "agent": _agent_label(job, review.get("agent_version_id")),
         },
         "actors": view.get("actors") or [],
         "unsupported": [
             {**one, "removed": one["tool"] in removed_tools}
             for one in view.get("unsupported") or []
         ],
+        "untestable_rules": _merge_untestable_rules(view, runtime_untestable),
         "edits": _with_ids(edits),
         "revision": review_revision(review),
         "created_at": review.get("created_at"),
@@ -708,14 +848,21 @@ def design_document(job: HostedHarnessJob) -> dict[str, Any]:
     }
 
 
-def _agent_label(agent_version_id: str | None) -> dict[str, str] | None:
+def _agent_label(
+    job: HostedHarnessJob, agent_version_id: str | None
+) -> dict[str, str] | None:
     if not agent_version_id:
         return None
     from simulate.models import AgentVersion
+    from simulate.services.harness_versioning.read import in_workspace
 
     version = (
         AgentVersion.no_workspace_objects.select_related("agent_definition")
-        .filter(id=agent_version_id)
+        .filter(
+            in_workspace(job),
+            id=agent_version_id,
+            organization_id=job.organization_id,
+        )
         .first()
     )
     if version is None:
@@ -945,6 +1092,17 @@ def _agent_changed_refusal() -> HostedHarnessError:
     )
 
 
+def _require_agent_current(job: HostedHarnessJob, review: dict[str, Any]) -> None:
+    if not _named_version_in_scope(job, review):
+        raise HostedHarnessError(
+            AGENT_VERSION_UNAVAILABLE,
+            "This design's agent version isn't available to this environment",
+            status_code=409,
+        )
+    if agent_changed(job, review):
+        raise _agent_changed_refusal()
+
+
 def _require_open_at(review: dict[str, Any], revision: str) -> None:
     if review.get("status") == APPROVED and revision not in (
         review_revision(review),
@@ -976,8 +1134,7 @@ def _store_approved_contract(job: HostedHarnessJob, review: dict[str, Any]) -> s
         store_environment_contract,
     )
 
-    if agent_changed(review):
-        raise _agent_changed_refusal()
+    _require_agent_current(job, review)
     source = read_contract(_own_reviewed_key(job, review))
     if source is None:
         raise HostedHarnessError(
@@ -1149,8 +1306,9 @@ def approve(
     """Start the build from the design as changed. The design, changed or not, is
     stored on the environment first, so the build seeds from exactly what was
     approved even after another build replaces the version's contract. Refused
-    with 409 when the design is closed, the job is not waiting, the agent changed, or
-    the design is no longer the ``revision`` the person approved, and with 503 when the
+    with 409 when the design is closed, the job is not waiting, the agent changed or is
+    not one of the environment's organization and workspace, or the design is no
+    longer the ``revision`` the person approved, and with 503 when the
     build could not be started. A design read with picked sources accepts them in the
     same transaction; the source review's worker starts the build once they are applied."""
     from simulate.services.agent_contracts import remove_contract
@@ -1183,8 +1341,7 @@ def approve(
                     status_code=409,
                 )
             _require_revision(review, revision)
-            if agent_changed(review):
-                raise _agent_changed_refusal()
+            _require_agent_current(locked, review)
             sourced = has_review_sources(locked)
             _sources_refusal(sourced, sources)
             _write(

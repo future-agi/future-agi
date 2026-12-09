@@ -5,9 +5,50 @@ import {
   POSTHOG_KEY,
   POSTHOG_HOST,
 } from "src/config-global";
-import { SESSION_REPLAY_URL_BLOCKLIST } from "src/utils/sessionReplayPolicy";
+import {
+  AUTH_REPLAY_MASK_CLASS,
+  isSessionReplayBlockedPath,
+  maskReplayInput,
+  REPLAY_MASK_INPUT_TYPES,
+  SESSION_REPLAY_URL_BLOCKLIST,
+} from "src/utils/sessionReplayPolicy";
+import {
+  hasVisitedTokenReplayPath,
+  noteSentryReplayPath,
+} from "src/utils/saml-telemetry-urls";
+import {
+  clearOrganizationFlagsPending,
+  currentOrganizationGroup,
+  markOrganizationFlagsPending,
+} from "./organizationFlags";
 
+// Read at call time: some test suites mock the config module without this value.
+const recordingEnabledByConfig = () => CURRENT_ENVIRONMENT !== "local";
 let initialized = false;
+let replayBlocked = false;
+
+export const syncPostHogReplay = (pathname) => {
+  // Once a one-time link page was shown, stay off until the next page load.
+  // The path is noted here too (repeat calls are harmless), before any early
+  // return, so the check does not depend on the caller's order.
+  noteSentryReplayPath(pathname);
+  if (!initialized || !recordingEnabledByConfig()) return;
+  const blocked =
+    isSessionReplayBlockedPath(pathname) || hasVisitedTokenReplayPath();
+  if (blocked === replayBlocked) return;
+
+  // Start and stop need not line up with the recorder script loading or with
+  // pushState, so the masking in session_recording below is what keeps
+  // authentication pages out of replay. A URL blocklist only takes effect
+  // when it is set in the PostHog project's replay settings.
+  try {
+    if (blocked) posthog.stopSessionRecording();
+    else posthog.startSessionRecording();
+    replayBlocked = blocked;
+  } catch (error) {
+    logger.error("Failed to update PostHog recording:", error);
+  }
+};
 
 export const initPostHog = () => {
   if (initialized || !POSTHOG_KEY) {
@@ -20,6 +61,7 @@ export const initPostHog = () => {
   }
 
   try {
+    replayBlocked = isSessionReplayBlockedPath(window.location.pathname);
     posthog.init(POSTHOG_KEY, {
       api_host: POSTHOG_HOST || "https://us.i.posthog.com",
       // Share cookie across *.futureagi.com so UTM/session survives marketing → app
@@ -31,12 +73,18 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
-        maskInputOptions: {
-          password: true,
-        },
-        // PostHog is the retained replay provider. Pause replay on grids and
-        // dashboards where a large mutation stream can otherwise dominate the
-        // renderer heap. The SDK automatically resumes after leaving the route.
+        // maskReplayInput decides per input value as it is recorded: passwords
+        // everywhere and all values on pages replay must not show
+        // (authentication and shared pages) are masked; other values are
+        // recorded as before.
+        maskInputOptions: REPLAY_MASK_INPUT_TYPES,
+        maskInputFn: maskReplayInput,
+        // Text inside authentication page roots, and inside toasts raised on
+        // pages replay must not show, is masked. This is the SDK default
+        // class, so a project-level text mask selector still applies.
+        maskTextClass: AUTH_REPLAY_MASK_CLASS,
+        // Takes effect only when the PostHog project's replay settings set a
+        // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },
       // Capture performance / web vitals
@@ -46,8 +94,8 @@ export const initPostHog = () => {
       capture_pageview: "history_change",
       // Feature flags — load on init
       advanced_disable_feature_flags: false,
-      // Disable in local dev
-      disable_session_recording: CURRENT_ENVIRONMENT === "local",
+      // posthog-js 1.360.2 session-recording.js:63–66 checks this before loading.
+      disable_session_recording: !recordingEnabledByConfig() || replayBlocked,
       loaded: (ph) => {
         // Debug mode in non-production
         if (CURRENT_ENVIRONMENT !== "production") {
@@ -117,11 +165,18 @@ export const identifyPostHogUser = (userData = {}) => {
       Object.keys(setOnce).length ? setOnce : undefined,
     );
 
-    // Group: Organization (type 0)
+    // Group: Organization (type 0). A rename sets only display_name, so it
+    // wins over name, as on the backend (analytics/product_events.py).
     if (organization?.id) {
+      const previousOrganization = currentOrganizationGroup();
       posthog.group("organization", organization.id, {
-        name: organization.name || organization.display_name,
+        name: organization.display_name || organization.name,
       });
+      // The flags PostHog holds were computed without this organization
+      // until the reload group() schedules comes back.
+      if (previousOrganization !== organization.id) {
+        markOrganizationFlagsPending();
+      }
     }
 
     // Group: Workspace (type 1)
@@ -140,6 +195,7 @@ export const identifyPostHogUser = (userData = {}) => {
  */
 export const resetPostHogUser = () => {
   if (!initialized) return;
+  clearOrganizationFlagsPending();
   try {
     posthog.reset();
   } catch (error) {

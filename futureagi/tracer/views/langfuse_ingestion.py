@@ -18,8 +18,14 @@ from tracer.serializers.langfuse_ingestion import (
     LangfuseIngestionRequestSerializer,
     LangfuseIngestionResponseSerializer,
 )
-from tracer.utils.langfuse_upsert import parse_langfuse_timestamp, upsert_langfuse_trace
+from tracer.utils.langfuse_upsert import (
+    langfuse_pii_redaction_enabled,
+    parse_langfuse_timestamp,
+    redact_langfuse_traces,
+    upsert_langfuse_trace,
+)
 from tracer.utils.otel import get_or_create_project
+from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
 
@@ -231,6 +237,18 @@ class LangfuseIngestionView(APIView):
                     workspace_id=workspace_id,
                     user=user,
                 )
+            except PIIScrubError as exc:
+                # Raised before the first trace is written, so nothing of this
+                # request is stored. The error never carries a value; no traceback.
+                logger.warning("langfuse_ingestion_pii_scrub_failed", error=str(exc))
+                return Response(
+                    build_error_envelope(
+                        "PII redaction failed; nothing from this request was "
+                        "stored. Retry later.",
+                        status_code=503,
+                    ),
+                    status=503,
+                )
             except Exception as e:
                 logger.exception("langfuse_ingestion_processing_failed", error=str(e))
 
@@ -261,6 +279,7 @@ def _process_traces(
         trace_count=len(trace_bodies),
     )
 
+    assembled_traces: list[dict] = []
     for langfuse_trace_id, trace_body in trace_bodies.items():
         try:
             # Merge create + update events for the same observation ID so
@@ -269,18 +288,33 @@ def _process_traces(
                 observation_bodies.get(langfuse_trace_id, [])
             )
 
-            assembled = {
-                "id": trace_body["id"],
-                "name": trace_body.get("name"),
-                "input": trace_body.get("input"),
-                "output": trace_body.get("output"),
-                "metadata": trace_body.get("metadata"),
-                "tags": trace_body.get("tags"),
-                "userId": trace_body.get("userId"),
-                "sessionId": trace_body.get("sessionId"),
-                "observations": merged_obs,
-                "scores": score_bodies.get(langfuse_trace_id, []),
-            }
+            assembled_traces.append(
+                {
+                    "id": trace_body["id"],
+                    "name": trace_body.get("name"),
+                    "input": trace_body.get("input"),
+                    "output": trace_body.get("output"),
+                    "metadata": trace_body.get("metadata"),
+                    "tags": trace_body.get("tags"),
+                    "userId": trace_body.get("userId"),
+                    "sessionId": trace_body.get("sessionId"),
+                    "observations": merged_obs,
+                    "scores": score_bodies.get(langfuse_trace_id, []),
+                }
+            )
+        except Exception:
+            logger.exception(
+                "langfuse_ingestion_trace_failed",
+                trace_id=langfuse_trace_id,
+            )
+
+    # Redact every trace before the first one is stored: a scrub failure raises
+    # PIIScrubError and the request stores nothing.
+    if assembled_traces and langfuse_pii_redaction_enabled(project):
+        assembled_traces = redact_langfuse_traces(assembled_traces)
+
+    for assembled in assembled_traces:
+        try:
             upsert_langfuse_trace(
                 assembled_trace=assembled,
                 transformer=_transformer,
@@ -289,8 +323,11 @@ def _process_traces(
                 workspace=workspace,
                 org_id=org.id,
             )
-        except Exception:
-            logger.exception(
+        except Exception as exc:  # noqa: BLE001 - per-trace boundary, value-free log
+            # A failing trace skips only itself. The error type only, no
+            # traceback: the exception text can quote a value from the request.
+            logger.error(
                 "langfuse_ingestion_trace_failed",
-                trace_id=langfuse_trace_id,
+                trace_id=assembled["id"],
+                error_type=type(exc).__name__,
             )

@@ -27,8 +27,8 @@ export const TRANSCRIPT_NAME_CHARS =
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemNameMax;
 // What one import keeps of its sources, in characters (MAX_IMPORT_CHARS).
 export const MAX_IMPORT_KEPT_CHARS = 60_000;
-// How often the review asks again while the builder drafts.
-const DRAFTING_POLL_MS = 10_000;
+// How often drafting progress and open imports are polled while a batch runs.
+export const REVIEW_POLL_MS = 10_000;
 
 const importsPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/evidence-imports/", {
@@ -63,8 +63,21 @@ export const evidenceImportsKey = (envId) => [
   "harness-evidence-imports",
   envId,
 ];
-const refreshImports = (queryClient, envId) =>
+const refreshImports = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-error-feed", envId],
+  });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-error-feed-situations", envId],
+  });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-failing-cases", envId],
+  });
+  queryClient.invalidateQueries({
+    queryKey: ["harness-evidence-imported-sources", envId],
+  });
+};
 // Every import review of the environment: one import's change can move another's
 // cases, as a discard that makes another import's repeat the case to draft. A read
 // still under way is dropped first, since it answers from before the change.
@@ -90,6 +103,11 @@ export const createBody = ({
   selectedAllRows,
   roles,
   transcripts,
+  picks,
+  runId,
+  scenarioKeys,
+  variationsPerCase,
+  reproduce,
   production,
   goal,
   startingData,
@@ -101,6 +119,23 @@ export const createBody = ({
     suite: suite || undefined,
     tags: tags?.length ? tags : undefined,
   };
+  if (sourceKind === "error_feed")
+    return {
+      source_kind: sourceKind,
+      project_id: projectId,
+      picks,
+      reproduce,
+      ...settings,
+    };
+  if (sourceKind === "failing_case")
+    return {
+      source_kind: sourceKind,
+      run_id: runId,
+      scenario_keys: scenarioKeys,
+      variations_per_case: variationsPerCase,
+      reproduce,
+      ...settings,
+    };
   if (sourceKind === "transcript")
     return {
       source_kind: sourceKind,
@@ -133,10 +168,6 @@ export const createEvidenceImport = async (envId, body) => {
   if (isDesignEnvId(envId)) throw designNotSaved();
   return (await axios.post(importsPath(envId), createBody(body))).data;
 };
-
-/** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportApi>} */
-export const getEvidenceImport = async (envId, importId) =>
-  (await axios.get(importPath(envId, importId))).data;
 
 /** @returns {Promise<import("src/generated/api-contracts/api.schemas").EvidenceImportListItemApi[]>} */
 export const listEvidenceImports = async (envId) =>
@@ -188,25 +219,6 @@ export const expectedDraftsOf = (drafts) =>
     ]),
   );
 
-export const isEvidenceCaseWaiting = (one) => one?.status === "pending";
-export const isEvidenceCaseDrafted = (one) => one?.status === "drafted";
-
-// Read once, and again only while the builder drafts: the bundle re-reads
-// Observe and runs redaction, so a focus or remount must not ask for it.
-export function useEvidenceImport(envId, importId) {
-  return useQuery({
-    queryKey: evidenceImportKey(envId, importId),
-    queryFn: () => getEvidenceImport(envId, importId),
-    enabled: Boolean(envId && importId),
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-    refetchInterval: (query) =>
-      query.state.data?.drafting ? DRAFTING_POLL_MS : false,
-    retry: false,
-    meta: { errorHandled: true },
-  });
-}
-
 export function useCreateEvidenceImport() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -238,31 +250,9 @@ const isStaleReview = (error, status) =>
   status === 409 &&
   staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
 
+// The import and its review, which lives under the import's key.
 const refreshReview = (client, envId, importId) =>
-  client.invalidateQueries({
-    queryKey: evidenceImportKey(envId, importId),
-    exact: true,
-  });
-
-export function useDraftEvidenceCases(envId, importId) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    meta: { errorHandled: true },
-    mutationFn: (body) => draftEvidenceCases(envId, importId, body),
-    onError: (error) => {
-      const status = error?.statusCode ?? error?.response?.status;
-      if (status >= 400 && status < 500 && !isStaleReview(error, status))
-        return;
-      // The server may already be drafting. Read the review, not another POST.
-      return refreshReview(queryClient, envId, importId);
-    },
-    // The answer is the light review shape, not this cache's full import: read it again.
-    onSuccess: () => {
-      refreshReview(queryClient, envId, importId);
-      refreshImports(queryClient, envId);
-    },
-  });
-}
+  client.invalidateQueries({ queryKey: evidenceImportKey(envId, importId) });
 
 // The Draft settings step's second call: every case of a just-created import
 // is drafted, 20 at a time, in the background.
@@ -288,7 +278,9 @@ export function useAddEvidenceCases(envId, importId) {
   const pending = useRef(null);
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ caseIds, drafts }) => {
+    mutationFn: (
+      /** @type {{ caseIds: string[], drafts?: any }} */ { caseIds, drafts },
+    ) => {
       const expectedDrafts = expectedDraftsOf(drafts);
       const signature = JSON.stringify({ caseIds, expectedDrafts });
       if (pending.current?.signature !== signature) {
@@ -321,11 +313,18 @@ export function useAddEvidenceCases(envId, importId) {
 }
 
 // Read from what each import stores, so it is cheap to ask again.
+// Poll while any import is still drafting so the Scenarios bar reflects
+// completion or blocks without waiting for a tab switch or reload.
 export function useEvidenceImports(envId) {
   return useQuery({
     queryKey: evidenceImportsKey(envId),
     queryFn: () => listEvidenceImports(envId),
     enabled: Boolean(envId),
+    refetchInterval: (query) =>
+      Array.isArray(query.state.data) &&
+      query.state.data.some((item) => item.status === "drafting")
+        ? REVIEW_POLL_MS
+        : false,
     meta: { errorHandled: true },
   });
 }

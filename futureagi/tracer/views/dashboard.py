@@ -109,6 +109,7 @@ from tracer.services.clickhouse.query_builders.dataset_dashboard import (
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     ERROR_RATE_MERGE_EXPRESSION,
     hourly_aggregate_state_source,
+    trace_count_state_source,
 )
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
     _STRING_DIMENSION_METRICS,
@@ -174,6 +175,9 @@ from tracer.services.exact_aggregation_cache import (
     read_or_schedule_exact_snapshot,
 )
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.simulation_recordings import (
+    request_organization as recording_organization,
+)
 from tracer.utils.helper import get_annotation_labels_by_project
 from tracer.utils.property_registry import (
     names_a_stored_definition,
@@ -233,6 +237,9 @@ def _read_property_catalog_value_page(request, query_params, *, deadline):
     return PropertyCatalogValueReader(
         catalog_database=settings.PROPERTY_CATALOG_DATABASE,
         deadline=deadline,
+        # A value holding a URL is served only where one of its source traces
+        # keeps its recordings, decided in the request's organization.
+        organization=recording_organization(request),
     ).read_page(
         scope=scope,
         query={
@@ -1834,13 +1841,14 @@ def _read_dashboard_rollup_fast_path(
                     "LIMIT %(result_limit)s"
                 )
             elif source == "trace_count_rollup":
+                # Same window split as the span states: whole hours from the
+                # rollup, partial edge hours from raw root spans, so both
+                # sources of one widget cover the same [start, end).
+                from_clause = trace_count_state_source("project_id IN %(project_ids)s")
                 query = (
                     f"SELECT {bucket_fn}(hour) AS time_bucket,\n"
                     f"       {select_values}\n"
-                    "FROM trace_count_rollup\n"
-                    "PREWHERE project_id IN %(project_ids)s\n"
-                    "WHERE hour >= %(start_date)s\n"
-                    "  AND hour < %(end_date)s\n"
+                    f"FROM {from_clause}\n"
                     "GROUP BY time_bucket\n"
                     "ORDER BY time_bucket\n"
                     "LIMIT %(result_limit)s"
@@ -2405,7 +2413,20 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
     lookup_value_regex = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
     def get_queryset(self):
-        return super().get_queryset().select_related("created_by", "updated_by")
+        # Dashboards always live in a workspace, so a request without one
+        # sees none, and every lookup stays inside the caller's organization.
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is None:
+            return Dashboard.objects.none()
+        organization = (
+            getattr(self.request, "organization", None) or workspace.organization
+        )
+        return (
+            super()
+            .get_queryset()
+            .filter(workspace__organization=organization)
+            .select_related("created_by", "updated_by")
+        )
 
     def get_serializer_class(self):
         if self.action == "retrieve":
@@ -2745,6 +2766,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Dashboard query could not be completed")
+
+    # This POST only reads chart data, so read-only roles may run it; every
+    # other dashboard write still requires workspace write access.
+    query._read_query_post = True  # type: ignore[attr-defined]  # set on the decorated action, read by the write check
 
     # ------------------------------------------------------------------
     # Unified metrics endpoint — all sources, no workflow selector
@@ -3088,6 +3113,12 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Return dataset metrics in the old grouped format."""
         try:
             workspace = request.workspace
+            # A request can resolve an organization without a workspace. The
+            # workspace filters below then match rows with no workspace, so
+            # each read also filters on the caller's organization.
+            organization = getattr(request, "organization", None) or getattr(
+                workspace, "organization", None
+            )
 
             system_metrics = [
                 {
@@ -3128,6 +3159,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 },
             ]
 
+            if organization is None:
+                return self._gm.success_response(
+                    {
+                        "system_metrics": system_metrics,
+                        "eval_metrics": [],
+                        "annotation_metrics": [],
+                        "custom_columns": [],
+                    }
+                )
+
             from model_hub.models.develop_annotations import AnnotationsLabels
             from model_hub.models.develop_dataset import Column
             from model_hub.models.evals_metric import UserEvalMetric
@@ -3136,6 +3177,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 deadline,
                 lambda: list(
                     UserEvalMetric.no_workspace_objects.filter(
+                        dataset__organization=organization,
                         dataset__workspace=workspace,
                     )
                     .select_related("template")
@@ -3169,6 +3211,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 deadline,
                 lambda: list(
                     AnnotationsLabels.no_workspace_objects.filter(
+                        organization=organization,
                         workspace=workspace,
                     )
                     .order_by("name", "id")
@@ -3188,6 +3231,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 deadline,
                 lambda: list(
                     Column.no_workspace_objects.filter(
+                        dataset__organization=organization,
                         dataset__workspace=workspace,
                         dataset__deleted=False,
                         data_type__in=["float", "integer", "boolean"],
@@ -3429,11 +3473,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             ]
             # This is a successful page of observed suggestions, not a claim
             # that every historical value or current source type was indexed.
+            # A page that left out a value holding a URL whose verdict was not
+            # reached reads as degraded; a value its verdict withholds is left
+            # out with no mark.
+            complete = catalog_page.complete is True
             return self._gm.success_response(
                 {
                     "values": values,
-                    "query_complete": True,
-                    "query_status": "complete",
+                    "query_complete": complete,
+                    "query_status": "complete" if complete else "degraded",
+                    **({} if complete else {"query_error_code": "query_failed"}),
                     "query_exact": False,
                     "query_count": catalog_page.query_count,
                     "has_more": catalog_page.has_more,
@@ -5041,6 +5090,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             )
                             selector = AttributeReadSelector(
                                 typed_only=True,
+                                organization=recording_organization(request),
                                 json_attribute_mode="arrays",
                                 wall_timeout_ms=filter_value_deadline.remaining_ms(
                                     ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS
@@ -5279,6 +5329,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         if value_selector is None:
                             value_selector = AttributeReadSelector(
                                 typed_only=True,
+                                organization=recording_organization(request),
                                 json_attribute_mode="arrays",
                                 wall_timeout_ms=filter_value_deadline.remaining_ms(
                                     ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS
@@ -5391,6 +5442,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
                     selector = AttributeReadSelector(
                         typed_only=True,
+                        organization=recording_organization(request),
                         json_attribute_mode="arrays",
                         now=datetime.now(UTC),
                         wall_timeout_ms=filter_value_deadline.remaining_ms(
@@ -5946,7 +5998,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Return an exact finite value page for a simulation property."""
         try:
             if metric_type == "eval_metric":
-                from simulate.models import SimulateEvalConfig
+                from simulate.models import AgentDefinition, SimulateEvalConfig
+                from simulate.services.voice_binding import workspace_scope_q
 
                 property_kind = query_params.get("_property_kind")
 
@@ -5957,7 +6010,11 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         run_test__deleted=False,
                         run_test__agent_definition_id__isnull=False,
                         run_test__agent_definition__organization_id=request.workspace.organization_id,
-                        run_test__agent_definition__workspace=request.workspace,
+                        run_test__agent_definition_id__in=AgentDefinition.no_workspace_objects.filter(
+                            workspace_scope_q(
+                                request.workspace, request.workspace.organization_id
+                            )
+                        ).values("id"),
                         run_test__agent_definition__deleted=False,
                         eval_template__deleted=False,
                         deleted=False,
@@ -6111,9 +6168,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
     def simulation_agents(self, request):
         """Return simulation agents with their observability project links."""
         from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.voice_binding import workspace_scope_q
 
-        agents = AgentDefinition.objects.filter(
-            workspace=request.workspace,
+        # Without a workspace the filter below would match rows with no
+        # workspace in any organization, so return an empty list instead.
+        if getattr(request, "workspace", None) is None:
+            return self._gm.success_response({"agents": []})
+
+        agents = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(request.workspace, request.workspace.organization_id),
+            organization=request.organization,
             deleted=False,
         ).select_related(
             "observability_provider",
@@ -6425,8 +6489,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         if trace_metrics:
             # Do not reuse the previous uncollapsed physical-window results.
             # The worker receives this same identity; no cache TTL is relaxed.
+            # v3: eval breakdown labels join on the eval row's recorded
+            # project and trace id, so v2 snapshots are not served.
             cache_identity["trace_snapshot_semantics"] = (
-                "physical-latest-complete-series-v2"
+                "physical-latest-complete-series-v3"
             )
 
         def _schedule_heavy_dashboard_read():
@@ -6891,6 +6957,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Dashboard query could not be completed")
+
+    # Running a saved widget's query only reads chart data, so read-only roles
+    # may run it; changing the widget still requires workspace write access.
+    execute_query._read_query_post = True
 
     @bounded_dashboard_action_request(resource="dashboard_widget_preview")
     @validated_request(

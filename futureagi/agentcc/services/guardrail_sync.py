@@ -76,6 +76,13 @@ def sync_guardrail_policies(org, user=None, *, push=True):
         # explicit user saves from the org config UI should create new versions.
         active_config.guardrails = merged_guardrails
         active_config.save(update_fields=["guardrails", "updated_at"])
+        if push:
+            # Checked as every other org-config save is, before the commit, so
+            # a config the gateway cannot take is not kept. A caller passing
+            # push=False validates the config itself after further changes.
+            from agentcc.services.config_push import validate_org_config
+
+            validate_org_config(active_config)
 
     # Push to gateway
     from agentcc.services.config_push import push_org_config

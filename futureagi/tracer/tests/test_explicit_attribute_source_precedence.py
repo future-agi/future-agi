@@ -83,6 +83,8 @@ _CALLER_SCOPE = {
     "project_id": PROJECT,
     "start_date": datetime(2026, 9, 1),
     "end_date": datetime(2026, 9, 5),
+    "snapshot_start_date": datetime(2026, 9, 1),
+    "snapshot_end_date": datetime(2026, 9, 5),
 }
 
 

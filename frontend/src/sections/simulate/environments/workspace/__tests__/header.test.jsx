@@ -512,6 +512,14 @@ describe("WorkspaceHeader", () => {
     onFork: vi.fn(),
   };
 
+  it("leaves trials to the run plan where runs open it", () => {
+    const { unmount } = render(withRouter(<WorkspaceHeader {...baseProps} />));
+    expect(screen.getByText(/Repeats: 1/)).toBeInTheDocument();
+    unmount();
+    render(withRouter(<WorkspaceHeader {...baseProps} trialsInPlan />));
+    expect(screen.queryByText(/Repeats/)).toBeNull();
+  });
+
   it("hides the overflow menu when locked", () => {
     render(withRouter(<WorkspaceHeader {...baseProps} locked />));
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
@@ -790,6 +798,18 @@ describe("VersionBar", () => {
     );
     expect(screen.getByText("being built")).toBeInTheDocument();
     expect(screen.queryByText("before versioning")).toBeNull();
+  });
+
+  it("shows the target building scenario count from env.counts while building", () => {
+    versionsResponse.current = { agent: [], environment: [], suite: [] };
+    render(
+      <VersionBar
+        env={{ ...VERSIONED_ENV, counts: { scenarios: 30 } }}
+        envState={{ scenarios: [] }}
+        building
+      />,
+    );
+    expect(screen.getByText("Building 30 scenarios")).toBeInTheDocument();
   });
 
   it("says none, not before versioning, when there is no default agent", () => {

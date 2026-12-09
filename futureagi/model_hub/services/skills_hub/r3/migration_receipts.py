@@ -17,6 +17,7 @@ from django.db.models import Q
 from model_hub.models.skills_hub import HubSkill, HubSkillDraft, HubSkillVersion
 from model_hub.models.skills_hub_r3 import HubSkillIntakePlan, HubSkillMigrationReceipt
 from model_hub.selectors.skills_hub_v12 import get_resource
+from model_hub.services.skills_hub import limits
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.packages import (
     build_zip,
@@ -462,9 +463,14 @@ def preview_langfuse_export(
             "Use the versioned langfuse-skills-v1 exchange format.",
             status=400,
         )
-    if not isinstance(export["skills"], list) or not 1 <= len(export["skills"]) <= 50:
+    if (
+        not isinstance(export["skills"], list)
+        or not 1 <= len(export["skills"]) <= limits.MAX_IMPORT_SKILLS
+    ):
         raise SkillsHubError(
-            "payload_too_large", "Supply 1–50 skill packages.", status=413
+            "payload_too_large",
+            f"Supply 1–{limits.MAX_IMPORT_SKILLS} skill packages.",
+            status=413,
         )
     uploads: list[tuple[str, bytes]] = []
     sources: list[dict] = []
@@ -497,8 +503,8 @@ def preview_langfuse_export(
                 status=409,
             )
         sources.append(source)
-        # A ZIP per package preserves the upload's aggregate 1000-entry and 20 MiB
-        # ceilings instead of treating a 15-package library as 200 loose files.
+        # A ZIP per package preserves the upload's aggregate entry and uncompressed
+        # ceilings instead of treating a 15-package library as loose files.
         import io
         import zipfile
 
@@ -507,19 +513,26 @@ def preview_langfuse_export(
             for file in item["files"]:
                 raw = file["content"].encode("utf-8")
                 total += len(raw)
-                if total > 20 * 1024 * 1024:
+                if total > limits.MAX_UNZIPPED_BYTES:
                     raise SkillsHubError(
                         "payload_too_large",
-                        "Keep the export within 20 MiB.",
+                        "Keep the export within "
+                        f"{limits.format_bytes(limits.MAX_UNZIPPED_BYTES)}.",
                         status=413,
                     )
                 archive.writestr(file["path"], raw)
         uploads.append((f"package-{index}.zip", buffer.getvalue()))
-    parsed = parse_upload(uploads)
+    # These ZIPs are built here from packages already checked against the
+    # version bound above, so the uploaded-ZIP bound does not apply to them: a
+    # full-size version plus ZIP framing may exceed SKILLS_MAX_ZIP_BYTES.
+    parsed = parse_upload(uploads, server_built=True)
     identities = {}
     for bundle in parsed["bundles"]:
         index = int(bundle["filename"].removeprefix("package-").removesuffix(".zip"))
         identities[bundle["key"]] = sources[index]
     return preview_import(
-        principal=principal, uploads=uploads, source_identities=identities
+        principal=principal,
+        uploads=uploads,
+        source_identities=identities,
+        server_built=True,
     )

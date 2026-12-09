@@ -212,81 +212,116 @@ def outcome_fields(
     }
 
 
+def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
+    """Each receipt's call outcome and graded outcome, as run tallies read them.
+
+    Annotate both by name, in this order (``outcome`` reads ``call_outcome``):
+    ``.annotate(call_outcome=call_outcome, outcome=outcome)``. Named keywords let
+    the type checker see the annotated fields.
+    """
+    return (
+        # A receipt with no execution (a registration's own call) reads its
+        # registration's call.
+        Coalesce(
+            KeyTextTransform(
+                "harness_outcome_status", "execution__call_execution__call_metadata"
+            ),
+            KeyTextTransform(
+                "harness_outcome_status", "scenario__call_execution__call_metadata"
+            ),
+            Value(""),
+            output_field=CharField(),
+        ),
+        # A call the user stopped is its own count, never an error; a skipped
+        # scenario stays skipped.
+        Case(
+            When(
+                (
+                    Q(execution__call_execution__status__in=CANCELLED_CALL_STATUSES)
+                    | Q(
+                        execution__isnull=True,
+                        scenario__call_execution__status__in=CANCELLED_CALL_STATUSES,
+                    )
+                )
+                & ~Q(status__in=SKIPPED_HARNESS_STATUSES),
+                then=Value("cancelled"),
+            ),
+            # An errored receipt explicitly attributed to the agent is a failed
+            # verdict. Other errors are infrastructure health data and remain
+            # errored, outside the pass-rate base.
+            When(
+                status="errored",
+                body__failure__domain="agent",
+                then=Value("failed"),
+            ),
+            # Ingestion keeps the sealed status even when grading the call finds an
+            # environment fault.
+            When(
+                Q(status__in=("passed", "failed"), call_outcome__in=HARNESS_ERROR)
+                & (
+                    Q(body__failure__domain__isnull=True)
+                    | ~Q(body__failure__domain="agent")
+                ),
+                then=Value("errored"),
+            ),
+            # A failed receipt its call has no score for (only checks its proof
+            # never verified failed) is not the agent's failure: counted with the
+            # no-score calls, outside the pass rate.
+            When(
+                Q(status="failed") & Q(call_outcome=NO_SCORE),
+                then=Value(NO_SCORE),
+            ),
+            default=F("status"),
+            output_field=CharField(),
+        ),
+    )
+
+
+def graded_receipt_outcome(outcome: str, call_outcome: str) -> str:
+    """One receipt's outcome as ``receipt_counts`` counts it.
+
+    ``outcome`` and ``call_outcome`` come from ``receipt_outcome_expressions``. A
+    passed receipt whose call has no score is counted as no score, not passed.
+    """
+    if outcome == "passed" and call_outcome == NO_SCORE:
+        return NO_SCORE
+    return outcome
+
+
 def receipt_outcome_counts(
     job_ids: Iterable[uuid.UUID],
+    *,
+    jobs: Iterable[HostedHarnessJob] | None = None,
 ) -> dict[uuid.UUID, ReceiptTally]:
     """Each job's receipts counted by status, and how many of each belong to a call with no score.
 
     A call the user stopped counts as cancelled, receipt or not. Soft-deleted calls are not counted. ``job_ids`` must
     already be scoped to the caller."""
-    job_ids = list(job_ids)
+    job_list = list(jobs) if jobs is not None else None
+    job_ids = [job.pk for job in job_list] if job_list is not None else list(job_ids)
     tallies: dict[uuid.UUID, ReceiptTally] = {}
     if not job_ids:
         return tallies
     from simulate.services.hosted_harness import current_receipt_filter
 
     current = Q(pk__in=[])
-    for job in HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids).only(
-        "id", "current_attempt_number", "payload"
-    ):
+    job_rows = (
+        job_list
+        if job_list is not None
+        else HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids).only(
+            "id", "current_attempt_number", "payload"
+        )
+    )
+    for job in job_rows:
         current |= Q(job_id=job.pk) & current_receipt_filter(job)
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
         execution__isnull=True, scenario__call_execution__deleted=True
     )
+    call_outcome, outcome = receipt_outcome_expressions()
     for row in (
         HostedHarnessReceipt.no_workspace_objects.filter(current)
         .exclude(receipt_of_deleted_call)
-        .annotate(
-            # A receipt with no execution (a registration's own call) reads its registration's call.
-            call_outcome=Coalesce(
-                KeyTextTransform(
-                    "harness_outcome_status", "execution__call_execution__call_metadata"
-                ),
-                KeyTextTransform(
-                    "harness_outcome_status", "scenario__call_execution__call_metadata"
-                ),
-                Value(""),
-                output_field=CharField(),
-            ),
-            # A call the user stopped is its own count, never an error; a skipped scenario stays skipped.
-            outcome=Case(
-                When(
-                    (
-                        Q(execution__call_execution__status__in=CANCELLED_CALL_STATUSES)
-                        | Q(
-                            execution__isnull=True,
-                            scenario__call_execution__status__in=CANCELLED_CALL_STATUSES,
-                        )
-                    )
-                    & ~Q(status__in=SKIPPED_HARNESS_STATUSES),
-                    then=Value("cancelled"),
-                ),
-                # An errored receipt explicitly attributed to the agent is a failed verdict. Other errors are
-                # infrastructure health data and remain errored, outside the pass-rate base.
-                When(
-                    status="errored",
-                    body__failure__domain="agent",
-                    then=Value("failed"),
-                ),
-                # Ingestion keeps the sealed status even when grading the call finds an environment fault.
-                When(
-                    Q(status__in=("passed", "failed"), call_outcome__in=HARNESS_ERROR)
-                    & (
-                        Q(body__failure__domain__isnull=True)
-                        | ~Q(body__failure__domain="agent")
-                    ),
-                    then=Value("errored"),
-                ),
-                # A failed receipt its call has no score for (only checks its proof never verified failed) is not the
-                # agent's failure: counted with the no-score calls, outside the pass rate.
-                When(
-                    Q(status="failed") & Q(call_outcome=NO_SCORE),
-                    then=Value(NO_SCORE),
-                ),
-                default=F("status"),
-                output_field=CharField(),
-            ),
-        )
+        .annotate(call_outcome=call_outcome, outcome=outcome)
         .values("job_id", "outcome", "call_outcome")
         .annotate(count=Count("id"))
         .order_by()

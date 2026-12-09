@@ -20,6 +20,7 @@ import PropTypes from "prop-types";
 const STATUS_OPTIONS = [
   { value: "", label: "All Statuses" },
   { value: "escalating", label: "Escalating" },
+  { value: "reopened", label: "Reopened" },
   { value: "acknowledged", label: "Acknowledged" },
   { value: "for_review", label: "For review" },
   { value: "resolved", label: "Resolved" },

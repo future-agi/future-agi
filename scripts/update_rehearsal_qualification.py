@@ -316,6 +316,14 @@ print(json.dumps({'postgres':schema}))
             p.equal(self.corpus['source_witnesses_rechecked'], self.corpus['source_witnesses'],
                     'source witnesses changed before snapshot')
             self.observe_source()
+            p.need(hasattr(self, 'reference_registry'), 'pre-start reference scope not measured')
+            tables_before_backup = [self.measure_reference_table(entry) for entry in self.reference_registry]
+            # Identity and row count must match the seed-time measurement. Bytes can move
+            # without a write (merges, vacuum), so they are recorded, not compared.
+            counted = ('engine', 'table', 'rows')
+            p.equal([{k: t[k] for k in counted} for t in tables_before_backup],
+                    [{k: t[k] for k in counted} for t in self.sink.reference],
+                    'reference tables changed before backup')
         identity = TargetIdentity(self.target_version, p.manifest_hash(self.target))
         with self.locks():
             state = self.store.read_state()
@@ -341,7 +349,7 @@ print(json.dumps({'postgres':schema}))
                                             operation_seconds=time.monotonic() - started, helper_seconds=helpers)})
         self.corpus['large_volume_reference'] = dict(snapshot_generation=p.sha(p.canonical_json(snapshot)),
             registry_sha256=p.sha(p.read_bytes(p.ROOT/'deploy/update/high-volume-tables.json', p.MAX_EVIDENCE_BYTES)),
-            reference_rows=p.REFERENCE_ROWS, tables=copy.deepcopy(self.sink.reference))
+            reference_rows=p.REFERENCE_ROWS, tables=tables_before_backup)
         self._primary_sealed = True
 
     @contextmanager
@@ -605,13 +613,16 @@ print(json.dumps({'postgres':schema}))
         self._remember_resources()
 
     def restore_assertions(self, suite):
+        self.check(suite, 'shipping_restore', lambda: p.need(self.engine.automatic_outcome == 'restored' and
+            self.ledger.phase == 'restored', 'shipping recovery did not reach restored'))
+        # source_ready verifies the restored source once; its closing
+        # observe_source re-captures self.binding, so same_volume_objects below
+        # compares the restored binding, not one captured before recovery.
+        self.check(suite, 'source_ready', self.assert_restored_source_ready)
         self.check(suite, 'same_volume_objects', lambda: p.equal(
             {key: json.loads(self.binding.raw)[key] for key in ('volumes', 'volume_root_ids')},
             {key: self._primary_snapshot['binding'][key] for key in ('volumes', 'volume_root_ids')},
             'restore replaced original volume objects or roots'))
-        self.check(suite, 'shipping_restore', lambda: p.need(self.engine.automatic_outcome == 'restored' and
-            self.ledger.phase == 'restored', 'shipping recovery did not reach restored'))
-        self.check(suite, 'source_ready', self.assert_restored_source_ready)
         self.check(suite, 'source_migrations_exact', lambda: p.equal(
             ProductHarness.migration_inventory(self), self._source_migrations, 'source migrations not restored'))
         self.check(suite, 'candidate_only_absent', lambda: p.need(self.witnesses.assert_absent('target') is True,
@@ -640,7 +651,8 @@ print(json.dumps({'postgres':schema}))
         self.check('interruption_restore', 'fresh_recovery_process', lambda: p.need(
             all(row['killed_pid'] != row['recovery_pid'] for row in cases), 'recovery reused killed process'))
         self.check('interruption_restore', 'durable_boundaries', lambda: validate_interruption_results(cases))
-        self.verify_restored_source()
+        # restore_assertions verifies the restored source exactly once
+        # (source_ready) before it compares the binding.
         with self.locks():
             self.restore_assertions('interruption_restore')
 

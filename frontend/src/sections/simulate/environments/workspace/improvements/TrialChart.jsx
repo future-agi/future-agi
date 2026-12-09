@@ -48,16 +48,18 @@ export default function TrialChart({ candidates, finished = false }) {
   const ink = theme.palette.text.primary;
   const paper = theme.palette.background.paper;
   const sub = theme.palette.text.disabled;
+  const winners = trials.filter((c) => c.outcome === "winner");
   const pick =
-    trials.find((c) => c.outcome === "winner") ||
-    (!finished && trials[rates.indexOf(best)]);
+    winners[winners.length - 1] || (!finished && trials[rates.indexOf(best)]);
   const gain = pick && pts(pick.verdict.target_pass_rate);
   const versus = gain
     ? `${gain > 0 ? "▲" : "▼"} ${Math.abs(gain)} pts vs the agent before the change`
     : "· no change from the agent before the change";
-  const lead = pick && `pass rate on the target scenarios · Candidate ${pick.attempt} · ${
-    pick.outcome === "winner" ? "winner" : "best so far"
-  } ${versus}, on the same scenarios`;
+  const lead =
+    pick &&
+    `pass rate on the target scenarios · Candidate ${pick.attempt} · ${
+      pick.outcome === "winner" ? "winner" : "best so far"
+    } ${versus}, on the same scenarios`;
   return (
     <Box
       sx={{
@@ -85,7 +87,7 @@ export default function TrialChart({ candidates, finished = false }) {
             {pct(pick.verdict.target_pass_rate[1])}
             <Box
               component="span"
-              sx={{ typography: "s2", color: "text.subtitle", ml: 0.25 }}
+              sx={{ typography: "s2", color: "text.subtitle" }}
             >
               %
             </Box>

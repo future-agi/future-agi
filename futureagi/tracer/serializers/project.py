@@ -62,11 +62,28 @@ class ProjectSerializer(serializers.ModelSerializer):
         read_only_fields = ["organization", "workspace"]
 
 
+class LinkedAgentRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
 class ProjectDetailResultSerializer(ProjectSerializer):
     sampling_rate = serializers.FloatField()
+    linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
+    has_traces = serializers.BooleanField(required=False, allow_null=True)
 
     class Meta(ProjectSerializer.Meta):
-        fields = ProjectSerializer.Meta.fields + ["sampling_rate"]
+        fields = ProjectSerializer.Meta.fields + [
+            "sampling_rate",
+            "linked_agent",
+            "has_traces",
+        ]
+
+
+class ProjectDetailQuerySerializer(StrictInputSerializer):
+    """Query contract for ``GET /tracer/project/{id}/``."""
+
+    include_has_traces = serializers.BooleanField(required=False, default=False)
 
 
 class ProjectDetailResponseSerializer(serializers.Serializer):
@@ -113,6 +130,7 @@ class ProjectListItemSerializer(serializers.Serializer):
     run_count = serializers.IntegerField(min_value=0)
     issues = serializers.IntegerField(min_value=0)
     tags = serializers.ListField(child=serializers.CharField())
+    linked_agent = LinkedAgentRefSerializer(required=False, allow_null=True)
 
 
 class ProjectListResultSerializer(serializers.Serializer):

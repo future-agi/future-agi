@@ -252,10 +252,41 @@ def _active_read_columns() -> tuple[str, ...]:
     )
 
 
-def _active_select_sql(include_heavy: bool) -> str:
-    if is_trajectory_store_read_enabled():
-        return _TRAJECTORY_SELECT_SQL if include_heavy else _TRAJECTORY_LEAN_SELECT_SQL
-    return _SELECT_SQL if include_heavy else _LEAN_SELECT_SQL
+def _active_select_sql(
+    include_heavy: bool,
+    *,
+    include_simulation_mark: bool = False,
+) -> str:
+    if include_heavy:
+        return (
+            _TRAJECTORY_SELECT_SQL
+            if is_trajectory_store_read_enabled()
+            else _SELECT_SQL
+        )
+    if not include_simulation_mark:
+        return (
+            _TRAJECTORY_LEAN_SELECT_SQL
+            if is_trajectory_store_read_enabled()
+            else _LEAN_SELECT_SQL
+        )
+    from tracer.services.simulation_visibility import (
+        RESOURCE_MARK_KEY,
+        SIMULATION_ORIGIN_VALUE,
+        resource_mark_sql,
+    )
+
+    sim_resource_expr = (
+        f"if({resource_mark_sql(schema='v2')}, "
+        f"'{{\"{RESOURCE_MARK_KEY}\":\"{SIMULATION_ORIGIN_VALUE}\"}}', '') "
+        "AS resource_attrs"
+    )
+    cols = _active_read_columns()
+    return ", ".join(
+        sim_resource_expr
+        if col == "toJSONString(resource_attrs) AS resource_attrs"
+        else ("''" if col in _HEAVY_COLUMNS else col)
+        for col in cols
+    )
 
 
 # ClickHouse 25.3 turns skip indexes OFF under FINAL by default. A trace-id-keyed
@@ -1223,15 +1254,18 @@ class CHSpanReader:
         return {str(sid): str(pid) for sid, pid in rows}
 
     # ─── One trace's curated fields (the `traces` store the list endpoints read)
-    def get_trace_row(
-        self, trace_id: str, *, project_id: str | None = None
-    ) -> dict | None:
-        """Read one trace's curated fields from the CH ``traces`` table by id."""
-        where = ["id = %(tid)s", "is_deleted = 0"]
-        params: dict[str, Any] = {"tid": str(trace_id)}
-        if project_id:
-            where.append("project_id = %(pid)s")
-            params["pid"] = str(project_id)
+    def get_trace_row(self, trace_id: str, *, project_id: str) -> dict | None:
+        """Read one trace's curated fields from the CH ``traces`` table by
+        (project, id).
+
+        ``project_id`` is required: a trace id can be held by several projects
+        and organizations, so an id-only read could return another tenant's
+        row. A missing (``None`` / empty) project reads nothing and returns
+        ``None``."""
+        if not project_id:
+            return None
+        where = ["id = %(tid)s", "is_deleted = 0", "project_id = %(pid)s"]
+        params: dict[str, Any] = {"tid": str(trace_id), "pid": str(project_id)}
         keys = (
             "id",
             "project_id",
@@ -1433,6 +1467,7 @@ class CHSpanReader:
         project_id: str | None = None,
         project_ids: Iterable[str] | None = None,
         include_heavy: bool = True,
+        include_simulation_mark: bool = False,
         limit: int | None = None,
     ) -> list[CHSpan]:
         """Equivalent to ObservationSpan.objects.filter(trace_id__in=trace_ids).
@@ -1471,7 +1506,10 @@ class CHSpanReader:
             params["pids"] = pids
         if limit is not None:
             params["limit"] = int(limit)
-        select = _active_select_sql(include_heavy)
+        select = _active_select_sql(
+            include_heavy,
+            include_simulation_mark=include_simulation_mark,
+        )
         rows = self._client.query(
             f"SELECT {select} FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
@@ -2962,13 +3000,28 @@ class CHSpanReader:
         """
         if lower > upper:
             return []
+        from tracer.services.simulation_visibility import (
+            marked_row_sql,
+            unmarked_row_sql,
+        )
+
         start_floor = lower - self._CANDIDATE_START_FLOOR
+        unmarked_sql = unmarked_row_sql(map_column="attrs_string")
+        marked_sql = marked_row_sql(map_column="attrs_string")
         rows = self._client.query(
             "SELECT toString(trace_id) AS tid, min(created_at) AS ca FROM spans "
             "WHERE project_id = %(p)s AND parent_span_id = '' "
             "  AND is_deleted = 0 "
+            f"  AND {unmarked_sql} "
             "  AND start_time >= %(start_floor)s "
             "  AND created_at >= %(lower)s AND created_at <= %(upper)s "
+            "  AND trace_id NOT IN ("
+            "      SELECT DISTINCT trace_id FROM spans "
+            "      WHERE project_id = %(p)s "
+            "        AND is_deleted = 0 "
+            "        AND start_time >= %(start_floor)s "
+            f"        AND {marked_sql}"
+            "  ) "
             "GROUP BY tid",
             parameters={
                 "p": str(project_id),
@@ -3912,6 +3965,76 @@ class CHSpanReader:
             scope=_ReadScope.of(project_id=project_id, project_ids=pids),
         )
         return {span.trace_id: span for span in hydrated}
+
+    @staticmethod
+    def trace_spans_query(
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        columns: list[str],
+        per_trace_limit: int,
+    ) -> tuple[str, dict[str, Any], dict[str, Any]]:
+        """The statement that reads every span of the given traces, ``columns``
+        only, for a caller that runs it on its own executor under its own read
+        deadline and settings (the span list's recording gate), or on this
+        reader (``trace_spans``).
+
+        ``columns`` (CHSpan field names, ``trace_id`` among them) are resolved
+        through the projection allowlist as ``list_root_spans_by_trace_ids``
+        resolves them, and each row comes back under the output names of
+        ``_READ_COLUMNS`` (the field names, but ``project_id_str`` and the
+        other ``_str`` ids). At most ``per_trace_limit`` spans of each trace
+        are read, the earliest by (start_time, id), so a caller can tell a
+        trace over its bound. The rows are not hydrated from
+        ``trajectory_items``.
+
+        Returns ``(sql, params, settings)``: ``settings`` are the ones this
+        FINAL read needs, to merge over the caller's, its own result row
+        limit among them (``max_result_rows``: ``per_trace_limit`` rows for
+        each trace id given), so a caller's smaller limit on the rows of one
+        result never cuts this read short. ``project_id`` is required
+        (``UnscopedSpanReadError`` otherwise): a trace id can be held by
+        several projects and organizations.
+        """
+        _require_scope("trace_spans_query", project_id=project_id)
+        if not trace_ids:
+            raise ValueError("trace_ids must name at least one trace")
+        if "trace_id" not in columns:
+            raise ValueError("columns must include 'trace_id' — it keys the result")
+        select = _named_select(True, _projection_columns(list(columns)))
+        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
+        sql = (
+            f"SELECT {select} FROM spans FINAL "
+            "WHERE trace_id IN %(tids)s AND spans.project_id = %(pid)s "
+            "ORDER BY trace_id, start_time, id "
+            f"LIMIT {int(per_trace_limit)} BY trace_id"
+        )
+        params = {"tids": tuple(trace_ids), "pid": str(project_id)}
+        settings = {
+            **_FINAL_SKIP_INDEX_SETTINGS,
+            "max_result_rows": len(trace_ids) * int(per_trace_limit),
+        }
+        return sql, params, settings
+
+    def trace_spans(
+        self,
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        columns: list[str],
+        per_trace_limit: int,
+    ) -> list[dict[str, Any]]:
+        """``trace_spans_query`` run on this reader: each span read as a dict
+        of ``columns``, in the order read, not hydrated from
+        ``trajectory_items``."""
+        sql, params, settings = self.trace_spans_query(
+            trace_ids,
+            project_id=project_id,
+            columns=columns,
+            per_trace_limit=per_trace_limit,
+        )
+        rows = self._client.query(sql, parameters=params, settings=settings)
+        return [_row_to_dict(list(columns), row) for row in rows.result_rows]
 
     def aggregate_by_session_ids(
         self,

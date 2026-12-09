@@ -86,7 +86,18 @@ jobs:
         working-directory: agentcc-gateway
         run: go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/...
 
+      - name: Pull pinned BuildKit image (mirror, then Docker Hub)
+        uses: ./.github/actions/pull-pinned-buildkit
+
       - uses: docker/setup-buildx-action@v3
+        with:
+          # The pinned BuildKit image, from the local tag the step above set.
+          # docker.io base images try mirror.gcr.io first, then Docker Hub.
+          driver-opts: |
+            image=localhost/fagi-buildkit:v0.35.1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       - name: Build gateway image
         uses: docker/build-push-action@v5

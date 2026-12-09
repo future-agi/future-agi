@@ -11,9 +11,9 @@ import { authInitScript } from '../../lib/auth';
 // useDashboards posts widget reads to QUERY and adds `?refresh=true` only for a manual Refresh.
 const QUERY = '/tracer/dashboard/query/';
 const UI_READY = 60_000; // SPA boot + dashboard detail + each widget's own read.
-const PRESET_DEBOUNCE_MS = 500; // Three trusted clicks must be delivered inside this window.
+const PRESET_DEBOUNCE_MS = 500; // The preset debounce; Done's sentinel timer.
 const DEBOUNCE_FLOOR_MS = 450; // The 500 ms debounce, less timer slack.
-const CUSTOM_DISPATCH_MS = 450; // Done must not wait out that same debounce.
+const BURST_GAP_MS = PRESET_DEBOUNCE_MS / 5; // Page-side spacing between burst clicks, well inside the debounce.
 const DAY_MS = 86_400_000;
 const PRIMARY = /MuiChip-colorPrimary/;
 // Assertion-only anchors (fallibility): never used by seeding or matchers.
@@ -64,7 +64,7 @@ test('DASH-E2E-018: rapid date presets query only the final range, custom Done a
     backendChecks: [
       'the preset burst sends exactly one time range per widget on POST /tracer/dashboard/query/, the 30-day one; no Today or 7D range is ever sent, the 30D chip is primary before the first 30D query, and that query starts at least 450 ms after the 30D click',
       'each completed, exact 30D response spans the expected start and end and contains 3 traces or 6 spans',
-      'custom Done sends exactly one range per widget, [local midnight today, local midnight tomorrow), dispatched under 450 ms after Done',
+      'custom Done sends exactly one range per widget, [local midnight today, local midnight tomorrow), dispatched after the Done click and before a 500 ms page timer armed at that click fires',
       'the custom-range responses are complete and exact with the seeded totals',
       'Refresh sends exactly one POST ?refresh=true per widget with the custom range, and a later response completes exactly with query_completed_at after the click and the seeded totals; Refreshing returns to Refresh and Last updated shows that completion',
     ],
@@ -114,32 +114,23 @@ test('DASH-E2E-018: rapid date presets query only the final range, custom Done a
   await attach('seeded-ids', { projectName, projectId, traceIds, spanIds, dashboardId, widgetIds,
     organizationId: actor.organizationId, workspaceId: actor.workspaceId });
 
-  // Share only the seeded data. Each input attempt starts a new app, clock,
-  // query cache and network recorder; close its context before opening the next.
-  const maxAttempts = 3, slowSpans: number[] = [];
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const context = await browser.newContext({ baseURL, timezoneId });
-    try {
-      await context.addInitScript(authInitScript, { access: actor.tokens.access, refresh: actor.tokens.refresh,
-        organizationId: actor.organizationId, workspaceId: actor.workspaceId });
-      const slowSpan = await exerciseDashboard(await context.newPage(), { dashboardId, projectId, anchor }, attempt, attach);
-      if (slowSpan === null) return; // The first valid burst ran all assertions. Errors propagate, never retry.
-      slowSpans.push(slowSpan);
-    } finally { await context.close(); }
-  }
-  throw new Error(`No trusted Today → 30D burst delivered in <${PRESET_DEBOUNCE_MS} ms; observed spans (ms): ${slowSpans.join(', ')}`);
+  // Share only the seeded data. The browser run gets its own app, clock, query cache and network recorder.
+  const context = await browser.newContext({ baseURL, timezoneId });
+  try {
+    await context.addInitScript(authInitScript, { access: actor.tokens.access, refresh: actor.tokens.refresh,
+      organizationId: actor.organizationId, workspaceId: actor.workspaceId });
+    await exerciseDashboard(await context.newPage(), { dashboardId, projectId, anchor }, attach);
+  } finally { await context.close(); }
 });
 
-/** Returns a duration only for a correctly delivered but too-slow burst; null means the entire flow passed. */
 async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }: {
   dashboardId: string; projectId: string; anchor: Date;
-}, attempt: number, attach: (name: string, body: unknown) => Promise<void>): Promise<number | null> {
+}, attach: (name: string, body: unknown) => Promise<void>): Promise<void> {
   const uiExpect = expect.configure({ timeout: UI_READY });
   const bounds30 = { start: anchor.getTime() - 30 * DAY_MS, end: anchor.getTime() };
   const key30 = `${new Date(bounds30.start).toISOString()}|${anchor.toISOString()}`;
-  const attemptAttach = (name: string, body: unknown) => attach(`attempt-${attempt}-${name}`, body);
   // ---- recording: receipts (bodies) plus raw requests (the refresh query param) ----
-  const http = captureAnnotationHttp([page], E2E.apiUrl, attemptAttach);
+  const http = captureAnnotationHttp([page], E2E.apiUrl, attach);
   const seen: Seen[] = [], dispatches: Dispatch[] = [], attributionErrors: string[] = [];
   const pendingRequests = new Map<Request, string>();
   const signature = (url: string, method: string, raw: string) => JSON.stringify([url, method, raw]);
@@ -232,7 +223,7 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
     expect(Number.isFinite(n) && n >= 0, `missing, nonfinite or negative ${label}: ${n}`).toBe(true);
     return n;
   };
-  const timing = await page.evaluateHandle(() => ({ nav: performance.now.bind(performance), click: NaN }));
+  const timing = await page.evaluateHandle(() => ({ nav: performance.now.bind(performance), click: NaN, debounceDue: NaN }));
   const chip30 = chip(page, '30D');
   const highlight = await chip30.evaluateHandle((el, t) => {
     const state = { at: NaN };
@@ -251,12 +242,20 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
     return navTime(await read(), label);
   };
   const sinceNav = () => readNav(() => timing.evaluate(t => t.nav()), 'window start');
+  // Also arms a PRESET_DEBOUNCE_MS sentinel on the page's current setTimeout (the product's timer queue)
+  // from a window capture listener, so it is queued before any timer the product's click handler arms.
   const clickDispatch = async (target: Locator) => {
     await sameNavigation();
-    await target.evaluate((el, t) => {
-      t.click = NaN;
-      el.addEventListener('click', () => { t.click = t.nav(); }, { capture: true, once: true });
-    }, timing);
+    await target.evaluate((el, { t, debounceMs }) => {
+      t.click = NaN; t.debounceDue = NaN;
+      const onClick = (event: Event) => {
+        if (!(event.target instanceof Node) || !el.contains(event.target)) return;
+        window.removeEventListener('click', onClick, true);
+        t.click = t.nav();
+        setTimeout(() => { t.debounceDue = t.nav(); }, debounceMs);
+      };
+      window.addEventListener('click', onClick, true);
+    }, { t: timing, debounceMs: PRESET_DEBOUNCE_MS });
     await target.click();
     return readNav(() => timing.evaluate(t => t.click), 'click');
   };
@@ -290,63 +289,63 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
     return navTime(Math.min(...window.map(d => d.dispatchNavMs)), 'first attributed dispatch');
   };
   let burstStart = 0, burstNav = NaN, clickedNav30 = NaN;
-  const spanMs = await test.step(`Input attempt ${attempt}: click Today, 7D and 30D back to back`, async () => {
+  await test.step('Input: click Today, 7D and 30D back to back', async () => {
     const labels = ['Today', '7D', '30D'];
-    // Resolve actionability/geometry before starting the burst, not between clicks.
-    const points = [];
+    // Resolve actionability (visible, enabled, stable, receives the pointer) before the burst, not between clicks.
+    const targets = [];
     for (const label of labels) {
       const target = chip(page, label);
       await target.click({ trial: true });
-      const box = await target.boundingBox();
-      if (!box) throw new Error(`No visible bounds for ${label}`);
-      points.push({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      targets.push(await target.elementHandle());
     }
-    const delivery = await timing.evaluateHandle(t => {
-      const clicks: { label: string | null; trusted: boolean; at: number }[] = [];
-      const record = (event: MouseEvent) => {
-        const target = event.target instanceof Element ? event.target.closest('.MuiChip-root') : null;
-        clicks.push({ label: target?.querySelector('.MuiChip-label')?.textContent ?? null,
-          trusted: event.isTrusted, at: t.nav() });
-      };
-      document.addEventListener('click', record, true);
-      return { finish() { document.removeEventListener('click', record, true); return clicks; } };
-    });
     burstStart = Date.now(); // Runner-clock receipt filter.
     burstNav = await sinceNav();
-    // Browser hit-testing and normal trusted mouse events; setFixedTime fixes only Date.
-    // Measure delivery in the capture handler on the real monotonic clock used for CDP.
-    const finish = () => delivery.evaluate(d => d.finish());
-    let clicks: Awaited<ReturnType<typeof finish>>;
-    try {
-      for (const { x, y } of points) await page.mouse.click(x, y);
-    } finally {
-      clicks = await finish();
-      await attemptAttach('burst-click-delivery', { navigationStart, burstNav, clicks,
-        spanMs: clicks.length === labels.length ? clicks[2].at - clicks[0].at : null });
-    }
-    expect(clicks.map(c => [c.label, c.trusted]), 'trusted clicks in delivery order')
-      .toEqual(labels.map(label => [label, true]));
+    // One page task clicks Today and, right after, arms the 7D and 30D clicks on the page's setTimeout
+    // (the queue the product's debounce uses) at +gap and +2*gap. Due at +100/+200, they run before the
+    // +500 debounce timer Today's click armed, even when the main thread is busy, so runner or IPC
+    // latency cannot split the burst. Spaced clicks keep a render between them: a preset timer that is
+    // never cancelled still fires and sends its own Today or 7D query.
+    // The capture listener stamps each delivered click on the real monotonic clock used for CDP;
+    // setFixedTime fixes only Date.
+    await sameNavigation();
+    const clicks = await page.evaluate(({ t, els, gap }) =>
+      new Promise<{ label: string | null; at: number }[]>((resolve, reject) => {
+        const delivered: { label: string | null; at: number }[] = [];
+        const timers: ReturnType<typeof setTimeout>[] = [];
+        let settled = false;
+        const record = (event: MouseEvent) => {
+          const target = event.target instanceof Element ? event.target.closest('.MuiChip-root') : null;
+          delivered.push({ label: target?.querySelector('.MuiChip-label')?.textContent ?? null, at: t.nav() });
+        };
+        const finish = (error?: unknown) => {
+          if (settled) return;
+          settled = true;
+          for (const timer of timers) clearTimeout(timer);
+          document.removeEventListener('click', record, true);
+          if (error === undefined) resolve(delivered);
+          else reject(error instanceof Error ? error : new Error(String(error)));
+        };
+        const fire = (i: number) => {
+          if (settled) return;
+          try {
+            (els[i] as HTMLElement).click();
+          } catch (error) { finish(error ?? new Error(`burst click ${i} failed`)); return; }
+          if (i === els.length - 1) finish();
+        };
+        document.addEventListener('click', record, true);
+        fire(0);
+        for (let i = 1; i < els.length && !settled; i++) timers.push(setTimeout(() => fire(i), i * gap));
+      }), { t: timing, els: targets, gap: BURST_GAP_MS });
+    await attach('burst-click-delivery', { navigationStart, burstNav, gapMs: BURST_GAP_MS, clicks,
+      gapsMs: clicks.slice(1).map((c, i) => c.at - clicks[i].at),
+      spanMs: clicks.length === labels.length ? clicks[2].at - clicks[0].at : null });
+    expect(clicks.map(c => c.label), 'clicks in delivery order').toEqual(labels);
     const times = clicks.map(c => navTime(c.at, `${c.label} click`));
     expect(times[0]).toBeGreaterThanOrEqual(burstNav);
     expect(times[1]).toBeGreaterThanOrEqual(times[0]);
     clickedNav30 = times[2];
     expect(clickedNav30).toBeGreaterThanOrEqual(times[1]);
-    return clickedNav30 - times[0];
   });
-  if (spanMs >= PRESET_DEBOUNCE_MS) {
-    // Stop the document (including any unexpired debounce/poll timers). Record
-    // what actually happened, including requests in flight when we closed it.
-    const highlightNavMs = await highlight.evaluate(s => Number.isFinite(s.at) ? s.at : null);
-    const pendingAtClose = [...pendingRequests.values()];
-    await page.close();
-    await Promise.all([...http.pending]);
-    http.stop();
-    await attemptAttach('outside-burst-window', { navigationStart, burstStart, burstNav, spanMs, highlightNavMs,
-      pendingAtClose, dispatches, receipts: http.receipts, attributionErrors, pageErrors });
-    expect(attributionErrors, 'every query has an unambiguous receipt').toEqual([]);
-    expect(pageErrors, 'no page errors').toEqual([]);
-    return spanMs;
-  }
 
   const highlightedNav30 = await test.step('UI: 30D highlights before any 30D query', async () => {
     await expect(chip30).toHaveClass(PRIMARY);
@@ -410,15 +409,23 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
   });
 
   await test.step('API: Done sends exactly the custom range per widget, dispatched at once', async () => {
+    // Presets apply through setTimeout(500) armed in the click handler; Done applies synchronously
+    // (DatePicker handleCustomDate → applyCustomDatePreset). A Done routed through that debounce queues
+    // its timer after the sentinel and so dispatches after it fires. Runner load delays the sentinel
+    // too, instead of eating into a fixed wall-clock margin.
+    await sameNavigation();
+    await uiExpect.poll(() => timing.evaluate(t => Number.isFinite(t.debounceDue)), { message: 'debounce sentinel fired' }).toBe(true);
+    const debounceDueNav = await readNav(() => timing.evaluate(t => t.debounceDue), 'debounce sentinel');
     for (const metric of METRICS) {
       const custom = () => queries(metric, doneAt).filter(r => rangeKey(r.input as QueryInput) === customKey);
       await uiExpect.poll(() => custom().length, { message: `${metric} custom query sent` }).toBeGreaterThan(0);
       const sent = queries(metric, doneAt);
       await attach(`custom-${metric}`, sent.map(r => ({ input: r.input, runnerStartedAt: r.startedAt })));
-      // Dispatch time first: a debounced Done would only send the range ~500 ms later.
-      const elapsed = await firstNav(metric, customKey, doneNav) - clickedNavDone;
+      // Dispatch time first: a debounced Done would only send the range after the sentinel fires.
+      const first = await firstNav(metric, customKey, doneNav), elapsed = first - clickedNavDone;
+      await attach(`custom-dispatch-order-${metric}`, { clickedNavDone, debounceDueNav, dispatchNavMs: first, elapsed });
       expect(elapsed, `${metric} custom query follows Done`).toBeGreaterThanOrEqual(0);
-      expect(elapsed, `${metric} custom query is not debounced`).toBeLessThan(CUSTOM_DISPATCH_MS);
+      expect(first, `${metric} custom query is not debounced`).toBeLessThan(debounceDueNav);
       expect(distinctRanges(metric, doneAt), `${metric} custom ranges`).toEqual([customKey]);
     }
     for (const metric of METRICS) await settledExact(metric, doneAt, customKey);
@@ -474,5 +481,4 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
   await Promise.all([...http.pending]);
   http.stop();
   expect(pageErrors, 'no page errors').toEqual([]);
-  return null;
 }

@@ -8,6 +8,10 @@ const STATUS_CONFIG = {
     label: "Escalating",
     icon: "solar:graph-up-linear",
   },
+  reopened: {
+    label: "Reopened",
+    icon: "solar:restart-linear",
+  },
   acknowledged: {
     label: "Acknowledged",
     icon: "solar:check-circle-linear",
@@ -45,6 +49,7 @@ export default function ErrorStatusChip({ status, size = "small", onClick }) {
 ErrorStatusChip.propTypes = {
   status: PropTypes.oneOf([
     "escalating",
+    "reopened",
     "acknowledged",
     "for_review",
     "resolved",

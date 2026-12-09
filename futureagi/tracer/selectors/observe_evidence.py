@@ -23,8 +23,12 @@ from model_hub.models.score import Score
 from simulate.utils.session_comparison import parse_voice_span_transcripts
 from tracer.models.project import Project
 from tracer.services.analysis_retention import retained_spans
-from tracer.services.clickhouse.v2.span_reader import CHSpan, merge_span_attributes
-from tracer.services.instant_eval_rows import message_text
+from tracer.services.clickhouse.v2.span_reader import (
+    CHSpan,
+    TraceUnit,
+    merge_span_attributes,
+)
+from tracer.services.instant_eval_rows import agent_text, message_text
 from tracer.utils.pii_scrubber import STRADDLE_CHARS, cut_clear
 
 logger = structlog.get_logger(__name__)
@@ -44,37 +48,15 @@ TOOL_FIELD_CHARS = 2000
 TOOL_ERROR_CHARS = 300
 MAX_TURNS = 100
 MAX_TOOL_CALLS = 100
+# Trace ids one read of their roots binds (traces_in_sessions): a statement
+# inlines them, about 40 bytes each.
+_TRACE_BATCH = 2000
 
 # A character class that matches nothing. The activity read counts image and
 # audio parts with a pair of patterns; evidence reads no media, so it counts none.
 _NO_MEDIA = (r"[^\s\S]", r"[^\s\S]")
 _DATA_URI = re.compile(r"data:[\w.+-]+/[\w.+-]+;base64,[A-Za-z0-9+/=]*")
 _BASE64_RUN = re.compile(r"[A-Za-z0-9+/=]{200,}")
-_AGENT_ROLES = ("assistant", "ai", "agent", "model", "bot")
-# LangChain and LangGraph write a message's role as its ``type``, or as the class
-# named last in a serialised constructor object's ``id``.
-_LANGCHAIN_TYPES = ("human", "ai", "system", "tool", "function", "chat", "developer")
-_LANGCHAIN_CLASSES = {
-    "HumanMessage": "human",
-    "HumanMessageChunk": "human",
-    "AIMessage": "ai",
-    "AIMessageChunk": "ai",
-    "SystemMessage": "system",
-    "ToolMessage": "tool",
-    "FunctionMessage": "function",
-    "ChatMessage": "chat",
-}
-# The agent's text fields in an output object; never ``input`` or ``query``,
-# which hold the user's side.
-_AGENT_TEXT_KEYS = (
-    "content",
-    "text",
-    "message",
-    "output",
-    "answer",
-    "result",
-    "response",
-)
 
 
 @dataclass(frozen=True)
@@ -145,26 +127,54 @@ def observe_evidence(
 ) -> dict[str, SourceEvidence]:
     """Evidence for each id asked that the project still holds, keyed by that
     id as given. An id is absent when nothing of it is retained in the project,
-    or when it names a trace of the other kind (a call has a conversation root,
-    a trace has none): a trace is never read as another kind of source."""
+    or when a call read names a non-conversation trace. A trace read accepts
+    standalone traces (including conversation roots and wrapper roots whose I/O
+    lives on child LLM or agent spans)."""
     from tracer.services.clickhouse.v2 import get_reader
 
     project_id = str(project.id)
     asked = {_canonical(source_id): source_id for source_id in source_ids}
+    if not asked:
+        return {}
     with get_reader() as reader:
         if source_kind == "session":
             roots = reader.roots_by_session_ids(
                 list(asked.values()), project_id=project_id
             )
-        else:
-            call = source_kind == "call"
+        elif source_kind == "call":
             roots = [
                 root
                 for root in reader.roots_by_trace_ids(
-                    list(asked.values()), project_id=project_id, include_heavy=call
+                    list(asked.values()), project_id=project_id, include_heavy=True
                 )
-                if (root.observation_type == "conversation") == call
+                if root.observation_type == "conversation"
             ]
+        else:
+            roots = list(
+                reader.roots_by_trace_ids(
+                    list(asked.values()), project_id=project_id, include_heavy=False
+                )
+            )
+            # Conversation-typed traces hold provider_transcript in heavy columns;
+            # re-read only those roots with include_heavy=True so regular traces stay lean.
+            conv_ids = sorted(
+                {
+                    str(root.trace_id)
+                    for root in roots
+                    if root.observation_type == "conversation"
+                }
+            )
+            if conv_ids:
+                heavy = {
+                    (str(span.trace_id), getattr(span, "id", None)): span
+                    for span in reader.roots_by_trace_ids(
+                        conv_ids, project_id=project_id, include_heavy=True
+                    )
+                }
+                roots = [
+                    heavy.get((str(root.trace_id), getattr(root, "id", None)), root)
+                    for root in roots
+                ]
         roots = retained_spans(project_id, roots)
         activity = _activity(reader, project_id, roots)
 
@@ -175,6 +185,7 @@ def observe_evidence(
             if source_id is not None:
                 # Roots come oldest version first; a later version of a root wins.
                 by_source[source_id][str(root.trace_id)] = root
+        child_fallback = _child_turn_fallback(reader, project_id, by_source)
         labels = _labels(reader, project, source_kind, by_source)
     return {
         source_id: _evidence(
@@ -183,8 +194,45 @@ def observe_evidence(
             sorted(spans.values(), key=lambda span: span.start_time),
             activity,
             labels.get(source_id, ()),
+            child_fallback,
         )
         for source_id, spans in by_source.items()
+    }
+
+
+def traces_in_sessions(
+    project_id: str, trace_ids: list[str], session_ids: list[str]
+) -> set[tuple[str, str]]:
+    """Each of ``trace_ids`` the project holds in one of ``session_ids``, with that
+    session, both as given: a session is read as every trace in it, so a call or
+    trace of the session is part of what a read of the session holds. A session is
+    matched through its consolidation (its survivor), as Observe reads one; a trace
+    whose root is deleted is left out. Bounded reads of the traces' roots
+    (``trace_units``) and of the sessions' remaps."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    traces = list(dict.fromkeys(trace_ids))
+    if not traces or not session_ids:
+        return set()
+    units: dict[str, TraceUnit] = {}
+    with get_reader() as reader:
+        for start in range(0, len(traces), _TRACE_BATCH):
+            units.update(
+                reader.trace_units(
+                    traces[start : start + _TRACE_BATCH], project_id=project_id
+                )
+            )
+        survivors = reader.remap_groups("trace_session_id_remap", session_ids)
+    sessions: dict[str, list[str]] = defaultdict(list)
+    for session_id in dict.fromkeys(session_ids):
+        canonical = _canonical(session_id)
+        sessions[_canonical(survivors.get(canonical, canonical))].append(session_id)
+    given = {_canonical(trace_id): trace_id for trace_id in traces}
+    return {
+        (given[_canonical(trace_id)], session_id)
+        for trace_id, unit in units.items()
+        if unit.session_id and _canonical(trace_id) in given
+        for session_id in sessions.get(_canonical(unit.session_id), ())
     }
 
 
@@ -226,11 +274,19 @@ def _evidence(
     roots: list[CHSpan],
     activity: dict[str, list[dict]] | None,
     labels: tuple[Label, ...],
+    child_fallback: dict[str, list[Turn]] | None = None,
 ) -> SourceEvidence:
-    if source_kind in ("session", "trace"):
-        turns, unreadable = _session_turns(roots), False
-    else:
-        turns, unreadable = _call_turns(roots)
+    turns: list[Turn] = []
+    unreadable = False
+    for root in roots:
+        if source_kind == "call" or root.observation_type == "conversation":
+            found, bad = _call_turns([root])
+            unreadable = unreadable or bad
+        else:
+            found = _session_turns([root])
+            if not found and child_fallback:
+                found = list(child_fallback.get(str(root.trace_id), ()))
+        turns.extend(found)
     calls, calls_truncated = _tool_calls(roots, activity)
     return SourceEvidence(
         source_id=source_id,
@@ -247,6 +303,66 @@ def _evidence(
     )
 
 
+_CHILD_SPAN_TYPES = frozenset({"llm", "agent", "chain"})
+_CHILD_SPAN_CAP_PER_TRACE = 40
+
+
+def _child_turn_fallback(
+    reader,
+    project_id: str,
+    by_source: dict[str, dict[str, CHSpan]],
+) -> dict[str, list[Turn]]:
+    """For non-conversation traces whose wrapper root span carries no input or
+    output text, fall back to child LLM/agent/chain spans in bounded order."""
+    empty_trace_ids = sorted(
+        {
+            str(root.trace_id)
+            for spans in by_source.values()
+            for root in spans.values()
+            if root.observation_type != "conversation" and not _session_turns([root])
+        }
+    )
+    if not empty_trace_ids:
+        return {}
+    try:
+        spans = reader.list_by_trace_ids(
+            empty_trace_ids,
+            project_id=project_id,
+            include_heavy=False,
+            limit=len(empty_trace_ids) * _CHILD_SPAN_CAP_PER_TRACE,
+        )
+    except Exception:
+        logger.exception(
+            "observe_evidence_child_fallback_failed", traces=len(empty_trace_ids)
+        )
+        return {}
+    by_trace: dict[str, list[CHSpan]] = defaultdict(list)
+    for span in spans:
+        if not span.parent_span_id:
+            continue
+        obs_type = str(span.observation_type or "").lower()
+        if obs_type and obs_type not in _CHILD_SPAN_TYPES:
+            continue
+        by_trace[str(span.trace_id)].append(span)
+    extracted: dict[str, list[Turn]] = {}
+    for trace_id, children in by_trace.items():
+        # Prefer agent/chain spans when they hold I/O; else fall back to llm spans.
+        agent_spans = [
+            s
+            for s in children
+            if str(s.observation_type or "").lower() in ("agent", "chain")
+        ]
+        turns = _session_turns(agent_spans) if agent_spans else []
+        if not turns:
+            llm_spans = [
+                s for s in children if str(s.observation_type or "").lower() == "llm"
+            ]
+            turns = _session_turns(llm_spans)
+        if turns:
+            extracted[trace_id] = turns
+    return extracted
+
+
 def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
     """At most ``keep`` turns: the first and last halves."""
     if len(turns) <= keep:
@@ -256,13 +372,13 @@ def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
 
 def _session_turns(roots: list[CHSpan]) -> list[Turn]:
     """A text session: each trace is one exchange, the user's text in its input
-    (``message_text``) then the agent's reply in its output (``_agent_text``)."""
+    (``message_text``) then the agent's reply in its output (``agent_text``)."""
     turns = []
     for root in roots:
         attrs = root.attrs_string or {}
         for role, value in (
             ("user", message_text(attrs.get("input.value") or root.input)),
-            ("agent", _agent_text(attrs.get("output.value") or root.output)),
+            ("agent", agent_text(attrs.get("output.value") or root.output)),
         ):
             turn = recorded_turn(role, value, str(root.trace_id), root.start_time)
             if turn is not None:
@@ -325,78 +441,6 @@ def recorded_turn(role, value: str, trace_id: str, at: datetime | None) -> Turn 
         trace_id=trace_id,
         at=at,
     )
-
-
-def _agent_text(value) -> str:
-    """The agent's reply in a root's output, which is JSON or plain text.
-
-    A chat (``_chat_messages``) gives the content of its last message whose role
-    is in ``_AGENT_ROLES``, and nothing when it holds none: its user message is
-    not the reply. Otherwise an object gives its first string field among
-    ``_AGENT_TEXT_KEYS``, never ``input`` or ``query``. Anything else, including
-    text that is not JSON, is its raw text."""
-    text = value if isinstance(value, str) else json.dumps(value)
-    stripped = (text or "").strip()
-    if stripped[:1] not in ("[", "{"):
-        return text or ""
-    try:
-        parsed = json.loads(stripped)
-    except (ValueError, RecursionError):
-        return text
-    messages = _chat_messages(parsed)
-    if messages is not None:
-        for role, content in reversed(messages):
-            if role in _AGENT_ROLES:
-                if content is None:
-                    return ""
-                return content if isinstance(content, str) else json.dumps(content)
-        return ""
-    if isinstance(parsed, dict):
-        for key in _AGENT_TEXT_KEYS:
-            field = parsed.get(key)
-            if isinstance(field, str):
-                return field
-    return text
-
-
-def _chat_messages(parsed) -> list[tuple[str, object]] | None:
-    """A chat's messages as (role, content): the messages of an array, or of
-    one held under ``messages``. None when it holds no message, such as a list
-    of documents or content parts."""
-    messages = parsed.get("messages") if isinstance(parsed, dict) else parsed
-    if not isinstance(messages, list):
-        return None
-    found = [m for item in messages if (m := _as_message(item)) is not None]
-    return found or None
-
-
-def _as_message(item) -> tuple[str, object] | None:
-    """An item's role and content when it is a chat message: an object with a
-    string ``role``; a LangChain message, whose ``type`` (in ``_LANGCHAIN_TYPES``)
-    is its role when it has no role, and which has ``content``; or a LangChain
-    constructor object, whose role is ``kwargs.type`` or the class named last in
-    its ``id`` and whose content is ``kwargs.content``. A class name in ``type``
-    (``AIMessageChunk``) reads as its base role (``ai``). None otherwise."""
-    if not isinstance(item, dict):
-        return None
-    kwargs = item.get("kwargs")
-    constructor = item.get("lc") and item.get("type") == "constructor"
-    if constructor and isinstance(kwargs, dict):
-        ids = item.get("id")
-        name = ids[-1] if isinstance(ids, list) and ids else ""
-        named = str(kwargs.get("type") or _LANGCHAIN_CLASSES.get(str(name), ""))
-        named = _LANGCHAIN_CLASSES.get(named, named)
-        if named == "chat" and isinstance(kwargs.get("role"), str):
-            named = kwargs["role"]
-        return named, kwargs.get("content")
-    role = item.get("role")
-    kind = item.get("type")
-    kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None
-    if not role and kind in _LANGCHAIN_TYPES and "content" in item:
-        return kind, item["content"]
-    if isinstance(role, str):
-        return role, item.get("content")
-    return None
 
 
 def _tool_calls(

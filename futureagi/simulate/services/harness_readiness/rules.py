@@ -35,6 +35,7 @@ from simulate.services.harness_readiness.findings import (
     agent_findings,
     preflight_findings,
     structural_findings,
+    watched_in_run,
 )
 from simulate.services.harness_versioning import assembly
 from simulate.services.harness_versioning.read import _label as version_label
@@ -124,10 +125,7 @@ def rows(
     preflight = preflight_findings(pairing.runtime)
     named = failed_actions(bundle)
     stale = _stale(pairing, evidence)
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    structural = structural_findings(
-        contract if isinstance(contract, Mapping) else None
-    )
+    structural = _structural(pairing)
     gap = _agent_gap(pairing, agent_tools)
     rows: list[RowView] = []
     statuses: dict[str, Status] = {}
@@ -955,14 +953,22 @@ def answer(
     }
 
 
+def _structural(pairing: Pairing) -> Any:
+    """What the contract alone says blocks tool routing, with the tools the build certified as watched in the
+    run excused; None when nothing does."""
+    documents = pairing.environment_version.documents or {}
+    contract = documents.get("contract")
+    return structural_findings(
+        contract if isinstance(contract, Mapping) else None,
+        watched_in_run(documents),
+    )
+
+
 def _measured(pairing: Pairing, evidence: Evidence) -> dict[str, Reading]:
     """Each measured row's reading; the contract's finding outranks the certificate's
     on tool routing."""
     found = readings(pairing, evidence)
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    structural = structural_findings(
-        contract if isinstance(contract, Mapping) else None
-    )
+    structural = _structural(pairing)
     if structural is not None:
         found["tool_routing"] = Reading(
             "failed",

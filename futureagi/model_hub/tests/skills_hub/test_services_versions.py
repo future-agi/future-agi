@@ -211,6 +211,78 @@ def test_push_by_name_is_idempotent(
     assert first.version.skill.tags == ["help"]
 
 
+def _push_args(organization, workspace, hub_actor, files):
+    return {
+        "organization": organization,
+        "workspace": workspace,
+        "actor": hub_actor,
+        "files": files,
+        "note": "CI push",
+        "labels": [],
+        "acknowledge_warnings": True,
+    }
+
+
+def test_push_without_tags_keeps_tags_on_unchanged_content(
+    organization, workspace, hub_actor, make_skill_files
+):
+    args = _push_args(organization, workspace, hub_actor, make_skill_files())
+    first = publish_by_name(**args, tags=["help"])
+    repeated = publish_by_name(**args)
+    assert repeated.unchanged is True
+    assert repeated.version.pk == first.version.pk
+    skill = first.version.skill
+    skill.refresh_from_db()
+    assert skill.tags == ["help"]
+
+
+def test_push_without_tags_keeps_tags_on_changed_content(
+    organization, workspace, hub_actor, make_skill_files
+):
+    args = _push_args(organization, workspace, hub_actor, make_skill_files())
+    first = publish_by_name(**args, tags=["help"])
+    args["files"] = make_skill_files(body="Updated instructions")
+    second = publish_by_name(**args)
+    assert second.unchanged is False and second.version.number == 2
+    skill = first.version.skill
+    skill.refresh_from_db()
+    assert skill.tags == ["help"]
+
+
+def test_first_push_without_tags_creates_untagged_skill(
+    organization, workspace, hub_actor, make_skill_files
+):
+    args = _push_args(organization, workspace, hub_actor, make_skill_files())
+    first = publish_by_name(**args)
+    skill = first.version.skill
+    skill.refresh_from_db()
+    assert skill.tags == []
+
+
+def test_push_with_explicit_tags_replaces_tags(
+    organization, workspace, hub_actor, make_skill_files
+):
+    args = _push_args(organization, workspace, hub_actor, make_skill_files())
+    first = publish_by_name(**args, tags=["help"])
+    repeated = publish_by_name(**args, tags=["billing"])
+    assert repeated.unchanged is True
+    skill = first.version.skill
+    skill.refresh_from_db()
+    assert skill.tags == ["billing"]
+
+
+def test_push_with_explicit_empty_tags_clears_tags(
+    organization, workspace, hub_actor, make_skill_files
+):
+    args = _push_args(organization, workspace, hub_actor, make_skill_files())
+    first = publish_by_name(**args, tags=["help"])
+    repeated = publish_by_name(**args, tags=[])
+    assert repeated.unchanged is True
+    skill = first.version.skill
+    skill.refresh_from_db()
+    assert skill.tags == []
+
+
 def test_api_key_actor_is_recorded_on_version_and_label(
     hub_skill, organization, workspace, user, make_skill_files
 ):

@@ -6,6 +6,7 @@ The in-process publishers are the real helpers that Temporal and usage code use.
 """
 
 import json
+import os
 import socket
 import threading
 import time
@@ -50,7 +51,9 @@ def relay_server(transactional_db, settings):
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
             "CONFIG": {
-                "hosts": ["redis://127.0.0.1:16379/4"],
+                "hosts": [
+                    f"redis://127.0.0.1:{os.environ.get('FI_TEST_REDIS_PORT', '16379')}/4"
+                ],
                 "prefix": f"relay-test-{uuid4().hex}",
             },
         }

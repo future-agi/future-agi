@@ -101,6 +101,14 @@ const candidate = (fixId, attempt, outcome, extra = {}) => ({
   ...extra,
 });
 
+/** @typedef {import("src/generated/api-contracts/api.schemas").AgentFixRunDetailApi} AgentFixRunDetailApi */
+/** @typedef {import("src/generated/api-contracts/api.schemas").AgentFixCandidateDetailApi} AgentFixCandidateDetailApi */
+/**
+ * A fix detail read as these fixtures hold it: its candidates are always listed.
+ * @typedef {Omit<AgentFixRunDetailApi, "candidates"> & { candidates: AgentFixCandidateDetailApi[] }} FixtureFixRun
+ */
+
+/** @returns {FixtureFixRun} */
 const fix = (id, order, overrides = {}) => ({
   id,
   number: order,
@@ -150,6 +158,23 @@ const fix = (id, order, overrides = {}) => ({
   failure: null,
   retried_from_id: null,
   retryable: false,
+  continuable: false,
+  lineage_spent_credits: 412,
+  lineage_budget_credits: 1500,
+  estimated_seconds_remaining: null,
+  notify_me: false,
+  agent_moved_on: false,
+  current_agent_version: {
+    id: BASE_VERSION_ID,
+    version_number: 8,
+    label: "v8",
+    ref: null,
+  },
+  closed_as: null,
+  closed_at: null,
+  closed_by: null,
+  attempt_of_id: null,
+  recheck_preview: null,
   limited_validation: false,
   eval_warnings: [],
   scenario_names: Object.fromEntries(SCENARIOS.map((s) => [s.key, s.name])),
@@ -161,7 +186,7 @@ const fix = (id, order, overrides = {}) => ({
       state: "completed",
     },
   ],
-  candidates: [],
+  candidates: /** @type {AgentFixCandidateDetailApi[]} */ ([]),
   started_at: `2026-10-${String(10 + order).padStart(2, "0")}T08:06:01Z`,
   finished_at: `2026-10-${String(10 + order).padStart(2, "0")}T08:40:00Z`,
   created_at: `2026-10-${String(10 + order).padStart(2, "0")}T08:06:00Z`,
@@ -544,6 +569,7 @@ export function fixtureLaunchOptions(sourceRunId) {
       version: 1,
     },
     agent: {
+      id: "agent-fixture",
       name: "Customer Support Line agent",
       kind: "github",
       version_id: BASE_VERSION_ID,
@@ -567,7 +593,8 @@ export function fixtureLaunchOptions(sourceRunId) {
     ],
     // A GitHub agent is not traced: the run's spans show no model it called.
     defaults: {
-      surfaces: ["prompt"],
+      surfaces: ["prompt", "tools"],
+      locked_paths: [],
       budget_credits: 1500,
       max_minutes: 150,
       allowed_models: [],

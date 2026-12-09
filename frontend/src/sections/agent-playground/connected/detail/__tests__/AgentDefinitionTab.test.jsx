@@ -47,6 +47,7 @@ vi.mock("src/utils/axios", () => ({
       versionDetail: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/`,
       edit: (id) => `/simulate/agent-definitions/${id}/edit/`,
+      versions: (id) => `/simulate/agent-definitions/${id}/versions/`,
       storedAgent: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/agent/`,
     },
@@ -73,7 +74,7 @@ const NOT_STORED = {
 
 // The agent, each version's detail, and the stored Agent of the versions in
 // `stored` (any other version answers 404, as the backend does).
-const serve = (detail, versions, stored = {}) =>
+const serve = (detail, versions, stored = {}, versionsList = []) =>
   axios.get.mockImplementation((url) => {
     const agentOf = url.match(/\/versions\/([^/]+)\/agent\/$/);
     if (agentOf) {
@@ -81,6 +82,11 @@ const serve = (detail, versions, stored = {}) =>
       return body
         ? Promise.resolve({ data: body })
         : Promise.reject(NOT_STORED);
+    }
+    if (url.endsWith("/versions/")) {
+      return Promise.resolve({
+        data: { count: versionsList.length, next: null, results: versionsList },
+      });
     }
     const v = Object.entries(versions).find(([id]) =>
       url.endsWith(`/versions/${id}/`),
@@ -120,12 +126,13 @@ const renderAt = (agent, search = "") =>
     </QueryClientProvider>,
   );
 
-const renderPlatformAgent = (source, agentKind, origin) => {
+const renderPlatformAgent = (source, agentKind, origin, extra = {}) => {
   const agent = {
     ...HOSTED_AGENT_DETAIL,
     provider: source,
     source,
     agent_kind: agentKind,
+    ...extra,
   };
   serve(
     agent,
@@ -321,9 +328,7 @@ describe("AgentDefinitionTab", () => {
       within(row).getByRole("button", { name: "Connect traces" }),
     );
     const drawer = await screen.findByRole("presentation");
-    expect(
-      within(drawer).getByText("Connect production traces"),
-    ).toBeInTheDocument();
+    expect(within(drawer).getByText("Set up tracing")).toBeInTheDocument();
   });
 
   it("keeps the observability switch for an untraced code agent that has it on", async () => {
@@ -369,10 +374,10 @@ describe("AgentDefinitionTab", () => {
     fireEvent.click(linkButton);
     const drawer = await screen.findByRole("presentation");
     expect(
-      within(drawer).getByText("Link an Observe project"),
+      within(drawer).getByText("Link a tracing project"),
     ).toBeInTheDocument();
     expect(
-      within(drawer).getByLabelText("Observe project"),
+      within(drawer).getByLabelText("Tracing project"),
     ).toBeInTheDocument();
   });
 
@@ -530,9 +535,42 @@ describe("AgentDefinitionTab", () => {
       expect(
         await screen.findByText("Entered by you on 14-10-2026"),
       ).toBeInTheDocument();
-      expect(screen.getByText("Read-only · entered by you")).toBeInTheDocument();
+      expect(
+        screen.getByText("Read-only · entered by you"),
+      ).toBeInTheDocument();
       expect(screen.queryByText(/read from/i)).toBeNull();
       expect(screen.queryByText(/SDK platform/)).toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    "shows a Phone agent no values or observability (observability stored on: %s)",
+    async (observabilityEnabled) => {
+      renderPlatformAgent("phone", "endpoint", "build", {
+        observability_enabled: observabilityEnabled,
+      });
+      expect(
+        await screen.findByText("Entered by you on 14-10-2026"),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("agent-env-values")).toBeNull();
+      expect(screen.queryByLabelText("Observability")).toBeNull();
+      expect(screen.queryByTestId("observe-project-link")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["LiveKit", "livekit", "endpoint"],
+    ["Vapi", "vapi", "hosted"],
+  ])(
+    "still shows a %s agent its values and observability",
+    async (label, source, agentKind) => {
+      renderPlatformAgent(source, agentKind, "reading");
+      expect(
+        await screen.findByText(`Read from ${label} on 14-10-2026`),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("agent-env-values")).toBeInTheDocument();
+      expect(screen.getByLabelText("Observability")).toBeInTheDocument();
+      expect(screen.getByTestId("observe-project-link")).toBeInTheDocument();
     },
   );
 
@@ -730,6 +768,86 @@ describe("AgentDefinitionTab", () => {
       OBSERVABILITY_REFUSED.message,
     );
     expect(toggle).not.toBeChecked();
+  });
+
+  it("shows Reading v1 status without a dangling 'Definition of' while v1 is reading", async () => {
+    const unread = { ...CODE_AGENT_DETAIL, active_version: null };
+    serve(unread, {}, {}, [
+      {
+        ...CODE_VERSION_DETAIL,
+        is_active: false,
+        preflight_status: "pending",
+        check_step: "reading",
+      },
+    ]);
+    renderAt(unread);
+    expect(await screen.findByText("v1")).toBeInTheDocument();
+    expect(screen.getByText("Definition of")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Reading v1 — its definition will appear here once reading finishes.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows failed reading status for v1 when v1 failed before activation", async () => {
+    const failed = { ...CODE_AGENT_DETAIL, active_version: null };
+    serve(failed, {}, {}, [
+      {
+        ...CODE_VERSION_DETAIL,
+        is_active: false,
+        preflight_status: "failed",
+        check_failure: {
+          code: "agent_reading_timed_out",
+          message: "Timed out",
+          retryable: true,
+        },
+      },
+    ]);
+    renderAt(failed);
+    expect(await screen.findByText("v1")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Couldn't read v1: Reading the agent took too long and was stopped.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows Definition of v1 and call counts when v1 fails with agent_reading_call_limit", async () => {
+    const failed = { ...CODE_AGENT_DETAIL, active_version: null };
+    serve(failed, {}, {}, [
+      {
+        ...CODE_VERSION_DETAIL,
+        is_active: false,
+        preflight_status: "failed",
+        check_failure: {
+          code: "agent_reading_call_limit",
+          message: "Stopped.",
+          retryable: false,
+          calls: 61,
+          limit: 60,
+        },
+      },
+    ]);
+    renderAt(failed);
+    expect(await screen.findByText("v1")).toBeInTheDocument();
+    expect(screen.getByText("Definition of")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Couldn't read v1: Reading this agent took too many steps and was stopped before anything was saved. (61/60 model calls)",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("drops 'of' and renders plain 'Definition' when no version is available", async () => {
+    const empty = { ...CODE_AGENT_DETAIL, active_version: null };
+    serve(empty, {}, {}, []);
+    renderAt(empty);
+    expect(await screen.findByText("Definition")).toBeInTheDocument();
+    expect(screen.queryByText("Definition of")).toBeNull();
+    expect(
+      screen.getByText("No definition stored for this version"),
+    ).toBeInTheDocument();
   });
 
   it("follows the server after a change it accepted", async () => {

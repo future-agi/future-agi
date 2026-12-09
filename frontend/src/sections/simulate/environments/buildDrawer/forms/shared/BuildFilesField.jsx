@@ -5,7 +5,11 @@ import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import UiOnlyFlag from "../../../components/UiOnlyFlag";
 import { OUTLINED_BTN_SX, T12 } from "../../drawerStyles";
-import { BUILD_FILES_ACCEPT, mergeBuildFiles } from "./buildFiles";
+import {
+  BUILD_FILES_ACCEPT,
+  BUILD_FILES_KINDS,
+  mergeBuildFiles,
+} from "./buildFiles";
 import UploadingFiles from "./UploadingFiles";
 
 /**
@@ -83,7 +87,7 @@ export default function BuildFilesField({
               : "Drop a policy, a CSV of records or notes here"}
           </Typography>
           <Typography sx={{ ...T12, color: "text.secondary" }}>
-            PDF, Excel, CSV, JSON or text · up to 25 MB
+            {`${BUILD_FILES_KINDS} · up to 25 MB`}
           </Typography>
         </Box>
         <input

@@ -5,6 +5,8 @@
 // the org that owns the API key.
 package tenant
 
+import "github.com/futureagi/agentcc-gateway/internal/config"
+
 // OrgConfig holds the merged configuration for a single organization.
 type OrgConfig struct {
 	Providers     map[string]*ProviderConfig `json:"providers,omitempty"`
@@ -49,6 +51,27 @@ type ProviderConfig struct {
 // HasCredentials returns true if the provider has any form of authentication configured.
 func (p *ProviderConfig) HasCredentials() bool {
 	return p.APIKey != "" || p.ServiceAccountJSON != "" || (p.AWSAccessKeyID != "" && p.AWSSecretAccessKey != "")
+}
+
+// ProviderSecrets lists the credential values of the org's providers, for
+// removal from the error text the gateway records about the org's requests.
+// It returns nil for a nil config.
+func (cfg *OrgConfig) ProviderSecrets() []string {
+	if cfg == nil {
+		return nil
+	}
+	var secrets []string
+	for _, p := range cfg.Providers {
+		if p == nil {
+			continue
+		}
+		for _, s := range []string{p.APIKey, p.AWSSecretAccessKey, p.AWSSessionToken, config.ServiceAccountPrivateKey(p.ServiceAccountJSON)} {
+			if s != "" {
+				secrets = append(secrets, s)
+			}
+		}
+	}
+	return secrets
 }
 
 // GuardrailConfig holds per-org guardrail pipeline settings.
@@ -213,7 +236,9 @@ type RetryConfig struct {
 	OnTimeout     bool    `json:"on_timeout,omitempty"`
 }
 
-// MirrorConfig controls traffic mirroring per org.
+// MirrorConfig is accepted in an org's routing config but not used: the
+// gateway mirrors traffic only by its own routing.mirror config, and nothing
+// reads RoutingConfig.Mirror.
 type MirrorConfig struct {
 	Enabled bool         `json:"enabled"`
 	Rules   []MirrorRule `json:"rules,omitempty"`

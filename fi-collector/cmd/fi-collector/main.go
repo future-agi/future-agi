@@ -13,7 +13,8 @@
 //  3. Environment overrides (FI_CH_URL, FI_GRPC_ADDR, FI_HTTP_ADDR,
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
-//     FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR, ...)
+//     FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR,
+//     FI_PII_SCRUB, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -88,15 +89,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	cfg.Writer.Logger = log
 	writer, err := chwriter.New(cfg.Writer)
 	if err != nil {
 		log.Error("chwriter init failed", "err", err)
 		os.Exit(1)
 	}
-	writer.SetLogger(log)
 	defer writer.Close()
 
-	if !cfg.Auth.IsEnabled() {
+	authEnabled := cfg.Auth.IsEnabled()
+	piiOption, err := startupPIIScrubOption(log, authEnabled)
+	if err != nil {
+		log.Error("invalid PII scrub configuration", "err", err)
+		os.Exit(1)
+	}
+	if !authEnabled {
 		log.Error("PostgreSQL auth configuration is required (auth.pg_write, FI_PG_WRITE, or FI_PG_WRITE_{HOST,PORT,DATABASE,USER}) — without it the collector cannot resolve API keys or project IDs")
 		os.Exit(1)
 	}
@@ -156,7 +163,7 @@ func main() {
 		}
 	}
 
-	opts := []server.Option{server.WithLogger(log)}
+	opts := []server.Option{server.WithLogger(log), piiOption}
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
@@ -377,6 +384,15 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			log.Warn("ignoring invalid FI_INGEST_MAX_WAIT (want a duration such as 2s)", "value", v)
 		}
 	}
+	// FI_SHUTDOWN_DRAIN_TIMEOUT: a Go duration ("5s"), how long shutdown
+	// waits on calls and ClickHouse before the rest is dead-lettered.
+	if v := os.Getenv("FI_SHUTDOWN_DRAIN_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.ShutdownDrainTimeout = d
+		} else {
+			log.Warn("ignoring invalid FI_SHUTDOWN_DRAIN_TIMEOUT (want a duration such as 5s)", "value", v)
+		}
+	}
 	// FI_GZIP_INFLIGHT_MIB bounded gzip requests only. One budget now bounds
 	// every OTLP request, so it is not read: setting it to a gzip-sized value
 	// would otherwise shrink the whole budget.
@@ -459,6 +475,13 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.UsageEventsMaxLen = n
 	}
+	if v := strings.TrimSpace(os.Getenv("FI_MAX_PROJECT_VERSION_KEYS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("FI_MAX_PROJECT_VERSION_KEYS must be an integer")
+		}
+		c.Auth.MaxProjectVersionKeys = n // 0 or below means the default
+	}
 	if (c.Catalog.Mode != "" && c.Catalog.Mode != "disabled") || (c.PropertyCatalog.Mode != "" && c.PropertyCatalog.Mode != "disabled") {
 		return fmt.Errorf("legacy catalog YAML mode is obsolete; configure observed_catalog")
 	}
@@ -485,18 +508,49 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	return c.Trajectory.RequireDormant()
 }
 
+// piiScrubConfig reads the authenticated project's scrub mode. Enforce is
+// the default; a mistyped setting is an error and never turns redaction off.
+func piiScrubConfig(getenv func(string) string) (server.PIIScrubConfig, error) {
+	mode, err := server.ParsePIIScrubMode(getenv("FI_PII_SCRUB"))
+	if err != nil {
+		return server.PIIScrubConfig{}, err
+	}
+	return server.PIIScrubConfig{Mode: mode}, nil
+}
+
+// startupPIIScrubOption logs the effective mode and wires it into the server.
+func startupPIIScrubOption(log *slog.Logger, authEnabled bool) (server.Option, error) {
+	cfg, err := piiScrubConfig(os.Getenv)
+	if err != nil {
+		return server.Option{}, err
+	}
+	switch {
+	case !authEnabled:
+		cfg.Mode = server.PIIScrubOff
+		log.Warn("PII scrub is off (authentication disabled)", "pii_scrub", cfg.Mode.String())
+	case cfg.Mode == server.PIIScrubOff:
+		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
+			"pii_scrub", cfg.Mode.String())
+	default:
+		log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
+	}
+	return server.WithPIIScrub(cfg), nil
+}
+
 // authWatchers is the part of the authenticator that runs in the background.
 type authWatchers interface {
 	WatchRevocations(context.Context)
+	WatchPIISettings(context.Context)
 	WatchRoutingColumns(context.Context)
 }
 
 // startAuthWatchers runs the loops that keep the authenticator current until
-// ctx is cancelled: cache eviction on revocation, and the check for the
-// columns sandbox-key routing needs. Without the second, no sandbox key is
-// ever routed.
+// ctx is cancelled: cache eviction on revocation, the refresh of project PII
+// redaction settings, and the check for the columns sandbox-key routing
+// needs. Without the last, no sandbox key is ever routed.
 func startAuthWatchers(ctx context.Context, a authWatchers) {
 	go a.WatchRevocations(ctx)
+	go a.WatchPIISettings(ctx)
 	go a.WatchRoutingColumns(ctx)
 }
 
@@ -603,6 +657,7 @@ func runtimeInfo() map[string]any {
 // admissionReporter is the part of the server /healthz reads: the admission
 // limits in force and the current backlog.
 type admissionReporter interface {
+	piiReporter
 	IngestStats() server.IngestStats
 	Limits() server.Limits
 	Admission() server.Admission
@@ -637,7 +692,7 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(body)
 	})
-	mux.HandleFunc("/metrics", metricsHandler(w, usage))
+	mux.HandleFunc("/metrics", metricsHandler(w, usage, admission))
 	return mux
 }
 

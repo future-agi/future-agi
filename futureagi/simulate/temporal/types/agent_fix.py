@@ -52,6 +52,20 @@ class AgentFixIssueLook:
 
 
 @dataclass(frozen=True)
+class AgentFixVerifyInput:
+    fix_run_id: str
+    # True for stale re-check runs so the workflow runs the git-apply preparation activity
+    # before starting check runs; defaults to False for replay compatibility.
+    needs_recheck_prepare: bool = False
+
+
+@dataclass(frozen=True)
+class AgentFixVerifyLook:
+    # True once the verify-change run scored its candidate or ended.
+    done: bool
+
+
+@dataclass(frozen=True)
 class AgentFixLaunch:
     # RUNNING when an engine was started; otherwise why the run gets no sandbox.
     observation: Observation

@@ -48,6 +48,7 @@ const executionsPayload = () => ({
       success_rate: 100,
       outcome_status: "passed",
       pass_rate: 74,
+      graded_pass_rate: 74,
       trial_pass_rate: 74,
     },
     {
@@ -59,6 +60,7 @@ const executionsPayload = () => ({
       success_rate: 60,
       outcome_status: "failed",
       pass_rate: 55,
+      graded_pass_rate: 55,
       trial_pass_rate: 55,
     },
   ],
@@ -138,6 +140,7 @@ describe("buildRunStats", () => {
           outcome_skipped: 0,
           outcome_status: "running",
           pass_rate: 67,
+          graded_pass_rate: 67,
           trial_pass_rate: 67,
           scored: 3,
         },
@@ -712,21 +715,27 @@ describe("callTranscript", () => {
     ]);
   });
 
-  it("keeps explicit zero offsets and equal timestamps in stable order", () => {
+  it("keeps explicit zero offsets, and puts a tool call before the reply that shares its time", () => {
     expect(
       callTranscript({
-        transcript: [{ id: "greeting", start_time_seconds: 0 }],
+        transcript: [
+          { id: "reply", speaker_role: "assistant", start_time_ms: 0 },
+          { id: "later-reply", speaker_role: "assistant", start_time_ms: 1500 },
+        ],
         function_calls: [
           { id: "first", start_time_seconds: "0" },
           { id: "second", start_time_ms: 0 },
+          { id: "actor", kind: "world_actor_action", start_time_ms: 1500 },
           { id: "third", start_time_ms: 1500 },
         ],
       }).map((row) => [row.id, row.start_time_seconds]),
     ).toEqual([
-      ["greeting", 0],
       ["first", 0],
       ["second", 0],
+      ["reply", 0],
       ["third", 1.5],
+      ["later-reply", 1.5],
+      ["actor", 1.5],
     ]);
   });
 
@@ -1026,11 +1035,46 @@ describe("useRunDetail", () => {
       history: [{ at: "2026-11-04T09:00:00Z", by: "u1", calls: 12 }],
     });
     expect(result.current.stats.total).toBe(12);
+    expect(result.current.stats.calls).toBe(12);
     expect(result.current.stats.passRate).toBe(74);
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.calls("ex-new"),
       { params: { page: 1, page_size: 1 } },
     );
+  });
+
+  it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
+    axios.get.mockReset();
+    axios.get.mockResolvedValue({
+      data: {
+        execution: {
+          id: "ex-trials",
+          ordinal: 1,
+          status: "completed",
+          summary: { total: 66, outcomes: { passed: 50 } },
+          scenarios_total: 22,
+          scenarios_passed: 10,
+          scenarios_flaky: 8,
+          scenarios_failed: 3,
+          scenarios_running: 0,
+          scenarios_not_scored: 1,
+        },
+      },
+    });
+    const { result } = renderHook(() => useRunDetail("rt1", "ex-trials"), {
+      wrapper: makeWrapper(),
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.stats.total).toBe(22);
+    expect(result.current.stats.calls).toBe(66);
+    expect(result.current.stats.scenarioCounts).toEqual({
+      passed: 10,
+      flaky: 8,
+      failed: 3,
+      running: 0,
+      not_scored: 1,
+      scored: 21,
+    });
   });
 
   it("maps the readiness the run started under and the cases it held back", async () => {

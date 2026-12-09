@@ -117,7 +117,16 @@ def safe_detail(message):
 OBSERVATION_TYPE = "skills-observation"
 # e2e/lib/skill-cohort-request.ts cohortObservationLine(): status, error code and elapsed time only.
 # ... and stepObservationLine(): a step name and its elapsed time only.
-OBSERVATION = re.compile(r"^(?:cohort status=\d{3} code=[a-z0-9_.\-]{1,64}|step [a-z0-9_.\-]{1,64}) elapsed_ms=\d{1,7}$")
+# ... and listObservationLine(): a trace- or span-list request (span lines say endpoint=spans), its
+# method, filter column/operator/group triples (never values), whether it matched, its status or
+# failure text, and when it was sent. No run of 8 hex characters anywhere: every UUID has one (its
+# first group), as do longer ids and tokens.
+_LIST_FILTER = r"[a-z][a-z0-9_.\-]{0,63}/[a-z_]{1,32}/\d{1,4}"
+_LIST_LINE = (r"list (?!.*[0-9a-f]{8})(?:endpoint=spans )?method=[A-Z]{1,7} "
+              rf"filters=(?:none|many|unreadable|{_LIST_FILTER}(?:\+{_LIST_FILTER}){{0,15}}) "
+              r"matched=(?:true|false) outcome=(?:status-\d{3}|failed-[a-z0-9_.\-]{1,64}|pending)")
+OBSERVATION = re.compile(
+    rf"^(?:cohort status=\d{{3}} code=[a-z0-9_.\-]{{1,64}}|step [a-z0-9_.\-]{{1,64}}|{_LIST_LINE}) elapsed_ms=\d{{1,7}}$")
 
 
 def observations(report):

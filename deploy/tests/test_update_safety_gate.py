@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -718,7 +719,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/ingestbench/integration_test.go':
             ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('97868116b0d0c3faad9c8d9209f2bf51133f9f10a084ebfd1c24572c28e471db', 'CREATE USER', 360),
+            ('89bbfd727eb75d7c7f901a77e1657426b476d867246efbb8f7cda377b2dd0c6a', 'CREATE USER', 360),
         'futureagi/tracer/services/instant_eval_answers.py':
             ('2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c', 'DELETE FROM', 173),
     }
@@ -1039,7 +1040,11 @@ class WorkflowWiringTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/backend-ci.yml").read_text()
         self.assertIn('git show "$policy:$file"', text)
         self.assertIn('update_safety: ${{ steps.filter.outputs.update_safety }}', text)
-        self.assertIn("if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true'", text)
+        self.assertIn(
+            "if: ${{ !cancelled() && needs.changes.result == 'success' && "
+            "(needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true') }}",
+            text,
+        )
         # Shebang, not suffix, makes this a scanned input. The planner's complete
         # diff fixtures exercise this source outside the old backend roots.
         content = b'#!/usr/bin/env bash\nclickhouse-client --query "DROP TABLE spans"\n'
@@ -1066,11 +1071,17 @@ class WorkflowWiringTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/update-ci.yml").read_text()
         triggers = text.split("permissions:", 1)[0]
         # Both triggers list each path (pull requests on dev's list, pushes on
-        # the push list), and the same list in ci_scope.py selects the jobs.
-        policy = (ROOT / ".github/scripts/ci_scope.py").read_text()
-        for path in ('"futureagi/**"', '"bin/lib/**"', '"scripts/check_update_safety.py"'):
-            self.assertEqual(triggers.count(path), 2)
-            self.assertEqual(policy.count("\n    " + path + ",\n"), 1)
+        # the push list), and a merge group selects the jobs on the push list
+        # in ci_scope.py. A pull request that changes only backend source
+        # leaves this gate to Backend CI's update-safety job (above).
+        policy = runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))
+        for path in ("futureagi/**", "bin/lib/**", "scripts/check_update_safety.py"):
+            self.assertEqual(triggers.count('"' + path + '"'), 2)
+            self.assertIn(path, policy["UPDATE_CI_PATHS"])
+        for path, relevant in ((b"scripts/check_update_safety.py", True), (b"bin/lib/env.sh", True),
+                               (b"futureagi/tracer/views/x.py", False)):
+            self.assertIs(policy["update_ci_relevant"]({path}), relevant, path)
+            self.assertTrue(policy["update_ci_group_relevant"]({path}), path)
         job = text.split("  safety:\n", 1)[1].split("\n  unit:", 1)[0]
         self.assertIn("--static --base", job)
         self.assertNotIn("up -d", job)

@@ -17,6 +17,8 @@ BUILT = {
     "simulator_prompt.md": b"built prompt",
     "scenarios/one/scenario.json": b'{"name": "one"}',
 }
+# Under the environment's own prefix, where the build writes its archive.
+BUILT_KEY = "harness-authoring/organization/environment/built.tar.gz"
 
 
 def _manifest(sealed_from=None, digest="chat", **metadata):
@@ -37,7 +39,12 @@ def head(monkeypatch):
         {**BUILT, SEALED_MANIFEST: _manifest(digest="built")}
     )
     monkeypatch.setattr(archives, "get_archive", lambda key: default)
-    return SimpleNamespace(payload={"metadata": {"authoring_object_key": "built"}})
+    return SimpleNamespace(
+        id="environment",
+        organization_id="organization",
+        environment_id=None,
+        payload={"metadata": {"authoring_object_key": BUILT_KEY}},
+    )
 
 
 def test_sealed_from_digests_only_the_reseal_inputs():

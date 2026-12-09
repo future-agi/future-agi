@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import { Alert, Box, Collapse, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import Markdown from "react-markdown";
 import ChatMessageView, { isOpenAIMessages } from "./ChatMessageView";
 import { getLlmData } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
 import {
@@ -27,6 +26,7 @@ const SmartPreview = ({
   AttributesCard,
   JsonPreviewBlock,
   drawerOpen = true,
+  displayUsage = null,
 }) => {
   const type = (span?.observation_type || "").toLowerCase();
   const model = span?.model;
@@ -34,10 +34,16 @@ const SmartPreview = ({
   const providerLogo = span?.provider_logo;
   const status = span?.status;
   const statusMessage = span?.status_message;
-  const promptTokens = span?.prompt_tokens;
-  const completionTokens = span?.completion_tokens;
-  const totalTokens = span?.total_tokens;
-  const cost = span?.cost;
+  const promptTokens = displayUsage
+    ? displayUsage.promptTokens
+    : span?.prompt_tokens;
+  const completionTokens = displayUsage
+    ? displayUsage.completionTokens
+    : span?.completion_tokens;
+  const totalTokens = displayUsage
+    ? displayUsage.totalTokens
+    : span?.total_tokens;
+  const cost = displayUsage ? displayUsage.cost : span?.cost;
   const latency = span?.latency_ms ?? span?.latency;
 
   const isLLM = type === "llm" || type === "generation";
@@ -935,6 +941,12 @@ SmartPreview.propTypes = {
   AttributesCard: PropTypes.elementType.isRequired,
   JsonPreviewBlock: PropTypes.elementType.isRequired,
   drawerOpen: PropTypes.bool,
+  displayUsage: PropTypes.shape({
+    totalTokens: PropTypes.number,
+    promptTokens: PropTypes.number,
+    completionTokens: PropTypes.number,
+    cost: PropTypes.number,
+  }),
 };
 
 export default React.memo(SmartPreview);

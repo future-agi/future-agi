@@ -893,6 +893,119 @@ def test_every_setup_resolves_with_an_empty_env(files) -> None:
     assert backend["FI_COLLECTOR_PUBLIC_URL"] == "http://localhost:4318"
 
 
+# The parallel scenario keys reach the API and the simulation runner only from
+# the service `.env` (env_file), as deploy/env-reference.toml documents.
+# Synthetic, non-default values.
+PARALLEL_KEYS_IN_SERVICE_ENV = {
+    "HARNESS_PARALLELISM_ENABLED": "true",
+    "HARNESS_MAX_WORLD_SLOTS": "3",
+    "HARNESS_PARALLEL_SNAPSHOT_DIGESTS": "sha256:synthetic-one,sha256:synthetic-two",
+    "HARNESS_RESOURCE_PROFILES": '[{"name":"synthetic","max_parallelism":3}]',
+}
+# What the shell and a separate `--env-file` say instead.
+PARALLEL_KEYS_ELSEWHERE = {
+    "HARNESS_PARALLELISM_ENABLED": "yes",
+    "HARNESS_MAX_WORLD_SLOTS": "5",
+    "HARNESS_PARALLEL_SNAPSHOT_DIGESTS": "sha256:elsewhere",
+    "HARNESS_RESOURCE_PROFILES": '[{"name":"elsewhere"}]',
+}
+SERVICE_ENV_MARKER = ("PACKAGING_TEST_SERVICE_ENV_MARKER", "from-service-env")
+
+
+def _resolved_env(
+    tmp_path: Path, compose: Path, service_env: dict[str, str]
+) -> dict[str, dict]:
+    """Each service's environment as `docker compose config` resolves the
+    checkout's `compose` file for a project whose `.env` holds `service_env`,
+    run with PARALLEL_KEYS_ELSEWHERE in the shell and in `--env-file`."""
+    import shutil
+    import subprocess
+
+    if shutil.which("docker") is None:
+        pytest.skip("docker CLI is unavailable")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(
+        "".join(f"{key}={value}\n" for key, value in service_env.items()),
+        encoding="utf-8",
+    )
+    elsewhere = tmp_path / "interpolation.env"
+    elsewhere.write_text(
+        "".join(f"{key}={value}\n" for key, value in PARALLEL_KEYS_ELSEWHERE.items()),
+        encoding="utf-8",
+    )
+    env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
+    result = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "--project-directory",
+            str(project),
+            "--env-file",
+            str(elsewhere),
+            "-f",
+            str(compose),
+            "--profile",
+            "workers",
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=project,
+        env={**env, **PARALLEL_KEYS_ELSEWHERE},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
+    return {
+        name: service.get("environment") or {} for name, service in services.items()
+    }
+
+
+PARALLEL_KEY_READERS = pytest.mark.parametrize(
+    ("compose", "readers"),
+    [
+        (DISTRIBUTED_COMPOSE, ("backend", "worker-simulation-runner")),
+        (STANDALONE_COMPOSE, ("app",)),
+    ],
+    ids=["distributed", "standalone"],
+)
+
+
+@PARALLEL_KEY_READERS
+def test_parallel_keys_reach_the_api_and_runner_from_the_service_env(
+    tmp_path, compose, readers
+) -> None:
+    resolved = _resolved_env(
+        tmp_path,
+        compose,
+        {**PARALLEL_KEYS_IN_SERVICE_ENV, **dict([SERVICE_ENV_MARKER])},
+    )
+    for name in readers:
+        env = resolved[name]
+        assert env.get(SERVICE_ENV_MARKER[0]) == SERVICE_ENV_MARKER[1], name
+        for key, value in PARALLEL_KEYS_IN_SERVICE_ENV.items():
+            assert env.get(key) == value, f"{name}: {key}={env.get(key)!r}"
+    for key in PARALLEL_KEYS_IN_SERVICE_ENV:
+        assert len({resolved[name][key] for name in readers}) == 1, key
+
+
+@PARALLEL_KEY_READERS
+def test_parallel_keys_left_out_of_the_service_env_keep_the_app_defaults(
+    tmp_path, compose, readers
+) -> None:
+    """Neither the shell nor `--env-file` sets them, and no empty value
+    replaces settings.py's defaults (off, 8, no image, `[]`)."""
+    resolved = _resolved_env(tmp_path, compose, dict([SERVICE_ENV_MARKER]))
+    for name in readers:
+        env = resolved[name]
+        assert env.get(SERVICE_ENV_MARKER[0]) == SERVICE_ENV_MARKER[1], name
+        for key in PARALLEL_KEYS_IN_SERVICE_ENV:
+            assert key not in env, f"{name}: {key}={env[key]!r}"
+
+
 def test_cdc_defaults_cover_schedules_and_an_adopted_peerdb() -> None:
     """The bootstrap passes no options: the outbox module's defaults must sync
     the schedules and take over from a stopped PeerDB (an adopted Distributed

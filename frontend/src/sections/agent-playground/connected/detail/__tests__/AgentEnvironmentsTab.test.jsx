@@ -9,7 +9,11 @@ import { policyLabel, productionAhead } from "../environmentPolicy";
 const envState = { current: {} };
 const envCalls = [];
 const agentState = {
-  current: { environmentCount: 2, activeVersionNumber: 3 },
+  current: {
+    environmentCount: 2,
+    activeVersionNumber: 3,
+    observeProject: { id: "p-1", name: "support" },
+  },
 };
 const policyMutate = vi.fn();
 const auth = { role: "Owner" };
@@ -70,6 +74,9 @@ const TESTED = {
     outcome_passed: 8,
     outcome_failed: 2,
     pass_rate: 80,
+    graded_passed: 8,
+    graded_measured: 10,
+    graded_pass_rate: 80,
     scored: 10,
     trials_passed: 8,
     trials_evaluated: 10,
@@ -91,7 +98,11 @@ beforeEach(() => {
   envCalls.length = 0;
   policyMutate.mockReset();
   auth.role = "Owner";
-  agentState.current = { environmentCount: 2, activeVersionNumber: 3 };
+  agentState.current = {
+    environmentCount: 2,
+    activeVersionNumber: 3,
+    observeProject: { id: "p-1", name: "support" },
+  };
   envState.current = {
     isLoading: false,
     isError: false,
@@ -234,11 +245,40 @@ describe("AgentEnvironmentsTab", () => {
   });
 
   it("enables Build environment for a code agent", () => {
-    agentState.current = { ...agentState.current, agentKind: "source" };
+    agentState.current = {
+      ...agentState.current,
+      agentKind: "source",
+      observeProject: { id: "p-1", name: "support", hasTraces: false },
+    };
     renderTab();
     expect(
       screen.getByRole("button", { name: "Build environment" }),
     ).toBeEnabled();
+  });
+
+  it("enables Build environment even when the agent has no tracing project", () => {
+    agentState.current = {
+      ...agentState.current,
+      agentKind: "source",
+      observeProject: null,
+    };
+    renderTab();
+    expect(
+      screen.getByRole("button", { name: "Build environment" }),
+    ).toBeEnabled();
+  });
+
+  it("still disables Build environment for a viewer when the agent has no tracing project", () => {
+    auth.role = "workspace_viewer";
+    agentState.current = {
+      ...agentState.current,
+      agentKind: "source",
+      observeProject: null,
+    };
+    renderTab();
+    expect(
+      screen.getByRole("button", { name: "Build environment" }),
+    ).toBeDisabled();
   });
 
   it("says what each environment runs by default, in the design's words", () => {

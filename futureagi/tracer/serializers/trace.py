@@ -26,6 +26,10 @@ from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
 )
+from tracer.services.simulation_visibility import (
+    SIMULATION_FILTER_CHOICES,
+    SIMULATION_FILTER_EXCLUDE,
+)
 from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
@@ -256,6 +260,16 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
         ),
     )
     interval = serializers.CharField(required=False, allow_blank=True)
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        default=SIMULATION_FILTER_EXCLUDE,
+        help_text=(
+            "Controls visibility of marked simulated traces: 'exclude' (default) "
+            "hides simulated traces from Tracing, 'only' shows only simulated "
+            "traces (Simulation view), and 'include' returns both."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -596,6 +610,14 @@ class TraceVoiceCallListQuerySerializer(TraceExportQuerySerializer):
         required=False, default=30, min_value=1, max_value=500
     )
     remove_simulation_calls = serializers.BooleanField(required=False, default=False)
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        help_text=(
+            "Controls visibility of simulated calls ('exclude', 'include', or "
+            "'only'). When set, takes precedence over remove_simulation_calls."
+        ),
+    )
     cursor = serializers.CharField(
         required=False, allow_blank=False, max_length=4096, help_text=CURSOR_HELP_TEXT
     )
@@ -941,6 +963,17 @@ class TraceGraphDataRequestSerializer(ObserveGraphDataRequestSerializer):
             "exactly as list_voice_calls' remove_simulation_calls does."
         ),
     )
+    simulation_filter = serializers.ChoiceField(
+        choices=SIMULATION_FILTER_CHOICES,
+        required=False,
+        help_text=(
+            "Controls visibility of simulated traces/calls in graph counts "
+            "('exclude', 'include', or 'only'). Defaults to 'exclude' for "
+            "trace/span graphs and 'include' for voice graphs (preserving "
+            "remove_simulation_calls). Takes precedence over "
+            "remove_simulation_calls when set."
+        ),
+    )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -1019,10 +1052,29 @@ class TraceAgentGraphEdgeSerializer(serializers.Serializer):
     is_aggregate = serializers.BooleanField(required=False)
 
 
+class TraceAgentGraphPathEdgeSerializer(serializers.Serializer):
+    """Observed sibling-order transition; usage metrics stay on ``edges``."""
+
+    source = serializers.CharField()  # type: ignore[assignment]  # the API field is named source, as Field's own
+    target = serializers.CharField()
+    transition_count = serializers.IntegerField(min_value=0)
+    trace_count = serializers.IntegerField(min_value=0, allow_null=True)
+    trace_count_exact = serializers.BooleanField(required=False)
+    is_self_loop = serializers.BooleanField()
+    is_aggregate = serializers.BooleanField(required=False)
+    ordering_basis = serializers.ChoiceField(choices=("observed_start_order",))
+
+
 class TraceAgentGraphResultSerializer(serializers.Serializer):
     nodes = TraceAgentGraphNodeSerializer(many=True)
     edges = TraceAgentGraphEdgeSerializer(many=True)
-    path_edges = TraceAgentGraphEdgeSerializer(many=True)
+    path_edges = TraceAgentGraphPathEdgeSerializer(many=True)
+    # Absent on the pending envelope, which is never a computed snapshot.
+    path_ordering_basis = serializers.ChoiceField(
+        choices=("observed_start_order",),
+        required=False,
+        help_text="How path_edges were ordered; set on every computed graph.",
+    )
     graph_collapsed = serializers.BooleanField(required=False)
     graph_node_limit = serializers.IntegerField(required=False, min_value=1)
     omitted_node_count = serializers.IntegerField(required=False, min_value=0)

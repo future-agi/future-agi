@@ -418,6 +418,7 @@ function distributedMockStack(evalBackground: boolean): MockStack {
       }
       requireSafe(selected.backend.Image === selected.worker.Image, 'backend/worker image mismatch');
       const paths = ['entrypoint.sh', 'tfc/settings/settings.py', 'tfc/logging/sentry.py', 'analytics/utils.py', 'analytics/mixpanel_util.py',
+        'analytics/product_events.py', 'analytics/posthog_util.py',
         'tfc/management/commands/start_temporal_worker.py', 'tfc/temporal/__init__.py',
         'tfc/temporal/common/client.py', 'tfc/temporal/common/registry.py', 'tfc/temporal/common/worker.py',
         'tracer/tasks/eval_clustering.py', 'tracer/services/eval_tasks/run_entry.py', 'tracer/ee_boundary.py',

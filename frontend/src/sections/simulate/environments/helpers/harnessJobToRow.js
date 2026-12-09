@@ -1,5 +1,9 @@
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
+import {
   environmentName,
   HARNESS_STAGE,
   terminalStages,
@@ -129,9 +133,14 @@ const ENV_AGENT_TYPE = {
 const sent = (obj, key) =>
   obj && Object.hasOwn(obj, key) ? obj[key] : NOT_PROVIDED;
 
+// The last run's pass rate as its run page and the Runs list read it
+// (`graded_pass_rate`), not the receipt-based `pass_rate`.
 const lastRunOf = (run) => {
   if (!run) return null;
-  return { rate: run.pass_rate ?? null, ordinal: run.run_number ?? null };
+  return {
+    rate: run.graded_pass_rate ?? null,
+    ordinal: run.run_number ?? null,
+  };
 };
 
 const versionLabelOf = (version) =>
@@ -174,5 +183,7 @@ export function harnessEnvToRow(item) {
       sent(item, "last_run") === NOT_PROVIDED
         ? NOT_PROVIDED
         : lastRunOf(item.last_run),
+    benchmarkRelease: benchmarkReleaseFromApi(item?.benchmark_release),
+    upstreamUpdate: upstreamUpdateFromApi(item?.upstream_update),
   };
 }

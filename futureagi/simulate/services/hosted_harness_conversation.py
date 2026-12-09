@@ -41,6 +41,10 @@ from simulate.services.hosted_harness import (
     hash_secret,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
+from simulate.services.run_outcome import (
+    graded_receipt_outcome,
+    receipt_outcome_expressions,
+)
 from simulate.services.run_results_v3_page import run_outcome_summaries
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
@@ -363,6 +367,12 @@ def recover_stalled_conversations(
             | (
                 Q(job__environment__isnull=True)
                 & ~Q(job__state__in=_TERMINAL_JOB_STATES)
+                # An uploaded bundle builds nothing: its harness is never the build. (A
+                # missing key compares as NULL, so it is matched explicitly.)
+                & (
+                    Q(job__payload__metadata__provided_bundle__isnull=True)
+                    | ~Q(job__payload__metadata__provided_bundle=True)
+                )
                 if session_builds
                 else Q(pk__in=[])
             )
@@ -386,6 +396,7 @@ def recover_stalled_conversations(
         "restarted": 0,
         "settled": 0,
         "abandoned": 0,
+        "lost": 0,
         "errors": 0,
     }
     for candidate in candidates:
@@ -397,9 +408,15 @@ def recover_stalled_conversations(
             session_builds
             and candidate.job.environment_id is None
             and candidate.job.state not in _TERMINAL_JOB_STATES
+            and not ((candidate.job.payload or {}).get("metadata") or {}).get(
+                "provided_bundle"
+            )
         )
         if not candidate.outstanding and not building:
             counts["settled"] += _settle_idle(candidate.id)
+            continue
+        if building and _fail_out_of_touch_build(candidate, lease, now):
+            counts["lost"] += 1
             continue
         oldest = _unacked_commands(candidate).order_by("sequence").first()
         if (
@@ -424,6 +441,52 @@ def recover_stalled_conversations(
             continue
         counts["restarted"] += 1
     return counts
+
+
+# How long a build's harness may go without reaching the platform before the build fails instead of
+# being restarted again. Every restart of a sandbox that cannot call back stops the same way.
+BUILD_LOST_SECONDS = 15 * 60
+
+
+def _fail_out_of_touch_build(conversation, lease, now) -> bool:
+    """Fail the attempt of a build whose harness has not reached the platform for the bound: its
+    last event, or its last poll on a lease it made active. A restart's new lease is not contact."""
+    from simulate.services.hosted_harness import build_lost, fail_lost_build
+
+    if lease is None or lease.attempt_id is None:
+        return False
+    bound = int(getattr(settings, "ALK_HOSTED_BUILD_LOST_SECONDS", BUILD_LOST_SECONDS))
+    contact = conversation.last_activity_at
+    if (
+        lease.state == HostedHarnessConversationLease.State.ACTIVE
+        and lease.heartbeat_at is not None
+        and (contact is None or lease.heartbeat_at > contact)
+    ):
+        contact = lease.heartbeat_at
+    if contact is None or now - contact < timedelta(seconds=bound):
+        return False
+    with transaction.atomic():
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .filter(id=lease.attempt_id)
+            .first()
+        )
+        if attempt is not None and build_lost(attempt):
+            return True  # Already failed: its poll deletes the sandbox; nothing restarts it.
+        if attempt is None or attempt.terminal_stage is not None:
+            return False
+        fail_lost_build(
+            attempt,
+            lease_expired=lease.expires_at <= now,
+            quiet_seconds=int((now - contact).total_seconds()),
+        )
+    logger.warning(
+        "build lost the platform conversation=%s attempt=%s",
+        conversation.id,
+        attempt.id,
+    )
+    return True
 
 
 def _settle_idle(conversation_id) -> int:
@@ -595,7 +658,9 @@ def environment_authoring_revision(job: HostedHarnessJob) -> str:
     if isinstance(composition, dict):
         # A composition's accepted files are its suite (contract §7.8).
         return str(composition["suite"]["digest"])
-    object_key = str(metadata.get("authoring_object_key") or "")
+    from simulate.services.harness_versioning.archives import own_authoring_key
+
+    object_key = own_authoring_key(environment)
     if not object_key:
         return ""
     try:
@@ -621,8 +686,14 @@ def send_to_harness(
     client_request_id: str,
     endpoint_base_url: str,
     kind: str = "user_message",
+    wake_on_commit: bool = False,
+    expected_revision: str | None = None,
 ) -> None:
-    """Put a platform message into the environment's conversation and wake its harness."""
+    """Put a platform message into the environment's conversation and wake its harness.
+    With ``wake_on_commit``, the harness is woken once the caller's transaction commits,
+    and a wake that fails leaves the queued message to the conversation recovery.
+    ``expected_revision`` is passed to enqueue_message: a caller holding locks reads
+    the revision before it takes them."""
     from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
 
     conversation, _message, _created = enqueue_message(
@@ -631,8 +702,22 @@ def send_to_harness(
         client_request_id=client_request_id,
         kind=kind,
         payload={"from_platform": True},
+        expected_revision=expected_revision,
     )
-    schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
+    conversation_id = str(conversation.id)
+    if not wake_on_commit:
+        schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        return
+
+    def wake() -> None:
+        try:
+            schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        except Exception:  # noqa: BLE001 - the queued message waits for recovery
+            logger.exception(
+                "could not wake the harness conversation=%s", conversation_id
+            )
+
+    transaction.on_commit(wake)
 
 
 def _refuse_while_design_review_pending(job: HostedHarnessJob) -> None:
@@ -2394,7 +2479,12 @@ def conversation_runs(
                 for run in page
             ]
         }
-    run = runs.filter(id=run_id).first()
+    try:
+        run_pk = uuid.UUID(str(run_id))
+    except ValueError:
+        run = None
+    else:
+        run = runs.filter(id=run_pk).first()
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
@@ -2402,9 +2492,13 @@ def conversation_runs(
     )
     # Detail must show the same current attempt and live calls as the list;
     # replacement receipts and soft-deleted calls are historical, not results.
+    # Each row also carries the graded outcome the run tallies count it as; the
+    # raw receipt status stays for clients that already read it.
+    call_outcome, outcome = receipt_outcome_expressions()
     receipts = (
         HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(run))
         .exclude(receipt_of_deleted_call)
+        .annotate(call_outcome=call_outcome, outcome=outcome)
         .select_related("scenario", "execution")
     )
     calls = []
@@ -2416,6 +2510,9 @@ def conversation_runs(
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
                 "status": receipt.status,
+                "outcome": graded_receipt_outcome(
+                    receipt.outcome, receipt.call_outcome
+                ),
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,
@@ -2485,6 +2582,7 @@ def start_conversation_run(
         scenario_keys=[rows[number] for number in wanted],
         trials=trials,
         idempotency_key=f"conversation:{conversation.id}:{operation_id or uuid.uuid4().hex}",
+        apply_policy=True,
     )
     # The workflow id is the run's, so a retry after a lost response or a failed dispatch
     # reaches the same workflow rather than starting a second one.
@@ -3011,12 +3109,9 @@ def _rebase_conversation_workspace(
         else None
     )
     if body is None:
-        object_key = str(
-            ((environment.payload or {}).get("metadata") or {}).get(
-                "authoring_object_key"
-            )
-            or ""
-        )
+        from simulate.services.harness_versioning.archives import own_authoring_key
+
+        object_key = own_authoring_key(environment)
         body = _read_object(object_key) if object_key else None
         if body is None:
             return

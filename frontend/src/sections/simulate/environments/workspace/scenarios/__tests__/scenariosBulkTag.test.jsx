@@ -14,7 +14,8 @@ import {
 configure({ asyncUtilTimeout: 5000 });
 afterAll(() => configure({ asyncUtilTimeout: 1000 }));
 
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
   useSnackbar: () => ({ enqueueSnackbar: vi.fn(), closeSnackbar: vi.fn() }),
 }));
@@ -94,7 +95,8 @@ describe("ScenariosStep bulk tag", () => {
     await user.click(boxes[1]);
     await user.click(boxes[2]);
 
-    await user.click(screen.getByRole("button", { name: C.tagTip }));
+    await user.click(screen.getByRole("button", { name: "Organise" }));
+    await user.click(screen.getByRole("menuitem", { name: "Tag…" }));
     await user.type(screen.getByPlaceholderText(C.newTag), "urgent{enter}");
 
     await waitFor(() => expect(tagPosts()).toHaveLength(1));
@@ -105,7 +107,7 @@ describe("ScenariosStep bulk tag", () => {
     );
     expect(body).toMatchObject({ add: ["urgent"], remove: [] });
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: C.tagTip })).toBeNull(),
+      expect(screen.queryByRole("button", { name: "Organise" })).toBeNull(),
     );
     expect(screen.queryByPlaceholderText(C.newTag)).toBeNull();
   });

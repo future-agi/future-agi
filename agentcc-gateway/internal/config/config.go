@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -507,6 +508,110 @@ type ProviderConfig struct {
 	// proxy without changing the same provider's chat connections.
 	DecisionDialContext func(ctx context.Context, network, addr string) (net.Conn, error) `yaml:"-" json:"-"`
 	DecisionProxy       func(*http.Request) (*url.URL, error)                             `yaml:"-" json:"-"`
+}
+
+// ProviderCredentials lists the credential values of every configured
+// provider: API keys, AWS secret keys and session tokens, the private key of
+// a Google service account, and the values of headers whose name marks a
+// credential (with the token alone as well, for a "Bearer <token>" value).
+// The gateway removes them from the error text it records, since an upstream
+// can quote its key back.
+func (c *Config) ProviderCredentials() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, p := range c.Providers {
+		for _, s := range []string{p.APIKey, p.AWSSecretAccessKey, p.AWSSessionToken, ServiceAccountPrivateKey(p.ServiceAccountJSON)} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		for name, value := range p.Headers {
+			value = strings.TrimSpace(value)
+			if value == "" || !credentialHeaderName(name) {
+				continue
+			}
+			out = append(out, value)
+			if _, token, ok := strings.Cut(value, " "); ok {
+				out = append(out, strings.TrimSpace(token))
+			}
+		}
+	}
+	return out
+}
+
+// ServiceAccountPrivateKey is the private_key of a Google service account
+// key file's JSON, or "" when there is none to read.
+func ServiceAccountPrivateKey(serviceAccountJSON string) string {
+	if strings.TrimSpace(serviceAccountJSON) == "" {
+		return ""
+	}
+	var account struct {
+		PrivateKey string `json:"private_key"`
+	}
+	if err := json.Unmarshal([]byte(serviceAccountJSON), &account); err != nil {
+		return ""
+	}
+	return account.PrivateKey
+}
+
+// VideoCredentials lists the credentials the video service calls out with:
+// each video provider's API key and the S3 artifact store's secret key. The
+// gateway removes them from the error text it records, as it does
+// ProviderCredentials. Call it once secret references are resolved.
+func (c *Config) VideoCredentials() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, p := range c.Video.Providers {
+		if p.APIKey != "" {
+			out = append(out, p.APIKey)
+		}
+	}
+	if s := c.Video.Artifacts.S3.SecretKey; s != "" {
+		out = append(out, s)
+	}
+	return out
+}
+
+// AgentCredentials lists the credentials the gateway sends to the external
+// A2A agents and upstream MCP servers it is configured with: bearer tokens and
+// API key values. The gateway removes them from the error text it records, as
+// it does ProviderCredentials, since an upstream can quote them back.
+func (c *Config) AgentCredentials() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, a := range c.A2A.Agents {
+		for _, s := range []string{a.Auth.Token, a.Auth.Key} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	for _, m := range c.MCP.Servers {
+		for _, s := range []string{m.Auth.Token, m.Auth.Key} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// credentialHeaderName reports whether a configured header carries a
+// credential, such as Authorization, x-api-key or api-key.
+func credentialHeaderName(name string) bool {
+	lower := strings.ToLower(name)
+	for _, needle := range []string{"auth", "key", "token", "secret", "password", "credential", "signature", "cookie"} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 type LoggingConfig struct {
@@ -1080,7 +1185,26 @@ type OrgProvidersConfig struct {
 	// Off by default, since on a shared gateway it lets any org reach
 	// internal hosts. Loopback, link-local, cloud metadata, multicast and
 	// unspecified addresses stay refused regardless.
+	//
+	// The same setting governs every other outbound address an org or API
+	// caller chooses: org guardrail endpoints (futureagi base_url, webhook
+	// url, external provider endpoints), org alert channel URLs, and the
+	// webhook_url of a scheduled completion. With it off, an org config
+	// pointing at an in-cluster service is refused; an org presidio config
+	// without an endpoint (default http://localhost:5001) is refused either
+	// way.
 	AllowPrivateURLs bool `yaml:"allow_private_urls" json:"allow_private_urls"`
+
+	// PlatformEvalOrigins are the origins (scheme://host[:port]) of this
+	// platform's own evaluation API. The control plane fills an organization's
+	// Future AGI check with its own base URL (often http://localhost:8000 on a
+	// self-hosted install), so a check whose base_url is exactly one of these
+	// origins connects like the operator's checks do, with the organization's
+	// own keys only. The control plane URL and https://api.futureagi.com are
+	// always included, and so is BASE_URL when set: the API's own address,
+	// which a Docker install's gateway reads from the same .env. Set with
+	// AGENTCC_PLATFORM_EVAL_ORIGINS (comma-separated).
+	PlatformEvalOrigins []string `yaml:"platform_eval_origins" json:"platform_eval_origins"`
 }
 
 // EdgeRegionConfig defines a backend region for edge routing.
@@ -1509,6 +1633,18 @@ func loadFromEnv(cfg *Config) {
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
+	}
+	if v := os.Getenv("AGENTCC_PLATFORM_EVAL_ORIGINS"); v != "" {
+		for _, origin := range strings.Split(v, ",") {
+			if origin = strings.TrimSpace(origin); origin != "" {
+				cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, origin)
+			}
+		}
+	}
+	// The API's BASE_URL, which it names in each organization's Future AGI
+	// check. Docker installs set it in .env, which their gateway reads too.
+	if v := strings.TrimSpace(os.Getenv("BASE_URL")); v != "" {
+		cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, v)
 	}
 	if v := os.Getenv(EnvAllowPrivateProviderURLs); v != "" {
 		// Read as the backend reads it, so " true" or "TRUE" opts in both.

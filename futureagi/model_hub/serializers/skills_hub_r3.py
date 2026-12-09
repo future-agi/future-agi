@@ -4,6 +4,7 @@ from rest_framework import serializers as s
 
 from model_hub.serializers.skills_hub_v11 import USD, Integer, ModelConfig
 from model_hub.serializers.skills_hub_v12 import ContextSerializer, Digest
+from model_hub.services.skills_hub import limits
 
 
 class PackagePin(ContextSerializer):
@@ -219,7 +220,7 @@ class RetainedPlanAcceptance(ContextSerializer):
     rights_confirmed = s.BooleanField()
     tags = s.ListField(
         child=s.RegexField(r"^[a-z0-9][a-z0-9._-]{0,39}$"),
-        max_length=20,
+        max_length=limits.MAX_TAGS,
         required=False,
     )
 

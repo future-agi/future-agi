@@ -117,6 +117,44 @@ describe("mapDebugAnalysis", () => {
     expect(mapDebugAnalysis({ status: "running" }).isWorking).toBe(true);
     expect(mapDebugAnalysis({ status: "completed" }).isWorking).toBe(false);
   });
+
+  it("maps read-only cost and heuristic scoring_warning fields", () => {
+    const analysis = mapDebugAnalysis({
+      ...RAW,
+      cost: {
+        status: "estimated",
+        credits: 12,
+        credits_max: 36,
+        calls_count: 20,
+        already_run: false,
+      },
+      scoring_warning: {
+        kind: "tool_evaluation_disabled",
+        affected_call_ids: ["c1", "c2"],
+        affected_call_count: 2,
+        affected_goals: ["issue_refund"],
+        message: "2 calls passed their checks, but may not have done the work.",
+        estimated_regrade_credits: 10,
+        regrade_call_count: 20,
+      },
+    });
+    expect(analysis.cost).toEqual({
+      status: "estimated",
+      credits: 12,
+      creditsMax: 36,
+      callsCount: 20,
+      alreadyRun: false,
+    });
+    expect(analysis.scoringWarning).toEqual({
+      kind: "tool_evaluation_disabled",
+      affectedCallIds: ["c1", "c2"],
+      affectedCallCount: 2,
+      affectedGoals: ["issue_refund"],
+      message: "2 calls passed their checks, but may not have done the work.",
+      estimatedRegradeCredits: 10,
+      regradeCallCount: 20,
+    });
+  });
 });
 
 describe("withCallContext", () => {

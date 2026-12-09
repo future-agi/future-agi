@@ -133,4 +133,4 @@ class TestSearchLiteralQuery:
 
         assert not result.is_error, result.content
         assert result.data["query"] == query
-        search.assert_called_once_with(query, 10)
+        search.assert_called_once_with(query, 10, context)

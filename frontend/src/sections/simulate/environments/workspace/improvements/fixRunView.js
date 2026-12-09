@@ -9,6 +9,10 @@ import {
   isOutsideAttempt,
   usedTheRunsLastAttempt,
 } from "src/api/simulate-environments/codingAgent";
+import {
+  isVerifyChange,
+  verifyTitle,
+} from "src/api/simulate-environments/verifyChange";
 
 import { mustPassScenarioKeys } from "./scenarioOutcomes";
 
@@ -30,14 +34,42 @@ export const STATE_LABEL = {
 };
 
 // Where an epoch's page was opened from, as the opener's link states it
-// (`state={{ backTo }}`, the key run pages read too): the workspace Epochs page,
+// (`state={{ back }}` or `state={{ backTo }}`): the workspace Epochs page,
 // with the filters its URL holds. An epoch opened from an environment's tab, or
 // from a typed URL, carries none, and goes back to the environment's tab.
 export function epochsBackHref(state) {
-  const backTo = state?.backTo;
-  if (typeof backTo !== "string") return null;
-  return backTo.startsWith("/") && !backTo.startsWith("//") ? backTo : null;
+  const raw = state?.back ?? state?.backTo;
+  let href = null;
+  if (typeof raw === "string") {
+    href = raw;
+  } else if (raw && typeof raw === "object") {
+    if (typeof raw.to === "string") href = raw.to;
+    else if (typeof raw.pathname === "string")
+      href = `${raw.pathname}${typeof raw.search === "string" ? raw.search : ""}`;
+  }
+  if (typeof href !== "string") return null;
+  return href.startsWith("/") &&
+    !href.startsWith("//") &&
+    !/[\\\r\n]/.test(href)
+    ? href
+    : null;
 }
+
+export const isRecheck = (fix) =>
+  Boolean(fix?.request?.recheck?.source_fix_run_id);
+
+export function formatTimeRemaining(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  if (seconds < 60) return "Under a minute left";
+  const mins = Math.max(1, Math.round(seconds / 60));
+  return `About ${formatMinutes(mins)} left`;
+}
+
+export const dispositionLabel = (fix) => {
+  if (fix?.closed_as === "superseded") return "Superseded";
+  if (fix?.closed_as === "dismissed") return "Dismissed";
+  return null;
+};
 
 export const ALL_STATUSES = "all";
 const LIVE_STATES = [...FIX_LIVE_STATES];
@@ -113,13 +145,61 @@ const attemptStages = (fix) => {
   }));
 };
 
+export const VERIFY_STAGE_LABEL = {
+  reproduce: "Measuring baseline",
+  search: "Checking version",
+  verify: "Checking held-back",
+};
+const verifyStageLabels = (fix) =>
+  heldBackAny(fix)
+    ? VERIFY_STAGE_LABEL
+    : { ...VERIFY_STAGE_LABEL, verify: "Checking must-pass" };
+const verifyStages = (fix) => {
+  const labels = verifyStageLabels(fix);
+  return ["reproduce", "search", "verify"].map((id) => ({
+    id,
+    label: labels[id],
+  }));
+};
+
+const RECHECK_STAGE_LABEL = {
+  reproduce: "Preparing change",
+  search: "Measuring current version",
+  verify: "Checking change",
+};
+const recheckStages = (fix) => {
+  const reused = Boolean(fix?.request?.recheck?.reused_baseline_run_id);
+  const ids = reused
+    ? ["reproduce", "verify"]
+    : ["reproduce", "search", "verify"];
+  return ids.map((id) => ({ id, label: RECHECK_STAGE_LABEL[id] }));
+};
+
 // The engine has no diagnose step: it diagnoses as its search starts, and names
 // that stage Diagnose. A search reads as diagnosing only while the engine says
 // so and nothing it found has arrived, so one that skipped its diagnosis reads
 // as the search. The issue job's summary of an epoch carries no stage, so it
-// reads as the search. An attempt never diagnoses.
+// reads as the search. An attempt or verify run never diagnoses.
 export function stageOf(fix) {
-  if (fix.step !== "search" || fix.summary || isOutsideAttempt(fix))
+  if (isRecheck(fix)) {
+    if (fix.stage === "recheck_prepare") return "reproduce";
+    if (
+      !fix.request?.recheck?.reused_baseline_run_id &&
+      !(fix.candidates || []).some((c) => (c.check_runs || []).length > 0)
+    ) {
+      const hasDoneBase = (fix.check_runs || []).some(
+        (r) => r.label === "recheck-baseline" && r.state === "completed",
+      );
+      if (!hasDoneBase) return "search";
+    }
+    return "verify";
+  }
+  if (
+    fix.step !== "search" ||
+    fix.summary ||
+    isOutsideAttempt(fix) ||
+    isVerifyChange(fix)
+  )
     return fix.step;
   const diagnosing =
     /^Diagnose/.test(fix.stage || "") &&
@@ -130,9 +210,13 @@ export function stageOf(fix) {
 
 // The stage a running epoch is in, beside its status.
 export const stageLabel = (fix) =>
-  (isOutsideAttempt(fix) ? attemptStageLabels(fix) : STAGE_LABEL)[
-    stageOf(fix)
-  ] || null;
+  (isRecheck(fix)
+    ? RECHECK_STAGE_LABEL
+    : isVerifyChange(fix)
+      ? verifyStageLabels(fix)
+      : isOutsideAttempt(fix)
+        ? attemptStageLabels(fix)
+        : STAGE_LABEL)[stageOf(fix)] || null;
 
 export const pct = (x) => Math.round(x * 100);
 export const pts = (rate) => Math.round((rate[1] - rate[0]) * 100);
@@ -157,13 +241,18 @@ export function gradingNote(fix) {
   return null;
 }
 
-export const fixName = (fix) =>
-  fix.number == null ? "Epoch" : `Epoch ${fix.number}`;
+export const fixName = (fix) => {
+  if (isVerifyChange(fix)) return verifyTitle(fix);
+  return fix.number == null ? "Epoch" : `Epoch ${fix.number}`;
+};
 
-// What shipping a winner does, as its button says: a GitHub agent's winner opens a
-// pull request, and an uploaded agent's becomes the environment's default.
-export const shipLabel = (fix) =>
-  fix.agent?.kind === "github" ? "Open pull request" : "Make default";
+// Primary ship CTA label: names the winning candidate, or falls back to "Ship winner".
+export const shipLabel = (fix) => {
+  const winner = winnerOf(fix);
+  return winner?.attempt != null
+    ? `Ship Candidate ${winner.attempt}`
+    : "Ship winner";
+};
 
 export function identityLine(fix) {
   const agent = [`agent v${fix.agent.version_number}`, fix.agent.ref]
@@ -177,6 +266,25 @@ export function identityLine(fix) {
 // Where an epoch came from, in words: its Error Feed issue by title, or the run it
 // started from. `kind` says what to link; a deleted one has nothing to link.
 export function originOf(fix) {
+  if (isRecheck(fix)) {
+    const spec = fix.request.recheck;
+    const label =
+      spec.source_fix_run_number != null
+        ? `Re-check of Epoch ${spec.source_fix_run_number}`
+        : "Re-check of earlier epoch";
+    return { kind: "epoch", epochId: spec.source_fix_run_id, label };
+  }
+  if (isVerifyChange(fix)) {
+    const baselineNum = fix.baseline_run?.number ?? fix.source_run_number;
+    if (!fix.source_run_id) return { kind: null, label: "Baseline deleted" };
+    return {
+      kind: "run",
+      label:
+        baselineNum == null
+          ? "Compared with baseline run"
+          : `Compared with Run ${baselineNum}`,
+    };
+  }
   if (fix.from_issue) {
     if (!fix.issue) return { kind: null, label: "From a deleted issue" };
     // An issue can have no title yet: it still links.
@@ -197,11 +305,43 @@ export function originOf(fix) {
 }
 
 export const winnerOf = (fix) =>
-  (fix.candidates || []).find((c) => c.outcome === "winner");
+  [...(fix.candidates || [])].reverse().find((c) => c.outcome === "winner");
+
+export const finalistOf = (fix) =>
+  [...(fix.candidates || [])].reverse().find((c) => c.outcome === "finalist");
+
+// A regular Epoch is ready to ship when it finished with a verified winner
+// (including out_of_budget when a winner was already proven before the cap hit).
+// A Verify a change chain keeps an earlier attempt's winner shippable even if a
+// later attempt ended in no_improvement / failed / stopped.
+export const isReadyToShip = (fix) =>
+  Boolean(winnerOf(fix)) &&
+  (fix.state === "ready" ||
+    (fix.state === "out_of_budget" && !isOutsideAttempt(fix)) ||
+    (isVerifyChange(fix) && !FIX_LIVE_STATES.has(fix.state)));
+
+export const displayState = (fix) =>
+  fix.state === "out_of_budget"
+    ? "out_of_budget"
+    : isReadyToShip(fix)
+      ? "ready"
+      : fix.state;
 
 export const isShipped = (fix, candidate) =>
   !!candidate &&
   candidate.agent_version_id === fix.environment?.default_agent_version_id;
+
+export const isStaleForShip = (fix) => {
+  const winner = winnerOf(fix);
+  return Boolean(
+    fix?.agent_moved_on &&
+      isReadyToShip(fix) &&
+      !fix.closed_as &&
+      winner &&
+      !winner.pull_request_url &&
+      !isShipped(fix, winner),
+  );
+};
 
 const triedText = (fix) => {
   const n = (fix.candidates || []).length;
@@ -253,19 +393,55 @@ function attemptEndingText(fix) {
   }
 }
 
+function verifyEndingText(fix) {
+  const code = fix.failure?.code;
+  switch (fix.state) {
+    case "no_improvement":
+      return "This version did not pass every check against the baseline, so nothing changed. See Candidates and Scenarios below for each check.";
+    case "not_reproduced":
+      return "The baseline's failing cases did not reproduce often enough to compare this version. Nothing changed.";
+    case "stopped":
+      return "You stopped this verification. Nothing changed.";
+    case "failed":
+      if (failedOnOurSide(code))
+        return "This verification stopped because of a problem on our side, not your version. Nothing changed.";
+      return `This verification stopped: ${sentence(fix.failure?.message || "")}`;
+    default:
+      return null;
+  }
+}
+
 // Why a fix that shipped nothing ended, and what the user can do next.
 export function endingText(fix) {
+  if (isVerifyChange(fix)) return verifyEndingText(fix);
   if (isOutsideAttempt(fix)) return attemptEndingText(fix);
   const code = fix.failure?.code;
   if (fix.state === "not_reproduced")
     return "The chosen scenarios did not fail often enough on the current version to fix. Check that they still show the failure, then run a new epoch.";
-  if (fix.state === "out_of_budget")
-    return `Stopped at the budget ${whenEnded(fix)}. Nothing changed. Run a new epoch with a larger budget.`;
+  if (fix.state === "out_of_budget") {
+    const stopped = fix.report?.stopped_at_budget;
+    const progress = stopped
+      ? `after trying ${stopped.tried} of ${stopped.of} candidates`
+      : whenEnded(fix);
+    const finalist = finalistOf(fix);
+    if (finalist) {
+      return `Stopped at the budget ${progress}. Candidate ${finalist.attempt} passed its screens, but was not verified on held-back and must-pass scenarios before the budget ran out. ${fix.continuable ? "Raise the budget to finish checking it." : "Run a new epoch with a larger budget to verify it."}`;
+    }
+    if (fix.continuable) {
+      return `Stopped at the budget ${progress}. Nothing changed. Raise the budget to continue this epoch, or run a new epoch.`;
+    }
+    return `Stopped at the budget ${progress}. Nothing changed. Run a new epoch with a larger budget.`;
+  }
   if (fix.state === "stopped")
     return `You stopped this epoch ${whenEnded(fix)}. Nothing changed.`;
   if (fix.state === "too_few_cases")
     return "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.";
   if (fix.state !== "failed") return null;
+  if (code === "fix_patch_conflict") {
+    const files = fix.failure?.conflicting_files || [];
+    const suffix = files.length ? ` (${files.slice(0, 5).join(", ")})` : "";
+    return `The saved change conflicts with the current agent version${suffix} and cannot apply cleanly. Start a new epoch from the current version.`;
+  }
   if (code === "fix_deadline")
     return `This epoch ran out of its time limit ${whenEnded(fix)}. Nothing changed. Run a new epoch with a longer time limit.`;
   // A failed epoch can be retried once; after that, the next one starts from the run. A
@@ -285,7 +461,14 @@ export function endingText(fix) {
 
 export function headline(fix) {
   const winner = winnerOf(fix);
-  if (fix.state === "no_improvement" && isOutsideAttempt(fix)) {
+  if (isReadyToShip(fix) && fix.plan) {
+    // The server's words, as the pull request says them.
+    return winner.wording?.headline || null;
+  }
+  if (
+    fix.state === "no_improvement" &&
+    (isOutsideAttempt(fix) || isVerifyChange(fix))
+  ) {
     return endingText(fix);
   }
   if (fix.state === "no_improvement") {
@@ -294,9 +477,7 @@ export function headline(fix) {
       "No safe improvement: no candidate passed every check. Nothing changed."
     );
   }
-  if (fix.state !== "ready" || !winner || !fix.plan) return endingText(fix);
-  // The server's words, as the pull request says them.
-  return winner.wording?.headline || null;
+  return endingText(fix);
 }
 
 const rateCard = (id, label, rate, note) => ({
@@ -326,13 +507,22 @@ export function verdictCards(fix) {
   if (!winner) return [];
   const { target_pass_rate: target, held_back_pass_rate: held } =
     winner.verdict;
+  const verify = isVerifyChange(fix);
   const targetCard = rateCard(
     "target",
     "Target",
     target,
-    "on the scenarios it was tuned on",
+    verify
+      ? "on the baseline's failing scenarios"
+      : "on the scenarios it was tuned on",
   );
   if (!held) return [targetCard];
+  if (verify) {
+    return [
+      rateCard("held", "Held back", held, "unseen scenarios on this version"),
+      targetCard,
+    ];
+  }
   return [
     rateCard("held", "Held back", held, "re-run after the pick"),
     targetCard,
@@ -751,10 +941,14 @@ const groupRank = (id) => {
 const failedTierOf = (c) =>
   (c.verdict?.tiers || []).find((t) => t.status === "failed") || null;
 
-const groupOf = (c) =>
-  ["winner", "finalist", "pending"].includes(c.outcome)
+const groupOf = (c, activeWinner) => {
+  if (c.outcome === "winner") {
+    return !activeWinner || c.id === activeWinner.id ? "winner" : "finalist";
+  }
+  return ["finalist", "pending"].includes(c.outcome)
     ? c.outcome
     : failedTierOf(c)?.name || "rejected";
+};
 
 // Each rejecting check's group, in plain words: what the candidates in it did.
 const GROUP_HEADING = {
@@ -794,7 +988,7 @@ function groupLabel(id, fix, live) {
 // What stopped a candidate, in the words its verdict's own numbers give.
 function candidateResult(c, group, fix, live) {
   if (["winner", "finalist", "pending"].includes(group))
-    return { result: outcomeLabel(c.outcome, live), broke: false };
+    return { result: outcomeLabel(group, live), broke: false };
   if (group === "rejected")
     return { result: oldVerdictLine(c.verdict), broke: false };
   // The server's words for what it broke, as the pull request says them.
@@ -808,10 +1002,11 @@ function candidateResult(c, group, fix, live) {
 
 export function candidateGroups(fix) {
   const live = FIX_LIVE_STATES.has(fix.state);
-  const hasWinner = !!winnerOf(fix);
+  const activeWinner = winnerOf(fix);
+  const hasWinner = !!activeWinner;
   const groups = new Map();
   (fix.candidates || []).forEach((c) => {
-    const id = groupOf(c);
+    const id = groupOf(c, activeWinner);
     const target = c.verdict?.target_pass_rate;
     const held = c.verdict?.held_back_pass_rate;
     groups.set(id, [
@@ -820,11 +1015,16 @@ export function candidateGroups(fix) {
         id: c.id,
         attempt: c.attempt,
         // What its patch changes, from the server; the engine's note on its last
-        // round is not the whole change.
-        changes: c.wording?.changes || "",
+        // round is not the whole change. Verify-change candidates name the checked version.
+        changes:
+          c.wording?.changes ||
+          (isVerifyChange(fix) && c.version_number != null
+            ? `Agent v${c.version_number}`
+            : ""),
         notes: c.summary || "",
         // The candidate's own check run, for its Open run.
         run: c.check_runs?.[0] || null,
+        costCredits: c.cost_credits ?? null,
         target: Array.isArray(target)
           ? { score: pct(target[1]), delta: pts(target) }
           : null,
@@ -978,9 +1178,60 @@ function attemptLines(id, fix, state) {
   ];
 }
 
+function verifyLines(id, fix, state) {
+  const done = state === "done";
+  const baselineNum = fix.baseline_run?.number ?? fix.source_run_number;
+  if (id === "reproduce") {
+    return [
+      baselineNum != null
+        ? `${done ? "Loaded" : "Loading"} baseline from Run ${baselineNum}`
+        : `${done ? "Loaded" : "Loading"} baseline run`,
+    ];
+  }
+  if (id === "search") {
+    const label =
+      fix.checked_version?.label ||
+      (fix.checked_version?.version_number != null
+        ? `v${fix.checked_version.version_number}`
+        : "the new version");
+    return [
+      `${done ? "Ran" : "Running"} ${label} on the baseline's target scenarios`,
+    ];
+  }
+  return [
+    heldBackAny(fix)
+      ? `${done ? "Checked" : "Checking"} held-back and must-pass scenarios`
+      : `${done ? "Checked" : "Checking"} must-pass scenarios`,
+  ];
+}
+
+function recheckLines(id, fix, state) {
+  const done = state === "done";
+  const spec = fix.request?.recheck || {};
+  const targetVer =
+    spec.target_version_number != null
+      ? `v${spec.target_version_number}`
+      : "the current version";
+  if (id === "reproduce") {
+    return [
+      `${done ? "Applied" : "Applying"} the saved change onto ${targetVer}`,
+    ];
+  }
+  if (id === "search") {
+    return [
+      `${done ? "Measured" : "Measuring"} ${targetVer} baseline on the epoch's scenarios`,
+    ];
+  }
+  return [
+    `${done ? "Checked" : "Checking"} the rebased change on target, held-back, and must-pass scenarios`,
+  ];
+}
+
 function stepLines(id, fix, state) {
   const { plan } = fix;
   const candidates = fix.candidates || [];
+  if (isRecheck(fix)) return recheckLines(id, fix, state);
+  if (isVerifyChange(fix)) return verifyLines(id, fix, state);
   if (isOutsideAttempt(fix)) return attemptLines(id, fix, state);
   if (id === "variations") return variationLines(fix);
   if (id === "reproduce") {
@@ -1008,12 +1259,12 @@ function stepLines(id, fix, state) {
       "Checks the best candidate on scenarios it never saw and on the must-pass scenarios",
     ];
   // Must-pass holds every other scenario too, so it is larger than the
-  // protected count the launch form showed; name both.
+  // must-pass count the launch form showed; name both.
   const kept = plan.protected
-    ? `, including the ${plan.protected} you protected`
+    ? `, including the ${plan.protected} you marked must-pass`
     : "";
   const held = plan.held_back
-    ? `${plan.held_back} held-back scenarios it never saw and `
+    ? `${plan.held_back} held-back ${plan.held_back === 1 ? "scenario" : "scenarios"} it never saw and `
     : "";
   return [
     `${state === "done" ? "Checked" : "Checks"} the best candidate on ${held}${plan.must_pass} must-pass scenarios${kept}`,
@@ -1025,7 +1276,9 @@ function stepLines(id, fix, state) {
 // it interrupts.
 export function stepRows(fix) {
   let stages = hasVariations(fix) ? [VARIATIONS_STAGE, ...STAGES] : STAGES;
-  if (isOutsideAttempt(fix)) stages = attemptStages(fix);
+  if (isRecheck(fix)) stages = recheckStages(fix);
+  else if (isVerifyChange(fix)) stages = verifyStages(fix);
+  else if (isOutsideAttempt(fix)) stages = attemptStages(fix);
   const current = stages.findIndex((s) => s.id === stageOf(fix));
   const finished = fix.step === "done";
   return stages.map((s, i) => {
@@ -1049,6 +1302,20 @@ export const measuredNotice = (fix) =>
 
 export function heldToRows(fix) {
   const { request } = fix;
+  if (isVerifyChange(fix)) {
+    const rows = [
+      { label: "Billing", value: "Charged like a run" },
+      ...(FIX_LIVE_STATES.has(fix.state) && fix.spent_credits
+        ? [{ label: "Spent", value: formatCredits(fix.spent_credits) }]
+        : []),
+      {
+        label: "Must-pass cases",
+        value: `${(request.protected_scenario_keys || []).length} must-pass`,
+      },
+      { label: "Must-pass", value: MUST_PASS_RULE },
+    ];
+    return rows;
+  }
   const rows = [
     {
       label: "Allowed changes",
@@ -1066,8 +1333,8 @@ export function heldToRows(fix) {
         ]
       : []),
     {
-      label: "Protected cases",
-      value: `${request.protected_scenario_keys.length} protected`,
+      label: "Must-pass cases",
+      value: `${request.protected_scenario_keys.length} must-pass`,
     },
   ];
   if (request.locked_paths?.length) {
@@ -1118,6 +1385,20 @@ export function provenOnTargetsOnly(fix) {
   return !(fix.request?.held_back_scenario_keys || []).length;
 }
 
+export function heldBackCountOf(fix) {
+  const keys = fix.request?.held_back_scenario_keys;
+  if (Array.isArray(keys)) return keys.length;
+  return typeof fix.plan?.held_back === "number" ? fix.plan.held_back : 0;
+}
+
+// Positive verification badge when a ready Epoch held back enough unseen scenarios.
+export function verifiedHeldBackLabel(fix) {
+  if (!isReadyToShip(fix) || fix.limited_validation) return null;
+  const count = heldBackCountOf(fix);
+  const minimum = fix.held_back_verified_min ?? 4;
+  return count >= minimum ? `Verified · ${count} held back` : null;
+}
+
 // How strong a result is, when too few cases were held back to verify it. A normal
 // result has no label.
 export function strengthLabel(fix) {
@@ -1141,7 +1422,7 @@ const brokeCount = (verdict) =>
 
 function verdictResult(fix) {
   const winner = winnerOf(fix);
-  if (fix.state !== "ready" || !winner || !fix.plan) return null;
+  if (!isReadyToShip(fix) || !winner || !fix.plan) return null;
   const { verdict } = winner;
   const broke = brokeCount(verdict);
   if (verdict.held_back_pass_rate) {

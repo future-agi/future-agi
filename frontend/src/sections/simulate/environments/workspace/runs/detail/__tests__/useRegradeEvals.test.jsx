@@ -74,4 +74,23 @@ describe("useRegradeEvals", () => {
     useRunNewEvals.mockReturnValue({ mutate, isPending: true });
     expect(setup().result.current.isPending).toBe(true);
   });
+
+  it("supports tool-only and combined re-grade with enableToolEvaluation", () => {
+    const { result } = setup();
+    result.current.regrade([], { enableToolEvaluation: true });
+    expect(mutate).toHaveBeenCalledWith(
+      {
+        id: "env-1",
+        executionId: "ex1",
+        evalConfigIds: [],
+        enableToolEvaluation: true,
+      },
+      expect.any(Object),
+    );
+    mutate.mock.calls[0][1].onSuccess({ call_execution_count: 6 });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Turned on tool-call checks and started re-grading. This run updates when grading finishes.",
+      { variant: "success" },
+    );
+  });
 });

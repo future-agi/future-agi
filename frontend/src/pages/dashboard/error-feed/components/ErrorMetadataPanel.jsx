@@ -184,6 +184,12 @@ const STATUS_OPTIONS = [
     role: "danger",
   },
   {
+    value: "reopened",
+    label: "Reopened",
+    icon: "solar:restart-linear",
+    role: "danger",
+  },
+  {
     value: "acknowledged",
     label: "Acknowledged",
     icon: "solar:check-circle-linear",
@@ -210,6 +216,10 @@ export function StatusDropdown({ clusterId, current }) {
   const cur =
     STATUS_OPTIONS.find((s) => s.value === current) ||
     STATUS_OPTIONS.find((s) => s.value === "for_review");
+  const menuOptions =
+    current === "resolved" || current === "reopened"
+      ? STATUS_OPTIONS
+      : STATUS_OPTIONS.filter((s) => s.value !== "reopened");
   const curColors = statusColors(theme, cur.role);
 
   return (
@@ -282,7 +292,7 @@ export function StatusDropdown({ clusterId, current }) {
           </Typography>
         </Box>
         <Divider sx={{ borderColor: "divider" }} />
-        {STATUS_OPTIONS.map((option) => {
+        {menuOptions.map((option) => {
           const statusColor = statusColors(theme, option.role).fg;
           return (
             <MenuItem
@@ -1288,17 +1298,34 @@ export default function ErrorMetadataPanel({ error }) {
   }));
   const coOccurringIssues = sidebar?.co_occurring_issues ?? [];
 
-  const activityLog = error.first_seen
-    ? [
-        {
-          color: "status.warning.solid",
-          text: "First detected",
-          meta: `System · ${error.firstSeenHuman ?? humanizeTime(error.first_seen)}${
-            ageDays != null ? ` — ${ageDays} days open` : ""
-          }`,
-        },
-      ]
-    : [];
+  const activityLog = [
+    ...(error.status === "reopened" && error.status_changed_at
+      ? [
+          {
+            color: "status.danger.solid",
+            text:
+              error.status_origin === "manual"
+                ? "Reopened manually"
+                : "Reopened",
+            meta:
+              error.status_origin === "manual"
+                ? humanizeTime(error.status_changed_at)
+                : `System · ${humanizeTime(error.status_changed_at)}`,
+          },
+        ]
+      : []),
+    ...(error.first_seen
+      ? [
+          {
+            color: "status.warning.solid",
+            text: "First detected",
+            meta: `System · ${error.firstSeenHuman ?? humanizeTime(error.first_seen)}${
+              ageDays != null ? ` — ${ageDays} days open` : ""
+            }`,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <Box
@@ -1464,6 +1491,13 @@ export default function ErrorMetadataPanel({ error }) {
               value={error.lastSeenHuman ?? humanizeTime(error.last_seen)}
               icon="solar:clock-circle-linear"
             />
+            {error.status === "reopened" && error.status_changed_at && (
+              <MetaRow
+                label="Reopened"
+                value={humanizeTime(error.status_changed_at)}
+                icon="solar:restart-linear"
+              />
+            )}
             {ageDays != null && (
               <MetaRow
                 label="Age"

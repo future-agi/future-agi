@@ -658,7 +658,9 @@ def _reset(evidence: Evidence, runtime: HarnessAgentVersionRuntime | None) -> Re
             "The world resets, but the agent runs outside the test sandbox",
             evidence=seen,
         )
-    if isolation == "not_run":
+    if isolation == "not_run" or (
+        isolation == "not_applicable" and _runs_one_world_at_a_time(evidence)
+    ):
         return Reading(
             "limited",
             "isolation_not_run",
@@ -666,6 +668,31 @@ def _reset(evidence: Evidence, runtime: HarnessAgentVersionRuntime | None) -> Re
             evidence=seen,
         )
     return Reading("passed", evidence=seen)
+
+
+# How the kit's certificate says isolation was not applicable because only one world runs at a time (a runtime
+# asked for one world, held to one by a fixed port, or fallen back to one). Both the current and the earlier
+# fixed-port wording are read.
+# Earlier certificates' wording of the same fact; newer ones carry `runtime.one_world_at_a_time`.
+_ONE_WORLD_LIMITATIONS = (
+    "the runtime runs one world at a time",
+    "enforced at single-world parallelism",
+)
+
+
+def _runs_one_world_at_a_time(evidence: Evidence) -> bool:
+    """The kit records ``runtime.one_world_at_a_time`` on the certificate. Certificates made before it did say so
+    only in a limitation sentence, so that wording is matched for them alone."""
+    certificate = evidence.certificate or {}
+    runtime = certificate.get("runtime")
+    if isinstance(runtime, Mapping) and runtime.get("one_world_at_a_time") is True:
+        return True
+    limitations = certificate.get("limitations") or ()
+    return any(
+        isinstance(line, str)
+        and any(marker in line for marker in _ONE_WORLD_LIMITATIONS)
+        for line in limitations
+    )
 
 
 def _treated_as_sandbox(runtime: HarnessAgentVersionRuntime) -> bool:

@@ -26,7 +26,7 @@ const inFolder = (path, folder) => {
   return path === name || path.startsWith(`${name}/`);
 };
 
-export default function FileTree({ files, selectedPath, onSelect, onCreate, onRename, onDelete, pinned = DEFAULT_PINNED, protectedPaths = DEFAULT_PINNED, isPathReadOnly = () => false, readOnly = true, generatedFolders = [], collapsedFolders }) {
+export default function FileTree({ files, selectedPath, onSelect, onCreate, onRename, onDelete, pinned = DEFAULT_PINNED, protectedPaths = DEFAULT_PINNED, isPathReadOnly = () => false, readOnly = true, generatedFolders = [], collapsedFolders, maxFiles = LIMITS.MAX_FILES }) {
   const noteId = useId();
   // Read view: every file carries its origin. Draft editor: no origin, so the
   // generated folders alone form the "Other files" group.
@@ -155,7 +155,7 @@ export default function FileTree({ files, selectedPath, onSelect, onCreate, onRe
   };
   return <Stack spacing={1} sx={{ minWidth: 0 }}>
     {!readOnly && <Stack direction="row" spacing={0.5} useFlexGap role="group" aria-label="File actions" sx={{ flexWrap: 'nowrap', '& > span': { display: 'inline-flex', flexShrink: 0 } }}>
-      <Tooltip title={files.length >= LIMITS.MAX_FILES ? 'File limit reached.' : 'Add file'}><span><IconButton size="small" color="inherit" aria-label="Add file" onClick={() => openDialog('create')} disabled={!onCreate || files.length >= LIMITS.MAX_FILES}><Iconify icon="solar:file-add-linear" /></IconButton></span></Tooltip>
+      <Tooltip title={files.length >= maxFiles ? 'File limit reached.' : 'Add file'}><span><IconButton size="small" color="inherit" aria-label="Add file" onClick={() => openDialog('create')} disabled={!onCreate || files.length >= maxFiles}><Iconify icon="solar:file-add-linear" /></IconButton></span></Tooltip>
       <Tooltip title={cannotChangeSelected ? protectedReason : 'Rename file'}><span><IconButton size="small" color="inherit" aria-label="Rename file" disabled={!selectedFile || !onRename || cannotChangeSelected} onClick={() => openDialog('rename')}><Iconify icon="solar:pen-linear" /></IconButton></span></Tooltip>
       <Tooltip title={cannotChangeSelected ? protectedReason : 'Delete file'}><span><IconButton size="small" color="inherit" aria-label="Delete file" disabled={!selectedFile || !onDelete || cannotChangeSelected} onClick={() => setDialog('delete')}><Iconify icon="solar:trash-bin-trash-linear" /></IconButton></span></Tooltip>
     </Stack>}
@@ -196,4 +196,5 @@ FileTree.propTypes = {
   generatedFolders: PropTypes.arrayOf(PropTypes.string), collapsedFolders: PropTypes.arrayOf(PropTypes.string),
   selectedPath: PropTypes.string, onSelect: PropTypes.func.isRequired, onCreate: PropTypes.func, onRename: PropTypes.func,
   onDelete: PropTypes.func, pinned: PropTypes.arrayOf(PropTypes.string), protectedPaths: PropTypes.arrayOf(PropTypes.string), isPathReadOnly: PropTypes.func, readOnly: PropTypes.bool,
+  maxFiles: PropTypes.number,
 };

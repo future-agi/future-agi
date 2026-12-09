@@ -484,6 +484,13 @@ def legacy_source(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
                 "subfolder": source.get("subfolder"),
             }
         )
+    if kind == "bundle":
+        return Kind.BUNDLE, _clean(
+            {
+                "archive_artifact_id": str(source.get("archive_artifact_id") or ""),
+                "bundle_artifact_id": str(source.get("bundle_artifact_id") or ""),
+            }
+        )
     if kind == "archive":
         return Kind.ARCHIVE, _clean(
             {"archive_artifact_id": str(source.get("archive_artifact_id") or "")}
@@ -1290,7 +1297,12 @@ def backfill_environment(
         if job.environment_id is not None:
             result.outcome = "not_environment"
             return result
-        if not str(_metadata(job).get("authoring_object_key") or "").strip():
+        # A key not written for this environment is no archive of its own.
+        if not archives.own_key(
+            job,
+            _metadata(job).get("authoring_object_key"),
+            archives.AUTHORING_KEY_ROOTS,
+        ):
             result.outcome = "no_archive"
             return result
         if _backfill_once(models, job, result):

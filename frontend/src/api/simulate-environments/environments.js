@@ -22,6 +22,7 @@ import {
   addRunEvaluation,
 } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
+import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
 import { harnessEnvToRow } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import {
   AWAITING_APPROVAL_STAGE,
@@ -65,7 +66,9 @@ const toPage = (data) => ({
       : NOT_PROVIDED,
 });
 
-const LIST_REFETCH_MS = 3000;
+// A build takes minutes, so a calmer poll still flips a row soon after it finishes
+// without re-reading the whole page every few seconds.
+const LIST_REFETCH_MS = 10000;
 
 export const listRefetchInterval = (data) => {
   const live = (data?.results ?? []).filter((row) =>
@@ -257,10 +260,13 @@ export function useAddRunTestEval() {
 // on the mutation (`mutation.data`) for the caller to render; they are a
 // receipt for one click, not cached state.
 export function useAddRunEvaluation() {
+  const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: ({ id, executionId, name }) =>
       addRunEvaluation(id, executionId, name),
+    onSuccess: (_data, { executionId }) =>
+      refreshGradedRun(queryClient, executionId),
   });
 }
 
