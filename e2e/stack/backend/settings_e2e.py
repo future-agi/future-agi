@@ -9,23 +9,14 @@ from tfc.settings.settings import *  # noqa: F403
 
 ROOT_URLCONF = "tfc.urls_e2e"
 
-# Test-image-only speedups: avoid 870k-iteration PBKDF2 hashing on synthetic E2E
-# accounts (matches tfc/settings/test.py) and optionally reuse direct Postgres
-# sockets when not routed through PgBouncer transaction pooling.
+# Test-image-only speedup: avoid 870k-iteration PBKDF2 hashing on synthetic E2E
+# accounts (matches tfc/settings/test.py). Keep stock CONN_MAX_AGE=0 under ASGI:
+# Django's per-request ThreadSensitiveContext isolates Local(thread_critical=True)
+# per request, so CONN_MAX_AGE > 0 leaks one Postgres socket per HTTP request.
 PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.MD5PasswordHasher",
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",
 ]
-_e2e_conn_max_age = int(os.environ.get("E2E_PG_CONN_MAX_AGE", "0") or "0")
-if (
-    _e2e_conn_max_age > 0
-    and os.environ.get("PGBOUNCER_HOST") == "postgres"
-    and str(os.environ.get("PGBOUNCER_PORT", "")) == "5432"
-):
-    DATABASES = {
-        name: {**cfg, "CONN_MAX_AGE": _e2e_conn_max_age}
-        for name, cfg in production_settings.DATABASES.items()
-    }
 
 # This switch is intentionally unknown to production settings. The fake does not
 # qualify a real provider or add a production allowlist entry.

@@ -77,8 +77,7 @@ write_split_worker_supervisor_conf() {
   cat >> "$dst" <<'EOF'
 
 [program:worker]
-command=/opt/futureagi/bin/after-bootstrap python -m tfc.temporal.embedded
-environment=E2E_PG_CONN_MAX_AGE="0"
+command=/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker
 directory=/app/backend
 priority=35
 autostart=true

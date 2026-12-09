@@ -689,9 +689,9 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
             worker = generated["program:worker"]
             self.assertEqual(
                 worker["command"],
-                "/opt/futureagi/bin/after-bootstrap python -m tfc.temporal.embedded",
+                "/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker",
             )
-            self.assertEqual(worker["environment"], 'E2E_PG_CONN_MAX_AGE="0"')
+            self.assertNotIn("environment", worker)
             self.assertEqual(worker["directory"], "/app/backend")
             self.assertEqual(worker["priority"], "35")
             self.assertEqual(worker["autostart"], "true")
