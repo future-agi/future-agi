@@ -545,8 +545,12 @@ class InviteCreateAPIView(APIView):
             else:
                 # A user who has never had a membership here stays inactive,
                 # even if their account is active in another org. Their
-                # membership becomes active when they accept the invite.
-                membership_active = existing_membership is not None
+                # membership becomes active when they accept the invite. A
+                # membership still waiting on an earlier invite keeps waiting,
+                # whatever the account's state, so a resend never turns it on.
+                membership_active = (
+                    existing_membership is not None and not awaiting_accept
+                )
                 if existing_user.is_active:
                     # For an account that is active elsewhere, only a member
                     # who was removed from this org comes back at once. A

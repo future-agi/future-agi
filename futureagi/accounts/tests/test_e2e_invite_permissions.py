@@ -111,6 +111,7 @@ def _invite_payload(email, org_level, workspace=None, ws_level=Level.WORKSPACE_V
 
 
 INVITE_URL = "/accounts/organization/invite/"
+USER_LIST_URL = "/accounts/user/list/"
 RESEND_URL = "/accounts/organization/invite/resend/"
 CANCEL_URL = "/accounts/organization/invite/cancel/"
 
@@ -1076,12 +1077,7 @@ class TestRemovedMemberInvite:
             membership = OrganizationMembership.all_objects.get(
                 user__email=address, organization=organization
             )
-            if address == "active-elsewhere@example.com":
-                # An account active in another organization waits for its
-                # accept here. A resend currently turns a never-activated
-                # account's row on (tracked separately); that account still
-                # cannot sign in until it accepts.
-                assert membership.is_active is False
+            assert membership.is_active is False
             assert membership.deleted is False
             invite = OrganizationInvite.objects.get(
                 organization=organization, target_email=address
@@ -1092,6 +1088,60 @@ class TestRemovedMemberInvite:
             set(answers[a].json().get("result", answers[a].json())) for a in addresses
         )
         assert first_body == second_body
+
+    def test_member_lists_answer_the_same_for_both_after_a_ws_admin_resend(
+        self, organization, workspace, user
+    ):
+        from ai_tools.base import ToolContext
+        from ai_tools.tests.conftest import run_tool
+
+        other_org = Organization.objects.create(name="Elsewhere Lists Org")
+        set_workspace_context(organization=other_org)
+        User.objects.create_user(
+            email="listed-elsewhere@example.com",
+            password="pass123",
+            name="Elsewhere User",
+            organization=other_org,
+            organization_role="Member",
+        )
+        set_workspace_context(workspace=workspace, organization=organization, user=user)
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-lists@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        addresses = ["listed-elsewhere@example.com", "listed-new@example.com"]
+        client = _make_client(ws_admin, workspace)
+        try:
+            for address in addresses:
+                payload = _invite_payload(address, Level.VIEWER, workspace)
+                for _ in range(2):  # the invite, then a resend
+                    with patch("accounts.views.rbac_views.send_invite_email"):
+                        sent = client.post(INVITE_URL, payload, format="json")
+                    assert sent.status_code == status.HTTP_200_OK, sent.json()
+            listed = client.get(USER_LIST_URL)
+        finally:
+            client.stop_workspace_injection()
+
+        # Neither address is a member here until it accepts, so neither list
+        # shows it, whether or not it has an account elsewhere.
+        assert listed.status_code == status.HTTP_200_OK, listed.json()
+        for address in addresses:
+            assert address not in str(listed.json())
+            assert not OrganizationMembership.all_objects.filter(
+                user__email=address, organization=organization, is_active=True
+            ).exists()
+        result = run_tool(
+            "list_users",
+            {},
+            ToolContext(user=ws_admin, organization=organization, workspace=workspace),
+        )
+        listed_by_tool = {row["email"] for row in result.data["users"]}
+        for address in addresses:
+            assert address not in listed_by_tool
 
     @pytest.mark.parametrize("deleted", [False, True])
     def test_a_removal_between_the_read_and_the_write_is_not_undone(
