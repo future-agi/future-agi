@@ -18,7 +18,12 @@
   their attachment, session and recording in one query, reads their spans in one
   ``spans FINAL`` batch, and re-authorizes every row in memory with
   ``occurrences.check_readable`` (the ``get_occurrence`` gate); with
-  ``FI_ATTACHMENTS_ENABLED`` off it does no I/O.
+  ``FI_ATTACHMENTS_ENABLED`` off it does no I/O. Every read it makes, rows,
+  manifests and standalone recordings alike, goes through the simulation
+  recording gate the attachment routes apply
+  (``recording_gate.RecordingGatedAuthority``): nothing of a trace the trace
+  and voice views serve without recordings is read, nor of an attachment an
+  occurrence of which, deleted ones included, is on such a trace.
 
 No adapter fetches media, follows a URL or trusts an OTLP timestamp.
 """
@@ -61,6 +66,7 @@ from tracer.services.attachments.reads import (
     ReadTarget,
     StatusPage,
 )
+from tracer.services.attachments.recording_gate import RecordingGatedAuthority
 from tracer.services.attachments.references import (
     REFS,
     InvalidReference,
@@ -514,10 +520,20 @@ class ControlPlaneReader:
 
     Only a live application session of a user who can read the project gets
     metadata; API-key callers, other projects and any denial read as nothing.
+    Every read is under the recording gate (``_gated``), as the attachment
+    routes read: what it withholds reads as a denial.
     """
 
     def __init__(self, span_reader=read_spans):
         self.span_reader = span_reader
+
+    def _gated(self, authority):
+        """``authority`` under the simulation recording gate.
+
+        One reader serves every request, so each read takes a gate of its own
+        and no decision outlives the read.
+        """
+        return RecordingGatedAuthority(authority)
 
     def _viewer(self, request, scope):
         project = Project.no_workspace_objects.filter(
@@ -541,7 +557,7 @@ class ControlPlaneReader:
             trace_ids=trace_ids,
             started=started,
         )
-        return _BatchSources(self._memo(spans), spans, Retention())
+        return self._gated(_BatchSources(self._memo(spans), spans, Retention()))
 
     def _memo(self, spans):
         """The live authority over ``spans`` (a dict filled by one batch read)."""
@@ -626,7 +642,9 @@ class ControlPlaneReader:
                 complete = False
                 continue
             spans: dict[tuple[str, str], SimpleNamespace] = {}
-            authority = _BatchSources(self._memo(spans), spans, Retention())
+            authority = self._gated(
+                _BatchSources(self._memo(spans), spans, Retention())
+            )
             try:
                 scope = occurrences.scope_for(app_viewer, authority)
             except AttachmentError:
@@ -657,6 +675,18 @@ class ControlPlaneReader:
             if not rows:
                 continue
             budget -= len(rows)
+            # The traces of every row, and of every other occurrence of their
+            # attachments, are decided at once; a withheld attachment reads as
+            # a denied row.
+            try:
+                withheld = authority.withheld_attachments(scope, rows)
+            except Exception:  # noqa: BLE001 - a gate with no verdict withholds
+                logger.warning(
+                    "attachment_recording_gate_unavailable",
+                    project_id=str(app_viewer.project_id),
+                )
+                complete = False
+                continue
             started = [row.source_started_at for row in rows if row.source_started_at]
             try:
                 spans.update(
@@ -676,6 +706,8 @@ class ControlPlaneReader:
                 continue
             now = timezone.now()
             for row in rows:
+                if row.attachment_id in withheld:
+                    continue
                 parent = occurrences.Parent(row.trace_id, row.span_id)
                 try:
                     state = occurrences.source_for(app_viewer, authority, scope, parent)

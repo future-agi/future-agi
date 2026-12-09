@@ -1534,6 +1534,7 @@ class CandidateScope(unittest.TestCase):
             "test",
             "gce-result",
             "gce-rerun",
+            "attachment-schema-isolated",
             "collection",
             "terminal-parity",
             "saml-multiworker",

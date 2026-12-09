@@ -65,6 +65,23 @@ class Query(life.Query):
         return result
 
 
+class OpenGate:
+    """The recording gate's interface, withholding nothing: these reads have
+    no trace store; the gate is qualified in test_attachment_recording_gate."""
+
+    def __init__(self, authority):
+        self.authority = authority
+
+    def session_is_live(self, viewer):
+        return self.authority.session_is_live(viewer)
+
+    def source(self, viewer, scope, parent):
+        return self.authority.source(viewer, scope, parent)
+
+    def withheld_attachments(self, scope, rows):
+        return set()
+
+
 @pytest.fixture
 def integrated(service):
     now = datetime.now(UTC)
@@ -188,6 +205,7 @@ def integrated(service):
             recording=recording,
             recording_id=recording.client_id,
             attachment=asset,
+            attachment_id=asset.client_id,
             capture_session=session,
             bound_at=now,
             deleted_at=None,
@@ -251,6 +269,7 @@ def integrated(service):
         StatusPage=reads.StatusPage,
         manifests=NS(read_manifest=manifest_env["read_manifest"]),
         timezone=timezone,
+        RecordingGatedAuthority=OpenGate,
     )
     # _MemoAuthority keys viewers; use an immutable real-shaped viewer.
     from collections import namedtuple
