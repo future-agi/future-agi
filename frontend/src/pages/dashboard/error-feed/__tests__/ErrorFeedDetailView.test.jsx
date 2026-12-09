@@ -163,11 +163,12 @@ describe("Error Feed detail: Export", () => {
 
   it("opens the menus with focus on the first item, not the section label", async () => {
     render(<ErrorFeedDetailView />);
+    expect(screen.getByRole("button", { name: "Resolve" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Export" }));
     expect(document.activeElement).toHaveAttribute("role", "menuitem");
     await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "More actions" }));
-    expect(screen.getByRole("menuitem", { name: "Resolve" })).toHaveFocus();
+    expect(screen.getByRole("menuitem", { name: "Acknowledge" })).toHaveFocus();
   });
 
   it("downloads the traces as CSV", async () => {

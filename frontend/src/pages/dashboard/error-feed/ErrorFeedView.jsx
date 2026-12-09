@@ -87,8 +87,14 @@ export default function ErrorFeedView() {
   const scopedProjects = useMemo(() => {
     const all = catalog.data ?? [];
     if (!selectedProject) return all;
-    const match = all.find((project) => project.value === selectedProject);
-    return match ? [match] : [];
+    const selectedIds = new Set(
+      String(selectedProject)
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean),
+    );
+    if (selectedIds.size === 0) return all;
+    return all.filter((project) => selectedIds.has(project.value));
   }, [catalog.data, selectedProject]);
 
   const checkScanStatus =

@@ -248,3 +248,96 @@ class TestPopulatedScopeUnchanged:
         assert [row["cluster_id"] for row in response.data["result"]["data"]] == [
             cluster.cluster_id
         ]
+
+
+class TestMultiProjectFilter:
+    def test_list_and_stats_accept_comma_separated_project_ids(
+        self, auth_client, user, workspace, observe_project, entitled
+    ):
+        second_project = Project.objects.create(
+            name="Second Observe Project",
+            organization=user.organization,
+            workspace=workspace,
+            model_type=observe_project.model_type,
+            trace_type="observe",
+        )
+        third_project = Project.objects.create(
+            name="Third Observe Project",
+            organization=user.organization,
+            workspace=workspace,
+            model_type=observe_project.model_type,
+            trace_type="observe",
+        )
+        c1 = TraceErrorGroup.objects.create(
+            project=observe_project,
+            cluster_id="MULTI-1",
+            error_type="legacy",
+            issue_group="Tool Failures",
+            title="First project issue",
+            source=ClusterSource.SCANNER,
+            error_count=1,
+            total_events=1,
+            unique_traces=1,
+        )
+        c2 = TraceErrorGroup.objects.create(
+            project=second_project,
+            cluster_id="MULTI-2",
+            error_type="legacy",
+            issue_group="Tool Failures",
+            title="Second project issue",
+            source=ClusterSource.SCANNER,
+            error_count=1,
+            total_events=1,
+            unique_traces=1,
+        )
+        TraceErrorGroup.objects.create(
+            project=third_project,
+            cluster_id="MULTI-3",
+            error_type="legacy",
+            issue_group="Tool Failures",
+            title="Excluded third project issue",
+            source=ClusterSource.SCANNER,
+            error_count=1,
+            total_events=1,
+            unique_traces=1,
+        )
+        joined = f"{observe_project.id},{second_project.id}"
+        with (
+            patch.object(feed_queries, "_fetch_trends_batch", return_value={}),
+            patch.object(feed_queries, "_fetch_users_affected_batch", return_value={}),
+            patch.object(feed_queries, "_fetch_sessions_batch", return_value={}),
+            patch.object(feed_queries, "_fetch_latest_trace_id_batch", return_value={}),
+        ):
+            list_resp = auth_client.get(LIST_URL, {"project_id": joined})
+            stats_resp = auth_client.get(STATS_URL, {"project_id": joined})
+
+        assert list_resp.status_code == 200, list_resp.data
+        assert list_resp.data["result"]["total"] == 2
+        assert {row["cluster_id"] for row in list_resp.data["result"]["data"]} == {
+            c1.cluster_id,
+            c2.cluster_id,
+        }
+        assert stats_resp.status_code == 200, stats_resp.data
+        assert stats_resp.data["result"]["total_errors"] == 2
+
+    def test_multi_project_rejects_invalid_uuid_with_400(
+        self, auth_client, observe_project, entitled
+    ):
+        response = auth_client.get(
+            LIST_URL, {"project_id": f"{observe_project.id},not-a-uuid"}
+        )
+        assert response.status_code == 400
+        stats_response = auth_client.get(
+            STATS_URL, {"project_id": f"{observe_project.id},"}
+        )
+        assert stats_response.status_code == 400
+
+    def test_multi_project_rejects_unauthorized_project_with_403(
+        self, auth_client, observe_project, entitled
+    ):
+        foreign_id = uuid.uuid4()
+        joined = f"{observe_project.id},{foreign_id}"
+        list_resp = auth_client.get(LIST_URL, {"project_id": joined})
+        stats_resp = auth_client.get(STATS_URL, {"project_id": joined})
+        assert list_resp.status_code == 403
+        assert stats_resp.status_code == 403

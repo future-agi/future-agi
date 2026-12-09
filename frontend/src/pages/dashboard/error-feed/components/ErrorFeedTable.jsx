@@ -464,7 +464,7 @@ const NO_PROJECTS_BODY =
 function NoProjectsState() {
   return (
     <TableRow>
-      <TableCell colSpan={10} align="center" sx={{ py: 8 }}>
+      <TableCell colSpan={COLUMN_COUNT} align="center" sx={{ py: 8 }}>
         <Stack alignItems="center" gap={1.5} role="status">
           <Box
             sx={{
@@ -527,7 +527,7 @@ const FEED_FAILED_TITLE = "Couldn't load the Error Feed";
 function FeedErrorState({ onRetry }) {
   return (
     <TableRow>
-      <TableCell colSpan={10} sx={{ py: 4, px: 3 }}>
+      <TableCell colSpan={COLUMN_COUNT} sx={{ py: 4, px: 3 }}>
         <Alert
           severity="error"
           role="alert"
@@ -591,9 +591,19 @@ export default function ErrorFeedTable({
     [navigate],
   );
 
-  // With every project in view the page's rows sit under one header per
-  // project; picking a project narrows the list and the headers go.
-  const showGroupHeaders = !selectedProject;
+  // With every project (or multiple selected projects) in view the page's rows
+  // sit under one header per project; narrowing to a single project drops them.
+  const selectedProjectIds = useMemo(
+    () =>
+      selectedProject
+        ? String(selectedProject)
+            .split(",")
+            .map((id) => id.trim())
+            .filter(Boolean)
+        : [],
+    [selectedProject],
+  );
+  const showGroupHeaders = selectedProjectIds.length !== 1;
   const tableGroups = useMemo(
     () =>
       showGroupHeaders

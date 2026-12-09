@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Box,
   Button,
@@ -101,7 +101,13 @@ const buildFilterFields = () => [
 function ProjectMultiSelect({ selectedValues, onChange, options }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [query, setQuery] = useState("");
+  const listboxId = useId();
   const open = Boolean(anchorEl);
+
+  const closePopover = () => {
+    setAnchorEl(null);
+    setQuery("");
+  };
 
   const projectItems = useMemo(
     () => options.filter((opt) => opt.value !== ""),
@@ -145,9 +151,12 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
       <Box
         component="button"
         type="button"
+        role="combobox"
+        aria-label={buttonLabel}
         onClick={(e) => setAnchorEl(e.currentTarget)}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
         sx={{
           display: "inline-flex",
           alignItems: "center",
@@ -195,10 +204,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
       <Popover
         open={open}
         anchorEl={anchorEl}
-        onClose={() => {
-          setAnchorEl(null);
-          setQuery("");
-        }}
+        onClose={closePopover}
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         transformOrigin={{ vertical: "top", horizontal: "left" }}
         PaperProps={{
@@ -298,7 +304,12 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
         </Stack>
 
         {/* Scrollable checkbox list */}
-        <Box sx={{ maxHeight: 260, overflowY: "auto", py: 0.5 }}>
+        <Box
+          id={listboxId}
+          role="listbox"
+          aria-multiselectable="true"
+          sx={{ maxHeight: 260, overflowY: "auto", py: 0.5 }}
+        >
           {filteredItems.length === 0 ? (
             <Typography
               typography="s3"
@@ -313,8 +324,13 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
               return (
                 <MenuItem
                   key={opt.value}
+                  role="option"
+                  aria-selected={checked}
                   dense
-                  onClick={() => toggleProject(opt.value)}
+                  onClick={() => {
+                    toggleProject(opt.value);
+                    closePopover();
+                  }}
                   sx={{ px: 1, py: 0.45, gap: 0.5 }}
                 >
                   <Checkbox
@@ -323,6 +339,11 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
                     sx={{ p: 0.35 }}
                     tabIndex={-1}
                     disableRipple
+                    inputProps={{ "aria-hidden": true }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleProject(opt.value);
+                    }}
                   />
                   <Typography
                     typography="s2"

@@ -2210,6 +2210,7 @@ const SpanDetailPane = ({
                 <Typography
                   variant="caption"
                   noWrap
+                  title={span.id || undefined}
                   sx={{
                     fontFamily: "monospace",
                     color: "text.secondary",

@@ -85,10 +85,8 @@ class FeedListView(ErrorFeedLicenseRequired, APIView):
     )
     def get(self, request):
         params = request.validated_query_data
-        requested_project_id = params.get("project_id")
-        project_ids = resolve_requested_project_ids(
-            request, str(requested_project_id) if requested_project_id else None
-        )
+        requested_project_ids = params.get("project_id")
+        project_ids = resolve_requested_project_ids(request, requested_project_ids)
         if project_ids is None:
             if self._stages is not None:
                 self._stages.move()
@@ -149,10 +147,8 @@ class FeedStatsView(ErrorFeedLicenseRequired, APIView):
     )
     def get(self, request):
         params = request.validated_query_data
-        requested_project_id = params.get("project_id")
-        project_ids = resolve_requested_project_ids(
-            request, str(requested_project_id) if requested_project_id else None
-        )
+        requested_project_ids = params.get("project_id")
+        project_ids = resolve_requested_project_ids(request, requested_project_ids)
         if project_ids is None:
             return self._gm.forbidden_response("Access denied to this project")
         if not project_ids and not is_authorized_empty_feed_scope(request):
