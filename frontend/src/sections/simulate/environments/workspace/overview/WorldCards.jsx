@@ -4,9 +4,12 @@ import { useState } from "react";
 import {
   Box,
   Button,
+  ButtonBase,
   Collapse,
   Fade,
   Stack,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
   useMediaQuery,
 } from "@mui/material";
@@ -14,6 +17,7 @@ import Iconify from "src/components/iconify";
 import SectionCard from "../../components/SectionCard";
 import MockBadge from "../../components/MockBadge";
 import CodeBlock from "../world/CodeBlock";
+import StartingDataGrid from "./StartingDataGrid";
 import {
   ENV_SHAPE,
   OVERVIEW_COPY,
@@ -251,14 +255,20 @@ DependencyRows.propTypes = { rows: DEPENDENCY_SHAPE };
 
 export function StartingDataCard({
   baseEnvironment,
+  tableColumns,
   title = OVERVIEW_COPY.seededTitle,
 }) {
-  const [open, setOpen] = useState(false);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const timeout = reduceMotion ? 0 : "auto";
+  const [view, setView] = useState("grid");
+  const [openTable, setOpenTable] = useState(null);
+  const [showCode, setShowCode] = useState(false);
   const collections = startingCollections(baseEnvironment);
   const totalRows = collections.reduce(
     (total, c) => total + (Number(c.rows) || 0),
     0,
   );
+  const hasGrid = collections.length > 0;
   const code =
     typeof baseEnvironment === "string"
       ? baseEnvironment
@@ -269,61 +279,125 @@ export function StartingDataCard({
       title={title}
       subtitle={OVERVIEW_COPY.seedBlurb(totalRows)}
       action={
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          onClick={() => setOpen(!open)}
-          aria-expanded={open}
-          sx={{ flexShrink: 0 }}
-        >
-          {open ? OVERVIEW_COPY.startingHide : OVERVIEW_COPY.startingShow}
-        </Button>
+        hasGrid ? (
+          <ToggleButtonGroup
+            exclusive
+            size="small"
+            value={view}
+            // One view is always picked; clicking it again keeps it.
+            onChange={(_, next) => next && setView(next)}
+            aria-label={OVERVIEW_COPY.startingViewLabel}
+            sx={{ flexShrink: 0 }}
+          >
+            {Object.entries(OVERVIEW_COPY.startingViews).map(([id, label]) => (
+              <ToggleButton key={id} value={id}>
+                {label}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        ) : (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => setShowCode(!showCode)}
+            aria-expanded={showCode}
+            sx={{ flexShrink: 0 }}
+          >
+            {showCode ? OVERVIEW_COPY.startingHide : OVERVIEW_COPY.startingShow}
+          </Button>
+        )
       }
     >
-      {collections.length > 0 && (
+      <Collapse in={hasGrid && view === "grid"} timeout={timeout} unmountOnExit>
         <Stack
           divider={
             <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />
           }
         >
-          {collections.map((c) => (
-            <Stack
-              key={c.name}
-              direction="row"
-              alignItems="center"
-              spacing={2}
-              sx={{ px: 2.5, py: 1 }}
-            >
-              <Iconify
-                icon="solar:database-linear"
-                width={16}
-                sx={{ color: "text.tertiary", flexShrink: 0 }}
-              />
-              <Typography
-                sx={{
-                  typography: "s2",
-                  fontWeight: 500,
-                  fontFamily: MONO,
-                  flex: 1,
-                  minWidth: 0,
-                }}
-              >
-                {c.name}
-              </Typography>
-              <RowCount rows={c.rows} />
-            </Stack>
-          ))}
+          {collections.map((c) => {
+            const open = openTable === c.name;
+            const row = (
+              <>
+                <Iconify
+                  icon="solar:database-linear"
+                  width={16}
+                  sx={{ color: "text.tertiary", flexShrink: 0 }}
+                />
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    fontWeight: 500,
+                    fontFamily: MONO,
+                    flex: 1,
+                    minWidth: 0,
+                    textAlign: "left",
+                  }}
+                >
+                  {c.name}
+                </Typography>
+                <RowCount rows={c.rows} />
+              </>
+            );
+            const rowSx = {
+              display: "flex",
+              alignItems: "center",
+              gap: 2,
+              width: 1,
+              px: 2.5,
+              py: 1,
+            };
+            // An empty table has no rows to show, so it doesn't open.
+            if (!c.rows)
+              return (
+                <Box key={c.name} sx={rowSx}>
+                  {row}
+                  <Box sx={{ width: 16, flexShrink: 0 }} />
+                </Box>
+              );
+            return (
+              <Box key={c.name}>
+                <ButtonBase
+                  onClick={() => setOpenTable(open ? null : c.name)}
+                  aria-expanded={open}
+                  sx={{
+                    ...rowSx,
+                    "&:hover": { bgcolor: "action.hover" },
+                  }}
+                >
+                  {row}
+                  <Iconify
+                    icon="solar:alt-arrow-down-linear"
+                    width={16}
+                    sx={{
+                      color: "text.tertiary",
+                      flexShrink: 0,
+                      transform: open ? "rotate(180deg)" : "none",
+                      transition: (theme) =>
+                        theme.transitions.create("transform"),
+                      "@media (prefers-reduced-motion: reduce)": {
+                        transition: "none",
+                      },
+                    }}
+                  />
+                </ButtonBase>
+                <Collapse in={open} timeout={timeout} unmountOnExit>
+                  <StartingDataGrid
+                    collection={baseEnvironment[c.name]}
+                    schemaColumns={tableColumns?.[c.name]}
+                  />
+                </Collapse>
+              </Box>
+            );
+          })}
         </Stack>
-      )}
-      <Collapse in={open} unmountOnExit>
-        <Box
-          sx={{
-            p: 1.5,
-            borderTop: collections.length ? "1px solid" : "none",
-            borderColor: "divider",
-          }}
-        >
+      </Collapse>
+      <Collapse
+        in={hasGrid ? view === "json" : showCode}
+        timeout={timeout}
+        unmountOnExit
+      >
+        <Box sx={{ p: 1.5 }}>
           <CodeBlock
             label={OVERVIEW_COPY.startingTitle}
             file={OVERVIEW_COPY.startingFile}
@@ -340,5 +414,6 @@ StartingDataCard.propTypes = {
     PropTypes.array,
     PropTypes.string,
   ]).isRequired,
+  tableColumns: PropTypes.object,
   title: PropTypes.string,
 };

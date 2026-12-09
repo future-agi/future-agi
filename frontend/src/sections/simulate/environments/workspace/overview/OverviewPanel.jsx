@@ -61,7 +61,11 @@ import LockedVersionCard from "./LockedVersionCard";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
 import { DependsOnCard, SeededDataCard, StartingDataCard } from "./WorldCards";
 import ConnectOnlyWorld from "../world/ConnectOnlyWorld";
-import { hasNoWorld, isConnectOnly } from "../world/world.constants";
+import {
+  hasNoWorld,
+  isConnectOnly,
+  worldTablesOf,
+} from "../world/world.constants";
 import useApprovedDesign from "./useApprovedDesign";
 
 /**
@@ -157,6 +161,10 @@ export default function OverviewPanel({
   const seeded = Boolean(backedWorld) && worldTables(env).length > 0;
   const startingData =
     Boolean(backedWorld) && !isConnectOnly(env) && env.baseEnvironment != null;
+  // Each starting-data table's typed columns, as the World tab reads them.
+  const tableColumns = Object.fromEntries(
+    worldTablesOf(env).map((table) => [table.name, table.fields]),
+  );
 
   const amendments =
     (backedWorld
@@ -191,7 +199,10 @@ export default function OverviewPanel({
         <SeededDataCard env={env} />
       ) : null
     ) : (
-      <StartingDataCard baseEnvironment={env.baseEnvironment} />
+      <StartingDataCard
+        baseEnvironment={env.baseEnvironment}
+        tableColumns={tableColumns}
+      />
     );
   const hasWorldCards = Boolean(tablesCard) || hasDepends;
   const showWorld = !worldKnown || noWorld || hasWorldCards;
@@ -500,7 +511,10 @@ export default function OverviewPanel({
             runtimeDependsOn={runtimeDependsOn}
           />
           {startingData && (
-            <StartingDataCard baseEnvironment={env.baseEnvironment} />
+            <StartingDataCard
+              baseEnvironment={env.baseEnvironment}
+              tableColumns={tableColumns}
+            />
           )}
         </Stack>
       ) : (
@@ -523,6 +537,7 @@ export default function OverviewPanel({
               <Grid item xs={12}>
                 <StartingDataCard
                   baseEnvironment={env.baseEnvironment}
+                  tableColumns={tableColumns}
                   title={OVERVIEW_COPY.startingTitle}
                 />
               </Grid>
