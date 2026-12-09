@@ -8,6 +8,7 @@ import {
   Box,
   Button,
   IconButton,
+  LinearProgress,
   Stack,
   Typography,
 } from "@mui/material";
@@ -26,6 +27,7 @@ import BuilderConsole from "../../buildEnvironment/console/BuilderConsole";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { designApproved } from "../../design/designQuestion";
+import { designValidationProgress } from "src/api/simulate-environments/conversationProjection";
 import { WORKSPACE_COPY } from "../workspace.constants";
 
 const titleOf = (name = "") =>
@@ -80,6 +82,14 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
   // Paused on a question nobody answered: the design waits, kept, for Continue.
   const parked = state === "parked";
   const approved = designApproved(job?.conversation);
+  const canRecover =
+    state === "failed" && metadata.customization_can_continue === true;
+  const validation = designValidationProgress(job?.conversation);
+  const showValidation = !finished && !parked && state !== "queued" && validation;
+  const validationCount =
+    validation?.total > 0
+      ? Math.min(validation.total, Math.max(0, validation.completed || 0))
+      : 0;
   // The job stays "provisioning" while the builder designs, which reads as nothing
   // happening: show the conversation's state until the job ends.
   const shownState =
@@ -233,6 +243,54 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 the ready environment&apos;s.
               </BriefRow>
             </Box>
+            {showValidation && (
+              <Box
+                sx={{
+                  p: 2,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: 1,
+                }}
+              >
+                <Typography sx={{ typography: "m3", mb: 1 }}>
+                  {validation.state === "completed"
+                    ? "Validation passed"
+                    : validation.state === "interrupted"
+                      ? "Validation stopped"
+                      : validation.state === "failed"
+                        ? "Validation needs changes"
+                        : validation.phase === "publishing"
+                          ? "Finalizing validation"
+                          : "Validating your copy"}
+                </Typography>
+                {validation.state === "running" && (
+                  <LinearProgress
+                    aria-label="Scenario validation"
+                    variant={
+                      validation.total > 0 ? "determinate" : "indeterminate"
+                    }
+                    value={
+                      validation.total > 0
+                        ? (100 * validationCount) / validation.total
+                        : undefined
+                    }
+                  />
+                )}
+                <Typography
+                  sx={{ typography: "s1", color: "text.secondary", mt: 1 }}
+                >
+                  {validation.state === "completed"
+                    ? "The scenario checks passed. The builder is finishing your copy."
+                    : validation.state === "interrupted"
+                      ? "Validation stopped before the copy was ready."
+                      : validation.state === "failed"
+                        ? "The builder has the check results and can correct the design."
+                        : validation.total > 0
+                          ? `${validationCount} of ${validation.total} scenarios checked · ${validation.phase === "postgres" ? "Runtime validation (2 of 2)" : "Initial validation (1 of 2)"}`
+                          : "Preparing the environment checks. Larger suites can take several minutes."}
+                </Typography>
+              </Box>
+            )}
             {state === "completed" && result && (
               <Alert
                 severity="success"
@@ -245,7 +303,7 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                 {`Your copy is ready: ${sourceTitle} · copy, ${result.scenario_count} scenarios. It is listed with the ready environments as Private.`}
               </Alert>
             )}
-            {parked && (
+            {(parked || canRecover) && (
               <Alert
                 severity="warning"
                 action={
@@ -264,8 +322,9 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
                   </ViewerLock>
                 }
               >
-                The builder paused on a question nobody answered. Continue picks
-                up where it left off and asks it again.
+                {canRecover
+                  ? "The build did not finish. Continue restores your last saved design and reruns validation. Changes made after that save are not included."
+                  : "The builder paused on a question nobody answered. Continue picks up where it left off and asks it again."}
               </Alert>
             )}
             {state === "failed" && (

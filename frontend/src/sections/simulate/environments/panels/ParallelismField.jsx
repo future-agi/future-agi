@@ -1,6 +1,11 @@
 import PropTypes from "prop-types";
 import { Stack, TextField, Typography } from "@mui/material";
-import { MAX_PARALLELISM, PARALLELISM_COPY } from "../parallelism.constants";
+import {
+  MAX_PARALLELISM,
+  PARALLELISM_COPY,
+  isParallelismOverLimit,
+} from "../parallelism.constants";
+import ParallelismLimitError from "./ParallelismLimitError";
 
 export default function ParallelismField({
   value,
@@ -12,6 +17,7 @@ export default function ParallelismField({
   // null until preflight answers: editable, with a hint that preflight checks it.
   const on = enabled !== false;
   const shown = on ? value : 1;
+  const overLimit = on && isParallelismOverLimit(input);
   return (
     <Stack spacing={0.5}>
       <Stack
@@ -27,12 +33,22 @@ export default function ParallelismField({
           onChange={(event) => onChange(event.target.value)}
           disabled={!on}
           inputProps={{ min: 1, max: MAX_PARALLELISM }}
+          error={overLimit}
           helperText={
-            on && String(input ?? "") !== String(value)
-              ? `Will use ${value}`
-              : undefined
+            overLimit ? (
+              <ParallelismLimitError />
+            ) : on && String(input ?? "") !== String(value) ? (
+              `Will use ${value}`
+            ) : undefined
           }
-          sx={{ width: 140, flexShrink: 0 }}
+          sx={{
+            width: 140,
+            flexShrink: 0,
+            "& .MuiFormHelperText-root": {
+              width: "max-content",
+              maxWidth: 360,
+            },
+          }}
         />
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
           {PARALLELISM_COPY.hint(enabled)}

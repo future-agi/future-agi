@@ -51,7 +51,11 @@ describe("stoppedStep", () => {
       person_message: "Check the LiveKit agent name and prompt (agent: value_error).",
     };
     const status = { stage: "failed", failure };
-    expect(stopSentence(status, stoppedStep(status))).toBe(failure.person_message);
+    // With an approved design the stop lands on the environment step, where
+    // only the field-specific branch shows the person message.
+    expect(
+      stopSentence(status, stoppedStep(status, { designApproved: true })),
+    ).toBe(failure.person_message);
   });
 
   it("names the stage a failure records", () => {

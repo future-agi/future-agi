@@ -37,6 +37,7 @@ from sdk.serializers.contracts import (
     SDKEvalTemplateResponseSerializer,
     SDKEvaluationDenialResponseSerializer,
     SDKEvaluationFailedResponseSerializer,
+    SDKEvaluationServerErrorResponseSerializer,
     SDKGetEvalsResponseSerializer,
     SDKStandaloneEvalRequestSerializer,
     SDKStandaloneEvalResponseSerializer,
@@ -61,6 +62,10 @@ from sdk.utils.eval_idempotency import (
     workspace_scope_id,
 )
 from sdk.utils.evaluations import (
+    SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED,
+    SKIPPED_STEP_KEY,
+    SKIPPED_STEP_NOT_ATTACHED_TO_SPAN,
+    SKIPPED_STEP_NOT_STORED,
     StandaloneEvaluationError,
     _run_batched_standalone_eval,
     _run_protect,
@@ -483,7 +488,13 @@ class StandaloneEvalView_v2(APIView):
                 "(a graded entry has no status) and error_code "
                 "input_too_large_not_sent: output and eval_id null, runtime 0, "
                 "and reason saying why. It was not sent to the model or "
-                "charged, and the batch went on. Read each entry's status.",
+                "charged, and the batch went on. When a step after grading "
+                "and charging fails, the graded answer is still returned with "
+                f"{SKIPPED_STEP_KEY} set to {SKIPPED_STEP_NOT_STORED} "
+                "(eval_id null), "
+                f"{SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED}, or "
+                f"{SKIPPED_STEP_NOT_ATTACHED_TO_SPAN}. Read each entry's "
+                "status and skipped_step.",
                 SDKStandaloneEvalResponseSerializer,
             ),
             400: openapi.Response(
@@ -521,7 +532,14 @@ class StandaloneEvalView_v2(APIView):
                 "idempotency_replay_unavailable.",
                 SDKErrorResponseSerializer,
             ),
-            500: SDKErrorResponseSerializer,
+            500: openapi.Response(
+                "Unexpected server error. In a batch stopped before grading or "
+                "charging an item, completed_results holds the earlier items' "
+                "entries (graded ones were charged) and failed_index the item "
+                "that failed; a first-item failure carries an empty list. "
+                "Later items were not run.",
+                SDKEvaluationServerErrorResponseSerializer,
+            ),
             503: openapi.Response(
                 "idempotency_unavailable: the Idempotency-Key could not be "
                 "checked, so nothing ran. Retry later with the same key; if "
@@ -631,6 +649,8 @@ class StandaloneEvalView_v2(APIView):
                     | Q(organization__isnull=True)
                 )
             )
+            if claim is not None:
+                claim.eval_template_id = str(eval_template.id)
 
             is_batched = False
             if inputs and isinstance(list(inputs.values())[0], list):
@@ -729,9 +749,17 @@ class StandaloneEvalView_v2(APIView):
             return denial.response(self._gm)
         except Exception as e:
             logger.exception(f"Error in running standalone eval: {str(e)}")
-            return self._gm.internal_server_error_response(
+            response = self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
             )
+            completed_results = getattr(e, "completed_results", None)
+            if completed_results is not None:
+                response.data.update(
+                    completed_results=completed_results,
+                    failed_index=getattr(e, "failed_index", None),
+                )
+                mark_batch_error(response)
+            return response
 
 
 class GetEvalsView(APIView):

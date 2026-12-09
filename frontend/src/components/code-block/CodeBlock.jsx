@@ -25,12 +25,59 @@ import Iconify from "src/components/iconify";
 // A command never wraps (white-space: pre). A block shown with `wrap` breaks
 // only at spaces, so an unbroken token (a URL, a path) can still overflow;
 // it is measured and faded the same way.
+// `hangingIndent` (with `wrap`) is for a one-line shell command in a narrow
+// column: it wraps instead of scrolling, between words and never between a
+// flag and its value, and every wrapped line is indented 2ch under the first
+// so it reads as one command. The copy is still the single line as written.
+// `quietScrollbar` keeps unwrapped code scrollable (trackpad, Shift+wheel,
+// arrow keys once focused) but hides the scrollbar track; the edge fade is
+// what says there is more. A thin thumb shows on hover and focus.
 const COMPACT = 600;
 const EDGE = 6;
 const GAP = 8;
 const FADE = 24;
 const PAD = 12;
 const LINE = 18;
+
+// A transparent thin scrollbar, so the block's height never changes when the
+// thumb shows on hover or focus. The standard properties cover Chrome, Edge
+// and Firefox; the -webkit- rules cover Safari, which ignores them.
+const quietScrollbarSx = {
+  scrollbarWidth: "thin",
+  scrollbarColor: "transparent transparent",
+  "&:hover, &:focus-visible": {
+    scrollbarColor: (theme) => `${theme.palette.text.disabled} transparent`,
+  },
+  "&::-webkit-scrollbar": { height: 6 },
+  "&::-webkit-scrollbar-track": { bgcolor: "transparent" },
+  "&::-webkit-scrollbar-thumb": { bgcolor: "transparent", borderRadius: 3 },
+  "&:hover::-webkit-scrollbar-thumb, &:focus-visible::-webkit-scrollbar-thumb":
+    { bgcolor: "text.disabled" },
+};
+
+// A one-line command as unbreakable runs: each word, with a flag kept beside
+// its value (`--suite <suite-version-id>`), so a wrap falls only between them,
+// never inside a placeholder or after a hyphen. The text is unchanged, so a
+// selection copies exactly what the copy button does.
+function commandRuns(code) {
+  const words = code.split(" ");
+  const runs = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const next = words[i + 1];
+    if (words[i].startsWith("-") && next && !next.startsWith("-") && next !== "&&") {
+      runs.push(`${words[i]} ${next}`);
+      i += 1;
+    } else runs.push(words[i]);
+  }
+  return runs.map((run, i) => (
+    <React.Fragment key={i}>
+      {i > 0 && " "}
+      <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+        {run}
+      </Box>
+    </React.Fragment>
+  ));
+}
 
 // Two mask layers (alpha only): in the band beside the control, code fades
 // out over FADE px and stays hidden beneath it; below the band, lines fade
@@ -65,6 +112,8 @@ export default function CodeBlock({
   label,
   copyLabel,
   ariaLabel,
+  hangingIndent = false,
+  quietScrollbar = false,
 }) {
   const [copied, setCopied] = useState(false);
   const [reserve, setReserve] = useState(null);
@@ -74,6 +123,29 @@ export default function CodeBlock({
   const controlRef = useRef(null);
   const preRef = useRef(null);
   const timer = useRef(null);
+  // With `quietScrollbar`, whether the code is wider than the block: the thin
+  // scrollbar then sits in place of the bottom padding, so the space under
+  // the last line stays the same as a block that doesn't scroll.
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const pre = preRef.current;
+    if (!pre || !quietScrollbar) return undefined;
+    let alive = true;
+    const check = () => {
+      if (alive) setOverflows(pre.scrollWidth > pre.clientWidth + 1);
+    };
+    check();
+    document.fonts?.ready?.then(check).catch(() => undefined);
+    let observer;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(check);
+      observer.observe(pre);
+    }
+    return () => {
+      alive = false;
+      observer?.disconnect();
+    };
+  }, [quietScrollbar, code]);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = () => {
     navigator.clipboard?.writeText(copyText ?? code);
@@ -288,9 +360,18 @@ export default function CodeBlock({
           color: "text.primary",
           overflowX: "auto",
           whiteSpace: wrap ? "pre-wrap" : "pre",
+          ...(wrap &&
+            hangingIndent && {
+              pl: `calc(${PAD}px + 2ch)`,
+              textIndent: "-2ch",
+            }),
+          ...(quietScrollbar && quietScrollbarSx),
+          ...(quietScrollbar && overflows && { pb: 0 }),
         }}
       >
-        {code}
+        {wrap && hangingIndent && !code.includes("\n")
+          ? commandRuns(code)
+          : code}
       </Box>
     </Box>
   );
@@ -305,4 +386,6 @@ CodeBlock.propTypes = {
   copyText: PropTypes.string,
   copyLabel: PropTypes.string,
   ariaLabel: PropTypes.string,
+  hangingIndent: PropTypes.bool,
+  quietScrollbar: PropTypes.bool,
 };
