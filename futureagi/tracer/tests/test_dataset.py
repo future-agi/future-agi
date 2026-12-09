@@ -4,6 +4,8 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from redis.exceptions import RedisError
 from rest_framework import status
@@ -2227,6 +2229,42 @@ def _cell_count(dataset_id):
     return Cell.objects.filter(dataset_id=dataset_id).count()
 
 
+def _column_ids():
+    """The ids of every live column, read again on each call."""
+    return set(Column.no_workspace_objects.values_list("id", flat=True))
+
+
+def _quoted_table(model):
+    return connection.ops.quote_name(model._meta.db_table)
+
+
+def _reads(model):
+    """Matches a SELECT whose FROM clause names ``model``'s table."""
+    table = _quoted_table(model)
+    return lambda sql: sql.lstrip().startswith("SELECT") and f"FROM {table}" in sql
+
+
+def _locks(model):
+    """Matches a SELECT on ``model``'s table that takes FOR NO KEY UPDATE."""
+    reads = _reads(model)
+    return lambda sql: reads(sql) and "FOR NO KEY UPDATE" in sql
+
+
+def _inserts_into(model):
+    table = _quoted_table(model)
+    return lambda sql: f"INSERT INTO {table}" in sql
+
+
+def _first_statement(statements, matches, *, after=None, before=None):
+    """The index of the first captured statement that ``matches``, strictly
+    between ``after`` and ``before`` when they are given; None when none does."""
+    start = 0 if after is None else after + 1
+    end = len(statements) if before is None else before
+    return next(
+        (index for index in range(start, end) if matches(statements[index])), None
+    )
+
+
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
 class TestExportCopiesOnlyTheRowsOwnMetrics:
@@ -2649,6 +2687,47 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         assert refused.value.type == EXPORT_DENIED
         assert _row_count(get_result(response)["dataset_id"]) == 0
 
+    def test_the_write_locks_the_dataset_then_the_project_before_its_check(
+        self, auth_client, observe_project, ch_seed
+    ):
+        """Before a chunk writes, it takes FOR NO KEY UPDATE on the dataset row
+        and then on the project row. The scope check that guards the write reads
+        the organization, the dataset and the project after both locks, and the
+        rows and cells are inserted after that check."""
+        from model_hub.models.develop_dataset import Cell, Row
+
+        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert len(dispatched) == 1
+        dataset_id = get_result(response)["dataset_id"]
+
+        with CaptureQueriesContext(connection) as queries:
+            _run_dispatched(dispatched)
+        assert _row_count(dataset_id) == 1
+        statements = [query["sql"] or "" for query in queries]
+
+        dataset_lock = _first_statement(statements, _locks(Dataset))
+        assert dataset_lock is not None, "the dataset row is not locked"
+        project_lock = _first_statement(statements, _locks(Project))
+        assert project_lock is not None, "the project row is not locked"
+        assert dataset_lock < project_lock, "the project row is locked first"
+        row_insert = _first_statement(statements, _inserts_into(Row))
+        assert row_insert is not None, "no row is inserted"
+        cell_insert = _first_statement(statements, _inserts_into(Cell))
+        assert cell_insert is not None, "no cell is inserted"
+        assert project_lock < row_insert, "rows are inserted before the locks"
+        assert project_lock < cell_insert, "cells are inserted before the locks"
+        for model in (Organization, Dataset, Project):
+            check = _first_statement(
+                statements, _reads(model), after=project_lock, before=row_insert
+            )
+            assert check is not None, (
+                f"the {model.__name__} is not checked between the locks and "
+                "the row insert"
+            )
+
     @pytest.mark.parametrize("refused_at", ["before_the_read", "under_the_lock"])
     def test_a_refused_chunk_marks_its_columns_failed_and_writes_no_rows(
         self,
@@ -2809,19 +2888,23 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         _run_dispatched([(args, kwargs)])
         assert _row_count(dataset_id) == 1
 
+    @pytest.mark.parametrize("route", ["new", "existing"])
     def test_without_a_workspace_only_the_organization_wide_grant_exports(
         self,
         user,
         organization,
+        dataset,
+        dataset_columns,
         observe_project,
         other_workspace,
         ch_seed,
         monkeypatch,
+        route,
     ):
-        """A request that resolved no workspace exports only for an organization
-        Admin or Owner, across workspaces; a Member is refused before anything
-        is created. The worker re-checks the grant: once the Owner is demoted,
-        the same chunk writes nothing."""
+        """On both export routes, a request that resolved no workspace exports
+        only for an organization Admin or Owner, across workspaces; a Member is
+        refused before anything is created or dispatched. The worker re-checks
+        the grant: once the Owner is demoted, the same chunk writes nothing."""
         initial = APIView.initial
 
         def initial_without_workspace(view, request, *args, **kwargs):
@@ -2834,21 +2917,40 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
         project_rows.update(workspace=other_workspace)
         trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
 
+        def export_payload():
+            if route == "new":
+                return _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
+            # Maps the dataset's input column and adds a new one.
+            return {
+                "dataset_id": str(dataset.id),
+                "project": str(observe_project.id),
+                "trace_ids": [trace_id],
+                "mapping_config": [{"col_name": "input", "span_field": "input"}],
+                "new_mapping_config": [
+                    {"col_name": "copy", "span_field": "output", "data_type": "text"},
+                ],
+            }
+
+        url = NEW_DATASET_URL if route == "new" else EXISTING_DATASET_URL
+        columns_before = _column_ids()
         member_client = WorkspaceAwareAPIClient()
         member_client.force_authenticate(user=_organization_member(organization))
-        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
-        response, dispatched = _dispatch_export(member_client, payload)
+        payload = export_payload()
+        response, dispatched = _dispatch_export(member_client, payload, url)
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert dispatched == []
-        name = payload["new_dataset_name"]
-        assert not Dataset.no_workspace_objects.filter(name=name).exists()
+        assert _column_ids() == columns_before
+        if route == "new":
+            name = payload["new_dataset_name"]
+            assert not Dataset.no_workspace_objects.filter(name=name).exists()
 
         owner_client = WorkspaceAwareAPIClient()
         owner_client.force_authenticate(user=user)
-        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
-        response, dispatched = _dispatch_export(owner_client, payload)
+        response, dispatched = _dispatch_export(owner_client, export_payload(), url)
         assert response.status_code == status.HTTP_200_OK, response.json()
         assert dispatched[0][1]["scope"]["org_wide"] is True
+        # The same request from the Owner creates columns.
+        assert _column_ids() - columns_before
         dataset_id = get_result(response)["dataset_id"]
         _run_dispatched(dispatched)
         assert _row_count(dataset_id) == 1
