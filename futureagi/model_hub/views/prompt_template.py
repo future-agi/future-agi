@@ -4,7 +4,7 @@ import re
 import time
 import traceback
 import uuid
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote, urlparse
 from uuid import UUID
 
@@ -143,6 +143,7 @@ from model_hub.utils.workspace_scope import (
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.constants.levels import Level
 from tfc.settings.settings import BASE_URL
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
@@ -792,7 +793,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 draft_workspace = (
                     getattr(request, "workspace", None) or instance.workspace
                 )
-                if not request.user.can_write_to_workspace(draft_workspace):
+                if draft_workspace is not None:
+                    can_draft = request.user.can_write_to_workspace(draft_workspace)
+                elif org is not None and instance.organization_id == org.id:
+                    # A legacy template with no workspace follows the
+                    # no-workspace write rule: organization Admin or Owner.
+                    org_level = request.user.get_membership_level(org)
+                    can_draft = org_level is not None and org_level >= Level.ADMIN
+                else:
+                    can_draft = False
+                if not can_draft:
                     raise workspace_write_denied(request)
                 dummy_data = {
                     "name": "",
@@ -820,6 +830,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     output=None,
                     is_draft=True,
                 )
+                # Lets in-process callers such as MCP tell this insert from a read.
+                cast(Any, response).created_first_draft = True
 
             # Add metadata
             response.data.update({"last_saved": instance.updated_at})

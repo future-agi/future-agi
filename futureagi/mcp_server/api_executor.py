@@ -248,7 +248,13 @@ class DjangoAPIExecutor:
         try:
             return bounded_response(result)
         except ResponseTooLargeError as exc:
-            if not tool.annotations["readOnlyHint"]:
+            # Opening a prompt template writes only when this call created its
+            # first draft; opening any existing version is a read.
+            opened_without_insert = (
+                tool.name == "get_prompt_template"
+                and getattr(response, "created_first_draft", False) is not True
+            )
+            if not tool.annotations["readOnlyHint"] and not opened_without_insert:
                 # The API has already committed this write. Preserve its receipt
                 # so clients do not retry a successful mutation after a size error.
                 receipt: dict[str, Any] = {
