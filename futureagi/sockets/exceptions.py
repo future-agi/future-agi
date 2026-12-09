@@ -9,7 +9,12 @@ _UVICORN_SEND_AFTER_CLOSE_MESSAGES = (
     "Unexpected ASGI message 'websocket.send', after sending "
     "'websocket.close' or response already completed.",
 )
-_GRANIAN_NO_TRANSPORT = "ASGI flow error: Transport not initialized or closed"
+# Granian reports a closed transport with either message, depending on where the
+# send meets the close.
+_GRANIAN_CLOSED_TRANSPORT = (
+    "ASGI flow error: Transport not initialized or closed",
+    "ASGI flow error: Transport closed",
+)
 _DISCONNECT_ERRORS = (
     ClientDisconnected,
     BrokenPipeError,
@@ -36,7 +41,7 @@ def is_transport_disconnect(
         if str(exc) in _UVICORN_SEND_AFTER_CLOSE_MESSAGES:
             return True
         # After a successful accept, the transport is no longer uninitialized.
-        if accepted and str(exc) == _GRANIAN_NO_TRANSPORT:
+        if accepted and str(exc) in _GRANIAN_CLOSED_TRANSPORT:
             return True
     # Only a failure with no diagnostic of its own can inherit a known close.
     return (

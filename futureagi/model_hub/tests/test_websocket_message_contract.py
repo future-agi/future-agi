@@ -408,6 +408,20 @@ def authenticated_socket(inner):
             id="accepted-transport-closed",
         ),
         pytest.param(
+            "open",
+            RuntimeError("ASGI flow error: Transport closed"),
+            {},
+            "warning",
+            id="accepted-granian-transport-closed",
+        ),
+        pytest.param(
+            "unaccepted",
+            RuntimeError("ASGI flow error: Transport closed"),
+            {},
+            "error",
+            id="unaccepted-granian-transport-closed",
+        ),
+        pytest.param(
             "unaccepted",
             RuntimeError("ASGI flow error: Transport not initialized or closed"),
             {},
