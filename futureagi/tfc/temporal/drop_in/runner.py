@@ -21,6 +21,10 @@ from tfc.logging.temporal import get_logger
 
 logger = get_logger(__name__)
 
+# How much longer than a dispatch timeout the calling thread waits for the
+# bridge before giving up on it too.
+_BRIDGE_WAIT_GRACE_SECONDS = 5.0
+
 
 def is_workflow_already_started(exc: BaseException) -> bool:
     """True when a start was refused because the workflow id is still running.
@@ -114,7 +118,16 @@ def start_activity(
                 )
             return await coroutine
 
-        result = _run_async_in_sync_context(dispatch)
+        if dispatch_timeout_seconds is None:
+            result = _run_async_in_sync_context(dispatch)
+        else:
+            # Also bound this thread's own wait, in case the bridge loop
+            # itself is wedged and the wait_for above never gets to fire.
+            result = _run_async_in_sync_context(
+                dispatch,
+                timeout=max(float(dispatch_timeout_seconds), 0.001)
+                + _BRIDGE_WAIT_GRACE_SECONDS,
+            )
         logger.info(
             "start_activity_completed",
             activity_name=activity_name,

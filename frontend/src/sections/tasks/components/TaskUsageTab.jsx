@@ -960,7 +960,6 @@ const TaskUsageTab = ({ taskId, projectId }) => {
   ].includes(dateOption)
     ? dateFilter
     : undefined;
-  const customEndInclusive = dateOption === DATE_OPTION.CUSTOM;
 
   const {
     data: chartData,
@@ -971,7 +970,6 @@ const TaskUsageTab = ({ taskId, projectId }) => {
     period,
     evalId: apiEvalId,
     dateRange: explicitDateRange,
-    endInclusive: customEndInclusive,
   });
   const {
     data: logsData,
@@ -985,7 +983,6 @@ const TaskUsageTab = ({ taskId, projectId }) => {
     period,
     evalId: apiEvalId,
     dateRange: explicitDateRange,
-    endInclusive: customEndInclusive,
   });
 
   const stats = chartData?.stats || {};

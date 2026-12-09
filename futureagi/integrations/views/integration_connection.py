@@ -37,6 +37,7 @@ from integrations.serializers.integration_connection import (
 )
 from integrations.services.base import get_integration_service
 from integrations.services.credentials import CredentialManager
+from integrations.services.github_app import release_installation
 from integrations.services.registry import ensure_services_loaded
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -557,6 +558,8 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 instance.encrypted_credentials = CredentialManager.encrypt({})
                 instance.save(update_fields=["encrypted_credentials"])
             instance.delete()  # BaseModel soft delete
+            if instance.platform == IntegrationPlatform.GITHUB:
+                release_installation(str(instance.external_project_name))
             return _success_response({"deleted": True})
         except Http404:
             return _error_response(
