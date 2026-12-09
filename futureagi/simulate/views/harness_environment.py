@@ -192,6 +192,8 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioValidateSerializer,
     HarnessScenarioValidationQuerySerializer,
     HarnessScenarioValidationStatusSerializer,
+    HarnessSecretCompareResponseSerializer,
+    HarnessSecretCompareSerializer,
     HarnessSourceAcceptPendingSerializer,
     HarnessSourceAcceptResponseSerializer,
     HarnessSourceAcceptSerializer,
@@ -288,6 +290,7 @@ from simulate.services.hosted_harness import (
     max_executions_per_run,
 )
 from simulate.services.sandbox_logs import build_job_sandbox_logs
+from simulate.throttles import HarnessSecretCompareThrottle
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
 from simulate.views.sandbox_logs import (
     filters_from_request,
@@ -604,6 +607,30 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     def _not_found(self):
         return Response(
             {"detail": "Environment not found"}, status=status.HTTP_404_NOT_FOUND
+        )
+
+    @viewer_denied("compare secrets")
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="secrets/compare",
+        throttle_classes=[HarnessSecretCompareThrottle],
+    )
+    @validated_request(
+        request_serializer=HarnessSecretCompareSerializer,
+        responses={200: HarnessSecretCompareResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    def secret_compare(self, request, pk=None):
+        from simulate.services.harness_agent_versions import compare_credentials
+
+        environment = self._job(request, pk)
+        if environment is None:
+            return self._not_found()
+        return Response(
+            compare_credentials(
+                environment=environment, secret_values=request.validated_data["values"]
+            ).statuses
         )
 
     @validated_request(responses={200: HarnessVersionsSerializer})

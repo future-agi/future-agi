@@ -33672,6 +33672,14 @@ export const HarnessVersionApiStatus = {
   discarded: "discarded",
 } as const;
 
+export type HarnessVersionApiSourceKind =
+  (typeof HarnessVersionApiSourceKind)[keyof typeof HarnessVersionApiSourceKind];
+
+export const HarnessVersionApiSourceKind = {
+  bundle: "bundle",
+  platform: "platform",
+} as const;
+
 /**
  * checks_pending until every release check has passed.
  */
@@ -33787,6 +33795,10 @@ export interface HarnessVersionApi {
   created_by: HarnessVersionPersonApi | null;
   /** @minLength 1 */
   origin: string | null;
+  source_kind?: HarnessVersionApiSourceKind | null;
+  /** @minLength 1 */
+  bundle_digest?: string | null;
+  built_at?: string | null;
   summary: string;
   /** @minLength 1 */
   hash: string | null;
@@ -36113,6 +36125,14 @@ export const HarnessDraftItemApiStatus = {
   discarded: "discarded",
 } as const;
 
+export type HarnessDraftItemApiSourceKind =
+  (typeof HarnessDraftItemApiSourceKind)[keyof typeof HarnessDraftItemApiSourceKind];
+
+export const HarnessDraftItemApiSourceKind = {
+  bundle: "bundle",
+  platform: "platform",
+} as const;
+
 /**
  * A version built by Validate: its validation while it waits to be saved, or why it was set aside; null for every other version.
  */
@@ -36159,6 +36179,10 @@ export interface HarnessDraftItemApi {
   created_by: HarnessVersionPersonApi | null;
   /** @minLength 1 */
   origin: string | null;
+  source_kind?: HarnessDraftItemApiSourceKind | null;
+  /** @minLength 1 */
+  bundle_digest?: string | null;
+  built_at?: string | null;
   summary: string;
   /** @minLength 1 */
   hash: string | null;
@@ -39067,6 +39091,16 @@ export interface HarnessStartingRecordReworkWriteApi {
   key: string;
 }
 
+export type HarnessSecretCompareApiValues = { [key: string]: string };
+
+export interface HarnessSecretCompareApi {
+  values: HarnessSecretCompareApiValues;
+}
+
+export interface HarnessSecretCompareResponseApi {
+  [key: string]: "new" | "unchanged" | "different";
+}
+
 export type HarnessSourceSummaryApiScenarioGeneration = {
   [key: string]: unknown;
 };
@@ -39726,6 +39760,7 @@ export type HarnessSourceApiKind =
 export const HarnessSourceApiKind = {
   github: "github",
   archive: "archive",
+  bundle: "bundle",
   remote: "remote",
   provider: "provider",
 } as const;
@@ -39769,6 +39804,7 @@ export interface HarnessSourceApi {
    */
   subfolder?: string;
   archive_artifact_id?: string;
+  bundle_artifact_id?: string;
   /** @minLength 1 */
   endpoint?: string;
   visibility?: HarnessSourceApiVisibility;
@@ -39902,6 +39938,16 @@ export interface HarnessJobCreateApi {
   credential_values?: HarnessJobCreateApiCredentialValues;
 }
 
+export interface HarnessBundleUploadResponseApi {
+  bundle_artifact_id: string;
+  /** @minLength 1 */
+  digest: string;
+  /** @minLength 1 */
+  source_digest: string;
+  /** @minLength 1 */
+  generator_version: string;
+}
+
 export type HarnessPreflightApiSchemaVersion =
   (typeof HarnessPreflightApiSchemaVersion)[keyof typeof HarnessPreflightApiSchemaVersion];
 
@@ -40026,7 +40072,7 @@ export interface HarnessSecretFileUploadResponseApi {
    */
   environment_name: string;
   secret_ref: SecretReferenceApi;
-  /** @minimum 1 */
+  /** @minimum 0 */
   size: number;
 }
 
@@ -67026,6 +67072,11 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSp
 
 export type SimulateApiHarnessEnvironmentsVersionsVersionDiffParams = {
   against?: string;
+};
+
+export type SimulateApiHarnessJobsBundleUploadBody = {
+  /** Environment authoring archive. */
+  file: Blob;
 };
 
 export type SimulateApiHarnessJobsSecretFileUploadBody = {
