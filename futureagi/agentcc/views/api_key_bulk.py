@@ -1,5 +1,4 @@
 import structlog
-from drf_yasg.utils import swagger_auto_schema
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
@@ -14,6 +13,7 @@ from agentcc.services.auth_bridge import (
     gateway_key_payloads,
     gateway_loadable_keys,
 )
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -22,6 +22,12 @@ BAD_PAGE_MESSAGE = (
     "page_size must be a whole number of 1 or more, and cursor the "
     "next_cursor of a page from this endpoint."
 )
+
+
+def _bad_page(_errors):
+    """The 400 for a page_size or cursor that does not validate. Fixed text:
+    the field errors can repeat the value sent."""
+    return GeneralMethods().bad_request(BAD_PAGE_MESSAGE)
 
 
 def _walk_keys():
@@ -59,23 +65,21 @@ class APIKeyBulkView(APIView):
     renderer_classes = [JSONRenderer]  # bypass camelCase — Go expects snake_case
     _gm = GeneralMethods()
 
-    @swagger_auto_schema(
+    @validated_request(
         query_serializer=APIKeyBulkQuerySerializer,
         responses={
             200: APIKeyBulkResponseSerializer,
             400: AgentccErrorResponseSerializer,
         },
+        validation_error_response=_bad_page,
     )
     def get(self, request):
-        query = APIKeyBulkQuerySerializer(data=request.query_params)
-        if not query.is_valid():
-            # Fixed text: the field errors can repeat the value sent.
-            return self._gm.bad_request(BAD_PAGE_MESSAGE)
+        query = request.validated_query_data
         try:
-            if not query.validated_data:
+            if not query:
                 response = self._gm.success_response(gateway_key_payloads(_walk_keys()))
             else:
-                response = self._page(query.validated_data)
+                response = self._page(query)
         except Exception as e:
             logger.exception("api_key_bulk_error", error=str(e))
             return self._gm.internal_server_error_response("Internal server error")
