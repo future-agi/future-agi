@@ -49,6 +49,7 @@ def has_no_workspace_seat(user, organization_id):
         user=user,
         workspace__organization=organization,
         workspace__is_active=True,
+        workspace__deleted=False,
         is_active=True,
     ).exists()
 

@@ -16,6 +16,7 @@ import pytest
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.no_workspace_access import (
     NO_WORKSPACE_ACCESS_CODE,
     NO_WORKSPACE_ALLOWED_URL_NAMES,
@@ -196,3 +197,39 @@ def test_an_owners_relay_socket_connects_as_before():
 
     assert connected
     assert [event["type"] for event in events] == ["websocket.send"]
+
+
+def test_a_seat_in_a_deleted_workspace_reads_as_no_seat_on_the_relay_socket():
+    """A member whose only seat is in a deleted workspace is refused like a
+    member with no seat."""
+    org, owner, _, _ = create_organization()
+    member = create_seatless_member(org)
+    set_workspace_context(organization=org)
+    try:
+        seated_in = Workspace.no_workspace_objects.create(
+            name=f"Synthetic deleted seat {uuid4().hex[:8]}",
+            organization=org,
+            is_default=False,
+            is_active=True,
+            created_by=owner,
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member,
+            workspace=seated_in,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=OrganizationMembership.no_workspace_objects.get(
+                user=member, organization=org
+            ),
+            is_active=True,
+        )
+        seated_in.delete()
+    finally:
+        clear_workspace_context()
+
+    connected, events = handshake(
+        DataConsumer, f"/ws/connect/?organization_id={org.pk}", member
+    )
+
+    assert connected
+    assert events == [REFUSAL]

@@ -851,6 +851,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 user=user,
                 workspace__organization=organization,
                 workspace__is_active=True,
+                workspace__deleted=False,
                 is_active=True,
             )
             .select_related("workspace")
@@ -870,6 +871,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 user=user,
                 workspace__organization=organization,
                 workspace__is_active=True,
+                workspace__deleted=False,
                 is_active=True,
             )
             .select_related("workspace")
@@ -892,6 +894,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 workspace__organization=organization,
                 workspace__is_default=True,
                 workspace__is_active=True,
+                workspace__deleted=False,
                 is_active=True,
             )
             .select_related("workspace")

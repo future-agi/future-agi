@@ -1225,6 +1225,8 @@ def test_a_switch_never_names_a_seat_the_member_cannot_use(
     assert str(seated_in.id) not in switched.content.decode()
     assert _account_rows() == before
     assert _workspace_selection(member) == selection
+    # With no usable seat, the member reads nothing outside the allowlist.
+    assert _refused(_get(client, "/tracer/project/"), seated_in.id)
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
@@ -1319,3 +1321,33 @@ def test_a_task_binding_reads_as_before(organization, team):
 
     assert not no_workspace_access_bound()
     assert Scenarios.objects.filter(id=scenario.id).exists()
+
+
+def test_a_seat_in_a_deleted_workspace_reads_as_no_seat(organization, user):
+    """A member whose only seat is in a deleted workspace has no workspace:
+    data routes answer 403 with no_workspace_access."""
+    seated_in = Workspace.no_workspace_objects.create(
+        name=f"Synthetic seat {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    clear_workspace_context()
+    member = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=member, organization=organization
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=member,
+        workspace=seated_in,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=membership,
+        is_active=True,
+    )
+    seated_in.delete()
+    client = _signed_in_client(member, organization)
+
+    for path in ("/tracer/project/", "/model-hub/prompt-templates/"):
+        assert _refused(_get(client, path), seated_in.id), path
