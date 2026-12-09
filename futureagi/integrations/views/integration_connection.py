@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 
 import structlog
 from django.db import IntegrityError
+from django.db.models import Q
 from django.http import Http404
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
@@ -14,6 +15,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from integrations.models import (
     ACTION_ONLY_PLATFORMS,
+    ORG_SCOPED_PLATFORMS,
     ConnectionStatus,
     IntegrationConnection,
     IntegrationPlatform,
@@ -37,10 +39,14 @@ from integrations.serializers.integration_connection import (
 )
 from integrations.services.base import get_integration_service
 from integrations.services.credentials import CredentialManager
-from integrations.services.github_app import release_installation
+from integrations.services.github_app import (
+    can_manage_org_github,
+    disconnect_org_github_connections,
+)
 from integrations.services.registry import ensure_services_loaded
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.utils.otel import get_or_create_project
@@ -174,6 +180,27 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
 
     serializer_class = IntegrationConnectionListSerializer
     permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        request = getattr(self, "request", None)
+        organization = getattr(request, "organization", None)
+        if not organization:
+            return IntegrationConnection.no_workspace_objects.none()
+
+        queryset = IntegrationConnection.no_workspace_objects.filter(
+            organization=organization
+        )
+        workspace = getattr(request, "workspace", None)
+        if workspace is not None:
+            if workspace.organization_id != organization.id:
+                return IntegrationConnection.no_workspace_objects.none()
+            queryset = queryset.filter(
+                workspace_scope_q(IntegrationConnection, workspace)
+                | Q(platform__in=ORG_SCOPED_PLATFORMS)
+            )
+        elif not self._no_workspace_read_allowed(request):
+            return IntegrationConnection.no_workspace_objects.none()
+        return queryset.order_by("-created_at", "id")
 
     def get_serializer_class(self):
         if self.action == "list":
@@ -554,12 +581,19 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            if instance.platform in ORG_SCOPED_PLATFORMS:
+                if not can_manage_org_github(request.user, instance.organization):
+                    return _error_response(
+                        "Organization admin access is required to disconnect GitHub.",
+                        status.HTTP_403_FORBIDDEN,
+                    )
+                if instance.platform == IntegrationPlatform.GITHUB:
+                    disconnect_org_github_connections(instance.organization)
+                    return _success_response({"deleted": True})
             if instance.platform == IntegrationPlatform.SLACK:
                 instance.encrypted_credentials = CredentialManager.encrypt({})
                 instance.save(update_fields=["encrypted_credentials"])
             instance.delete()  # BaseModel soft delete
-            if instance.platform == IntegrationPlatform.GITHUB:
-                release_installation(str(instance.external_project_name))
             return _success_response({"deleted": True})
         except Http404:
             return _error_response(
@@ -704,6 +738,9 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
         try:
             instance = self.get_object()
 
+            if instance.platform in ACTION_ONLY_PLATFORMS:
+                return _error_response("Action-only integrations cannot be paused.")
+
             if instance.status == ConnectionStatus.PAUSED:
                 return _error_response("Connection is already paused.")
 
@@ -738,6 +775,9 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
         """Resume syncing for a paused connection."""
         try:
             instance = self.get_object()
+
+            if instance.platform in ACTION_ONLY_PLATFORMS:
+                return _error_response("Action-only integrations cannot be resumed.")
 
             if instance.status != ConnectionStatus.PAUSED:
                 return _error_response("Only paused connections can be resumed.")
