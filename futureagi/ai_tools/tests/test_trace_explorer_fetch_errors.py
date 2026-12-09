@@ -55,6 +55,23 @@ def test_span_detail_fetch_failure_returns_a_fixed_error():
     assert result == ToolResult.error("Failed to fetch span detail.")
 
 
+def test_span_detail_project_lookup_failure_returns_not_found():
+    org = object()
+    span_id = "span-19"
+    with (
+        patch.object(workspace_context, "get_current_organization", return_value=org),
+        patch.object(
+            Project.objects, "filter", side_effect=RuntimeError(MARKER)
+        ) as lookup,
+    ):
+        result = _execute(
+            "session", {}, "span_detail", span_id, "explorer_full_span_unavailable"
+        )
+
+    lookup.assert_called_once_with(organization=org)
+    assert result == ToolResult.error(f"Span '{span_id}' not found")
+
+
 def test_full_span_fetch_failure_serves_the_loaded_summary():
     span = {"id": "span-23", "name": "Loaded summary"}
     with patch.object(explorer, "_fetch_full_span", side_effect=RuntimeError(MARKER)):
