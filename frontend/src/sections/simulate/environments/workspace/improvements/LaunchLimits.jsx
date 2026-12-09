@@ -212,6 +212,7 @@ const SUITE_SIZED = "";
 // replaces the model list when the agent's models can't be locked.
 export function LaunchGuards({
   modelsNote,
+  costNote = null,
   models,
   onModels,
   latencyMargin,
@@ -313,6 +314,14 @@ export function LaunchGuards({
             </Typography>
           </Stack>
         </Stack>
+        {costNote && (
+          <Typography
+            data-testid="agent-cost-unverifiable"
+            sx={{ typography: "s3", color: "text.subtitle", mt: 0.5 }}
+          >
+            {costNote}
+          </Typography>
+        )}
       </Row>
     </>
   );
@@ -320,6 +329,7 @@ export function LaunchGuards({
 
 LaunchGuards.propTypes = {
   modelsNote: PropTypes.string,
+  costNote: PropTypes.string,
   models: PropTypes.array.isRequired,
   onModels: PropTypes.func.isRequired,
   latencyMargin: PropTypes.number.isRequired,

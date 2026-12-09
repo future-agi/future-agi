@@ -21,6 +21,11 @@ import {
   runStateFor,
 } from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { TRIAL_UNDER_WAY } from "src/sections/simulate/environments/workspace/runs/detail/trialChanges.constants";
+import {
+  SANITIZED_TURN,
+  sanitizeToolPayload,
+  sanitizeTranscriptDetailed,
+} from "src/sections/simulate/environments/workspace/runs/detail/transcriptSanitize";
 import { fetchRunCalls, runSummaryKey } from "./runCalls";
 import { scenarioCountsOf } from "./runs";
 
@@ -436,8 +441,7 @@ function normalizeRole(role) {
   return r;
 }
 
-const displayJson = (value) =>
-  typeof value === "string" ? value : JSON.stringify(value);
+const displayJson = (value) => sanitizeToolPayload(value);
 
 const finiteNumber = (value) => {
   if (typeof value !== "number" && typeof value !== "string") return null;
@@ -512,16 +516,89 @@ export function functionCallTranscriptRows(calls = []) {
   });
 }
 
-/** One stable timeline shared by the chat and voice drawers. */
-export function callTranscript(raw) {
+function formatToolCallSummary(calls = []) {
+  return calls
+    .map((call) => {
+      const name = call?.name || call?.function?.name || "tool";
+      const args = call?.arguments ?? call?.function?.arguments;
+      return args != null
+        ? `Function call · ${name}\n→ args: ${displayJson(args)}`
+        : `Function call · ${name}`;
+    })
+    .join("\n");
+}
+
+function tagSanitizedRow(row) {
+  Object.defineProperty(row, SANITIZED_TURN, {
+    value: true,
+    enumerable: false,
+    configurable: true,
+  });
+  return row;
+}
+
+function buildSanitizedTranscript(raw, { voiceFormat = false } = {}) {
   const transcript = Array.isArray(raw?.transcript) ? raw.transcript : [];
   return [
-    ...transcript.map((turn) => ({
-      ...turn,
-      start_time_seconds: relativeTime(turn),
-      end_time_seconds: relativeTime(turn, true),
-    })),
-    ...functionCallTranscriptRows(raw?.function_calls),
+    ...transcript.flatMap((turn) => {
+      const start = relativeTime(turn);
+      const end = relativeTime(turn, true);
+      const { handled, messages } = sanitizeTranscriptDetailed(turn?.content);
+      if (handled) {
+        // Structured repr/blocks that filtered down to empty (e.g.
+        // redacted_thinking-only): never fall back to raw ciphertext.
+        if (messages.length === 0) return [];
+        return messages.flatMap((entry, idx) => {
+          const speakerRole =
+            entry.role === "agent"
+              ? "assistant"
+              : entry.role === "customer"
+                ? "user"
+                : entry.role || turn.speaker_role;
+          const mergedTools = [
+            ...(idx === 0 && Array.isArray(turn.tool_calls)
+              ? turn.tool_calls
+              : []),
+            ...(entry.toolCalls || []),
+          ];
+          // Voice transcript rows do not render a separate `thinking` pane:
+          // format extracted tool calls into content and skip thinking-only blanks.
+          let content = entry.text;
+          if (voiceFormat && !content) {
+            if (mergedTools.length > 0) {
+              content = formatToolCallSummary(mergedTools);
+            } else {
+              return [];
+            }
+          }
+          return [
+            tagSanitizedRow({
+              ...turn,
+              id: idx === 0 ? turn.id : `${turn.id || "turn"}-${idx}`,
+              speaker_role: speakerRole,
+              content,
+              ...(entry.thinking && !voiceFormat
+                ? { thinking: entry.thinking }
+                : {}),
+              ...(entry.toolName && !turn.tool_label
+                ? { tool_label: `Tool result · ${entry.toolName}` }
+                : {}),
+              ...(mergedTools.length ? { tool_calls: mergedTools } : {}),
+              start_time_seconds: start,
+              end_time_seconds: end,
+            }),
+          ];
+        });
+      }
+      return [
+        tagSanitizedRow({
+          ...turn,
+          start_time_seconds: start,
+          end_time_seconds: end,
+        }),
+      ];
+    }),
+    ...functionCallTranscriptRows(raw?.function_calls).map(tagSanitizedRow),
   ].sort((a, b) => {
     const startA = a.start_time_seconds;
     const startB = b.start_time_seconds;
@@ -529,6 +606,11 @@ export function callTranscript(raw) {
     if (startB == null) return -1;
     return startA - startB;
   });
+}
+
+/** One stable timeline shared by the voice drawer and shared call view. */
+export function callTranscript(raw) {
+  return buildSanitizedTranscript(raw, { voiceFormat: true });
 }
 
 // One eval cell from an `eval_metrics[evalId]` entry, reusing the product's
@@ -663,17 +745,22 @@ export function mapCallDetail(raw) {
   if (!raw) return null;
 
   const isChat = raw.simulation_call_type === "text";
-  const turns = callTranscript(raw).map((t) => ({
-    role: normalizeRole(t.speaker_role),
-    speakerName: t.speaker_name || "",
-    actorId: t.actor_id || "",
-    actorRole: t.actor_role || "",
-    channel: t.channel || "",
-    text: messageText(t.content),
-    at: t.start_time_seconds ?? null,
-    toolCalls: t.tool_calls ?? null,
-    toolLabel: t.tool_label ?? null,
-  }));
+  // Single sanitization pass via `buildSanitizedTranscript`: avoids
+  // double-sanitizing tool JSON outputs like `{"type":"text","label":"Email"}`.
+  const turns = buildSanitizedTranscript(raw, { voiceFormat: false }).map((t) =>
+    tagSanitizedRow({
+      role: normalizeRole(t.speaker_role),
+      speakerName: t.speaker_name || "",
+      actorId: t.actor_id || "",
+      actorRole: t.actor_role || "",
+      channel: t.channel || "",
+      text: messageText(t.content),
+      ...(t.thinking ? { thinking: t.thinking } : {}),
+      at: t.start_time_seconds ?? null,
+      toolCalls: t.tool_calls ?? null,
+      toolLabel: t.tool_label ?? null,
+    }),
+  );
 
   const words = turns.reduce(
     (a, s) =>

@@ -83,6 +83,24 @@ describe("MayChangeRow", () => {
       "true",
     );
   });
+
+  it("shows can't verify without tracing when model lock cannot be observed", () => {
+    render(
+      <MemoryRouter>
+        <MayChangeRow
+          surfaces={SURFACES}
+          value={["prompt"]}
+          onChange={vi.fn()}
+          modelMode="locked"
+          modelVerifiable={false}
+          agentId="agent-42"
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("launch-may-change-line")).toHaveTextContent(
+      "Instructions · Model lock: can't verify without tracing",
+    );
+  });
 });
 
 describe("useLaunchForm", () => {

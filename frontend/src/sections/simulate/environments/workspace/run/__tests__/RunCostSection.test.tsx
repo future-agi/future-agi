@@ -49,6 +49,34 @@ describe("RunCostSection", () => {
     );
   });
 
+  it("uses chat-appropriate scenario wording instead of voice calls and voice-platform minutes when voice is false", () => {
+    render(
+      <RunCostSection
+        cost={ESTIMATE_COST}
+        value="5000"
+        onChange={vi.fn()}
+        totalCalls={240}
+        voice={false}
+      />,
+    );
+
+    expect(screen.getByTestId("run-cost-covers")).toHaveTextContent(
+      "Covers ~164 of 240 scenarios",
+    );
+    expect(screen.getByTestId("run-cost-assumptions")).not.toHaveTextContent(
+      /voice-platform minutes/i,
+    );
+    expect(screen.getByTestId("run-cost-assumptions")).toHaveTextContent(
+      /Your agent's own model isn't included/,
+    );
+    expect(screen.getByTestId("run-cost-assumptions")).toHaveTextContent(
+      /per-scenario/,
+    );
+    expect(screen.getByTestId("run-cost-limit-note")).toHaveTextContent(
+      /new scenarios stop while running scenarios finish/i,
+    );
+  });
+
   it("renders a single figure when low and high match (1 basis run)", () => {
     render(
       <RunCostSection

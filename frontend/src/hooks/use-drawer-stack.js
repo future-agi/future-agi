@@ -12,6 +12,7 @@ import { useEffect, useId, useSyncExternalStore } from "react";
 */
 
 let stack = [];
+const openDrawers = new Set();
 const listeners = new Set();
 const emit = () => listeners.forEach((l) => l());
 const subscribe = (l) => {
@@ -19,6 +20,16 @@ const subscribe = (l) => {
   return () => listeners.delete(l);
 };
 const topId = () => (stack.length ? stack[stack.length - 1] : null);
+const hasAnyOpen = () => openDrawers.size > 0;
+
+/**
+ * True while any right-side drawer registered with `useDrawerCovered` is open
+ * (including `overlay: true` panels). Used by floating bottom-right chrome
+ * (such as the Falcon AI button) to stay out of the way of open drawers.
+ */
+export function useHasOpenDrawer() {
+  return useSyncExternalStore(subscribe, hasAnyOpen, () => false);
+}
 
 /**
  * True while a drawer opened after this one is still open.
@@ -28,16 +39,23 @@ const topId = () => (stack.length ? stack[stack.length - 1] : null);
  */
 export function useDrawerCovered(open, { overlay = false } = {}) {
   const id = useId();
-  const registered = Boolean(open) && !overlay;
+  const isOpen = Boolean(open);
+  const registered = isOpen && !overlay;
   useEffect(() => {
-    if (!registered) return undefined;
-    stack = [...stack.filter((x) => x !== id), id];
+    if (!isOpen) return undefined;
+    openDrawers.add(id);
+    if (registered) {
+      stack = [...stack.filter((x) => x !== id), id];
+    }
     emit();
     return () => {
-      stack = stack.filter((x) => x !== id);
+      openDrawers.delete(id);
+      if (registered) {
+        stack = stack.filter((x) => x !== id);
+      }
       emit();
     };
-  }, [registered, id]);
+  }, [isOpen, registered, id]);
   const top = useSyncExternalStore(subscribe, topId, topId);
   return registered && top !== null && top !== id;
 }

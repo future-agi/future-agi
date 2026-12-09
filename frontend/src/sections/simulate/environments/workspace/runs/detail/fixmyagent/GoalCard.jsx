@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { humanizeIdentifier, humanizeUiCopy } from "../../../humanizeKey";
 import { sameName, sentence } from "./oneOffs";
 
 /**
@@ -106,13 +107,13 @@ export default function GoalCard({ goal, onViewCalls }) {
   return (
     <Box sx={{ px: 2, py: 1.75 }}>
       <Typography sx={{ typography: "s1", fontWeight: 500 }}>
-        {goal.label}
+        {humanizeIdentifier(goal.label)}
       </Typography>
       {goal.expected && (
         <Typography
           sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
         >
-          Passes when {goal.expected}
+          Passes when {humanizeUiCopy(goal.expected)}
         </Typography>
       )}
 

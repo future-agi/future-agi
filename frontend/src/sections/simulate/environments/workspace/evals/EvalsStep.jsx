@@ -35,6 +35,7 @@ import AddEvaluationDrawer from "./AddEvaluationDrawer";
 import { useAppliedEvals } from "./useAppliedEvals";
 import { refusalText } from "./refusalText";
 import { EVALS_COPY, ENV_SHAPE, ENV_STATE_SHAPE } from "./evals.constants";
+import { humanizeIdentifier } from "../humanizeKey";
 import PropTypes from "prop-types";
 
 // A seeded-from-template env is read-only until forked; every add/remove control
@@ -107,6 +108,14 @@ export default function EvalsStep({
   // known, so both states are handled before the card.
   const detailUnknown =
     backed && (detailQuery.isPending || detailQuery.isError);
+  const rawAgentType =
+    detailQuery.data?.overview?.agent_type ??
+    env?.agentType ??
+    env?.agentMode ??
+    env?.surface;
+  const isVoice = rawAgentType
+    ? String(rawAgentType).toLowerCase() === "voice"
+    : true;
 
   const toolCallOn = backed
     ? !!detailQuery.data?.settings?.enable_tool_evaluation
@@ -218,7 +227,8 @@ export default function EvalsStep({
     // contract today; the guard is defensive.
     const failedId = removeEval.variables?.evalConfigId;
     if (!failedId) return null;
-    return appliedEvals.find((e) => e.id === failedId)?.name || null;
+    const matched = appliedEvals.find((e) => e.id === failedId)?.name;
+    return matched ? humanizeIdentifier(matched) : null;
   }, [removeEval.isError, removeEval.variables, appliedEvals]);
 
   // The env's preset evals, minus anything already added — the set that gets
@@ -290,7 +300,11 @@ export default function EvalsStep({
           <Typography
             sx={{ typography: "s2", color: "text.secondary", mt: 0.25 }}
           >
-            {envState?.agent ? EVALS_COPY.toolCall.on : EVALS_COPY.toolCall.off}
+            {envState?.agent
+              ? isVoice
+                ? EVALS_COPY.toolCall.on
+                : EVALS_COPY.toolCall.onChat
+              : EVALS_COPY.toolCall.off}
           </Typography>
         </Box>
         <Tooltip
@@ -379,7 +393,7 @@ export default function EvalsStep({
               >
                 <Box sx={{ flex: 1, minWidth: 0 }}>
                   <Typography noWrap sx={{ typography: "s2", fontWeight: 500 }}>
-                    {entry.name}
+                    {humanizeIdentifier(entry.name)}
                   </Typography>
                   {entry.description && (
                     <Tooltip arrow title={entry.description} enterDelay={400}>
@@ -638,6 +652,7 @@ export default function EvalsStep({
                 <SelectedEvalRow
                   key={e.id}
                   item={e}
+                  voice={isVoice}
                   threshold={
                     <PassThreshold
                       name={e.name}

@@ -37,9 +37,22 @@ const buildEnvironment: ActionOf = () => ({
 // what to open.
 const ACTIONS: Record<string, ActionOf> = {
   environment_not_built: openEnvironment,
+  environment_building: openEnvironment,
   environment_build_failed: openEnvironment,
   environment_update_failed: openEnvironment,
   environment_updating: openEnvironment,
+  fix_source_errored: (envId) => ({
+    label: "Open its runs",
+    href: environments.workspaceTab(envId, "runs"),
+  }),
+  fix_source_eval_only_failures: (envId) => ({
+    label: "Open its runs",
+    href: environments.workspaceTab(envId, "runs"),
+  }),
+  fix_source_unjudged: (envId) => ({
+    label: "Open its runs",
+    href: environments.workspaceTab(envId, "runs"),
+  }),
   // Its next step is a rebuild, on the environment's page.
   conversation_workspace_not_ready: openEnvironment,
   environment_agent_unversioned: buildEnvironment,

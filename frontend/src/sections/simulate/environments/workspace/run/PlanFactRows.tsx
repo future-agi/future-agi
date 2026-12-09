@@ -14,6 +14,7 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import AddEvaluationDrawer from "../evals/AddEvaluationDrawer";
 import { RUN_PLAN_COPY as COPY } from "./readiness/readiness.constants";
 import PlanRow from "./PlanRow";
+import { humanizeIdentifier } from "../humanizeKey";
 
 const MUTED_SX = { typography: "s1", color: "text.tertiary" };
 
@@ -92,7 +93,7 @@ function EvaluationsRow({
           data-testid="run-evaluations"
         >
           {names.map((name) => (
-            <EvalTag key={name} label={name} />
+            <EvalTag key={name} label={humanizeIdentifier(name)} />
           ))}
           {!names.length && (
             <Typography sx={MUTED_SX}>{COPY.noEvaluations}</Typography>

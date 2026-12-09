@@ -24,7 +24,9 @@ describe("evalEntry — the entry, read not computed", () => {
     expect(costLabel(undefined)).toBeNull();
     expect(costLabel({ charges_judge_tokens: true }, true)).toBeNull();
     // Specifically: never the 0.5 the catalogue happens to charge today.
-    expect(costLabel({ name: "no_misselling" })).not.toBe("0.5 credits per run");
+    expect(costLabel({ name: "no_misselling" })).not.toBe(
+      "0.5 credits per run",
+    );
     expect(costLabel({ credits_per_run: null })).toBeNull();
   });
 
@@ -43,15 +45,25 @@ describe("evalEntry — the entry, read not computed", () => {
     // On the run screen "run" already means the simulation run, so the chip
     // reads "per call graded" instead of "per run" — same two numbers
     // (`credits_per_run`, `charges_judge_tokens`), different words.
-    expect(costLabel(NO_MISSELLING, true)).toBe("0.5 credits per call graded + judge tokens");
+    expect(costLabel(NO_MISSELLING, true)).toBe(
+      "0.5 credits per call graded + judge tokens",
+    );
     expect(costLabel(CODE_EVAL, true)).toBe("0.5 credits per call graded");
+    expect(costLabel(NO_MISSELLING, true, { voice: false })).toBe(
+      "0.5 credits per scenario graded + judge tokens",
+    );
+    expect(costLabel(CODE_EVAL, true, { voice: false })).toBe(
+      "0.5 credits per scenario graded",
+    );
     // runMode defaults to false — the Evaluations tab's call sites are unaffected.
     expect(costLabel(NO_MISSELLING)).toBe(costLabel(NO_MISSELLING, false));
   });
 
   it("reads singular when the API ever sends exactly 1 credit", () => {
     expect(costLabel({ credits_per_run: 1 })).toBe("1 credit per run");
-    expect(costLabel({ credits_per_run: 1 }, true)).toBe("1 credit per call graded");
+    expect(costLabel({ credits_per_run: 1 }, true)).toBe(
+      "1 credit per call graded",
+    );
     // Still plural either side of 1.
     expect(costLabel({ credits_per_run: 2 })).toBe("2 credits per run");
   });
@@ -62,7 +74,9 @@ describe("evalEntry — the entry, read not computed", () => {
 
   it("renders a source it has never heard of, because the label comes from the API", () => {
     const rows = inputRowsOf({
-      inputs: [{ key: "whatever", source: "some_new_source", label: "Something new" }],
+      inputs: [
+        { key: "whatever", source: "some_new_source", label: "Something new" },
+      ],
     });
     expect(rows[0].label).toBe("Something new");
   });
