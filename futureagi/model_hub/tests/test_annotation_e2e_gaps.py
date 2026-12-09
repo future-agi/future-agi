@@ -48,6 +48,10 @@ from model_hub.models.choices import (
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Dataset, Row
 from model_hub.models.score import Score
+from model_hub.tests.annotation_queue_auth import (
+    create_workspace_member,
+    jwt_workspace_client,
+)
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
@@ -1443,6 +1447,35 @@ def _export_url(qid):
 
 def _export_to_dataset_url(qid):
     return f"{QUEUE_URL}{qid}/export-to-dataset/"
+
+
+@pytest.mark.django_db
+def test_only_queue_managers_can_change_labels(
+    auth_client, organization, workspace, queue, numeric_label
+):
+    auth_client.stop_workspace_injection()
+    member = create_workspace_member(organization, workspace, email_prefix="member")
+    manager = create_workspace_member(organization, workspace, email_prefix="manager")
+    AnnotationQueueAnnotator.objects.create(
+        queue_id=queue, user=manager, role=AnnotatorRole.MANAGER.value
+    )
+    member_client = jwt_workspace_client(member, organization, workspace)
+    manager_client = jwt_workspace_client(manager, organization, workspace)
+    payload = {"label_id": str(numeric_label.pk)}
+    binding = AnnotationQueueLabel.objects.filter(
+        queue_id=queue, label=numeric_label, deleted=False
+    )
+    for endpoint, authorized_state in (
+        (_add_label_url, True),
+        (_remove_label_url, False),
+    ):
+        response = member_client.post(endpoint(queue), payload, format="json")
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+        assert binding.exists() is not authorized_state
+
+        response = manager_client.post(endpoint(queue), payload, format="json")
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert binding.exists() is authorized_state
 
 
 @pytest.mark.django_db

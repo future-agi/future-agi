@@ -3372,11 +3372,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     @action(detail=True, methods=["post"], url_path="restore")
     def restore(self, request, pk=None):
         try:
-            queue = AnnotationQueue.all_objects.get(
-                pk=pk,
-                deleted=True,
-                organization=request.organization,
-            )
+            queue = self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(deleted=True)
+            ).get(pk=pk)
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found or not archived.")
 
@@ -4297,6 +4295,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         Queue items are created lazily when someone actually annotates.
         """
         queue = self.get_object()
+        if not _is_queue_manager(queue, request.user):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
         data = request.validated_data
         label_id = data.get("label_id")
         required = _is_truthy(data.get("required", False))
@@ -4367,6 +4367,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def remove_label(self, request, pk=None):
         """Remove a label from an annotation queue."""
         queue = self.get_object()
+        if not _is_queue_manager(queue, request.user):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
         label_id = request.validated_data.get("label_id")
 
         deleted_count = AnnotationQueueLabel.objects.filter(
