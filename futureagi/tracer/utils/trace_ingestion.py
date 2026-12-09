@@ -809,6 +809,22 @@ def _prepare_observation_spans_and_trace_updates(
     return spans_to_create, traces_to_update
 
 
+def _database_error_codes(exc: BaseException) -> dict[str, str | None]:
+    """The error's class, SQLSTATE and the column or constraint it names.
+
+    The server's message and context quote the failing value (span input,
+    output or attributes), so neither the message nor the exception is logged.
+    """
+    source = exc if getattr(exc, "diag", None) is not None else exc.__cause__
+    diag = getattr(source, "diag", None)
+    return {
+        "error": type(exc).__name__,
+        "sqlstate": getattr(source, "sqlstate", None),
+        "column": getattr(diag, "column_name", None),
+        "constraint": getattr(diag, "constraint_name", None),
+    }
+
+
 def _insert_spans_with_row_isolation(
     spans_to_create: list[ObservationSpan],
     original_exc: BaseException,
@@ -823,7 +839,8 @@ def _insert_spans_with_row_isolation(
       abort the caller's transaction.
     * Only database errors are isolated. Connection-level failures and
       non-database exceptions propagate unchanged with their traceback.
-    * Each dropped row is logged with the traceback of its own error.
+    * Each dropped row is logged by its id and its error's codes, never its
+      values.
     * If no row could be written, ``original_exc`` is re-raised.
 
     Returns the number of spans persisted.
@@ -869,8 +886,7 @@ def _insert_spans_with_row_isolation(
         logger.error(
             "observation_span_dropped_unwritable_row",
             span_id=str(span.id),
-            error=type(exc).__name__,
-            exc_info=exc,
+            **_database_error_codes(exc),
         )
     if dropped:
         logger.error(

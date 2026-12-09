@@ -3,8 +3,8 @@
 The batch is written with one all-or-nothing COPY. Besides the primary-key
 fallback, any other database failure (for example an over-length value) must
 drop only the unwritable rows, keep the healthy ones, and log each dropped row
-with its traceback. Non-database exceptions must propagate with their
-traceback.
+by its id and error codes, never its values. Non-database exceptions must
+propagate with their traceback.
 """
 
 import uuid
@@ -49,7 +49,9 @@ def _persisted(spans):
 
 @pytest.mark.integration
 class TestSpanBatchPoisonIsolation:
-    def test_bad_row_keeps_good_rows_and_logs_traceback(self, db, project, trace):
+    def test_bad_row_keeps_good_rows_and_logs_it_without_its_values(
+        self, db, project, trace
+    ):
         good_a = _make_span(project, trace, name="good_a")
         poison = _make_span(project, trace, name=_OVERLONG_NAME)
         good_b = _make_span(project, trace, name="good_b")
@@ -66,10 +68,13 @@ class TestSpanBatchPoisonIsolation:
             if c.args and c.args[0] == "observation_span_dropped_unwritable_row"
         ]
         assert len(row_calls) == 1
-        assert row_calls[0].kwargs["span_id"] == str(poison.id)
-        exc = row_calls[0].kwargs["exc_info"]
-        assert isinstance(exc, (DatabaseError, psycopg.Error))
-        assert exc.__traceback__ is not None
+        fields = row_calls[0].kwargs
+        assert fields["span_id"] == str(poison.id)
+        assert fields["sqlstate"]
+        # The server's error text quotes the failing value, so neither the
+        # text nor the exception is logged.
+        assert "exc_info" not in fields
+        assert all("x" * 20 not in str(value) for value in fields.values())
 
     def test_large_batch_isolates_single_bad_row(self, db, project, trace):
         good = [_make_span(project, trace, name=f"good_{i}") for i in range(20)]
