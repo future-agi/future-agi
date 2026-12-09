@@ -7102,12 +7102,29 @@ export const AIEvalWriterRequestApiOutputFormat = {
   prompt: "prompt",
   messages: "messages",
   test_data: "test_data",
+  code: "code",
 } as const;
+
+export type AIEvalWriterRequestApiLanguage =
+  (typeof AIEvalWriterRequestApiLanguage)[keyof typeof AIEvalWriterRequestApiLanguage];
+
+export const AIEvalWriterRequestApiLanguage = {
+  python: "python",
+  javascript: "javascript",
+} as const;
+
+export type AIEvalWriterRequestApiInputVariables = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface AIEvalWriterRequestApi {
   /** @minLength 1 */
   description: string;
   output_format?: AIEvalWriterRequestApiOutputFormat;
+  language?: AIEvalWriterRequestApiLanguage;
+  input_variables?: AIEvalWriterRequestApiInputVariables;
+  /** @maxLength 100000 */
+  current_code?: string;
 }
 
 export type AIEvalWriterResultApiMessagesItem = { [key: string]: string };
@@ -7119,6 +7136,8 @@ export interface AIEvalWriterResultApi {
   prompt?: string;
   messages?: AIEvalWriterResultApiMessagesItem[];
   test_data?: AIEvalWriterResultApiTestData;
+  /** @minLength 1 */
+  code?: string;
 }
 
 export interface AIEvalWriterResponseApi {
