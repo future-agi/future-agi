@@ -1846,6 +1846,8 @@ FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstr
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
 get_started_url = f"{APP_BASE_URL}/dashboard/get-started"
 default_error_next_url = f"{APP_BASE_URL}/auth/jwt/login?denied=true"
+# A refused Google Cloud Marketplace sign-up goes back to its sign-up page.
+marketplace_signup_next_url = f"{APP_BASE_URL}/auth/jwt/register"
 get_entity_id = f"{_ssl}{APP_URL}"
 SLACK_CLIENT_ID = os.getenv("SLACK_CLIENT_ID", "")
 SLACK_CLIENT_SECRET = os.getenv("SLACK_CLIENT_SECRET", "")
