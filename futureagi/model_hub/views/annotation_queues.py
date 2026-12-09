@@ -2629,12 +2629,12 @@ def _is_queue_manager(queue, user):
     return AnnotatorRole.MANAGER.value in annotation_queue_effective_roles(queue, user)
 
 
-def _can_remove_other_queue_members(queue, request):
+def _can_configure_queue(queue, request):
     """Org/workspace admins, or queue managers who can write to the workspace.
 
-    Editing the annotator list needs workspace write access too. Default
-    queues give every active requester a manager row, so the role alone would
-    let a workspace viewer remove other members.
+    Changing a queue's settings, labels or other members needs workspace write
+    access too. Default queues give every active requester a manager row, so
+    the role alone would let a workspace viewer change them.
     """
     user = request.user
     workspace = getattr(request, "workspace", None)
@@ -3298,7 +3298,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def update(self, request, *args, **kwargs):
         """Only managers of the queue may update queue settings."""
         instance = self.get_object()
-        if not _is_queue_manager(instance, request.user):
+        if not _can_configure_queue(instance, request):
             return self._gm.forbidden_response(
                 "Only queue managers can update queue settings."
             )
@@ -4295,7 +4295,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         Queue items are created lazily when someone actually annotates.
         """
         queue = self.get_object()
-        if not _is_queue_manager(queue, request.user):
+        if not _can_configure_queue(queue, request):
             return self._gm.forbidden_response("Only queue managers can change labels.")
         data = request.validated_data
         label_id = data.get("label_id")
@@ -4367,7 +4367,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def remove_label(self, request, pk=None):
         """Remove a label from an annotation queue."""
         queue = self.get_object()
-        if not _is_queue_manager(queue, request.user):
+        if not _can_configure_queue(queue, request):
             return self._gm.forbidden_response("Only queue managers can change labels.")
         label_id = request.validated_data.get("label_id")
 
@@ -4427,7 +4427,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if member is None:
             return self._gm.not_found("Member not found in this queue.")
 
-        if member.user_id != request.user.id and not _can_remove_other_queue_members(
+        if member.user_id != request.user.id and not _can_configure_queue(
             queue, request
         ):
             return self._gm.forbidden_response(
