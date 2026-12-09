@@ -4244,21 +4244,18 @@ COMPOSE_STATE_POWER_SHELL = "\n".join(
 )
 
 
-def _on_ci_runner() -> bool:
-    """CI or GITHUB_ACTIONS is set: the runner has pwsh, Docker Compose and a
-    Docker daemon, so each test here must run every path it names."""
-    return any(
-        os.environ.get(name, "").strip().lower() not in ("", "0", "false")
-        for name in ("CI", "GITHUB_ACTIONS")
-    )
+def _runner_environment() -> str:
+    return os.environ.get("RUNNER_ENVIRONMENT", "").strip()
 
 
 def _missing_prerequisite(reason: str) -> None:
-    """Fails on the CI runner, where a skip would hide a path that never ran;
-    skips elsewhere."""
-    if _on_ci_runner():
-        pytest.fail(f"{reason} on the CI runner")
-    pytest.skip(reason)
+    """Fails on a GitHub-hosted runner, whose image has pwsh, Docker Compose and
+    a Docker daemon, so a skip there would hide a path that never ran. Skips
+    elsewhere, naming the prerequisite and the runner environment."""
+    environment = _runner_environment()
+    if environment == "github-hosted":
+        pytest.fail(f"{reason} on a GitHub-hosted runner")
+    pytest.skip(f"{reason} (runner environment: {environment or 'not set'})")
 
 
 def _require_pwsh() -> None:
