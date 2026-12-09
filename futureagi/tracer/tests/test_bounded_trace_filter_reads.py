@@ -8240,6 +8240,21 @@ def test_numbered_page_budget_can_reserve_a_speculative_anchor_query() -> None:
     )
 
 
+def test_voice_delegate_filters_the_stored_trace_name() -> None:
+    builder = VoiceCallListQueryBuilder(
+        project_id=PROJECT_ID,
+        page_number=0,
+        page_size=30,
+        filters=[_time_filter()],
+        eval_config_ids=[],
+        annotation_label_ids=[],
+    )
+
+    delegate = builder._bounded_delegate()
+
+    assert delegate._use_display_trace_name is False
+
+
 def test_voice_numbered_page_ceiling_is_deterministic() -> None:
     builder = VoiceCallListQueryBuilder(
         project_id=PROJECT_ID,
