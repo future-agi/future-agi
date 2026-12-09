@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,7 @@ import textwrap
 import time
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = ROOT / "futureagi/.ci"
@@ -3227,6 +3228,211 @@ class WorkflowTest(unittest.TestCase):
             (variant("success", fallback, "success", preempted_after_fallback), False),
         ]
         return cases
+
+
+# A small repository for the impact recorder: futureagi/ is pytest's rootdir.
+IMPACT_FILES = {
+    "futureagi/pytest.ini": "[pytest]\n",
+    "futureagi/conftest.py": (
+        "import pytest\n"
+        "from app import boot\n\n"
+        "boot.start()\n\n\n"
+        "@pytest.fixture(scope='session')\n"
+        "def shared():\n"
+        "    from app import session_helper\n"
+        "    return session_helper.make()\n"
+    ),
+    "futureagi/app/__init__.py": "VALUE = 1\n",
+    "futureagi/app/boot.py": "def start():\n    return 1\n",
+    "futureagi/app/session_helper.py": "def make():\n    return 2\n",
+    "futureagi/app/logic.py": "def f():\n    return 3\n",
+    "futureagi/app/data.json": "{}\n",
+    "futureagi/app/fixtures/one.txt": "x\n",
+    "futureagi/app/tests/test_a.py": (
+        "import json, os, pathlib\n"
+        "from app import logic\n\n"
+        "HERE = pathlib.Path(__file__).parents[1]\n\n\n"
+        "def test_a(shared):\n"
+        "    assert logic.f() == 3\n"
+        "    json.load(open(HERE / 'data.json'))\n"
+        "    os.listdir(HERE / 'fixtures')\n"
+    ),
+    "futureagi/app/tests/test_b.py": (
+        "import subprocess, sys\n\n\n"
+        "def test_b():\n"
+        "    subprocess.run([sys.executable, '-c', 'pass'], check=True)\n\n\n"
+        "def test_b_fails():\n"
+        "    assert False\n"
+    ),
+    "futureagi/other/views.py": (
+        "from app.logic import f\n\n\n"
+        "def view():\n    return f()\n\n\n"
+        "def ping():\n    return 0\n"
+    ),
+    "futureagi/other/tests/test_c.py": (
+        "from other import views\n\n\ndef test_c():\n    assert views.ping() == 0\n"
+    ),
+    "futureagi/third/tests/test_d.py": "def test_d():\n    pass\n",
+}
+A, B, C, D = (
+    "futureagi/app/tests/test_a.py",
+    "futureagi/app/tests/test_b.py",
+    "futureagi/other/tests/test_c.py",
+    "futureagi/third/tests/test_d.py",
+)
+
+
+@unittest.skipUnless(plugin, "run with the shard pytest installation")
+class ImpactRecorderTest(unittest.TestCase):
+    """--ci-impact-map from a pytest run, through merge_impact_map, to the arms."""
+
+    def run_pytest(self, *args):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for path, text in IMPACT_FILES.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text)
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "collected_ids", *args],
+            cwd=root / "futureagi",
+            env={
+                **os.environ,
+                "PYTHONPATH": str(CI),
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+                "PYTEST_ADDOPTS": "",
+            },
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        return root, result
+
+    def record(self):
+        root, result = self.run_pytest("--ci-impact-map=piece.json")
+        piece = json.loads((root / "futureagi/piece.json").read_text())
+        return root, result, piece
+
+    def test_each_test_file_keeps_what_it_ran_read_and_listed(self):
+        _root, result, piece = self.record()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("1 failed, 4 passed", result.stdout)
+        paths = piece["paths"]
+
+        def named(record):
+            return {
+                kind: {paths[i] for i in record[kind]}
+                for kind in ("ran", "read", "listed")
+            } | {"opaque": record["opaque"]}
+
+        self.assertEqual(set(piece["tests"]), {A, B, C, D})
+        a, b, c = (named(piece["tests"][key]) for key in (A, B, C))
+        self.assertEqual(a["ran"], {"futureagi/app/logic.py", A})
+        self.assertEqual(a["read"], {"futureagi/app/data.json"})
+        self.assertEqual(a["listed"], {"futureagi/app/fixtures"})
+        self.assertFalse(a["opaque"])
+        self.assertTrue(b["opaque"])
+        self.assertEqual(c["ran"], {C, "futureagi/other/views.py"})
+        session = named(piece["session"])
+        # The root conftest's import-time call, and the session fixture.
+        self.assertLessEqual(
+            {
+                "futureagi/app/boot.py",
+                "futureagi/app/session_helper.py",
+                "futureagi/conftest.py",
+            },
+            session["ran"],
+        )
+        # Module bodies (app/__init__.py) never count as ran.
+        every = set().union(session["ran"], *(x["ran"] for x in (a, b, c)))
+        self.assertNotIn("futureagi/app/__init__.py", every)
+
+    def test_without_the_option_nothing_is_recorded_and_outcomes_are_the_same(self):
+        root, result = self.run_pytest()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("1 failed, 4 passed", result.stdout)
+        self.assertFalse((root / "futureagi/piece.json").exists())
+
+    def test_without_sys_monitoring_the_recorder_does_not_start(self):
+        recorder = plugin.ImpactRecorder("piece.json", ROOT)
+        with patch.object(plugin.sys, "monitoring", None):
+            self.assertFalse(recorder.start())
+        self.assertFalse(recorder.active)
+
+    def test_a_hook_error_never_raises_and_is_reported_once(self):
+        recorder = plugin.ImpactRecorder("piece.json", ROOT)
+        recorder.active = True
+        recorder.disable = None
+        recorder._started(None, 0)
+        recorder._audit("open", ())
+        self.assertEqual(recorder.faults, 2)
+        recorder.tool = recorder.TOOL_IDS[0]
+        stderr = io.StringIO()
+        with (
+            contextlib.redirect_stderr(stderr),
+            patch.object(plugin.sys, "monitoring", MagicMock()),
+            patch.object(recorder, "write"),
+        ):
+            recorder.pytest_sessionfinish(None, 0)
+        self.assertEqual(stderr.getvalue().count("ci-impact: 2 recorder errors"), 1)
+        self.assertIn("AttributeError", stderr.getvalue())
+
+    def test_a_relative_name_follows_the_current_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp).resolve()
+            for name in ("a", "b"):
+                (root / name).mkdir()
+            recorder = plugin.ImpactRecorder("piece.json", root)
+            for name in ("a", "b"):
+                with contextlib.chdir(root / name):
+                    self.assertEqual(recorder.relative("x.json"), f"{name}/x.json")
+            self.assertEqual(recorder.relative("<frozen os>"), "")
+            self.assertEqual(recorder.relative(str(root / ".venv/lib/m.py")), "")
+
+    def test_the_merged_map_drives_arms_one_and_two(self):
+        root, _result, piece = self.record()
+        merger = load("merge_impact_map")
+        impact = runpy.run_path(str(ROOT / ".github/scripts/ci_impact.py"))
+        files = {path for path in IMPACT_FILES if path.endswith(".py")}
+        document = merger.build(
+            [piece],
+            merger.importer_table(files, lambda path: (root / path).read_bytes()),
+            "a" * 40,
+            datetime.datetime(2026, 12, 8, tzinfo=datetime.UTC),
+        )
+        found = impact["Impact"](document)
+        seconds = {A: 10.0, B: 10.0, C: 100.0, D: 100.0}
+
+        def arm(number, *paths):
+            return impact["select"](
+                number,
+                set(paths),
+                {A, B, C, D},
+                seconds,
+                found,
+                on_base=lambda path: True,
+                changed_declaration=lambda path: True,
+            )
+
+        # Ran it: test_a. Opaque, on any backend Python change: test_b.
+        logic = arm(1, "futureagi/app/logic.py")
+        self.assertEqual(logic["skipped"], [C, D])
+        self.assertEqual(logic["why"], {A: "executed", B: "opaque"})
+        # Read it (and its app): test_a and test_b. Listed above it: test_a.
+        self.assertEqual(arm(1, "futureagi/app/data.json")["skipped"], [C, D])
+        self.assertEqual(arm(1, "futureagi/app/fixtures/two.txt")["why"][A], "read")
+        # Ran before any test: every test runs.
+        self.assertEqual(
+            arm(1, "futureagi/app/boot.py")["full"],
+            "session input: futureagi/app/boot.py",
+        )
+        # Arm 2: other/views.py imports app/logic.py, and test_c ran a
+        # function in views.py (not in logic.py).
+        self.assertEqual(
+            document["importers"]["futureagi/app/logic.py"],
+            [A, "futureagi/other/views.py"],
+        )
+        two = arm(2, "futureagi/app/logic.py")
+        self.assertEqual(two["skipped"], [D])
+        self.assertEqual(two["why"][C], "importer")
 
 
 if __name__ == "__main__":
