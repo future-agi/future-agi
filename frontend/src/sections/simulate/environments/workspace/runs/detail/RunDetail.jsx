@@ -353,12 +353,15 @@ export default function RunDetail({
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
-  // The sub-line keeps agent, env and when; the rest of what the run was
-  // pinned to is in its hover card.
+  const suiteLabel = identity?.suiteVersion?.label
+    ? `scenarios ${identity.suiteVersion.label}`
+    : null;
+  // The sub-line keeps agent, env, scenarios and when; the rest of what the
+  // run was pinned to is in its hover card.
   const runDetails = [
     env.name,
     `${stats.total} tasks`,
-    identity?.suiteVersion?.label && `scenarios ${identity.suiteVersion.label}`,
+    suiteLabel,
     lockedVersionSplitInline(identity?.lockedVersion, identity?.split),
     identity?.seed != null && `seed ${identity.seed}`,
     startedLabel && `started ${startedLabel}`,
@@ -421,10 +424,14 @@ export default function RunDetail({
         minHeight: 0,
       }}
     >
+      {/* A narrow header wraps its buttons under the title, never over it. */}
       <Stack
         direction="row"
         alignItems="center"
-        spacing={2}
+        flexWrap="wrap"
+        useFlexGap
+        columnGap={2}
+        rowGap={1}
         sx={{
           px: 3,
           py: 1.25,
@@ -441,8 +448,16 @@ export default function RunDetail({
           />
         </IconButton>
 
-        <Box flex={1} minWidth={0}>
-          <Stack direction="row" alignItems="center" spacing={1}>
+        {/* Its own width first, so the buttons wrap before the title row does. */}
+        <Box sx={{ flex: "1 0 auto", maxWidth: "100%" }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+            columnGap={1}
+            rowGap={0.5}
+          >
             {identity && !fixRun && (
               <Box
                 sx={{
@@ -578,6 +593,7 @@ export default function RunDetail({
                 {/* No summary yet: name the environment, not 'agent -'. */}
                 {identity ? `agent ${agentLabel}` : env.name}
                 {envLabel ? ` · ${envLabel}` : ""}
+                {suiteLabel ? ` · ${suiteLabel}` : ""}
                 {/* Before the time, so a narrow header cuts the time, not this. */}
                 {resumeState?.resumable
                   ? ` · ${resumeState.unfinished} not finished`
@@ -598,169 +614,187 @@ export default function RunDetail({
           )}
         </Box>
 
-        {/* A backed run opens its evals, to grade again or add to; a
+        {/* The actions wrap as one group, under the title when they don't fit beside it. */}
+        <Stack
+          direction="row"
+          alignItems="center"
+          flexWrap="wrap"
+          useFlexGap
+          gap={2}
+        >
+          {/* A backed run opens its evals, to grade again or add to; a
             client-only env keeps its store picker. */}
-        <ViewerLock
-          locked={!backed && !access.canEdit}
-          title={WORKSPACE_COPY.viewer.evals}
-        >
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={() =>
-              backed
-                ? (setAllEvalsKey((k) => k + 1), setAllEvalsOpen(true))
-                : setAddingEvals(true)
-            }
-            // A re-grade reads as running, but its evals stay reachable so the
-            // drawer can say why they are locked until grading finishes.
-            disabled={
-              (!backed && !access.canEdit) ||
-              (live && executionStatus !== "evaluating")
-            }
-            startIcon={
-              <Iconify
-                icon={
-                  backed
-                    ? "solar:play-circle-linear"
-                    : "solar:add-circle-linear"
-                }
-                width={15}
-              />
-            }
+          <ViewerLock
+            locked={!backed && !access.canEdit}
+            title={WORKSPACE_COPY.viewer.evals}
           >
-            {backed ? "Run evals" : "Add evals"}
-          </Button>
-        </ViewerLock>
-        <ViewerLock
-          locked={!access.canEdit}
-          title={WORKSPACE_COPY.viewer.export}
-        >
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={exportResults}
-            disabled={!access.canEdit || live || exporting}
-            startIcon={
-              <Iconify icon="solar:download-minimalistic-linear" width={15} />
-            }
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={() =>
+                backed
+                  ? (setAllEvalsKey((k) => k + 1), setAllEvalsOpen(true))
+                  : setAddingEvals(true)
+              }
+              // A re-grade reads as running, but its evals stay reachable so the
+              // drawer can say why they are locked until grading finishes.
+              disabled={
+                (!backed && !access.canEdit) ||
+                (live && executionStatus !== "evaluating")
+              }
+              startIcon={
+                <Iconify
+                  icon={
+                    backed
+                      ? "solar:play-circle-linear"
+                      : "solar:add-circle-linear"
+                  }
+                  width={15}
+                />
+              }
+            >
+              {backed ? "Run evals" : "Add evals"}
+            </Button>
+          </ViewerLock>
+          <ViewerLock
+            locked={!access.canEdit}
+            title={WORKSPACE_COPY.viewer.export}
           >
-            {exporting ? "Exporting…" : "Export"}
-          </Button>
-        </ViewerLock>
-        {resumeState?.resumable &&
-          (fixRun ||
-            (runCost?.stopped_by !== "run_limit" &&
-              runCost?.stopped_by !== "org_limit")) && (
+            <Button
+              variant="outlined"
+              size="small"
+              onClick={exportResults}
+              disabled={!access.canEdit || live || exporting}
+              startIcon={
+                <Iconify icon="solar:download-minimalistic-linear" width={15} />
+              }
+            >
+              {exporting ? "Exporting…" : "Export"}
+            </Button>
+          </ViewerLock>
+          {resumeState?.resumable &&
+            (fixRun ||
+              (runCost?.stopped_by !== "run_limit" &&
+                runCost?.stopped_by !== "org_limit")) && (
+              <ViewerLock
+                locked={!access.canRun}
+                title={WORKSPACE_COPY.viewer.run}
+              >
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={!access.canRun || live || resume.isPending}
+                  startIcon={<Iconify icon="solar:play-linear" width={15} />}
+                  onClick={() => resume.mutate()}
+                >
+                  {resume.isPending ? "Resuming…" : "Resume"}
+                </Button>
+              </ViewerLock>
+            )}
+          {onStartRun && !fixRun && (
             <ViewerLock
               locked={!access.canRun}
               title={WORKSPACE_COPY.viewer.run}
             >
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={!access.canRun || live || resume.isPending}
-                startIcon={<Iconify icon="solar:play-linear" width={15} />}
-                onClick={() => resume.mutate()}
-              >
-                {resume.isPending ? "Resuming…" : "Resume"}
-              </Button>
+              <RunAgainMenu
+                executionId={executionId}
+                finished={!!identity && !live}
+                runTrials={identity?.trials || 1}
+                disabled={!access.canRun || live || runStarting}
+                onRunAll={() =>
+                  onStartRun(
+                    identity?.scenarioIds || undefined,
+                    identity?.trials || 1,
+                    rerunOptions,
+                  )
+                }
+                onRerun={(only, trials, keys) =>
+                  onStartRun(keys, trials, {
+                    ...rerunOptions,
+                    rerun: { sourceRunId: executionId, only },
+                  })
+                }
+              />
             </ViewerLock>
           )}
-        {onStartRun && !fixRun && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <RunAgainMenu
-              executionId={executionId}
-              finished={!!identity && !live}
-              runTrials={identity?.trials || 1}
-              disabled={!access.canRun || live || runStarting}
-              onRunAll={() =>
-                onStartRun(
-                  identity?.scenarioIds || undefined,
-                  identity?.trials || 1,
-                  rerunOptions,
-                )
-              }
-              onRerun={(only, trials, keys) =>
-                onStartRun(keys, trials, {
-                  ...rerunOptions,
-                  rerun: { sourceRunId: executionId, only },
-                })
-              }
-            />
-          </ViewerLock>
-        )}
-        {canOfferEpoch && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Tooltip
-              describeChild
-              title={
-                !access.canRun
-                  ? ""
-                  : importedCount
-                    ? `Starts an epoch from the ${importedCount} failing scenario${importedCount === 1 ? "" : "s"} that came from imported evidence.`
-                    : "Start from this run’s failing scenarios without requesting a diagnosis."
-              }
+          {canOfferEpoch && (
+            <ViewerLock
+              locked={!access.canRun}
+              title={WORKSPACE_COPY.viewer.run}
             >
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={!access.canRun}
-                onClick={() => {
-                  setFixTargets({
-                    keys: importedCount ? epoch.keys : undefined,
-                    note: importedCount ? epochTargetsNote(epoch) : undefined,
-                  });
-                  setFixLaunching(true);
-                }}
-                startIcon={
-                  <Iconify icon="solar:magic-stick-3-linear" width={15} />
+              <Tooltip
+                describeChild
+                title={
+                  !access.canRun
+                    ? ""
+                    : importedCount
+                      ? `Starts an epoch from the ${importedCount} failing scenario${importedCount === 1 ? "" : "s"} that came from imported evidence.`
+                      : "Start from this run’s failing scenarios without requesting a diagnosis."
                 }
               >
-                Run Epoch
-              </Button>
-            </Tooltip>
-          </ViewerLock>
-        )}
-        {canOfferCodingAgent && (
-          <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
-            <FixWithCodingAgentButton onClick={() => setBriefOpen(true)} />
-          </Tooltip>
-        )}
-        {!fixRun && (
-          <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
-            <Tooltip
-              arrow
-              describeChild
-              placement="bottom-end"
-              title={debugTooltip}
-            >
-              {/* A disabled button takes no focus; its wrapper does, so the reason
-                  reaches the keyboard and screen readers. */}
-              <Box
-                component="span"
-                tabIndex={debugBlocked ? 0 : undefined}
-                sx={{ display: "inline-flex" }}
-              >
                 <Button
-                  variant="contained"
-                  color="primary"
+                  variant="outlined"
                   size="small"
-                  onClick={() => setDebugging(true)}
-                  // Until the run's counts arrive, the rule can't be judged.
-                  disabled={
-                    !access.canRun || live || !!debugBlocked || !identity
-                  }
+                  disabled={!access.canRun}
+                  onClick={() => {
+                    setFixTargets({
+                      keys: importedCount ? epoch.keys : undefined,
+                      note: importedCount ? epochTargetsNote(epoch) : undefined,
+                    });
+                    setFixLaunching(true);
+                  }}
                   startIcon={
-                    <Iconify icon="solar:magnifer-linear" width={15} />
+                    <Iconify icon="solar:magic-stick-3-linear" width={15} />
                   }
                 >
-                  Debug failures
+                  Run Epoch
                 </Button>
-              </Box>
+              </Tooltip>
+            </ViewerLock>
+          )}
+          {canOfferCodingAgent && (
+            <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
+              <FixWithCodingAgentButton onClick={() => setBriefOpen(true)} />
             </Tooltip>
-          </ViewerLock>
-        )}
+          )}
+          {!fixRun && (
+            <ViewerLock
+              locked={!access.canRun}
+              title={WORKSPACE_COPY.viewer.run}
+            >
+              <Tooltip
+                arrow
+                describeChild
+                placement="bottom-end"
+                title={debugTooltip}
+              >
+                {/* A disabled button takes no focus; its wrapper does, so the reason
+                  reaches the keyboard and screen readers. */}
+                <Box
+                  component="span"
+                  tabIndex={debugBlocked ? 0 : undefined}
+                  sx={{ display: "inline-flex" }}
+                >
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    size="small"
+                    onClick={() => setDebugging(true)}
+                    // Until the run's counts arrive, the rule can't be judged.
+                    disabled={
+                      !access.canRun || live || !!debugBlocked || !identity
+                    }
+                    startIcon={
+                      <Iconify icon="solar:magnifer-linear" width={15} />
+                    }
+                  >
+                    Debug failures
+                  </Button>
+                </Box>
+              </Tooltip>
+            </ViewerLock>
+          )}
+        </Stack>
       </Stack>
       {creditBanner}
 

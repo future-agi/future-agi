@@ -510,21 +510,33 @@ def main(destination, workflow=WORKFLOW, name=None):
 
 # On a miss, the plan job may restore an ancestor's dump and migrate it
 # forward (database/seed.sh) instead of migrating from zero. Only when this
-# checkout's migrate inputs equal the ancestor's plus added migration files:
-# then a forward migrate applies the same files a fresh one does, after the
-# ones the dump already holds. The control job compares the result with a
-# fresh migrate. First-parent commits read, and distinct keys fetched, at most:
-# a queue entry's first parents start with entries ahead of it, whose keys
-# no run saved, before they reach dev's.
+# checkout's migrate inputs equal the ancestor's plus added migration files,
+# and changed settings modules that build the same schema settings
+# (schema_settings.py): then a forward migrate applies the same files a fresh
+# one does, after the ones the dump already holds. The control job compares
+# the result with a fresh migrate. First-parent commits read, and distinct
+# keys fetched, at most: a queue entry's first parents start with entries
+# ahead of it, whose keys no run saved, before they reach dev's.
 ANCESTOR_REVS = 20
 ANCESTOR_KEYS = 5
+# The plan's migrate runs under pytest (database/seed.sh), so under the
+# DJANGO_SETTINGS_MODULE in pytest.ini: tfc.settings.test. That module sets
+# the environment and calls isolate_xdist_worker() before it star-imports
+# tfc.settings.settings, and changes objects the two share; the part that
+# builds the schema settings cannot show those, so it counts whole.
+MIGRATE_SETTINGS = "test"
+WHOLE_SETTINGS = frozenset({"test"})
 
 
-def _key_tool():
-    spec = importlib.util.spec_from_file_location("db_dump", TOOL)
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, TOOL.with_name(f"{name}.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _key_tool():
+    return _load("db_dump")
 
 
 def key_entries(root, rev, tool):
@@ -555,23 +567,15 @@ def entries_name(entries, tool):
     return f"migrated-db-v{tool.VERSION}-{digest.hexdigest()[:40]}"
 
 
-def forward_only(base, head, tool):
-    """Whether head's migrate inputs are base's, unchanged, plus migration files."""
-    if any(head.get(path) != entry for path, entry in base.items()):
-        return False
-    return all(
-        "migrations" in path[len(tool.BACKEND) :].split("/")[:-1]
-        for path in head
-        if path not in base
-    )
-
-
 def ancestor_names(root, base, tool):
-    """(commit, name) for each ancestor key head only adds migrations to.
+    """([(commit, name) of each ancestor key head migrates forward from], why no more).
 
-    Newest first along base's first parents; stops at the first commit head
-    changes in any other way. Skips head's own name: that one already missed.
+    Newest first along base's first parents, at most ANCESTOR_KEYS; stops at
+    the first commit whose inputs head changes in any other way
+    (schema_settings.forward_only), and says why. Skips head's own name: that
+    one already missed.
     """
+    settings = _load("schema_settings")
     head = key_entries(root, "HEAD", tool)
     seen = {entries_name(head, tool)}
     revs = subprocess.run(
@@ -582,31 +586,43 @@ def ancestor_names(root, base, tool):
         text=True,
         timeout=60,
     ).stdout.split()
+    found = []
+    why = f"{len(revs)} commits read"
     for rev in revs:
-        entries = key_entries(root, rev, tool)
-        if not forward_only(entries, head, tool):
-            return
+        # Older settings blobs are fetched on demand: one that cannot be read
+        # ends the walk, and keeps the newer keys already found.
+        try:
+            entries = key_entries(root, rev, tool)
+            changed = settings.forward_only(
+                root, entries, head, MIGRATE_SETTINGS, WHOLE_SETTINGS
+            )
+        except (subprocess.SubprocessError, OSError) as exc:
+            why = f"could not read commit {rev[:12]} ({type(exc).__name__})"
+            break
+        if changed:
+            why = f"stopped at commit {rev[:12]}: {changed}"
+            break
         name = entries_name(entries, tool)
         if name not in seen:
             seen.add(name)
-            yield rev, name
+            found.append((rev, name))
+            if len(found) == ANCESTOR_KEYS:
+                why = f"the newest {ANCESTOR_KEYS} only"
+                break
+    return found, why
 
 
 def fetch_ancestor(destination, base, root=None):
     """The newest saved dump of an ancestor head migrates forward from."""
-    tool = _key_tool()
-    tried = 0
-    for rev, name in ancestor_names(root or ROOT_DIR, base, tool):
-        if tried == ANCESTOR_KEYS:
-            break
-        tried += 1
+    names, why = ancestor_names(root or ROOT_DIR, base, _key_tool())
+    for rev, name in names:
         try:
             recipe, source = fetch(destination, name=name)
         except FetchError:
             shutil.rmtree(destination, ignore_errors=True)
             continue
         return recipe, f"commit `{rev[:12]}`, {source}"
-    raise FetchError(f"no saved dump of an ancestor among {tried} keys")
+    raise FetchError(f"no saved dump of an ancestor among {len(names)} keys ({why})")
 
 
 def main_ancestor(destination, base):

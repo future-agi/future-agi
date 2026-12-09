@@ -78,6 +78,7 @@ const cellText = (cell: unknown) => {
 export default function DatasetPanel({
   env,
   preselected,
+  allowProductionScenarios = true,
   onCreated,
   onSelectSource,
   footer,
@@ -148,6 +149,7 @@ export default function DatasetPanel({
         />
         <DraftSettings
           env={env}
+          allowProductionScenarios={allowProductionScenarios}
           kind="dataset"
           picks={{
             count: countOf(picks, dataset?.number_of_datapoints ?? 0),
