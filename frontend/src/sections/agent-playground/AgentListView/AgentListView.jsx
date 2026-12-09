@@ -51,13 +51,11 @@ export default function AgentListView({ embedded = false }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_DEFAULT);
-  // The selection is kept as agent ids. The table reports it by row
-  // position, which changes when the list refreshes, so positions are only
-  // ever translated against the rows on screen at that moment.
-  const [selectedIds, setSelectedIds] = useState([]);
-  // The ids the open delete dialog acts on, fixed when it opens.
-  const [pendingDeleteIds, setPendingDeleteIds] = useState([]);
+  const [rowSelection, setRowSelection] = useState({});
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  // Agent ids the delete dialog acts on, captured when it opens, so its count
+  // and the delete request stay on those agents if the list refreshes.
+  const [deleteIds, setDeleteIds] = useState([]);
 
   const debouncedSearch = useDebounce(searchQuery.trim(), 500);
 
@@ -82,46 +80,34 @@ export default function AgentListView({ embedded = false }) {
   const items = useMemo(() => (data?.graphs ?? []).map(mapGraph), [data]);
   const total = data?.metadata?.total_count ?? 0;
 
-  const rowSelection = useMemo(() => {
-    const selection = {};
-    items.forEach((item, idx) => {
-      if (selectedIds.includes(item.id)) selection[idx] = true;
-    });
-    return selection;
-  }, [items, selectedIds]);
-
-  const handleRowSelectionChange = useCallback(
-    (selection) => {
-      setSelectedIds(
-        Object.keys(selection)
-          .filter((k) => selection[k])
-          .map((k) => items[parseInt(k, 10)]?.id)
-          .filter(Boolean),
-      );
-    },
-    [items],
+  const selectedItems = useMemo(
+    () =>
+      Object.keys(rowSelection)
+        .filter((k) => rowSelection[k])
+        .map((k) => items[parseInt(k, 10)])
+        .filter(Boolean),
+    [rowSelection, items],
   );
 
-  const selectedCount = selectedIds.length;
-
-  const openDeleteDialog = () => {
-    setPendingDeleteIds(selectedIds);
-    setDeleteDialogOpen(true);
-  };
+  const selectedCount = selectedItems.length;
 
   const deleteMutation = useDeleteGraphs({
     onSuccess: () => {
       setDeleteDialogOpen(false);
-      setSelectedIds([]);
-      setPendingDeleteIds([]);
+      setRowSelection({});
       queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graphs"],
       });
     },
   });
 
+  const openDeleteDialog = () => {
+    setDeleteIds(selectedItems.map((item) => item.id));
+    setDeleteDialogOpen(true);
+  };
+
   const handleDeleteConfirm = () => {
-    deleteMutation.mutate({ ids: pendingDeleteIds });
+    deleteMutation.mutate({ ids: deleteIds });
   };
 
   const { mutate: createAgent, isPending: isCreatingAgent } = useCreateGraph({
@@ -341,7 +327,7 @@ export default function AgentListView({ embedded = false }) {
         {selectedCount > 0 ? (
           <SelectionBar
             count={selectedCount}
-            onCancel={() => setSelectedIds([])}
+            onCancel={() => setRowSelection({})}
             actions={[
               {
                 label: "Delete",
@@ -402,7 +388,7 @@ export default function AgentListView({ embedded = false }) {
         isLoading={isLoading}
         rowCount={total}
         rowSelection={rowSelection}
-        onRowSelectionChange={handleRowSelectionChange}
+        onRowSelectionChange={setRowSelection}
         onRowClick={handleRowClick}
         getRowId={(row) => row.id}
         enableSelection
@@ -427,7 +413,7 @@ export default function AgentListView({ embedded = false }) {
           if (!deleteMutation.isPending) setDeleteDialogOpen(false);
         }}
         onConfirm={handleDeleteConfirm}
-        agentCount={pendingDeleteIds.length}
+        agentCount={deleteIds.length}
         isLoading={deleteMutation.isPending}
       />
     </Box>
