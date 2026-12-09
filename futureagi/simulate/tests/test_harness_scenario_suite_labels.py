@@ -8,7 +8,7 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
 from model_hub.models.ai_model import AIModel
-from simulate.models import EvidenceImportCase, HarnessScenarioLabel
+from simulate.models import HarnessScenarioLabel
 from simulate.tests.test_harness_environment_detail_fields import _environment
 from tracer.models.project import Project
 
@@ -115,12 +115,15 @@ def test_cases_from_before_batches_read_as_read_and_new_ones_as_unread(
 
         executor.loader.build_graph()
         executor.migrate([CURRENT])
+        migrated_case = executor.loader.project_state([CURRENT]).apps.get_model(
+            "simulate", "EvidenceImportCase"
+        )
 
-        assert EvidenceImportCase.objects.get(id=existing.id).parts == {}
-        new = EvidenceImportCase.objects.create(
+        assert migrated_case.objects.get(id=existing.id).parts == {}
+        new = migrated_case.objects.create(
             evidence_import_id=made.id, position=1, source_id="after"
         )
-        assert EvidenceImportCase.objects.get(id=new.id).parts is None
+        assert migrated_case.objects.get(id=new.id).parts is None
     finally:
         executor.loader.build_graph()
         executor.migrate(original_targets)

@@ -16,6 +16,7 @@ import re
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests as http_requests
 
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.serializers.provider_credential import (
@@ -322,6 +323,10 @@ def _dialog_save(name, shown):
         config["default_timeout"] = timeout
     if shown["max_concurrent"] is not None:
         config["max_concurrent"] = max(shown["max_concurrent"], 0)
+    # No weight: an edit asks for the one the row stores when it is saved.
+    config["keep_weight"] = True
+    # Nor pool size, which has no input: likewise the one the row stores.
+    config["keep_conn_pool_size"] = True
     return {"name": name, "config": config}
 
 
@@ -393,6 +398,30 @@ def test_gateway_config_read_shows_the_saved_destination_and_no_secret(
     body = response.content.decode()
     for secret in seed["secrets"]:
         assert secret not in body
+
+
+@pytest.mark.parametrize(
+    "extra_config",
+    [
+        {},
+        {"weight": None},
+        {"weight": 2},
+        {"weight": "2.5"},
+        {"weight": 2**53 + 1},
+        # Weights an older save left that a save now refuses.
+        {"weight": "NaN"},
+        {"weight": "heavy"},
+        {"weight": 10**400},
+    ],
+)
+def test_gateway_config_read_gives_no_weight(auth_client, organization, extra_config):
+    # The dialog's Save keeps the stored weight on the server (keep_weight),
+    # so the read has no weight to hand it.
+    _seed(organization, "no_stored_prefix", extra_config=extra_config)
+
+    _, entry = _config_entry(auth_client, ROWS["no_stored_prefix"]["provider_name"])
+
+    assert "weight" not in entry
 
 
 # ----------------------------------------------------------------------------
@@ -868,29 +897,277 @@ def test_a_dialog_save_keeps_a_secret_the_push_does_not_send_in_extra_config(
     assert _pushed(gateway, organization, name) == push_before
 
 
-def test_a_dialog_save_resets_an_extra_config_setting_it_does_not_send(
-    auth_client, organization, gateway
+@pytest.mark.parametrize("weight", [2, 0.5, 0, "2.5", 2**53 + 1])
+def test_a_dialog_save_keeps_a_stored_weight(
+    auth_client, organization, gateway, weight
 ):
-    # update-provider replaces extra_config whole with what the body sends,
-    # as it did before the destination-key check. The dialog does not send a
-    # setting such as weight, so its Save resets one.
+    # update-provider replaces extra_config whole with what the body sends.
+    # Save sends no weight and asks for the stored one to be kept, so the row
+    # keeps it exactly as stored (text stays text, and an integer past
+    # JavaScript's exact range is not rounded), and its push is as before.
     name = ROWS["stored_prefix"]["provider_name"]
     cred, saved_bytes, before, push_before, response = _save_through_the_dialog(
         auth_client,
         organization,
         "stored_prefix",
-        extra_config={"api_path_prefix": "/openai/v1", "weight": 2},
+        extra_config={"api_path_prefix": "/openai/v1", "weight": weight},
     )
 
     assert response.status_code == 200, response.json()
-    assert push_before["weight"] == 2
+    assert push_before["weight"] == float(weight)
+    assert before["extra_config"]["weight"] == weight
+    after = _saved(cred)
+    assert after == before
+    assert type(after["extra_config"]["weight"]) is type(weight)
+    assert bytes(cred.encrypted_credentials) == saved_bytes
+    assert _pushed(gateway, organization, name) == push_before
+
+
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        # An API client sets another weight while the dialog is open...
+        ({"weight": 5}, {"api_path_prefix": "/openai/v1", "weight": 5}),
+        # ...or sends none, which removes it.
+        ({}, {"api_path_prefix": "/openai/v1"}),
+    ],
+)
+def test_a_dialog_save_keeps_the_weight_an_api_save_left_after_the_read(
+    auth_client, organization, gateway, sent, stored
+):
+    # The dialog opens on a row stored with weight 2. Before its Save, an API
+    # client replaces or removes the weight. Save asks for the weight the row
+    # stores when it lands, so the API client's write stands.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred = _seed(
+        organization,
+        "stored_prefix",
+        extra_config={"api_path_prefix": "/openai/v1", "weight": 2},
+    )
+    _, shown = _config_entry(auth_client, name)
+    api_body = _dialog_save(name, shown)
+    del api_body["config"]["keep_weight"]
+    api_body["config"].update(sent)
+    api_response = auth_client.post(UPDATE_PROVIDER_URL, api_body, format="json")
+    assert api_response.status_code == 200, api_response.json()
+    before = _saved(cred)
+    assert before["extra_config"] == stored
+    push_before = _push_entry_now(organization, name)
+    gateway.reset_mock()
+
+    response = auth_client.post(
+        UPDATE_PROVIDER_URL,
+        _dialog_save(name, {**shown, "models": ["model-c"]}),
+        format="json",
+    )
+
+    assert response.status_code == 200, response.json()
+    assert _saved(cred) == {**before, "models_list": ["model-c"]}
+    pushed = _pushed(gateway, organization, name)
+    assert pushed == {**push_before, "models": ["model-c"]}
+    assert pushed.get("weight") == (float(sent["weight"]) if sent else None)
+
+
+def test_a_dialog_save_keeps_a_stored_weight_the_push_does_not_send(
+    auth_client, organization, gateway
+):
+    # A weight an older save left as "NaN" is left out of every push, and
+    # the provider is pushed without it. Save keeps it as stored, and the
+    # push is as before.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred, saved_bytes, before, push_before, response = _save_through_the_dialog(
+        auth_client,
+        organization,
+        "stored_prefix",
+        extra_config={"api_path_prefix": "/openai/v1", "weight": "NaN"},
+    )
+
+    assert response.status_code == 200, response.json()
+    assert "weight" not in push_before
+    assert _saved(cred) == before
+    assert bytes(cred.encrypted_credentials) == saved_bytes
+    assert _pushed(gateway, organization, name) == push_before
+
+
+@pytest.mark.parametrize("weight", ["heavy", 10**400])
+def test_a_dialog_save_does_not_route_a_provider_its_weight_keeps_out(
+    auth_client, organization, gateway, weight
+):
+    # An unreadable weight, left by an older save, keeps the whole
+    # provider out of the push. Save keeps that weight, so the row check
+    # refuses an unrelated edit rather than drop the weight and put the
+    # provider back into routing; the weight must be corrected first.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred = _seed(
+        organization,
+        "stored_prefix",
+        extra_config={"api_path_prefix": "/openai/v1", "weight": weight},
+    )
+    before = _saved(cred)
+    assert name not in _assemble_providers(str(organization.id))
+    _, shown = _config_entry(auth_client, name)
+
+    edit = _dialog_save(name, {**shown, "models": ["model-c"]})
+    response = auth_client.post(UPDATE_PROVIDER_URL, edit, format="json")
+
+    assert response.status_code == 400, response.json()
+    body = response.json()
+    assert body["attr"] == "weight"
+    (message,) = body["details"]["weight"]
+    assert "-1.7976931348623157e+308 to 1.7976931348623157e+308" in message
+    assert message in body["message"]
+    gateway.set_org_config.assert_not_called()
+    assert _saved(cred) == before
+    assert name not in _assemble_providers(str(organization.id))
+
+    # Retry the same model edit with the exact digits from the repair field.
+    replacement = "9007199254740993"
+    del edit["config"]["keep_weight"]
+    edit["config"]["weight"] = replacement
+    retry = auth_client.post(UPDATE_PROVIDER_URL, edit, format="json")
+
+    assert retry.status_code == 200, retry.json()
+    saved = _saved(cred)
+    assert saved["extra_config"]["weight"] == replacement
+    assert saved["models_list"] == ["model-c"]
+    pushed = _pushed(gateway, organization, name)
+    assert pushed["weight"] == float(replacement)
+    assert pushed["models"] == ["model-c"]
+
+
+@pytest.mark.parametrize(
+    ("sent", "message"),
+    [
+        ({"keep_weight": True, "weight": 3}, "Send a weight or keep_weight"),
+        ({"keep_weight": "yes"}, "keep_weight must be true or false"),
+    ],
+)
+def test_update_provider_refuses_an_unclear_keep_weight(
+    auth_client, organization, gateway, sent, message
+):
+    # keep_weight is a yes or no, and a save that sends a weight sets it.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred = _seed(
+        organization,
+        "stored_prefix",
+        extra_config={"api_path_prefix": "/openai/v1", "weight": 2},
+    )
+    before = _saved(cred)
+    _, shown = _config_entry(auth_client, name)
+    body = _dialog_save(name, shown)
+    body["config"].update(sent)
+
+    response = auth_client.post(UPDATE_PROVIDER_URL, body, format="json")
+
+    assert response.status_code == 400, response.json()
+    assert message in response.json()["message"]
+    gateway.set_org_config.assert_not_called()
+    assert _saved(cred) == before
+
+
+@pytest.mark.parametrize("pool", [8, 0])
+def test_a_dialog_save_keeps_the_pool_size_an_api_save_left_after_the_read(
+    auth_client, organization, gateway, pool
+):
+    # The dialog opens on a row stored with pool size 40. Before its Save, an
+    # API client sets another. The dialog has no pool size input, so Save
+    # asks for the pool size the row stores when it lands, and the API
+    # client's write stands. A save that sends a pool size still sets it.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred = _seed(organization, "stored_prefix")
+    AgentccProviderCredential.no_workspace_objects.filter(pk=cred.pk).update(
+        conn_pool_size=40
+    )
+    _, shown = _config_entry(auth_client, name)
+    assert shown["conn_pool_size"] == 40
+    api_body = _dialog_save(name, shown)
+    del api_body["config"]["keep_conn_pool_size"]
+    api_body["config"]["conn_pool_size"] = pool
+    api_response = auth_client.post(UPDATE_PROVIDER_URL, api_body, format="json")
+    assert api_response.status_code == 200, api_response.json()
+    before = _saved(cred)
+    assert before["conn_pool_size"] == pool
+    push_before = _push_entry_now(organization, name)
+    gateway.reset_mock()
+
+    response = auth_client.post(
+        UPDATE_PROVIDER_URL,
+        _dialog_save(name, {**shown, "models": ["model-c"]}),
+        format="json",
+    )
+
+    assert response.status_code == 200, response.json()
+    assert _saved(cred) == {**before, "models_list": ["model-c"]}
+    pushed = _pushed(gateway, organization, name)
+    assert pushed == {**push_before, "models": ["model-c"]}
+    assert pushed["conn_pool_size"] == pool
+
+    gateway.reset_mock()
+    edit = _dialog_save(name, {**shown, "models": ["model-c"]})
+    del edit["config"]["keep_conn_pool_size"]
+    edit["config"]["conn_pool_size"] = 12
+    edited = auth_client.post(UPDATE_PROVIDER_URL, edit, format="json")
+
+    assert edited.status_code == 200, edited.json()
+    assert _saved(cred) == {
+        **before,
+        "models_list": ["model-c"],
+        "conn_pool_size": 12,
+    }
+    assert _pushed(gateway, organization, name)["conn_pool_size"] == 12
+
+
+@pytest.mark.parametrize(
+    ("sent", "message"),
+    [
+        (
+            {"keep_conn_pool_size": True, "conn_pool_size": 3},
+            "Send a conn_pool_size or keep_conn_pool_size",
+        ),
+        ({"keep_conn_pool_size": "yes"}, "keep_conn_pool_size must be true or false"),
+    ],
+)
+def test_update_provider_refuses_an_unclear_keep_conn_pool_size(
+    auth_client, organization, gateway, sent, message
+):
+    # keep_conn_pool_size is a yes or no, and a save that sends a pool size
+    # sets it.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred = _seed(organization, "stored_prefix")
+    before = _saved(cred)
+    _, shown = _config_entry(auth_client, name)
+    body = _dialog_save(name, shown)
+    body["config"].update(sent)
+
+    response = auth_client.post(UPDATE_PROVIDER_URL, body, format="json")
+
+    assert response.status_code == 400, response.json()
+    assert message in response.json()["message"]
+    gateway.set_org_config.assert_not_called()
+    assert _saved(cred) == before
+
+
+def test_a_dialog_save_resets_a_setting_the_config_read_does_not_give(
+    auth_client, organization, gateway
+):
+    # The config read gives no extra_config, so the dialog cannot send back
+    # an entry the gateway contract has no field for. Its Save drops one, as
+    # update-provider always did; the push never sent it.
+    name = ROWS["stored_prefix"]["provider_name"]
+    cred, saved_bytes, before, push_before, response = _save_through_the_dialog(
+        auth_client,
+        organization,
+        "stored_prefix",
+        extra_config={"api_path_prefix": "/openai/v1", "team": "a"},
+    )
+
+    assert response.status_code == 200, response.json()
     assert _saved(cred) == {
         **before,
         "extra_config": {"api_path_prefix": "/openai/v1"},
     }
     assert bytes(cred.encrypted_credentials) == saved_bytes
-    pushed = _pushed(gateway, organization, name)
-    assert pushed == {k: v for k, v in push_before.items() if k != "weight"}
+    assert _pushed(gateway, organization, name) == push_before
 
 
 @pytest.mark.parametrize("row", ["system_one_prefix", "anthropic_prefix"])
@@ -1008,12 +1285,13 @@ def test_a_prefix_change_where_the_format_applies_it_still_needs_the_key(
 # ----------------------------------------------------------------------------
 
 
-def _outbound():
-    """Stand-ins for both HTTP clients a listing can use, answering one model."""
+def _outbound(payload=None):
+    """Stand-ins for both HTTP clients a listing can use, answering ``payload``."""
+    response_body = {"data": [{"id": "model-a"}]} if payload is None else payload
     session = MagicMock()
-    session.get.return_value.json.return_value = {"data": [{"id": "model-a"}]}
+    session.get.return_value.json.return_value = response_body
     plain = MagicMock()
-    plain.get.return_value.json.return_value = {"data": [{"id": "model-a"}]}
+    plain.get.return_value.json.return_value = response_body
     return session, plain
 
 
@@ -1188,9 +1466,9 @@ def _save_new_prefix(client, cred, route):
     return client.post(UPDATE_PROVIDER_URL, body, format="json")
 
 
-def _list_with_the_saved_key(client, cred, **body):
+def _list_with_the_saved_key(client, cred, *, outbound_payload=None, **body):
     """The fetch_models call with no key, and every outbound GET it made."""
-    session, plain = _outbound()
+    session, plain = _outbound(outbound_payload)
     with (
         patch("agentcc.views.provider_credential.ensure_public_http_url"),
         patch(
@@ -1208,7 +1486,7 @@ def _list_with_the_saved_key(client, cred, **body):
 
 
 @pytest.mark.parametrize("route", ["patch", "update-provider"])
-@pytest.mark.parametrize("api_format", ["cohere", "deepgram"])
+@pytest.mark.parametrize("api_format", ["cohere"])
 def test_a_prefix_saved_without_a_key_does_not_move_the_listing(
     auth_client, organization, gateway, api_format, route
 ):
@@ -1235,6 +1513,78 @@ def test_a_prefix_saved_without_a_key_does_not_move_the_listing(
     assert NEW_PREFIX not in args[0]
     assert kwargs["headers"] == {"Authorization": f"Bearer {SAVED_KEY}"}
     assert SAVED_KEY not in response.content.decode()
+
+
+@pytest.mark.parametrize("route", ["patch", "update-provider"])
+def test_a_deepgram_prefix_saved_without_a_key_does_not_move_the_listing(
+    auth_client, organization, route
+):
+    cred = _seed(
+        organization, "no_stored_prefix", base_url=PREFIX_HOST, api_format="deepgram"
+    )
+
+    saved = _save_new_prefix(auth_client, cred, route)
+
+    assert saved.status_code == 200, saved.json()
+    stored = _saved(cred)
+    assert stored["extra_config"] == {"api_path_prefix": NEW_PREFIX}
+    assert stored["credentials"] == {"api_key": SAVED_KEY}
+
+    deepgram_catalogue = {
+        "stt": [{"canonical_name": "nova-3-general", "batch": True}],
+        "tts": [{"architecture": "aura-2"}],
+    }
+    response, calls = _list_with_the_saved_key(
+        auth_client, cred, outbound_payload=deepgram_catalogue
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"] == {"models": ["aura-2", "nova-3-general"]}
+    assert [args[0] for args, _ in calls] == [
+        f"{PREFIX_HOST}/v1/projects",
+        f"{PREFIX_HOST}/v1/models",
+    ]
+    for args, kwargs in calls:
+        assert NEW_PREFIX not in args[0]
+        assert kwargs["headers"] == {"Authorization": f"Token {SAVED_KEY}"}
+    assert SAVED_KEY not in response.content.decode()
+
+
+def test_deepgram_create_mode_listing_returns_error_on_invalid_key(auth_client):
+    session = MagicMock()
+    projects_response = MagicMock(status_code=401)
+    projects_response.raise_for_status.side_effect = http_requests.HTTPError(
+        "401 Unauthorized", response=projects_response
+    )
+    session.get.return_value = projects_response
+
+    with (
+        patch("agentcc.views.provider_credential.ensure_public_http_url"),
+        patch(
+            "agentcc.views.provider_credential.build_ssrf_safe_session",
+            return_value=session,
+        ),
+    ):
+        response = auth_client.post(
+            FETCH_MODELS_URL,
+            {
+                "api_key": NEW_KEY,
+                "base_url": PREFIX_HOST,
+                "api_format": "deepgram",
+            },
+            format="json",
+        )
+
+    assert response.status_code == 200, response.json()
+    result = response.json()["result"]
+    assert result["models"] == []
+    assert result["error"] == "Failed to fetch models from provider"
+    assert NEW_KEY not in response.content.decode()
+    assert session.get.call_count == 1
+    assert session.get.call_args.args[0] == f"{PREFIX_HOST}/v1/projects"
+    assert session.get.call_args.kwargs["headers"] == {
+        "Authorization": f"Token {NEW_KEY}"
+    }
 
 
 @pytest.mark.parametrize("route", ["patch", "update-provider", "fetch_models"])

@@ -2,6 +2,7 @@
 connectors point at the same server URL."""
 
 import json
+import re
 import uuid
 from types import SimpleNamespace
 
@@ -12,8 +13,9 @@ from asgiref.sync import async_to_sync
 from ai_tools.base import ToolContext
 from conftest import WorkspaceAwareAPIClient
 from ee.falcon_ai import outbound
+from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
-from ee.falcon_ai.mcp_tools import load_mcp_tools
+from ee.falcon_ai.mcp_tools import MCPToolWrapper, load_mcp_tools
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.oauth_client import _encode_token
 from tfc.middleware.workspace_context import (
@@ -25,6 +27,8 @@ LIST_URL = "/falcon-ai/mcp-connectors/"
 SERVER_URL = "https://mcp.example.com/mcp"
 MARKER = "marker-kept-in-first-session"
 NOTHING_STORED = "nothing stored in this session"
+# Function names OpenAI and Anthropic accept in tool declarations.
+PROVIDER_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 TOOLS = [
     {
@@ -124,16 +128,113 @@ def mcp_server(monkeypatch):
 
 def _chat(user, workspace, tool_name, **args):
     """Run a connector tool the way a Falcon chat does for this workspace."""
+    return _run_tool(user, workspace, f"mcp_notes_{tool_name}", **args)
+
+
+def _run_tool(user, workspace, declared_name, **args):
+    """Run the connector tool the model called by its declared name."""
     organization = user.organization
     set_workspace_context(workspace=workspace, organization=organization, user=user)
     try:
         tools = load_mcp_tools(organization, workspace)
-        tool = next(t for t in tools if t.name == f"mcp_notes_{tool_name}")
+        tool = next(t for t in tools if t.name == declared_name)
         params = tool.input_model.model_validate(args)
         context = ToolContext(user=user, organization=organization, workspace=workspace)
         return async_to_sync(tool.async_execute)(params, context)
     finally:
         clear_workspace_context()
+
+
+def _declared_names(user, workspace, tools=None):
+    """Tool names in the function declarations Falcon sends to the model."""
+    organization = user.organization
+    set_workspace_context(workspace=workspace, organization=organization, user=user)
+    try:
+        if tools is None:
+            tools = load_mcp_tools(organization, workspace)
+        context = ToolContext(user=user, organization=organization, workspace=workspace)
+        # Declarations do not read the conversation.
+        agent = AgentLoop(context, None)
+        agent.tools = list(tools)
+        return [t["function"]["name"] for t in agent._tools_as_openai_format()]
+    finally:
+        clear_workspace_context()
+
+
+def _wrapper(connector_name, tool_name):
+    connector = SimpleNamespace(id=uuid.uuid4(), name=connector_name)
+    return MCPToolWrapper(connector, {"name": tool_name})
+
+
+class TestModelToolNames:
+    def test_accepted_names_keep_their_form(self):
+        assert _wrapper("Notes", "remember").name == "mcp_notes_remember"
+        assert _wrapper("my-Notes", "get item").name == "mcp_my_notes_get_item"
+
+    def test_alias_is_stable_and_keeps_the_remote_name(self):
+        first = _wrapper("Linear (prod)", "create_issue")
+        again = _wrapper("Linear (prod)", "create_issue")
+
+        assert PROVIDER_TOOL_NAME.fullmatch(first.name)
+        assert first.name == again.name
+        assert first.name.startswith("mcp_linear__prod__create_issue_")
+        assert first._remote_tool_name == "create_issue"
+
+    def test_names_alike_after_cleanup_get_distinct_aliases(self):
+        long_tool = "getAccessibleAtlassianResources"
+        pairs = [
+            ("Linear (prod)", "create_issue"),
+            ("Linear [prod]", "create_issue"),
+            ("Linear _prod_", "create_issue"),
+            ("atlassian-confluence-production", long_tool),
+            ("atlassian-confluence-production", f"{long_tool}ById"),
+        ]
+
+        names = {_wrapper(connector, tool).name for connector, tool in pairs}
+
+        assert len(names) == len(pairs)
+        assert all(PROVIDER_TOOL_NAME.fullmatch(name) for name in names)
+
+
+@pytest.mark.django_db(transaction=True)
+class TestDeclaredConnectorToolNames:
+    def test_declarations_use_names_providers_accept(self, user, workspace):
+        tools = [
+            _wrapper("Linear (prod)", "create_issue"),
+            _wrapper("[acme.io](http://acme.io)", "search"),
+            _wrapper(
+                "atlassian-confluence-production", "getAccessibleAtlassianResources"
+            ),
+        ]
+
+        names = _declared_names(user, workspace, tools)
+
+        assert len(names) == len(tools)
+        assert all(PROVIDER_TOOL_NAME.fullmatch(name) for name in names), names
+
+    def test_renamed_tool_calls_the_remote_tool_name(
+        self, auth_client, user, workspace, mcp_server
+    ):
+        connector = MCPConnector.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name="Notes (prod)",
+            server_url=SERVER_URL,
+            created_by=user,
+        )
+        url = f"{LIST_URL}{connector.id}/discover/"
+        assert auth_client.post(url, {}, format="json").status_code == 200
+
+        names = _declared_names(user, workspace)
+        assert len(names) == len(TOOLS)
+        assert all(PROVIDER_TOOL_NAME.fullmatch(name) for name in names), names
+        remember = next(name for name in names if "remember" in name)
+
+        result = _run_tool(user, workspace, remember, value=MARKER)
+
+        assert not result.is_error
+        calls = [c[2] for c in mcp_server.calls if c[1] == "tools/call"]
+        assert calls == ["remember"]
 
 
 @pytest.mark.django_db(transaction=True)
