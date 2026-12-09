@@ -25,6 +25,7 @@ import {
 } from "src/api/simulate-environments/liveRun";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { setupServer } from "msw/node";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 
 import {
   LIVE_VIEW_FIXTURES,
@@ -199,6 +200,9 @@ const testTheme = createTheme({
 });
 
 const server = setupServer(...createLiveViewHandlers());
+
+// Preload the OpenAPI contract so the first axios request avoids dynamic-import latency.
+beforeAll(() => loadOpenApiContract());
 
 beforeAll(() => {
   server.listen({ onUnhandledRequest: "error" });

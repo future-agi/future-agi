@@ -14,6 +14,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import axios from "src/utils/axios";
 import { LIVE_RUN_STATUS } from "../liveRun.constants";
 import {
@@ -62,6 +63,9 @@ function makeWrapper() {
 }
 
 describe("runShare API helpers and hooks", () => {
+  // Preload the OpenAPI contract so the first axios request avoids dynamic-import latency.
+  beforeAll(() => loadOpenApiContract());
+
   beforeAll(() => {
     server.listen({ onUnhandledRequest: "error" });
   });

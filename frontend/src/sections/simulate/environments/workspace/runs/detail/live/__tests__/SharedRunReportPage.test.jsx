@@ -16,6 +16,7 @@ import {
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import { palette } from "src/theme/palette";
 import { analyticsUrl } from "src/utils/analytics-url";
 import {
@@ -118,6 +119,9 @@ function renderReportRoute(initialUrl) {
 }
 
 describe("SharedRunReportPage (T18, E2E-15)", () => {
+  // Preload the OpenAPI contract so the first axios request avoids dynamic-import latency.
+  beforeAll(() => loadOpenApiContract());
+
   beforeAll(() => {
     server.listen({ onUnhandledRequest: "error" });
   });

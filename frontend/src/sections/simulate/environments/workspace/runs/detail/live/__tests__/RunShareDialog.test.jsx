@@ -14,6 +14,7 @@ import {
   vi,
 } from "vitest";
 import { enqueueSnackbar } from "notistack";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import {
   render,
   screen,
@@ -64,6 +65,9 @@ describe("RunShareDialog & RunShareButton (T18)", () => {
   let activeShare;
   let createPayloads;
   let revokeCount;
+
+  // Preload the OpenAPI contract so the first axios request avoids dynamic-import latency.
+  beforeAll(() => loadOpenApiContract());
 
   beforeAll(() => {
     server.listen({ onUnhandledRequest: "error" });
