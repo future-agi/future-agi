@@ -350,3 +350,54 @@ def test_a_released_case_leaves_no_reason_of_its_own_in_the_held_back_list():
         "late": "Validation did not finish this case; validate again."
     }
     assert "reason_by_key" not in both["held_back"]
+
+
+def test_run_gate_refuses_worker_only_scenario_and_accepts_task_plus_worker(
+    user, workspace, storage
+):
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteMember
+    from simulate.services.hosted_harness import WORKER_ONLY_UNGRADABLE_MESSAGE
+
+    environment = _environment(user, workspace, storage, "gate-worker-only")
+    _suite(environment, _ten())
+    HarnessEnvironmentVersion._base_manager.filter(
+        id=environment.environment_version_id
+    ).update(
+        documents={
+            "sub_goals": [
+                {"name": "refunded", "subject": "task"},
+                {"name": "w_check", "subject": "worker:refund"},
+            ]
+        }
+    )
+    HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version=environment.suite_version, scenario_key=LOOKUP_KEYS[0]
+    ).update(
+        content={
+            "name": LOOKUP_KEYS[0],
+            "sub_goals": [{"name": "w_check", "subject": "worker:refund"}],
+        }
+    )
+    HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version=environment.suite_version, scenario_key=LOOKUP_KEYS[1]
+    ).update(
+        content={
+            "name": LOOKUP_KEYS[1],
+            "sub_goals": [
+                {"name": "refunded", "subject": "task"},
+                {"name": "w_check", "subject": "worker:refund"},
+            ],
+        }
+    )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _run(environment, [LOOKUP_KEYS[0]], key="gate-worker-refused")
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "scenario_ungradable",
+        422,
+    )
+    assert refused.value.message == WORKER_ONLY_UNGRADABLE_MESSAGE
+
+    run = _run(environment, [LOOKUP_KEYS[1]], key="gate-worker-mixed")
+    assert run.id is not None

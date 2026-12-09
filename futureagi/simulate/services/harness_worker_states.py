@@ -36,7 +36,7 @@ from simulate.types import (
     worker_subject_id,
 )
 
-_SCENARIO_DOMAINS = frozenset({"simulator", "environment"})
+_SCENARIO_DOMAINS = frozenset({"simulator", "environment", "grading"})
 
 # A worker's end when the trial stopped it before it returned; one that returned or never ran has none.
 CUT_SHORT_STATES: frozenset[WorkerState] = frozenset(

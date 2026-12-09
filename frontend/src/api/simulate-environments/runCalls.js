@@ -114,7 +114,10 @@ export function mapCallRow(row, evalColumns = []) {
     goal: row?.goal || row?.scenario || "Untitled goal",
     subGoalResults: row?.sub_goal_results ?? [],
     // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
-    failureDomain: row?.failure_domain ?? null,
+    failureDomain:
+      row?.failure_code === "check_broken"
+        ? "grading"
+        : (row?.failure_domain ?? null),
     failureCode: row?.failure_code ?? null,
     // A scenario row (`rows=scenarios`) stands for every trial, so no trial
     // number in its name.

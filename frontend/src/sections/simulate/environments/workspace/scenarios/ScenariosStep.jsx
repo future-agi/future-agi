@@ -83,6 +83,8 @@ import {
   isBeingValidated,
   isRunnable,
 } from "./lifecycleView";
+import ValidateScenariosButton from "./ValidateScenariosButton";
+import { refusalText } from "../evals/refusalText";
 import { DRAFTS_COPY, WORKSPACE_COPY } from "../workspace.constants";
 import { withServedLabels } from "./scenarioEditor.constants";
 import { ENV_SHAPE, ENV_STATE_SHAPE } from "./scenarios.shapes";
@@ -1528,10 +1530,9 @@ export default function ScenariosStep({
       );
       return { refused, failed: false };
     } catch (error) {
-      enqueueSnackbar(refusalText(error, "Couldn't save. Try again"), {
-        variant: "error",
-      });
-      return { refused: [], failed: true };
+      const message = refusalText(error, "Couldn't save. Try again");
+      enqueueSnackbar(message, { variant: "error" });
+      return { refused: [], failed: true, error: message };
     }
   };
 
