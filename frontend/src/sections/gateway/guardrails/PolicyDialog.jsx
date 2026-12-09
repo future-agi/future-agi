@@ -19,7 +19,9 @@ import { enqueueSnackbar } from "notistack";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 import {
+  CHECK_ACTIONS,
   GUARDRAIL_CHECKS,
+  MASK_ACTION_WARNING,
   canonicalCheckName,
   hasBuiltinConfigEditor,
   hasDuplicateCheckIdentity,
@@ -390,8 +392,16 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                             }
                             sx={{ minWidth: 110 }}
                           >
-                            {["block", "warn", "log"].map((action) => (
-                              <MenuItem key={action} value={action}>
+                            {/* A saved Mask is shown, never offered. */}
+                            {(check.action === "mask"
+                              ? [...CHECK_ACTIONS, "mask"]
+                              : CHECK_ACTIONS
+                            ).map((action) => (
+                              <MenuItem
+                                key={action}
+                                value={action}
+                                disabled={action === "mask"}
+                              >
                                 {action[0].toUpperCase() + action.slice(1)}
                               </MenuItem>
                             ))}
@@ -443,6 +453,15 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                               No restriction configured
                             </Typography>
                           )}
+                          {check.action === "mask" && (
+                            <Typography
+                              variant="s3"
+                              color="status.warning.fg"
+                              data-testid={`policy-mask-warning-${item.name}`}
+                            >
+                              {`${MASK_ACTION_WARNING} Choose Block, Warn or Log to save this policy.`}
+                            </Typography>
+                          )}
                         </>
                       )}
                     </Stack>
@@ -467,11 +486,10 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
           selectedPolicyEditor
           selectedPolicyActive={form.is_active}
           onSave={(_, { confidence_threshold: threshold, ...data }) =>
+            // The dialog refuses an unsupported action in policy mode, so the
+            // action applied here is one the operator chose.
             setCheck(editingCheck.name, {
               ...data,
-              action: ["block", "warn", "log"].includes(data.action)
-                ? data.action
-                : "log",
               // Policies store one spelling, `threshold`, which the gateway
               // payload reads first.
               threshold,

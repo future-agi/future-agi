@@ -2,6 +2,7 @@ import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import PolicyDialog from "./PolicyDialog";
+import { MASK_ACTION_WARNING } from "../settings/guardrailChecks";
 
 const { create, update, keys, snackbar } = vi.hoisted(() => ({
   create: vi.fn(),
@@ -109,6 +110,68 @@ describe("PolicyDialog", () => {
       ),
     );
     expect(create.mock.calls[0][0].checks[0]).not.toHaveProperty("stage");
+  });
+
+  it("shows a saved Mask action apart from PII remediation and needs a chosen action before Configure applies", async () => {
+    update.mockResolvedValue({ gateway_synced: true });
+    const policy = {
+      id: "p1",
+      name: "Legacy PII",
+      scope: "key",
+      mode: "enforce",
+      applied_keys: ["dashboard-one"],
+      is_active: true,
+      checks: [
+        {
+          name: "pii-detection",
+          enabled: true,
+          action: "mask",
+          threshold: 0.4,
+          config: { remediation: "mask" },
+        },
+      ],
+    };
+    render(
+      <PolicyDialog open onClose={vi.fn()} gatewayId="gateway" policy={policy} />,
+    );
+
+    // The action and the remediation are separate settings; the warning
+    // speaks only about the action.
+    expect(
+      screen.getByRole("combobox", { name: "PII Detection action" }),
+    ).toHaveTextContent("Mask");
+    expect(
+      screen.getByRole("combobox", { name: "Remediation" }),
+    ).toHaveTextContent("Mask");
+    const warning = screen.getByTestId("policy-mask-warning-pii-detection");
+    expect(warning).toHaveTextContent(MASK_ACTION_WARNING);
+    expect(warning).not.toHaveTextContent(/remediation|nothing is masked/i);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Configure PII Detection" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save", exact: true }),
+    );
+    // Refused: the dialog stays open and the policy keeps Mask.
+    expect(screen.getByText("Configure: PII Detection")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Action" }));
+    await userEvent.click(screen.getByRole("option", { name: "Block" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save", exact: true }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0][0].checks).toEqual([
+      expect.objectContaining({
+        name: "pii-detection",
+        action: "block",
+        threshold: 0.4,
+        config: { remediation: "mask" },
+      }),
+    ]);
   });
 
   it("shows field errors returned by the API and surfaces gateway warnings", async () => {
