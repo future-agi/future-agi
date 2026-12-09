@@ -78,6 +78,7 @@ function WayRow({ item, onPick, compact, selected = false }) {
     <Box component="li" aria-label={item.name} sx={{ minWidth: 0 }}>
       {live ? (
         <ButtonBase
+          disabled={Boolean(item.disabled)}
           onClick={() => onPick(item)}
           aria-label={`Connect ${item.name}`}
           aria-pressed={selected}
@@ -86,6 +87,7 @@ function WayRow({ item, onPick, compact, selected = false }) {
             ...(selected && { bgcolor: "action.hover" }),
             "&:hover": { bgcolor: "action.hover" },
             "&.Mui-focusVisible": focusRing,
+            "&.Mui-disabled": { opacity: 0.6 },
           }}
         >
           {body}
