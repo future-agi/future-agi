@@ -6,6 +6,10 @@ export const Events = {
   resetPasswordRequest: "Password Reset Requested",
   passwordChangeEvents: "Password Change Events",
   newUserSignUp: "Signup_details_submitted",
+  // A sign-up submit that did not go through, with a constant reason only.
+  signupSubmitFailed: "Signup_submit_failed",
+  // No reCAPTCHA token for an auth request, with a constant reason and action.
+  recaptchaTokenFailed: "Recaptcha_token_failed",
   signInPageVisited: "Sign In Page Visited", //
   forgotPassPageVisited: "Forgot Password Initial Page Visited", //
   changePassPageVisitied: "Forgot Password (Change Password Page)", //

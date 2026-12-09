@@ -11,7 +11,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { useSnackbar } from "notistack";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 import Iconify from "src/components/iconify";
 import { filterKeyOf } from "src/components/filter-panel/filterKeys";
@@ -57,9 +57,14 @@ import AddScenariosDrawer from "./AddScenariosDrawer";
 import ScenarioEditor from "./ScenarioEditor";
 import ScenarioDrawer from "./ScenarioDrawer";
 import EvidenceReviewDrawer from "../../evidence/EvidenceReviewDrawer";
+import BlockedHandoffAlert from "../../evidence/BlockedHandoffAlert";
 import DraftImports from "../../evidence/DraftImports";
 import { IMPORT_PARAM } from "../../evidence/evidence.constants";
-import { ADD_PARAM, HANDOFF_PARAMS } from "../../evidence/sourcePanel";
+import {
+  ADD_PARAM,
+  HANDOFF_PARAMS,
+  readHandoff,
+} from "../../evidence/sourcePanel";
 import PropTypes from "prop-types";
 import {
   publishScenarioSelection,
@@ -238,10 +243,13 @@ export default function ScenariosStep({
   onRunPlanKeysChange,
   canRun = false,
   runBlockedReason,
+  onOpenOverview,
 }) {
   // An evidence import opened from Observe or a dataset, or a transcript added
   // here, lands as `?import=`.
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [blockedHandoff, setBlockedHandoff] = useState(null);
   const evidenceEnvId =
     env?.supportsEvidenceImports === false ||
     env?.designBuild ||
@@ -393,12 +401,21 @@ export default function ScenariosStep({
     if (next.toString() !== searchParams.toString())
       setSearchParams(next, { replace: !reviewId });
   };
-  // A hand-off this person can't act on would sit in the URL: drop it.
-  const staleHandoff = editLocked && searchParams.has(ADD_PARAM);
+  // A hand-off this environment can't accept yet: capture it into a visible
+  // warning before clearing the URL params so selected traces are never
+  // silently dropped.
+  const staleHandoff = Boolean(addLockReason) && searchParams.has(ADD_PARAM);
   useEffect(() => {
-    if (staleHandoff) closeAdding();
+    if (!staleHandoff || !env?.id) return;
+    const handoff = readHandoff(searchParams, location.state);
+    if (handoff) setBlockedHandoff({ envId: env.id, handoff });
+    closeAdding();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staleHandoff]);
+  }, [staleHandoff, env?.id]);
+  const activeBlockedHandoff =
+    blockedHandoff && env?.id && blockedHandoff.envId === env.id
+      ? blockedHandoff.handoff
+      : null;
   const [editing, setEditing] = useState(null);
   // The row opened in full from the table (the scenario drawer).
   const [openRow, setOpenRow] = useState(null);
@@ -1504,6 +1521,22 @@ export default function ScenariosStep({
     <Box
       sx={{ p: 2, height: "100%", display: "flex", flexDirection: "column" }}
     >
+      {activeBlockedHandoff ? (
+        <BlockedHandoffAlert
+          handoff={activeBlockedHandoff}
+          buildStatus={env?.buildStatus}
+          lockReason={addLockReason}
+          onOpenOverview={
+            onOpenOverview
+              ? () => {
+                  setBlockedHandoff(null);
+                  onOpenOverview();
+                }
+              : undefined
+          }
+          onDismiss={() => setBlockedHandoff(null)}
+        />
+      ) : null}
       {loadFailed && !pageData.rows.length ? (
         <EmptyState
           icon="solar:danger-triangle-linear"
@@ -1886,6 +1919,9 @@ export default function ScenariosStep({
                 onPageChange={setPage}
                 query={query}
                 filters={listFilters}
+                suiteHasBatches={Boolean(
+                  suiteQuery.data?.rows?.some((row) => Boolean(row.batch)),
+                )}
                 isValidating={(row) => isBeingValidated(row, runningValidation)}
                 groupBy={activeGroupBy}
                 locked={rowsLocked}
@@ -2127,4 +2163,6 @@ ScenariosStep.propTypes = {
   canRun: PropTypes.bool,
   // Why it can't run yet; Run shows disabled with this instead of hiding.
   runBlockedReason: PropTypes.string,
+  // Navigates to the environment's Overview tab (e.g. from a blocked hand-off alert).
+  onOpenOverview: PropTypes.func,
 };
