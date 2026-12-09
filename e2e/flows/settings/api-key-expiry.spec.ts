@@ -20,9 +20,10 @@ const UI_READY = 60_000;
 // the seed into a past date, while still expiring before the admin near-expiry
 // boundary so it adds zero wall-clock waiting.
 const KEY_LIFETIME = 32_000;
-// Computed AFTER the Django admin change form loads, so only the single save
-// POST, PG read, and pre-expiry collector check run inside this window.
-const NEAR_EXPIRY_OFFSET = 20_000;
+// Computed AFTER the Django admin change form loads, so only the _continue save
+// POST, its 302 redirect and change-form reload, the PG read, and the pre-expiry
+// collector check run inside this window.
+const NEAR_EXPIRY_OFFSET = 30_000;
 const SPAN_POLL = { timeout: POLL.SPAN_VISIBLE.timeout, intervals: [300, 500, 1000] };
 // CreateApiKey uses a local calendar end-of-day; make the independent expected instant explicit.
 test.use({ timezoneId: 'UTC' });

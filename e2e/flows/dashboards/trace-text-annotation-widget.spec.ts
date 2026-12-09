@@ -792,10 +792,12 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
       await test.step('8 reopen exact controls and values and conserve all versions', async () => {
         await queryAfter('reopen', canonical, positive, () => page.locator(`[data-widget-id="${savedWidget!.id}"]`).getByText(widgetName, { exact: true }).click(), false, true);
         await assertControls(); await verifySaved(); await conserveSource('final-source-conservation');
-        const [finalScores, finalCHScores, finalLabels, finalQueues, finalLinks, finalItems] = await Promise.all([
+        const [finalScores, finalCHScores, finalLabels] = await Promise.all([
           readPG(),
           readCH(),
           probe.pg(labelSql, [labelName, labelIds]),
+        ]);
+        const [finalQueues, finalLinks, finalItems] = await Promise.all([
           probe.pg(queueSql, [projectIds, queues.map(row => row.id)]),
           probe.pg(linkSql, [queues.map(row => row.id)]),
           probe.pg(itemSql, [queues.map(row => row.id)]),
@@ -811,5 +813,5 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
       await attach('native-request-states', receipts.map(({ body, ...head }) => head));
       await attach('native-reads-writes-scope', { receipts, scopeReceipts });
     }
-  } finally { await context.close(); await foreignContext.close(); }
+  } finally { await Promise.allSettled([context.close(), foreignContext.close()]); }
 });

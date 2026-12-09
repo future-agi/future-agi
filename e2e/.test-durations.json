@@ -108,7 +108,7 @@
   "flows/sdk-ingestion/eval-structure-scope.spec.ts": 15.6,
   "flows/settings/ai-providers-deep-link.spec.ts": 9.6,
   "flows/settings/ai-providers-no-match.spec.ts": 4.6,
-  "flows/settings/api-key-expiry.spec.ts": 85,
+  "flows/settings/api-key-expiry.spec.ts": 95,
   "flows/settings/host-update-status.spec.ts": 8.3,
   "flows/settings/mcp-tool-groups.spec.ts": 7.4,
   "flows/simulate/actor-permission-conflict.spec.ts": 27.2,

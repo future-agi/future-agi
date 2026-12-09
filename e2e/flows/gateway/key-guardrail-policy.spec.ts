@@ -537,10 +537,12 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       await docsApi.dispose();
     }
   } finally {
-    await testInfo.attach('request-ids', { body: JSON.stringify({ cacheNamespace, requests: requestIds }), contentType: 'application/json' });
-    await testInfo.attach('blocked-external-urls', { body: JSON.stringify(blockedURLs), contentType: 'application/json' });
-    await gateway.dispose();
-    await context.close();
-    await accounts.dispose();
+    await Promise.allSettled([
+      testInfo.attach('request-ids', { body: JSON.stringify({ cacheNamespace, requests: requestIds }), contentType: 'application/json' }),
+      testInfo.attach('blocked-external-urls', { body: JSON.stringify(blockedURLs), contentType: 'application/json' }),
+      gateway.dispose(),
+      context.close(),
+      accounts.dispose(),
+    ]);
   }
 });

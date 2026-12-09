@@ -157,11 +157,11 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
            WHERE user_id = $1 AND is_active AND NOT deleted ORDER BY workspace_id::text`, [scopes.member.userId]),
         probe.pg('SELECT level FROM accounts_workspacemembership WHERE user_id = $1 AND workspace_id = $2 AND is_active AND NOT deleted',
           [scopes.viewer.userId, a1.workspaceId]),
-        runPool(emptyQueries, API_CONCURRENCY, async ([source, category, search]) => {
-          const empty = await read<CatalogPage>(memberA2, METRICS, { source, category, search, cursor_mode: true, page_size: 25 });
-          expect(empty.result.metrics).toEqual([]);
-        }),
       ]);
+      await runPool(emptyQueries, API_CONCURRENCY, async ([source, category, search]) => {
+        const empty = await read<CatalogPage>(memberA2, METRICS, { source, category, search, cursor_mode: true, page_size: 25 });
+        expect(empty.result.metrics).toEqual([]);
+      });
       expect(memberships).toEqual([a1.workspaceId, a2.workspaceId].sort().map(workspace_id => ({ workspace_id, level: 3 })));
       expect(viewerLevel).toEqual([{ level: 1 }]);
       expect(a1.organizationId).not.toBe(scopes.ownerB.organizationId);
@@ -667,14 +667,22 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
       await testInfo.attach('revoked-browser', { body: await page.screenshot(), contentType: 'image/png' });
     }, { timeout: UI_READY });
   } finally {
-    await context?.close();
-    for (const key of keys.filter(k => k.enabled)) {
-      expect((await scopes.send(key.actor, 'POST', DISABLE, { key_id: key.id })).status).toBe(200);
-      key.enabled = false;
-    }
-    await testInfo.attach('permission-receipts', { body: JSON.stringify({ receipts, keys: keys.map(k => ({ id: k.id, enabled: k.enabled })),
-      seeds: seeds.map(({ owner, reader, ...s }) => ({ ...s, organizationId: owner.organizationId, workspaceId: owner.workspaceId })),
-      limitations: scopes.limitations }), contentType: 'application/json' });
-    await req.dispose();
+    const closeSettled = await Promise.allSettled([
+      context?.close(),
+      (async () => {
+        for (const key of keys.filter(k => k.enabled)) {
+          expect((await scopes.send(key.actor, 'POST', DISABLE, { key_id: key.id })).status).toBe(200);
+          key.enabled = false;
+        }
+      })(),
+    ]);
+    await Promise.allSettled([
+      testInfo.attach('permission-receipts', { body: JSON.stringify({ receipts, keys: keys.map(k => ({ id: k.id, enabled: k.enabled })),
+        seeds: seeds.map(({ owner, reader, ...s }) => ({ ...s, organizationId: owner.organizationId, workspaceId: owner.workspaceId })),
+        limitations: scopes.limitations }), contentType: 'application/json' }),
+      req.dispose(),
+    ]);
+    const closeRejected = closeSettled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (closeRejected) throw closeRejected.reason;
   }
 });
