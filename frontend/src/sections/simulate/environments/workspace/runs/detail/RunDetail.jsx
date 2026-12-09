@@ -594,12 +594,15 @@ export default function RunDetail({
   const envLabel = identity?.environmentVersion?.label
     ? `env ${identity.environmentVersion.label}`
     : null;
-  // The sub-line keeps agent, env and when; the rest of what the run was
-  // pinned to is in its hover card.
+  const suiteLabel = identity?.suiteVersion?.label
+    ? `scenarios ${identity.suiteVersion.label}`
+    : null;
+  // The sub-line keeps agent, env, scenarios and when; the rest of what the
+  // run was pinned to is in its hover card.
   const runDetails = [
     env.name,
     `${stats.total} tasks`,
-    identity?.suiteVersion?.label && `scenarios ${identity.suiteVersion.label}`,
+    suiteLabel,
     lockedVersionSplitInline(identity?.lockedVersion, identity?.split),
     identity?.seed != null && `seed ${identity.seed}`,
     startedLabel && `started ${startedLabel}`,
@@ -928,10 +931,14 @@ export default function RunDetail({
           )}
         </>
       ) : (
+        /* A narrow header wraps its buttons under the title, never over it. */
         <Stack
           direction="row"
           alignItems="center"
-          spacing={2}
+          flexWrap="wrap"
+          useFlexGap
+          columnGap={2}
+          rowGap={1}
           sx={{
             px: 3,
             py: 1.25,
@@ -948,8 +955,16 @@ export default function RunDetail({
             />
           </IconButton>
 
-          <Box flex={1} minWidth={0}>
-            <Stack direction="row" alignItems="center" spacing={1}>
+          {/* Its own width first, so the buttons wrap before the title row does. */}
+          <Box sx={{ flex: "1 0 auto", maxWidth: "100%" }}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+              columnGap={1}
+              rowGap={0.5}
+            >
               {identity && !fixRun && (
                 <Box
                   sx={{
@@ -1087,6 +1102,7 @@ export default function RunDetail({
                   {/* No summary yet: name the environment, not 'agent -'. */}
                   {identity ? `agent ${agentLabel}` : env.name}
                   {envLabel ? ` · ${envLabel}` : ""}
+                  {suiteLabel ? ` · ${suiteLabel}` : ""}
                   {/* Before the time, so a narrow header cuts the time, not this. */}
                   {resumeState?.resumable
                     ? ` · ${resumeState.unfinished} not finished`
@@ -1107,7 +1123,16 @@ export default function RunDetail({
             )}
           </Box>
 
-          {headerActions}
+          {/* The actions wrap as one group, under the title when they don't fit beside it. */}
+          <Stack
+            direction="row"
+            alignItems="center"
+            flexWrap="wrap"
+            useFlexGap
+            gap={2}
+          >
+            {headerActions}
+          </Stack>
         </Stack>
       )}
       {creditBanner}

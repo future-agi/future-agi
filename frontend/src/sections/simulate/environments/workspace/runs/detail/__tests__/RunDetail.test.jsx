@@ -883,7 +883,8 @@ describe("RunDetail", () => {
     });
     renderDetail();
     const user = userEvent.setup();
-    const subLine = screen.getByText(/^agent v2 · env v2/);
+    // It names the scenarios version too: that is what often changes between runs.
+    const subLine = screen.getByText(/^agent v2 · env v2 · scenarios v3/);
     expect(subLine).toHaveAttribute("tabindex", "0");
     // The hover text describes it; it must not replace the visible name.
     expect(subLine).not.toHaveAttribute("aria-label");
