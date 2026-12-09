@@ -740,7 +740,9 @@ def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
 def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | None:
     """Cancel a Path B run early when its first finished non-platform-failed episodes record
     zero policy calls: ``policy_not_routed`` if no calls were attempted, or
-    ``trainer_policy_unreachable`` if calls were attempted but every one failed."""
+    ``trainer_policy_unreachable`` if calls were attempted or the trainer policy was unreachable."""
+    from django.db.models import Count, Q
+
     from simulate.models import HostedHarnessReceipt
     from simulate.services.hosted_harness import (
         PLATFORM_FAILURE_DOMAINS,
@@ -755,42 +757,45 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
         return None
     if run.state in TERMINAL_JOB_STATES or run.cancel_requested_at is not None:
         return None
-    receipts = list(
-        HostedHarnessReceipt.no_workspace_objects.filter(job=run).values_list(
-            "status", "body"
+    platform_failed_ids = HostedHarnessReceipt.no_workspace_objects.filter(
+        job=run,
+        body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS),
+    ).values("id")
+    stats = (
+        HostedHarnessReceipt.no_workspace_objects.filter(job=run)
+        .exclude(status="skipped")
+        .exclude(id__in=platform_failed_ids)
+        .aggregate(
+            finished_count=Count("id"),
+            routed_count=Count("id", filter=Q(body__call__policy_calls__gt=0)),
+            attempted_count=Count(
+                "id", filter=Q(body__call__policy_attempted_calls__gt=0)
+            ),
+            bypass_count=Count("id", filter=Q(body__failure__code="policy_bypassed")),
+            trainer_unreachable_count=Count(
+                "id",
+                filter=Q(body__failure__domain__in=("trainer", "policy"))
+                | Q(body__failure__code=RL_TRAINER_UNREACHABLE_REASON),
+            ),
         )
     )
-    finished_episodes: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
-    for status, raw_body in receipts:
-        body = raw_body or {}
-        failure = body.get("failure") or {}
-        if failure.get("domain") in PLATFORM_FAILURE_DOMAINS or status == "skipped":
-            continue
-        finished_episodes.append((status, body, failure))
-    if not finished_episodes:
-        return None
-    if any(
-        ((body.get("call") or {}).get("policy_calls") or 0) > 0
-        for _status, body, _failure in finished_episodes
-    ):
-        return None
-    total_attempted = sum(
-        int((body.get("call") or {}).get("policy_attempted_calls") or 0)
-        for _status, body, _failure in finished_episodes
-    )
-    has_explicit_bypass = any(
-        failure.get("code") == "policy_bypassed"
-        for _status, _body, failure in finished_episodes
-    )
-    total_episodes = len(metadata.get("execution_manifest") or [])
-    threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
-    if len(finished_episodes) < threshold:
-        return None
-    reason = (
-        RL_TRAINER_UNREACHABLE_REASON
-        if total_attempted > 0
-        else RL_POLICY_NOT_ROUTED_REASON
-    )
+    finished_count = stats["finished_count"] or 0
+    has_trainer_unreachable = (stats["trainer_unreachable_count"] or 0) > 0
+    if has_trainer_unreachable:
+        reason = RL_TRAINER_UNREACHABLE_REASON
+    else:
+        if not finished_count or (stats["routed_count"] or 0) > 0:
+            return None
+        total_episodes = len(metadata.get("execution_manifest") or [])
+        has_explicit_bypass = (stats["bypass_count"] or 0) > 0
+        threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
+        if finished_count < threshold:
+            return None
+        reason = (
+            RL_TRAINER_UNREACHABLE_REASON
+            if (stats["attempted_count"] or 0) > 0
+            else RL_POLICY_NOT_ROUTED_REASON
+        )
     cancelled = request_cancellation(run, reason)
     if cancelled.state not in TERMINAL_JOB_STATES:
         try:

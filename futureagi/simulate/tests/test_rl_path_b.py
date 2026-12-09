@@ -3,6 +3,7 @@ then reads each episode's reward. The agent, simulator and judge run in a (faked
 
 import json
 import uuid
+from typing import Any
 
 import pytest
 
@@ -1791,15 +1792,84 @@ def test_fail_fast_triggers_immediately_on_policy_bypassed_code(
     assert cancelled_workflows == [str(run.id)]
 
 
+def _build_alk_receipt_body(
+    *,
+    run: HostedHarnessJob,
+    attempt,
+    execution,
+    status: str,
+    policy_calls: int,
+    policy_attempted_calls: int,
+    failure: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build a receipt matching ALK's ResultReceiptDraft + CallSummary shape and validate
+    it through HarnessResultReceiptSerializer (and fi.alk.harness.outbound when importable)."""
+    from simulate.serializers.hosted_harness import HarnessResultReceiptSerializer
+    from simulate.services.hosted_harness_ingestion import canonical_digest
+
+    call_payload: dict[str, Any] = {
+        "started_at": "2026-12-01T00:00:00.000Z",
+        "ended_at": "2026-12-01T00:00:05.000Z",
+        "duration_ms": 5000,
+        "turns": 1,
+        "transcript_artifact": None,
+        "recording_artifacts": [],
+        "policy_calls": policy_calls,
+        "policy_attempted_calls": policy_attempted_calls,
+        "attempt_id": f"{attempt.attempt_number}.1",
+        "reward_definition": rl_runs.REWARD_DEFINITION,
+    }
+    try:
+        from fi.alk.harness.outbound import CallSummary, build_result_receipt
+
+        draft = build_result_receipt(
+            job_id=str(run.id),
+            attempt_id=str(attempt.id),
+            attempt_number=attempt.attempt_number,
+            scenario_key=execution.execution_key,
+            scenario_id=str(execution.source_scenario.scenario_id),
+            scenario_attempt=1,
+            world_index=0,
+            status=status,
+            sub_goals=[],
+            evaluations=[],
+            call=CallSummary.model_validate(call_payload),
+            failure=failure,
+        )
+        body = draft.model_dump(mode="json")
+    except ImportError:
+        body = {
+            "schema_version": "futureagi.harness-result.v1",
+            "job_id": str(run.id),
+            "attempt_id": str(attempt.id),
+            "attempt_number": attempt.attempt_number,
+            "scenario_key": execution.execution_key,
+            "scenario_id": str(execution.source_scenario.scenario_id),
+            "scenario_attempt": 1,
+            "world_index": 0,
+            "status": status,
+            "sub_goals": [],
+            "evaluations": [],
+            "call": call_payload,
+            "failure": failure,
+        }
+        body["digest"] = canonical_digest(body)
+
+    serializer = HarnessResultReceiptSerializer(data=body)
+    assert serializer.is_valid(), serializer.errors
+    return body
+
+
+@pytest.mark.parametrize("domain", ["trainer", "policy"])
 def test_fail_fast_cancels_with_trainer_policy_unreachable_when_attempted_nonzero(
-    trainer, chat_agent, started, monkeypatch
+    trainer, chat_agent, started, monkeypatch, domain
 ):
-    """B6: When policy_attempted_calls > 0 and policy_calls == 0 across first finished
-    episodes, cancel with trainer_policy_unreachable (blaming trainer, not agent)."""
-    from simulate.services.hosted_harness_ingestion import (
-        canonical_digest,
-        ingest_result_receipt,
-    )
+    """B2/B6: When ALK emits failure.domain='trainer' (or 'policy') &
+    code='trainer_policy_unreachable' (with policy_attempted_calls > 0 and
+    policy_calls == 0), executions are NOT replayed on a new sandbox and
+    fail_fast cancels cleanly with trainer_policy_unreachable."""
+    from simulate.services.hosted_harness import executions_without_result
+    from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 
     cancelled_workflows = []
     monkeypatch.setattr(
@@ -1815,37 +1885,26 @@ def test_fail_fast_cancels_with_trainer_policy_unreachable_when_attempted_nonzer
     executions = list(run.scenario_executions.order_by("trial_index", "id"))
 
     for execution in executions[:2]:
-        body = {
-            "schema_version": "futureagi.harness-result.v1",
-            "job_id": str(run.id),
-            "attempt_id": str(attempt.id),
-            "attempt_number": attempt.attempt_number,
-            "scenario_key": execution.execution_key,
-            "scenario_id": str(execution.source_scenario.scenario_id),
-            "scenario_attempt": 1,
-            "execution_key": execution.execution_key,
-            "trial_index": execution.trial_index,
-            "status": "errored",
-            "sub_goals": [],
-            "evaluations": [],
-            "call": {
-                "started_at": "2026-12-01T00:00:00.000Z",
-                "ended_at": "2026-12-01T00:00:05.000Z",
-                "duration_ms": 5000,
-                "turns": 1,
-                "transcript_artifact": None,
-                "recording_artifacts": [],
-                "policy_calls": 0,
-                "policy_attempted_calls": 2,
-            },
-            "failure": {
-                "domain": "agent",
-                "code": "trainer_error",
+        body = _build_alk_receipt_body(
+            run=run,
+            attempt=attempt,
+            execution=execution,
+            status="errored",
+            policy_calls=0,
+            policy_attempted_calls=2,
+            failure={
+                "domain": domain,
+                "stage": "running",
+                "code": "trainer_policy_unreachable",
                 "message": "trainer returned 503",
             },
-        }
-        body["digest"] = canonical_digest(body)
+        )
         ingest_result_receipt(attempt, body, replay_usage=False)
+
+    # FailureDomain.TRAINER / policy receipts are terminal for the episode: never replayed.
+    remaining = executions_without_result(run, attempt.attempt_number)
+    delivered_keys = {ex.execution_key for ex in executions[:2]}
+    assert not (set(remaining or []) & delivered_keys)
 
     run.refresh_from_db()
     assert run.cancel_reason == "trainer_policy_unreachable"
@@ -1853,6 +1912,61 @@ def test_fail_fast_cancels_with_trainer_policy_unreachable_when_attempted_nonzer
     ep_resp = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()
     assert ep_resp["cancel_reason"] == "trainer_policy_unreachable"
     assert ep_resp["error"]["code"] == "trainer_policy_unreachable"
+
+
+def test_trainer_failure_domain_cancels_immediately_and_never_replays(
+    trainer, chat_agent, started, monkeypatch
+):
+    """'trainer' is in HARNESS_FAILURE_DOMAINS, NOT in PLATFORM_FAILURE_DOMAINS, and
+    cancels a multi-episode Path B run on the very first receipt."""
+    from simulate.serializers.hosted_harness import HARNESS_FAILURE_DOMAINS
+    from simulate.services.hosted_harness import (
+        PLATFORM_FAILURE_DOMAINS,
+        executions_without_result,
+    )
+    from simulate.services.hosted_harness_ingestion import ingest_result_receipt
+
+    assert "trainer" in HARNESS_FAILURE_DOMAINS
+    assert "trainer" not in PLATFORM_FAILURE_DOMAINS
+
+    cancelled_workflows = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        lambda job_id: cancelled_workflows.append(job_id),
+    )
+
+    run_id = _start(
+        trainer, {"trials": 2, "task_specs": _train_tasks(chat_agent)[:2]}
+    ).json()["run_id"]
+    run = HostedHarnessJob.no_workspace_objects.get(id=run_id)
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    execution = run.scenario_executions.order_by("trial_index", "id").first()
+
+    body = _build_alk_receipt_body(
+        run=run,
+        attempt=attempt,
+        execution=execution,
+        status="errored",
+        policy_calls=0,
+        policy_attempted_calls=0,
+        failure={
+            "domain": "trainer",
+            "stage": "run",
+            "code": "trainer_policy_unreachable",
+            "message": "trainer policy endpoint unreachable",
+        },
+    )
+    ingest_result_receipt(attempt, body, replay_usage=False)
+
+    remaining = executions_without_result(run, attempt.attempt_number)
+    assert execution.execution_key not in set(remaining or [])
+
+    run.refresh_from_db()
+    assert run.cancel_reason == "trainer_policy_unreachable"
+    assert cancelled_workflows == [str(run.id)]
+    view = rl_runs.run_view(run)
+    assert view["cancel_reason"] == "trainer_policy_unreachable"
+    assert view["error"]["code"] == "trainer_policy_unreachable"
 
 
 def test_fail_fast_does_not_cancel_on_partial_trainer_failure(

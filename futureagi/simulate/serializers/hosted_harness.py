@@ -188,6 +188,8 @@ HARNESS_FAILURE_DOMAINS = (
     "grading",
     "platform_sync",
     "artifact",
+    "policy",
+    "trainer",
 )
 
 
