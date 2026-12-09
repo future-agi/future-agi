@@ -849,6 +849,7 @@ SOLO_TRIES = 3
 SOLO_RESEND_MINUTES = 10
 SOLO_SENT = "sent to the queue alone on this head; a person takes it from here"
 SOLO_RED_PENDING = "sent alone, removed red from the queue: its queue logs decide"
+SOLO_RED_UNREAD = "sent alone, removed red from the queue; its queue runs were not found: a person decides"
 
 
 def solo_retry(m: dict, now: float | None = None) -> tuple | None:
@@ -2577,6 +2578,8 @@ def plan(
                 reason = SOLO_RED_PENDING + " (not read yet)"
             elif paused:
                 reason = "sent alone, removed red while the base is red: waits for dev"
+            elif seen["class"] == "unread":
+                reason = SOLO_RED_UNREAD
             elif seen["class"] != "test":
                 # Infra or an unexplained red (the base, an entry ahead):
                 # sent again within SOLO_TRIES; only a test that failed its
@@ -3195,7 +3198,7 @@ def transient_error(err: BaseException) -> bool:
     if isinstance(err, (OSError, http.client.HTTPException)):
         return True
     text = str(err).lower()
-    return bool(re.search(r": 5\d\d\b|secondary rate limit|timed out|result of a timeout|something went wrong", text))
+    return bool(re.search(r": 5\d\d\b|secondary rate limit|timed out|result of a timeout|something went wrong while executing your query", text))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -5291,10 +5294,11 @@ def tick(
         try:
             runs = reader.failed_runs({"number": m["number"], "head_sha": m["head_sha"]}, "queue")
             if runs is None:
-                # No evidence: not infra, so not sent again. It stays
-                # pending (SOLO_RED_PENDING) and a person can see why.
+                # No evidence: not infra, so not sent again (plan: a person
+                # decides).
                 print(f"::warning title=train solo #{m['number']}::its merge-group runs were not found"
                       f" in the newest {QUEUE_RUN_PAGES * 100}", flush=True)
+                data["solo_red"][m["number"]] = {"class": "unread", "runs": []}
                 continue
             jobs = reader.failed_jobs(runs, required)
             runs = [r for r in runs if r.get("conclusion") == "failure" or r["id"] in reader.required_run_ids]

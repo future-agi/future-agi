@@ -639,7 +639,7 @@ class B12SoloThatLeftTheQueueIsSentAgain(unittest.TestCase):
         pages = [self.others(100, 1000 * (i + 1)) for i in range(train.QUEUE_RUN_PAGES)]
         out, reader = self.solo_tick(pages)
         self.assertEqual((out["solo"], out["solo_red"]), ([], []), "not sent again, not blamed")
-        self.assertIn("not read yet", out["excluded"][21])
+        self.assertEqual(out["excluded"][21], train.SOLO_RED_UNREAD)
         self.assertEqual(sum(p.startswith(self.LISTING) for p in reader.paths), train.QUEUE_RUN_PAGES)
 
     def test_resends_are_bounded(self):
