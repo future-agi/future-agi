@@ -703,7 +703,12 @@ def test_a_check_run_names_its_fix_and_a_user_run_does_not(
     check_run = _get(auth_client, execution).json()["execution"]
     user_run = _get(auth_client, _run(organization, workspace)).json()["execution"]
 
-    assert check_run["fix_run"] == {"id": str(fix.id), "label": "c2-target"}
+    assert check_run["fix_run"] == {
+        "id": str(fix.id),
+        "label": "c2-target",
+        "source_execution_id": None,
+    }
+    assert check_run["ordinal"] is None
     assert user_run["fix_run"] is None
 
 

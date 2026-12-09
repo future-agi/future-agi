@@ -348,6 +348,29 @@ jobs:
             fi
           fi
           echo "standalone=$standalone" >> "$GITHUB_OUTPUT"
+      - name: The ci:full label, from the event or the pull request now
+        id: full
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          PR: ${{ github.event.pull_request.number }}
+        # Only the Error Feed legs read it (ci_scope.error_feed_to_rollup): with
+        # ci:full a pull request into dev keeps their full path list. Read now,
+        # not only from the event: a re-run replays the event's labels. A failed
+        # read counts as ci:full.
+        run: |
+          set -euo pipefail
+          full=$EVENT_FULL
+          if [[ $full != true ]]; then
+            if live=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/labels?per_page=100" --jq '.[].name'); then
+              if grep -qxF ci:full <<<"$live"; then full=true; fi
+            else
+              echo "::warning title=Error Feed E2E::Could not read the pull request's labels, so the Error Feed legs keep their full path list."
+              full=true
+            fi
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
@@ -358,6 +381,11 @@ jobs:
           # Unset: a pull request into dev leaves E2E to the merge queue
           # (ci_scope.merge_queue_only_e2e). "on" runs it on the pull request too.
           E2E_ON_PULL_REQUESTS: ${{ vars.E2E_ON_PULL_REQUESTS }}
+          # An ordinary pull request into dev (this repository, not a rollup,
+          # no ci:full) runs the Error Feed legs only for the feature's own
+          # paths and global inputs (ci_scope.error_feed_to_rollup).
+          ERROR_FEED_FULL_LABEL: ${{ steps.full.outputs.full }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         # Bootstrap is workflow policy; never execute a candidate loader.
         run: |
           set -euo pipefail
@@ -546,7 +574,7 @@ jobs:
           fi
           tools="$RUNNER_TEMP/e2e-db-tools" records="$RUNNER_TEMP/e2e-db-record"
           mkdir "$tools" "$records"
-          for tool in e2e_db.py db_dump.py fetch_migrated_db.py; do
+          for tool in e2e_db.py db_dump.py fetch_migrated_db.py schema_settings.py; do
             git show "$policy:futureagi/.ci/$tool" > "$tools/$tool" 2> /dev/null || rm -f "$tools/$tool"
           done
           # A base from before these tools: nothing to fetch or restore yet.
