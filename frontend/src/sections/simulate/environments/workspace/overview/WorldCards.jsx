@@ -34,7 +34,9 @@ const MONO = "ui-monospace, Menlo, monospace";
 function RowCount({ rows }) {
   const count = Number(rows) || 0;
   return (
+    // A span: the count also sits inside the starting-data row buttons.
     <Typography
+      component="span"
       sx={{
         typography: "s2",
         fontWeight: count ? 600 : 400,
@@ -323,6 +325,7 @@ export function StartingDataCard({
                   sx={{ color: "text.tertiary", flexShrink: 0 }}
                 />
                 <Typography
+                  component="span"
                   sx={{
                     typography: "s2",
                     fontWeight: 500,
@@ -362,7 +365,7 @@ export function StartingDataCard({
                   disabled={!grid}
                   sx={{
                     ...rowSx,
-                    "&:hover": { bgcolor: "action.hover" },
+                    "&:hover, &.Mui-focusVisible": { bgcolor: "action.hover" },
                   }}
                 >
                   {row}
@@ -384,6 +387,7 @@ export function StartingDataCard({
                 </ButtonBase>
                 <Collapse in={open} timeout={timeout} unmountOnExit>
                   <StartingDataGrid
+                    name={c.name}
                     collection={baseEnvironment[c.name]}
                     schemaColumns={tableColumns?.[c.name]}
                   />
@@ -402,7 +406,7 @@ export function StartingDataCard({
         onEntered={(node) =>
           node.scrollIntoView?.({
             behavior: reduceMotion ? "auto" : "smooth",
-            block: "start",
+            block: "nearest",
           })
         }
         sx={{ scrollMarginTop: 16 }}

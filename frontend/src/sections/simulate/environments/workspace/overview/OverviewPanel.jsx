@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Box,
@@ -162,8 +162,13 @@ export default function OverviewPanel({
   const startingData =
     Boolean(backedWorld) && !isConnectOnly(env) && env.baseEnvironment != null;
   // Each starting-data table's typed columns, as the World tab reads them.
-  const tableColumns = Object.fromEntries(
-    worldTablesOf(env).map((table) => [table.name, table.fields]),
+  // Memoized: the grid re-indexes its rows whenever these change.
+  const tableColumns = useMemo(
+    () =>
+      Object.fromEntries(
+        worldTablesOf(env).map((table) => [table.name, table.fields]),
+      ),
+    [env],
   );
 
   const amendments =

@@ -324,6 +324,12 @@ describe("OverviewPanel", () => {
         screen.getByText("login", { selector: "mark" }),
       ).toBeInTheDocument();
       expect(screen.getByText("1 of 1 match")).toBeInTheDocument();
+      // Next steps across cells in every matching row: "a1" and "add search".
+      await user.clear(search);
+      await user.type(search, "a");
+      expect(await screen.findByText("1 of 2 matches")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Next match" }));
+      expect(screen.getByText("2 of 2 matches")).toBeInTheDocument();
       await user.clear(search);
       await user.type(search, "nothing");
       expect(await screen.findByText("No rows match.")).toBeInTheDocument();

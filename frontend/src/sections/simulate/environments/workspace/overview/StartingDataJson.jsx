@@ -1,7 +1,8 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Box, Stack } from "@mui/material";
+import { lowerSameLength } from "src/components/VoiceDetailDrawerV2/highlightMatches";
 import CodeBlock from "../world/CodeBlock";
 import { OVERVIEW_COPY } from "./overview.constants";
 import { DebouncedSearch, MatchStepper } from "./StartingDataGrid";
@@ -50,13 +51,19 @@ export default function StartingDataJson({ baseEnvironment }) {
       at += line.length + 1;
     }
     return {
-      lower: code.toLowerCase(),
+      lower: lowerSameLength(code),
       lines: split,
       lineStarts: starts,
       widest: split.reduce((max, line) => Math.max(max, line.length), 0),
     };
   }, [code]);
   const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  // A new query starts from its first match, in the same render.
+  const onQuery = useCallback((next) => {
+    setQuery(next);
+    setActive(0);
+  }, []);
   // Where each match starts in the code, in order.
   const matches = useMemo(() => {
     const found = [];
@@ -69,8 +76,6 @@ export default function StartingDataJson({ baseEnvironment }) {
       found.push(i);
     return found;
   }, [lower, query]);
-  const [active, setActive] = useState(0);
-  useEffect(() => setActive(0), [matches]);
   const step = (by) =>
     setActive((at) => (at + by + matches.length) % matches.length);
 
@@ -133,47 +138,54 @@ export default function StartingDataJson({ baseEnvironment }) {
   };
 
   return (
-    <Box sx={{ p: 1.5 }}>
-      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1.5 }}>
+    <Box sx={{ pb: 2.5 }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.5}
+        sx={{ px: 2.5, py: 1 }}
+      >
         <DebouncedSearch
           label={OVERVIEW_COPY.searchJson}
-          onQuery={setQuery}
+          onQuery={onQuery}
           onStep={(by) => matches.length && step(by)}
         />
         {query && (
           <MatchStepper at={active} count={matches.length} onStep={step} />
         )}
       </Stack>
-      <CodeBlock file={OVERVIEW_COPY.startingFile} code={code} bodyRef={body}>
-        {/* Sizes and offsets that change go in style, not sx: each new sx
+      <Box sx={{ px: 2.5 }}>
+        <CodeBlock file={OVERVIEW_COPY.startingFile} code={code} bodyRef={body}>
+          {/* Sizes and offsets that change go in style, not sx: each new sx
             value adds a CSS rule and restyles the whole page. */}
-        <Box
-          component="span"
-          sx={{ display: "block", position: "relative" }}
-          style={{
-            height: virtualizer.getTotalSize(),
-            minWidth: `${widest}ch`,
-          }}
-        >
-          {virtualizer.getVirtualItems().map((item) => (
-            <Box
-              key={item.key}
-              component="span"
-              sx={{
-                display: "block",
-                position: "absolute",
-                top: 0,
-                left: 0,
-                height: LINE_HEIGHT,
-                lineHeight: `${LINE_HEIGHT}px`,
-              }}
-              style={{ transform: `translateY(${item.start}px)` }}
-            >
-              {renderLine(item.index)}
-            </Box>
-          ))}
-        </Box>
-      </CodeBlock>
+          <Box
+            component="span"
+            sx={{ display: "block", position: "relative" }}
+            style={{
+              height: virtualizer.getTotalSize(),
+              minWidth: `${widest}ch`,
+            }}
+          >
+            {virtualizer.getVirtualItems().map((item) => (
+              <Box
+                key={item.key}
+                component="span"
+                sx={{
+                  display: "block",
+                  position: "absolute",
+                  top: 0,
+                  left: 0,
+                  height: LINE_HEIGHT,
+                  lineHeight: `${LINE_HEIGHT}px`,
+                }}
+                style={{ transform: `translateY(${item.start}px)` }}
+              >
+                {renderLine(item.index)}
+              </Box>
+            ))}
+          </Box>
+        </CodeBlock>
+      </Box>
     </Box>
   );
 }

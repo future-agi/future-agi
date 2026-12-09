@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Box,
@@ -24,9 +24,12 @@ import { OVERVIEW_COPY, startingTable } from "./overview.constants";
 
 const SEARCH_DEBOUNCE_MS = 300;
 // Cells are monospace and capped at this many characters, so a longer value is
-// exactly the one the ellipsis cuts. Wide glyphs (CJK, emoji) take two cells.
+// exactly the one the ellipsis cuts.
 const CELL_CHARS = 40;
-const WIDE = /[^\t\n -\u024f\u2000-\u206f]/;
+// CJK and fullwidth glyphs take two cells; emoji already count as two units.
+const WIDE =
+  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/g;
+const displayWidth = (text) => text.length + (text.match(WIDE)?.length ?? 0);
 const GRID_MAX_HEIGHT = 360;
 const ROW_HEIGHT = 33;
 // Cell padding on both sides, so a column fits its longest value.
@@ -77,7 +80,14 @@ DebouncedSearch.propTypes = {
 export function MatchStepper({ at, count, onStep }) {
   return (
     <Stack direction="row" alignItems="center" spacing={0.5}>
-      <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+      <Typography
+        aria-live="polite"
+        sx={{
+          typography: "s3",
+          color: "text.tertiary",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
         {OVERVIEW_COPY.matchAt(at + 1, count)}
       </Typography>
       <IconButton
@@ -119,9 +129,7 @@ function Cell({ column, value, query, onOpen }) {
   };
   if (value == null) return <Typography sx={sx}>—</Typography>;
   const nested = typeof value === "object" && Object.keys(value).length > 0;
-  const fits =
-    text.length <= (WIDE.test(text) ? CELL_CHARS / 2 : CELL_CHARS) &&
-    !text.includes("\n");
+  const fits = displayWidth(text) <= CELL_CHARS && !text.includes("\n");
   const shown = highlightMatches(text, query);
   if (fits && !nested) return <Typography sx={sx}>{shown}</Typography>;
   return (
@@ -133,7 +141,7 @@ function Cell({ column, value, query, onOpen }) {
         display: "block",
         textAlign: "left",
         borderRadius: 0.5,
-        "&:hover": { color: "primary.main" },
+        "&:hover, &.Mui-focusVisible": { color: "primary.main" },
       }}
     >
       {shown}
@@ -148,7 +156,7 @@ Cell.propTypes = {
   onOpen: PropTypes.func.isRequired,
 };
 
-export default function StartingDataGrid({ collection, schemaColumns }) {
+export default function StartingDataGrid({ name, collection, schemaColumns }) {
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const { rows, columns } = useMemo(
     () => startingTable(collection, schemaColumns),
@@ -164,7 +172,7 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
       columns
         .map((c, i) => {
           const text = cellText(row[c.name]);
-          longest[i] = Math.max(longest[i], text.length);
+          longest[i] = Math.max(longest[i], displayWidth(text));
           return text;
         })
         .join("\n")
@@ -176,6 +184,12 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
     };
   }, [rows, columns]);
   const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  // A new query starts from its first match, in the same render.
+  const onQuery = useCallback((next) => {
+    setQuery(next);
+    setActive(0);
+  }, []);
   const shown = useMemo(
     () => (query ? rows.filter((_, i) => haystacks[i].includes(query)) : rows),
     [rows, haystacks, query],
@@ -192,8 +206,6 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
     );
     return found;
   }, [shown, columns, query]);
-  const [active, setActive] = useState(0);
-  useEffect(() => setActive(0), [cells]);
   const step = (by) =>
     setActive((at) => (at + by + cells.length) % cells.length);
   const [activeRow, activeCol] = cells[active] ?? [];
@@ -247,7 +259,7 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
       >
         <DebouncedSearch
           label={OVERVIEW_COPY.searchRows}
-          onQuery={setQuery}
+          onQuery={onQuery}
           onStep={(by) => cells.length && step(by)}
         />
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
@@ -271,6 +283,7 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
         <Table
           stickyHeader
           size="small"
+          aria-label={name}
           // Widths differ per table: style, not sx, so they add no CSS rules.
           style={{
             width: `calc(${widths.reduce((a, w) => a + w, 0)}ch + ${CELL_PAD * widths.length}px)`,
@@ -286,6 +299,8 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
               fontFamily: MONO,
             },
             "& tbody tr:last-of-type td": { borderBottom: 0 },
+            // Marks add no width, so a highlighted value still fits its column.
+            "& mark": { px: 0 },
             "& td[data-active] mark": {
               bgcolor: "warning.main",
               color: "warning.contrastText",
@@ -401,6 +416,7 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
 }
 
 StartingDataGrid.propTypes = {
+  name: PropTypes.string.isRequired,
   collection: PropTypes.oneOfType([PropTypes.array, PropTypes.object])
     .isRequired,
   schemaColumns: PropTypes.arrayOf(
