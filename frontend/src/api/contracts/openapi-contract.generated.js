@@ -148748,6 +148748,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
         },
+        policy_attempted_calls: {
+          title: "Policy attempted calls",
+          type: "integer",
+          minimum: 0,
+          "x-nullable": true,
+        },
+        attempt_id: {
+          title: "Attempt id",
+          type: "string",
+          "x-nullable": true,
+        },
         reward_definition: {
           title: "Reward definition",
           type: "string",

@@ -61,6 +61,12 @@ POLICY_NOT_ROUTED_MESSAGE = (
     "recorded). Ensure your agent reads OPENAI_BASE_URL (and OPENAI_API_KEY) rather than "
     "hardcoding a provider URL or client."
 )
+TRAINER_POLICY_UNREACHABLE = "trainer_policy_unreachable"
+TRAINER_POLICY_UNREACHABLE_MESSAGE = (
+    "The agent routed model calls to the trainer's policy endpoint, but every attempted "
+    "request failed before returning a response. Check that your trainer policy endpoint "
+    "is reachable and healthy."
+)
 # A receipt scored under another definition than ours: its verdict is not our reward.
 REWARD_DEFINITION_MISMATCH = "reward_definition_mismatch"
 _POLICY_SECRET_PREFIX = "rl-policy:"
@@ -265,8 +271,9 @@ def start_run(
     endpoint: dict[str, Any] = {
         "base_url": base_url,
         "secret": secret.name,
-        "url_mode": url_mode,
     }
+    if url_mode and url_mode != "header":
+        endpoint["url_mode"] = url_mode
     if model is not None:
         endpoint["model"] = model
     try:
@@ -343,11 +350,18 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
     runtime = run.payload.get("runtime") or {}
     lock = _locked(run)
     cancel_reason = run.cancel_reason or None
-    error = (
-        {"code": POLICY_NOT_ROUTED, "message": POLICY_NOT_ROUTED_MESSAGE}
-        if cancel_reason == POLICY_NOT_ROUTED
-        else None
-    )
+    if cancel_reason == POLICY_NOT_ROUTED:
+        error: dict[str, str] | None = {
+            "code": POLICY_NOT_ROUTED,
+            "message": POLICY_NOT_ROUTED_MESSAGE,
+        }
+    elif cancel_reason == TRAINER_POLICY_UNREACHABLE:
+        error = {
+            "code": TRAINER_POLICY_UNREACHABLE,
+            "message": TRAINER_POLICY_UNREACHABLE_MESSAGE,
+        }
+    else:
+        error = None
     policy_meta = metadata["policy_endpoint"]
     declared_model = (
         policy_meta.get("model")
@@ -554,20 +568,12 @@ def _episode(
         and raw_attempt >= 1
         else None
     )
-    raw_platform_attempt = getattr(receipt, "attempt_number", None)
-    platform_attempt = (
-        raw_platform_attempt
-        if isinstance(raw_platform_attempt, int)
-        and not isinstance(raw_platform_attempt, bool)
-        and raw_platform_attempt >= 1
+    raw_call_attempt_id = call.get("attempt_id")
+    attempt_id: str | None = (
+        raw_call_attempt_id.strip()
+        if isinstance(raw_call_attempt_id, str) and raw_call_attempt_id.strip()
         else None
     )
-    if platform_attempt is not None and attempt_number is not None:
-        attempt_id: str | None = f"{platform_attempt}.{attempt_number}"
-    elif getattr(receipt, "attempt_id", None) is not None:
-        attempt_id = str(receipt.attempt_id)
-    else:
-        attempt_id = None
     policy_calls = call.get("policy_calls")
     reward_definition = call.get("reward_definition")
     value, code = reward(receipt.status, policy_calls, reward_definition)
@@ -733,11 +739,13 @@ def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
 
 def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | None:
     """Cancel a Path B run early when its first finished non-platform-failed episodes record
-    zero policy calls or ``policy_bypassed``."""
+    zero policy calls: ``policy_not_routed`` if no calls were attempted, or
+    ``trainer_policy_unreachable`` if calls were attempted but every one failed."""
     from simulate.models import HostedHarnessReceipt
     from simulate.services.hosted_harness import (
         PLATFORM_FAILURE_DOMAINS,
         RL_POLICY_NOT_ROUTED_REASON,
+        RL_TRAINER_UNREACHABLE_REASON,
         request_cancellation,
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
@@ -766,6 +774,10 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
         for _status, body, _failure in finished_episodes
     ):
         return None
+    total_attempted = sum(
+        int((body.get("call") or {}).get("policy_attempted_calls") or 0)
+        for _status, body, _failure in finished_episodes
+    )
     has_explicit_bypass = any(
         failure.get("code") == "policy_bypassed"
         for _status, _body, failure in finished_episodes
@@ -774,7 +786,12 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
     threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
     if len(finished_episodes) < threshold:
         return None
-    cancelled = request_cancellation(run, RL_POLICY_NOT_ROUTED_REASON)
+    reason = (
+        RL_TRAINER_UNREACHABLE_REASON
+        if total_attempted > 0
+        else RL_POLICY_NOT_ROUTED_REASON
+    )
+    cancelled = request_cancellation(run, reason)
     if cancelled.state not in TERMINAL_JOB_STATES:
         try:
             cancel_hosted_harness_gateway_workflow(str(cancelled.id))
@@ -947,6 +964,8 @@ __all__ = [
     "POLICY_NOT_CALLED",
     "POLICY_NOT_ROUTED",
     "POLICY_NOT_ROUTED_MESSAGE",
+    "TRAINER_POLICY_UNREACHABLE",
+    "TRAINER_POLICY_UNREACHABLE_MESSAGE",
     "POLICY_SECRET_ALIAS",
     "POLICY_SECRET_PURPOSE",
     "REWARD_DEFINITION",

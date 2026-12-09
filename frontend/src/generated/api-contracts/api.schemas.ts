@@ -41548,6 +41548,9 @@ export interface HarnessCallApi {
   duplicate_commits?: number;
   /** @minimum 0 */
   policy_calls?: number;
+  /** @minimum 0 */
+  policy_attempted_calls?: number;
+  attempt_id?: string;
   /**
    * @minLength 1
    * @maxLength 128

@@ -10,6 +10,7 @@ from simulate.models import (
     CallTranscript,
     HarnessLockedVersion,
     HarnessLockedVersionMember,
+    HostedHarnessAttempt,
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessSecret,
@@ -1073,7 +1074,7 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
     job = json.loads(document)
     assert job["metadata"]["policy_endpoint"] == {
         "base_url": POLICY["base_url"],
-        "url_mode": "header",
+        "rl_attempt": 1,
     }
     assert job["agent"]["secret_refs"][rl_runs.POLICY_SECRET_ALIAS] == {
         "manager": "platform-config",
@@ -1128,6 +1129,7 @@ def test_policy_url_mode_path_persists_and_forwards_through_launch(
     assert job["metadata"]["policy_endpoint"] == {
         "base_url": POLICY["base_url"],
         "url_mode": "path",
+        "rl_attempt": 1,
     }
 
 
@@ -1509,8 +1511,8 @@ def test_episodes_query_filters_pagination_and_include_tool_calls(trainer, finis
 def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egress(
     trainer, chat_agent, started, settings, monkeypatch
 ):
-    """B1(a): Path B leaves target_provider model keys out of secrets.json and stops granting
-    the agent process simulator-only provider/gateway/Vertex hosts in egress_allowed_hosts."""
+    """B5: Path B leaves exact model-provider keys and declared target_provider keys out of
+    secrets.json while preserving AWS, ADC/GCP project, HF_TOKEN, and *_GATEWAY_* tool vars."""
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
     from simulate.tests.test_hosted_harness_gateway import _Daytona
 
@@ -1522,10 +1524,22 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
             "endpoint": "https://agent.example.com",
             "visibility": "public",
         },
+        "agent": {
+            **(run.payload.get("agent") or {}),
+            "secret_refs": {
+                "CUSTOM_LLM_SECRET": {
+                    "manager": "vault",
+                    "key": "custom",
+                    "purpose": "target_provider",
+                }
+            },
+        },
         "security": {
             **(run.payload.get("security") or {}),
             "allowed_egress_domains": [
                 "crm.example.test",
+                "tools.example.test",
+                "embed.example.test",
                 "aiplatform.googleapis.com",
                 "gateway.example.test",
             ],
@@ -1537,9 +1551,28 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
         "resolve",
         lambda self, job: {
             "GEMINI_API_KEY": "secret-gemini",
-            "GOOGLE_APPLICATION_CREDENTIALS_JSON": '{"type":"service_account"}',
+            "GOOGLE_GENAI_API_KEY": "secret-genai",
+            "GOOGLE_API_KEY": "secret-google",
             "OPENAI_API_KEY": "secret-openai",
+            "ANTHROPIC_API_KEY": "secret-anthropic",
+            "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
+            "VERTEX_API_KEY": "secret-vertex",
             "AGENTCC_API_KEY": "secret-agentcc",
+            "LITELLM_API_KEY": "secret-litellm",
+            "CUSTOM_LLM_SECRET": "secret-custom-llm",
+            "AWS_ACCESS_KEY_ID": "akia-customer",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret-customer",
+            "GOOGLE_APPLICATION_CREDENTIALS": "/run/creds/gcp.json",
+            "GOOGLE_CLOUD_PROJECT": "customer-bq-project",
+            "HF_TOKEN": "hf-customer-token",
+            "PAYMENT_GATEWAY_API_KEY": "pay-key",
+            "PAYMENT_GATEWAY_SECRET": "pay-secret",
+            "SMS_GATEWAY_TOKEN": "sms-token",
+            "TOOLS_GATEWAY_URL": "https://tools.example.test",
+            "STRIPE_GATEWAY_URL": "https://api.stripe.com",
+            "EMBEDDING_MODEL_URL": "https://embed.example.test",
+            "MODEL_VERSION": "v2",
+            "API_GATEWAY_REGION": "us-east-1",
             "CRM_API_KEY": "secret-crm",
             "CRM_BASE_URL": "https://crm.example.test",
         },
@@ -1564,13 +1597,35 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
     uploads = client.sandbox.fs.uploads
     secrets = json.loads(uploads["/run/futureagi/secrets.json"])
     assert secrets[rl_runs.POLICY_SECRET_ALIAS] == KEY
-    assert secrets["CRM_API_KEY"] == "secret-crm"
-    assert secrets["CRM_BASE_URL"] == "https://crm.example.test"
+    for kept_key, kept_val in {
+        "AWS_ACCESS_KEY_ID": "akia-customer",
+        "AWS_SECRET_ACCESS_KEY": "aws-secret-customer",
+        "GOOGLE_APPLICATION_CREDENTIALS": "/run/creds/gcp.json",
+        "GOOGLE_CLOUD_PROJECT": "customer-bq-project",
+        "HF_TOKEN": "hf-customer-token",
+        "PAYMENT_GATEWAY_API_KEY": "pay-key",
+        "PAYMENT_GATEWAY_SECRET": "pay-secret",
+        "SMS_GATEWAY_TOKEN": "sms-token",
+        "TOOLS_GATEWAY_URL": "https://tools.example.test",
+        "STRIPE_GATEWAY_URL": "https://api.stripe.com",
+        "EMBEDDING_MODEL_URL": "https://embed.example.test",
+        "MODEL_VERSION": "v2",
+        "API_GATEWAY_REGION": "us-east-1",
+        "CRM_API_KEY": "secret-crm",
+        "CRM_BASE_URL": "https://crm.example.test",
+    }.items():
+        assert secrets[kept_key] == kept_val
     for stripped in (
         "GEMINI_API_KEY",
-        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        "GOOGLE_GENAI_API_KEY",
+        "GOOGLE_API_KEY",
         "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_BASE_URL",
+        "VERTEX_API_KEY",
         "AGENTCC_API_KEY",
+        "LITELLM_API_KEY",
+        "CUSTOM_LLM_SECRET",
     ):
         assert stripped not in secrets
 
@@ -1578,7 +1633,8 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
     assert sim_secrets["AGENTCC_BASE_URL"] == "https://gateway.example.test"
     assert sim_secrets["AGENTCC_API_KEY"] == "sim-agentcc"
 
-    # Sandbox firewall keeps simulator hosts; agent egress_allowed_hosts drops them.
+    # Sandbox firewall keeps simulator hosts; agent egress_allowed_hosts drops them
+    # while keeping customer tool hosts.
     sandbox_allowed = set(client.params.allowed_domains)
     assert "gateway.example.test" in sandbox_allowed
     assert "aiplatform.googleapis.com" in sandbox_allowed
@@ -1587,6 +1643,8 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
     agent_allowed = set(job["metadata"]["egress_allowed_hosts"])
     assert "trainer.example.com" in agent_allowed
     assert "crm.example.test" in agent_allowed
+    assert "tools.example.test" in agent_allowed
+    assert "embed.example.test" in agent_allowed
     assert "gateway.example.test" not in agent_allowed
     assert "aiplatform.googleapis.com" not in agent_allowed
     assert "oauth2.googleapis.com" not in agent_allowed
@@ -1733,11 +1791,137 @@ def test_fail_fast_triggers_immediately_on_policy_bypassed_code(
     assert cancelled_workflows == [str(run.id)]
 
 
-def test_gateway_launch_forwards_attempt_offset_for_platform_replay(
+def test_fail_fast_cancels_with_trainer_policy_unreachable_when_attempted_nonzero(
+    trainer, chat_agent, started, monkeypatch
+):
+    """B6: When policy_attempted_calls > 0 and policy_calls == 0 across first finished
+    episodes, cancel with trainer_policy_unreachable (blaming trainer, not agent)."""
+    from simulate.services.hosted_harness_ingestion import (
+        canonical_digest,
+        ingest_result_receipt,
+    )
+
+    cancelled_workflows = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        lambda job_id: cancelled_workflows.append(job_id),
+    )
+
+    run_id = _start(
+        trainer, {"trials": 2, "task_specs": _train_tasks(chat_agent)[:2]}
+    ).json()["run_id"]
+    run = HostedHarnessJob.no_workspace_objects.get(id=run_id)
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    executions = list(run.scenario_executions.order_by("trial_index", "id"))
+
+    for execution in executions[:2]:
+        body = {
+            "schema_version": "futureagi.harness-result.v1",
+            "job_id": str(run.id),
+            "attempt_id": str(attempt.id),
+            "attempt_number": attempt.attempt_number,
+            "scenario_key": execution.execution_key,
+            "scenario_id": str(execution.source_scenario.scenario_id),
+            "scenario_attempt": 1,
+            "execution_key": execution.execution_key,
+            "trial_index": execution.trial_index,
+            "status": "errored",
+            "sub_goals": [],
+            "evaluations": [],
+            "call": {
+                "started_at": "2026-12-01T00:00:00.000Z",
+                "ended_at": "2026-12-01T00:00:05.000Z",
+                "duration_ms": 5000,
+                "turns": 1,
+                "transcript_artifact": None,
+                "recording_artifacts": [],
+                "policy_calls": 0,
+                "policy_attempted_calls": 2,
+            },
+            "failure": {
+                "domain": "agent",
+                "code": "trainer_error",
+                "message": "trainer returned 503",
+            },
+        }
+        body["digest"] = canonical_digest(body)
+        ingest_result_receipt(attempt, body, replay_usage=False)
+
+    run.refresh_from_db()
+    assert run.cancel_reason == "trainer_policy_unreachable"
+    assert cancelled_workflows == [str(run.id)]
+    ep_resp = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()
+    assert ep_resp["cancel_reason"] == "trainer_policy_unreachable"
+    assert ep_resp["error"]["code"] == "trainer_policy_unreachable"
+
+
+def test_fail_fast_does_not_cancel_on_partial_trainer_failure(
+    trainer, chat_agent, started, monkeypatch
+):
+    """Partial failure where at least 1 call succeeded (policy_calls > 0) must never cancel."""
+    from simulate.services.hosted_harness_ingestion import (
+        canonical_digest,
+        ingest_result_receipt,
+    )
+
+    cancelled_workflows = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        lambda job_id: cancelled_workflows.append(job_id),
+    )
+
+    run_id = _start(
+        trainer, {"trials": 2, "task_specs": _train_tasks(chat_agent)[:2]}
+    ).json()["run_id"]
+    run = HostedHarnessJob.no_workspace_objects.get(id=run_id)
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    executions = list(run.scenario_executions.order_by("trial_index", "id"))
+
+    for idx, (policy_calls, attempted_calls) in enumerate([(0, 2), (1, 2)]):
+        execution = executions[idx]
+        body = {
+            "schema_version": "futureagi.harness-result.v1",
+            "job_id": str(run.id),
+            "attempt_id": str(attempt.id),
+            "attempt_number": attempt.attempt_number,
+            "scenario_key": execution.execution_key,
+            "scenario_id": str(execution.source_scenario.scenario_id),
+            "scenario_attempt": 1,
+            "execution_key": execution.execution_key,
+            "trial_index": execution.trial_index,
+            "status": "passed" if policy_calls else "errored",
+            "sub_goals": [],
+            "evaluations": [],
+            "call": {
+                "started_at": "2026-12-01T00:00:00.000Z",
+                "ended_at": "2026-12-01T00:00:05.000Z",
+                "duration_ms": 5000,
+                "turns": 1,
+                "transcript_artifact": None,
+                "recording_artifacts": [],
+                "policy_calls": policy_calls,
+                "policy_attempted_calls": attempted_calls,
+            },
+            "failure": None,
+        }
+        body["digest"] = canonical_digest(body)
+        ingest_result_receipt(attempt, body, replay_usage=False)
+
+    run.refresh_from_db()
+    assert run.cancel_reason is None
+    assert cancelled_workflows == []
+
+
+def test_gateway_launch_forwards_rl_attempt_for_lost_attempt_replay(
     trainer, chat_agent, started, settings, monkeypatch
 ):
-    """B3: gateway.launch passes attempt_offset = attempt_number - 1 in job.json metadata
-    and FI_HARNESS_ATTEMPT_OFFSET in the entrypoint environment."""
+    """RL runs send 1-based rl_attempt (incremented on lost-attempt replay) without
+    attempt_offset/FI_HARNESS_ATTEMPT_OFFSET, and preserve call.attempt_id."""
+    from simulate.services.hosted_harness import executions_without_result
+    from simulate.services.hosted_harness_ingestion import (
+        canonical_digest,
+        ingest_result_receipt,
+    )
     from simulate.tests.test_hosted_harness_gateway import _Daytona
 
     run = HostedHarnessJob.no_workspace_objects.get(id=_start(trainer).json()["run_id"])
@@ -1758,7 +1942,6 @@ def test_gateway_launch_forwards_attempt_offset_for_platform_replay(
         },
     )
 
-    # First launch: attempt_number=1 -> attempt_offset=0.
     client1 = _Daytona()
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = client1
@@ -1767,21 +1950,21 @@ def test_gateway_launch_forwards_attempt_offset_for_platform_replay(
     gateway.launch(run, endpoint_base_url="https://platform.example.com")
 
     job1 = json.loads(client1.sandbox.fs.uploads["/work/job.json"])
-    assert job1["metadata"]["attempt_offset"] == 0
-    assert job1["metadata"]["infra_attempt"] == 1
-    assert job1["metadata"]["platform_attempt"] == 1
-    assert job1["metadata"]["attempt_id"]
-    assert (
-        client1.sandbox.process.session_request.env["FI_HARNESS_ATTEMPT_OFFSET"] == "0"
+    assert job1["metadata"]["rl_attempt"] == 1
+    assert job1["metadata"]["policy_endpoint"]["rl_attempt"] == 1
+    assert "attempt_offset" not in job1["metadata"]
+    assert "infra_attempt" not in job1["metadata"]
+    assert "platform_attempt" not in job1["metadata"]
+    assert "FI_HARNESS_ATTEMPT_OFFSET" not in (
+        client1.sandbox.process.session_request.env or {}
     )
 
-    # Simulate platform replay: mark attempt 1 lost with PLATFORM_FAILURE_DOMAINS so
-    # executions_without_result selects it and register_attempt issues attempt 2.
-    from simulate.services.hosted_harness import executions_without_result
-
+    # Platform lost-attempt replay on the SAME call_execution_id: attempt1 fails with
+    # PLATFORM_FAILURE_DOMAINS -> executions_without_result selects it -> attempt2 launched.
     attempt1 = run.attempts.get(attempt_number=1)
     execution = run.scenario_executions.first()
     assert execution is not None
+    original_call_execution_id = execution.call_execution_id
     _receipt(
         run,
         attempt1,
@@ -1803,34 +1986,120 @@ def test_gateway_launch_forwards_attempt_offset_for_platform_replay(
     gateway.launch(run, endpoint_base_url="https://platform.example.com")
 
     job2 = json.loads(client2.sandbox.fs.uploads["/work/job.json"])
-    assert job2["metadata"]["attempt_offset"] == 1
-    assert job2["metadata"]["infra_attempt"] == 2
-    assert job2["metadata"]["platform_attempt"] == 2
-    assert job2["metadata"]["attempt_id"] != job1["metadata"]["attempt_id"]
-    assert (
-        client2.sandbox.process.session_request.env["FI_HARNESS_ATTEMPT_OFFSET"] == "1"
-    )
+    assert job2["metadata"]["rl_attempt"] == 2
+    assert job2["metadata"]["policy_endpoint"]["rl_attempt"] == 2
+    assert "attempt_offset" not in job2["metadata"]
 
     attempt2 = run.attempts.get(attempt_number=2)
-    receipt = execution.receipt
-    receipt.attempt = attempt2
-    receipt.attempt_number = attempt2.attempt_number
-    receipt.status = "passed"
-    receipt.body = {
-        **(receipt.body or {}),
+    HostedHarnessReceipt._base_manager.filter(execution=execution).delete()
+    execution.refresh_from_db()
+    body = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(run.id),
         "attempt_id": str(attempt2.id),
         "attempt_number": attempt2.attempt_number,
-        "status": "passed",
+        "scenario_key": execution.execution_key,
+        "scenario_id": str(execution.source_scenario.scenario_id),
         "scenario_attempt": 1,
+        "execution_key": execution.execution_key,
+        "trial_index": execution.trial_index,
+        "status": "passed",
+        "sub_goals": [],
+        "evaluations": [],
+        "call": {
+            "started_at": "2026-12-01T00:00:00.000Z",
+            "ended_at": "2026-12-01T00:00:05.000Z",
+            "duration_ms": 5000,
+            "turns": 1,
+            "transcript_artifact": None,
+            "recording_artifacts": [],
+            "attempt_id": "2.1",
+            "policy_calls": 2,
+            "policy_attempted_calls": 2,
+        },
         "failure": None,
-        "call": {"policy_calls": 2},
     }
-    receipt.save()
+    body["digest"] = canonical_digest(body)
+    ingest_result_receipt(attempt2, body, replay_usage=False)
     execution.refresh_from_db()
+    assert execution.call_execution_id == original_call_execution_id
     ep2 = rl_runs._episode(run, execution)
     assert ep2["finished"] is True
     assert ep2["attempt_number"] == 1
     assert ep2["attempt_id"] == "2.1"
+
+
+def test_old_receipts_and_non_rl_backfill_degrade_safely(
+    trainer, chat_agent, started, monkeypatch
+):
+    """Old receipts without call.attempt_id show attempt_id=None (null in JSON),
+    and non-RL backfill keeps scenario_attempt=1."""
+    from simulate.services.hosted_harness_ingestion import (
+        _backfill_missing_receipts,
+        canonical_digest,
+        ingest_result_receipt,
+    )
+
+    run_id = _start(
+        trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
+    ).json()["run_id"]
+    run = HostedHarnessJob.no_workspace_objects.get(id=run_id)
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    execution = run.scenario_executions.first()
+    assert execution is not None
+
+    # Old ALK + New Platform: no attempt_id or policy_attempted_calls in call.
+    old_body = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(run.id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "scenario_key": execution.execution_key,
+        "scenario_id": str(execution.source_scenario.scenario_id),
+        "scenario_attempt": 1,
+        "execution_key": execution.execution_key,
+        "trial_index": execution.trial_index,
+        "status": "passed",
+        "sub_goals": [],
+        "evaluations": [],
+        "call": {
+            "started_at": "2026-12-01T00:00:00.000Z",
+            "ended_at": "2026-12-01T00:00:05.000Z",
+            "duration_ms": 5000,
+            "turns": 1,
+            "transcript_artifact": None,
+            "recording_artifacts": [],
+            "policy_calls": 1,
+        },
+        "failure": None,
+    }
+    old_body["digest"] = canonical_digest(old_body)
+    ingest_result_receipt(attempt, old_body, replay_usage=False)
+    ep_resp = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()
+    assert ep_resp["episodes"][0]["attempt_id"] is None
+
+    # Non-RL backfill on attempt_number=2 keeps scenario_attempt=1.
+    non_rl_job, _ = create_selected_harness_run(
+        run.environment,
+        scenario_keys=[execution.source_scenario.scenario_key],
+        split="train",
+        trials=1,
+        idempotency_key=f"non-rl:{uuid.uuid4()}",
+    )
+    attempt2 = register_attempt(
+        non_rl_job.id, endpoint_base_url="https://p.example"
+    ).attempt
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt2.id).update(
+        attempt_number=2
+    )
+    attempt2.refresh_from_db()
+    non_rl_exec = non_rl_job.scenario_executions.first()
+    assert non_rl_exec is not None
+    _backfill_missing_receipts(attempt2)
+    backfilled = HostedHarnessReceipt.no_workspace_objects.get(
+        job=non_rl_job, execution=non_rl_exec
+    )
+    assert backfilled.body["scenario_attempt"] == 1
 
 
 def test_start_run_sets_parallelism_bounded_by_slots_org_cap_and_episodes(

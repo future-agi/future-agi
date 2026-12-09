@@ -99816,6 +99816,8 @@ export const simulateApiHarnessAttemptsResultsBodyCallDuplicateCommitsMin = 0;
 
 export const simulateApiHarnessAttemptsResultsBodyCallPolicyCallsMin = 0;
 
+export const simulateApiHarnessAttemptsResultsBodyCallPolicyAttemptedCallsMin = 0;
+
 export const simulateApiHarnessAttemptsResultsBodyCallRewardDefinitionMax = 128;
 
 export const simulateApiHarnessAttemptsResultsBodyFailureStageMax = 64;
@@ -100020,6 +100022,11 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       .number()
       .min(simulateApiHarnessAttemptsResultsBodyCallPolicyCallsMin)
       .optional(),
+    policy_attempted_calls: zod
+      .number()
+      .min(simulateApiHarnessAttemptsResultsBodyCallPolicyAttemptedCallsMin)
+      .optional(),
+    attempt_id: zod.string().optional(),
     reward_definition: zod
       .string()
       .min(1)

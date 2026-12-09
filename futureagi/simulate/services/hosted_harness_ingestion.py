@@ -2375,7 +2375,7 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             "attempt_number": attempt.attempt_number,
             "scenario_key": scenario_key,
             "scenario_id": str(registration.scenario_id),
-            "scenario_attempt": max(int(attempt.attempt_number or 1), 1),
+            "scenario_attempt": 1,
             "world_index": None,
             "status": status,
             "sub_goals": [],

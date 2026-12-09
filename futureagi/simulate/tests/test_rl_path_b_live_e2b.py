@@ -42,9 +42,11 @@ from simulate.services.harness_versioning.backfill import backfill_environment
 from simulate.services.harness_versioning.locked_versions import lock_version
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
+    _source_object_key,
     authoring_content_digest,
     store_source_archive,
 )
+from simulate.tests.harness_validation import prove_pair
 from simulate.tests.test_harness_amend_archive import _run_environment
 from simulate.tests.test_harness_versioning_backfill import (
     _agent_version,
@@ -341,8 +343,25 @@ def _wait_for_tunnel_url(
 
 
 @pytest.fixture
-def storage():
-    """Use the real configured object storage client instead of conftest's in-memory fake."""
+def storage(settings, monkeypatch):
+    """Pin live storage to MinIO/local or an explicit scratch bucket, skipping otherwise."""
+    backend = os.environ.get("STORAGE_BACKEND", "s3").strip().lower()
+    scratch_bucket = os.environ.get("RL_LIVE_SCRATCH_BUCKET", "").strip()
+    if scratch_bucket:
+        settings.UPLOAD_BUCKET_NAME = scratch_bucket
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.UPLOAD_BUCKET_NAME",
+            scratch_bucket,
+        )
+        monkeypatch.setattr(
+            "simulate.services.harness_versioning.archives.UPLOAD_BUCKET_NAME",
+            scratch_bucket,
+        )
+    elif backend not in {"minio", "local"}:
+        pytest.skip(
+            "Set STORAGE_BACKEND=minio|local or RL_LIVE_SCRATCH_BUCKET to run live "
+            "storage tests safely."
+        )
     return get_storage_client()
 
 
@@ -401,7 +420,7 @@ def path_b_runner(monkeypatch):
     return cancel_events, threads
 
 
-def _create_source_chat_lock(user, workspace) -> HarnessLockedVersion:
+def _create_source_chat_lock(user, workspace) -> tuple[HarnessLockedVersion, list[str]]:
     environment = _run_environment(user, workspace, "path-b-live")
     environment.refresh_from_db()
     body = _authoring()
@@ -432,6 +451,7 @@ def _create_source_chat_lock(user, workspace) -> HarnessLockedVersion:
     for version in (lock.environment_version, lock.suite_version):
         version.hash_kind = HashKind.TREE_V1
         version.save(update_fields=["hash_kind"])
+    prove_pair(environment, lock.environment_version, lock.suite_version)
 
     stored = store_source_archive(
         workspace.organization,
@@ -448,7 +468,12 @@ def _create_source_chat_lock(user, workspace) -> HarnessLockedVersion:
         {"kind": "contract", "data": {"modality": "text"}},
     ]
     environment.save(update_fields=["payload", "stage_outputs", "updated_at"])
-    return lock
+    uploaded_keys = [
+        authoring_key,
+        suite.archive_object_key,
+        _source_object_key(workspace.organization_id, stored["source_id"]),
+    ]
+    return lock, uploaded_keys
 
 
 def _cleanup_live_resources(run_ids: list[str]) -> None:
@@ -481,7 +506,7 @@ def test_path_b_live_e2b_roundtrip_and_cancel(
     settings.HARNESS_VERSIONING_ENABLED = True
     settings.ALK_PROCESS_ISOLATION = "required"
 
-    lock = _create_source_chat_lock(user, workspace)
+    lock, uploaded_keys = _create_source_chat_lock(user, workspace)
     env_name = environment_name(lock.environment)
     key = _key(workspace.organization, workspace, user, "rl_trainer")
     client = _Client()
@@ -627,6 +652,11 @@ def test_path_b_live_e2b_roundtrip_and_cancel(
         mock_server.stop()
         slow_server.stop()
         _cleanup_live_resources(run_ids)
+        for object_key in uploaded_keys:
+            try:
+                storage.remove_object(settings.UPLOAD_BUCKET_NAME, object_key)
+            except Exception:
+                pass
         assert (
             HostedHarnessAttempt.no_workspace_objects.filter(
                 job_id__in=run_ids, cleanup_verified_at__isnull=True

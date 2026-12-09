@@ -3023,36 +3023,59 @@ _MODEL_BASE_URL_ALIAS = re.compile(
     r"|GROQ|COHERE|DEEPSEEK|OPENROUTER|LITELLM|TOGETHER|FIREWORKS|XAI|PERPLEXITY)"
     r"_(?:API_)?(?:BASE_URL|BASE|ENDPOINT|URL|HOST)"
 )
-_MODEL_SECRET_ALIAS = re.compile(
-    r"^(?:[A-Z0-9]+_)*(?:OPENAI|AZURE_OPENAI|ANTHROPIC|LLM|MODEL|GATEWAY|AGENTCC|GEMINI"
-    r"|GOOGLE_GENAI|MISTRAL|GROQ|COHERE|DEEPSEEK|OPENROUTER|LITELLM|TOGETHER|FIREWORKS"
-    r"|XAI|PERPLEXITY|BEDROCK|VERTEX|VERTEXAI)"
-    r"_(?:API_)?(?:KEY|TOKEN|SECRET|BASE_URL|BASE|ENDPOINT|URL|HOST|VERSION|PROJECT|REGION"
-    r"|LOCATION|ORG_ID|ORGANIZATION)$"
-)
 _EXACT_MODEL_SECRET_ALIASES = frozenset(
     {
         *AGENTCC_BASE_ALIASES,
+        "AGENTCC_API_KEY",
         *OPENAI_BASE_ALIASES,
+        "OPENAI_API_KEY",
+        "OPENAI_ORG_ID",
+        "OPENAI_ORGANIZATION",
+        "OPENAI_PROJECT",
+        "AZURE_OPENAI_API_KEY",
+        "AZURE_OPENAI_ENDPOINT",
+        "AZURE_OPENAI_BASE_URL",
+        "AZURE_OPENAI_API_BASE",
         *ANTHROPIC_BASE_ALIASES,
+        "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_GENAI_API_KEY",
         "GOOGLE_API_KEY",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
-        "GOOGLE_CLOUD_PROJECT",
+        "VERTEX_API_KEY",
+        "VERTEX_PROJECT",
+        "VERTEX_LOCATION",
+        "VERTEXAI_API_KEY",
+        "VERTEXAI_PROJECT",
+        "VERTEXAI_LOCATION",
         "GOOGLE_CLOUD_LOCATION",
         "CLOUD_ML_REGION",
         "GOOGLE_GENAI_USE_VERTEXAI",
+        "LITELLM_API_KEY",
+        "LITELLM_BASE_URL",
+        "LITELLM_PROXY_API_KEY",
+        "LITELLM_PROXY_URL",
+        "LLM_API_KEY",
+        "LLM_BASE_URL",
     }
 )
 
 
-def _is_target_model_secret(alias: str) -> bool:
-    """True when ``alias`` is a customer-supplied model key, endpoint URL, or Vertex/ADC
-    credential that must not reach the agent on a Path B (trainer-policy) run."""
-    upper = str(alias).upper()
-    return upper in _EXACT_MODEL_SECRET_ALIASES or bool(
-        _MODEL_SECRET_ALIAS.fullmatch(upper)
+def _target_provider_secret_aliases(payload: Mapping[str, Any]) -> frozenset[str]:
+    refs = (payload.get("agent") or {}).get("secret_refs") or {}
+    return frozenset(
+        str(alias).upper()
+        for alias, ref in refs.items()
+        if isinstance(ref, Mapping) and ref.get("purpose") == "target_provider"
     )
+
+
+def _is_target_model_secret(
+    alias: str, *, target_provider_aliases: frozenset[str] = frozenset()
+) -> bool:
+    """True when ``alias`` is an exact model-provider credential or explicitly declared
+    with ``purpose == 'target_provider'`` that must not reach the agent on a Path B run."""
+    upper = str(alias).upper()
+    return upper in _EXACT_MODEL_SECRET_ALIASES or upper in target_provider_aliases
 
 
 def _model_hosts(
@@ -3195,7 +3218,9 @@ def _with_policy_endpoint(
 
     document = dict(payload)
     metadata = dict(document.get("metadata") or {})
-    endpoint: dict[str, Any] = {"base_url": base_url, "url_mode": url_mode}
+    endpoint: dict[str, Any] = {"base_url": base_url}
+    if url_mode and url_mode != "header":
+        endpoint["url_mode"] = url_mode
     if model:
         endpoint["model"] = model
     metadata["policy_endpoint"] = endpoint
@@ -4598,12 +4623,13 @@ class HostedHarnessGateway:
             if gateway_host:
                 simulator_hosts.add(gateway_host)
             needed = simulator_hosts | {policy_host, platform_host}
+            target_provider_aliases = _target_provider_secret_aliases(payload)
             model_secrets = {
                 name: value
                 for name, value in secrets_map.items()
-                if not str(name).upper().endswith("_BASE_URL")
-                or str(name).upper().removeprefix("SIMULATOR_") in AGENTCC_BASE_ALIASES
-                or _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+                if _is_target_model_secret(
+                    name, target_provider_aliases=target_provider_aliases
+                )
             }
             allowed_domains -= _provider_egress_domains(model_secrets) - needed
             if policy_host:
@@ -4614,7 +4640,10 @@ class HostedHarnessGateway:
             secrets_map = {
                 name: value
                 for name, value in secrets_map.items()
-                if name == POLICY_SECRET_ALIAS or not _is_target_model_secret(name)
+                if name == POLICY_SECRET_ALIAS
+                or not _is_target_model_secret(
+                    name, target_provider_aliases=target_provider_aliases
+                )
             }
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
@@ -4707,15 +4736,14 @@ class HostedHarnessGateway:
         # The document was built before registration, which may have dropped calls whose
         # results landed after cleanup: the guest is sent only what is left.
         dispatch_payload = scope_dispatch_to_registered(dispatch_payload, attempt.job)
-        platform_attempt = int(attempt.attempt_number or 1)
-        attempt_offset = max(platform_attempt - 1, 0)
-        dispatch_payload["metadata"] = {
-            **(dispatch_payload.get("metadata") or {}),
-            "attempt_offset": attempt_offset,
-            "infra_attempt": platform_attempt,
-            "platform_attempt": platform_attempt,
-            "attempt_id": str(attempt.id),
-        }
+        if policy is not None:
+            rl_attempt = int(attempt.attempt_number or 1)
+            metadata = dict(dispatch_payload.get("metadata") or {})
+            policy_endpoint = dict(metadata.get("policy_endpoint") or {})
+            policy_endpoint["rl_attempt"] = rl_attempt
+            metadata["policy_endpoint"] = policy_endpoint
+            metadata["rl_attempt"] = rl_attempt
+            dispatch_payload["metadata"] = metadata
         if design is not None:
             dispatch_payload["metadata"] = design.guest_metadata(
                 dispatch_payload["metadata"], attempt.id
@@ -4967,7 +4995,6 @@ class HostedHarnessGateway:
                 }
             }
             authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
-            authoring_exports["FI_HARNESS_ATTEMPT_OFFSET"] = str(attempt_offset)
             # The control processes (build and adaptation) otherwise wait ALK's own 55-minute
             # default, not the authoring budget this deployment sized the sandbox for.
             authoring_exports["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] = str(
