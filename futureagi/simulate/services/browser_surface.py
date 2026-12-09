@@ -366,6 +366,9 @@ def _validate_remote_browser(raw: Any, errors: dict[str, str]) -> None:
             errors["remote_browser"] = "endpoint is required for remote_cdp"
             return
     else:
+        if provider == RemoteBrowserProvider.BROWSERBASE:
+            errors["remote_browser"] = "endpoint is not permitted for browserbase"
+            return
         _, endpoint_err = validate_remote_browser_endpoint(raw_endpoint)
         if endpoint_err is not None:
             errors["remote_browser"] = endpoint_err

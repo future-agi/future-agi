@@ -2834,7 +2834,19 @@ def resolve_platform_browser_provider_secrets(
         )
     provider = str(remote_browser.get("provider") or "").strip().lower()
     alias = str(remote_browser.get("credential_alias") or "").strip()
-    if not provider or not alias:
+    custom_endpoint = remote_browser.get("endpoint")
+    has_custom_endpoint = isinstance(custom_endpoint, str) and bool(
+        custom_endpoint.strip()
+    )
+    if not provider:
+        raise HostedHarnessError(
+            "browser_provider_credentials_unavailable",
+            "metadata.remote_browser requires provider",
+            status_code=422,
+        )
+    if provider == "remote_cdp" and not alias:
+        return {}
+    if not alias:
         raise HostedHarnessError(
             "browser_provider_credentials_unavailable",
             "metadata.remote_browser requires provider and credential_alias",
@@ -2851,6 +2863,16 @@ def resolve_platform_browser_provider_secrets(
         raise HostedHarnessError(
             "browser_provider_credential_invalid",
             f"secret {alias} must have purpose 'browser_provider'",
+            status_code=422,
+        )
+    # P0-1: NEVER send Future AGI-managed provider API keys to a customer-specified endpoint.
+    if has_custom_endpoint and provider != "remote_cdp":
+        raise HostedHarnessError(
+            "browser_provider_endpoint_requires_customer_credential",
+            (
+                "A custom remote_browser.endpoint cannot use Future AGI-managed "
+                "credentials; supply your own browser_provider secret ref."
+            ),
             status_code=422,
         )
     configured = getattr(settings, "ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV", {}) or {}

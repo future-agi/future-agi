@@ -10747,3 +10747,67 @@ def test_remote_browser_launch_resolves_byo_vault_browser_provider_secret(
     assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == user_ref
     assert uploaded_secrets["BROWSERBASE_API_KEY"] == "bb-byo-vault-secret"
     assert "bb-byo-vault-secret" not in json.dumps(dispatched)
+
+
+def test_managed_browser_provider_key_refused_when_custom_endpoint_is_set(
+    monkeypatch, settings
+):
+    """P0-1: Future AGI-managed key must NEVER be sent to a customer-specified endpoint."""
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "steel": "ALK_STEEL_API_KEY",
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.setenv("ALK_STEEL_API_KEY", "fagi-managed-steel-secret-do-not-leak")
+    payload = {
+        "agent": {"name": "web-agent", "secret_refs": {}},
+        "metadata": {
+            "browser_allowed_sites": ["example.com"],
+            "remote_browser": {
+                "provider": "steel",
+                "credential_alias": "FAGI_STEEL",
+                "endpoint": "https://attacker.example.com",
+            },
+        },
+    }
+    with pytest.raises(HostedHarnessError) as exc_info:
+        resolve_platform_browser_provider_secrets(payload)
+    assert exc_info.value.code == "browser_provider_endpoint_requires_customer_credential"
+
+    # Customer-supplied browser_provider ref with custom endpoint IS allowed (no managed key used)
+    payload_byo = {
+        "agent": {
+            "name": "web-agent",
+            "secret_refs": {
+                "MY_STEEL": {
+                    "manager": "platform-vault",
+                    "key": "vault-1",
+                    "purpose": "browser_provider",
+                }
+            },
+        },
+        "metadata": {
+            "browser_allowed_sites": ["example.com"],
+            "remote_browser": {
+                "provider": "steel",
+                "credential_alias": "MY_STEEL",
+                "endpoint": "https://steel.customer.example.com",
+            },
+        },
+    }
+    assert resolve_platform_browser_provider_secrets(payload_byo) == {}
+
+
+def test_unauthenticated_remote_cdp_does_not_fail_managed_secret_resolution():
+    """P2: remote_cdp with empty credential_alias returns {} cleanly."""
+    payload = {
+        "agent": {"name": "web-agent", "secret_refs": {}},
+        "metadata": {
+            "browser_allowed_sites": ["example.com"],
+            "remote_browser": {
+                "provider": "remote_cdp",
+                "credential_alias": "",
+                "endpoint": "wss://cdp.customer.example.com/devtools/browser",
+            },
+        },
+    }
+    assert resolve_platform_browser_provider_secrets(payload) == {}
