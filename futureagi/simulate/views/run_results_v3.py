@@ -40,6 +40,7 @@ from simulate.selectors.call_detail import (
 )
 from simulate.selectors.call_workers import call_workers, scenario_trial_routes
 from simulate.selectors.debug_failures import connected_call_count
+from simulate.selectors.failing_case_evidence import enrich_reliability_rows
 from simulate.selectors.held_back import coding_agent_key
 from simulate.selectors.run_cost import run_cost_summary
 from simulate.selectors.run_resume import ResumeState, resume_state
@@ -370,6 +371,7 @@ class RunFixRunSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     # The engine's name for the run ("baseline", "c2-target").
     label = serializers.CharField(allow_blank=True)
+    source_execution_id = serializers.UUIDField(allow_null=True, required=False)
 
 
 class RunResumeEntrySerializer(serializers.Serializer):
@@ -410,7 +412,7 @@ class RunExecutionSerializer(serializers.Serializer):
     status = serializers.CharField()
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
-    ordinal = serializers.IntegerField()
+    ordinal = serializers.IntegerField(allow_null=True)
     agent_version = serializers.CharField(allow_null=True)
     environment_version = RunVersionLabelSerializer(allow_null=True, required=False)
     suite_version = RunVersionLabelSerializer(allow_null=True, required=False)
@@ -836,6 +838,22 @@ class ReliabilityIntervalSerializer(serializers.Serializer):
     evaluated = serializers.IntegerField()
 
 
+class ReliabilityFailureCheckSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    kind = serializers.ChoiceField(choices=("sub_goal", "evaluation"))
+    reason = serializers.CharField(allow_blank=True)
+
+
+class ReliabilityFailureContextSerializer(serializers.Serializer):
+    failed_checks = ReliabilityFailureCheckSerializer(many=True)
+    primary_failure_name = serializers.CharField(allow_blank=True)
+    primary_failure_reason = serializers.CharField(allow_blank=True)
+    quote = serializers.CharField(allow_blank=True)
+    quote_role = serializers.CharField(allow_blank=True)
+    quote_turn = serializers.IntegerField(allow_null=True)
+    sample_call_id = serializers.UUIDField(allow_null=True)
+
+
 class ReliabilityRowSerializer(OutcomeCountsSerializer):
     scenario = serializers.CharField()
     scenario_key = serializers.CharField()
@@ -846,6 +864,19 @@ class ReliabilityRowSerializer(OutcomeCountsSerializer):
         choices=SCENARIO_RESULTS, help_text="The scenario's result over all its trials."
     )
     trials = TrialSerializer(many=True, help_text="Every trial, in trial order.")
+    failure_context = ReliabilityFailureContextSerializer(required=False)
+    already_added = serializers.BooleanField(required=False)
+    already_drafted = serializers.BooleanField(required=False)
+
+
+class RunReliabilityV3QuerySerializer(serializers.Serializer):
+    failing_only = serializers.BooleanField(required=False, default=False)
+    include = serializers.ChoiceField(
+        choices=("", "failure_context"),
+        required=False,
+        allow_blank=True,
+        default="",
+    )
 
 
 class ReliabilitySerializer(serializers.Serializer):
@@ -1052,6 +1083,7 @@ def _execution_for_request(request, execution_id) -> TestExecution:
             "agent_version",
             "run_test__agent_version",
             "hosted_harness_job",
+            "hosted_harness_job__fix_run__source_run",
         ),
         run_test_workspace_filter(request, "run_test"),
         id=execution_id,
@@ -1088,19 +1120,35 @@ def _execution_payload(
             run_version_labels([execution.id], readiness=True).get(str(execution.id))
             or {}
         )
-    if ordinal is None:
+    # A check run is not counted among the user's runs, so it has no run number and names its fix instead.
+    job = getattr(execution, "hosted_harness_job", None)
+    check_job = job if job is not None and job.fix_run_id else None
+    if check_job is not None:
+        ordinal = None
+    elif ordinal is None:
         ordinal = (
             user_executions()
             .filter(run_test=execution.run_test, created_at__lte=execution.created_at)
             .count()
         )
-    # A check run is not counted among the user's runs, so it names its fix instead.
-    job = getattr(execution, "hosted_harness_job", None)
-    fix_run = (
-        {"id": str(job.fix_run_id), "label": job.fix_label}
-        if job is not None and job.fix_run_id
-        else None
-    )
+    fix_run: dict[str, Any] | None = None
+    if check_job is not None:
+        source_run = (
+            check_job.fix_run.source_run
+            if check_job.fix_run is not None
+            and check_job.fix_run.source_run_id is not None
+            else None
+        )
+        source_execution_id = (
+            str(source_run.test_execution_id)
+            if source_run is not None and source_run.test_execution_id is not None
+            else None
+        )
+        fix_run = {
+            "id": str(check_job.fix_run_id),
+            "label": check_job.fix_label,
+            "source_execution_id": source_execution_id,
+        }
     return {
         "id": str(execution.id),
         "run_test_id": str(execution.run_test_id),
@@ -1637,17 +1685,27 @@ class RunAnalyticsV3View(APIView):
 
 
 class RunReliabilityV3View(APIView):
-    """The reliability block alone, for the run header."""
+    """The reliability block alone, for the run header and failing-case picker."""
 
     permission_classes = [IsAuthenticated]
 
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=RunReliabilityV3QuerySerializer,
         responses={200: ReliabilitySerializer},
         operation_id="simulate_v3_test_execution_reliability",
     )
     def get(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
-        return Response(build_run_reliability(execution))
+        reliability = build_run_reliability(execution)
+        query = request.validated_query_data
+        if query.get("failing_only") or query.get("include") == "failure_context":
+            reliability = enrich_reliability_rows(
+                execution,
+                reliability,
+                failing_only=bool(query.get("failing_only")),
+                include_failure_context=query.get("include") == "failure_context",
+            )
+        return Response(reliability)
 
 
 class _CsvEcho:
