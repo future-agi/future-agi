@@ -80,6 +80,10 @@ const thresholdForEditor = (check) =>
     confidence_threshold: check.threshold ?? check.confidence_threshold,
   };
 
+// The policy API accepts a check with no action, or with Block, Warn or Log.
+const hasUnsupportedAction = (check) =>
+  check?.action !== undefined && !CHECK_ACTIONS.includes(check.action);
+
 export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
   const [form, setForm] = useState(initial);
   const [errors, setErrors] = useState({});
@@ -185,6 +189,25 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         });
         return;
       }
+    }
+    // The policy API refuses any action other than Block, Warn or Log on every
+    // check, a check turned off and an inactive policy included. The gateway
+    // runs Mask as Log.
+    const unsupported = form.checks.find(hasUnsupportedAction);
+    if (unsupported) {
+      const name = canonicalCheckName(unsupported.name);
+      const label = GUARDRAIL_CHECKS.find((item) => item.name === name)?.label;
+      const rows = form.checks.filter(
+        (check) => canonicalCheckName(check.name) === name,
+      );
+      // This dialog changes the action of a listed check stored once; any
+      // other check is changed through the policy API.
+      const message =
+        label && rows.length === 1
+          ? `${label}: choose Block, Warn or Log as its action to save this policy.`
+          : `${label ?? unsupported.name}: set its action to Block, Warn or Log using the policy API to save this policy.`;
+      setErrors({ checks: message });
+      return;
     }
     const payload = {
       name: form.name.trim(),
@@ -355,6 +378,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                     hasBuiltinConfigEditor(item.name)
                       ? check && check.enabled !== false
                       : check?.enabled;
+                  // A check turned off still shows an action that Save
+                  // refuses, so it can be changed here.
+                  const showAction = enabled || hasUnsupportedAction(check);
                   return (
                     <Stack
                       key={item.name}
@@ -378,34 +404,36 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           <Typography variant="s1">{item.label}</Typography>
                         }
                       />
+                      {showAction && (
+                        <TextField
+                          label={`${item.label} action`}
+                          select
+                          size="small"
+                          value={check.action}
+                          onChange={(event) =>
+                            setCheck(item.name, {
+                              action: event.target.value,
+                            })
+                          }
+                          sx={{ minWidth: 110 }}
+                        >
+                          {/* A saved Mask is shown, never offered. */}
+                          {(check.action === "mask"
+                            ? [...CHECK_ACTIONS, "mask"]
+                            : CHECK_ACTIONS
+                          ).map((action) => (
+                            <MenuItem
+                              key={action}
+                              value={action}
+                              disabled={action === "mask"}
+                            >
+                              {action[0].toUpperCase() + action.slice(1)}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      )}
                       {enabled && (
                         <>
-                          <TextField
-                            label={`${item.label} action`}
-                            select
-                            size="small"
-                            value={check.action}
-                            onChange={(event) =>
-                              setCheck(item.name, {
-                                action: event.target.value,
-                              })
-                            }
-                            sx={{ minWidth: 110 }}
-                          >
-                            {/* A saved Mask is shown, never offered. */}
-                            {(check.action === "mask"
-                              ? [...CHECK_ACTIONS, "mask"]
-                              : CHECK_ACTIONS
-                            ).map((action) => (
-                              <MenuItem
-                                key={action}
-                                value={action}
-                                disabled={action === "mask"}
-                              >
-                                {action[0].toUpperCase() + action.slice(1)}
-                              </MenuItem>
-                            ))}
-                          </TextField>
                           {item.name === "pii-detection" && (
                             <TextField
                               label="Remediation"
@@ -453,16 +481,16 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                               No restriction configured
                             </Typography>
                           )}
-                          {check.action === "mask" && (
-                            <Typography
-                              variant="s3"
-                              color="status.warning.fg"
-                              data-testid={`policy-mask-warning-${item.name}`}
-                            >
-                              {`${MASK_ACTION_WARNING} Choose Block, Warn or Log to save this policy.`}
-                            </Typography>
-                          )}
                         </>
+                      )}
+                      {check?.action === "mask" && (
+                        <Typography
+                          variant="s3"
+                          color="status.warning.fg"
+                          data-testid={`policy-mask-warning-${item.name}`}
+                        >
+                          {`${MASK_ACTION_WARNING} Choose Block, Warn or Log to save this policy.`}
+                        </Typography>
                       )}
                     </Stack>
                   );

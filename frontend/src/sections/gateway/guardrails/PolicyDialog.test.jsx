@@ -174,6 +174,159 @@ describe("PolicyDialog", () => {
     ]);
   });
 
+  const maskRefusal =
+    "PII Detection: choose Block, Warn or Log as its action to save this policy.";
+
+  it("refuses Save policy while an untouched check keeps Mask, then saves once a supported action is chosen", async () => {
+    update.mockResolvedValue({ gateway_synced: true });
+    const onClose = vi.fn();
+    const policy = {
+      id: "p1",
+      name: "Legacy PII",
+      scope: "key",
+      mode: "enforce",
+      applied_keys: ["dashboard-one"],
+      is_active: true,
+      checks: [
+        {
+          name: "pii-detection",
+          enabled: true,
+          action: "mask",
+          threshold: 0.4,
+        },
+        { name: "prompt-injection", enabled: true, action: "block" },
+      ],
+    };
+    render(
+      <PolicyDialog open onClose={onClose} gatewayId="gateway" policy={policy} />,
+    );
+
+    // Edits to the name and to another check leave the Mask check as stored.
+    await userEvent.type(screen.getByRole("textbox", { name: "Name" }), " v2");
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Prompt Injection" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(screen.getByText(maskRefusal)).toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "PII Detection action" }),
+    );
+    await userEvent.click(screen.getByRole("option", { name: "Log" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0][0]).toMatchObject({
+      name: "Legacy PII v2",
+      is_active: true,
+    });
+    expect(update.mock.calls[0][0].checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "pii-detection",
+          enabled: true,
+          action: "log",
+          threshold: 0.4,
+        }),
+        expect.objectContaining({
+          name: "prompt-injection",
+          enabled: false,
+          action: "block",
+        }),
+      ]),
+    );
+  });
+
+  it("shows a turned-off check's Mask action, refuses Save active or not, and deactivates once Log is chosen", async () => {
+    update.mockResolvedValue({ gateway_synced: true });
+    const policy = {
+      id: "p2",
+      name: "Legacy off",
+      scope: "key",
+      mode: "enforce",
+      applied_keys: ["dashboard-one"],
+      is_active: true,
+      checks: [
+        {
+          name: "pii-detection",
+          enabled: false,
+          action: "mask",
+          threshold: 0.4,
+        },
+      ],
+    };
+    render(
+      <PolicyDialog open onClose={vi.fn()} gatewayId="gateway" policy={policy} />,
+    );
+
+    expect(
+      screen.getByRole("checkbox", { name: "PII Detection" }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("combobox", { name: "PII Detection action" }),
+    ).toHaveTextContent("Mask");
+    expect(
+      screen.getByTestId("policy-mask-warning-pii-detection"),
+    ).toHaveTextContent(MASK_ACTION_WARNING);
+    // Only the action is shown for a check turned off.
+    expect(
+      screen.queryByRole("button", { name: "Configure PII Detection" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Remediation" }),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(screen.getByText(maskRefusal)).toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
+
+    // Deactivating alone does not save a Mask action either.
+    await userEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(update).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "PII Detection action" }),
+    );
+    await userEvent.click(screen.getByRole("option", { name: "Log" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0][0]).toMatchObject({ is_active: false });
+    expect(update.mock.calls[0][0].checks).toEqual([
+      expect.objectContaining({
+        name: "pii-detection",
+        enabled: false,
+        action: "log",
+        threshold: 0.4,
+      }),
+    ]);
+  });
+
+  it("points a Mask action this dialog does not list to the policy API", async () => {
+    const policy = {
+      id: "p3",
+      name: "Legacy custom",
+      scope: "key",
+      mode: "monitor",
+      applied_keys: ["dashboard-one"],
+      is_active: false,
+      checks: [{ name: "deployed-custom", enabled: false, action: "mask" }],
+    };
+    render(
+      <PolicyDialog open onClose={vi.fn()} gatewayId="gateway" policy={policy} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save policy" }));
+    expect(
+      screen.getByText(
+        "deployed-custom: set its action to Block, Warn or Log using the policy API to save this policy.",
+      ),
+    ).toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it("shows field errors returned by the API and surfaces gateway warnings", async () => {
     // The shape src/utils/axios.js rejects with: the 400 body spread flat,
     // field errors under `details`, `result` a one-line string.
