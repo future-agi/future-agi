@@ -589,20 +589,47 @@ def landed_changes(landed, head):
         return None
 
 
-def rehearsal_inputs(paths):
+def update_safety_declared(commit):
+    """Whether a migration at `commit` carries an UPDATE_SAFETY declaration.
+
+    scripts/check_update_safety.py (Backend CI's required update-safety job)
+    demands one for every migration that is a risk to an upgrade. A file it
+    cannot read counts as declared, so the rehearsal runs.
+    """
+
+    def declared(path):
+        try:
+            source = subprocess.check_output(
+                ["git", "cat-file", "blob", commit.encode() + b":" + path],
+                stderr=subprocess.DEVNULL,
+            )
+        except subprocess.CalledProcessError:
+            return True
+        # check_update_safety.py accepts a plain and an annotated assignment.
+        return re.search(rb"^UPDATE_SAFETY\s*[:=]", source, re.M) is not None
+
+    return declared
+
+
+def rehearsal_inputs(paths, declared=lambda path: True):
     """(tooling, built): what the two Real rehearsals take from the candidate.
 
     tooling is what both execute: bin/update with deploy/update, the
     acceptance driver and every module it imports from scripts/ (the manifest
     generator, the qualifier and its update_rehearsal_* modules;
     test_ci_scope.py walks those imports), the Compose files, and the action
-    and workflow that set the jobs up.
+    and workflow that set the jobs up. This file and
+    scripts/update-rehearsal-decision.sh are not: Update CI reads both from
+    the base, so a candidate's copy never runs in its own rehearsal.
 
-    built is what only latest-stable -> PR takes: it builds five images from
-    the candidate and boots the Standalone one on real data. The list is a
-    choice, not a derivation: the rest of the product source is in those
-    images too and waits for the nightly run, because a three-hour job on
-    every backend change is what this decision exists to avoid.
+    built is what only latest-stable -> PR takes from the update path: the
+    images it builds (Dockerfiles, ignore files, entrypoints), what the boot
+    installs, the chart it packages, and a migration that `declared` (an
+    UPDATE_SAFETY declaration) marks as a risk to an upgrade. The list is a
+    choice, not a derivation: other migrations, the settings, the locked
+    dependencies and the rest of the product source are in those images too
+    and wait for the push to dev and the nightly run, because a three-hour
+    job on every backend change is what this decision exists to avoid.
     """
     tooling = built = False
     for path in paths:
@@ -615,10 +642,8 @@ def rehearsal_inputs(paths):
                 b"scripts/check_update_safety.py",
                 b"scripts/rehearse_update_compatibility.py",
                 b"scripts/build_update_compatibility_proof.py",
-                b"scripts/update-rehearsal-decision.sh",
                 b"deploy/tests/test_update_e2e_automatic.py",
                 b".github/workflows/update-ci.yml",
-                b".github/scripts/ci_scope.py",
                 *UPDATER_SCHEMAS,
             }
             or re.fullmatch(rb"scripts/update_rehearsal_[^/]*\.py", path) is not None
@@ -632,10 +657,9 @@ def rehearsal_inputs(paths):
             is not None
         )
         built |= (
-            path == b"futureagi/uv.lock"
-            or path.startswith(b"futureagi/tfc/settings/")
-            or path.startswith(b"futureagi/")
+            path.startswith(b"futureagi/")
             and b"/migrations/" in path
+            and declared(path)
             or name.lower().startswith(b"dockerfile")
             or name.endswith((b".dockerignore", b"entrypoint.sh"))
             or path.startswith(BOOT_INPUTS)
@@ -757,7 +781,11 @@ def plan(
             carried = None
     if carried is not None:
         flags["backend"] = flags["metrics"] = False
-    tooling, built = (True, True) if paths is None else rehearsal_inputs(paths)
+    tooling, built = (
+        (True, True)
+        if paths is None
+        else rehearsal_inputs(paths, update_safety_declared(tested))
+    )
     # Group member labels are not available here. A group may carry a forced
     # Standalone proof even for metadata-only changes.
     flags["any"] |= event == "merge_group" or standalone

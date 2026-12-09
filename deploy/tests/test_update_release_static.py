@@ -4248,8 +4248,11 @@ class ClosingDeploymentFileCoverageTests(unittest.TestCase):
     def test_update_ci_receives_every_candidate_and_control_diff(self):
         text = (ROOT / ".github/workflows/update-ci.yml").read_text()
         triggers = text.split("permissions:", 1)[0]
-        for event in ("pull_request", "push", "merge_group"):
+        # No merge group: Update CI is not a required check, and the pull
+        # request and the push to dev receive the same diff.
+        for event in ("pull_request", "push"):
             self.assertIn(f"  {event}:\n", triggers)
+        self.assertNotIn("merge_group:", triggers)
         self.assertIn("ordinary: ${{ steps.filter.outputs.ordinary_update }}", text)
         # Changes to the manifest itself or anything it covers must select the
         # whole ordinary Update suite even after activating the scope policy.
