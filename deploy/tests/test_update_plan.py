@@ -2713,14 +2713,26 @@ class UnmergeableEnvTests(PlanTestCase):
         (self.root / ".env").write_bytes(text.encode(encoding))
         return self.standalone(PREVIOUS)
 
+    def test_definitions_bin_install_reads_as_compose_does_get_bin_install(self):
+        # Its merge reads these as Compose does (bin/lib/env.sh _env_split_line).
+        for text in ("export SECRET_KEY=abc\n", "SECRET_KEY = abc\n", "SECRET_KEY =abc\n", "SECRET_KEY= abc\n",
+                     "  SECRET_KEY=abc\n", "\tSECRET_KEY=abc\n", "﻿SECRET_KEY=abc\n"):
+            with self.subTest(text=text):
+                plan = self.plan(self.with_env(text + f"FUTURE_AGI_VERSION={PREVIOUS}\n"))
+                self.assertBlocked(plan)
+                self.assertEqual(plan["missing_env_keys"], ["NEW_SETTING"])
+                self.assertNoReasonContaining(plan, "cannot merge")
+                self.assertReason(plan, (
+                    ".env lacks settings this release's .env.example adds (NEW_SETTING). Run "
+                    "`./bin/install --no-up -y` to add them (it keeps every existing value and starts nothing), then "
+                    "check again"))
+
     def test_definitions_bin_install_misreads_get_a_by_hand_instruction(self):
-        for text, kind in (("export SECRET_KEY=abc\n", "an export prefix"),
-                           ("SECRET_KEY = abc\n", "spaces around ="),
-                           ("SECRET_KEY =abc\n", "spaces around ="),
-                           ("SECRET_KEY= abc\n", "spaces around ="),
-                           ("  SECRET_KEY=abc\n", "leading indentation"),
-                           ("\tSECRET_KEY=abc\n", "leading indentation"),
-                           ("﻿SECRET_KEY=abc\n", "a byte order mark")):
+        for text, kind in (("SECRET_KEY: abc\n", "`KEY: value` definitions"),
+                           ("SECRET_KEY:abc=1\n", "`KEY: value` definitions"),
+                           ("X='a' SECRET_KEY=abc\n", "definitions after a closing quote"),
+                           ('X="a"SECRET_KEY=abc\n', "definitions after a closing quote"),
+                           ('X="a\nSECRET_KEY=abc"\n', "quoted values that span lines")):
             with self.subTest(text=text):
                 plan = self.plan(self.with_env(text + f"FUTURE_AGI_VERSION={PREVIOUS}\n"))
                 self.assertBlocked(plan)
@@ -2729,13 +2741,15 @@ class UnmergeableEnvTests(PlanTestCase):
                 self.assertReason(plan, (
                     ".env lacks settings this release's .env.example adds (NEW_SETTING). Copy them from .env.example "
                     "into .env by hand, then check again: ./bin/install cannot merge this .env (it misreads "
-                    f"definitions written with {kind} and would add empty duplicates of them)"))
+                    f"{kind}, so it could add a setting .env has again, overriding it, or leave out one it lacks)"))
 
     def test_every_kind_is_named_once_and_a_plain_env_still_gets_bin_install(self):
-        plan = self.plan(self.with_env("export A=1\nexport B=2\n  C = 3\n"))
-        self.assertReasonContaining(plan, "written with an export prefix, spaces around =, leading indentation and")
+        plan = self.plan(self.with_env("A: 1\nB: 2\nC='x' D=1 E='y' F=2\nG=\"a\nb\"\nH='c\nd'\n"))
+        self.assertReasonContaining(plan, "it misreads `KEY: value` definitions, definitions after a closing quote, "
+                                          "quoted values that span lines, so")
         plan = self.plan(self.with_env(f"# a comment\n  # an indented comment\nFUTURE_AGI_VERSION={PREVIOUS}\n"
-                                       "SECRET_KEY='a b = c'\nX=\n"))
+                                       "SECRET_KEY='a b = c' # a: comment\nX=\nY=http://host:1\n"
+                                       "export Z = 'kept'\n"))
         self.assertReasonContaining(plan, "Run `./bin/install --no-up -y` to add them")
 
 
@@ -5770,13 +5784,13 @@ class MutationCornerTests(PlanTestCase):
 
     def test_unmergeable_env_scan_continues_after_comments(self):
         self.write(".env.example", ENV_EXAMPLE + "NEW_SETTING=on\n")
-        self.write(".env", "# comments are allowed before definitions\nexport SECRET_KEY=abc\n")
+        self.write(".env", "# comments are allowed before definitions\nSECRET_KEY: abc\n")
 
         plan = self.plan(self.standalone(PREVIOUS))
 
         self.assertBlocked(plan)
         self.assertReasonContaining(plan, "Copy them from .env.example into .env by hand")
-        self.assertReasonContaining(plan, "written with an export prefix")
+        self.assertReasonContaining(plan, "it misreads `KEY: value` definitions")
 
     def test_explicit_manifest_source_wins_over_latest_download_setting(self):
         from deploy.update.plan import _manifest_of

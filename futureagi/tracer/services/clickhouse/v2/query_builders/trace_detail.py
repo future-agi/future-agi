@@ -171,6 +171,21 @@ def _without_quoted_recordings(value: Any, urls: frozenset) -> Any:
     return root
 
 
+def _names_a_provider_call_id(
+    span_attributes: list[Any], span_metadata: list[Any]
+) -> bool:
+    """Whether any ``(attributes, metadata)`` pair the recording gate reads,
+    each span of the trace and its Postgres trace row, names a provider call
+    id, read as the gate reads it (``span_call_links``)."""
+    from tracer.services.simulation_recordings import span_call_links
+
+    for attributes, metadata in zip(span_attributes, span_metadata, strict=True):
+        _, provider_call_id = span_call_links(attributes, metadata=metadata)
+        if provider_call_id is not None and str(provider_call_id).strip():
+            return True
+    return False
+
+
 def _withhold_trace_recordings(
     request: Request,
     span_map: dict[str, dict[str, Any]],
@@ -187,7 +202,10 @@ def _withhold_trace_recordings(
     is served without them. A run or call the request names
     (``test_execution_id`` / ``call_execution_id``) is asked too, in the
     caller's organization: it can only withhold more, never serve a trace
-    another link withholds.
+    another link withholds. Where the organization is unknown, a provider
+    call id is matched to no call, so a trace any span of which (or its
+    trace row) names one is withheld too, in strict mode
+    (``_names_a_provider_call_id``), as the trace lists withhold it.
 
     Each span entry is served without them whole: the span, and the parts
     attached to it (its eval scores, annotations and eval rollup). The
@@ -237,7 +255,14 @@ def _withhold_trace_recordings(
     )
     with recording_lookups():
         named_run_kept = execution_recordings_kept(test_execution_id, organization)
-    if named_run_kept and not recording_gate.withholds_any:
+    # Where the organization is unknown, a provider call id is matched to no
+    # call (``resolve_provider_call_ids`` answers none), so the gate cannot
+    # decide a trace that names one: it is served in strict mode, as the
+    # trace lists serve it.
+    strict_mode = organization is None and _names_a_provider_call_id(
+        span_attributes, span_metadata
+    )
+    if named_run_kept and not recording_gate.withholds_any and not strict_mode:
         return trace_data
     parts = [
         {key: value for key, value in entry.items() if key not in _ENTRY_TREE_KEYS}
