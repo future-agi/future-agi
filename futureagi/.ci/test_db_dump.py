@@ -1255,13 +1255,16 @@ class BackendWorkflowTest(unittest.TestCase):
         control_job = self.workflow.split("\n  migrated-database:\n")[1].split(
             "\n  agentic-eval:"
         )[0]
-        # Never a merge group (it can hold a fork's pull request) nor a fork's
-        # pull request (internal is false); a pull request saves only the
-        # dump its own plan migrated, not a copy of one it reused.
+        # Never a fork's pull request (internal is false), nor a merge group
+        # into another branch; a pull request or a dev merge group saves only
+        # the dump its own plan migrated, not a copy of one it reused.
         self.assertIn(
             "save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev')"
             " || (github.event_name == 'pull_request'"
             " && needs.changes.outputs.internal == 'true'"
+            " && needs.plan.outputs.db_reused != 'true')"
+            " || (github.event_name == 'merge_group'"
+            " && github.event.merge_group.base_ref == 'refs/heads/dev'"
             " && needs.plan.outputs.db_reused != 'true') }}",
             control_job,
         )

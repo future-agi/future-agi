@@ -1235,10 +1235,11 @@ jobs:
     # migrated by the plan itself: it migrates this checkout from zero and
     # fails the run if the dump differs. It runs beside the shards, never
     # before them. It saves the next public dump on dev pushes, and on pull
-    # requests from this repository whose plan found no saved one, so the
-    # runs after a new migration restore instead of migrating
-    # (.github/actions/backend-test-packages/database). Never on a merge
-    # group: it can hold a fork's pull request (futureagi/.ci/fetch_migrated_db.py).
+    # requests from this repository and merge groups into dev whose plan
+    # found no saved one, so the runs after a new migration restore instead
+    # of migrating (.github/actions/backend-test-packages/database). A merge
+    # group runs approved, queued code; its dump is taken under the same
+    # checks as a dev push's (futureagi/.ci/fetch_migrated_db.py).
     name: Fresh migrate and database dump
     needs: [changes, plan]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
@@ -1269,7 +1270,7 @@ jobs:
           artifact: ${{ needs.plan.outputs.db_artifact }}
           recipe: ${{ needs.plan.outputs.db_recipe }}
           forward: ${{ needs.plan.outputs.db_forward }}
-          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') }}
+          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.plan.outputs.db_reused != 'true') }}
       - name: Upload the files the fresh migrate touched (observation only)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
