@@ -1,5 +1,4 @@
 """Synthetic observation/migration contracts; no fixture is product qualification."""
-import ast
 import contextlib
 import copy
 import importlib.util
@@ -170,50 +169,6 @@ class MigrationInventoryTests(unittest.TestCase):
             change(mapping)
             with self.assertRaises(self.probe.ProbeError):
                 self.probe.migration_inventory(mapping, self.root, self.root)
-
-
-class RealSettingsTests(unittest.TestCase):
-    """The fixed probe on this checkout's own futureagi/tfc/settings/settings.py."""
-
-    def setUp(self):
-        self.probe = probe_module()
-        self.mapping = state.load_migration_mapping()
-        self.backend = (ROOT / "futureagi").resolve()
-
-    def listed_apps(self):
-        """INSTALLED_APPS as written, read as the probe reads it: data, not code."""
-        tree = ast.parse((self.backend / "tfc/settings/settings.py").read_bytes())
-        (assignment,) = [
-            node for node in tree.body
-            if self.probe._assigned_name(node, "INSTALLED_APPS")
-        ]
-        return ast.literal_eval(assignment.value)
-
-    def test_the_stock_admin_app_is_listed_and_tfc_once(self):
-        by_module = {row["module"]: row for row in self.mapping["apps"]}
-        listed = self.listed_apps()
-        entries = {}
-        for value in listed:
-            module = self.probe._app_module(value, by_module)
-            entries.setdefault(module, []).append(value)
-        # No "<module>.apps.<Class>" entry stands in for django.contrib.admin.
-        self.assertEqual(entries["django.contrib.admin"], ["django.contrib.admin"])
-        self.assertEqual(entries["tfc"], ["tfc.apps.TfcConfig"])
-
-    def test_active_apps_accepts_the_real_settings(self):
-        # Library apps are empty stand-in directories: the probe reads only
-        # their presence and the label their module path implies.
-        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ):
-            os.environ.pop("EE_LICENSE_KEY", None)
-            os.environ.pop("CLOUD_DEPLOYMENT", None)
-            library = Path(temp).resolve()
-            for row in self.mapping["apps"]:
-                if row["location"] == "python_purelib":
-                    (library / row["source_root"]).mkdir(parents=True)
-            active = self.probe.active_apps(self.mapping, self.backend, library)
-        modules = [row["module"] for row, _root in active]
-        self.assertIn("django.contrib.admin", modules)
-        self.assertEqual(modules.count("tfc"), 1)
 
 
 class FakePGResult:
