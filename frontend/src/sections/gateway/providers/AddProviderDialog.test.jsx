@@ -214,6 +214,13 @@ describe("AddProviderDialog validation", () => {
     models: ["gpt-4o"],
   };
 
+  // An edit of it sends no pool size; it asks to keep the stored one.
+  const legacySaved = {
+    default_timeout: -1,
+    models: ["gpt-4o"],
+    keep_conn_pool_size: true,
+  };
+
   it.each([0, -1])(
     "keeps a saved timeout of %i and pool size on a model-only edit",
     async (stored) => {
@@ -228,11 +235,13 @@ describe("AddProviderDialog validation", () => {
 
       expect(screen.queryAllByText(/whole number of seconds/)).toHaveLength(0);
       expect(updateMutate).toHaveBeenCalledTimes(1);
-      expect(updateMutate.mock.calls[0][0].config).toMatchObject({
-        ...legacyConfig,
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config).toMatchObject({
+        ...legacySaved,
         default_timeout: stored,
         models: ["gpt-4o", "new-model"],
       });
+      expect(config).not.toHaveProperty("conn_pool_size");
     },
   );
 
@@ -261,7 +270,7 @@ describe("AddProviderDialog validation", () => {
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
     expect(updateMutate.mock.calls[0][0].config).toMatchObject({
-      ...legacyConfig,
+      ...legacySaved,
       default_timeout: 30,
     });
   });
@@ -281,7 +290,7 @@ describe("AddProviderDialog validation", () => {
     fireEvent.change(timeout, { target: { value: "-1" } });
     await userEvent.click(save);
     expect(updateMutate).toHaveBeenCalledTimes(1);
-    expect(updateMutate.mock.calls[0][0].config).toMatchObject(legacyConfig);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject(legacySaved);
   });
 
   it.each([
@@ -356,6 +365,30 @@ describe("AddProviderDialog validation", () => {
     expect(config).not.toHaveProperty("weight");
   });
 
+  // Likewise the pool size, which has no input: one saved elsewhere after the
+  // dialog opened is kept, not replaced by the one it opened with.
+  it.each([8, 0, -1])(
+    "asks to keep the stored pool size on an edit, never sending %s",
+    async (pool) => {
+      renderEditDialog({
+        default_timeout: 30,
+        models: ["gpt-4o"],
+        conn_pool_size: pool,
+      });
+
+      // Kept, not edited here.
+      expect(screen.queryByLabelText(/pool/i)).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save Changes" }),
+      );
+
+      expect(updateMutate).toHaveBeenCalledTimes(1);
+      const { config } = updateMutate.mock.calls[0][0];
+      expect(config.keep_conn_pool_size).toBe(true);
+      expect(config).not.toHaveProperty("conn_pool_size");
+    },
+  );
+
   const weightMessage =
     "Enter a finite number from -1.7976931348623157e+308 to 1.7976931348623157e+308, inclusive.";
   const weightError = {
@@ -425,7 +458,7 @@ describe("AddProviderDialog validation", () => {
     },
   );
 
-  it("sends no weight for a new provider", async () => {
+  it("sends no weight or pool size for a new provider", async () => {
     renderCreateDialog();
 
     expect(screen.queryByLabelText(/weight/i)).toBeNull();
@@ -445,6 +478,12 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty("weight");
     expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
       "keep_weight",
+    );
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
+      "conn_pool_size",
+    );
+    expect(updateMutate.mock.calls[0][0].config).not.toHaveProperty(
+      "keep_conn_pool_size",
     );
   });
 
@@ -1962,6 +2001,7 @@ describe("AddProviderDialog System One presets", () => {
       base_url: "https://api.typesafe.ai",
       api_format: "systemone",
       models: ["jev-1.13.0", "jev-latest"],
+      keep_conn_pool_size: true,
       keep_weight: true,
     });
   });
@@ -2025,6 +2065,7 @@ describe("AddProviderDialog System One presets", () => {
       api_format: "systemone",
       api_path_prefix: "/api",
       models: ["strands-decider"],
+      keep_conn_pool_size: true,
       keep_weight: true,
     });
   });
