@@ -11,11 +11,12 @@ class RlPolicySerializer(serializers.Serializer):
     url_mode = serializers.ChoiceField(
         choices=("header", "path"), required=False, default="header"
     )
+    model = serializers.CharField(required=False, allow_blank=False, max_length=255)
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and set(data) - set(self.fields):
             raise serializers.ValidationError(
-                "policy is {base_url, api_key, url_mode} and nothing else."
+                "policy is {base_url, api_key, url_mode, model} and nothing else."
             )
         return super().to_internal_value(data)
 
@@ -34,13 +35,22 @@ class RlRunRequestSerializer(serializers.Serializer):
         },
     )
     trials = serializers.IntegerField(
-        required=False, default=1, min_value=1, max_value=100
+        required=False, default=1, min_value=1, max_value=20
+    )
+    parallelism = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1, max_value=8, default=None
     )
     policy = RlPolicySerializer()
 
 
 class RlPolicyViewSerializer(serializers.Serializer):
     base_url = serializers.CharField()
+    model = serializers.CharField(required=False, allow_null=True)
+
+
+class RlRunErrorSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    message = serializers.CharField()
 
 
 class RlRunSerializer(serializers.Serializer):
@@ -49,9 +59,12 @@ class RlRunSerializer(serializers.Serializer):
     split = serializers.CharField()
     task_specs = serializers.ListField(child=serializers.CharField())
     trials = serializers.IntegerField()
+    parallelism = serializers.IntegerField()
     episodes = serializers.IntegerField()
     policy = RlPolicyViewSerializer()
     state = serializers.CharField()
+    cancel_reason = serializers.CharField(allow_null=True)
+    error = RlRunErrorSerializer(allow_null=True)
 
 
 class RlRunsQuerySerializer(serializers.Serializer):
@@ -101,6 +114,7 @@ class RlEpisodeSerializer(serializers.Serializer):
     task_spec = serializers.CharField()
     trial_index = serializers.IntegerField()
     attempt_number = serializers.IntegerField(allow_null=True)
+    attempt_id = serializers.CharField(allow_null=True)
     finished = serializers.BooleanField()
     reward = serializers.FloatField(allow_null=True)
     grading = RlEpisodeGradingSerializer(allow_null=True)

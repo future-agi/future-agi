@@ -230676,8 +230676,34 @@
                     "title": "Base url",
                     "type": "string",
                     "minLength": 1
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
+        },
+        "RlRunError": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
         },
         "RlRun": {
             "required": [
@@ -230686,9 +230712,12 @@
                 "split",
                 "task_specs",
                 "trials",
+                "parallelism",
                 "episodes",
                 "policy",
-                "state"
+                "state",
+                "cancel_reason",
+                "error"
             ],
             "type": "object",
             "properties": {
@@ -230718,6 +230747,10 @@
                     "title": "Trials",
                     "type": "integer"
                 },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer"
+                },
                 "episodes": {
                     "title": "Episodes",
                     "type": "integer"
@@ -230729,6 +230762,15 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cancel_reason": {
+                    "title": "Cancel reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/RlRunError"
                 }
             }
         },
@@ -230771,6 +230813,12 @@
                         "path"
                     ],
                     "default": "header"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
                 }
             }
         },
@@ -230796,8 +230844,15 @@
                     "title": "Trials",
                     "type": "integer",
                     "default": 1,
-                    "maximum": 100,
+                    "maximum": 20,
                     "minimum": 1
+                },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer",
+                    "maximum": 8,
+                    "minimum": 1,
+                    "x-nullable": true
                 },
                 "policy": {
                     "$ref": "#/definitions/RlPolicy"
@@ -230930,6 +230985,7 @@
                 "task_spec",
                 "trial_index",
                 "attempt_number",
+                "attempt_id",
                 "finished",
                 "reward",
                 "grading",
@@ -230955,6 +231011,12 @@
                 "attempt_number": {
                     "title": "Attempt number",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "attempt_id": {
+                    "title": "Attempt id",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 },
                 "finished": {
@@ -230990,9 +231052,12 @@
                 "split",
                 "task_specs",
                 "trials",
+                "parallelism",
                 "episodes",
                 "policy",
-                "state"
+                "state",
+                "cancel_reason",
+                "error"
             ],
             "type": "object",
             "properties": {
@@ -231022,6 +231087,10 @@
                     "title": "Trials",
                     "type": "integer"
                 },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer"
+                },
                 "episodes": {
                     "type": "array",
                     "items": {
@@ -231035,6 +231104,15 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cancel_reason": {
+                    "title": "Cancel reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/RlRunError"
                 }
             }
         },

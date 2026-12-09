@@ -3934,6 +3934,7 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
 RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
+RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
 
 
 def delete_environment(
@@ -4102,6 +4103,7 @@ def validate_cancellation_reason(reason: str) -> None:
         RL_KEY_REVOKED_CANCEL_REASON,
         RL_UNLOCKED_CANCEL_REASON,
         RL_TRAINER_CANCELLED_REASON,
+        RL_POLICY_NOT_ROUTED_REASON,
         "design_discarded",
     }:
         raise HostedHarnessError(

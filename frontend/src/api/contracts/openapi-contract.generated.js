@@ -107990,9 +107990,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "split",
         "task_specs",
         "trials",
+        "parallelism",
         "episodes",
         "policy",
         "state",
+        "cancel_reason",
+        "error",
       ],
       type: "object",
       properties: {
@@ -108020,6 +108023,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         trials: {
           title: "Trials",
+          type: "integer",
+        },
+        parallelism: {
+          title: "Parallelism",
           type: "integer",
         },
         episodes: {
@@ -108034,6 +108041,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        cancel_reason: {
+          title: "Cancel reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        error: {
+          $ref: "#/definitions/RlRunError",
+        },
       },
     },
     RlRunEpisodes: {
@@ -108043,9 +108059,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "split",
         "task_specs",
         "trials",
+        "parallelism",
         "episodes",
         "policy",
         "state",
+        "cancel_reason",
+        "error",
       ],
       type: "object",
       properties: {
@@ -108073,6 +108092,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         trials: {
           title: "Trials",
+          type: "integer",
+        },
+        parallelism: {
+          title: "Parallelism",
           type: "integer",
         },
         episodes: {
@@ -108088,6 +108111,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "State",
           type: "string",
           minLength: 1,
+        },
+        cancel_reason: {
+          title: "Cancel reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        error: {
+          $ref: "#/definitions/RlRunError",
         },
       },
     },
@@ -108111,8 +108143,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Trials",
           type: "integer",
           default: 1,
-          maximum: 100,
+          maximum: 20,
           minimum: 1,
+        },
+        parallelism: {
+          title: "Parallelism",
+          type: "integer",
+          maximum: 8,
+          minimum: 1,
+          "x-nullable": true,
         },
         policy: {
           $ref: "#/definitions/RlPolicy",
@@ -158022,7 +158061,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        model: {
+          title: "Model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
       },
+    },
+    RlRunError: {
+      required: ["code", "message"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     RlEpisode: {
       required: [
@@ -158030,6 +158092,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "task_spec",
         "trial_index",
         "attempt_number",
+        "attempt_id",
         "finished",
         "reward",
         "grading",
@@ -158055,6 +158118,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         attempt_number: {
           title: "Attempt number",
           type: "integer",
+          "x-nullable": true,
+        },
+        attempt_id: {
+          title: "Attempt id",
+          type: "string",
+          minLength: 1,
           "x-nullable": true,
         },
         finished: {
@@ -158102,6 +158171,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["header", "path"],
           default: "header",
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
         },
       },
     },

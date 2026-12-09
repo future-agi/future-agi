@@ -55,6 +55,12 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 REWARD_DEFINITION = "futureagi.reward.v1"
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
+POLICY_NOT_ROUTED = "policy_not_routed"
+POLICY_NOT_ROUTED_MESSAGE = (
+    "The agent answered without calling the trainer's policy endpoint (0 policy calls "
+    "recorded). Ensure your agent reads OPENAI_BASE_URL (and OPENAI_API_KEY) rather than "
+    "hardcoding a provider URL or client."
+)
 # A receipt scored under another definition than ours: its verdict is not our reward.
 REWARD_DEFINITION_MISMATCH = "reward_definition_mismatch"
 _POLICY_SECRET_PREFIX = "rl-policy:"
@@ -76,11 +82,13 @@ def _refuse(code: str, message: str, status_code: int = 400) -> HostedHarnessErr
 # --- POST /rl/runs ---------------------------------------------------------------------------
 
 
-def _policy(policy: Mapping[str, str]) -> tuple[str, str, str]:
-    """The trainer's endpoint as (base URL, key, url_mode): public HTTPS only. Its shape is
-    the request serializer's; this checks where it points."""
+def _policy(policy: Mapping[str, str]) -> tuple[str, str, str, str | None]:
+    """The trainer's endpoint as (base URL, key, url_mode, model): public HTTPS only. Its
+    shape is the request serializer's; this checks where it points."""
     base_url, api_key = policy["base_url"], policy["api_key"]
     url_mode = policy.get("url_mode", "header")
+    raw_model = policy.get("model")
+    model = str(raw_model).strip() or None if raw_model is not None else None
     if url_mode not in ("header", "path"):
         raise _refuse("policy_invalid", "policy.url_mode must be 'header' or 'path'.")
     try:
@@ -108,7 +116,7 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str, str]:
             "policy.base_url must be a public host: your environment reaches only public"
             " HTTPS endpoints, never a private network.",
         ) from exc
-    return base_url.rstrip("/"), api_key, url_mode
+    return base_url.rstrip("/"), api_key, url_mode, model
 
 
 def _require_eligible(environment: HostedHarnessJob) -> None:
@@ -212,7 +220,7 @@ def start_run(
 
     rl_sessions.require_admissions_open()
     task_specs, trials = body.get("task_specs"), body["trials"]
-    base_url, api_key, url_mode = _policy(body["policy"])
+    base_url, api_key, url_mode, model = _policy(body["policy"])
     lock = _authored_lock(
         request, body.get("env_name") or request.headers.get("X-Deployment")
     )
@@ -223,19 +231,52 @@ def start_run(
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    task_count = (
+        len(task_specs)
+        if task_specs
+        else sum(1 for split_name in roster.values() if split_name == TaskSplit.TRAIN)
+    )
+    org_session_cap = int(
+        getattr(
+            settings,
+            "RL_MAX_LIVE_SANDBOXES",
+            rl_sessions.MAX_LIVE_SANDBOXES_PER_ORGANIZATION,
+        )
+    )
+    max_slots = int(getattr(settings, "HARNESS_MAX_WORLD_SLOTS", 8))
+    requested_parallelism = body.get("parallelism")
+    episode_count = max(task_count * trials, 1)
+    parallelism = max(
+        1,
+        min(
+            requested_parallelism
+            if requested_parallelism is not None
+            else episode_count,
+            max_slots,
+            org_session_cap,
+            episode_count,
+        ),
+    )
     secret = HostedHarnessSecret.no_workspace_objects.create(
         organization=environment.organization,
         name=f"{_POLICY_SECRET_PREFIX}{uuid.uuid4()}",
         encrypted_value=api_key,
     )
-    endpoint = {"base_url": base_url, "secret": secret.name, "url_mode": url_mode}
+    endpoint: dict[str, Any] = {
+        "base_url": base_url,
+        "secret": secret.name,
+        "url_mode": url_mode,
+    }
+    if model is not None:
+        endpoint["model"] = model
     try:
         run, created = create_selected_harness_run(
             environment,
             scenario_keys=list(task_specs or []),
             split=TaskSplit.TRAIN,
             trials=trials,
-            max_trials=100,
+            parallelism=parallelism,
+            max_trials=20,
             idempotency_key=f"rl-run:{idempotency_key or uuid.uuid4()}",
             picks=VersionPicks(
                 environment_version_id=lock.environment_version_id,
@@ -299,16 +340,35 @@ def _locked(run: HostedHarnessJob) -> HarnessLockedVersion:
 
 def run_view(run: HostedHarnessJob) -> dict[str, Any]:
     metadata = run.payload.get("metadata") or {}
+    runtime = run.payload.get("runtime") or {}
     lock = _locked(run)
+    cancel_reason = run.cancel_reason or None
+    error = (
+        {"code": POLICY_NOT_ROUTED, "message": POLICY_NOT_ROUTED_MESSAGE}
+        if cancel_reason == POLICY_NOT_ROUTED
+        else None
+    )
+    policy_meta = metadata["policy_endpoint"]
+    declared_model = (
+        policy_meta.get("model")
+        or ((run.payload.get("agent") or {}).get("config") or {}).get("model")
+        or None
+    )
+    policy_view: dict[str, Any] = {"base_url": policy_meta["base_url"]}
+    if declared_model is not None:
+        policy_view["model"] = declared_model
     return {
         "run_id": str(run.id),
         "env_name": environment_name(lock.environment),
         "split": run.split,
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
+        "parallelism": int(runtime.get("parallelism") or 1),
         "episodes": len(metadata.get("execution_manifest") or []),
-        "policy": {"base_url": metadata["policy_endpoint"]["base_url"]},
+        "policy": policy_view,
         "state": run.state,
+        "cancel_reason": cancel_reason,
+        "error": error,
     }
 
 
@@ -330,6 +390,15 @@ def policy_launch(job: HostedHarnessJob) -> tuple[str, str, str] | None:
             422,
         )
     return endpoint["base_url"], secret.get_value(), endpoint.get("url_mode", "header")
+
+
+def policy_model(job: HostedHarnessJob) -> str | None:
+    """The optional policy.model override for a path-B run, or None."""
+    endpoint = (job.payload.get("metadata") or {}).get("policy_endpoint")
+    if not endpoint:
+        return None
+    model = endpoint.get("model")
+    return str(model).strip() or None if model else None
 
 
 def forget_ended_policy_keys() -> int:
@@ -453,6 +522,7 @@ def _episode(
         "task_spec": task,
         "trial_index": execution.trial_index,
         "attempt_number": None,
+        "attempt_id": None,
         "finished": receipt is not None,
         "reward": None,
         "grading": None,
@@ -484,11 +554,26 @@ def _episode(
         and raw_attempt >= 1
         else None
     )
+    raw_platform_attempt = getattr(receipt, "attempt_number", None)
+    platform_attempt = (
+        raw_platform_attempt
+        if isinstance(raw_platform_attempt, int)
+        and not isinstance(raw_platform_attempt, bool)
+        and raw_platform_attempt >= 1
+        else None
+    )
+    if platform_attempt is not None and attempt_number is not None:
+        attempt_id: str | None = f"{platform_attempt}.{attempt_number}"
+    elif getattr(receipt, "attempt_id", None) is not None:
+        attempt_id = str(receipt.attempt_id)
+    else:
+        attempt_id = None
     policy_calls = call.get("policy_calls")
     reward_definition = call.get("reward_definition")
     value, code = reward(receipt.status, policy_calls, reward_definition)
     episode.update(
         attempt_number=attempt_number,
+        attempt_id=attempt_id,
         reward=value,
         policy_calls=policy_calls,
         grading={
@@ -644,6 +729,60 @@ def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
         except Exception:
             logger.exception("rl_run_cancel_signal_failed", run_id=str(run.id))
     return run
+
+
+def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | None:
+    """Cancel a Path B run early when its first finished non-platform-failed episodes record
+    zero policy calls or ``policy_bypassed``."""
+    from simulate.models import HostedHarnessReceipt
+    from simulate.services.hosted_harness import (
+        PLATFORM_FAILURE_DOMAINS,
+        RL_POLICY_NOT_ROUTED_REASON,
+        request_cancellation,
+    )
+    from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+    metadata = (run.payload or {}).get("metadata") or {}
+    if run.split != TaskSplit.TRAIN or "policy_endpoint" not in metadata:
+        return None
+    if run.state in TERMINAL_JOB_STATES or run.cancel_requested_at is not None:
+        return None
+    receipts = list(
+        HostedHarnessReceipt.no_workspace_objects.filter(job=run).values_list(
+            "status", "body"
+        )
+    )
+    finished_episodes: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+    for status, raw_body in receipts:
+        body = raw_body or {}
+        failure = body.get("failure") or {}
+        if failure.get("domain") in PLATFORM_FAILURE_DOMAINS or status == "skipped":
+            continue
+        finished_episodes.append((status, body, failure))
+    if not finished_episodes:
+        return None
+    if any(
+        ((body.get("call") or {}).get("policy_calls") or 0) > 0
+        for _status, body, _failure in finished_episodes
+    ):
+        return None
+    has_explicit_bypass = any(
+        failure.get("code") == "policy_bypassed"
+        for _status, _body, failure in finished_episodes
+    )
+    total_episodes = len(metadata.get("execution_manifest") or [])
+    threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
+    if len(finished_episodes) < threshold:
+        return None
+    cancelled = request_cancellation(run, RL_POLICY_NOT_ROUTED_REASON)
+    if cancelled.state not in TERMINAL_JOB_STATES:
+        try:
+            cancel_hosted_harness_gateway_workflow(str(cancelled.id))
+        except Exception:
+            logger.exception(
+                "rl_run_policy_not_routed_cancel_failed", run_id=str(cancelled.id)
+            )
+    return cancelled
 
 
 def _stoppable_runs():
@@ -806,14 +945,18 @@ def attempt_rows(
 
 __all__ = [
     "POLICY_NOT_CALLED",
+    "POLICY_NOT_ROUTED",
+    "POLICY_NOT_ROUTED_MESSAGE",
     "POLICY_SECRET_ALIAS",
     "POLICY_SECRET_PURPOSE",
     "REWARD_DEFINITION",
     "REWARD_DEFINITION_MISMATCH",
     "cancel_run",
     "episodes",
+    "fail_fast_if_policy_not_routed",
     "forget_ended_policy_keys",
     "policy_launch",
+    "policy_model",
     "reward",
     "run_of",
     "run_view",

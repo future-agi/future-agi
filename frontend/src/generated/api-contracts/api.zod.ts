@@ -102643,11 +102643,18 @@ export const SimulateApiRlV1RunsListResponse = zod.object({
       split: zod.string().min(1),
       task_specs: zod.array(zod.string().min(1)),
       trials: zod.number(),
+      parallelism: zod.number(),
       episodes: zod.number(),
       policy: zod.object({
         base_url: zod.string().min(1),
+        model: zod.string().min(1).optional(),
       }),
       state: zod.string().min(1),
+      cancel_reason: zod.string().min(1),
+      error: zod.object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      }),
     }),
   ),
 });
@@ -102657,9 +102664,12 @@ export const SimulateApiRlV1RunsListResponse = zod.object({
  */
 
 export const simulateApiRlV1RunsCreateBodyTrialsDefault = 1;
-export const simulateApiRlV1RunsCreateBodyTrialsMax = 100;
+export const simulateApiRlV1RunsCreateBodyTrialsMax = 20;
+
+export const simulateApiRlV1RunsCreateBodyParallelismMax = 8;
 
 export const simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault = `header`;
+export const simulateApiRlV1RunsCreateBodyPolicyModelMax = 255;
 
 export const SimulateApiRlV1RunsCreateBody = zod.object({
   env_name: zod.string().optional(),
@@ -102669,12 +102679,22 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
     .min(1)
     .max(simulateApiRlV1RunsCreateBodyTrialsMax)
     .default(simulateApiRlV1RunsCreateBodyTrialsDefault),
+  parallelism: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlV1RunsCreateBodyParallelismMax)
+    .optional(),
   policy: zod.object({
     base_url: zod.string().min(1),
     api_key: zod.string().min(1),
     url_mode: zod
       .enum(["header", "path"])
       .default(simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault),
+    model: zod
+      .string()
+      .min(1)
+      .max(simulateApiRlV1RunsCreateBodyPolicyModelMax)
+      .optional(),
   }),
 });
 
@@ -102684,11 +102704,18 @@ export const SimulateApiRlV1RunsCreateResponse = zod.object({
   split: zod.string().min(1),
   task_specs: zod.array(zod.string().min(1)),
   trials: zod.number(),
+  parallelism: zod.number(),
   episodes: zod.number(),
   policy: zod.object({
     base_url: zod.string().min(1),
+    model: zod.string().min(1).optional(),
   }),
   state: zod.string().min(1),
+  cancel_reason: zod.string().min(1),
+  error: zod.object({
+    code: zod.string().min(1),
+    message: zod.string().min(1),
+  }),
 });
 
 /**
@@ -102706,11 +102733,18 @@ export const SimulateApiRlV1RunsCancelCreateResponse = zod.object({
   split: zod.string().min(1),
   task_specs: zod.array(zod.string().min(1)),
   trials: zod.number(),
+  parallelism: zod.number(),
   episodes: zod.number(),
   policy: zod.object({
     base_url: zod.string().min(1),
+    model: zod.string().min(1).optional(),
   }),
   state: zod.string().min(1),
+  cancel_reason: zod.string().min(1),
+  error: zod.object({
+    code: zod.string().min(1),
+    message: zod.string().min(1),
+  }),
 });
 
 export const SimulateApiRlV1RunsEpisodesListParams = zod.object({
@@ -102747,12 +102781,14 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
   split: zod.string().min(1),
   task_specs: zod.array(zod.string().min(1)),
   trials: zod.number(),
+  parallelism: zod.number(),
   episodes: zod.array(
     zod.object({
       episode_id: zod.string().uuid(),
       task_spec: zod.string().min(1),
       trial_index: zod.number(),
       attempt_number: zod.number(),
+      attempt_id: zod.string().min(1),
       finished: zod.boolean(),
       reward: zod.number(),
       grading: zod.object({
@@ -102790,8 +102826,14 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
   ),
   policy: zod.object({
     base_url: zod.string().min(1),
+    model: zod.string().min(1).optional(),
   }),
   state: zod.string().min(1),
+  cancel_reason: zod.string().min(1),
+  error: zod.object({
+    code: zod.string().min(1),
+    message: zod.string().min(1),
+  }),
 });
 
 /**

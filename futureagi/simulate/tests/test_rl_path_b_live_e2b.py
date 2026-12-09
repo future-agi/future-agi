@@ -425,21 +425,24 @@ def _create_source_chat_lock(user, workspace, storage) -> HarnessLockedVersion:
 
 def _cleanup_live_resources(run_ids: list[str]) -> None:
     gateway = HostedHarnessGateway(require_provider=False)
+    errors: list[Exception] = []
     for run_id in run_ids:
         job = HostedHarnessJob.no_workspace_objects.filter(id=run_id).first()
         if job is not None and job.state not in _TERMINAL_STATES:
             try:
                 gateway.cancel(job, reason="test_cleanup", await_seal=True)
-            except Exception:
-                pass
+            except Exception as exc:
+                errors.append(exc)
     for attempt in HostedHarnessAttempt.no_workspace_objects.filter(
         job_id__in=run_ids, cleanup_verified_at__isnull=True
     ).exclude(provider_ref=""):
         try:
             gateway.cancel(attempt.job, reason="test_cleanup", await_seal=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            errors.append(exc)
     _stored_policy_secrets().delete()
+    if errors:
+        raise RuntimeError(f"Live resource cleanup failed: {errors!r}") from errors[0]
 
 
 def test_path_b_live_e2b_roundtrip_and_cancel(
@@ -554,6 +557,27 @@ def test_path_b_live_e2b_roundtrip_and_cancel(
             slow_run_id = slow_start.json()["run_id"]
             run_ids.append(slow_run_id)
 
+            # Wait until the sandbox is running (non-empty provider_ref) and the slow
+            # trainer has actually received at least one request before cancelling.
+            launch_deadline = time.monotonic() + 240
+            slow_attempt = None
+            slow_request_count = 0
+            while time.monotonic() < launch_deadline:
+                slow_attempt = (
+                    HostedHarnessAttempt.no_workspace_objects.filter(job_id=slow_run_id)
+                    .exclude(provider_ref="")
+                    .order_by("-attempt_number")
+                    .first()
+                )
+                with slow_server._lock:
+                    slow_request_count = len(slow_server.requests)
+                if slow_attempt is not None and slow_request_count >= 1:
+                    break
+                time.sleep(2.0)
+
+            assert slow_attempt is not None and slow_attempt.provider_ref
+            assert slow_request_count >= 1
+
             cancel_resp = client.post(f"{BASE}/runs/{slow_run_id}/cancel")
             assert cancel_resp.status_code in (200, 202), cancel_resp.content
 
@@ -582,4 +606,19 @@ def test_path_b_live_e2b_roundtrip_and_cancel(
             .count()
             == 0
         )
+        from e2b import Sandbox, SandboxNotFoundException
+
+        recorded_refs = list(
+            HostedHarnessAttempt.no_workspace_objects.filter(job_id__in=run_ids)
+            .exclude(provider_ref="")
+            .values_list("provider_ref", flat=True)
+            .distinct()
+        )
+        assert recorded_refs
+        for ref in recorded_refs:
+            try:
+                Sandbox.get_info(ref)
+            except SandboxNotFoundException:
+                continue
+            pytest.fail(f"E2B sandbox {ref} still exists after cleanup")
         assert _stored_policy_secrets().count() == 0

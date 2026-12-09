@@ -42990,6 +42990,15 @@ export interface RlEvaluationApi {
 export interface RlPolicyViewApi {
   /** @minLength 1 */
   base_url: string;
+  /** @minLength 1 */
+  model?: string;
+}
+
+export interface RlRunErrorApi {
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  message: string;
 }
 
 export interface RlRunApi {
@@ -43000,10 +43009,14 @@ export interface RlRunApi {
   split: string;
   task_specs: string[];
   trials: number;
+  parallelism: number;
   episodes: number;
   policy: RlPolicyViewApi;
   /** @minLength 1 */
   state: string;
+  /** @minLength 1 */
+  cancel_reason: string;
+  error: RlRunErrorApi;
 }
 
 export interface RlRunsApi {
@@ -43024,6 +43037,11 @@ export interface RlPolicyApi {
   /** @minLength 1 */
   api_key: string;
   url_mode?: RlPolicyApiUrlMode;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model?: string;
 }
 
 export interface RlRunRequestApi {
@@ -43031,9 +43049,14 @@ export interface RlRunRequestApi {
   task_specs?: string[];
   /**
    * @minimum 1
-   * @maximum 100
+   * @maximum 20
    */
   trials?: number;
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  parallelism?: number;
   policy: RlPolicyApi;
 }
 
@@ -43083,6 +43106,8 @@ export interface RlEpisodeApi {
   task_spec: string;
   trial_index: number;
   attempt_number: number;
+  /** @minLength 1 */
+  attempt_id: string;
   finished: boolean;
   reward: number;
   grading: RlEpisodeGradingApi;
@@ -43098,10 +43123,14 @@ export interface RlRunEpisodesApi {
   split: string;
   task_specs: string[];
   trials: number;
+  parallelism: number;
   episodes: RlEpisodeApi[];
   policy: RlPolicyViewApi;
   /** @minLength 1 */
   state: string;
+  /** @minLength 1 */
+  cancel_reason: string;
+  error: RlRunErrorApi;
 }
 
 export interface SimulationRunPolicyApi {

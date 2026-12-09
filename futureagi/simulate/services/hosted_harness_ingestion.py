@@ -380,7 +380,11 @@ def ingest_result_receipt(
         update_execution_counts(attempt.job)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
-        return receipt, True
+        job = attempt.job
+    from simulate.services.rl_runs import fail_fast_if_policy_not_routed
+
+    fail_fast_if_policy_not_routed(job)
+    return receipt, True
 
 
 def ingest_artifact(
@@ -2371,7 +2375,7 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             "attempt_number": attempt.attempt_number,
             "scenario_key": scenario_key,
             "scenario_id": str(registration.scenario_id),
-            "scenario_attempt": 1,
+            "scenario_attempt": max(int(attempt.attempt_number or 1), 1),
             "world_index": None,
             "status": status,
             "sub_goals": [],

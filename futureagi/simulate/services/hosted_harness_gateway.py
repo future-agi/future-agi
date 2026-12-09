@@ -3023,6 +3023,36 @@ _MODEL_BASE_URL_ALIAS = re.compile(
     r"|GROQ|COHERE|DEEPSEEK|OPENROUTER|LITELLM|TOGETHER|FIREWORKS|XAI|PERPLEXITY)"
     r"_(?:API_)?(?:BASE_URL|BASE|ENDPOINT|URL|HOST)"
 )
+_MODEL_SECRET_ALIAS = re.compile(
+    r"^(?:[A-Z0-9]+_)*(?:OPENAI|AZURE_OPENAI|ANTHROPIC|LLM|MODEL|GATEWAY|AGENTCC|GEMINI"
+    r"|GOOGLE_GENAI|MISTRAL|GROQ|COHERE|DEEPSEEK|OPENROUTER|LITELLM|TOGETHER|FIREWORKS"
+    r"|XAI|PERPLEXITY|BEDROCK|VERTEX|VERTEXAI)"
+    r"_(?:API_)?(?:KEY|TOKEN|SECRET|BASE_URL|BASE|ENDPOINT|URL|HOST|VERSION|PROJECT|REGION"
+    r"|LOCATION|ORG_ID|ORGANIZATION)$"
+)
+_EXACT_MODEL_SECRET_ALIASES = frozenset(
+    {
+        *AGENTCC_BASE_ALIASES,
+        *OPENAI_BASE_ALIASES,
+        *ANTHROPIC_BASE_ALIASES,
+        "GOOGLE_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        "GOOGLE_CLOUD_PROJECT",
+        "GOOGLE_CLOUD_LOCATION",
+        "CLOUD_ML_REGION",
+        "GOOGLE_GENAI_USE_VERTEXAI",
+    }
+)
+
+
+def _is_target_model_secret(alias: str) -> bool:
+    """True when ``alias`` is a customer-supplied model key, endpoint URL, or Vertex/ADC
+    credential that must not reach the agent on a Path B (trainer-policy) run."""
+    upper = str(alias).upper()
+    return upper in _EXACT_MODEL_SECRET_ALIASES or bool(
+        _MODEL_SECRET_ALIAS.fullmatch(upper)
+    )
 
 
 def _model_hosts(
@@ -3153,7 +3183,11 @@ def attach_observability_export_secret_refs(
 
 
 def _with_policy_endpoint(
-    payload: Mapping[str, Any], base_url: str, url_mode: str = "header"
+    payload: Mapping[str, Any],
+    base_url: str,
+    url_mode: str = "header",
+    *,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """A copy of the document naming the trainer's endpoint and a value-free ref for its key,
     which ALK hands only to the relay in front of the agent (RL path B)."""
@@ -3161,7 +3195,10 @@ def _with_policy_endpoint(
 
     document = dict(payload)
     metadata = dict(document.get("metadata") or {})
-    metadata["policy_endpoint"] = {"base_url": base_url, "url_mode": url_mode}
+    endpoint: dict[str, Any] = {"base_url": base_url, "url_mode": url_mode}
+    if model:
+        endpoint["model"] = model
+    metadata["policy_endpoint"] = endpoint
     document["metadata"] = metadata
     agent = dict(document.get("agent") or {})
     agent["secret_refs"] = {
@@ -4451,7 +4488,11 @@ class HostedHarnessGateway:
         # Bundle authoring is performed inside the sandbox. The platform sends source plus any
         # frozen authoring inputs; it does not select or execute a host-side bundle.
         secrets_map = PlatformSecretResolver().resolve(job)
-        from simulate.services.rl_runs import POLICY_SECRET_ALIAS, policy_launch
+        from simulate.services.rl_runs import (
+            POLICY_SECRET_ALIAS,
+            policy_launch,
+            policy_model,
+        )
 
         # RL path B: the trainer's key rides secrets.json beside the agent's own, and only
         # the relay in front of the agent reads it.
@@ -4541,21 +4582,22 @@ class HostedHarnessGateway:
             allowed_domains = _normalize_egress_domains(
                 [*allowed_domains, *benchmark_job_egress_domains(job)]
             )
+        simulator_only_hosts: set[str] = set()
+        all_secrets_map = dict(secrets_map)
         if policy is not None:
             # The agent's model is the trainer's: the provider hosts its own keys and model base
             # URLs would open stay closed, even when the customer lists one, so it cannot answer
             # without the trainer. A tool's base URL (CRM_BASE_URL) and any other customer-listed
-            # host stay open, as do hosts the run itself needs (the trainer's, the simulator's
-            # providers and gateway, Platform).
-            # shortcut: exact hosts only, so a provider host the simulator shares (Vertex),
-            # a customer wildcard covering one, or unrestricted egress leaves it reachable;
-            # policy_not_called still leaves such an episode unlabelled.
+            # host stay open, as do hosts the run itself needs at the sandbox firewall (the
+            # trainer's, the simulator's providers and gateway, Platform).
+            # The agent's own target_provider model keys are left out of secrets.json, and the
+            # agent process's egress allowlist drops simulator-only provider/gateway/Vertex hosts.
             policy_host = _hostname_from_url(policy[0])
-            needed = _provider_egress_domains(simulator_env) | {
-                policy_host,
-                platform_host,
-                _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
-            }
+            simulator_hosts = _provider_egress_domains(simulator_env)
+            gateway_host = _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))
+            if gateway_host:
+                simulator_hosts.add(gateway_host)
+            needed = simulator_hosts | {policy_host, platform_host}
             model_secrets = {
                 name: value
                 for name, value in secrets_map.items()
@@ -4566,6 +4608,14 @@ class HostedHarnessGateway:
             allowed_domains -= _provider_egress_domains(model_secrets) - needed
             if policy_host:
                 allowed_domains.add(policy_host)
+            simulator_only_hosts = {host for host in simulator_hosts if host} - (
+                {policy_host} if policy_host else set()
+            )
+            secrets_map = {
+                name: value
+                for name, value in secrets_map.items()
+                if name == POLICY_SECRET_ALIAS or not _is_target_model_secret(name)
+            }
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -4584,7 +4634,7 @@ class HostedHarnessGateway:
             max_egress_domains=self.client.max_egress_domains,
         )
         simulation_mark, mark_accepted = _simulation_mark(
-            job, export_plan, model_hosts=_model_hosts(secrets_map, simulator_env)
+            job, export_plan, model_hosts=_model_hosts(all_secrets_map, simulator_env)
         )
         if not mark_accepted:
             # A guest must never get our key without the dictionary that says what to do
@@ -4607,7 +4657,7 @@ class HostedHarnessGateway:
         )
         if policy is not None:
             dispatch_payload = _with_policy_endpoint(
-                dispatch_payload, policy[0], policy[2]
+                dispatch_payload, policy[0], policy[2], model=policy_model(job)
             )
         registered_snapshot_digest = (
             capacity.snapshot_digest or self.client.runtime_digest
@@ -4657,6 +4707,15 @@ class HostedHarnessGateway:
         # The document was built before registration, which may have dropped calls whose
         # results landed after cleanup: the guest is sent only what is left.
         dispatch_payload = scope_dispatch_to_registered(dispatch_payload, attempt.job)
+        platform_attempt = int(attempt.attempt_number or 1)
+        attempt_offset = max(platform_attempt - 1, 0)
+        dispatch_payload["metadata"] = {
+            **(dispatch_payload.get("metadata") or {}),
+            "attempt_offset": attempt_offset,
+            "infra_attempt": platform_attempt,
+            "platform_attempt": platform_attempt,
+            "attempt_id": str(attempt.id),
+        }
         if design is not None:
             dispatch_payload["metadata"] = design.guest_metadata(
                 dispatch_payload["metadata"], attempt.id
@@ -4709,8 +4768,9 @@ class HostedHarnessGateway:
                     max_domains=self.client.max_egress_domains,
                 )
             if not unrestricted:
+                agent_allowed_domains = allowed_domains - simulator_only_hosts
                 dispatch_payload = _with_egress_allowed_hosts(
-                    dispatch_payload, allowed_domains
+                    dispatch_payload, agent_allowed_domains
                 )
             launch_spec = SandboxLaunchSpec(
                 cpu_units=capacity.cpu_units,
@@ -4907,6 +4967,7 @@ class HostedHarnessGateway:
                 }
             }
             authoring_exports["PATH"] = _CHAT_RUNTIME_PATH
+            authoring_exports["FI_HARNESS_ATTEMPT_OFFSET"] = str(attempt_offset)
             # The control processes (build and adaptation) otherwise wait ALK's own 55-minute
             # default, not the authoring budget this deployment sized the sandbox for.
             authoring_exports["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] = str(

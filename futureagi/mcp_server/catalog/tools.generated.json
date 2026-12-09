@@ -18607,8 +18607,21 @@
             "title": "Trials",
             "type": "integer",
             "default": 1,
-            "maximum": 100,
+            "maximum": 20,
             "minimum": 1
+          },
+          "parallelism": {
+            "anyOf": [
+              {
+                "title": "Parallelism",
+                "type": "integer",
+                "maximum": 8,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "policy": {
             "$ref": "#/definitions/RlPolicy"
@@ -18652,6 +18665,12 @@
                   "path"
                 ],
                 "default": "header"
+              },
+              "model": {
+                "title": "Model",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
               }
             }
           }
@@ -18673,6 +18692,7 @@
             "env_name",
             "task_specs",
             "trials",
+            "parallelism",
             "policy"
           ],
           "headers": {
