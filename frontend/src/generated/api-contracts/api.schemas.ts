@@ -43043,6 +43043,10 @@ export interface RlPolicyApi {
 export interface RlRunRequestApi {
   env_name?: string;
   task_specs?: string[];
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
   trials?: number;
   policy: RlPolicyApi;
 }

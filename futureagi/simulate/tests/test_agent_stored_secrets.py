@@ -138,11 +138,9 @@ def _first_request(livekit_fetch):
 
 def _check_masked_credentials(organization, workspace, livekit_agent, url):
     fetch = _fake_livekit_fetch()
-    with (
-        patch("simulate.services.harness_credential_probes.safe_fetch", fetch),
-        # The .example hosts do not resolve; address checks are tested elsewhere.
-        patch("simulate.services.harness_credential_probes.assert_url_host_public"),
-    ):
+    # The view's own pinned fetch is the only way out; the .example hosts do
+    # not resolve, and address checks are tested elsewhere.
+    with patch("simulate.views.livekit_api.safe_fetch", fetch):
         response = _member_client(organization, workspace).post(
             VALIDATE,
             {

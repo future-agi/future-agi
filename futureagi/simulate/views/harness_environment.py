@@ -1,7 +1,6 @@
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from django.conf import settings
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
@@ -285,7 +284,11 @@ from simulate.services.harness_verify import (
     start_verify,
 )
 from simulate.services.harness_versioning import read as version_reads
-from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    VersionPicks,
+    max_executions_per_run,
+)
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessSecretCompareThrottle
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
@@ -3114,9 +3117,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 **plan,
                 "trials": query["trials"],
                 "calls": len(selected) * query["trials"],
-                "max_executions": int(
-                    getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200)
-                ),
+                "max_executions": max_executions_per_run(),
             }
         )
 
@@ -3664,7 +3665,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 require_recording_if_mapped(wanted, mapping, job.artifact_level)
-                counts = queue_eval_for_finished_calls(execution, eval_config)
+                counts = queue_eval_for_finished_calls(
+                    execution,
+                    eval_config,
+                    keep_replaced=True,
+                    replaced_by=request.user,
+                )
         except EvalSelectionFull as full:
             return Response({"detail": str(full)}, status=status.HTTP_409_CONFLICT)
         except EvalSelectionRefused as refused:
@@ -3787,6 +3793,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 eval_config_ids,
                 harness_run=harness_run,
                 enable_tool_evaluation=enable_tool_evaluation,
+                replaced_by=request.user,
                 artifact_level=job.artifact_level,
             )
         except RegradeEvalNotFound:
