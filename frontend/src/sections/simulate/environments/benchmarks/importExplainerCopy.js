@@ -210,12 +210,6 @@ export function aboutImportOf(importDetail, benchmark) {
       }, set up to run in a sandbox`,
     },
   ];
-  if (importDetail.parity?.total) {
-    adapted.push({
-      key: "parity",
-      text: `Reference run: ${importDetail.parity.matched ?? 0} of ${importDetail.parity.total} tasks score as upstream`,
-    });
-  }
 
   const differences = [];
   const subsetLine = subsetNoticeOf({
