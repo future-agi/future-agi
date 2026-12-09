@@ -574,7 +574,7 @@ jobs:
           fi
           tools="$RUNNER_TEMP/e2e-db-tools" records="$RUNNER_TEMP/e2e-db-record"
           mkdir "$tools" "$records"
-          for tool in e2e_db.py db_dump.py fetch_migrated_db.py; do
+          for tool in e2e_db.py db_dump.py fetch_migrated_db.py schema_settings.py; do
             git show "$policy:futureagi/.ci/$tool" > "$tools/$tool" 2> /dev/null || rm -f "$tools/$tool"
           done
           # A base from before these tools: nothing to fetch or restore yet.

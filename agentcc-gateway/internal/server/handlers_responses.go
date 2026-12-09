@@ -291,15 +291,21 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		h.engine.RunPostPlugins(pluginCtx, rc)
 	}
 
-	// fail ends a stream that stopped before its terminal event, telling the
-	// client why unless the client is the one that left.
-	fail := func(err error) {
+	// The first error ends the client stream. Keep reading for terminal usage.
+	reported := false
+	errorFrame := func(err error) []byte {
+		if reported {
+			return nil
+		}
+		reported = true
 		if apiErr := streamEndError(ctx, err); apiErr != nil {
 			rc.AddError(apiErr)
-			if _, writeErr := w.Write(responsesStreamErrorEvent(apiErr)); writeErr == nil {
-				flusher.Flush()
-			}
+			return responsesStreamErrorEvent(apiErr)
 		}
+		return nil
+	}
+	fail := func(err error) {
+		writeAndFlush(w, flusher, errorFrame(err))
 		finalize(ctx.Err() != nil)
 	}
 
@@ -319,30 +325,30 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			fail(readErr)
 			return
 		}
-		eventType := responsesEventType(ev)
-		if strings.HasSuffix(eventType, ".delta") {
-			streamed.addEvent(ev.Data())
-		}
-		if responsesTerminalEvents[eventType] {
-			if data := ev.Data(); readErr == nil || json.Valid(data) {
-				var terminal struct {
-					Response json.RawMessage `json:"response"`
-				}
-				if json.Unmarshal(data, &terminal) == nil {
-					applyResponsesUsage(rc, terminal.Response)
-				}
-				if eventType == "response.failed" {
-					rc.AddError(upstreamStreamError(data))
-				}
-				endRelay(ctx, w, flusher, rc, ev, stream, finalize)
-				return
+		data := ev.Data()
+		eventType := responsesEventType(ev.Name, data)
+		terminal := responsesTerminalEvents[eventType] && (readErr == nil || json.Valid(data))
+		if terminal {
+			var payload struct {
+				Response json.RawMessage `json:"response"`
+			}
+			if json.Unmarshal(data, &payload) == nil {
+				applyResponsesUsage(rc, payload.Response)
 			}
 		}
-		if eventType == "error" {
-			rc.AddError(upstreamStreamError(ev.Data()))
+		out := ev.Raw
+		if reported {
+			out = nil
+		} else if apiErr := mappedStreamError(eventType, data, streamResponsesEvent); apiErr != nil {
+			out = errorFrame(apiErr)
+		} else if terminal {
+			endRelay(ctx, w, flusher, rc, ev, stream, finalize)
+			return
+		} else if strings.HasSuffix(eventType, ".delta") {
+			streamed.addEvent(data)
 		}
-		if len(ev.Raw) > 0 {
-			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
+		if len(out) > 0 {
+			if _, writeErr := w.Write(out); writeErr != nil {
 				slog.Warn("error writing response stream",
 					"request_id", rc.RequestID,
 					"error", writeErr,
@@ -353,8 +359,11 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			flusher.Flush()
 		}
 		switch {
-		case readErr == io.EOF:
-			finalize(false)
+		case terminal || readErr == io.EOF:
+			if terminal && readErr == nil {
+				drain(stream)
+			}
+			finalize(ctx.Err() != nil)
 			return
 		case ctx.Err() != nil:
 			fail(ctx.Err())
@@ -373,14 +382,14 @@ var responsesTerminalEvents = map[string]bool{
 
 // responsesEventType is an event's type: its event: field, or the type in its
 // payload for an upstream that sends data lines alone.
-func responsesEventType(ev streaming.Event) string {
-	if ev.Name != "" {
-		return ev.Name
+func responsesEventType(name string, data []byte) string {
+	if name != "" {
+		return name
 	}
 	var payload struct {
 		Type string `json:"type"`
 	}
-	_ = json.Unmarshal(ev.Data(), &payload)
+	_ = json.Unmarshal(data, &payload)
 	return payload.Type
 }
 

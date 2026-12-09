@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+import pytest
+
 from tracer.selectors.trace_filter_reads import BoundedFilterPage
 from tracer.services.clickhouse.list_cursor import bounded_chunk_complete
 
@@ -15,6 +17,19 @@ PROJECT_ID = "00000000-0000-4000-8000-000000000001"
 WINDOW_END = datetime(2026, 1, 31)
 WINDOW_START = WINDOW_END - timedelta(days=30)
 CHECKPOINT = WINDOW_END - timedelta(days=4)
+
+
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The list views ask whether the request's organization has a simulation
+    call, which decides whether a page's traces are read for the recording
+    gate. The organizations here have no database behind them, so the lookup
+    answers as for one with no call (and, as the lookup does, for an unknown
+    one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
 
 
 def _time_filter() -> dict[str, Any]:
