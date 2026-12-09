@@ -316,6 +316,8 @@ print(json.dumps({'postgres':schema}))
             p.equal(self.corpus['source_witnesses_rechecked'], self.corpus['source_witnesses'],
                     'source witnesses changed before snapshot')
             self.observe_source()
+            tables_before_backup = [self.measure_reference_table(entry) for entry in self.reference_registry]
+            p.equal(tables_before_backup, self.sink.reference, 'reference tables changed before backup')
         identity = TargetIdentity(self.target_version, p.manifest_hash(self.target))
         with self.locks():
             state = self.store.read_state()
@@ -341,7 +343,7 @@ print(json.dumps({'postgres':schema}))
                                             operation_seconds=time.monotonic() - started, helper_seconds=helpers)})
         self.corpus['large_volume_reference'] = dict(snapshot_generation=p.sha(p.canonical_json(snapshot)),
             registry_sha256=p.sha(p.read_bytes(p.ROOT/'deploy/update/high-volume-tables.json', p.MAX_EVIDENCE_BYTES)),
-            reference_rows=p.REFERENCE_ROWS, tables=copy.deepcopy(self.sink.reference))
+            reference_rows=p.REFERENCE_ROWS, tables=tables_before_backup)
         self._primary_sealed = True
 
     @contextmanager
