@@ -364,9 +364,7 @@ def test_the_walk_reads_the_writer_with_keys_opted_in_to_the_replica(
 
     assert replica_queries.captured_queries == []
     for body in (page, unpaged):
-        (item,) = [
-            item for item in body["result"] if item["id"] == key.gateway_key_id
-        ]
+        (item,) = [item for item in body["result"] if item["id"] == key.gateway_key_id]
         assert item["sync_version"] == 4
     # A read routed to the replica, frozen before the key was written, does
     # not find it.

@@ -2,7 +2,7 @@ import hashlib
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
@@ -340,9 +340,7 @@ def _disable_orphan_gateway_key(client, gateway_key_id):
                 dispatch_timeout_seconds=5,
             )
         except Exception:  # noqa: BLE001 - no retry can start; logged by key ID
-            logger.error(
-                "gateway_orphan_key_disable_abandoned", key_id=gateway_key_id
-            )
+            logger.error("gateway_orphan_key_disable_abandoned", key_id=gateway_key_id)
 
 
 @temporal_activity(
@@ -368,9 +366,7 @@ def retry_orphan_gateway_key_disable(gateway_key_id):
         )
     except Exception:  # noqa: BLE001 - raised again as fixed text for the retry
         if _last_attempt():
-            logger.error(
-                "gateway_orphan_key_disable_abandoned", key_id=gateway_key_id
-            )
+            logger.error("gateway_orphan_key_disable_abandoned", key_id=gateway_key_id)
         raise GatewayKeyNoticeFailed("gateway key notice not delivered") from None
     logger.info("gateway_orphan_key_disabled", key_id=gateway_key_id)
     return "delivered"
@@ -579,7 +575,9 @@ def _unconfirmed_from(after):
     """(pk, gateway_key_id) of each unconfirmed row in primary-key order,
     starting after ``after`` and then from the start up to it, read a page of
     NOTICE_SWEEP_PAGE_SIZE rows at a time."""
-    legs = [(None, None)] if after is None else [(after, None), (None, after)]
+    legs: list[tuple[Any, Any]] = (
+        [(None, None)] if after is None else [(after, None), (None, after)]
+    )
     for low, high in legs:
         while True:
             rows = _unconfirmed_keys()
@@ -755,9 +753,7 @@ def _sweep(client):
     failed_runs = _read_state(NOTICE_SWEEP_FAILED_RUNS_KEY)
     wait = _backoff_seconds_left(failed_runs, time.time())
     if wait > 0:
-        logger.info(
-            "gateway_key_notice_sweep_deferred", retry_in_seconds=int(wait) + 1
-        )
+        logger.info("gateway_key_notice_sweep_deferred", retry_in_seconds=int(wait) + 1)
         _log_unconfirmed()
         return {"deferred": True}
 
@@ -861,7 +857,7 @@ def sync_keys(org=None):
     # Every row of each ID in one query, deleted ones included: the base
     # manager on the writer, with no workspace or delete filter.
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
-    rows_by_id = {}
+    rows_by_id: dict[str, list[AgentccAPIKey]] = {}
     for row in AgentccAPIKey._base_manager.using("default").filter(
         gateway_key_id__in=all_gw_ids,
     ):

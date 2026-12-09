@@ -217,8 +217,7 @@ def test_raw_sql_status_change_bumps_version(organization, workspace):
     # As an older release, or a shell, would write it.
     with connection.cursor() as cursor:
         cursor.execute(
-            "UPDATE agentcc_api_key SET status = %s, updated_at = now() "
-            "WHERE id = %s",
+            "UPDATE agentcc_api_key SET status = %s, updated_at = now() WHERE id = %s",
             [AgentccAPIKey.REVOKED, key.pk],
         )
 
