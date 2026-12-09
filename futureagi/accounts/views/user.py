@@ -28,7 +28,7 @@ from accounts.models.auth_token import (
     AuthToken,
     AuthTokenType,
 )
-from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.serializers import UserSerializer
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
@@ -44,9 +44,10 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UserOnboardingSerializer
 from accounts.services.simulate_access import restrict_simulate_to_environments
+from accounts.services.token_service import issue_password_login_tokens
 
 # from accounts.user_onboard import upload_demo_dataset
-from accounts.utils import record_hubspot_login
+from accounts.utils import is_owner_membership, record_hubspot_login
 from accounts.views.signup import verify_recaptcha
 from analytics.utils import (
     MixpanelEvents,
@@ -260,108 +261,26 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     status=status.HTTP_200_OK,
                 )
 
-            # --- Org membership check (after credentials verified) ---
-            from accounts.models.organization_membership import (
-                OrganizationMembership as _OrgMembership,
-            )
-            from accounts.services.token_service import accept_pending_invites
-
-            # Signing in is the accept. Run it before the membership check so
-            # a user whose only membership is a pending invite gets into it.
-            accept_pending_invites(user)
-
-            _first_active_membership = (
-                _OrgMembership.no_workspace_objects.filter(user=user, is_active=True)
-                .select_related("organization")
-                .order_by("created_at")
-                .first()
-            )
-
-            # Deactivate all previous refresh tokens for this user
-            AuthToken.objects.filter(
-                user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-            ).update(is_active=False)
-
-            # Create new refresh token
-            refresh_token = AuthToken.objects.create(
-                user=user,
-                auth_type=AuthTokenType.REFRESH.value,
-                last_used_at=timezone.now(),
-                is_active=True,
-            )
-            refresh_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(refresh_token.id)}
-            )
-            cache.set(
-                f"refresh_token_{str(refresh_token.id)}",
-                {"token": refresh_token_encrypted, "user": user},
-                timeout=7 * 24 * 60 * 60,  # 7 days in seconds
-            )
-
-            # Create new access token
-            access_token = AuthToken.objects.create(
-                user=user,
-                auth_type=AuthTokenType.ACCESS.value,
-                last_used_at=timezone.now(),
-                is_active=True,
-            )
-            access_token_encrypted = generate_encrypted_message(
-                {"user_id": str(user.id), "id": str(access_token.id)}
-            )
-            cache.set(
-                f"access_token_{str(access_token.id)}",
-                {"token": access_token_encrypted, "user": user},
-                timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-            )
+            tokens, login_membership = issue_password_login_tokens(user)
 
             # If user has no active org membership, signal frontend for org setup
-            if not _first_active_membership:
+            if not login_membership:
                 cache.delete(block_key)
                 cache.delete(attempts_key)
                 return Response(
                     {
-                        "access": access_token_encrypted,
-                        "refresh": refresh_token_encrypted,
+                        **tokens,
                         "requires_org_setup": True,
                         "message": "You are not part of any organization.",
                     },
                     status=status.HTTP_200_OK,
                 )
 
-            _login_org = _first_active_membership.organization
-            user.update_config(
-                selected_organization_id=str(_login_org.id),
-                currentOrganizationId=str(_login_org.id),
-            )
-
-            # Auto-accept any pending invites for this active user.
-            from accounts.models.organization_invite import (
-                InviteStatus,
-                OrganizationInvite,
-            )
-
-            OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=_login_org,
-                status=InviteStatus.PENDING,
-            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
-
+            _login_org = login_membership.organization
+            new_org = _login_org.is_new and is_owner_membership(login_membership)
             response = Response(
-                {
-                    "access": access_token_encrypted,
-                    "refresh": refresh_token_encrypted,
-                },
-                status=status.HTTP_200_OK,
+                {**tokens, "new_org": new_org}, status=status.HTTP_200_OK
             )
-
-            try:
-                new_org = _login_org.is_new
-                if new_org:
-                    if _first_active_membership.role != OrganizationRoles.OWNER.value:
-                        new_org = False
-                response.data["new_org"] = new_org  # Add the extra key
-            except Exception:
-                logger.exception("login_new_org_flag_failed", user_id=str(user.id))
 
             # No-op without HUBSPOT_API_TOKEN; otherwise runs off the request
             # path, so HubSpot can never slow down or fail a login.

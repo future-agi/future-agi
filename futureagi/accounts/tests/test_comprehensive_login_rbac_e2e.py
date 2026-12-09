@@ -13,8 +13,12 @@ Tests EVERY possible user journey through the system:
 
 """
 
+from datetime import timedelta
+
 import pytest
+from django.contrib.auth.hashers import check_password
 from django.contrib.auth.tokens import default_token_generator
+from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
@@ -24,7 +28,7 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from tfc.constants.levels import Level
+from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -1173,6 +1177,120 @@ class TestMultiOrgFlows:
         resp = _login(api_client, "test@futureagi.com", "testpassword123")
         assert resp.status_code == status.HTTP_200_OK
         assert resp.json().get("requires_org_setup") is not True
+
+    def test_login_preserves_last_active_org(
+        self, auth_client, api_client, user, organization, second_org
+    ):
+        OrganizationMembership.objects.filter(
+            user=user, organization=organization
+        ).update(role="Admin", level=Level.ADMIN)
+        switched = auth_client.post(
+            ORG_SWITCH_URL, {"organization_id": str(second_org.id)}, format="json"
+        )
+        assert switched.status_code == status.HTTP_200_OK
+
+        resp = _login(api_client, user.email, "testpassword123")
+        assert resp.status_code == status.HTTP_200_OK
+        user.refresh_from_db()
+        assert user.config["currentOrganizationId"] == str(second_org.id)
+        assert user.config["selected_organization_id"] == str(second_org.id)
+
+    @pytest.mark.parametrize(
+        ("level", "role", "expected_new_org"),
+        [(Level.OWNER, "Member", True), (Level.MEMBER, "Owner", False)],
+    )
+    def test_login_new_org_uses_selected_membership_level(
+        self, api_client, user, second_org, level, role, expected_new_org
+    ):
+        org_id = str(second_org.id)
+        user.update_config(
+            currentOrganizationId=org_id, selected_organization_id=org_id
+        )
+        OrganizationMembership.objects.filter(
+            user=user, organization=second_org
+        ).update(level=level, role=role)
+
+        resp = _login(api_client, user.email, "testpassword123")
+        assert resp.status_code == status.HTTP_200_OK
+        assert resp.json()["new_org"] is expected_new_org
+        user.refresh_from_db()
+        assert user.config["currentOrganizationId"] == org_id
+
+    def test_login_keeps_expired_invite_in_saved_org_unaccepted(
+        self, api_client, user, second_org
+    ):
+        org_id = str(second_org.id)
+        user.update_config(
+            currentOrganizationId=org_id, selected_organization_id=org_id
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=second_org, target_email=user.email, level=Level.MEMBER
+        )
+        OrganizationInvite.objects.filter(pk=invite.pk).update(
+            created_at=timezone.now() - timedelta(days=INVITE_VALIDITY_DAYS + 1)
+        )
+
+        resp = _login(api_client, user.email, "testpassword123")
+        assert resp.status_code == status.HTTP_200_OK
+        user.refresh_from_db()
+        assert user.config["currentOrganizationId"] == org_id
+        assert user.config["selected_organization_id"] == org_id
+        invite.refresh_from_db()
+        assert invite.effective_status == InviteStatus.EXPIRED
+        assert invite.accepted_by_id is None
+
+    @pytest.mark.django_db(transaction=True)
+    def test_login_keeps_switch_committed_during_password_check(
+        self, api_client, auth_client, user, second_org, monkeypatch
+    ):
+        def switch_and_check(password, encoded):
+            switched = auth_client.post(
+                ORG_SWITCH_URL, {"organization_id": str(second_org.id)}, format="json"
+            )
+            assert switched.status_code == status.HTTP_200_OK
+            return check_password(password, encoded)
+
+        monkeypatch.setattr("accounts.views.user.check_password", switch_and_check)
+        resp = _login(api_client, user.email, "testpassword123")
+        assert resp.status_code == status.HTTP_200_OK
+        user.refresh_from_db()
+        assert user.config["currentOrganizationId"] == str(second_org.id)
+        assert user.config["selected_organization_id"] == str(second_org.id)
+
+    @pytest.mark.parametrize("selection", ["missing", "inactive", "foreign"])
+    def test_login_defaults_to_highest_active_org(
+        self, api_client, user, organization, second_org, selection
+    ):
+        memberships = OrganizationMembership.objects.filter(user=user)
+        memberships.filter(organization=organization).update(
+            role="Member", level=Level.MEMBER
+        )
+        memberships.filter(organization=second_org).update(role="Admin", level=None)
+        OrganizationMembership.objects.create(
+            user=user,
+            organization=Organization.objects.create(name="Another Admin Org"),
+            role="Admin",
+            level=Level.ADMIN,
+        )
+
+        if selection != "missing":
+            saved_org = Organization.objects.create(name="Saved Org")
+            if selection == "inactive":
+                OrganizationMembership.objects.create(
+                    user=user, organization=saved_org, role="Owner", is_active=False
+                )
+            else:
+                _make_user(saved_org, "other@example.com", "Owner", Level.OWNER)
+            user.update_config(
+                currentOrganizationId=str(saved_org.id),
+                selected_organization_id=str(saved_org.id),
+            )
+
+        resp = _login(api_client, user.email, "testpassword123")
+        assert resp.status_code == status.HTTP_200_OK
+        user.refresh_from_db()
+        assert user.config["currentOrganizationId"] == str(second_org.id)
+        assert user.config["selected_organization_id"] == str(second_org.id)
 
     def test_removed_from_one_org_still_has_other(
         self, auth_client, api_client, user, organization, workspace, second_org

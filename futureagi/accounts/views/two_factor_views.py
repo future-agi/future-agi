@@ -39,7 +39,7 @@ from accounts.services.recovery_service import (
     get_remaining_count,
     verify_recovery_code,
 )
-from accounts.services.token_service import issue_tokens
+from accounts.services.token_service import issue_password_login_tokens
 from accounts.services.totp_service import (
     confirm_totp_device,
     create_totp_device,
@@ -266,7 +266,7 @@ class TwoFactorVerifyTOTPView(APIView):
 
         # Consume challenge and issue tokens
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user)
+        tokens, _ = issue_password_login_tokens(user)
 
         return Response(tokens)
 
@@ -303,7 +303,7 @@ class TwoFactorVerifyRecoveryView(APIView):
             return self._gm.bad_request("Invalid or already used recovery code.")
 
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user)
+        tokens, _ = issue_password_login_tokens(user)
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
@@ -413,7 +413,7 @@ class TwoFactorVerifyPasskeyView(APIView):
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user)
+        tokens, _ = issue_password_login_tokens(user)
 
         return Response(tokens)
 

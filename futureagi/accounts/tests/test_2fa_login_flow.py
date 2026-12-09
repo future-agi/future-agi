@@ -233,11 +233,7 @@ class TestLoginWith2FA:
 
 @pytest.mark.django_db
 def test_totp_completion_accepts_pending_invite_from_another_org(user):
-    """2FA completion must accept a pending invite, not only password login.
-
-    A user with TOTP never reaches the password-login accept loop. The
-    session is issued by issue_tokens after /accounts/2fa/verify/totp/.
-    """
+    """Completing TOTP accepts the invite before selecting the login organization."""
     from accounts.models.organization import Organization
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
@@ -246,6 +242,9 @@ def test_totp_completion_accepts_pending_invite_from_another_org(user):
     from tfc.constants.roles import OrganizationRoles
 
     secret = TestLoginWith2FA()._setup_totp_for_user(user)
+    OrganizationMembership.no_workspace_objects.filter(
+        user=user, organization=user.organization
+    ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER)
     other = Organization.objects.create(name="Inviting Org")
     other_ws = Workspace.objects.create(
         name="Inviting Default",
@@ -272,7 +271,7 @@ def test_totp_completion_accepts_pending_invite_from_another_org(user):
         organization=other,
         target_email=user.email,
         status=InviteStatus.PENDING,
-        level=Level.MEMBER,
+        level=Level.ADMIN,
         workspace_access=[
             {"workspace_id": str(other_ws.id), "level": Level.WORKSPACE_MEMBER}
         ],
@@ -288,6 +287,9 @@ def test_totp_completion_accepts_pending_invite_from_another_org(user):
     assert login_resp.json()["requires_two_factor"] is True
     membership.refresh_from_db()
     assert membership.is_active is False
+    user.refresh_from_db()
+    assert "currentOrganizationId" not in user.config
+    assert "selected_organization_id" not in user.config
 
     verify_resp = client.post(
         "/accounts/2fa/verify/totp/",
@@ -308,3 +310,7 @@ def test_totp_completion_accepts_pending_invite_from_another_org(user):
     assert membership.is_active is True
     assert workspace_membership.is_active is True
     assert invite.status == InviteStatus.ACCEPTED
+    assert membership.level_or_legacy == Level.ADMIN
+    user.refresh_from_db()
+    assert user.config["currentOrganizationId"] == str(other.id)
+    assert user.config["selected_organization_id"] == str(other.id)
