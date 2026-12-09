@@ -907,9 +907,7 @@ def test_reconnect_after_workspace_access_ends_replays_nothing(
     assert consumer._access_refused() is True
 
 
-def test_reconnect_ends_the_replay_once_access_ends(
-    user, organization, workspace
-):
+def test_reconnect_ends_the_replay_once_access_ends(user, organization, workspace):
     member = _member(organization, [workspace])
     conversation = _conversation(member, organization, workspace)
     consumer = _open_socket(member)

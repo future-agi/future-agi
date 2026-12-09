@@ -1673,9 +1673,7 @@ class TestClusterAnalysisTurnThroughTheConsumer:
             return _authored_result()
 
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(
-                _fb, "persist_run_result", access_ends_as_the_persist_starts
-            )
+            patch.setattr(_fb, "persist_run_result", access_ends_as_the_persist_starts)
             turn = self._drive(cluster, consumer, last_turn)
 
         # The persist ran once, and its locked read stored nothing.
