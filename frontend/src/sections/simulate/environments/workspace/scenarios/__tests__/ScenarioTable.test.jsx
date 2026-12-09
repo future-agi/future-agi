@@ -63,7 +63,7 @@ describe("ScenarioTable — pinned checkbox column", () => {
 });
 
 describe("ScenarioTable columns", () => {
-  it("reads select, #, Scenario, Persona, Tags, Sub-goals, Brief, Passes when", () => {
+  it("reads select, #, Scenario, Actor, Suites, Sub-goals, Must pass, Recent runs, Brief, Passes when", () => {
     renderTable();
     const labels = screen
       .getAllByRole("columnheader")
@@ -72,9 +72,11 @@ describe("ScenarioTable columns", () => {
     expect(labels).toEqual([
       "#",
       "Scenario",
-      "Persona",
-      "Tags",
+      "Actor",
+      "Suites",
       "Sub-goals",
+      "Must pass",
+      "Recent runs",
       "Brief",
       "Passes when",
     ]);
@@ -128,7 +130,7 @@ describe("ScenarioTable — opening a row", () => {
     onOpen.mockClear();
     fireEvent.click(boxes[1]);
     fireEvent.click(
-      screen.getAllByRole("button", { name: /^Edit (?!tags$)/ })[0],
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
     );
     expect(onOpen).not.toHaveBeenCalled();
   });
@@ -291,5 +293,27 @@ describe("scenario row buttons", () => {
     expect(SCENARIOS_COPY.removeNamed("refund_after_cancel")).toBe(
       "Remove refund_after_cancel from this environment",
     );
+  });
+});
+
+describe("ScenarioTable — scenario cell layout", () => {
+  it("gives the Scenario column enough default width and allows badges to wrap below long names", async () => {
+    const { DEFAULT_WIDTHS } = await import("../scenarioColumnWidths");
+    expect(DEFAULT_WIDTHS.Scenario).toBeGreaterThanOrEqual(260);
+
+    const longName =
+      "Customer requests full refund after missed cancellation window";
+    renderTable({
+      rows: [{ ...rows[0], name: longName, draftChange: "added" }],
+    });
+
+    const nameEl = screen.getByText(longName);
+    const titleStack = nameEl.closest(".MuiStack-root");
+    expect(getComputedStyle(titleStack).flexWrap).toBe("wrap");
+
+    const unsavedStack = screen
+      .getByText("Save to run")
+      .closest(".MuiStack-root");
+    expect(getComputedStyle(unsavedStack).flexWrap).toBe("wrap");
   });
 });

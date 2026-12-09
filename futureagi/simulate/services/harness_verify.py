@@ -331,6 +331,7 @@ def start_verify(
                 suite_version_id=chosen.suite_version_id,
             ),
             verify=True,
+            apply_policy=False,
         )
         if created:
             if chosen.locked_version_id is not None:

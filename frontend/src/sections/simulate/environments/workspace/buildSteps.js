@@ -288,6 +288,7 @@ export function stopCase(status, step) {
   if (status?.stage === "canceled") return "canceled";
   const failure = status?.failure || {};
   if (failure.domain === "infrastructure") return "ours";
+  if (step.phase === "agent") return "agent";
   if (step.phase === "checks")
     return step.stage === "connecting_agent" || failure.domain === "agent"
       ? "checks"
@@ -304,14 +305,37 @@ const rejectedTool = (failure) =>
 export function stopSentence(status, step) {
   const kind = stopCase(status, step);
   const words = BUILD_STOPPED_COPY.sentence;
+  const failure = status?.failure;
+  if (
+    failure?.stage === "understanding_agent" &&
+    failure.person_message &&
+    [
+      "reading_job_invalid",
+      "job_validation_failed",
+      "livekit_agent_name_missing",
+      "livekit_phone_number_invalid",
+      "agent_prompt_missing",
+      "agent_prompt_too_long",
+      "phone_number_invalid",
+      "phone_dialer_config_invalid",
+    ].includes(failure.code)
+  ) {
+    return failure.person_message;
+  }
   if (kind === "checks")
     return status?.failure?.person_message || words.checks;
+  if (kind === "agent")
+    return (
+      status?.failure?.person_message || status?.failure?.message || words.agent
+    );
   if (
     (kind === "world" || kind === "scenarios") &&
     step.stage === "validating_environment"
   ) {
     const tool = rejectedTool(status?.failure);
-    return tool ? words.toolUntruthful(tool) : words.worldCheck;
+    if (tool) return words.toolUntruthful(tool);
+    if (status?.failure?.person_message) return status.failure.person_message;
+    return words.worldCheck;
   }
   return words[kind];
 }

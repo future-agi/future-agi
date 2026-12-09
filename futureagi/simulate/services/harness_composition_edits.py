@@ -238,6 +238,9 @@ def promote_composition_checkpoint(
     )
     from simulate.services.hosted_harness_conversation import _bind_added_scenarios
     from simulate.services.hosted_harness_gateway import authoring_basis
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
 
     basis = authoring_basis(checkpoint) or expected_revision
     stale = None

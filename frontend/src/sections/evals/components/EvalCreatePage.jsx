@@ -16,6 +16,7 @@ import { SegmentedTabs } from "src/components/tabs/tabs";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
+import EmptyState from "src/components/empty-state";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import { useSnackbar } from "notistack";
@@ -210,12 +211,38 @@ const withoutJevFields = (payload) => {
   );
 };
 
+// The form creates and autosaves a draft as soon as it mounts, so a role that
+// can't edit evals never reaches it.
 const EvalCreatePage = () => {
-  const { draftId: urlDraftId } = useParams();
+  const { role, loading } = useAuthContext();
   const navigate = useNavigate();
-  const { role } = useAuthContext();
+  if (loading) return null;
   const canEditEvals =
     RolePermission.EVALS[PERMISSIONS.EDIT_CREATE_DELETE_EVALS][role];
+  if (canEditEvals !== true) {
+    return (
+      <EmptyState
+        icon="solar:lock-keyhole-linear"
+        title="You can't create evaluations"
+        description="You don't have permission to create or edit evaluations."
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => navigate("/dashboard/evaluations")}
+          >
+            Back to evaluations
+          </Button>
+        }
+      />
+    );
+  }
+  return <EvalCreateForm />;
+};
+
+function EvalCreateForm() {
+  const { draftId: urlDraftId } = useParams();
+  const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so we never flash
   // Turing models or agent evals as available before the fetch resolves.
@@ -324,8 +351,9 @@ const EvalCreatePage = () => {
   const testEpochRef = useRef(0);
   const activeTestEpochRef = useRef(0);
 
-  // Hook for updating the draft template
-  const updateDraft = useUpdateEval(draftId);
+  // Hooks for updating vs publishing the draft template
+  const updateDraft = useUpdateEval(draftId, { isDraft: true });
+  const publishDraft = useUpdateEval(draftId, { isDraft: false });
 
   const handleTestResult = useCallback((success, result) => {
     // Stale result from a test that was invalidated by a mode switch — drop it.
@@ -633,7 +661,7 @@ const EvalCreatePage = () => {
       const tagsToSave = withPendingTag(tags, customTagInput);
 
       // Publish the draft: set name, mark visible
-      await updateDraft.mutateAsync({
+      await publishDraft.mutateAsync({
         name: name.trim(),
         ...buildUpdatePayload(),
         description: description || null,
@@ -658,7 +686,7 @@ const EvalCreatePage = () => {
     tags,
     customTagInput,
     buildUpdatePayload,
-    updateDraft,
+    publishDraft,
     enqueueSnackbar,
     navigate,
     agentEvalLocked,
@@ -776,7 +804,10 @@ const EvalCreatePage = () => {
   ]);
 
   const isLoading =
-    createEval.isLoading || createComposite.isLoading || updateDraft.isLoading;
+    createEval.isLoading ||
+    createComposite.isLoading ||
+    updateDraft.isLoading ||
+    publishDraft.isLoading;
 
   // Block mode switch when a test has run or is running. Save-in-flight is
   // excluded: the save button is already disabled while `isLoading`, so the
@@ -839,8 +870,7 @@ const EvalCreatePage = () => {
   // Single evals require a successful test run before save. Composites
   // don't have a test flow in the create page — their children already exist
   // and can be tested individually.
-  const canSave =
-    canEditEvals && (mode === "single" ? canSaveSingle : canSaveComposite);
+  const canSave = mode === "single" ? canSaveSingle : canSaveComposite;
 
   if (capabilitiesLoading) {
     return null;
@@ -1415,6 +1445,7 @@ const EvalCreatePage = () => {
                     mode === "composite" ? false : errorLocalizerActive
                   }
                   templateFormat={templateFormat}
+                  useWorkingCopy={mode !== "composite"}
                 />
               </Box>
 
@@ -1504,14 +1535,10 @@ const EvalCreatePage = () => {
                   const testDisabled =
                     isTesting ||
                     !hasTestInput ||
-                    !canEditEvals ||
                     (mode !== "composite" && !!jevBlockedReason);
 
                   let testDisabledReason = "";
-                  if (!canEditEvals) {
-                    testDisabledReason =
-                      "You don't have permission to create or edit evaluations.";
-                  } else if (mode !== "composite" && jevBlockedReason) {
+                  if (mode !== "composite" && jevBlockedReason) {
                     testDisabledReason = jevBlockedReason;
                   } else if (isTesting) {
                     testDisabledReason = "Test is already running.";
@@ -1576,10 +1603,7 @@ const EvalCreatePage = () => {
                 {(() => {
                   const saveDisabled = isLoading || !canSave;
                   let saveDisabledReason = "";
-                  if (!canEditEvals) {
-                    saveDisabledReason =
-                      "You don't have permission to create or edit evaluations.";
-                  } else if (isLoading) {
+                  if (isLoading) {
                     saveDisabledReason = "Save is already in progress.";
                   } else if (mode === "composite") {
                     if (!compositeName.trim()) {
@@ -1669,6 +1693,6 @@ const EvalCreatePage = () => {
       />
     </Box>
   );
-};
+}
 
 export default EvalCreatePage;

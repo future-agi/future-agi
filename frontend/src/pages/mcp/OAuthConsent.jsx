@@ -15,6 +15,7 @@ import Section from "src/components/section";
 import { useTheme } from "@mui/material/styles";
 import axios from "src/utils/axios";
 import { endpoints } from "src/utils/axios";
+import { safeOAuthRedirectUrl } from "src/utils/oauth-redirect";
 
 // ---------------------------------------------------------------------------
 
@@ -179,7 +180,15 @@ export default function OAuthConsent() {
 
       const redirectUrl = response.data?.result?.redirect_url;
       if (response.data?.status && redirectUrl) {
-        window.location.href = redirectUrl;
+        // Only https, loopback http, or a known app scheme; never
+        // javascript:, data: or vbscript:.
+        const safeUrl = safeOAuthRedirectUrl(redirectUrl);
+        if (safeUrl) {
+          window.location.href = safeUrl.href;
+        } else {
+          setError("The application's redirect address is not allowed.");
+          setSubmitting(false);
+        }
       } else {
         setError("Unexpected response from server.");
         setSubmitting(false);

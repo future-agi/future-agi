@@ -132,16 +132,12 @@ export function useSkillComparison(skillId, { label = 'production', eventId, pro
   // after a label move answers for the latest move whatever the browser clock
   // says. A browser `as_of` misses a just-made move when the browser clock is
   // behind, and is rejected as a future time when it is ahead. The server binds
-  // a cursor to every query field except the cursor, so cursor pages must omit
-  // `as_of` too. Those pages are therefore read at the server's time of each
-  // page, not pinned to the first page's instant.
-  // The same binding stops a cursor page from adding the `event_id` the first
-  // page returned: the cursor would no longer match its query and is rejected.
-  // So without `eventId`, a label move between pages makes the next page answer
-  // for the newer move. Pass `eventId` when paging (ProductionMoveCard does).
-  // Even then the after window ends at the server's "now" until the window is
-  // complete, so its rows can grow between pages, and an agent first seen
-  // between page fetches can be skipped if it sorts before the cursor.
+  // a cursor to every query field except the cursor, so cursor pages repeat the
+  // first page's query exactly: no `as_of`, and not the `event_id` the first
+  // page returned. The server instead pins each cursor to the move and the
+  // clock it resolved for the first page, so every page describes the same
+  // comparison. Only spans ingested late, with times before that clock, can
+  // still change rows between pages.
   return useSkillV11Query({
     parts: [skillId, 'runtimeComparison', { label, eventId: eventId || 'latest', window: windowValue, projects, cursor }],
     load: runtimeRead({
@@ -206,17 +202,54 @@ export function useRuntimeAgent({ projectId, service = '', agent = '', window: w
   });
 }
 
+/**
+ * Project-scoped runtime skill loads for an agent's linked tracing project.
+ * Omits `service` and `agent` so any OTel service.name or gen_ai.agent.name in
+ * the 1:1 linked project matches.
+ */
+export function useProjectRuntimeSkills({
+  projectId,
+  skillIds = [],
+  window: windowValue = '7d',
+  from = undefined,
+  to = undefined,
+  cursor = undefined,
+  enabled = true,
+} = {}) {
+  const bounds = useMemo(
+    () => (from && to ? { from, to } : runtimeWindow(windowValue)),
+    [from, to, windowValue],
+  );
+  const idsParam = projectParam(skillIds);
+  return useSkillV11Query({
+    parts: ['projectRuntimeSkills', { projectId, skillIds: idsParam, window: windowValue, ...bounds, cursor }],
+    load: runtimeRead({
+      route: 'agentUsage',
+      params: () => ({
+        ...bounds,
+        cursor,
+        project_id: projectId,
+        group_by: 'version',
+        ...(idsParam ? { skill_ids: idsParam } : {}),
+      }),
+    }),
+    enabled: Boolean(projectId) && enabled,
+  });
+}
+
 /** Endpoint 9: the context release card, with `changed_skills`. */
 export function useContextComparison(contextId, { eventId, projectIds = [], cursor, window: moveWindow = '24h', enabled = true } = {}) {
   const windowValue = normalizeMoveWindow(moveWindow);
   const projects = projectParam(projectIds);
-  const asOf = useMemo(() => new Date().toISOString(), [contextId, eventId, windowValue, projects]);
+  // No `as_of`, on the first page or a cursor page: the server reads "now" from
+  // its own clock, so a refetch after a context release answers for the latest
+  // move whatever the browser clock says (useExecuteReleaseRequest invalidates it).
   return useSkillV11Query({
-    parts: ['contexts', contextId, 'runtimeComparison', { eventId: eventId || 'latest', window: windowValue, projects, cursor, asOf }],
+    parts: ['contexts', contextId, 'runtimeComparison', { eventId: eventId || 'latest', window: windowValue, projects, cursor }],
     load: runtimeRead({
       route: 'contextComparison',
       path: { context_id: contextId },
-      params: () => ({ as_of: asOf, resource_id: contextId, kind: 'agent_context', event_id: eventId, window: windowValue, project_ids: projects, cursor }),
+      params: () => ({ resource_id: contextId, kind: 'agent_context', event_id: eventId, window: windowValue, project_ids: projects, cursor }),
     }),
     enabled: Boolean(contextId) && enabled,
   });

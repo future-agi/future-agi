@@ -63,7 +63,8 @@ def _flat_view(span: dict) -> dict:
     """The span in the shape the batch scrubber reads.
 
     This payload nests resource attributes under ``resource``; the scrubber reads
-    them from ``resource_attributes``.
+    them from ``resource_attributes``. Span events are under ``events`` in both,
+    and conversion stores them as the span's events.
     """
     resource = span.get("resource")
     if not isinstance(resource, dict):
@@ -72,6 +73,7 @@ def _flat_view(span: dict) -> dict:
         "project_name": _project_name(span),
         "attributes": span.get("attributes"),
         "resource_attributes": resource.get("attributes"),
+        "events": span.get("events"),
     }
 
 
@@ -103,6 +105,8 @@ def _write_back(span: dict, view: dict) -> None:
     scrubbed = view["resource_attributes"]
     if isinstance(resource, dict) and scrubbed is not resource.get("attributes"):
         resource["attributes"] = scrubbed
+    if view["events"] is not span.get("events"):
+        span["events"] = view["events"]
 
 
 def scrub_pii_in_otel_spans(
@@ -149,6 +153,29 @@ def scrub_pii_in_otel_spans(
         _write_back(span, view)
 
 
+def _trace_by_id(trace_id) -> Trace | None:
+    """The Trace row with this id, read from the primary, or None.
+
+    The row is found by id alone, whichever project owns it, and a
+    soft-deleted row is included: it still holds its id.
+    """
+    return Trace.all_objects.using("default").filter(id=trace_id).first()
+
+
+def _refuse_out_of_scope(trace: Trace | None, project) -> None:
+    """Raise unless ``trace`` is absent, or live and owned by ``project``.
+
+    Ownership is checked first: the caller sees the message, so a deleted
+    trace of another project must read like a live one of another project.
+    """
+    if trace is None:
+        return
+    if trace.project_id != project.id:
+        raise ValueError("Trace does not belong to the resolved project")
+    if trace.deleted:
+        raise ValueError("Trace is deleted")
+
+
 def create_single_otel_span(
     data: Any,
     organization_id: UUID | str,
@@ -163,12 +190,7 @@ def create_single_otel_span(
         data, organization_id, user_id, workspace_id
     )
 
-    trace_manager = getattr(Trace, "no_workspace_objects", Trace.objects)
-    existing_trace = (
-        trace_manager.using("default").filter(id=parsed_data["trace"]).first()
-    )
-    if existing_trace and existing_trace.project_id != parsed_data["project"].id:
-        raise ValueError("Trace does not belong to the resolved project")
+    _refuse_out_of_scope(_trace_by_id(parsed_data["trace"]), parsed_data["project"])
 
     try:
         trace = Trace.objects.using("default").get(
@@ -176,7 +198,9 @@ def create_single_otel_span(
         )
     except Trace.DoesNotExist:
         try:
-            trace, created = Trace.objects.get_or_create(
+            # all_objects: a deleted row with this id is returned (and refused
+            # below) instead of failing the create on its primary key.
+            trace, created = Trace.all_objects.using("default").get_or_create(
                 id=parsed_data["trace"],
                 defaults={
                     "project": parsed_data["project"],
@@ -193,6 +217,11 @@ def create_single_otel_span(
             raise Exception(  # noqa: B904
                 "Error creating trace while creating observation span from otel"
             )
+
+    # get_or_create looks the id up alone: a trace another project committed,
+    # or one deleted, after the check above is returned here. Refuse it before
+    # a span is attached or its input, output or session are written.
+    _refuse_out_of_scope(trace, parsed_data["project"])
 
     val = parsed_data["observation_span"]
     val["trace"] = trace

@@ -12,6 +12,7 @@ Tests cover:
 
 import uuid
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -19,7 +20,9 @@ from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 
+from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -36,6 +39,7 @@ from model_hub.models.choices import (
     QueueItemStatus,
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.serializers.annotation_queues import AnnotationQueueSerializer
 from model_hub.views.annotation_queues import _related_count_subquery
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -171,6 +175,60 @@ def create_workspace_member_user(organization, workspace):
         level=Level.MEMBER,
         is_active=True,
         organization_membership=org_membership,
+    )
+    return user
+
+
+def create_workspace_user_without_active_org_membership(
+    organization,
+    workspace,
+    *,
+    org_row,
+    ws_level=Level.WORKSPACE_MEMBER,
+    active_elsewhere=False,
+):
+    """An active workspace row whose org membership is ``inactive``,
+    ``soft_deleted`` (an inactive row that was then soft-deleted) or ``none``
+    (a legacy account: ``user.organization`` set, no org-membership row).
+
+    With ``active_elsewhere`` the user also holds an active membership of a
+    second organization, so only the organization filter refuses them.
+    """
+    legacy = org_row == "none"
+    user = User.objects.create_user(
+        email=f"no-active-org-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="No Active Org Membership",
+        organization=organization if legacy else None,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    if active_elsewhere:
+        OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=Organization.objects.create(
+                name=f"Second Org {uuid.uuid4().hex[:8]}"
+            ),
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+    if not legacy:
+        org_membership = OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+        if org_row == "soft_deleted":
+            org_membership.deleted = True
+            org_membership.save(update_fields=["deleted"])
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=workspace,
+        role=Level.to_ws_role(ws_level),
+        level=ws_level,
+        is_active=True,
     )
     return user
 
@@ -547,6 +605,48 @@ class TestCreateQueue:
         assert not AnnotationQueue.objects.filter(
             name="Invalid Annotator Queue",
             workspace=workspace,
+        ).exists()
+
+    @pytest.mark.parametrize("active_elsewhere", [False, True])
+    @pytest.mark.parametrize("org_row", ["inactive", "soft_deleted", "none"])
+    def test_create_rejects_annotator_without_active_org_membership(
+        self, auth_client, organization, workspace, org_row, active_elsewhere
+    ):
+        stale = create_workspace_user_without_active_org_membership(
+            organization,
+            workspace,
+            org_row=org_row,
+            active_elsewhere=active_elsewhere,
+        )
+
+        resp = create_queue(
+            auth_client,
+            name="Stale Annotator Queue",
+            annotator_ids=[str(stale.id)],
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "annotator" in str(resp.data).lower()
+        assert not AnnotationQueue.objects.filter(
+            name="Stale Annotator Queue",
+            workspace=workspace,
+        ).exists()
+        assert not AnnotationQueueAnnotator.objects.filter(user=stale).exists()
+
+    def test_create_accepts_active_member_annotator(
+        self, auth_client, organization, workspace
+    ):
+        member = create_workspace_member_user(organization, workspace)
+
+        resp = create_queue(
+            auth_client,
+            name="Active Annotator Queue",
+            annotator_ids=[str(member.id)],
+        )
+
+        assert resp.status_code == status.HTTP_201_CREATED, resp.data
+        assert AnnotationQueueAnnotator.objects.filter(
+            queue_id=resp.data["id"], user=member, deleted=False
         ).exists()
 
     def test_create_with_description_instructions(self, auth_client):
@@ -1071,6 +1171,53 @@ class TestUpdateQueue:
         assert resp.status_code == status.HTTP_200_OK, resp.data
         assert resp.data["name"] == "Workspace Admin Updated Queue"
 
+    @pytest.mark.parametrize("active_elsewhere", [False, True])
+    @pytest.mark.parametrize("org_row", ["inactive", "soft_deleted", "none"])
+    def test_workspace_admin_row_without_active_org_membership_is_not_queue_admin(
+        self, organization, workspace, org_row, active_elsewhere
+    ):
+        from model_hub.models.annotation_queues import (
+            annotation_queue_effective_roles,
+            user_has_annotation_queue_admin_access,
+        )
+
+        stale_admin = create_workspace_user_without_active_org_membership(
+            organization,
+            workspace,
+            org_row=org_row,
+            ws_level=Level.WORKSPACE_ADMIN,
+            active_elsewhere=active_elsewhere,
+        )
+        queue = AnnotationQueue.objects.create(
+            name=f"Stale Admin Queue {org_row} {active_elsewhere}",
+            organization=organization,
+            workspace=workspace,
+            created_by=None,
+        )
+
+        assert user_has_annotation_queue_admin_access(queue, stale_admin) is False
+        assert annotation_queue_effective_roles(queue, stale_admin) == []
+
+    def test_workspace_admin_with_active_org_membership_is_queue_admin(
+        self, organization, workspace
+    ):
+        from model_hub.models.annotation_queues import (
+            annotation_queue_effective_roles,
+            user_has_annotation_queue_admin_access,
+        )
+
+        workspace_admin = create_workspace_admin_user(organization, workspace)
+        queue = AnnotationQueue.objects.create(
+            name="Active Admin Queue",
+            organization=organization,
+            workspace=workspace,
+            created_by=None,
+        )
+
+        roles = set(annotation_queue_effective_roles(queue, workspace_admin))
+        assert user_has_annotation_queue_admin_access(queue, workspace_admin) is True
+        assert roles == FULL_ACCESS_ROLES
+
     def test_org_owner_keeps_manager_access_with_limited_queue_membership(
         self, auth_client, organization, workspace, user
     ):
@@ -1411,3 +1558,112 @@ class TestStatusTransitions:
         qid = self._create_and_get_id(auth_client, "No Status")
         resp = auth_client.post(queue_status_url(qid), {}, format="json")
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+
+# ---------------------------------------------------------------------------
+# Annotator ids on a request without a workspace
+# ---------------------------------------------------------------------------
+
+
+def _validate_annotators_without_workspace(user, organization, annotator_ids):
+    request = SimpleNamespace(
+        user=user,
+        organization=organization,
+        workspace=None,
+        data={},
+    )
+    serializer = AnnotationQueueSerializer(context={"request": request})
+    return serializer.validate({"annotator_ids": annotator_ids})
+
+
+@pytest.mark.django_db
+class TestAnnotatorIdsWithoutWorkspace:
+    def test_refuses_user_of_another_organization(self, user, organization):
+        """Someone who left this organization for another one. Their
+        ``User.organization`` still points here and their row here is
+        inactive; only an active membership of this organization counts."""
+        other_org = Organization.objects.create(
+            name=f"Other Org {uuid.uuid4().hex[:8]}"
+        )
+        outsider = User.objects.create_user(
+            email=f"other-org-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Other Org User",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=outsider,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=outsider,
+            organization=other_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [outsider.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_refuses_pending_invite(self, user, organization):
+        """An invited user whose membership is not active yet."""
+        invitee = User.objects.create_user(
+            email=f"invitee-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Invitee",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=invitee,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [invitee.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_refuses_legacy_user_without_org_membership_row(self, user, organization):
+        legacy = User.objects.create_user(
+            email=f"legacy-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Legacy User",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [legacy.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_accepts_active_org_member(self, user, organization):
+        member = User.objects.create_user(
+            email=f"org-member-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Org Member",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=member,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        attrs = _validate_annotators_without_workspace(user, organization, [member.id])
+
+        assert attrs["annotator_ids"] == [member.id]

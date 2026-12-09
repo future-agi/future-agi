@@ -6,8 +6,10 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 const UI_READY = 60_000;
 // Path from futureagi/simulate/urls.py (harness-environments/<id>/scenario-tags).
 const ENVIRONMENTS = '/simulate/api/harness-environments';
-// Copy from frontend/.../workspace/scenarios/scenarios.constants.js (SCENARIO_TAGS_COPY, SCENARIOS_COPY).
-const TAG_TIP = 'Add or remove a tag on the selected scenarios';
+// Copy from frontend/.../workspace/scenarios/scenarios.constants.js (SCENARIO_TAGS_COPY, SCENARIOS_COPY)
+// and OrganiseMenu.tsx (Tag… inside SelectionBar Organise menu).
+const ORGANISE = 'Organise';
+const TAG_MENU_ITEM = 'Tag…';
 const NEW_TAG = 'Type a new tag and press Enter';
 // MAX_TAG_LENGTH and SCENARIO_TAGS_COPY.tooLong in the same file; the API's own limit and wording
 // are futureagi/simulate/services/harness_scenario_tags.py (MAX_TAG_LENGTH).
@@ -27,7 +29,7 @@ test('SIM-E2E-052: a person tags one scenario of an environment, an over-long ta
     userGoal: 'A developer labels a scenario of their environment with a tag of their own, '
       + 'so they can find and group it later, without changing the versioned suite',
     steps: ['seed a built, versioned Environment with two scenarios (e2e/lib/harness_environment_seed.py)',
-            'open its Scenarios tab', 'select one scenario', 'open Tag and type a 65-character tag',
+            'open its Scenarios tab', 'select one scenario', 'open Organise → Tag… and type a 65-character tag',
             'type a new tag of a valid length instead',
             'read the environment\'s tags (GET harness-environments/<id>/scenario-tags/)'],
     backendChecks: ['one tag row exists, on the selected scenario, holding only the new tag',
@@ -49,7 +51,8 @@ test('SIM-E2E-052: a person tags one scenario of an environment, an over-long ta
     await page.goto(`/dashboard/simulate/environments/${seed.environmentId}?tab=scenarios`);
     const row = page.getByRole('row', { name: openRow(tagged) });
     await row.getByRole('checkbox').check({ timeout: UI_READY });
-    await page.getByRole('button', { name: TAG_TIP, exact: true }).click({ timeout: UI_READY });
+    await page.getByRole('button', { name: ORGANISE, exact: true }).click({ timeout: UI_READY });
+    await page.getByRole('menuitem', { name: TAG_MENU_ITEM, exact: true }).click({ timeout: UI_READY });
     const input = page.getByPlaceholder(NEW_TAG);
     await input.fill('t'.repeat(MAX_TAG_LENGTH + 1), { timeout: UI_READY });
     const tagWrite = page.waitForRequest((r) => r.url().includes(`${ENVIRONMENTS}/${seed.environmentId}/scenario-tags/`)

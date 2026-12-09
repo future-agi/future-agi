@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 
 import StatusBadge from "src/components/status-badge";
+import { LogExcerpt } from "src/sections/simulate/components/logs";
 
 interface EpochEndingProps {
   // "Epoch 5 · Stopped": the badge.
@@ -13,6 +14,9 @@ interface EpochEndingProps {
   spent?: string;
   // The ending's one primary button, or nothing when there is no way on.
   primary?: ReactNode;
+  // Sandbox log for an infrastructure-failed epoch: shows the error excerpt.
+  fixLog?: Record<string, unknown> | null;
+  onOpenLogs?: () => void;
   children?: ReactNode;
 }
 
@@ -26,6 +30,8 @@ export default function EpochEnding({
   sentence,
   spent,
   primary,
+  fixLog = null,
+  onOpenLogs,
   children,
 }: EpochEndingProps) {
   return (
@@ -67,6 +73,18 @@ export default function EpochEnding({
         </Box>
         {primary && <Box sx={{ flexShrink: 0 }}>{primary}</Box>}
       </Stack>
+      {fixLog && (
+        <Box
+          sx={{
+            px: 2,
+            py: 1.25,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <LogExcerpt log={fixLog} onViewAll={onOpenLogs} />
+        </Box>
+      )}
       {children && (
         <Box
           sx={{

@@ -159,6 +159,9 @@ class TestExecution(BaseModel):
                 fields=["status", "picked_up_by_executor"], name="idx_status_executor"
             ),
             models.Index(fields=["run_test_id"], name="idx_testexecution_run_test_id"),
+            models.Index(
+                fields=["run_test", "-created_at"], name="idx_testexec_runtest_created"
+            ),
         ]
 
     def __str__(self):

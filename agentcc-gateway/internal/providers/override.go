@@ -2,6 +2,7 @@ package providers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/providers/systemone"
@@ -118,7 +120,7 @@ func (c *OrgProviderCache) GetOrCreateWithTenantConfig(orgID, providerID, apiKey
 	slog.Info("created per-org provider",
 		"org_id", orgID,
 		"provider", providerID,
-		"base_url", orgCfg.BaseURL,
+		"base_url", models.RedactCredentials(orgCfg.BaseURL),
 		"api_format", orgCfg.APIFormat,
 	)
 
@@ -261,7 +263,31 @@ type BaseURLError struct {
 	Err     error // the parse or lookup failure, if any
 }
 
+// Error explains the refusal for the operator's logs. A base_url can carry a
+// password or a key in its query, so credentials are removed from the whole
+// message. A value that does not parse is left out, and so is the parse
+// error, which quotes the value and can quote a piece of it on its own, such
+// as what follows a ':' taken for a port. A value with no "://" has nothing
+// that marks where a credential would sit; one that could hold userinfo or a
+// query is left out too.
 func (e *BaseURLError) Error() string {
+	if e.Reason == BaseURLInvalid {
+		var parseErr *url.Error
+		if errors.As(e.Err, &parseErr) {
+			var escapeErr url.EscapeError
+			if errors.As(parseErr.Err, &escapeErr) {
+				return "invalid base_url (value not shown): invalid URL escape"
+			}
+			return "invalid base_url (value not shown): it does not parse as a URL"
+		}
+		if !strings.Contains(e.BaseURL, "://") && strings.ContainsAny(e.BaseURL, "@?") {
+			return fmt.Sprintf("invalid base_url (value not shown): %v", e.Err)
+		}
+	}
+	return models.RedactCredentials(e.message())
+}
+
+func (e *BaseURLError) message() string {
 	switch e.Reason {
 	case BaseURLUnresolvable:
 		return fmt.Sprintf("cannot resolve base_url host %q: %v", e.Host, e.Err)
