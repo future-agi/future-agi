@@ -19,6 +19,35 @@ const VALUES = '/tracer/dashboard/filter_values/';
 const UI_READY = 60_000; // README Writing a flow: browser readiness, not CDC.
 // Same 180s CDC budget as POLL.CDC_VISIBLE, polled sooner: the mirror lands in ~7-12s here.
 const CDC = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
+// Bound concurrent CH-backed API reads against the single Granian worker and 10-slot CH semaphore.
+const API_CONCURRENCY = 3;
+
+async function mapLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const settled = await Promise.allSettled(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (!failed) {
+        const index = next++;
+        if (index >= items.length) return;
+        try {
+          out[index] = await fn(items[index], index);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }
+    }),
+  );
+  const rejected = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+  if (rejected) throw rejected.reason;
+  return out;
+}
 type Value = { value: number | string } | { rating: number } | { text: string } | { selected: string[] };
 type Label = { id: string; name: string; type: string; settings: Record<string, unknown>;
   old: Value; next: Value; filter: [string | number, string | number]; choices: string[] };
@@ -211,9 +240,10 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
   expect(await readPG()).toEqual([]);
   const context = await scopes.openContext(browser, actor);
   const page = await context.newPage();
-  // Phase 0 filters the six labels through the real filter UI on three pages
-  // at once: this page plus two more contexts. Separate contexts keep the
-  // persisted observe filters (localStorage) of one lane from leaking into another.
+  // Phase 0 filters the six labels through the real filter UI on two pages at
+  // once: this page plus one extra context. Staying at 2 pages keeps 2 CI
+  // workers within the 4-browser backend ceiling; separate contexts keep
+  // persisted observe filters (localStorage) isolated.
   const laneContexts: BrowserContext[] = [];
   const lanePage = async () => {
     const lane = await scopes.openContext(browser, actor);
@@ -533,41 +563,43 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
         };
         if (!phase) {
           // Every label type through the real filter UI once: this captures
-          // the exact list request the UI builds for that type. Three browser
-          // pages each take two labels; the main page takes the last two so it
-          // ends on the multi-choice filter, as before.
+          // the exact list request the UI builds for that type. Two browser
+          // pages each take three labels; the main page takes the last three
+          // so it ends on the multi-choice filter, as before.
           const lanes = [
-            { ui: makeUi(await lanePage()), labels: labels.slice(0, 2) },
-            { ui: makeUi(await lanePage()), labels: labels.slice(2, 4) },
-            { ui: mainUi, labels: labels.slice(4) },
+            { ui: makeUi(await lanePage()), labels: labels.slice(0, 3) },
+            { ui: mainUi, labels: labels.slice(3) },
           ];
-          await Promise.all(lanes.map(async lane => {
+          const settled = await Promise.allSettled(lanes.map(async lane => {
             for (const label of lane.labels) {
               await catalogFacts(label);
               uiFilters.set(label.id, await lane.ui.filterThroughUi(label, 0, 0));
             }
           }));
+          const rejected = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected');
+          if (rejected) throw rejected.reason;
           return;
         }
         // After the correction: the UI-built request for the OLD value (which
         // matched in phase 0) must match nothing, and the same request with
         // only its value changed to the NEW one must match the session. The
         // positive match proves the swapped request is well formed, so the
-        // empty one cannot pass on a malformed body. Labels are independent
-        // API reads, so they run together with the one UI pass.
-        const results = await Promise.all(labels.map(async label => {
+        // empty one cannot pass on a malformed body. Labels run through a
+        // bounded pool so ClickHouse list reads stay well under the semaphore.
+        const results = await mapLimit(labels, API_CONCURRENCY, async label => {
           await catalogFacts(label);
           const captured = uiFilters.get(label.id)!;
           const swapped = swapFilterValue(captured, label);
           expect((JSON.parse(String(swapped.filters)) as Filter[]).find(f => f.column_id === label.id))
             .toMatchObject({ property_id: `annotation:${label.id}`, filter_config: expectedConfig(label, 1) });
-          const entries = await Promise.all(([[0, captured], [1, swapped]] as const).map(async ([wanted, params]) => {
+          const entries: { labelId: string; phase: 0 | 1; params: Params }[] = [];
+          for (const [wanted, params] of [[0, captured], [1, swapped]] as const) {
             const replay = await readAPIList(actor.api, params);
             expect(replay.table.map(r => r.session_id)).toEqual(wanted ? [sessionId] : []);
             if (wanted) expect(replay.table[0]).toMatchObject({ project_id: projectId, total_traces_count: 2 });
             await testInfo.attach(`filter-${label.id}-1-${wanted}-api`, { body: JSON.stringify({ params, replay }), contentType: 'application/json' });
-            return { labelId: label.id, phase: wanted, params };
-          }));
+            entries.push({ labelId: label.id, phase: wanted, params });
+          }
           if (label !== uiAfterCorrection) return entries;
           // The UI-built filter after the correction must equal the swapped
           // one the other labels are checked with. Only this label's entry:
@@ -576,7 +608,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
           const own = (q: Params) => (JSON.parse(String(q.filters)) as Filter[]).find(f => f.column_id === label.id);
           expect(own(built)).toEqual(own(swapped));
           return [entries[0], { ...entries[1], params: built }];
-        }));
+        });
         // Label order, old then new: the last entry is the retained UI filter.
         saved.push(...results.flat());
       });
@@ -586,7 +618,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
       expect(ownScores.result.map(s => s.id).sort()).toEqual(initial.map(s => s.id).sort());
       expect((await actor.api.get<{ result: ScoreApi[] }>(`${SCORES}for-source/`, { source_type: 'trace_session', source_id: siblingSessionId })).result).toEqual([]);
       const scopesToCheck = [actor, scopes.ownerB, scopes.withWorkspace(actor, scopes.emptyWorkspace.id)];
-      await Promise.all(scopesToCheck.map(async reader => {
+      await mapLimit(scopesToCheck, API_CONCURRENCY, async reader => {
         const sibling = reader === actor;
         const catalogParams = { source: 'traces', category: 'annotation_metric', search: prefix, cursor_mode: true, page_size: 25,
           ...(sibling ? { project_ids: siblingId } : {}) };
@@ -594,7 +626,7 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
         expect(catalog.result.metrics).toEqual([]);
         if (!sibling) expect((await reader.api.get<{ result: ScoreApi[] }>(`${SCORES}for-source/`,
           { source_type: 'trace_session', source_id: sessionId })).result).toEqual([]);
-        await Promise.all(saved.filter(s => s.phase === 1).map(async entry => {
+        for (const entry of saved.filter(s => s.phase === 1)) {
           const { project_id: _project, ...unscopedParams } = entry.params;
           const params = sibling ? { ...entry.params, project_id: siblingId } : unscopedParams;
           const body = sibling ? await readAPIList(reader.api, params)
@@ -605,9 +637,9 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
             expect(body.result.table).toEqual([]);
           }
           receipts.push({ organizationId: reader.organizationId, workspaceId: reader.workspaceId, params, body });
-        }));
+        }
         receipts.push({ organizationId: reader.organizationId, workspaceId: reader.workspaceId, catalogParams, catalog });
-      }));
+      });
       // Explicitly supported scopes only: this does not qualify auth-header fallback or ingestion-key rebinding.
       expect(await readPG()).toEqual(current);
     });
@@ -617,11 +649,11 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
       const deleted = await readPG();
       expect(deleted).toEqual(current.map(s => ({ ...s, deleted: 1, has_delete_timestamp: 1 })));
       await expect.poll(readCH, CDC).toEqual(deleted);
-      await Promise.all(saved.map(async entry => {
+      await mapLimit(saved, API_CONCURRENCY, async entry => {
         const body = await readAPIList(actor.api, entry.params);
         expect(body.table).toEqual([]);
         receipts.push({ deletedFilter: entry, body });
-      }));
+      });
       // ObserveHeader's Reload data refreshes Session-grid without discarding useState extraFilters.
       const retained = saved[saved.length - 1];
       const reload = page.getByRole('button', { name: 'Reload data', exact: true });

@@ -2,10 +2,10 @@ import { request } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { test as scopeTest } from '../../lib/scope-actors';
-import { sendTrace } from '../../lib/otlp';
+import { sendTrace, type SeededTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
-import { SESSION_LIST_PATH, USER_LIST_PATH, UI_READY, type Option, type UserViewportWalk, userViewportWitness, bookmarkOptions, bookmarkedPresets, bookmark, staleRange, captureRequests, identity, seedTwoDays, createViews, expectStoredUnchanged, openDefaultList, openListView, openBookmark, attachSeeded } from '../../lib/saved-view-dates';
+import { SESSION_LIST_PATH, USER_LIST_PATH, type Option, type UserViewportWalk, userViewportWitness, bookmarkOptions, bookmarkedPresets, bookmark, staleRange, captureRequests, identity, seedTwoDays, createViews, expectStoredUnchanged, openDefaultList, openListView, openBookmark, attachSeeded } from '../../lib/saved-view-dates';
 
 scopeTest('OBS-E2E-048: the workspace Users list opens a preset date fresh from a bookmark or a saved view, and Custom as stored', {
   tag: ['@flow'],
@@ -53,14 +53,22 @@ scopeTest('OBS-E2E-048: the workspace Users list opens a preset date fresh from 
   // Twenty-three controls place yesterday's target beyond the initial
   // virtualized viewport. Scrolling must reveal it; API presence alone cannot
   // satisfy the UI assertion. The two date-window targets remain unchanged.
-  // Independent sends into a project that already exists, so they run together.
-  const controls=await Promise.all(Array.from({length:23},(_,i)=>{
-    const name=`e2e-svd-scroll-${suffix}-${i}-control`;
-    const at=BigInt(Date.now()-60_000-i*1000)*1_000_000n;
-    return sendTrace(req,{collectorUrl:E2E.collectorUrl,apiKey:actor.apiKey,secretKey:actor.secretKey,
-      projectName:`e2e-svdates-${suffix}`,rootName:name,childName:`${name}-llm`,
-      ...identity(`${name}-session`,name),startTimeUnixNano:at,endTimeUnixNano:at+50_000_000n});
-  }));
+  // Independent sends into a project that already exists, batched by 10 to
+  // match list-pagination without bursting the collector.
+  const controls: SeededTrace[] = [];
+  for (let start = 0; start < 23; start += 10) {
+    const batch = Array.from({ length: Math.min(10, 23 - start) }, (_, offset) => {
+      const i = start + offset;
+      const name = `e2e-svd-scroll-${suffix}-${i}-control`;
+      const at = BigInt(Date.now() - 60_000 - i * 1000) * 1_000_000n;
+      return sendTrace(req, {
+        collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey,
+        projectName: `e2e-svdates-${suffix}`, rootName: name, childName: `${name}-llm`,
+        ...identity(`${name}-session`, name), startTimeUnixNano: at, endTimeUnixNano: at + 50_000_000n,
+      });
+    });
+    controls.push(...await Promise.all(batch));
+  }
   await testInfo.attach('virtualization-control-identities', {body:JSON.stringify(controls),contentType:'application/json'});
   const allSources=[seeded.today,seeded.yesterday,...controls];
   await expect.poll(async()=>{

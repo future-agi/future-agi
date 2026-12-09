@@ -606,15 +606,36 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
     }, { timeout: 180_000 });
 
     // The UI parts start right after ingest. The original ran check 2 and the
-    // matrix first, so wait on the same real conditions here: the catalog has the
-    // mixed-type values and the project property list, and Users returns every metric.
+    // matrix first, so wait on the same real conditions here: the catalog has
+    // the mixed-type and typed value vocabularies, the project/workspace
+    // property lists, and Users returns every metric.
     const metricNames = Object.keys(metricsExpected);
     if (!runs('api')) await test.step('wait for the catalog and Users read model', async () => {
       await observedMixed();
+      const expectedProps = Object.entries(key).filter(([name]) => name !== 'foreign').map(([, k]) => `custom_attribute:${k}`).sort();
       await expect.poll(async () => (await read<MetricPage>(scopes.member, METRICS, { source: 'traces',
         category: 'custom_attribute', project_ids: p1.id, search: prefix, cursor_mode: true, page_size: 25 }))
         .result.metrics.map(m => m.property_id).sort(), POLL.ASYNC_JOB)
-        .toEqual(Object.entries(key).filter(([name]) => name !== 'foreign').map(([, k]) => `custom_attribute:${k}`).sort());
+        .toEqual(expectedProps);
+      if (runs('scalar') || runs('structured')) {
+        for (const [property, choices] of [[key.text, ['', '00123', 'alpha', 'omega']],
+          [key.number, [-2, 0, 7, 9]], [key.boolean, [false, true]], [key.array, ['west', 'east', 0, 7, false, true]],
+          [key.unicode, ['00123', 'other']]] as [string, unknown[]][]) {
+          await expect.poll(async () => ordered((await valuePages(scopes.member, { source: 'traces',
+            project_ids: p1.id, property_id: `custom_attribute:${property}`, page_size: 25 })).values.map(v => v.value)),
+            POLL.ASYNC_JOB).toEqual(ordered(choices));
+        }
+      }
+      if (runs('structured')) {
+        await expect.poll(async () => (await read<MetricPage>(scopes.member, METRICS, { source: 'traces',
+          category: 'custom_attribute', project_ids: p2.id, search: prefix, cursor_mode: true, page_size: 25 }))
+          .result.metrics.map(m => m.property_id).sort(), POLL.ASYNC_JOB)
+          .toEqual(expectedProps);
+        await expect.poll(async () => (await read<MetricPage>(scopes.member, METRICS, { source: 'traces',
+          category: 'custom_attribute', search: prefix, cursor_mode: true, page_size: 25 }))
+          .result.metrics.map(m => m.property_id).sort(), POLL.ASYNC_JOB)
+          .toEqual(expectedProps);
+      }
       await expect.poll(async () => {
         const { rows } = await userPages(scopes.member, userBody(p1));
         // Same tolerance as toBeCloseTo(_, 5) in check 3.
