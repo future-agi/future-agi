@@ -43843,6 +43843,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-image-worlds/{id}/build/": {
+      post: {
+        operationId: "simulate_api_harness-image-worlds_build",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessImageWorldBuildRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          502: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-image-worlds/{id}/prove/": {
       post: {
         operationId: "simulate_api_harness-image-worlds_prove",
@@ -90823,6 +90863,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessImageWorldBuildRequest: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          description: "Optional release slug matching ^[a-z][a-z0-9_]*$.",
+          type: "string",
+          pattern: "^[a-z][a-z0-9_]*$",
+          maxLength: 128,
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     HarnessImageWorldInspectRequest: {
       required: ["image_ref", "runtime"],
       type: "object",
@@ -90889,7 +90943,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "runtime",
         "probe_source",
         "resolved_image_digest",
-        "status",
         "tables",
         "tools",
         "personal_data",
@@ -90939,7 +90992,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          minLength: 1,
+          readOnly: true,
+        },
+        design_job_id: {
+          title: "Design job id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
         },
         tables: {
           type: "array",

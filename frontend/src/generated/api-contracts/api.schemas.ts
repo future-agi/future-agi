@@ -39664,8 +39664,8 @@ export interface HarnessImageWorldResponseApi {
   runtime: string;
   probe_source: string;
   resolved_image_digest: string;
-  /** @minLength 1 */
-  status: string;
+  readonly status?: string;
+  readonly design_job_id?: string;
   tables: HarnessImageWorldResponseApiTablesItem[];
   tools: HarnessImageWorldResponseApiToolsItem[];
   personal_data: HarnessImageWorldResponseApiPersonalDataItem[];
@@ -39719,6 +39719,16 @@ export interface HarnessImageWorldInspectRequestApi {
    */
   name?: string;
   registry_auth?: HarnessImageWorldRegistryAuthApi;
+}
+
+export interface HarnessImageWorldBuildRequestApi {
+  /**
+   * Optional release slug matching ^[a-z][a-z0-9_]*$.
+   * @minLength 1
+   * @maxLength 128
+   * @pattern ^[a-z][a-z0-9_]*$
+   */
+  name?: string;
 }
 
 export interface HarnessImageWorldPublishRequestApi {
