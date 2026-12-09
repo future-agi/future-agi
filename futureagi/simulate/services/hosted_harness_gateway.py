@@ -134,10 +134,12 @@ from simulate.services.hosted_harness_diagnostics import (
     redaction_values,
 )
 from simulate.services.hosted_sandbox import (
+    SANDBOX_ISOLATION_UNAVAILABLE,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxProviderConfigurationError,
@@ -5188,17 +5190,28 @@ class HostedHarnessGateway:
                 _hold_chat(attempt, _seed_hold_end(), dispatch_to=endpoint_base_url)
             # The last point a Stop can keep the guest from starting at all.
             ensure_launch_not_stopped(attempt)
-            command = sandbox.process.execute_session_command(
-                _ENTRYPOINT_SESSION,
-                SandboxCommandRequest(
-                    command=" && ".join(step.command for step in steps),
-                    env=authoring_exports,
-                    run_async=True,
-                    suppress_input_echo=True,
-                    # The suite's held-back cases sit in this sandbox; the agent must not read them.
-                    steps=tuple(steps),
-                ),
-            )
+            require_isolation = bool(
+                getattr(settings, "RL_SESSION_REQUIRE_ISOLATION", False)
+            ) and any(step.harness for step in steps)
+            try:
+                command = sandbox.process.execute_session_command(
+                    _ENTRYPOINT_SESSION,
+                    SandboxCommandRequest(
+                        command=" && ".join(step.command for step in steps),
+                        env=authoring_exports,
+                        run_async=True,
+                        suppress_input_echo=True,
+                        # The suite's held-back cases sit in this sandbox; the agent must not read them.
+                        steps=tuple(steps),
+                        require_isolation=require_isolation,
+                    ),
+                )
+            except SandboxIsolationUnavailable as exc:
+                raise HostedHarnessError(
+                    SANDBOX_ISOLATION_UNAVAILABLE,
+                    "Sandbox isolation is unavailable on this runtime.",
+                    retryable=False,
+                ) from exc
             sandbox.fs.upload_file(
                 str(command.cmd_id).encode(), _ENTRYPOINT_COMMAND_ID_FILE
             )

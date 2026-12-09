@@ -122,6 +122,7 @@ x-backend-env: &backend-env
   ALK_E2B_TEMPLATE_MEMORY_MB: ${ALK_E2B_TEMPLATE_MEMORY_MB:-8192}
   ALK_E2B_TEMPLATE_DISK_GB: ${ALK_E2B_TEMPLATE_DISK_GB:-10}
   ALK_E2B_MAX_TTL_SECONDS: ${ALK_E2B_MAX_TTL_SECONDS:-0}
+  AGENT_FIX_E2B_TEMPLATE_REFERENCE: ${AGENT_FIX_E2B_TEMPLATE_REFERENCE:-}
 
   # LLM gateway + code sandbox + embedding service
   # Compose services must use the gateway's container port. Do not allow an
@@ -323,7 +324,8 @@ services:
   # `docker compose up -d` applies the files before the backend restarts.
   metrics-schema-bootstrap:
     <<: *backend-bootstrap
-    entrypoint: ["python", "-m", "tracer.services.derived_metrics.schema_install"]
+    entrypoint:
+      ["python", "-m", "tracer.services.derived_metrics.schema_install"]
     # --advisory: a failure is logged and exits 0, so only Metrics stays
     # unavailable (metric_schema_not_installed); the rest of the stack starts.
     command: ["--apply", "--advisory"]
