@@ -6617,6 +6617,106 @@ class AntiChurnAndSafetyFixes(unittest.TestCase):
         self.assertEqual(rebatched["batches"], [[1, 2, 7305]])
         self.assertEqual(rebatched["solo"], [])
 
+    def test_dequeue_from_rollup_fails_closed_on_active_queue_state_or_moved_head(self):
+        entry = {
+            "pr": 105,
+            "id": "PR_105",
+            "head_sha": sha(105),
+            "position": 5,
+            "queue": 6,
+        }
+        rollup = train.rollup_view(
+            rollup_node(70, [(105, sha(105)), (2, sha(2))]), cfg(), REQUIRED
+        )
+
+        def make_actions(nodes_by_pr):
+            class StateReader(FakeGitHub):
+                def graphql(self, query, **variables):
+                    super().graphql(query, **variables)
+                    return {"repository": {f"pr{n}": node for n, node in nodes_by_pr.items()}}
+
+            return StateReader({})
+
+        class NoEnqueueLive(train.Live):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.enqueued = []
+
+            def enqueue(self, r):
+                self.enqueued.append(r["number"])
+
+        # Active queue states (AWAITING_CHECKS / MERGEABLE / LOCKED) or moved head
+        # must fail closed (False), make zero dequeue calls, and skip enqueueing #70.
+        for label, node in (
+            (
+                "awaiting_checks",
+                {"number": 105, "headRefOid": sha(105), "mergeQueueEntry": {"state": "AWAITING_CHECKS"}},
+            ),
+            (
+                "mergeable",
+                {"number": 105, "headRefOid": sha(105), "mergeQueueEntry": {"state": "MERGEABLE"}},
+            ),
+            (
+                "moved_head_queued",
+                {"number": 105, "headRefOid": sha(999), "mergeQueueEntry": {"state": "QUEUED"}},
+            ),
+            (
+                "moved_head_absent",
+                {"number": 105, "headRefOid": sha(999), "mergeQueueEntry": None},
+            ),
+        ):
+            with self.subTest(label):
+                app = FakeGitHub({})
+                actions = make_actions({105: node})
+                live = train.Live("o/r", app, actions, cfg(adopt_queued=True))
+                self.assertFalse(live.dequeue_from_rollup(rollup, [dict(entry)]))
+                self.assertEqual(app.calls, [])
+
+                # execute() must NOT enqueue rollup #70 when dequeue_from_rollup returns False.
+                live2 = NoEnqueueLive("o/r", FakeGitHub({}), make_actions({105: node}), cfg(adopt_queued=True))
+                result = {
+                    "rollup_actions": [
+                        {"action": "enqueue", "rollup": 70, "dequeue_members": [dict(entry)]}
+                    ],
+                    "label_changes": [],
+                    "migration_clashes": [],
+                    "solo": [],
+                    "batches": [],
+                    "paused_by": [],
+                    "_members": {105: view(pr_node(105)), 2: view(pr_node(2))},
+                    "_rollups": {70: rollup},
+                }
+                train.execute(result, live2, {})
+                self.assertEqual(live2.enqueued, [])
+
+        # Multi-member atomic preflight: if #106 moved to AWAITING_CHECKS, #105 is NOT dequeued.
+        entry106 = {"pr": 106, "id": "PR_106", "head_sha": sha(106), "position": 6, "queue": 6}
+        app_multi = FakeGitHub({})
+        live_multi = train.Live(
+            "o/r",
+            app_multi,
+            make_actions(
+                {
+                    105: {"number": 105, "headRefOid": sha(105), "mergeQueueEntry": {"state": "QUEUED"}},
+                    106: {"number": 106, "headRefOid": sha(106), "mergeQueueEntry": {"state": "AWAITING_CHECKS"}},
+                }
+            ),
+            cfg(adopt_queued=True),
+        )
+        self.assertFalse(live_multi.dequeue_from_rollup(rollup, [dict(entry), dict(entry106)]))
+        self.assertEqual(app_multi.calls, [])
+
+        # Safely absent (state is None) on the planned head returns True cleanly.
+        app_absent = FakeGitHub({})
+        live_absent = train.Live(
+            "o/r",
+            app_absent,
+            make_actions({105: {"number": 105, "headRefOid": sha(105), "mergeQueueEntry": None}}),
+            cfg(adopt_queued=True),
+        )
+        self.assertTrue(live_absent.dequeue_from_rollup(rollup, [dict(entry)]))
+        self.assertEqual(app_absent.calls, [])
+
 
 class SmartBoarder(unittest.TestCase):
     """Commit 2: file-disjointness across concurrent rollups/queue entries,
@@ -6700,6 +6800,71 @@ class SmartBoarder(unittest.TestCase):
         self.assertEqual(out["rollup_actions"][0]["action"], "rebuild")
         self.assertEqual(out["batches"], [[2, 3, 4]])
 
+    def test_rebuilding_in_queue_rollup_frees_files_and_queue_claims_rename_sources(self):
+        # In-queue rollup #70 holds #1 (now train:hold -> rebuild) and #2 (touches
+        # shared.py); #70 is also listed in mergeQueue.entries with shared.py.
+        # Because #70 is rebuilding this tick, file_claims must ignore #70 in
+        # mergeQueue so freed #2 re-batches immediately with #3 and #4.
+        hot = "futureagi/shared.py"
+        rollup = rollup_node(70, [(1, sha(1)), (2, sha(2))], in_queue=True)
+        prs = [
+            pr_node(1, labels=(train.HOLD_LABEL,), files=(hot,)),
+            pr_node(2, files=(hot,)),
+            pr_node(3, files=("futureagi/other3.py",)),
+            pr_node(4, files=("futureagi/other4.py",)),
+        ]
+        fresh_done = "2026-12-09T17:50:00Z"
+        for p in prs:
+            p["_check_runs"] = [run(r["context"], started=fresh_done) for r in REQUIRED]
+        payload = data(prs, [rollup], now=self.NOW)
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {
+                "position": 1,
+                "state": "AWAITING_CHECKS",
+                "jump": False,
+                "solo": False,
+                "pullRequest": {
+                    "number": 70,
+                    "files": {"nodes": [{"path": hot, "changeType": "MODIFIED"}]},
+                },
+            }
+        ]
+        out = train.plan(payload, REQUIRED, cfg(min_batch=3, max_batch=5))
+        self.assertEqual(out["rollup_actions"][0], {"action": "rebuild", "drop": [1], "rollup": 70})
+        self.assertEqual(out["batches"], [[2, 3, 4]])
+        self.assertNotIn(2, out["excluded"])
+
+        # Non-rollup queued PR #99 present in `live` with a rename source
+        # (_previous_paths) claims the old path too, deferring candidate #10.
+        queued_pr = pr_node(99, isInMergeQueue=True, files=("futureagi/new_name.py",))
+        queued_pr["_previous_paths"] = ["futureagi/old_name.py"]
+        cand_old = pr_node(10, files=("futureagi/old_name.py",))
+        cands = [
+            cand_old,
+            pr_node(11, files=("futureagi/c11.py",)),
+            pr_node(12, files=("futureagi/c12.py",)),
+            pr_node(13, files=("futureagi/c13.py",)),
+        ]
+        for p in [queued_pr, *cands]:
+            p["_check_runs"] = [run(r["context"], started=fresh_done) for r in REQUIRED]
+        payload_r = data([queued_pr, *cands], [], now=self.NOW)
+        payload_r["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {
+                "position": 1,
+                "state": "AWAITING_CHECKS",
+                "jump": False,
+                "solo": False,
+                "pullRequest": {
+                    "number": 99,
+                    "files": {"nodes": [{"path": "futureagi/new_name.py", "changeType": "RENAMED"}]},
+                },
+            }
+        ]
+        out_r = train.plan(payload_r, REQUIRED, cfg(min_batch=3, max_batch=5))
+        self.assertEqual(out_r["batches"], [[11, 12, 13]])
+        self.assertIn("futureagi/old_name.py", out_r["excluded"][10])
+        self.assertIn("the queue (#99)", out_r["excluded"][10])
+
     def test_intra_tick_file_disjointness_and_same_batch_min_fallback(self):
         # #1 and #2 both touch separate_evals.py; #3/#4/#5/#6/#7 are disjoint.
         # Batch 1 takes [1, 3, 4], claiming separate_evals.py so Batch 2 does
@@ -6753,6 +6918,35 @@ class SmartBoarder(unittest.TestCase):
             [[4, 5, 6], [7, 1, 2]],
         )
 
+    def test_overdue_small_lane_not_starved_when_slots_are_tight(self):
+        fe = [view(pr_node(n, files=(f"frontend/src/p{n}.tsx",))) for n in (1, 2, 9)]
+        be = [view(pr_node(n, files=(f"futureagi/b{n}.py",))) for n in (3, 4, 5, 6, 7, 8)]
+
+        # slots=1 with overdue FE#1 + FE#2 and 3 fresh BE PRs: FE#1 must NOT starve.
+        b_tight = train.plan_batches(
+            fe[:2] + be[:3], slots=1, max_batch=5, min_batch=3, overdue=frozenset({1})
+        )
+        self.assertEqual(len(b_tight), 1)
+        self.assertIn(1, [m["number"] for m in b_tight[0]])
+
+        # Reversed input order + tight max_batch=3: FE#1 still prioritized over fresh BE.
+        b_rev = train.plan_batches(
+            be[:3] + fe[:2], slots=1, max_batch=3, min_batch=3, overdue=frozenset({1})
+        )
+        self.assertEqual([[m["number"] for m in b] for b in b_rev], [[1, 2, 3]])
+
+        # slots=2 with 6 BE PRs: BE takes 1 pure slot, reserving slot 2 for overdue FE#1.
+        b_two = train.plan_batches(
+            be + fe[:2], slots=2, max_batch=3, min_batch=3, overdue=frozenset({1})
+        )
+        self.assertEqual([[m["number"] for m in b] for b in b_two], [[3, 4, 5], [1, 2, 6]])
+
+        # When the overdue lane CAN fill min_batch homogeneously, it takes slot 1 cleanly.
+        b_pure = train.plan_batches(
+            be[:3] + fe, slots=1, max_batch=5, min_batch=3, overdue=frozenset({1})
+        )
+        self.assertEqual([[m["number"] for m in b] for b in b_pure], [[1, 2, 9]])
+
     def test_risky_members_cap_batch_at_three_without_blaming_clean_batches(self):
         fresh = "2026-12-09T12:00:00Z"
         stale = "2026-12-07T10:00:00Z"
@@ -6799,6 +6993,19 @@ class SmartBoarder(unittest.TestCase):
         reason = train.exclusion(view(script_pr), cfg(), {})
         self.assertIsInstance(reason, train.Alone)
         self.assertIn("high-risk path", reason)
+
+        # A PR touching BOTH an allowlisted inventory file AND another floor path
+        # (e.g. a workflow) MUST still route Alone even with human write approval.
+        mixed_floor = pr_node(
+            13,
+            files=(
+                "e2e/scripts/fixtures/backend-request-sites.tsv",
+                ".github/workflows/e2e-ci.yml",
+            ),
+        )
+        mixed_reason = train.exclusion(view(mixed_floor), cfg(), {})
+        self.assertIsInstance(mixed_reason, train.Alone)
+        self.assertIn("high-risk path", mixed_reason)
 
 
 if __name__ == "__main__":

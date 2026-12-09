@@ -1338,6 +1338,32 @@ def _fill_batch(
     return batch, rest
 
 
+def _pack_lane_batches(
+    waiting: list,
+    batches: list,
+    limit: int,
+    max_batch: int,
+    min_batch: int,
+    risky_cap: int,
+    taken_apps: set,
+    taken_files: set,
+    now: float | None,
+) -> list:
+    """Pack homogeneous batches from `waiting` into `batches` up to `limit`,
+    returning any unbatched remainder."""
+    while waiting and len(batches) < limit:
+        batch, rest = _fill_batch(
+            waiting, max_batch, min_batch, risky_cap, taken_apps, taken_files, now
+        )
+        if len(batch) < min_batch:
+            return batch + rest
+        batches.append(batch)
+        taken_apps |= {app for m in batch for app in (m.get("migration_apps") or ())}
+        taken_files |= {p for m in batch for p in (m.get("files") or ())}
+        waiting = rest
+    return waiting
+
+
 def plan_batches(
     eligible: list,
     slots: int,
@@ -1352,9 +1378,13 @@ def plan_batches(
     migration-app-disjoint and file-disjoint, and capping batches with stale
     (>24h), large (>1000 LOC), or wide (>100 files) members at <=3.
 
-    To avoid starvation when a lane has fewer than `min_batch` members and at
-    least one is in `overdue`, cross-lane packing and donor stealing from a
-    larger batch in this tick remain available."""
+    To avoid starvation when slots are tight or a lane has fewer than
+    `min_batch` members and at least one is in `overdue`, overdue-containing
+    homogeneous lanes pack first, slots are reserved for any unresolved
+    overdue leftovers before non-overdue lanes consume the last slot(s), and
+    cross-lane packing plus donor stealing remain available."""
+    if slots <= 0 or not eligible:
+        return []
     min_batch = max(1, min(min_batch, max_batch))
     risky_cap = max(min_batch, min(max_batch, RISKY_BATCH_CAP))
     batches: list = []
@@ -1372,29 +1402,68 @@ def plan_batches(
             by_lane[lane] = []
         by_lane[lane].append(m)
 
-    leftovers: list = []
-    for lane in lane_order:
-        waiting = by_lane[lane]
-        while waiting and len(batches) < slots:
-            batch, rest = _fill_batch(
-                waiting, max_batch, min_batch, risky_cap, taken_apps, taken_files, now
-            )
-            if len(batch) < min_batch:
-                leftovers.extend(batch)
-                leftovers.extend(rest)
-                break
-            batches.append(batch)
-            taken_apps |= {app for m in batch for app in (m.get("migration_apps") or ())}
-            taken_files |= {p for m in batch for p in (m.get("files") or ())}
-            waiting = rest
-        else:
-            leftovers.extend(waiting)
+    overdue_lanes = [
+        lane for lane in lane_order if any(m["number"] in overdue for m in by_lane[lane])
+    ]
+    fresh_lanes = [lane for lane in lane_order if lane not in overdue_lanes]
 
-    # Overdue starvation fallback: mix leftover lanes or borrow from a donor.
-    leftovers.sort(key=lambda m: pos.get(m["number"], 0))
-    while leftovers and len(batches) < slots and any(m["number"] in overdue for m in leftovers):
+    # Phase 1: Pack homogeneous batches from lanes holding an overdue PR first.
+    overdue_leftovers: list = []
+    for lane in overdue_lanes:
+        overdue_leftovers.extend(
+            _pack_lane_batches(
+                by_lane[lane],
+                batches,
+                slots,
+                max_batch,
+                min_batch,
+                risky_cap,
+                taken_apps,
+                taken_files,
+                now,
+            )
+        )
+
+    # Phase 2: Pack non-overdue homogeneous lanes, holding back enough slot(s)
+    # for any unresolved overdue leftovers so fresh lanes cannot starve them.
+    unresolved_overdue = sum(1 for m in overdue_leftovers if m["number"] in overdue)
+    reserve = (
+        min(slots - len(batches), (unresolved_overdue + risky_cap - 1) // risky_cap)
+        if unresolved_overdue
+        else 0
+    )
+    fresh_limit = slots - reserve
+    fresh_remaining: dict = {}
+    for lane in fresh_lanes:
+        rem = _pack_lane_batches(
+            by_lane[lane],
+            batches,
+            fresh_limit,
+            max_batch,
+            min_batch,
+            risky_cap,
+            taken_apps,
+            taken_files,
+            now,
+        )
+        if rem:
+            fresh_remaining[lane] = rem
+
+    # Phase 3: Overdue starvation fallback: mix leftover lanes (overdue PRs
+    # and their lane partners first, then held-back fresh items in priority
+    # order) or borrow from a donor batch.
+    overdue_lane_set = set(overdue_lanes)
+    pool = sorted(
+        overdue_leftovers + [m for lane in fresh_lanes for m in fresh_remaining.get(lane, ())],
+        key=lambda m: (
+            0 if m["number"] in overdue else 1 if pr_lane(m) in overdue_lane_set else 2,
+            pos.get(m["number"], 0),
+        ),
+    )
+    placed_from_pool: set = set()
+    while pool and len(batches) < slots and any(m["number"] in overdue for m in pool):
         batch, rest = _fill_batch(
-            leftovers, max_batch, min_batch, risky_cap, taken_apps, taken_files, now
+            pool, max_batch, min_batch, risky_cap, taken_apps, taken_files, now
         )
         if len(batch) < min_batch:
             need = min_batch - len(batch)
@@ -1431,9 +1500,28 @@ def plan_batches(
             batches[donor_idx] = donor[: len(donor) - need]
             batch = moved + batch
         batches.append(batch)
+        placed_from_pool |= {m["number"] for m in batch}
         taken_apps |= {app for m in batch for app in (m.get("migration_apps") or ())}
         taken_files |= {p for m in batch for p in (m.get("files") or ())}
-        leftovers = rest
+        pool = rest
+
+    # Phase 4: If reserved slots went unused (e.g. an overdue PR could not
+    # reach min_batch even across lanes), let remaining fresh lanes use them.
+    if reserve and len(batches) < slots:
+        for lane in fresh_lanes:
+            rem = [m for m in fresh_remaining.get(lane, ()) if m["number"] not in placed_from_pool]
+            if rem:
+                _pack_lane_batches(
+                    rem,
+                    batches,
+                    slots,
+                    max_batch,
+                    min_batch,
+                    risky_cap,
+                    taken_apps,
+                    taken_files,
+                    now,
+                )
     return batches
 
 
@@ -2632,13 +2720,22 @@ def dev_claims(data: dict) -> dict:
     return claims
 
 
-def file_claims(data: dict, live: dict, kept_rollups: list) -> dict:
+def file_claims(
+    data: dict,
+    live: dict,
+    kept_rollups: list,
+    open_rollup_numbers: set | frozenset | None = None,
+) -> dict:
     """path -> (where, owner_pr) for every file already touched by a kept open
     rollup (including one splitting this tick) or an active merge-queue entry.
     Excludes rollups closing/rebuilding this tick so their freed members can
     re-batch immediately."""
     claims: dict = {}
-    kept_numbers = {r["number"] for r in kept_rollups}
+    skip_numbers = (
+        {r["number"] for r in kept_rollups}
+        if open_rollup_numbers is None
+        else set(open_rollup_numbers)
+    )
     for rollup in kept_rollups:
         label = f"rollup #{rollup['number']}"
         for member in rollup["manifest"]["members"]:
@@ -2649,13 +2746,20 @@ def file_claims(data: dict, live: dict, kept_rollups: list) -> dict:
     for entry in entries:
         pr = entry["pullRequest"]
         num = pr["number"]
-        if num in kept_numbers:
+        if num in skip_numbers:
             continue
         label = f"the queue (#{num})"
-        for item in (pr.get("files") or {}).get("nodes", []):
-            path = item.get("path")
-            if path:
-                claims.setdefault(path, (label, num))
+        live_member = live.get(num)
+        if live_member is not None and live_member.get("files"):
+            paths = live_member["files"]
+        else:
+            paths = tuple(
+                item["path"]
+                for item in (pr.get("files") or {}).get("nodes", [])
+                if item.get("path")
+            )
+        for path in paths:
+            claims.setdefault(path, (label, num))
     return claims
 
 
@@ -2841,7 +2945,9 @@ def plan(
         r for a, r in zip(actions, rollups)
         if a["action"] in ("wait", "enqueue", "retry", "requeue", "hold", "split")
     ]
-    claimed_files = file_claims(data, live, in_flight_rollups)
+    claimed_files = file_claims(
+        data, live, in_flight_rollups, {r["number"] for r in rollups}
+    )
 
     labels, excluded, eligible, clashes = [], {}, [], []
     for m in admitted:
@@ -4361,22 +4467,28 @@ class Live:
             return self.adopt_refused[1]
         return None
 
-    def still_queued(self, entries: list) -> set:
-        """The adopted pull requests still QUEUED at the head the plan read:
-        the queue may have moved since the tick read it."""
+    def fresh_queue_states(self, entries: list) -> dict:
+        """pr -> (headRefOid, mergeQueueEntry.state or None) for `entries`."""
         owner, name = self.repo.split("/")
         fields = " ".join(
             f"pr{e['pr']}: pullRequest(number: {e['pr']}) {{ number headRefOid mergeQueueEntry {{ state }} }}"
             for e in entries
         )
         out = self.actions.graphql(REPO_VARS.format("", fields), owner=owner, name=name)
-        heads = {e["pr"]: e["head_sha"] for e in entries}
         return {
-            n["number"]
+            n["number"]: (n.get("headRefOid"), (n.get("mergeQueueEntry") or {}).get("state"))
             for n in (out.get("repository") or {}).values()
-            if n
-            and n.get("headRefOid") == heads.get(n["number"])
-            and (n.get("mergeQueueEntry") or {}).get("state") == "QUEUED"
+            if n and "number" in n
+        }
+
+    def still_queued(self, entries: list) -> set:
+        """The adopted pull requests still QUEUED at the head the plan read:
+        the queue may have moved since the tick read it."""
+        states = self.fresh_queue_states(entries)
+        return {
+            e["pr"]
+            for e in entries
+            if states.get(e["pr"]) == (e["head_sha"], "QUEUED")
         }
 
     def dequeue(self, entry: dict) -> bool:
@@ -4482,19 +4594,32 @@ class Live:
 
     def dequeue_from_rollup(self, rollup: dict, entries: list) -> bool:
         """Dequeue duplicate solo merge-queue entries for members already riding
-        an open pre-queue rollup, without closing the rollup. Returns True when
-        every still-queued entry dequeued cleanly."""
+        an open pre-queue rollup, without closing the rollup. Returns True only
+        when every entry is confirmed absent or dequeued cleanly on its planned
+        head; fails closed (returns False without dequeueing) if any member
+        advanced out of QUEUED, moved head, or could not be read."""
         if self.adoption_paused():
             return False
         try:
-            fresh = self.still_queued(entries)
+            states = self.fresh_queue_states(entries)
         except WRITE_ERRORS as err:
             print(f"::warning title=train adoption::queue not read again: {err}", flush=True)
             return False
-        all_ok = True
+        to_dequeue = []
         for e in entries:
-            if e["pr"] not in fresh:
+            fresh = states.get(e["pr"])
+            if fresh is None:
+                return False
+            head_oid, state = fresh
+            if head_oid != e["head_sha"]:
+                return False
+            if state is None:
                 continue
+            if state != "QUEUED":
+                return False
+            to_dequeue.append(e)
+        all_ok = True
+        for e in to_dequeue:
             if self.dequeue(e):
                 e["done"] = f"rollup #{rollup['number']}"
                 try:
