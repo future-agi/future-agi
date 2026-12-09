@@ -154,6 +154,16 @@ export default function RunDetail({
     setTableHandoff((current) => ({ filters, seq: current.seq + 1 }));
     setTab("tasks");
   };
+  // Calls ticked in the table and handed to the Evaluate tab. Each hand-off gets
+  // a new seq, so it opens a fresh composer. Cleared once the person leaves that
+  // composer; another run is another page (the page is keyed by the run).
+  const [askFor, setAskFor] = useState(null);
+  const askSeq = useRef(0);
+  const askCalls = (callIds) => {
+    askSeq.current += 1;
+    setAskFor({ callIds, seq: askSeq.current });
+    setTab("evaluate");
+  };
   const [addingEvals, setAddingEvals] = useState(false);
   // The calls table's failed load. On "Test runs" the table feeds the header,
   // so the header's own read is off and can't fail.
@@ -261,6 +271,13 @@ export default function RunDetail({
   // finish. Stop simulation is the exception and stays in its own control.
   const live =
     identity?.status === "running" || identity?.status === "cancelling";
+  // Why the person can't ask about this run: the Evaluate tab and the table's
+  // "Ask a question" give the same reason.
+  const askDisabledReason = !access.canRun
+    ? "You don't have permission to ask about this run."
+    : live
+      ? "Wait for this run to finish before asking about its trials."
+      : null;
   const hasBenchmarkReport = Boolean(env?.benchmarkRelease);
   const showReportTab = Boolean(env?.composition || env?.benchmarkRelease);
   const stopNotice = stopNoticeOf(identity, live);
@@ -915,6 +932,8 @@ export default function RunDetail({
                     : null
                 }
                 onRerunInRun={fixRun ? null : rerunInRun.mutate}
+                onAskCalls={backed && !fixRun ? askCalls : null}
+                askDisabledReason={askDisabledReason}
                 onLoadErrorChange={setCallsError}
                 runTrials={identity?.trials || 1}
                 trialsInPlan={trialsInPlan}
@@ -983,15 +1002,11 @@ export default function RunDetail({
                     ? `Run ${identity.ordinal}`
                     : "This run"
               }
-              disabledReason={
-                !access.canRun
-                  ? "You don't have permission to ask about this run."
-                  : live
-                    ? "Wait for this run to finish before asking about its trials."
-                    : null
-              }
+              disabledReason={askDisabledReason}
               canStop={!!access.canRun}
               onOpenCall={(callId) => openById(callId)}
+              askFor={askFor}
+              onAskCallsUsed={() => setAskFor(null)}
             />
           )}
 

@@ -1738,7 +1738,9 @@ jobs:
       # use. With four, the last wave started about 30 minutes in and set the
       # queue's E2E wall time. Pull-request runs use five: still two waves for
       # nine cohorts (four would make three), one job more than before.
-      max-parallel: ${{ github.event_name == 'merge_group' && 9 || 5 }}
+      # The E2E_SKILLS_MAX_PARALLEL repository variable (1 to 9) changes that
+      # five without a pull request; unset or any other value keeps five.
+      max-parallel: ${{ github.event_name == 'merge_group' && 9 || contains(fromJSON('["1","2","3","4","5","6","7","8","9"]'), vars.E2E_SKILLS_MAX_PARALLEL) && fromJSON(vars.E2E_SKILLS_MAX_PARALLEL) || 5 }}
       matrix:
         include:
           - { cohort: host, stack: distributed }

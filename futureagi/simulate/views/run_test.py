@@ -164,6 +164,7 @@ from simulate.services.call_rerun import (
 )
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
+    resolve_eval_groups,
     update_eval_config,
     visible_eval_template_query,
 )
@@ -810,6 +811,17 @@ class CreateRunTestView(APIView):
                 if forbidden is not None:
                     return forbidden
 
+            # Evaluation groups come only from the request's organization and
+            # current workspace, plus the sample groups. Any other id answers
+            # 404 before anything is created.
+            eval_groups = resolve_eval_groups(
+                validated_data.get("evaluations_config", []),
+                user_organization,
+                getattr(request, "workspace", None),
+            )
+            if eval_groups is None:
+                return self.gm.not_found("Evaluation group not found.")
+
             # Create the RunTest
             with transaction.atomic():
                 # simulator_agent = SimulatorAgent.objects.get(
@@ -846,6 +858,8 @@ class CreateRunTestView(APIView):
                     for eval_config_data in evaluations_config:
                         # Get EvalTemplate by ID if template_id is provided (converted from templateId by middleware)
                         template_id = eval_config_data.get("template_id")
+                        group_id = eval_config_data.get("eval_group")
+                        eval_group = eval_groups[str(group_id)] if group_id else None
 
                         if template_id:
                             try:
@@ -872,9 +886,7 @@ class CreateRunTestView(APIView):
                                         "error_localizer", False
                                     ),
                                     model=eval_config_data.get("model", None),
-                                    eval_group_id=eval_config_data.get(
-                                        "eval_group", None
-                                    ),
+                                    eval_group=eval_group,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 # Skip if template doesn't exist
