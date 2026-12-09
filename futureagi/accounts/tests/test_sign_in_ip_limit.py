@@ -9,6 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+import redis
 from django.http import HttpResponse
 from django.test import RequestFactory
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -67,6 +68,27 @@ def _form(path, body, peer=ADDRESS):
     )
 
 
+def _use_test_redis(settings):
+    """Point the default cache at a reachable Redis, so admission runs its
+    scripts there, or skip when none is reachable. The key prefix is new for
+    each test, and every admission key is made with it."""
+    url = os.getenv("AUTH_RATE_TEST_REDIS_URL") or os.getenv("REDIS_URL")
+    if not url:
+        pytest.skip("requires a Redis for the admission scripts")
+    try:
+        client = redis.Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2)
+        client.ping()
+    except (redis.RedisError, OSError) as exc:  # pragma: no cover - environment
+        pytest.skip(f"Redis unavailable: {type(exc).__name__}")
+    settings.CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": url,
+            "KEY_PREFIX": uuid4().hex,
+        }
+    }
+
+
 @pytest.mark.parametrize("path", ["/accounts/login/", "/api/accounts/token/refresh/"])
 @pytest.mark.parametrize("status", [200, 503])
 def test_successes_and_service_errors_release_their_slots(path, status):
@@ -101,16 +123,7 @@ def test_limits_share_the_peer_and_normalize_pair_identity():
 @pytest.mark.parametrize("shared", [False, True], ids=["local", "redis"])
 def test_parallel_requests_share_one_budget(shared, settings):
     if shared:
-        url = os.getenv("AUTH_RATE_TEST_REDIS_URL")
-        if not url:
-            pytest.skip("requires a disposable admission-test Redis")
-        settings.CACHES = {
-            "default": {
-                "BACKEND": "django.core.cache.backends.redis.RedisCache",
-                "LOCATION": url,
-                "KEY_PREFIX": uuid4().hex,
-            }
-        }
+        _use_test_redis(settings)
     settings.AUTH_SECURITY_PAIR_LIMIT = 16
     settings.MAX_LOGIN_ATTEMPTS = 2
     start = Barrier(8)
@@ -233,8 +246,8 @@ class _ScriptRedis:
 def redis_store(monkeypatch):
     """The Redis path of admission, on a store that emulates its two scripts.
 
-    The Lua itself runs only against a real Redis, in the opt-in
-    test_parallel_requests_share_one_budget[redis].
+    The Lua itself runs against a real Redis in the [redis] cases of any_store
+    and of test_parallel_requests_share_one_budget.
     """
     store = _ScriptRedis()
     monkeypatch.setattr(admission, "_backend", lambda: store)
@@ -281,22 +294,13 @@ def test_redis_path_without_listed_proxies_keeps_only_the_pair_budget(
 @pytest.fixture(params=["local", "script", "redis"])
 def any_store(request, settings, monkeypatch):
     """Admission on the local store, on the emulated scripts, and on a Redis
-    running the scripts themselves (opt-in, as in
+    running the scripts themselves (as in
     test_parallel_requests_share_one_budget[redis])."""
     if request.param == "script":
         store = _ScriptRedis()
         monkeypatch.setattr(admission, "_backend", lambda: store)
     elif request.param == "redis":
-        url = os.getenv("AUTH_RATE_TEST_REDIS_URL")
-        if not url:
-            pytest.skip("requires a disposable admission-test Redis")
-        settings.CACHES = {
-            "default": {
-                "BACKEND": "django.core.cache.backends.redis.RedisCache",
-                "LOCATION": url,
-                "KEY_PREFIX": uuid4().hex,
-            }
-        }
+        _use_test_redis(settings)
     return request.param
 
 
