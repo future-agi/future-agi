@@ -221,7 +221,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         if getattr(request, "workspace", None) is not None:
             return
         org = getattr(request, "organization", None)
-        if org is None or not request.user.has_global_workspace_access(org):
+        has_global_access = getattr(request.user, "has_global_workspace_access", None)
+        if org is None or has_global_access is None or not has_global_access(org):
             self.permission_denied(request, message="Select a workspace first.")
 
     def get_queryset(self):
