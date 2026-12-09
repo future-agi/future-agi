@@ -9608,7 +9608,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -10636,7 +10638,8 @@
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -11146,7 +11149,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }
@@ -11322,7 +11327,8 @@
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -11832,7 +11838,9 @@
                 "enum": [
                   "target_provider",
                   "simulator_provider",
-                  "source_checkout"
+                  "source_checkout",
+                  "browser_provider",
+                  "target_site_login"
                 ]
               }
             }

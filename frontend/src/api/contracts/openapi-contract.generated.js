@@ -90743,17 +90743,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessEnvironmentSurfaceSitesResponse: {
-      required: ["surface"],
       type: "object",
       properties: {
         surface: {
-          title: "Surface",
-          type: "object",
-          additionalProperties: {
-            type: "string",
-            "x-nullable": true,
-          },
-          "x-nullable": true,
+          $ref: "#/definitions/HarnessEnvironmentSurfaceSummary",
         },
       },
     },
@@ -129422,7 +129415,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         purpose: {
           title: "Purpose",
           type: "string",
-          enum: ["target_provider", "simulator_provider", "source_checkout"],
+          enum: [
+            "target_provider",
+            "simulator_provider",
+            "source_checkout",
+            "browser_provider",
+            "target_site_login",
+          ],
         },
       },
     },
@@ -146999,14 +146998,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
         surface: {
-          title: "Surface",
-          description: "Browser/desktop surface configuration when present.",
-          type: "object",
-          additionalProperties: {
-            type: "string",
-            "x-nullable": true,
-          },
-          "x-nullable": true,
+          $ref: "#/definitions/HarnessEnvironmentSurfaceSummary",
         },
       },
       "x-nullable": true,
@@ -147195,6 +147187,110 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
       },
+    },
+    HarnessEnvironmentSurfaceSummary: {
+      description: "Browser/desktop surface configuration when present.",
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        works_by: {
+          title: "Works by",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        live_sites: {
+          title: "Live sites",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        rl_blocked_reason: {
+          title: "Rl blocked reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        remote_browser: {
+          $ref: "#/definitions/RemoteBrowserSummary",
+        },
+        url_gym: {
+          $ref: "#/definitions/UrlGymSummary",
+        },
+        max_parallel_browsers: {
+          title: "Max parallel browsers",
+          type: "integer",
+          "x-nullable": true,
+        },
+        simulated_sites: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "object",
+              "x-nullable": true,
+              "x-json-value": true,
+              description: "Any valid JSON value.",
+            },
+          },
+          "x-nullable": true,
+        },
+        allowed_sites: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        site_host_aliases: {
+          title: "Site host aliases",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            minLength: 1,
+          },
+          "x-nullable": true,
+        },
+        read_only_writes: {
+          title: "Read only writes",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        local_world: {
+          title: "Local world",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        viewport: {
+          title: "Viewport",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          "x-nullable": true,
+        },
+        first_page: {
+          title: "First page",
+          type: "string",
+          "x-nullable": true,
+        },
+        desktop: {
+          title: "Desktop",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessEvent: {
       required: [
@@ -184925,6 +185021,95 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    RemoteBrowserSummary: {
+      type: "object",
+      properties: {
+        provider: {
+          title: "Provider",
+          type: "string",
+          enum: ["browserbase", "steel", "anchor", "remote_cdp"],
+          "x-nullable": true,
+        },
+        egress_policy: {
+          title: "Egress policy",
+          type: "string",
+          enum: ["strict", "top_level_and_subresources", "open_read_only"],
+          "x-nullable": true,
+        },
+        solve_captcha: {
+          title: "Solve captcha",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        record_session: {
+          title: "Record session",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        block_heavy_media: {
+          title: "Block heavy media",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        stealth: {
+          title: "Stealth",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        verified: {
+          title: "Verified",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        session_timeout_s: {
+          title: "Session timeout s",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    UrlGymSummary: {
+      type: "object",
+      properties: {
+        track: {
+          title: "Track",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        target_url: {
+          title: "Target url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        capture_epoch_ms: {
+          title: "Capture epoch ms",
+          type: "integer",
+          "x-nullable": true,
+        },
+        archive_digest: {
+          title: "Archive digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        origins_count: {
+          title: "Origins count",
+          type: "integer",
           "x-nullable": true,
         },
       },

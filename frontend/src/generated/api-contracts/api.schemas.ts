@@ -25972,6 +25972,8 @@ export const SecretReferenceApiPurpose = {
   target_provider: "target_provider",
   simulator_provider: "simulator_provider",
   source_checkout: "source_checkout",
+  browser_provider: "browser_provider",
+  target_site_login: "target_site_login",
 } as const;
 
 export interface SecretReferenceApi {
@@ -32149,14 +32151,97 @@ export interface HarnessEnvironmentWorldTableApi {
   fields: HarnessEnvironmentTableFieldApi[];
 }
 
-export type HarnessEnvironmentWorldApiRuntime = {
+export type RemoteBrowserSummaryApiProvider =
+  (typeof RemoteBrowserSummaryApiProvider)[keyof typeof RemoteBrowserSummaryApiProvider];
+
+export const RemoteBrowserSummaryApiProvider = {
+  browserbase: "browserbase",
+  steel: "steel",
+  anchor: "anchor",
+  remote_cdp: "remote_cdp",
+} as const;
+
+export type RemoteBrowserSummaryApiEgressPolicy =
+  (typeof RemoteBrowserSummaryApiEgressPolicy)[keyof typeof RemoteBrowserSummaryApiEgressPolicy];
+
+export const RemoteBrowserSummaryApiEgressPolicy = {
+  strict: "strict",
+  top_level_and_subresources: "top_level_and_subresources",
+  open_read_only: "open_read_only",
+} as const;
+
+export interface RemoteBrowserSummaryApi {
+  provider?: RemoteBrowserSummaryApiProvider;
+  egress_policy?: RemoteBrowserSummaryApiEgressPolicy;
+  solve_captcha?: boolean;
+  record_session?: boolean;
+  block_heavy_media?: boolean;
+  /** @minLength 1 */
+  stealth?: string;
+  verified?: boolean;
+  session_timeout_s?: number;
+}
+
+export interface UrlGymSummaryApi {
+  /** @minLength 1 */
+  track?: string;
+  /** @minLength 1 */
+  mode?: string;
+  /** @minLength 1 */
+  target_url?: string;
+  capture_epoch_ms?: number;
+  /** @minLength 1 */
+  archive_digest?: string;
+  origins_count?: number;
+}
+
+export type HarnessEnvironmentSurfaceSummaryApiSimulatedSitesItem = {
   [key: string]: { [key: string]: unknown };
+};
+
+export type HarnessEnvironmentSurfaceSummaryApiSiteHostAliases = {
+  [key: string]: string;
+};
+
+export type HarnessEnvironmentSurfaceSummaryApiViewport = {
+  [key: string]: { [key: string]: unknown };
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type HarnessEnvironmentSurfaceSummaryApiDesktop = {
+  [key: string]: unknown;
 };
 
 /**
  * Browser/desktop surface configuration when present.
  */
-export type HarnessEnvironmentWorldApiSurface = { [key: string]: string };
+export interface HarnessEnvironmentSurfaceSummaryApi {
+  /** @minLength 1 */
+  kind?: string;
+  /** @minLength 1 */
+  works_by?: string;
+  live_sites?: boolean;
+  /** @minLength 1 */
+  rl_blocked_reason?: string;
+  remote_browser?: RemoteBrowserSummaryApi;
+  url_gym?: UrlGymSummaryApi;
+  max_parallel_browsers?: number;
+  simulated_sites?: HarnessEnvironmentSurfaceSummaryApiSimulatedSitesItem[];
+  allowed_sites?: string[];
+  site_host_aliases?: HarnessEnvironmentSurfaceSummaryApiSiteHostAliases;
+  read_only_writes?: boolean;
+  local_world?: boolean;
+  viewport?: HarnessEnvironmentSurfaceSummaryApiViewport;
+  first_page?: string;
+  /** Any valid JSON value. */
+  desktop?: HarnessEnvironmentSurfaceSummaryApiDesktop;
+}
+
+export type HarnessEnvironmentWorldApiRuntime = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface HarnessEnvironmentWorldApi {
   runtime: HarnessEnvironmentWorldApiRuntime;
@@ -32165,8 +32250,7 @@ export interface HarnessEnvironmentWorldApi {
   tables: HarnessEnvironmentWorldTableApi[];
   /** The seeded rows across `tables`. */
   total_rows: number;
-  /** Browser/desktop surface configuration when present. */
-  surface?: HarnessEnvironmentWorldApiSurface;
+  surface?: HarnessEnvironmentSurfaceSummaryApi;
 }
 
 export type HarnessEnvironmentSubGoalApiKind =
@@ -39319,12 +39403,8 @@ export interface HarnessEnvironmentSurfaceSitesApi {
   max_parallel_browsers?: number;
 }
 
-export type HarnessEnvironmentSurfaceSitesResponseApiSurface = {
-  [key: string]: string;
-};
-
 export interface HarnessEnvironmentSurfaceSitesResponseApi {
-  surface: HarnessEnvironmentSurfaceSitesResponseApiSurface;
+  surface?: HarnessEnvironmentSurfaceSummaryApi;
 }
 
 export interface HarnessVerifyCreateApi {

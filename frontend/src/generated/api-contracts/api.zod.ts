@@ -56743,6 +56743,8 @@ export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
           "target_provider",
           "simulator_provider",
           "source_checkout",
+          "browser_provider",
+          "target_site_login",
         ]),
       }),
     )
@@ -67165,6 +67167,8 @@ export const SimulateApiHarnessAdaptationsCreateBody = zod.object({
               "target_provider",
               "simulator_provider",
               "source_checkout",
+              "browser_provider",
+              "target_site_login",
             ]),
           }),
         )
@@ -69247,7 +69251,65 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
     ),
     total_rows: zod.number().describe("The seeded rows across `tables`."),
     surface: zod
-      .record(zod.string(), zod.string())
+      .object({
+        kind: zod.string().min(1).optional(),
+        works_by: zod.string().min(1).optional(),
+        live_sites: zod.boolean().optional(),
+        rl_blocked_reason: zod.string().min(1).optional(),
+        remote_browser: zod
+          .object({
+            provider: zod
+              .enum(["browserbase", "steel", "anchor", "remote_cdp"])
+              .optional(),
+            egress_policy: zod
+              .enum(["strict", "top_level_and_subresources", "open_read_only"])
+              .optional(),
+            solve_captcha: zod.boolean().optional(),
+            record_session: zod.boolean().optional(),
+            block_heavy_media: zod.boolean().optional(),
+            stealth: zod.string().min(1).optional(),
+            verified: zod.boolean().optional(),
+            session_timeout_s: zod.number().optional(),
+          })
+          .optional(),
+        url_gym: zod
+          .object({
+            track: zod.string().min(1).optional(),
+            mode: zod.string().min(1).optional(),
+            target_url: zod.string().min(1).optional(),
+            capture_epoch_ms: zod.number().optional(),
+            archive_digest: zod.string().min(1).optional(),
+            origins_count: zod.number().optional(),
+          })
+          .optional(),
+        max_parallel_browsers: zod.number().optional(),
+        simulated_sites: zod
+          .array(
+            zod.record(
+              zod.string(),
+              zod.object({}).passthrough().describe("Any valid JSON value."),
+            ),
+          )
+          .optional(),
+        allowed_sites: zod.array(zod.string().min(1)).optional(),
+        site_host_aliases: zod
+          .record(zod.string(), zod.string().min(1))
+          .optional(),
+        read_only_writes: zod.boolean().optional(),
+        local_world: zod.boolean().optional(),
+        viewport: zod
+          .record(
+            zod.string(),
+            zod.object({}).passthrough().describe("Any valid JSON value."),
+          )
+          .optional(),
+        first_page: zod.string().optional(),
+        desktop: zod
+          .object({})
+          .passthrough()
+          .optional()
+          .describe("Any valid JSON value."),
+      })
       .optional()
       .describe("Browser/desktop surface configuration when present."),
   }),
@@ -70258,7 +70320,65 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
     ),
     total_rows: zod.number().describe("The seeded rows across `tables`."),
     surface: zod
-      .record(zod.string(), zod.string())
+      .object({
+        kind: zod.string().min(1).optional(),
+        works_by: zod.string().min(1).optional(),
+        live_sites: zod.boolean().optional(),
+        rl_blocked_reason: zod.string().min(1).optional(),
+        remote_browser: zod
+          .object({
+            provider: zod
+              .enum(["browserbase", "steel", "anchor", "remote_cdp"])
+              .optional(),
+            egress_policy: zod
+              .enum(["strict", "top_level_and_subresources", "open_read_only"])
+              .optional(),
+            solve_captcha: zod.boolean().optional(),
+            record_session: zod.boolean().optional(),
+            block_heavy_media: zod.boolean().optional(),
+            stealth: zod.string().min(1).optional(),
+            verified: zod.boolean().optional(),
+            session_timeout_s: zod.number().optional(),
+          })
+          .optional(),
+        url_gym: zod
+          .object({
+            track: zod.string().min(1).optional(),
+            mode: zod.string().min(1).optional(),
+            target_url: zod.string().min(1).optional(),
+            capture_epoch_ms: zod.number().optional(),
+            archive_digest: zod.string().min(1).optional(),
+            origins_count: zod.number().optional(),
+          })
+          .optional(),
+        max_parallel_browsers: zod.number().optional(),
+        simulated_sites: zod
+          .array(
+            zod.record(
+              zod.string(),
+              zod.object({}).passthrough().describe("Any valid JSON value."),
+            ),
+          )
+          .optional(),
+        allowed_sites: zod.array(zod.string().min(1)).optional(),
+        site_host_aliases: zod
+          .record(zod.string(), zod.string().min(1))
+          .optional(),
+        read_only_writes: zod.boolean().optional(),
+        local_world: zod.boolean().optional(),
+        viewport: zod
+          .record(
+            zod.string(),
+            zod.object({}).passthrough().describe("Any valid JSON value."),
+          )
+          .optional(),
+        first_page: zod.string().optional(),
+        desktop: zod
+          .object({})
+          .passthrough()
+          .optional()
+          .describe("Any valid JSON value."),
+      })
       .optional()
       .describe("Browser/desktop surface configuration when present."),
   }),
@@ -82207,7 +82327,69 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
       ),
       total_rows: zod.number().describe("The seeded rows across `tables`."),
       surface: zod
-        .record(zod.string(), zod.string())
+        .object({
+          kind: zod.string().min(1).optional(),
+          works_by: zod.string().min(1).optional(),
+          live_sites: zod.boolean().optional(),
+          rl_blocked_reason: zod.string().min(1).optional(),
+          remote_browser: zod
+            .object({
+              provider: zod
+                .enum(["browserbase", "steel", "anchor", "remote_cdp"])
+                .optional(),
+              egress_policy: zod
+                .enum([
+                  "strict",
+                  "top_level_and_subresources",
+                  "open_read_only",
+                ])
+                .optional(),
+              solve_captcha: zod.boolean().optional(),
+              record_session: zod.boolean().optional(),
+              block_heavy_media: zod.boolean().optional(),
+              stealth: zod.string().min(1).optional(),
+              verified: zod.boolean().optional(),
+              session_timeout_s: zod.number().optional(),
+            })
+            .optional(),
+          url_gym: zod
+            .object({
+              track: zod.string().min(1).optional(),
+              mode: zod.string().min(1).optional(),
+              target_url: zod.string().min(1).optional(),
+              capture_epoch_ms: zod.number().optional(),
+              archive_digest: zod.string().min(1).optional(),
+              origins_count: zod.number().optional(),
+            })
+            .optional(),
+          max_parallel_browsers: zod.number().optional(),
+          simulated_sites: zod
+            .array(
+              zod.record(
+                zod.string(),
+                zod.object({}).passthrough().describe("Any valid JSON value."),
+              ),
+            )
+            .optional(),
+          allowed_sites: zod.array(zod.string().min(1)).optional(),
+          site_host_aliases: zod
+            .record(zod.string(), zod.string().min(1))
+            .optional(),
+          read_only_writes: zod.boolean().optional(),
+          local_world: zod.boolean().optional(),
+          viewport: zod
+            .record(
+              zod.string(),
+              zod.object({}).passthrough().describe("Any valid JSON value."),
+            )
+            .optional(),
+          first_page: zod.string().optional(),
+          desktop: zod
+            .object({})
+            .passthrough()
+            .optional()
+            .describe("Any valid JSON value."),
+        })
         .optional()
         .describe("Browser/desktop surface configuration when present."),
     }),
@@ -83461,7 +83643,69 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
       ),
       total_rows: zod.number().describe("The seeded rows across `tables`."),
       surface: zod
-        .record(zod.string(), zod.string())
+        .object({
+          kind: zod.string().min(1).optional(),
+          works_by: zod.string().min(1).optional(),
+          live_sites: zod.boolean().optional(),
+          rl_blocked_reason: zod.string().min(1).optional(),
+          remote_browser: zod
+            .object({
+              provider: zod
+                .enum(["browserbase", "steel", "anchor", "remote_cdp"])
+                .optional(),
+              egress_policy: zod
+                .enum([
+                  "strict",
+                  "top_level_and_subresources",
+                  "open_read_only",
+                ])
+                .optional(),
+              solve_captcha: zod.boolean().optional(),
+              record_session: zod.boolean().optional(),
+              block_heavy_media: zod.boolean().optional(),
+              stealth: zod.string().min(1).optional(),
+              verified: zod.boolean().optional(),
+              session_timeout_s: zod.number().optional(),
+            })
+            .optional(),
+          url_gym: zod
+            .object({
+              track: zod.string().min(1).optional(),
+              mode: zod.string().min(1).optional(),
+              target_url: zod.string().min(1).optional(),
+              capture_epoch_ms: zod.number().optional(),
+              archive_digest: zod.string().min(1).optional(),
+              origins_count: zod.number().optional(),
+            })
+            .optional(),
+          max_parallel_browsers: zod.number().optional(),
+          simulated_sites: zod
+            .array(
+              zod.record(
+                zod.string(),
+                zod.object({}).passthrough().describe("Any valid JSON value."),
+              ),
+            )
+            .optional(),
+          allowed_sites: zod.array(zod.string().min(1)).optional(),
+          site_host_aliases: zod
+            .record(zod.string(), zod.string().min(1))
+            .optional(),
+          read_only_writes: zod.boolean().optional(),
+          local_world: zod.boolean().optional(),
+          viewport: zod
+            .record(
+              zod.string(),
+              zod.object({}).passthrough().describe("Any valid JSON value."),
+            )
+            .optional(),
+          first_page: zod.string().optional(),
+          desktop: zod
+            .object({})
+            .passthrough()
+            .optional()
+            .describe("Any valid JSON value."),
+        })
         .optional()
         .describe("Browser/desktop surface configuration when present."),
     }),
@@ -92046,7 +92290,68 @@ export const SimulateApiHarnessEnvironmentsSurfaceSitesBody = zod.object({
 });
 
 export const SimulateApiHarnessEnvironmentsSurfaceSitesResponse = zod.object({
-  surface: zod.record(zod.string(), zod.string()),
+  surface: zod
+    .object({
+      kind: zod.string().min(1).optional(),
+      works_by: zod.string().min(1).optional(),
+      live_sites: zod.boolean().optional(),
+      rl_blocked_reason: zod.string().min(1).optional(),
+      remote_browser: zod
+        .object({
+          provider: zod
+            .enum(["browserbase", "steel", "anchor", "remote_cdp"])
+            .optional(),
+          egress_policy: zod
+            .enum(["strict", "top_level_and_subresources", "open_read_only"])
+            .optional(),
+          solve_captcha: zod.boolean().optional(),
+          record_session: zod.boolean().optional(),
+          block_heavy_media: zod.boolean().optional(),
+          stealth: zod.string().min(1).optional(),
+          verified: zod.boolean().optional(),
+          session_timeout_s: zod.number().optional(),
+        })
+        .optional(),
+      url_gym: zod
+        .object({
+          track: zod.string().min(1).optional(),
+          mode: zod.string().min(1).optional(),
+          target_url: zod.string().min(1).optional(),
+          capture_epoch_ms: zod.number().optional(),
+          archive_digest: zod.string().min(1).optional(),
+          origins_count: zod.number().optional(),
+        })
+        .optional(),
+      max_parallel_browsers: zod.number().optional(),
+      simulated_sites: zod
+        .array(
+          zod.record(
+            zod.string(),
+            zod.object({}).passthrough().describe("Any valid JSON value."),
+          ),
+        )
+        .optional(),
+      allowed_sites: zod.array(zod.string().min(1)).optional(),
+      site_host_aliases: zod
+        .record(zod.string(), zod.string().min(1))
+        .optional(),
+      read_only_writes: zod.boolean().optional(),
+      local_world: zod.boolean().optional(),
+      viewport: zod
+        .record(
+          zod.string(),
+          zod.object({}).passthrough().describe("Any valid JSON value."),
+        )
+        .optional(),
+      first_page: zod.string().optional(),
+      desktop: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe("Any valid JSON value."),
+    })
+    .optional()
+    .describe("Browser/desktop surface configuration when present."),
 });
 
 /**
@@ -95716,6 +96021,8 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
               "target_provider",
               "simulator_provider",
               "source_checkout",
+              "browser_provider",
+              "target_site_login",
             ]),
           }),
         )
@@ -96176,6 +96483,8 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
               "target_provider",
               "simulator_provider",
               "source_checkout",
+              "browser_provider",
+              "target_site_login",
             ]),
           }),
         )
@@ -96449,6 +96758,8 @@ export const SimulateApiHarnessJobsSecretValuesBody = zod.object({
           "target_provider",
           "simulator_provider",
           "source_checkout",
+          "browser_provider",
+          "target_site_login",
         ]),
       }),
     )

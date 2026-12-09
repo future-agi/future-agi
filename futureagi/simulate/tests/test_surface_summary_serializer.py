@@ -26,7 +26,6 @@ from simulate.services.browser_surface import (
     validate_surface_metadata,
 )
 
-
 # ---------------------------------------------------------------------------
 # 1. Typed surface summary serializers & additive legacy passthrough
 # ---------------------------------------------------------------------------
@@ -156,9 +155,7 @@ def test_surface_summary_serializer_with_url_gym_and_wrapper_serializers() -> No
     assert resp_data["surface"]["remote_browser"] is None
     assert resp_data["surface"]["first_page"] == "https://docs.acme.com/"
 
-    null_resp = HarnessEnvironmentSurfaceSitesResponseSerializer(
-        {"surface": None}
-    ).data
+    null_resp = HarnessEnvironmentSurfaceSitesResponseSerializer({"surface": None}).data
     assert null_resp["surface"] is None
 
     world_data = HarnessEnvironmentWorldSerializer(
