@@ -42350,6 +42350,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             200: {
               $ref: "#/definitions/EvidenceImportReview",
             },
+            409: {
+              $ref: "#/definitions/ApiErrorWithDetailsResponse",
+            },
             default: {
               $ref: "#/definitions/ManagementAPIErrorResponse",
             },

@@ -88919,20 +88919,27 @@ export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200>;
+    status: Exclude<HTTPStatusCodes, 200 | 409>;
   };
 
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess =
   simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError =
-  simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseError = (
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse409
+  | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse =
   | simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseSuccess
@@ -88946,7 +88953,9 @@ export const getSimulateApiHarnessEnvironmentsUnrejectEvidenceCasesUrl = (
 };
 
 /**
- * Restore rejected cases back to drafted (or blocked) so Remove is reversible.
+ * Restore rejected cases back to drafted (or blocked), all of them or none.
+When a rejection made another import's copy of any of the cases the one to
+draft, nothing is restored and the answer is 409 ``case_copy_promoted``.
  */
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCases = async (
   id: string,
