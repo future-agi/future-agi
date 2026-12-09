@@ -31,4 +31,17 @@ describe("StatusChip", () => {
     expect(screen.getByText("Timed out somewhere")).toBeInTheDocument();
     expect(screen.queryByText("Queued")).not.toBeInTheDocument();
   });
+
+  it("keeps a clean finished run grey and tints one with unfinished calls amber", () => {
+    const { rerender } = renderChip({ status: "finished" });
+    const dotOf = () => screen.getByText("Completed").closest("span");
+    const clean = getComputedStyle(dotOf()).color;
+    rerender(
+      <ThemeProvider theme={createTheme()}>
+        <StatusChip status="finished" attention />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("Completed")).toBeInTheDocument();
+    expect(getComputedStyle(dotOf()).color).not.toBe(clean);
+  });
 });

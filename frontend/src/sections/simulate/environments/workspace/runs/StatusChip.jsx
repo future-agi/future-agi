@@ -17,7 +17,7 @@ const ROLE_FALLBACK = {
 
 // Design system: every run status renders through the shared StatusBadge and
 // the one status map (src/utils/runStatus.js), so it matches every other screen.
-export default function StatusChip({ status, label, tip }) {
+export default function StatusChip({ status, label, tip, attention }) {
   // A missing status reads as queued. A status this map doesn't know shows its
   // own name in grey, so it never passes for a run that is merely waiting.
   const known = status ? STATUS_META[status] : STATUS_META.queued;
@@ -28,6 +28,8 @@ export default function StatusChip({ status, label, tip }) {
       status={key}
       label={label ?? known?.label}
       role={
+        // A finished run that left calls unfinished is not a clean finish.
+        (attention && status === "finished" ? "warning" : undefined) ??
         ROLE_FALLBACK[status] ??
         (STOP_CHIP_STATUSES.has(status) || !known ? meta.role : undefined)
       }
@@ -50,4 +52,6 @@ StatusChip.propTypes = {
   // Overrides the status's own label, for a caller whose vocabulary differs.
   label: PropTypes.string,
   tip: PropTypes.string,
+  // Some of the run's calls did not finish: a finished run then reads amber.
+  attention: PropTypes.bool,
 };
