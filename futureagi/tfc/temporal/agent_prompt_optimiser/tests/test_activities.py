@@ -16,7 +16,10 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 import tfc.temporal.agent_prompt_optimiser.activities as activities
-from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
+from model_hub.utils.custom_model_credentials import (
+    MODEL_PROVIDER_MISMATCH,
+    PROVIDER_UNKNOWN,
+)
 from simulate.models import (
     AgentOptimiser,
     AgentOptimiserRun,
@@ -174,4 +177,49 @@ def test_activity_gepa_dict_credential_without_provider_is_non_retryable(
 
     assert captured.value.non_retryable is True
     assert PROVIDER_UNKNOWN in str(captured.value)
+    assert RecordingAgent.calls == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_activity_random_search_credential_without_provider_is_non_retryable(
+    prompt_optimiser_run, activity_env, monkeypatch
+):
+    # The fixture run is random search: every optimizer type is checked.
+    monkeypatch.setattr(
+        activities,
+        "get_credentials_for_model",
+        lambda **_kwargs: (
+            {"api_key": "synthetic-key", "api_base": "https://llm.example.test/v1"},
+            None,
+        ),
+    )
+
+    with pytest.raises(ApplicationError) as captured:
+        _run_activity(str(prompt_optimiser_run.id))
+
+    assert captured.value.non_retryable is True
+    assert PROVIDER_UNKNOWN in str(captured.value)
+    assert RecordingAgent.calls == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_activity_teacher_model_for_another_provider_is_non_retryable(
+    prompt_optimiser_run, activity_env, monkeypatch
+):
+    prompt_optimiser_run.configuration = {
+        "num_variations": 2,
+        "teacher_model": "vertex_ai/gemini-2.5-pro",
+    }
+    prompt_optimiser_run.save(update_fields=["configuration"])
+    monkeypatch.setattr(
+        activities,
+        "get_credentials_for_model",
+        lambda **_kwargs: ("synthetic-key", "gemini"),
+    )
+
+    with pytest.raises(ApplicationError) as captured:
+        _run_activity(str(prompt_optimiser_run.id))
+
+    assert captured.value.non_retryable is True
+    assert MODEL_PROVIDER_MISMATCH in str(captured.value)
     assert RecordingAgent.calls == []
