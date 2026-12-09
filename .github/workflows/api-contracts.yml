@@ -626,14 +626,28 @@ jobs:
           if (( n > 8 )); then n=8; fi
           echo "count=$n" >> "$GITHUB_OUTPUT"
 
-      - name: Install the Postgres extension the models need
-        # model_hub migration 0088 creates pg_trgm; --nomigrations (next step)
-        # skips it, and a model index needs gin_trgm_ops. template1 hands it
-        # to every test database created from it.
+      - name: Prepare Postgres for the test databases built from the models
+        # Two settings, because --nomigrations (next step) builds each test
+        # database from the models, in one transaction per worker:
+        # - max_locks_per_transaction: that transaction locks every table and
+        #   index. Four workers at once run out of the default lock table
+        #   ("out of shared memory", run 48303785748 attempt 2). The setting
+        #   needs a restart.
+        # - pg_trgm: model_hub migration 0088 creates it and a model index
+        #   needs gin_trgm_ops. template1 hands it to every test database.
         working-directory: .
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec "$POSTGRES_CONTAINER" psql -U postgres -d template1 -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+        run: |
+          psql() { docker exec "$POSTGRES_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 "$@"; }
+          psql -c "ALTER SYSTEM SET max_locks_per_transaction = 1024"
+          docker restart "$POSTGRES_CONTAINER"
+          for i in {1..30}; do
+            if psql -d template1 -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::Postgres did not come back after the restart"
+          exit 1
 
       - name: Run annotation/filter contract tests
         # Each worker gets its own test database, ClickHouse database and
