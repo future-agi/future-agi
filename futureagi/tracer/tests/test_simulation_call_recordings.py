@@ -744,11 +744,14 @@ def test_the_span_list_reads_every_physical_row_of_its_traces_in_own_statements(
         assert params["ev_traces"] == ("t1", "t2", "t3")
         assert settings == evidence_statement_settings(3)
         assert 0 < timeout_ms <= 10_000
-    # A link that is not a call id names nothing; one that is, does.
+    # Each trace's evidence holds what its rows name, as the link resolver
+    # reads it: a link that is not a call id is kept as its text (it names no
+    # call, which the page's gate decides), and a call id as its canonical id.
+    # A trace whose rows name nothing has none.
     assert evidence.strict == {}
     assert evidence.elements == {
         ("p1", "t1"): (),
-        ("p1", "t2"): (),
+        ("p1", "t2"): (SpanEvidence(links=frozenset({"def"})),),
         ("p2", "t3"): (SpanEvidence(links=frozenset({link})),),
     }
 

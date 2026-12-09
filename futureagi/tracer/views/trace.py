@@ -6221,7 +6221,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 page_traces,
                 read_deadline=read_deadline,
             )
-        except TraceEvidenceUnavailable as exc:
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            # No recording verdict for the page (its evidence read or a
+            # recording lookup failed): no row is served.
             logger.warning(
                 "trace_list_recordings_unavailable",
                 project_id=str(project_id) if project_id else None,
@@ -7363,6 +7365,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             _trace_row_key(entry.get("project_id"), entry.get("trace_id"))
             for entry, *_ in gated_rows
         ]
+        # A recording lookup can run anywhere here: the trace gate's, the row
+        # gate's, and the withheld calls' own URLs, read on the first withheld
+        # row. Where any fails, or the evidence read does, no row is served.
         try:
             trace_gate = _trace_row_gate(
                 request,
@@ -7371,7 +7376,27 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 page_traces,
                 read_deadline=read_deadline,
             )
-        except TraceEvidenceUnavailable as exc:
+            recording_gate = PageRecordingGate(
+                request_organization(request),
+                [span_attributes for _, span_attributes, *_ in gated_rows],
+                extra_call_ids=[
+                    call_id
+                    for _, _, call_ids, _, _ in gated_rows
+                    for call_id in call_ids
+                ],
+                provider_call_ids=[provider_id for *_, provider_id, _ in gated_rows],
+                span_metadata=[row_metadata for *_, row_metadata in gated_rows],
+                memo=request_recording_memo(request),
+            )
+            for gated, page_trace in zip(gated_rows, page_traces, strict=True):
+                entry, span_attributes, call_ids, provider_id, metadata = gated
+                if trace_gate.withholds_trace(page_trace):
+                    strict_mode_payload(entry)
+                    continue
+                recording_gate.payload(
+                    entry, span_attributes, call_ids, provider_id, metadata=metadata
+                )
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
             logger.warning(
                 "voice_call_list_recordings_unavailable",
                 project_id=str(project_id),
@@ -7382,24 +7407,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Voice call data is temporarily unavailable. Please retry.",
                 code="service_unavailable",
-            )
-        recording_gate = PageRecordingGate(
-            request_organization(request),
-            [span_attributes for _, span_attributes, *_ in gated_rows],
-            extra_call_ids=[
-                call_id for _, _, call_ids, _, _ in gated_rows for call_id in call_ids
-            ],
-            provider_call_ids=[provider_id for *_, provider_id, _ in gated_rows],
-            span_metadata=[row_metadata for *_, row_metadata in gated_rows],
-            memo=request_recording_memo(request),
-        )
-        for gated, page_trace in zip(gated_rows, page_traces, strict=True):
-            entry, span_attributes, call_ids, provider_id, metadata = gated
-            if trace_gate.withholds_trace(page_trace):
-                strict_mode_payload(entry)
-                continue
-            recording_gate.payload(
-                entry, span_attributes, call_ids, provider_id, metadata=metadata
             )
 
         # Return DRF-style paginated response
@@ -7950,7 +7957,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 page_traces,
                 read_deadline=read_deadline,
             )
-        except TraceEvidenceUnavailable as exc:
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            # No recording verdict for the page (its evidence read or a
+            # recording lookup failed): no row is served.
             logger.warning(
                 "non_observe_trace_list_recordings_unavailable",
                 project_id=project_id,

@@ -695,6 +695,10 @@ _SESSION_OR_USER = filed(
         "in"
     ),
 )
+_SESSION_RECORDING_EVIDENCE = filed(
+    PROJECT_SET,
+    why="session list recording evidence, for the project ids the list view passes in",
+)
 _SESSION_USER_SURVIVOR_MAP = filed(
     NO_SPAN_TABLE,
     why="survivor map of renamed session and user ids",
@@ -1431,6 +1435,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             "SessionListQueryBuilder._build_session_user_membership_clause"
         ): _SESSION_OR_USER,
         "SessionListQueryBuilder._build_user_presence_clause": _SESSION_OR_USER,
+        "SessionListQueryBuilder._candidate_member_identities_ctes": _SESSION_OR_USER,
+        "SessionListQueryBuilder._candidate_root_identities_cte": _SESSION_OR_USER,
         "SessionListQueryBuilder._candidate_session_ctes": _SESSION_OR_USER,
         "SessionListQueryBuilder._seed_witness_identity_gate": _SESSION_OR_USER,
         "SessionListQueryBuilder._session_from_where": _SESSION_OR_USER,
@@ -1711,6 +1717,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             table="observed_attribute_keys and observed_attribute_values",
         ),
+        "_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of the URL values of one catalog page, read for the "
+                "project ids the view passes in"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.skill_runtime": {
         "SkillRuntimeQueryBuilder.build_cohort_metrics": filed(
@@ -1856,6 +1870,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         (
             "SessionListQueryBuilderV2.build_candidate_slice_density_probe_query"
         ): _SESSION_OR_USER,
+    },
+    "tracer.services.clickhouse.v2.query_builders.session_trace_evidence": {
+        "SessionTraceEvidenceQuery._key_rows_sql": _SESSION_RECORDING_EVIDENCE,
+        "SessionTraceEvidenceQuery.probe": _SESSION_RECORDING_EVIDENCE,
     },
     "tracer.services.clickhouse.v2.query_builders.span_list": {
         "SpanListQueryBuilderV2._latest_state_source_sql": _SPAN_LIST_SOURCE,

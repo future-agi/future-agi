@@ -459,7 +459,10 @@ def _text_leaves_without(value: Any, urls) -> Any:
     while stack:
         source, target = stack.pop()
         is_dict = isinstance(source, dict)
-        for key, child in source.items() if is_dict else enumerate(source):
+        entries: Iterable[tuple[Any, Any]] = (
+            source.items() if isinstance(source, dict) else enumerate(source)
+        )
+        for key, child in entries:
             if isinstance(child, (dict, list, tuple)):
                 copy: Any = {} if isinstance(child, dict) else []
                 stack.append((child, copy))

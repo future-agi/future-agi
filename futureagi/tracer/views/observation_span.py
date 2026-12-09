@@ -1478,7 +1478,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             organization = _get_request_organization(request)
             memo: dict = {}
             try:
-                trace_spans = trace_spans_for_run(
+                trace_evidence = trace_spans_for_run(
                     row["trace_id"],
                     row["project_id"],
                     organization,
@@ -1491,7 +1491,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 observation_span,
                 organization,
                 memo,
-                trace_spans=trace_spans,
+                trace_spans=trace_evidence,
                 trace_metadata=trace_row_metadata(row["trace_id"], row["project_id"]),
             )
             return self._gm.success_response(
@@ -3017,7 +3017,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             resolve_end_user_fields,
         )
 
-        def _stats(value, rows, query_executed: bool):
+        def _stats(
+            value: Any, rows: Any, query_executed: bool
+        ) -> tuple[Any, int, int, int]:
             if not query_executed:
                 return value, 0, 0, 0
             return (

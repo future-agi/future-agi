@@ -249,6 +249,14 @@ def assert_no_recording(row):
         assert url not in served
 
 
+def assert_no_url_under(row, key):
+    """No URL is served under ``key``: it reads absent or empty, either of
+    which means no URL, and the row, served in strict mode, holds no URL at
+    all."""
+    assert not row.get(key)
+    assert "://" not in json.dumps(row, default=str)
+
+
 def _seed_three(
     seeded, organization, workspace, level, other_link, observation_type="conversation"
 ):
@@ -272,7 +280,7 @@ def test_a_list_serves_no_recording_of_a_linked_call_where_none_is_kept(
 
     assert_no_recording(rows["linked"])
     assert rows["linked"].get("call.status") == "ended"
-    assert rows["linked"].get(OTHER_KEY) is None
+    assert_no_url_under(rows["linked"], OTHER_KEY)
     # The other rows of the same page are served as before.
     for name in ("kept", "other"):
         assert rows[name]["conversation.recording.stereo"] == STEREO_URL
@@ -528,7 +536,7 @@ def test_every_list_finds_the_call_linked_in_the_span_metadata(
 
     assert_no_recording(rows["withheld"])
     assert rows["withheld"].get("call.status") == "ended"
-    assert rows["withheld"].get(OTHER_KEY) is None
+    assert_no_url_under(rows["withheld"], OTHER_KEY)
     assert rows["kept"]["conversation.recording.stereo"] == STEREO_URL
 
 
