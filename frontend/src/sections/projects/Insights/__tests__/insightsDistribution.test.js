@@ -141,20 +141,21 @@ describe("reportColorOrder", () => {
     ).toEqual(["y", "w", "x", "v", "u"]);
   });
 
-  it.each(["pending", "running", "failed"])(
-    "keeps the latest completed slots while the next run is %s",
-    (status) => {
-      const next = run("r3", "2026-10-03", [["p", "Partial", 60]], { status });
-      expect(
-        reportColorOrder({
-          ...detail,
-          latest_run: next,
-          runs: [next, latest, oldest],
-        }),
-      ).toEqual(["y", "w", "x"]);
-      expect(railSegments({ ...listItem, latest_run: next })).toEqual([]);
-    },
-  );
+  it("orders by the runs, oldest first, while the latest is unfinished", () => {
+    const running = {
+      id: "r3",
+      created_at: "2026-10-03",
+      status: "running",
+      distribution: [],
+    };
+    expect(
+      reportColorOrder({
+        taxonomy: {},
+        latest_run: running,
+        runs: [running, latest, oldest],
+      }),
+    ).toEqual(["x", "y", "w"]);
+  });
 
   it("keeps the order of a report with saved categories as it was", () => {
     const taxonomy = {
@@ -197,26 +198,10 @@ describe("railSegments", () => {
     ]);
   });
 
-  it("keeps the first slots visible when tied topics exceed the legend", () => {
-    const tied = [..."GFEDCBA"].map((id) => [id, id, 1]);
-    const latest = run("r1", "2026-10-01", tied);
-    const segments = railSegments({ latest_run: latest }, { max: 6 });
-    expect(segments.map((s) => s.id)).toEqual([..."ABCDE", OTHER_ID]);
-    expect(segments.at(-1).count).toBe(2);
-    expect(segments.at(-1).members.map((item) => item.id)).toEqual(["F", "G"]);
-  });
-
-  it("keeps the saved categories' first slots visible when tied topics exceed the legend", () => {
-    const taxonomy = { tops: [..."ABCDEFG"].map((id) => ({ id, name: id })) };
-    const tied = [..."GFEDCBA"].map((id) => [id, id, 1]);
-    const latest = run("r1", "2026-10-01", tied);
-    const segments = railSegments({ taxonomy, latest_run: latest }, { max: 6 });
-    expect(segments.map((s) => s.id)).toEqual([..."ABCDE", OTHER_ID]);
-    expect(segments[0].color).toBe(CATEGORY_PALETTE.light[0]);
-    expect(segments.at(-1).members.map((item) => item.id)).toEqual(["F", "G"]);
-  });
-
-  it("draws nothing when there is no run", () => {
+  it("draws nothing until the latest run is complete", () => {
+    expect(
+      railSegments({ latest_run: { id: "r", status: "running" } }),
+    ).toEqual([]);
     expect(railSegments({ latest_run: null })).toEqual([]);
   });
 });
