@@ -254,3 +254,6 @@ scripts/journey-check.test.mjs	factory c=browser	3	journey-check test text in st
 scripts/journey-check.test.mjs	factory context=browser	1	journey-check test text in strings; never run
 stack/check-skills-capabilities.ts	factory req=request	1	ApiClient
 stack/skills-failure-screenshot.test.mjs	factory -=browser	2	browser; not an API context
+
+# Bundle uploads wrap the backend first hop; journal reads go only to loopback mock-daytona.
+flows/simulate/bundle-upload.spec.ts	attached page.request	8

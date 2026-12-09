@@ -633,6 +633,13 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
     # The recording gate looks the provider call id up in Postgres, as the
     # detail does; the baseline is a production call, so it answers nothing.
     patch.setattr(recording_visibility, "resolve_provider_call_ids", _no_provider_call)
+    # It asks whether the organization has any simulation call too, to decide
+    # whether the conversation's trace is read; the baseline's has none.
+    patch.setattr(
+        recording_visibility,
+        "organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
 
     organization = SimpleNamespace(id=ORGANIZATION_ID, pk=ORGANIZATION_ID)
     request = SimpleNamespace(
@@ -665,7 +672,9 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         analytics=analytics,
     )
     assert response.status_code == 200, response.data
-    assert len(provider_lookups) == 1
+    # Asked by the gate of the call's conversation trace and by the call's
+    # own gate; the request's memo answers the second without a query.
+    assert len(provider_lookups) == 2
     assert analytics.execute_ch_query.call_count == 1
     # The content statement the list really issued, from its own builder.
     content_query, content_params = analytics.execute_ch_query.call_args.args[:2]
