@@ -80,6 +80,24 @@ describe("ImportScopeSummary (task selection)", () => {
     expect(summary).toHaveTextContent("Tasks: All 80 tasks");
   });
 
+  it("says test split when all tasks come from the test split", () => {
+    render(
+      <ImportScopeSummary
+        benchmark={{
+          ...BENCHMARK,
+          upstreamTotalTasks: 115,
+          defaultSplits: { train: 500, validation: 0, test: 115 },
+        }}
+        revision="abc123"
+        taskSelectionMode="all"
+        subsetCount={20}
+      />,
+    );
+    const summary = screen.getByTestId("import-scope-summary");
+    expect(summary).toHaveTextContent("Split: Test split");
+    expect(summary).toHaveTextContent("Tasks: All 115 tasks");
+  });
+
   it("labels a subset as a subset with its own split", () => {
     render(
       <ImportScopeSummary

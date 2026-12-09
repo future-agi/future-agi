@@ -24,9 +24,14 @@ function revisionLabelOf(benchmark, revision) {
   return match?.label || revision || null;
 }
 
-function splitLabelOf(splits, testOnly) {
+// `total` is the task count the import draws from; when it fits in the test
+// split, only test tasks are imported even if the benchmark has train tasks.
+function splitLabelOf(splits, testOnly, total = null) {
   const train = Number.isFinite(splits?.train) ? splits.train : 0;
   if (testOnly || train === 0) return "Test split";
+  if (total && Number.isFinite(splits?.test) && total <= splits.test) {
+    return "Test split";
+  }
   return splits?.validation > 0
     ? "Train, validation and test splits"
     : "Train and test splits";
@@ -89,10 +94,9 @@ export function importScopeOf({
     {
       key: "split",
       label: "Split",
-      value: splitLabelOf(
-        preset?.splits || benchmark.defaultSplits,
-        benchmark.testOnly,
-      ),
+      value: preset?.splits
+        ? splitLabelOf(preset.splits, benchmark.testOnly)
+        : splitLabelOf(benchmark.defaultSplits, benchmark.testOnly, total),
     },
     {
       key: "tasks",
