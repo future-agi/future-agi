@@ -11,6 +11,10 @@ from agent_playground.serializers.node_template import (
     NodeTemplateDetailSerializer,
     NodeTemplateListSerializer,
 )
+from agent_playground.templates.code_execution import (
+    CODE_EXECUTION_TEMPLATE_NAME,
+    code_node_enabled,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -35,8 +39,11 @@ class NodeTemplateViewSet(ModelViewSet):
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        """Get all non-deleted node templates."""
-        return NodeTemplate.no_workspace_objects.all().order_by("name")
+        """Get all non-deleted node templates (code nodes only when enabled)."""
+        queryset = NodeTemplate.no_workspace_objects.all().order_by("name")
+        if not code_node_enabled():
+            queryset = queryset.exclude(name=CODE_EXECUTION_TEMPLATE_NAME)
+        return queryset
 
     def get_serializer_class(self):
         """Return appropriate serializer based on action."""

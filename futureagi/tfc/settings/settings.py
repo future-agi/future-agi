@@ -903,6 +903,13 @@ CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
     "CODE_EXECUTOR_LOCAL_FALLBACK", "false"
 ).lower() in ("true", "1", "yes")
 
+# Agent playground code nodes run user Python/JavaScript on the code-executor
+# service. Default OFF. While off, code nodes are not listed, cannot be
+# created or edited, and never run.
+AGENT_PLAYGROUND_CODE_NODE_ENABLED = os.getenv(
+    "AGENT_PLAYGROUND_CODE_NODE_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
 # (default) sends them to the AgentCC gateway's /v1/systemone on
 # AGENTCC_INTERNAL_API_KEY, carrying the org's key for that call. "direct"

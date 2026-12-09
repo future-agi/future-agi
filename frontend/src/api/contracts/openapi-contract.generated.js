@@ -4493,6 +4493,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/":
+      {
+        post: {
+          operationId: "agent-playground_graphs_versions_nodes_test-run_create",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/CodeTestRunRequest",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/CodeTestRunResponse",
+            },
+            400: {
+              $ref: "#/definitions/AgentPlaygroundErrorResponse",
+            },
+            404: {
+              $ref: "#/definitions/AgentPlaygroundErrorResponse",
+            },
+            500: {
+              $ref: "#/definitions/AgentPlaygroundErrorResponse",
+            },
+            503: {
+              $ref: "#/definitions/AgentPlaygroundErrorResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
     "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": {
       patch: {
         operationId: "agent-playground_graphs_versions_ports_partial_update",
@@ -75917,6 +75949,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CodeTestRunRequest: {
+      type: "object",
+      properties: {
+        inputs: {
+          title: "Inputs",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            "x-nullable": true,
+            "x-json-value": true,
+            description: "Any valid JSON value.",
+          },
+          default: {},
+        },
+      },
+    },
+    CodeTestRunResponse: {
+      required: ["result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+          default: true,
+        },
+        result: {
+          $ref: "#/definitions/CodeTestRunResult",
+        },
+      },
+    },
     ColumnConfigResponse: {
       required: ["status", "result"],
       type: "object",
@@ -132272,6 +132334,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Replacement id",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    CodeTestRunResult: {
+      required: ["ok", "output", "error", "stdout", "stderr", "execution_time"],
+      type: "object",
+      properties: {
+        ok: {
+          title: "Ok",
+          type: "boolean",
+        },
+        output: {
+          title: "Output",
+          type: "object",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        stdout: {
+          title: "Stdout",
+          type: "string",
+        },
+        stderr: {
+          title: "Stderr",
+          type: "string",
+        },
+        execution_time: {
+          title: "Execution time",
+          type: "number",
           "x-nullable": true,
         },
       },
