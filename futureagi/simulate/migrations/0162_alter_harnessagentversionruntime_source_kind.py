@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0160_evidence_import_sources_and_reproduce"),
+        ("simulate", "0161_eval_result_replaced_verdict"),
     ]
 
     operations = [
