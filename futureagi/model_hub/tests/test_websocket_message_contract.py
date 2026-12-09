@@ -585,14 +585,24 @@ def test_send_data_after_granian_peer_disconnect(tmp_path, inbound_frame):
         started = asyncio.Event()
         server.on_startup(started.set)
         task = asyncio.create_task(server.serve())
+
+        async def connect():
+            # The startup hook can run before the socket accepts connections,
+            # so a refused or missing socket is retried within the timeout.
+            while True:
+                try:
+                    return await unix_connect(
+                        str(path),
+                        uri="ws://localhost/ws/connect/",
+                        subprotocols=["fi.auth.v1", "bearer.synthetic"],
+                    )
+                except (ConnectionRefusedError, FileNotFoundError):
+                    await asyncio.sleep(0.05)
+
         try:
             async with asyncio.timeout(10):
                 await started.wait()
-                async with unix_connect(
-                    str(path),
-                    uri="ws://localhost/ws/connect/",
-                    subprotocols=["fi.auth.v1", "bearer.synthetic"],
-                ) as client:
+                async with await connect() as client:
                     await writing.wait()
                     if inbound_frame:
                         # The only outstanding read gets data, not the disconnect.
