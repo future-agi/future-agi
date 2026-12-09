@@ -2,6 +2,7 @@ import { Box } from "@mui/material";
 import React, { useCallback, useRef, useState, useEffect } from "react";
 import PropTypes from "prop-types";
 import { AgentGraph } from "src/components/AgentGraph";
+import ErrorState from "src/components/error-state";
 import { START_ID, END_ID } from "src/components/AgentGraph/layoutUtils";
 import useResolvedExecution from "../../hooks/useResolvedExecution";
 import { latestStepId } from "../../hooks/useResolvedExecution";
@@ -19,6 +20,7 @@ export default function RunAgentPanel({
   onResize,
   executionId,
   executionData,
+  runRefused = false,
 }) {
   const resizeRef = useRef(null);
   const [isResizing, setIsResizing] = useState(false);
@@ -27,6 +29,7 @@ export default function RunAgentPanel({
   const {
     nodeExecutionId: selectedNodeExecutionId,
     resolvedExecutionId,
+    resolvedRunStatus,
     listNodes,
   } = useResolvedExecution({ selectedNodeId, executionData, executionId });
 
@@ -144,20 +147,28 @@ export default function RunAgentPanel({
             name="NodeOutputDetail"
             onRetry={() => setSelectedNodeId(null)}
           >
-            <Box sx={{ display: "flex", height: "100%" }}>
-              <NodeOutputListView
-                showTitle={false}
-                nodes={listNodes}
-                selectedNodeId={selectedNodeId}
-                onNodeSelect={setSelectedNodeId}
+            {runRefused ? (
+              <ErrorState
+                title="Failed to load execution details"
+                sx={{ flex: 1 }}
               />
-              <Box sx={{ flex: 1, minWidth: 0, overflow: "auto" }}>
-                <NodeOutputDetail
-                  executionId={resolvedExecutionId}
-                  nodeExecutionId={selectedNodeExecutionId}
+            ) : (
+              <Box sx={{ display: "flex", height: "100%" }}>
+                <NodeOutputListView
+                  showTitle={false}
+                  nodes={listNodes}
+                  selectedNodeId={selectedNodeId}
+                  onNodeSelect={setSelectedNodeId}
                 />
+                <Box sx={{ flex: 1, minWidth: 0, overflow: "auto" }}>
+                  <NodeOutputDetail
+                    executionId={resolvedExecutionId}
+                    nodeExecutionId={selectedNodeExecutionId}
+                    runStatus={resolvedRunStatus}
+                  />
+                </Box>
               </Box>
-            </Box>
+            )}
           </PanelErrorBoundary>
         }
       />
@@ -170,4 +181,5 @@ RunAgentPanel.propTypes = {
   onResize: PropTypes.func.isRequired,
   executionId: PropTypes.string,
   executionData: PropTypes.object,
+  runRefused: PropTypes.bool,
 };

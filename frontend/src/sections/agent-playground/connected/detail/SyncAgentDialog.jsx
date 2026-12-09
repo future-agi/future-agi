@@ -5,6 +5,7 @@ import { Box, Stack, Switch, TextField, Typography } from "@mui/material";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { useAgentVersion, useChangeVersion } from "src/api/agents/agentDetail";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { promptLength } from "src/sections/agents/constants";
 import { LabeledField } from "./bits";
 import CurrentVersionShell from "./CurrentVersionShell";
 import SavedVersionChoice from "./SavedVersionChoice";
@@ -102,7 +103,7 @@ function SyncForm({ agent, kind, start, saving, onClose, onSave }) {
           label="System prompt"
           required
           error={shown("prompt")}
-          helper={`${PROMPT_HELP[kind]} ${values.prompt.length.toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`}
+          helper={`${PROMPT_HELP[kind]} ${promptLength(values.prompt).toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`}
         >
           <TextField
             id="sync-agent-prompt"

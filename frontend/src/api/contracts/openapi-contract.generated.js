@@ -6257,7 +6257,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/GatewayMutationResponse",
+            $ref: "#/definitions/GatewayMCPServerUpdateResponse",
           },
           400: {
             $ref: "#/definitions/AgentccErrorResponse",
@@ -9587,6 +9587,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/HealthCheckResponse",
           },
           500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/health/auth/": {
+      get: {
+        operationId: "health_auth_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HealthCheckResponse",
+          },
+          500: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          503: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           default: {
@@ -37199,7 +37222,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/SDKEvaluationDenialResponse",
           },
           500: {
-            $ref: "#/definitions/SDKErrorResponse",
+            $ref: "#/definitions/SDKEvaluationServerErrorResponse",
           },
           503: {
             $ref: "#/definitions/SDKErrorResponse",
@@ -46220,6 +46243,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl/v1/evaluations/": {
+      post: {
+        operationId: "simulate_api_rl_v1_evaluations_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/RlEvaluationRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlEvaluation",
+          },
+          202: {
+            $ref: "#/definitions/RlEvaluation",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl/v1/evaluations/{evaluation_id}/": {
+      get: {
+        operationId: "simulate_api_rl_v1_evaluations_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlEvaluation",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -86175,6 +86237,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPServerUpdateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GatewayMCPServerUpdateResult",
+        },
+      },
+    },
     GatewayMCPStatusResponse: {
       required: ["status", "result"],
       type: "object",
@@ -107214,6 +107289,200 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlEvaluation: {
+      required: [
+        "evaluation_id",
+        "env_name",
+        "checkpoint_id",
+        "mode",
+        "split",
+        "state",
+        "stop_reason",
+        "trials_per_task",
+        "test_tasks",
+        "total",
+        "graded",
+        "passed",
+        "failed",
+        "ungraded",
+        "running",
+        "waiting",
+        "ungraded_by",
+        "pass_rate",
+        "pass_rate_wilson_95",
+        "coverage_too_low",
+        "limited_validation",
+        "test_exposures",
+        "reward_definition",
+        "provenance",
+        "created_at",
+        "ended_at",
+      ],
+      type: "object",
+      properties: {
+        evaluation_id: {
+          title: "Evaluation id",
+          type: "string",
+          format: "uuid",
+        },
+        env_name: {
+          title: "Env name",
+          type: "string",
+          minLength: 1,
+        },
+        checkpoint_id: {
+          title: "Checkpoint id",
+          type: "string",
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          minLength: 1,
+        },
+        split: {
+          title: "Split",
+          type: "string",
+          minLength: 1,
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        stop_reason: {
+          title: "Stop reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        trials_per_task: {
+          title: "Trials per task",
+          type: "integer",
+        },
+        test_tasks: {
+          title: "Test tasks",
+          type: "integer",
+        },
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        graded: {
+          title: "Graded",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+          "x-nullable": true,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          "x-nullable": true,
+        },
+        ungraded: {
+          title: "Ungraded",
+          type: "integer",
+        },
+        running: {
+          title: "Running",
+          type: "integer",
+        },
+        waiting: {
+          title: "Waiting",
+          type: "integer",
+        },
+        ungraded_by: {
+          title: "Ungraded by",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+          },
+        },
+        pass_rate: {
+          title: "Pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        pass_rate_wilson_95: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+          "x-nullable": true,
+        },
+        coverage_too_low: {
+          title: "Coverage too low",
+          type: "boolean",
+        },
+        limited_validation: {
+          title: "Limited validation",
+          type: "boolean",
+        },
+        test_exposures: {
+          title: "Test exposures",
+          type: "integer",
+        },
+        reward_definition: {
+          title: "Reward definition",
+          type: "string",
+          minLength: 1,
+        },
+        provenance: {
+          $ref: "#/definitions/RlEvaluationProvenance",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        ended_at: {
+          title: "Ended at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    RlEvaluationRequest: {
+      required: ["checkpoint_id", "mode", "policy"],
+      type: "object",
+      properties: {
+        env_name: {
+          title: "Env name",
+          type: "string",
+        },
+        checkpoint_id: {
+          title: "Checkpoint id",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["policy_only", "hosted_agent"],
+        },
+        policy: {
+          $ref: "#/definitions/RlEvaluationPolicy",
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+          default: 1,
+          maximum: 3,
+          minimum: 1,
+        },
+        agent_prompt: {
+          title: "Agent prompt",
+          type: "string",
+          maxLength: 8000,
+        },
+      },
+    },
     RlRun: {
       required: [
         "run_id",
@@ -108823,6 +109092,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     SDKEvaluationFailedResponse: {
+      required: ["status"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          title: "Result",
+          type: "string",
+          "x-nullable": true,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          "x-nullable": true,
+        },
+        errors: {
+          title: "Errors",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        completed_results: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        failed_index: {
+          title: "Failed index",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    SDKEvaluationServerErrorResponse: {
       required: ["status"],
       type: "object",
       properties: {
@@ -128575,9 +128890,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentccRequestLogMetadataValues: {
-      required: ["application", "service", "tags"],
+      required: ["provider", "model", "application", "service", "tags"],
       type: "object",
       properties: {
+        provider: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        model: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         application: {
           type: "array",
           items: {
@@ -134608,7 +134937,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentInfoResult: {
-      required: ["mode", "host_update_status"],
+      required: ["mode", "host_update_status", "sdk_urls"],
       type: "object",
       properties: {
         mode: {
@@ -134619,6 +134948,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         host_update_status: {
           title: "Host update status",
           type: "boolean",
+        },
+        sdk_urls: {
+          $ref: "#/definitions/SdkUrls",
         },
       },
     },
@@ -139670,6 +140002,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPServerUpdateResult: {
+      required: ["gateway_synced", "config_saved", "connection_state"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        version: {
+          title: "Version",
+          type: "integer",
+        },
+        gateway_synced: {
+          title: "Gateway synced",
+          description:
+            "Configuration sync only; this does not confirm an MCP connection.",
+          type: "boolean",
+        },
+        gateway_warning: {
+          title: "Gateway warning",
+          type: "string",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+        },
+        guardrail: {
+          title: "Guardrail",
+          type: "string",
+        },
+        budget: {
+          title: "Budget",
+          type: "string",
+        },
+        server: {
+          title: "Server",
+          type: "string",
+        },
+        enabled: {
+          title: "Enabled",
+          type: "boolean",
+        },
+        config_saved: {
+          title: "Config saved",
+          type: "boolean",
+        },
+        connection_state: {
+          title: "Connection state",
+          type: "string",
+          enum: ["not_attempted"],
+        },
+      },
+    },
     GatewayMCPStatusResult: {
       required: [
         "enabled",
@@ -139683,6 +140072,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         enabled: {
           title: "Enabled",
+          description:
+            "The organization MCP configuration flag, not connection health.",
           type: "boolean",
         },
         sessions: {
@@ -139703,7 +140094,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         servers: {
           description:
-            "Gateway MCP server statuses are adapter-specific objects; the Django fallback normalizes configured servers to objects with id and status.",
+            "Organization server configurations, each with an id and status. A configured server has not been connected by saving it.",
           type: "array",
           items: {
             type: "object",
@@ -156499,6 +156890,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       default: {},
+    },
+    RlEvaluationProvenance: {
+      required: ["environment", "suite"],
+      type: "object",
+      properties: {
+        environment: {
+          $ref: "#/definitions/RlReleaseRef",
+        },
+        suite: {
+          $ref: "#/definitions/RlReleaseRef",
+        },
+      },
+    },
+    RlEvaluationPolicy: {
+      required: ["base_url", "api_key"],
+      type: "object",
+      properties: {
+        base_url: {
+          title: "Base url",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+        api_key: {
+          title: "Api key",
+          type: "string",
+          minLength: 1,
+        },
+        model: {
+          title: "Model",
+          type: "string",
+          maxLength: 200,
+        },
+      },
     },
     RlPolicyView: {
       required: ["base_url"],
@@ -176547,6 +176972,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    SdkUrls: {
+      required: ["api_url", "traces_url"],
+      type: "object",
+      properties: {
+        api_url: {
+          title: "Api url",
+          type: "string",
+          minLength: 1,
+        },
+        traces_url: {
+          title: "Traces url",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
+    },
     DerivedMetricUncertainty: {
       description:
         "Present on previews, and on persisted results when include_uncertainty=true.",
@@ -187793,6 +188235,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Call execution id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    RlReleaseRef: {
+      required: ["name", "digest"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -203957,22 +204415,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Explanation",
           type: "string",
           maxLength: 600,
-        },
-      },
-    },
-    RlReleaseRef: {
-      required: ["name", "digest"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        digest: {
-          title: "Digest",
-          type: "string",
-          minLength: 1,
         },
       },
     },

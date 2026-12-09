@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -66,6 +67,7 @@ type anthropicTool struct {
 	Description    string          `json:"description,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
+	Strict         *bool           `json:"strict,omitempty"`
 }
 
 type anthropicToolChoice struct {
@@ -84,15 +86,8 @@ type anthropicResponse struct {
 	Usage      anthropicUsage          `json:"usage"`
 }
 
-type anthropicUsage struct {
-	InputTokens   int                  `json:"input_tokens"`
-	OutputTokens  int                  `json:"output_tokens"`
-	ServerToolUse *anthropicServerTool `json:"server_tool_use,omitempty"`
-}
-
-type anthropicServerTool struct {
-	WebSearchRequests int `json:"web_search_requests,omitempty"`
-}
+type anthropicUsage = anthropicfmt.Usage
+type anthropicServerTool = models.ServerToolUsage
 
 // anthropicCitation is one web_search_result_location entry on a text block.
 type anthropicCitation struct {
@@ -201,6 +196,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 				Description:    t.Function.Description,
 				InputSchema:    t.Function.Parameters,
 				AllowedCallers: t.AllowedCallers,
+				Strict:         t.Function.Strict,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("encoding tool %q: %w", t.Function.Name, err)
@@ -661,12 +657,7 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: &models.Usage{
-			PromptTokens:     resp.Usage.InputTokens,
-			CompletionTokens: resp.Usage.OutputTokens,
-			TotalTokens:      resp.Usage.InputTokens + resp.Usage.OutputTokens,
-			ServerToolUse:    serverToolUsage(resp.Usage.ServerToolUse),
-		},
+		Usage: resp.Usage.Canonical(),
 	}
 }
 
@@ -694,8 +685,7 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 	}
 	var cites []anthropicCitation
 	if err := json.Unmarshal(block.Citations, &cites); err != nil {
-		slog.Warn("anthropic: could not decode citations, dropping them",
-			"error", err)
+		slog.Warn("anthropic: could not decode citations, dropping them", models.ErrorTypeAttr(err))
 		return nil
 	}
 	out := make([]urlCitation, 0, len(cites))
@@ -718,13 +708,6 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 		return nil
 	}
 	return out
-}
-
-func serverToolUsage(u *anthropicServerTool) *models.ServerToolUsage {
-	if u == nil || u.WebSearchRequests == 0 {
-		return nil
-	}
-	return &models.ServerToolUsage{WebSearchRequests: u.WebSearchRequests}
 }
 
 func mapStopReason(reason string) string {

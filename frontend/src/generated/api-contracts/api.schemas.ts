@@ -2939,12 +2939,13 @@ export interface GatewayHealthErrorResponseApi {
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
 
 export interface GatewayMCPStatusResultApi {
+  /** The organization MCP configuration flag, not connection health. */
   enabled: boolean;
   sessions: number;
   tools: number;
   resources: number;
   prompts: number;
-  /** Gateway MCP server statuses are adapter-specific objects; the Django fallback normalizes configured servers to objects with id and status. */
+  /** Organization server configurations, each with an id and status. A configured server has not been connected by saving it. */
   servers: GatewayMCPStatusResultApiServersItem[];
 }
 
@@ -3246,6 +3247,34 @@ export interface GatewayMCPServerUpdateRequestApi {
   config: GatewayMCPServerUpdateRequestApiConfig;
 }
 
+export type GatewayMCPServerUpdateResultApiConnectionState =
+  (typeof GatewayMCPServerUpdateResultApiConnectionState)[keyof typeof GatewayMCPServerUpdateResultApiConnectionState];
+
+export const GatewayMCPServerUpdateResultApiConnectionState = {
+  not_attempted: "not_attempted",
+} as const;
+
+export interface GatewayMCPServerUpdateResultApi {
+  status?: boolean;
+  version?: number;
+  /** Configuration sync only; this does not confirm an MCP connection. */
+  gateway_synced: boolean;
+  gateway_warning?: string;
+  action?: string;
+  provider?: string;
+  guardrail?: string;
+  budget?: string;
+  server?: string;
+  enabled?: boolean;
+  config_saved: boolean;
+  connection_state: GatewayMCPServerUpdateResultApiConnectionState;
+}
+
+export interface GatewayMCPServerUpdateResponseApi {
+  status: boolean;
+  result: GatewayMCPServerUpdateResultApi;
+}
+
 export type GatewayProviderUpdateRequestApiConfig = {
   [key: string]: { [key: string]: unknown };
 };
@@ -3545,6 +3574,8 @@ export interface AgentccProviderCredentialApi {
 }
 
 export interface AgentccRequestLogMetadataValuesApi {
+  provider: string[];
+  model: string[];
   application: string[];
   service: string[];
   /** key:value pairs, for keys declared as custom properties. */
@@ -4088,9 +4119,17 @@ export const DeploymentInfoResultApiMode = {
   cloud: "cloud",
 } as const;
 
+export interface SdkUrlsApi {
+  /** @minLength 1 */
+  api_url: string;
+  /** @minLength 1 */
+  traces_url: string;
+}
+
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
   host_update_status: boolean;
+  sdk_urls: SdkUrlsApi | null;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -15256,20 +15295,13 @@ export interface PromptFolderApi {
    * @maxLength 255
    */
   name: string;
-  readonly organization?: string;
-  readonly workspace?: string;
+  readonly organization?: string | null;
+  readonly workspace?: string | null;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly is_sample?: boolean;
-  parent_folder?: string;
-  /**
-     *
-  Return the name of the user who created this folder.
-  Returns None if created_by is None.
-
-     * @minLength 1
-     */
-  readonly created_by?: string;
+  parent_folder?: string | null;
+  readonly created_by?: string | null;
 }
 
 export interface PromptFolderListResponseApi {
@@ -24407,6 +24439,25 @@ export interface SDKEvaluationFailedResponseApi {
   errors?: SDKEvaluationFailedResponseApiErrors;
   code?: string;
   completed_results?: SDKEvaluationFailedResponseApiCompletedResultsItem[];
+  /** @minimum 0 */
+  failed_index?: number;
+}
+
+export type SDKEvaluationServerErrorResponseApiErrors = {
+  [key: string]: string[];
+};
+
+export type SDKEvaluationServerErrorResponseApiCompletedResultsItem = {
+  [key: string]: unknown;
+};
+
+export interface SDKEvaluationServerErrorResponseApi {
+  status: boolean;
+  result?: string;
+  message?: string;
+  errors?: SDKEvaluationServerErrorResponseApiErrors;
+  code?: string;
+  completed_results?: SDKEvaluationServerErrorResponseApiCompletedResultsItem[];
   /** @minimum 0 */
   failed_index?: number;
 }
@@ -42540,6 +42591,94 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
+export type RlEvaluationRequestApiMode =
+  (typeof RlEvaluationRequestApiMode)[keyof typeof RlEvaluationRequestApiMode];
+
+export const RlEvaluationRequestApiMode = {
+  policy_only: "policy_only",
+  hosted_agent: "hosted_agent",
+} as const;
+
+export interface RlEvaluationPolicyApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  base_url: string;
+  /** @minLength 1 */
+  api_key: string;
+  /** @maxLength 200 */
+  model?: string;
+}
+
+export interface RlEvaluationRequestApi {
+  env_name?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  checkpoint_id: string;
+  mode: RlEvaluationRequestApiMode;
+  policy: RlEvaluationPolicyApi;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  trials?: number;
+  /** @maxLength 8000 */
+  agent_prompt?: string;
+}
+
+export type RlEvaluationApiUngradedBy = { [key: string]: number };
+
+export interface RlReleaseRefApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  digest: string;
+}
+
+export interface RlEvaluationProvenanceApi {
+  environment: RlReleaseRefApi;
+  suite: RlReleaseRefApi;
+}
+
+export interface RlEvaluationApi {
+  evaluation_id: string;
+  /** @minLength 1 */
+  env_name: string;
+  /** @minLength 1 */
+  checkpoint_id: string;
+  /** @minLength 1 */
+  mode: string;
+  /** @minLength 1 */
+  split: string;
+  /** @minLength 1 */
+  state: string;
+  /** @minLength 1 */
+  stop_reason: string;
+  trials_per_task: number;
+  test_tasks: number;
+  total: number;
+  graded: number;
+  passed: number;
+  failed: number;
+  ungraded: number;
+  running: number;
+  waiting: number;
+  ungraded_by: RlEvaluationApiUngradedBy;
+  pass_rate: number;
+  pass_rate_wilson_95: number[];
+  coverage_too_low: boolean;
+  limited_validation: boolean;
+  test_exposures: number;
+  /** @minLength 1 */
+  reward_definition: string;
+  provenance: RlEvaluationProvenanceApi;
+  created_at: string;
+  ended_at: string;
+}
+
 export interface RlPolicyApi {
   /** @minLength 1 */
   base_url: string;
@@ -42571,13 +42710,6 @@ export interface RlRunApi {
   policy: RlPolicyViewApi;
   /** @minLength 1 */
   state: string;
-}
-
-export interface RlReleaseRefApi {
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  digest: string;
 }
 
 export interface RlProvenanceApi {
