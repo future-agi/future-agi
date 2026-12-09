@@ -36,6 +36,7 @@ from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
     colliding_check_names,
+    gateway_check_action,
 )
 from agentcc.guardrail_settings import normalize_saved_guardrail_settings
 from agentcc.models import AgentccOrgConfig
@@ -342,9 +343,10 @@ class GuardrailCheckCollision(ValueError):
     """An org guardrails config names one check twice.
 
     ``pairs`` holds ``(first, later)`` names that resolve to the same gateway
-    check. No push is built from such a config: picking either spelling could
-    run a weaker setting than the one the operator sees, so the gateway keeps
-    the organization's last good config until the duplicate is removed.
+    check. It is raised only when ``refuse_collisions`` is set, which is how a
+    save, an activation or a policy sync (through ``validate_org_config``)
+    refuses the config. Stored data that is pushed or served is built instead,
+    with the colliding entries merged into one.
     """
 
     def __init__(self, pairs):
@@ -352,19 +354,74 @@ class GuardrailCheckCollision(ValueError):
         super().__init__("org guardrails name one check twice")
 
 
-def _refuse_colliding_checks(names):
-    pairs = colliding_check_names(names)
-    if pairs:
-        raise GuardrailCheckCollision(pairs)
+def _refuse_colliding_checks(names, refuse):
+    if refuse:
+        pairs = colliding_check_names(names)
+        if pairs:
+            raise GuardrailCheckCollision(pairs)
 
 
-def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
+_ACTION_RANK = {"block": 2, "warn": 1, "log": 0}
+
+
+def _collapse_colliding_checks(grouped, default_action):
+    """One wire entry per check; a check named more than once becomes a single
+    entry with the strongest setting of its entries, so a weaker spelling never
+    runs and the rest of the config is still served."""
+    return {
+        name: (
+            entries[0]
+            if len(entries) == 1
+            else _merge_colliding_entries(entries, default_action)
+        )
+        for name, entries in grouped.items()
+    }
+
+
+def _merge_colliding_entries(entries, default_action):
+    """The one entry that stands for several entries of the same check.
+
+    The check is enabled when any entry is enabled. The entry it is copied
+    from is the first one with the strongest action (block over warn over log)
+    among the enabled entries, or among all of them when none is enabled. It
+    keeps that entry's own config and threshold, so the check really runs;
+    its enabled flag and action are then set to the merged values.
+    """
+    views = [_collision_view(entry, default_action) for entry in entries]
+    live = [i for i, view in enumerate(views) if view["enabled"]]
+    pool = live or list(range(len(entries)))
+    best = max(pool, key=lambda i: (_ACTION_RANK[views[i]["action"]], -i))
+    source = entries[best]
+    merged = dict(source) if isinstance(source, dict) else {}
+    merged["enabled"] = bool(live)
+    merged["action"] = views[best]["action"]
+    return merged
+
+
+def _collision_view(entry, default_action):
+    """The enabled/action an entry contributes when it is merged with others."""
+    view = entry if isinstance(entry, dict) else {}
+    enabled = view.get("enabled", True)
+    action = view.get("action", default_action)
+    return {
+        "enabled": enabled if isinstance(enabled, bool) else True,
+        "action": gateway_check_action(action),
+    }
+
+
+def _transform_guardrails(
+    guardrails_data, org_id=None, *, policies=None, refuse_collisions=False
+):
     """
     Transform Django org-config guardrails (rules array) into gateway tenant
     format (checks object map with registry names).
 
-    Raises GuardrailCheckCollision when the section that is pushed names one
-    check twice (by catalog name and alias, or the same name twice).
+    When the section that is pushed names one check twice (by catalog name and
+    alias, or the same name twice) it raises GuardrailCheckCollision if
+    ``refuse_collisions`` is set (a save). Otherwise (stored data being pushed
+    or served) the colliding entries become one closed-by-default entry with
+    the strongest setting of them: enabled over disabled, block over warn over
+    log. The rest of the config is built as usual.
 
     Django stores: {"rules": [{"name": "pii-detector", "action": "block", ...}], "enabled": true}
     Gateway expects: {"checks": {"pii-detection": {"enabled": true, "action": "block", ...}}}
@@ -384,12 +441,13 @@ def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
     # Checks as list (from guardrail_sync — merged policies)
     if isinstance(raw_checks, list) and raw_checks:
         _refuse_colliding_checks(
-            rule.get("name") for rule in raw_checks if isinstance(rule, dict)
+            (rule.get("name") for rule in raw_checks if isinstance(rule, dict)),
+            refuse_collisions,
         )
         # Inject decrypted guardrail credentials (replaces __encrypted__ sentinels)
         _inject_guardrail_credentials(raw_checks, org_id, policies=policies)
 
-        checks = {}
+        list_groups: dict[str, list[dict[str, Any]]] = {}
         for rule in raw_checks:
             rule_name = rule.get("name", "")
             registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
@@ -397,12 +455,15 @@ def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
             if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
                 cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
             _normalize_eval_ids(cfg)
-            checks[registry_name] = {
-                "enabled": rule.get("enabled", True),
-                "action": rule.get("action", "block"),
-                "confidence_threshold": rule.get("threshold", 0.8),
-                "config": cfg,
-            }
+            list_groups.setdefault(registry_name, []).append(
+                {
+                    "enabled": rule.get("enabled", True),
+                    "action": rule.get("action", "block"),
+                    "confidence_threshold": rule.get("threshold", 0.8),
+                    "config": cfg,
+                }
+            )
+        checks = _collapse_colliding_checks(list_groups, "block")
         if org_id:
             _inject_fi_credentials(checks, org_id)
         result = {
@@ -418,11 +479,11 @@ def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
 
     # Checks as dict (from frontend saves via OrgConfig)
     if isinstance(raw_checks, dict) and raw_checks:
-        _refuse_colliding_checks(raw_checks)
+        _refuse_colliding_checks(raw_checks, refuse_collisions)
         # Inject decrypted guardrail credentials (replaces __encrypted__ sentinels)
         _inject_guardrail_credentials(raw_checks, org_id, policies=policies)
 
-        mapped = {}
+        mapped_groups: dict[str, list[Any]] = {}
         for name, cfg in raw_checks.items():
             registry_name = _RULE_TO_REGISTRY.get(name, name)
             # Strip internal metadata keys before forwarding to gateway
@@ -438,7 +499,9 @@ def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
                     clean_cfg["config"] = inner
                 inner.setdefault("provider", _RULE_PROVIDER_DEFAULTS[name])
             _normalize_eval_ids(inner)
-            mapped[registry_name] = clean_cfg
+            mapped_groups.setdefault(registry_name, []).append(clean_cfg)
+        # A map entry saved with no action runs as log on the gateway.
+        mapped = _collapse_colliding_checks(mapped_groups, "log")
         if org_id:
             _inject_fi_credentials(mapped, org_id)
         return {**guardrails_data, "checks": mapped}
@@ -456,12 +519,13 @@ def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
         return guardrails_data
 
     _refuse_colliding_checks(
-        rule.get("name") for rule in rules if isinstance(rule, dict)
+        (rule.get("name") for rule in rules if isinstance(rule, dict)),
+        refuse_collisions,
     )
     # Inject decrypted guardrail credentials before transformation
     _inject_guardrail_credentials(rules, org_id, policies=policies)
 
-    checks = {}
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for rule in rules:
         rule_name = rule.get("name", "")
         registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
@@ -469,12 +533,15 @@ def _transform_guardrails(guardrails_data, org_id=None, *, policies=None):
         if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
             cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
         _normalize_eval_ids(cfg)
-        checks[registry_name] = {
-            "enabled": rule.get("enabled", True),
-            "action": rule.get("action", "block"),
-            "confidence_threshold": rule.get("threshold", 0.8),
-            "config": cfg,
-        }
+        grouped.setdefault(registry_name, []).append(
+            {
+                "enabled": rule.get("enabled", True),
+                "action": rule.get("action", "block"),
+                "confidence_threshold": rule.get("threshold", 0.8),
+                "config": cfg,
+            }
+        )
+    checks = _collapse_colliding_checks(grouped, "block")
 
     # Auto-inject org's FI platform credentials for futureagi-eval
     if org_id:
@@ -1425,11 +1492,18 @@ def _transport_key_configs(org_id, payload, key_policies):
     return _serialize_org_payload(org_id, payload)
 
 
-def _build_payload(org_id, config):
-    """Build the config payload for the gateway, assembling providers from credentials."""
+def _build_payload(org_id, config, *, refuse_collisions=False):
+    """Build the config payload for the gateway, assembling providers from credentials.
+
+    A save passes ``refuse_collisions`` so a guardrails section naming one check
+    twice is refused; stored data is built with the colliding entries merged.
+    """
     policies = _load_guardrail_policies(org_id)
     guardrails = _transform_guardrails(
-        config.guardrails, org_id=org_id, policies=policies
+        config.guardrails,
+        org_id=org_id,
+        policies=policies,
+        refuse_collisions=refuse_collisions,
     )
     key_policies = _build_key_policies(org_id, policies)
     if key_policies:
@@ -1695,6 +1769,10 @@ def validate_org_config(config):
     """
     Raise OrgConfigRejected if the gateway cannot accept `config`.
 
+    A guardrails section naming one check twice is refused here, naming both
+    spellings. Already stored data that does so is not refused when pushed or
+    served: its colliding entries are merged into one strongest entry.
+
     Call it before a config version becomes active. The gateway pulls every
     active config through the same contract, so a version the contract rejects
     stops that org's sync until someone repairs the row. The built payload is
@@ -1704,7 +1782,9 @@ def validate_org_config(config):
     gateway would keep the previous config for the org instead.
     """
     try:
-        body = _build_payload(str(config.organization_id), config)
+        body = _build_payload(
+            str(config.organization_id), config, refuse_collisions=True
+        )
     except ValidationError as e:
         fields = "; ".join(
             f"{'.'.join(_shown_path(str(part)) for part in error['loc'])}: "
