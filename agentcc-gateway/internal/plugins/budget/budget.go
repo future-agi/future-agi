@@ -228,7 +228,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			return budgetStoreUnavailable()
 		}
 		data, _ := json.Marshal(scopes)
-		rc.Metadata["video_global_scopes"] = string(data)
+		rc.Metadata[models.MetadataVideoGlobalScopes] = string(data)
 	}
 	// Per-org hierarchical budget check.
 	if p.tenantStore != nil {
@@ -479,7 +479,7 @@ func (p *Plugin) getCounterSpend(bc *orgBudgetCounter, period string, now time.T
 // ProcessResponse records actual spend against all applicable budgets.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	// Durable video settlement reconciles both global and tenant reservations.
-	if rc.Metadata["video_settlement"] == "direct" {
+	if rc.Metadata[models.MetadataVideoSettlement] == models.VideoSettlementDirect {
 		return pipeline.ResultContinue()
 	}
 	// Cached usage belongs to the provider call that filled the cache.
