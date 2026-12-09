@@ -924,19 +924,16 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         if requested <= 1:
             return
         # Lazy import keeps the serializer module import-cycle-free.
-        from simulate.services.harness_capacity import configured_capacity
-        from simulate.services.hosted_harness import clamp_parallelism
+        from simulate.services.hosted_harness import (
+            admitted_slots,
+            launch_snapshot_digest,
+        )
 
         metadata = dict(attrs.get("metadata") or {})
         try:
-            capacity = configured_capacity(attrs)
+            admitted = admitted_slots(attrs, launch_snapshot_digest(attrs))
         except ValueError as exc:
             raise serializers.ValidationError({"runtime": str(exc)}) from exc
-        from simulate.services.hosted_sandbox import sandbox_runtime_policy
-
-        digest = capacity.snapshot_digest or sandbox_runtime_policy().digest
-        admitted, _ = clamp_parallelism(requested, digest)
-        admitted = min(admitted, capacity.parallelism)
         if admitted != requested:
             metadata["parallelism_clamped"] = {
                 "requested": requested,
@@ -1332,15 +1329,33 @@ class HarnessRunCreateResponseSerializer(serializers.Serializer):
     )
 
 
+class _PreflightCredentialValuesField(serializers.DictField):
+    child = serializers.CharField(
+        allow_blank=True,
+        max_length=CREDENTIAL_VALUE_MAX_CHARS,
+        trim_whitespace=False,
+    )
+
+    def run_child_validation(self, data: Mapping[str, Any]) -> dict[str, str]:
+        # The destination check needs the LiveKit URL exactly as submitted.
+        values = {
+            name: (
+                value.strip()
+                if isinstance(value, str) and name.upper() != "LIVEKIT_URL"
+                else value
+            )
+            for name, value in data.items()
+        }
+        validated: dict[str, str] = super().run_child_validation(values)
+        return validated
+
+
 class HarnessPreflightSerializer(HarnessJobCreateSerializer):
     reject_missing_credentials = False
     checks_phone_routing = True
     # Raw target-provider values the form holds before Run stores them. Preflight exercises
     # them against the provider and discards them; they are never persisted or echoed.
-    credential_values = serializers.DictField(
-        child=serializers.CharField(
-            allow_blank=True, max_length=CREDENTIAL_VALUE_MAX_CHARS
-        ),
+    credential_values = _PreflightCredentialValuesField(
         required=False,
         write_only=True,
         help_text="Target-provider values to verify live; used for this check only.",

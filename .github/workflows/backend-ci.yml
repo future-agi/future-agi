@@ -82,7 +82,9 @@ concurrency:
 env:
   # Shard counts. "pytest shard N" runs everything but the Metrics suite on
   # every selected backend change; "metrics shard N" runs its complementary
-  # suite on the same candidates and full controls. The Metrics suite was
+  # suite on the same candidates and full controls, except a pull request
+  # into dev that changes no Metrics input (ci_scope.py METRICS_INPUTS): its
+  # rollup and the merge queue run that suite. The Metrics suite was
   # measured at about 368 test-minutes; its two longest cases run about 19
   # minutes each against the real pass deadline, which bounds every shard.
   # Every leg also pays about 11 minutes before its first test (dependency
@@ -167,6 +169,8 @@ jobs:
           persist-credentials: false
       - name: Exercise the candidate policy against Git fixtures
         run: python3 -I .github/scripts/test_ci_scope.py
+      - name: Impact-log selection arms on Git fixtures
+        run: python3 -I .github/scripts/test_ci_impact.py
       - name: '"CI ran on this base" verdicts on recorded API payloads'
         run: python3 -I .github/scripts/test_ci_base_gate.py
       - name: Registry pull retries on a fake registry
@@ -373,14 +377,17 @@ jobs:
                  splits: $n, group: range(1; $n + 1)}]'
           }
           [[ "$METRICS" == true || "$METRICS" == false ]]
-          [[ "$BACKEND" == "$METRICS" ]]
+          # Metrics implies the backend suite; the backend suite can run without it.
+          [[ $METRICS == false || $BACKEND == true ]]
           [[ "$AGENTIC_EVAL" == true || "$AGENTIC_EVAL" == false ]]
           [[ $SPLITS =~ ^[1-9][0-9]*$ && $METRICS_SPLITS =~ ^[1-9][0-9]*$ && $AGENTIC_EVAL_SPLITS =~ ^[1-9][0-9]*$ ]]
           main='[]' metrics='[]' agentic_eval='[]'
           if [[ $BACKEND == true ]]; then
             main=$(legs main pytest "not metrics and not agentic_eval" 45 "$SPLITS")
-            metrics=$(legs metrics metrics metrics 50 "$METRICS_SPLITS")
             agentic_eval=$(legs agentic_eval "agentic eval" agentic_eval 30 "$AGENTIC_EVAL_SPLITS")
+          fi
+          if [[ $METRICS == true ]]; then
+            metrics=$(legs metrics metrics metrics 50 "$METRICS_SPLITS")
           fi
           echo "matrix=$(jq -nc --argjson a "$main" --argjson b "$metrics" --argjson c "$agentic_eval" '{include: ($a + $b + $c)}')" >> "$GITHUB_OUTPUT"
       # Draft pull requests: the plan above is unchanged, but the heavy jobs
@@ -492,6 +499,8 @@ jobs:
       db_forward: ${{ steps.seeded-db.outputs.forward == 'true' }}
     env: &backend_database_env
       LITELLM_MODE: PRODUCTION
+      # Bundled price map: no fetch from raw.githubusercontent.com at import.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       CH25_DATABASE: test_tfc
       CH_DATABASE: test_tfc
       OBSERVED_CATALOG_TEST_CH_HOST: 127.0.0.1
@@ -616,9 +625,12 @@ jobs:
           fi
       # No exact dump, but this checkout may only add migration files to an
       # ancestor's migrate inputs (a migration landed on dev or in this
-      # change): then seed.sh restores that ancestor's saved dump and migrates
-      # it forward instead of migrating from zero. The control job compares
-      # the result with a fresh migrate and fails the run on a difference.
+      # change), or change settings modules but not the part that builds the
+      # schema settings (futureagi/.ci/schema_settings.py, from
+      # tfc.settings.test): then seed.sh restores that ancestor's saved dump
+      # and migrates it forward instead of migrating from zero. The control
+      # job compares the result with a fresh migrate and fails the run on a
+      # difference.
       # First attempts only, so "Re-run all jobs" after such a failure
       # migrates from zero. A queue entry is a new first attempt each time:
       # the repository variable BACKEND_DB_FORWARD=off turns this step off.
@@ -946,7 +958,7 @@ jobs:
 
       - name: Exercise terminal recording with the installed shard pytest
         if: matrix.group == 1 && matrix.suite == 'main'
-        run: uv run --no-sync python -I .ci/test_collected_ids.py PluginProtocolTest RecordTest
+        run: uv run --no-sync python -I .ci/test_collected_ids.py PluginProtocolTest RecordTest ImpactRecorderTest
 
       - name: Check capability fixtures before the legacy EE decorator (one process)
         if: matrix.group == 1 && matrix.suite == 'main'
@@ -986,9 +998,17 @@ jobs:
           SUITE_SPLITS: ${{ matrix.splits }}
           DB_KEY: ${{ steps.db-key.outputs.key }}
           PYTHONPATH: .ci
+          # Dev pushes only: record which files each test file runs, for the
+          # test-impact-map (timings job). Nothing reads it to pick tests yet.
+          CI_IMPACT_MAP: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'record' || '' }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/shard-receipt"
+          impact=
+          if [[ ${CI_IMPACT_MAP:-} == record ]]; then
+            mkdir -p "$RUNNER_TEMP/impact-data"
+            impact=--ci-impact-map=$RUNNER_TEMP/impact-data/impact.json
+          fi
           ee=oss
           if [[ $IS_INTERNAL_RUN == true ]]; then ee=$(git -C ee/cloud rev-parse HEAD); fi
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
@@ -1001,6 +1021,8 @@ jobs:
           retry=$RUNNER_TEMP/shard-retry
           mkdir -p "$retry"
           # A worker that dies (the hang watchdog) ends the session, as one process does.
+          # worksteal: an idle worker takes queued tests from a busy one
+          # (--dist load pre-assigns them and leaves workers idle at the end).
           xdist=
           if (( ${WORKERS:-0} > 1 )); then
             xdist=$WORKERS
@@ -1010,7 +1032,7 @@ jobs:
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
           status=0
-          uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0} \
+          uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0 --dist worksteal} \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
             --ci-failed-ids="$retry/failed-ids.txt" \
@@ -1023,6 +1045,7 @@ jobs:
             --durations-path .test_durations \
             --durations=25 --durations-min=1.0 \
             ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--store-durations' || '' }} \
+            ${impact:+"$impact"} \
             --junitxml=junit-${{ matrix.group }}.xml || status=$?
           # A finished session (exit 1, the file written at its end; the hang
           # watchdog writes none) with 1 to 10 failed tests re-runs them once,
@@ -1104,6 +1127,19 @@ jobs:
           # include-hidden-files: false, dropping it even when named literally.
           include-hidden-files: true
           overwrite: true
+
+      - name: Upload impact data (dev pushes only)
+        # The timings job merges these into test-impact-map only when every
+        # leg passed and uploaded one. A shard whose recorder wrote nothing
+        # uploads nothing (ignore); the map then waits for the next push.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: impact-data-${{ matrix.suite }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/impact-data/impact.json
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: ignore
 
       - name: Dump service logs on failure
         if: failure()
@@ -1831,9 +1867,11 @@ jobs:
     # Save the merged .test_durations as both a cache and a run artifact:
     # refs that cannot restore dev's caches can still plan from its timings. Not a
     # dependency of "Backend Tests Pass": a failure here costs balance, not
-    # correctness, and it still turns this run red.
+    # correctness, and it still turns this run red. The impact map steps at
+    # the end never do: each continues on error, so the timings above stay
+    # the run's result.
     name: Save test timings (dev pushes)
-    needs: [plan, test]
+    needs: [changes, plan, test]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1868,6 +1906,106 @@ jobs:
           path: futureagi/.test_durations
           include-hidden-files: true
           if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      # The test impact map: which test files ran, read or listed each
+      # repository file on this commit. Only when every planned leg passed and
+      # delivered its piece; otherwise the previous map stays the newest.
+      # The impact-log job of pull requests reads it (ci_impact.py).
+      - name: Fetch the shards' impact data
+        id: impact-data
+        if: needs.test.result == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@v4
+        with:
+          pattern: impact-data-*
+          path: ${{ runner.temp }}/impact/pieces
+      - name: Merge the impact map (every planned leg or none)
+        id: impact-map
+        if: steps.impact-data.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SHARDS: ${{ needs.changes.outputs.shards }}
+        run: |
+          python3 -I futureagi/.ci/merge_impact_map.py \
+            "$RUNNER_TEMP/impact/pieces" . "$RUNNER_TEMP/impact/map/impact-map.json"
+      - name: Save the impact map
+        if: steps.impact-map.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-impact-map
+          path: ${{ runner.temp }}/impact/map/impact-map.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  impact-log:
+    # Log mode for coverage-based test selection (BACKEND_IMPACT_MODE=log).
+    # Every test still runs. After the shards, this writes what each
+    # selection arm (ci_impact.py) would have skipped, its test-minutes, and
+    # which failing tests it would have skipped. Nothing reads it to decide a
+    # check: no job needs this one, it is not a need of "Backend Tests Pass",
+    # and the job continues on error, so its failure leaves the run's result
+    # alone. Ordinary pull requests into dev from this repository only.
+    name: Impact log (no effect on checks)
+    needs: [changes, test]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && vars.BACKEND_IMPACT_MODE == 'log' && github.workflow == 'Backend CI' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.backend == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read # the newest dev push's test-impact-map artifact
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Fetch this run's sharding plan
+        uses: actions/download-artifact@v4
+        with:
+          name: test-durations-plan
+          path: ${{ runner.temp }}/impact/plan
+      - name: Fetch the main suite's shard receipts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: collected-ids-main-*
+          path: ${{ runner.temp }}/impact/receipts
+      - name: Log what each selection arm would skip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.head_ref }}
+          CI_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}
+        # The base's blob, as the changes job runs ci_scope.py: the pull
+        # request cannot rewrite the rule it is measured by.
+        run: |
+          policy=$(jq -r '.policy_base // empty' <<<"$SCOPE")
+          if ! [[ $policy =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$policy:.github/scripts/ci_impact.py"; then
+            echo "::notice title=Impact log::The base has no ci_impact.py; nothing to log."
+            exit 0
+          fi
+          # ci_impact.py imports the same base's ci_scope.py (GLOBAL_INPUTS).
+          mkdir -p "$RUNNER_TEMP/impact-policy"
+          git show "$policy:.github/scripts/ci_impact.py" > "$RUNNER_TEMP/impact-policy/ci_impact.py"
+          git show "$policy:.github/scripts/ci_scope.py" > "$RUNNER_TEMP/impact-policy/ci_scope.py"
+          python3 -I "$RUNNER_TEMP/impact-policy/ci_impact.py" log \
+            --timings "$RUNNER_TEMP/impact/plan/.test_durations" \
+            --receipts "$RUNNER_TEMP/impact/receipts" \
+            --out "$RUNNER_TEMP/impact/impact-log.json"
+      - name: Keep the record for the gate analysis
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: impact-log
+          path: ${{ runner.temp }}/impact/impact-log.json
+          if-no-files-found: ignore
           retention-days: 14
           overwrite: true
 
@@ -1935,7 +2073,8 @@ jobs:
           python3 -I futureagi/.ci/check_collected_ids.py "$(jq '.include | length' <<<"$SHARDS")" \
             "$RUNNER_TEMP"/collected/*/collected-ids.txt
       - name: Name weight floors whose test no shard collected (warns only)
-        if: ${{ !cancelled() }}
+        # The floors name Metrics tests: a run without its legs collects none.
+        if: ${{ !cancelled() && needs.changes.outputs.metrics == 'true' }}
         run: python3 -I futureagi/.ci/duration_floors.py check futureagi/.ci/test_duration_floors.json "$RUNNER_TEMP"/collected/*/collected-ids.txt
 
   terminal-parity:
@@ -2104,6 +2243,8 @@ jobs:
               echo "Backend suite skipped on this pull request: no app ran. Every changed path is frontend, docs, e2e or Markdown that no backend test reads. The merge queue runs the full suite. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends (on a fork pull request, re-run all jobs by hand)."
             elif run=$(jq -e '.backend_carried_from | numbers' <<<"$SCOPE" 2> /dev/null); then
               echo "Backend suite carried: this push only merged dev, and the pull request's own patch is byte-identical to the previous head's, which passed the full suite in run $run. The merge queue tests the new base. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends."
+            elif jq -e '.metrics_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
+              echo "Backend suite ran without the Metrics suite: no changed path is a Metrics input (futureagi/tracer/** or a global input, ci_scope.py METRICS_INPUTS). The rollup and the merge queue run it. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends (on a fork pull request, re-run all jobs by hand)."
             elif [[ $BACKEND == true ]]; then
               echo "Backend suite: full. Every app ran."
             else
@@ -2165,7 +2306,10 @@ jobs:
               end;
             .changes.outputs as $p | ($p.backend|flag) as $b | ($p.metrics|flag) as $m |
             ($p.update_safety|flag) as $u | ($p.executor_base|flag) as $x | ($p.internal|flag) as $i |
-            .changes.result == "success" and .["policy-self-test"].result == "success" and ($m == $b) and
+            .changes.result == "success" and .["policy-self-test"].result == "success" and (($m | not) or $b) and
+            # The Metrics flag and the planned matrix agree: a plan that wants
+            # Metrics but planned no Metrics leg (or the reverse) is red.
+            ($m == ($p.shards | fromjson | .include | any(.suite == "metrics"))) and
             .["update-safety"].result == (($b or $u)|status) and
             .["code-executor-base-pin"].result == ($x|status) and
             ([.plan, {result: shards($b)}, .collection, .["terminal-parity"], .["saml-multiworker"], .["migrated-database"],
