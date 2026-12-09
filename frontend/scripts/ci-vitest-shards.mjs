@@ -28,6 +28,10 @@ export const DURATIONS_FILE = fileURLToPath(
   new URL("../.vitest-durations.json", import.meta.url),
 );
 
+// Where the sequencer records the digest it split by, for the reporter: the
+// config is bundled apart from this module, so they share only globals.
+export const SPLIT_BY = Symbol.for("ci-vitest-shards.split-by");
+
 // The recorded file times and their digest, or null when the file is missing
 // or not a map of file to seconds: then every shard splits by count.
 export function readDurations(file = DURATIONS_FILE) {
@@ -121,9 +125,9 @@ export default class InventoryReporter {
   onTestRunEnd(modules, errors, reason) {
     write(process.env.CI_VITEST_INVENTORY, {
       shard: this.shard ? [this.shard.index, this.shard.count] : [1, 1],
-      // The times the sequencer split by (null: by count). Read again here,
-      // from the same checkout; check requires every shard to agree.
-      durations: readDurations()?.digest ?? null,
+      // The times the sequencer split by (null: by count), as it recorded
+      // them; check requires every shard to agree.
+      durations: globalThis[SPLIT_BY] ?? null,
       root: process.cwd(),
       reason,
       errors: errors.map((error) => String(error?.message ?? error)),
