@@ -11,6 +11,7 @@ Nothing here starts Docker or needs a running stack."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -242,6 +243,22 @@ class InstallEnvWriterTests(unittest.TestCase):
                 self.assertIn(b"set_env_var: invalid variable name", result.stderr)
                 self.assertEqual(self.env_file.read_text(), before)
                 self.assert_private_and_clean()
+
+    def test_an_unreadable_env_file_is_left_unchanged(self):
+        # set_env_var cannot read the existing lines, so it must fail rather
+        # than replace the file with the new entry alone.
+        if os.geteuid() == 0:
+            self.skipTest("root can read a mode 000 file")
+        before = b"A=1\nTOKEN=kept\nB=2\n"
+        self.env_file.write_bytes(before)
+        self.env_file.chmod(0o000)
+        self.addCleanup(self.env_file.chmod, 0o600)
+        result = self.set_env_var("TOKEN", "fake-value")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.env_file.stat().st_mode & 0o777, 0o000)
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), [".env"])
+        self.env_file.chmod(0o600)
+        self.assertEqual(self.env_file.read_bytes(), before)
 
     def test_multiline_values_are_written_escaped_on_one_line(self):
         # A value with CR or LF is not refused: it is written in double quotes
