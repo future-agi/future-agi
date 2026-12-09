@@ -1,3 +1,4 @@
+import type { Response } from '@playwright/test';
 import { test, expect } from '../../lib/backend-request';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
@@ -28,14 +29,28 @@ test('AUTH-E2E-021: an invited member sets a password and signs in', {
   const password = 'Cedar/Meadow';
   await page.getByLabel('Password', { exact: true }).fill(password, { timeout: UI_READY });
   await page.getByLabel('Confirm Password', { exact: true }).fill(password);
-  const [me] = await Promise.all([
-    page.waitForResponse(r => new URL(r.url()).pathname === '/accounts/user-info/' && r.request().method() === 'GET',
-      { timeout: UI_READY }),
-    page.getByRole('button', { name: 'Set Password & Continue' }).click(),
-  ]);
-  expect(me.status()).toBe(200);
-  const account = await me.json();
-  expect(account.email).toBe(email);
-  expect(account.organization.id).toBe(owner.organizationId);
+  // The invitation page leaves with a full page load once the password is set,
+  // so read the signed-in account from the user-info call the new page makes.
+  const accountCalls: Response[] = [];
+  page.on('response', r => {
+    if (new URL(r.url()).pathname === '/accounts/user-info/' && r.request().method() === 'GET') {
+      accountCalls.push(r);
+    }
+  });
+  await page.getByRole('button', { name: 'Set Password & Continue' }).click();
   await expect(page).toHaveURL(/\/auth\/jwt\/setup-org\b/, { timeout: UI_READY });
+  const readAccount = async () => {
+    for (const call of [...accountCalls].reverse()) {
+      if (call.status() !== 200) continue;
+      try {
+        return await call.json();
+      } catch {
+        // A response from the page that was replaced has no readable body.
+      }
+    }
+    return undefined;
+  };
+  await expect.poll(async () => (await readAccount())?.email, { timeout: UI_READY }).toBe(email);
+  const account = await readAccount();
+  expect(account.organization.id).toBe(owner.organizationId);
 });
