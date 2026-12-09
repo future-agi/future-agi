@@ -49,8 +49,11 @@ import {
 import {
   AGENT_NODE_HEIGHT,
   AGENT_NODE_WIDTH,
+  NODE_ORIGIN,
   SENTINEL_HEIGHT,
   SENTINEL_WIDTH,
+  boxTopLeft,
+  layoutBoxTopLeft,
   layoutNodesep,
   layoutRanksep,
 } from "./agentGraphLayout";
@@ -669,8 +672,9 @@ const edgeTypes = { observedOrder: ObservedOrderEdge };
 const isStopNode = (node) => node.data?.type === "end";
 
 // layoutGraph returns node centers, so React Flow must center each node on
-// its position. Module-level so React Flow gets a stable reference.
-const NODE_ORIGIN = [0.5, 0.5];
+// its position: AgentGraph passes NODE_ORIGIN (agentGraphLayout.ts) as
+// nodeOrigin. It is a module-level constant, so React Flow gets a stable
+// reference, and the label pass reads positions with the same origin.
 
 // Read rankdir the way dagre does: case-insensitive, LR/RL lay ranks along
 // x, BT/RL reverse the rank axis, anything else is top-to-bottom.
@@ -1180,14 +1184,23 @@ const AgentGraphInner = ({
   // Once React Flow has measured every node, the drawn boxes and handle
   // points: position and size from the nodes state, handle boxes from React
   // Flow's internal node. Null until then (and in jsdom, which measures
-  // nothing), so the label pass uses the layout boxes.
+  // nothing), so the label pass uses the layout boxes. A position is the
+  // center of the drawn box (NODE_ORIGIN), but measuredPlacementGeometry,
+  // like the handle boxes, counts from its top-left corner, so it is given
+  // that corner.
   const measuredGeometry = useMemo(() => {
     if (!nodesInitialized) return null;
     const measuredNodes = nodes.map((node) => {
       const internal = getInternalNode?.(node.id);
       return {
         id: node.id,
-        position: node.position,
+        position:
+          node.position &&
+          boxTopLeft(
+            node.position,
+            node.measured?.width,
+            node.measured?.height,
+          ),
         measured: node.measured,
         handleBounds: internal?.internals?.handleBounds,
       };
@@ -1195,13 +1208,32 @@ const AgentGraphInner = ({
     return measuredPlacementGeometry(measuredNodes, direction);
   }, [direction, getInternalNode, nodes, nodesInitialized]);
 
+  // The label pass takes each node's position as the top-left corner of its
+  // AGENT_NODE_WIDTH x AGENT_NODE_HEIGHT layout box, so it is given the flow
+  // with those corners in place of the centers. Only the edges it returns
+  // are used.
+  const placementFlow = useMemo(
+    () => ({
+      nodes: flow.nodes.map((node) => ({
+        id: node.id,
+        position: layoutBoxTopLeft(node.position),
+      })),
+      edges: flow.edges,
+    }),
+    [flow],
+  );
+
   // The label pass moves any "×N" chip of the "As it ran" layer whose default
   // spot would cover a node or another label; it returns the edges unchanged
   // when there is nothing to move.
   const layoutEdges = useMemo(
     () =>
-      withObservedOrderLabelPlacements(flow, direction, measuredGeometry).edges,
-    [direction, flow, measuredGeometry],
+      withObservedOrderLabelPlacements(
+        placementFlow,
+        direction,
+        measuredGeometry,
+      ).edges,
+    [direction, placementFlow, measuredGeometry],
   );
   const [edges, setEdges, onEdgesChange] = useEdgesState(layoutEdges);
 
