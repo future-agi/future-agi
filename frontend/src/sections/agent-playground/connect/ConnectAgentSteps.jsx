@@ -282,7 +282,7 @@ FoundAgents.propTypes = {
 };
 
 /** A folder the scan missed, named by hand. */
-export function ManualAgent({ subfolder, onSubfolder, onBack }) {
+export function ManualAgent({ subfolder, onSubfolder, onBack, error = null }) {
   return (
     <Stack spacing={1}>
       <Field
@@ -292,6 +292,7 @@ export function ManualAgent({ subfolder, onSubfolder, onBack }) {
         value={subfolder}
         onChange={onSubfolder}
         helper="Relative to the repository root."
+        error={error}
       />
       <TextLink onClick={onBack} sx={{ alignSelf: "flex-start" }}>
         Back to the agents we found
@@ -303,6 +304,7 @@ ManualAgent.propTypes = {
   subfolder: PropTypes.string.isRequired,
   onSubfolder: PropTypes.func.isRequired,
   onBack: PropTypes.func.isRequired,
+  error: PropTypes.node,
 };
 
 /**
