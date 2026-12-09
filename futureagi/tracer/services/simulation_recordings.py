@@ -1103,6 +1103,14 @@ def _holds_settings_clause(sql: str) -> bool:
     return without_query_settings(sql) != sql
 
 
+def _require_own_settings_honoured(client: Any) -> None:
+    """Raise ``TraceEvidenceUnavailable`` where ``client`` keeps its server's
+    read-only mode, which drops a statement's own settings."""
+    if getattr(client, "server_enforced_readonly", False):
+        logger.warning("trace_evidence_read_lane_declined")
+        raise TraceEvidenceUnavailable("evidence caps need a client that sends them")
+
+
 def evidence_execute(
     sql: str, params: dict[str, Any], settings: dict[str, Any], timeout_ms: int
 ) -> list[dict[str, Any]]:
@@ -1118,6 +1126,10 @@ def evidence_execute(
     (``_settings_clause``), which the server applies over them. Keys stay
     bound parameters. A statement that holds a clause of its own is
     refused. Returns its rows as dicts.
+
+    A client whose server keeps the read-only mode itself drops a statement's
+    own settings, so the evidence caps would not apply: nothing is sent and
+    ``TraceEvidenceUnavailable`` is raised.
     """
     from tracer.services.clickhouse.application_read_policy import (
         application_read_context,
@@ -1128,6 +1140,7 @@ def evidence_execute(
         raise ValueError("evidence statement holds its own settings")
     statement = f"{sql}\n{_settings_clause(settings)}"
     client = get_v2_query_client()
+    _require_own_settings_honoured(client)
     with application_read_context(False):
         rows, columns, _ = client.execute_read(
             statement, params, timeout_ms=timeout_ms, settings=settings

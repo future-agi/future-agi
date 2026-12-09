@@ -853,6 +853,84 @@ def test_each_statement_reaches_the_server_with_its_own_settings(monkeypatch):
         assert 0 < sent_settings["max_execution_time"] <= WALL_MS / 1000
 
 
+def _client_on(monkeypatch, driver, *, server_enforced_readonly):
+    """The trace store's real client over ``driver``, with the server's own
+    read-only mode kept or not."""
+    from django.conf import settings as django_settings
+
+    from tracer.services.clickhouse.client import ClickHouseClient
+
+    client = ClickHouseClient(
+        host="trace-store.test",
+        port=9000,
+        user="reader",
+        password="",
+        database="tracer",
+        server_enforced_readonly=server_enforced_readonly,
+        read_timeout_ceiling_ms=(
+            django_settings.CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS
+        ),
+    )
+    monkeypatch.setattr(client, "_get_client", lambda: driver)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+        lambda: client,
+    )
+    return client
+
+
+def test_a_client_that_keeps_the_servers_read_only_mode_is_not_sent_evidence(
+    monkeypatch,
+):
+    project, trace = _trace()
+    driver = _Driver(project, trace)
+    client = _client_on(monkeypatch, driver, server_enforced_readonly=True)
+    assert client.server_enforced_readonly is True
+    key = trace_evidence_key(project, trace)
+
+    with pytest.raises(TraceEvidenceUnavailable):
+        simulation_recordings.evidence_execute(
+            probe_statement(),
+            {"ev_projects": (project,), "ev_traces": (trace,), "ev_pairs": (key,)},
+            simulation_recordings.evidence_statement_settings(1),
+            WALL_MS,
+        )
+    with pytest.raises(TraceEvidenceUnavailable):
+        read_trace_evidence(
+            [key],
+            execute=simulation_recordings.evidence_execute,
+            deadline=ReadDeadline.start(WALL_MS),
+        )
+
+    assert driver.sent == []
+
+
+@pytest.mark.django_db
+def test_the_trace_row_list_is_unavailable_on_a_client_with_server_read_only_mode(
+    auth_client, observe_project, organization, workspace, monkeypatch
+):
+    from tracer.tests.test_recording_responses_tracer import (
+        _linked_trace,
+        _TraceStore,
+        _trace_list_response,
+        assert_unavailable,
+    )
+    from tracer.tests.test_simulation_call_recordings import _call_with_own_urls
+
+    store = _TraceStore(monkeypatch)
+    call = _call_with_own_urls(organization, workspace, "traces")
+    _linked_trace(observe_project, store, "linked", call.id, "root")
+    project, trace = _trace()
+    driver = _Driver(project, trace)
+    _client_on(monkeypatch, driver, server_enforced_readonly=True)
+
+    response = _trace_list_response(auth_client, observe_project)
+
+    assert_unavailable(response)
+    assert driver.sent == []
+    assert store.calls == []
+
+
 def test_a_statement_with_settings_of_its_own_is_not_sent(monkeypatch):
     sent = []
     monkeypatch.setattr(
