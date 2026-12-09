@@ -168,7 +168,9 @@ def test_r02_c19_update_existing_jev_allowed_after_capability_loss():
         patch.object(template, "save") as save,
         patch("tfc.ee_gates._jev_denied_off_cloud", return_value=True),
     ):
-        visible.return_value.exists.return_value = True
+        visible.return_value.values.return_value.first.return_value = {
+            "template_type": "single"
+        }
         locked.return_value.get.return_value = template
         result = invoke(
             EvalTemplateUpdateView,
@@ -196,7 +198,9 @@ def test_r14_model_change_denied_without_save():
         patch.object(template, "save") as save,
         patch("tfc.ee_gates._jev_denied_off_cloud", return_value=True),
     ):
-        visible.return_value.exists.return_value = True
+        visible.return_value.values.return_value.first.return_value = {
+            "template_type": "single"
+        }
         locked.return_value.get.return_value = template
         result = invoke(
             EvalTemplateUpdateView,
