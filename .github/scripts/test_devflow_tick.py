@@ -651,7 +651,9 @@ class RollupRuns(unittest.TestCase):
         issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
         runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
         jobs = {1: red(2), 2: red(7, 8, 11, 14, 17, 18), 3: red(10, 13)}
-        fails = t.rollup_failures(runs, jobs, t.rollup_members(issues, TRAIN_APP))
+        fails = t.rollup_failures(
+            runs, jobs, t.rollup_members(issues, TRAIN_APP), "o/r"
+        )
         self.assertNotIn("backend / " + t.INVENTORY_JOB, {f["job"] for f in fails})
         self.assertEqual(t.detect_breaker(fails, NOW), [])
         # The same in merge-queue runs, where the jobs carry the reusable call's prefix.
@@ -667,7 +669,12 @@ class RollupRuns(unittest.TestCase):
                 for name in ("pytest shard 4 (hosted rerun)", t.INVENTORY_JOB)]
         issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
         runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
-        fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
+        fails = t.rollup_failures(
+            runs,
+            {r["id"]: jobs for r in runs},
+            t.rollup_members(issues, TRAIN_APP),
+            "o/r",
+        )
         self.assertEqual({f["job"] for f in fails}, {"backend / pytest shard 4 (hosted rerun)"})
 
     def test_the_collection_check_red_with_its_shards_is_not_a_base_signal(self):
@@ -705,7 +712,12 @@ class RollupRuns(unittest.TestCase):
                  "completed_at": "2026-11-26T11:30:00Z"}]
         issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
         runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
-        fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
+        fails = t.rollup_failures(
+            runs,
+            {r["id"]: jobs for r in runs},
+            t.rollup_members(issues, TRAIN_APP),
+            "o/r",
+        )
         self.assertEqual(t.detect_breaker(fails, NOW),
                          [{"job": "backend / " + t.INVENTORY_JOB, "prs": [80, 81, 82]},
                           {"job": "backend / Every shard collected the same tests", "prs": [80, 81, 82]}])

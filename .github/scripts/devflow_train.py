@@ -672,10 +672,12 @@ def base_head(run: dict, repo: str) -> bool:
     return bool(head and head.lower() == repo.lower())
 
 
-def run_for_pr(run: dict, repo: str, number: int) -> bool:
+def run_for_pr(run: dict, repo: str, number: int | None) -> bool:
     # The run listing and its PR numbers are scoped to the base repository.
-    return base_head(run, repo) or any(
-        pr.get("number") == number for pr in run.get("pull_requests") or []
+    # Without a PR number only a base-repository head counts.
+    return base_head(run, repo) or (
+        number is not None
+        and any(pr.get("number") == number for pr in run.get("pull_requests") or [])
     )
 
 
@@ -3505,18 +3507,17 @@ class GitHub:
 
     def failed_runs(self, rollup: dict, signal: str) -> list:
         """The workflow runs whose failure turned this rollup red."""
-        number = rollup["number"]
         if signal == "checks":
             runs = [
                 r
                 for r in self.head_runs(rollup["head_sha"], "pull_request")
-                if run_for_pr(r, self.repo, number)
+                if run_for_pr(r, self.repo, rollup.get("number"))
             ]
         else:
             listing = self.call(
                 "GET", f"repos/{self.repo}/actions/runs?event=merge_group&per_page=100"
             )
-            prefix = f"gh-readonly-queue/{BASE}/pr-{number}-"
+            prefix = f"gh-readonly-queue/{BASE}/pr-{rollup['number']}-"
             runs = [
                 r
                 for r in listing["workflow_runs"]

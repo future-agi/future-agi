@@ -4008,6 +4008,7 @@ def pr_red(started, job=PLAN):
     return [
         ("repos/o/r/actions/runs?event=pull_request", {"workflow_runs": [{
             "id": 500, "conclusion": "failure", "created_at": started,
+            "head_repository": {"full_name": "o/r"},
             "path": ".github/workflows/backend-ci.yml", "html_url": "https://github.com/o/r/actions/runs/500"}]}),
         ("repos/o/r/actions/runs/500/jobs", {"jobs": [failed_job(1, job), failed_job(3, "Backend Tests Pass")]}),
         ("repos/o/r/actions/jobs/", "Error: plan failed\n"),
@@ -4086,6 +4087,7 @@ class RedOnTheBase(unittest.TestCase):
         queue_red = [
             ("repos/o/r/actions/runs?event=merge_group", {"workflow_runs": [{
                 "id": 700, "conclusion": "failure", "created_at": "2026-12-08T10:20:00Z", "head_sha": sha(700),
+                "head_repository": {"full_name": "o/r"},
                 "head_branch": f"gh-readonly-queue/dev/pr-81-{sha(9000)}",
                 "path": ".github/workflows/backend-queue-ci.yml"}]}),
             ("repos/o/r/actions/runs/700/jobs", {"jobs": [
@@ -6379,7 +6381,9 @@ class CulpritLog(unittest.TestCase):
                 head = re.search(r"head_sha=([0-9a-f]{40})", path)
                 if head:
                     number = int(head.group(1), 16)
+                    head_repo = {"full_name": "o/r"}
                     return 200, {"workflow_runs": [{"id": number, "conclusion": "failure",
+                                                    "head_repository": head_repo,
                                                     "path": ".github/workflows/backend-ci.yml"}]}
                 run = re.search(r"actions/runs/(\d+)/jobs", path)
                 if run:
