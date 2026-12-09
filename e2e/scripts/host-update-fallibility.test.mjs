@@ -1316,10 +1316,12 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   assert.match(validation.run, /exit 1/);
   // lock-wheels: the run's verified URL-pinned wheels for the backend build.
   // queue-forks: a merge group's fork answer for the read-only cache login.
+  // e2e-images: the images built once for the run (a leg builds without them).
   assert.deepEqual(workflow.jobs.e2e.needs, [
     "changes",
     "lock-wheels",
     "queue-forks",
+    "e2e-images",
   ]);
   const steps = workflow.jobs.e2e.steps;
   const normal = steps.findIndex((step) => step.name === "Run E2E suite");
@@ -1396,7 +1398,15 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     actions: "read",
     issues: "read",
   });
+  // Each leg also reads this run's artifacts: the images the e2e-images job
+  // built once (.github/scripts/e2e_images.py). That job reads the build cache
+  // as the legs do and writes nothing but its artifact.
   assert.deepEqual(workflow.jobs.e2e.permissions, {
+    contents: "read",
+    packages: "read",
+    actions: "read",
+  });
+  assert.deepEqual(workflow.jobs["e2e-images"].permissions, {
     contents: "read",
     packages: "read",
   });
@@ -1410,6 +1420,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     assert.deepEqual(workflow.jobs[id].permissions, {
       contents: "read",
       packages: "read",
+      actions: "read",
     });
   }
   assert.deepEqual(workflow.jobs["skills-journeys"].permissions, {
@@ -1419,6 +1430,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   assert.deepEqual(workflow.jobs["error-feed"].permissions, {
     contents: "read",
     packages: "read",
+    actions: "read",
   });
   // The merge-queue runner pool check reads each queued pull request's head repository.
   assert.deepEqual(workflow.jobs["queue-pool"].permissions, {
@@ -1438,6 +1450,7 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       "campaign-executor",
       "changes",
       "e2e",
+      "e2e-images",
       "error-feed",
       "error-feed-db-control",
       "queue-forks",

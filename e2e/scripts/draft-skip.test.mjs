@@ -240,6 +240,8 @@ const WORKFLOWS = {
     elsewhere: {
       "queue-pool": "github.event_name == 'merge_group'",
       "queue-forks": "github.event_name == 'merge_group'",
+      // A pull request's legs read the shared layer cache and build their own.
+      "e2e-images": `contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name)`,
     },
   },
   "frontend-develop.yml": {

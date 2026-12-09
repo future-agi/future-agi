@@ -94,6 +94,8 @@ const KEPT_HOSTED = {
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
   "e2e-ci/error-feed-db-control":
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
+  "e2e-ci/e2e-images":
+    "Docker data-root relocation unverified on the 4-vCPU disk layout",
   // A GCE shard's hosted rerun: the test job's own steps (its *ee_checkout too).
   "backend-ci/gce-rerun": "private package token",
 };
@@ -151,8 +153,13 @@ const CACHE_LOGIN = [
   "|| github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
 ].join(" ");
 const PRIVATE_CONFIG = "${{ runner.temp }}/ghcr-ro";
+// The job that builds each image once per run and hands it to the legs. It is
+// optional: a leg that cannot load an image builds its own, so no condition
+// reads its result.
+const IMAGES_JOB = "e2e-images";
 // Each image-building E2E job and its bake step, the only step after the login that reads the config.
 const CACHE_LOGIN_JOBS = {
+  [IMAGES_JOB]: "Build the image once and save it for the legs",
   e2e: "Build the stack images from PR code",
   skills: "Build the stack images from PR code",
   "campaign-executor": "Build the stack images from PR code",
@@ -374,7 +381,10 @@ test("a skipped or failed queue-pool never skips a job", () => {
         `${name}/${id}: ${condition}`,
       );
       for (const need of needsOf(jobs[id]).filter(
-        (need) => need !== "queue-pool" && need !== FORK_SIGNAL_JOB,
+        (need) =>
+          need !== "queue-pool" &&
+          need !== FORK_SIGNAL_JOB &&
+          need !== IMAGES_JOB,
       ))
         assert.ok(
           condition.includes(`needs.${need}.result == 'success'`),
@@ -864,15 +874,23 @@ test("a fork pull request and a merge group not proved fork-free never log in to
       [FORK_SIGNAL_JOB]: { outputs: forks === undefined ? {} : { forks } },
     },
   });
+  // The images job's artifacts reach a leg through `gh run download`, which
+  // reads this run's artifacts: actions read, nothing else added.
+  const handedOver = (id) => id !== IMAGES_JOB;
   for (const [id, bakeName] of Object.entries(CACHE_LOGIN_JOBS)) {
     const job = workflow.jobs[id];
-    // The same hosted label and package read as before: nothing added.
+    // The same hosted label and package read as before.
     assert.equal(job["runs-on"], "ubuntu-latest", id);
     assert.deepEqual(
       job.permissions,
-      { contents: "read", packages: "read" },
+      handedOver(id)
+        ? { contents: "read", packages: "read", actions: "read" }
+        : { contents: "read", packages: "read" },
       id,
     );
+    // A leg waits for the images job but never for its success.
+    assert.equal(needsOf(job).includes(IMAGES_JOB), handedOver(id), id);
+    assert.doesNotMatch(String(job.if ?? ""), /e2e-images/, id);
     assert.ok(needsOf(job).includes(FORK_SIGNAL_JOB), id);
     assert.doesNotMatch(
       JSON.stringify(job.env ?? {}),
@@ -979,9 +997,21 @@ test("a fork pull request and a merge group not proved fork-free never log in to
     const bake = job.steps.findIndex((step) => step.name === bakeName);
     assert.ok(at < bake, id);
     assert.equal(job.steps[bake].if, undefined, id);
+    // A leg's bake step also gets the images job's result and the job token
+    // for `gh run download`; the images job's step gets its matrix entry.
     assert.deepEqual(
       job.steps[bake].env,
-      { DOCKER_CONFIG: PRIVATE_CONFIG },
+      handedOver(id)
+        ? {
+            DOCKER_CONFIG: PRIVATE_CONFIG,
+            E2E_IMAGES: "${{ needs.e2e-images.result }}",
+            GH_TOKEN: "${{ github.token }}",
+          }
+        : {
+            DOCKER_CONFIG: PRIVATE_CONFIG,
+            BAKE_SET: "${{ matrix.set }}",
+            TARGET: "${{ matrix.target }}",
+          },
       id,
     );
     assert.ok(
