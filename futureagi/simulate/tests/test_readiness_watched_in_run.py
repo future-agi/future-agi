@@ -85,7 +85,7 @@ def test_unreachable_tools_without_a_certification_still_block():
 
 def test_a_watched_name_never_excuses_a_service_entry_with_no_service():
     documents = _documents(
-        [_entry("refund", mode="service", endpoint="refunds", service="")],
+        [_entry("refund", mode="service", endpoint="", service="")],
         _certification(("refund", "unreachable", "runtime_only")),
     )
     finding = _finding(documents)

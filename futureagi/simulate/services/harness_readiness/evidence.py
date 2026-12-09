@@ -31,6 +31,7 @@ from simulate.models import (
     HostedHarnessReceipt,
 )
 from simulate.models.harness_versioning import ArchiveLayout
+from simulate.selectors.environment_documents import recorded_contract, version_contract
 from simulate.selectors.runs import validation_jobs
 from simulate.services.harness_readiness.catalogue import (
     EvidenceCheck,
@@ -301,7 +302,9 @@ def _items(document: Any, name: str) -> list[Mapping[str, Any]]:
 def _build_certification(
     environment_version: HarnessEnvironmentVersion,
 ) -> Mapping[str, Any] | None:
-    for output in (environment_version.documents or {}).get("stage_outputs") or []:
+    for output in reversed(
+        list((environment_version.documents or {}).get("stage_outputs") or [])
+    ):
         if isinstance(output, Mapping) and output.get("kind") == "certification":
             data = output.get("data")
             return data if isinstance(data, Mapping) else None
@@ -968,8 +971,22 @@ def recent_runs(pairing: Pairing) -> list[Any]:
 
 
 def contract_of(pairing: Pairing) -> Mapping[str, Any]:
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    return contract if isinstance(contract, Mapping) else {}
+    """The contract the pairing's environment version actually runs with."""
+    environment = getattr(pairing, "environment", None)
+    version = getattr(pairing, "environment_version", None)
+    if (
+        isinstance(environment, HostedHarnessJob)
+        and getattr(version, "id", None) is not None
+    ):
+        runtime = getattr(pairing, "runtime", None)
+        suite_version = getattr(pairing, "suite_version", None)
+        key = (
+            assembly.bundle_key(runtime, version, suite_version)
+            if runtime is not None and suite_version is not None
+            else None
+        )
+        return version_contract(environment, version, key=key)
+    return recorded_contract(getattr(version, "documents", None))
 
 
 def _continuity(runs: list[Any]) -> Reading:
@@ -996,22 +1013,24 @@ def _continuity(runs: list[Any]) -> Reading:
     )
 
 
-def _is_voice_pairing(pairing: Pairing) -> bool:
-    contract_modality = str(contract_of(pairing).get("modality") or "").strip().lower()
+def _is_voice_pairing(
+    pairing: Pairing, *, contract: Mapping[str, Any] | None = None
+) -> bool:
+    resolved = contract_of(pairing) if contract is None else contract
+    contract_modality = str(resolved.get("modality") or "").strip().lower()
     if contract_modality:
         return contract_modality == "voice"
 
     from simulate.services.harness_environment import _VOICE_CONNECTORS
 
-    runtime_payload = (
-        pairing.runtime.agent_payload
-        if pairing.runtime is not None
-        and isinstance(pairing.runtime.agent_payload, Mapping)
-        else {}
-    )
+    runtime = getattr(pairing, "runtime", None)
+    runtime_payload = getattr(runtime, "agent_payload", None)
+    runtime_payload = runtime_payload if isinstance(runtime_payload, Mapping) else {}
+    environment = getattr(pairing, "environment", None)
+    environment_payload = getattr(environment, "payload", None)
     environment_agent = (
-        (pairing.environment.payload or {}).get("agent")
-        if isinstance(pairing.environment.payload, Mapping)
+        environment_payload.get("agent")
+        if isinstance(environment_payload, Mapping)
         else None
     )
     connector = (
@@ -1030,11 +1049,13 @@ def _is_voice_pairing(pairing: Pairing) -> bool:
     return connector in _VOICE_CONNECTORS
 
 
-def _streaming(pairing: Pairing) -> Reading:
-    contract = contract_of(pairing)
+def _streaming(
+    pairing: Pairing, *, contract: Mapping[str, Any] | None = None
+) -> Reading:
+    contract = contract_of(pairing) if contract is None else contract
     interface = (contract.get("runtime") or {}).get("interface") or {}
     kind = str(interface.get("kind") or "") if isinstance(interface, Mapping) else ""
-    if _is_voice_pairing(pairing):
+    if _is_voice_pairing(pairing, contract=contract):
         return Reading(
             "not_applicable",
             "voice_call",
@@ -1061,8 +1082,13 @@ def _streaming(pairing: Pairing) -> Reading:
     )
 
 
-def _audio(pairing: Pairing, runs: list[Any]) -> Reading:
-    if not _is_voice_pairing(pairing):
+def _audio(
+    pairing: Pairing,
+    runs: list[Any],
+    *,
+    contract: Mapping[str, Any] | None = None,
+) -> Reading:
+    if not _is_voice_pairing(pairing, contract=contract):
         return Reading(
             "not_applicable", "not_voice", "A chat connection carries no audio"
         )
@@ -1166,10 +1192,11 @@ def hidden_material(certificate: Mapping[str, Any]) -> Reading:
 def observed(pairing: Pairing, runs: list[Any]) -> dict[str, Reading]:
     """What this agent's ``runs`` on this environment version show for the rows no check
     measures; they hold no case and never lower the answer."""
+    contract = contract_of(pairing)
     return {
         "continuity": _continuity(runs),
-        "streaming": _streaming(pairing),
-        "audio": _audio(pairing, runs),
+        "streaming": _streaming(pairing, contract=contract),
+        "audio": _audio(pairing, runs, contract=contract),
         "files": Reading(
             "not_run",
             "files_not_recorded",
@@ -1178,5 +1205,5 @@ def observed(pairing: Pairing, runs: list[Any]) -> dict[str, Reading]:
         ),
         "resume": _resume(runs),
         "cost": _cost(runs),
-        "children": children(contract_of(pairing).get("workers"), runs),
+        "children": children(contract.get("workers"), runs),
     }
