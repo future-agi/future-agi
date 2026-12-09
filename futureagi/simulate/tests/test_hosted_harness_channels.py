@@ -1302,6 +1302,7 @@ def test_registering_attempt_supersedes_old_capability(organization, settings):
     assert second.document["endpoints"]["events"].endswith("/events/")
     assert second.document["endpoints"]["ingress"].endswith("/ingress/")
     job.refresh_from_db()
+    assert job.credentials_revoked_through == 0
     assert (second.attempt.expires_at - job.deadline_at).total_seconds() == 420
     assert job.current_stage == "queued"
     assert job.failure is None
@@ -1391,8 +1392,9 @@ def test_attempt_can_mint_bounded_signed_ingress_url(organization, settings):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("closed_by", ["cleanup", "cutoff"])
 def test_e2b_ingress_relays_provider_traffic_without_exposing_access_header(
-    organization, settings
+    organization, settings, closed_by
 ):
     settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
     job, _ = create_hosted_job(
@@ -1453,11 +1455,17 @@ def test_e2b_ingress_relays_provider_traffic_without_exposing_access_header(
     assert relay.call_args.kwargs["allow_redirects"] is False
     assert provider.get.call_args.args == ("e2b-sandbox-id",)
 
-    capability.attempt.refresh_from_db()
-    capability.attempt.cleanup_verified_at = django_timezone.now()
-    capability.attempt.save(update_fields=["cleanup_verified_at", "updated_at"])
-    closed = client.get(callback_path)
+    if closed_by == "cleanup":
+        capability.attempt.cleanup_verified_at = django_timezone.now()
+        capability.attempt.save(update_fields=["cleanup_verified_at", "updated_at"])
+    else:
+        job.credentials_revoked_through = capability.attempt.attempt_number
+        job.save(update_fields=["credentials_revoked_through"])
+    with patch("simulate.services.hosted_harness_ingress.requests.request") as forward:
+        closed = client.get(callback_path)
     assert closed.status_code == 410, closed.content
+    assert closed.json()["error"] == "ingress_closed"
+    forward.assert_not_called()
 
 
 @pytest.mark.django_db

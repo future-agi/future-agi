@@ -37,9 +37,11 @@ from simulate.models import (
 from simulate.models.chat_message import ChatMessageModel
 from simulate.services.call_provider import record_harness_target
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
+from simulate.services.harness_workers import attempt_reset, reset_token
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _resolve_scenario_modality,
+    attempt_displaced,
     canonical_digest,
     canonical_json_bytes,
     update_execution_counts,
@@ -192,12 +194,7 @@ def ingest_event_batch(
     )
     rejected: list[dict[str, Any]] = []
     with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
+        attempt = lock_current_attempt(attempt)
         for event in events:
             rejection = _validate_event(attempt, event)
             if rejection:
@@ -252,12 +249,7 @@ def ingest_result_receipt(
     if body.get("call") is not None:
         receipt_call_times(body["call"])
     with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
+        attempt = lock_current_attempt(attempt)
         execution = (
             HostedHarnessExecution.no_workspace_objects.select_related(
                 "source_scenario", "call_execution"
@@ -405,15 +397,8 @@ def ingest_artifact(
             "size_mismatch", "artifact size must be non-negative", status_code=422
         )
     with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
+        attempt = lock_current_attempt(attempt)
+        job = attempt.job
         if kind not in _ALLOWED_ARTIFACTS[job.artifact_level]:
             raise HostedHarnessError(
                 "artifact_level_forbidden",
@@ -486,9 +471,7 @@ def ingest_artifact(
 
     budget_exceeded = False
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
-        )
+        job = lock_current_attempt(attempt).job
         try:
             artifact = HostedHarnessArtifact.no_workspace_objects.create(
                 job=job,
@@ -553,12 +536,7 @@ def ingest_manifest(
         )
     _assert_body_binding(attempt, body)
     with transaction.atomic():
-        attempt = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(id=attempt.id)
-        )
-        _assert_current_attempt(attempt)
+        attempt = lock_current_attempt(attempt)
         if not attempt.terminal_event_received:
             raise HostedHarnessError(
                 "terminal_event_required",
@@ -934,8 +912,19 @@ def _assert_body_binding(attempt: HostedHarnessAttempt, body: dict[str, Any]) ->
         )
 
 
+def lock_current_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt:
+    """Read the writable attempt and its job inside the caller's transaction."""
+    current: HostedHarnessAttempt = (
+        HostedHarnessAttempt.no_workspace_objects.select_for_update()
+        .select_related("job")
+        .get(pk=attempt.pk)
+    )
+    _assert_current_attempt(current)
+    return current
+
+
 def _assert_current_attempt(attempt: HostedHarnessAttempt) -> None:
-    if attempt.attempt_number < attempt.job.current_attempt_number:
+    if attempt_displaced(attempt, attempt.job):
         raise HostedHarnessError(
             "attempt_superseded", "attempt has been superseded", status_code=409
         )
@@ -1294,13 +1283,24 @@ def _apply_receipt_to_call(
     if resolved_modality == CallExecution.SimulationCallType.VOICE:
         _ensure_run_agent_is_voice(job)
     # Every trial that ended, however it ended: a worker's end state is what the trial's ending made it.
-    finished_id = call.id
-    transaction.on_commit(lambda: dispatch_worker_read(finished_id), robust=True)
+    call_id = call.id
+    expected_reset = None
+    if transaction.get_connection().in_atomic_block:
+        # The receipt's write holds the call lock until commit. Bind deferred work here.
+        expected_reset = reset_token(attempt_reset(call_id))
+        transaction.on_commit(
+            lambda: dispatch_worker_read(call_id, attempt=expected_reset), robust=True
+        )
+    else:
+        # In autocommit mode on_commit runs inline; the worker binds its read immediately.
+        transaction.on_commit(lambda: dispatch_worker_read(call_id), robust=True)
     if call.status == CallExecution.CallStatus.COMPLETED:
-        call_id = call.id
         run_test_id = getattr(call.test_execution, "run_test_id", None)
         transaction.on_commit(
-            lambda: _dispatch_csat_once(CallExecution.objects.get(id=call_id))
+            lambda: _dispatch_csat_once(
+                CallExecution.objects.using("default").get(id=call_id),
+                expected_reset=expected_reset,
+            )
         )
         # A hosted receipt never travels the SDK result path, so dispatch here, after commit.
         lookup_failed = False
@@ -1328,8 +1328,9 @@ def _apply_receipt_to_call(
         if selected or tool_on:
             transaction.on_commit(
                 lambda: _dispatch_evaluations_once(
-                    CallExecution.objects.get(id=call_id),
+                    CallExecution.objects.using("default").get(id=call_id),
                     eval_config_ids=selected,  # [] stays [], never None
+                    expected_reset=expected_reset,
                 )
             )
         else:
@@ -1345,7 +1346,9 @@ def _apply_receipt_to_call(
                 return True
 
             transaction.on_commit(
-                lambda: locked_call_metadata_update(call_id, _mark_eval_side),
+                lambda: locked_call_metadata_update(
+                    call_id, _mark_eval_side, expected_reset=expected_reset
+                ),
                 robust=True,
             )
 

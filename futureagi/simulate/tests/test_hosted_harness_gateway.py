@@ -6351,6 +6351,8 @@ def test_a_result_landing_after_cleanup_keeps_its_call_out_of_the_retry(
     assert gateway.reconcile_completed(first).state == (
         HostedHarnessJob.State.RETRY_WAIT
     )
+    first.job.refresh_from_db()
+    assert first.job.credentials_revoked_through == 0
     # Cleanup found no result in, so the retry was to run both calls.
     assert _dispatched(first.job) == ["scenario-1:0", "scenario-2:0"]
     # The first call's result lands after cleanup, before the retry registers.

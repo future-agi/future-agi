@@ -24,23 +24,13 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_ingestion import _backfill_missing_receipts
 from simulate.services.scoring_status import settle_run
-
-# The in-run re-run's fixtures: a finished two-call Run, its calls, and the workflow mocks.
-from simulate.tests.test_rerun_calls_in_run import (  # noqa: F401
+from simulate.tests.test_rerun_calls_in_run import (  # noqa: F401 - in-run re-run fixtures
+    CALL,
+    _receipt_closes_on_rerun,
     calls,
     finished_run,
     workflow,
 )
-
-# The summary ALK reports for a call that ran.
-CALL = {
-    "started_at": "2026-11-04T09:00:00.000Z",
-    "ended_at": "2026-11-04T09:00:15.000Z",
-    "duration_ms": 15000,
-    "turns": 4,
-    "transcript_artifact": None,
-    "recording_artifacts": [],
-}
 
 
 def _result(run, call, *, status="passed", body=None):
@@ -112,15 +102,20 @@ def test_resume_runs_only_the_calls_that_did_not_finish(
     finished, unfinished = calls
     _, start = workflow
 
-    response = _resume(auth_client, interrupted_run)
+    with _receipt_closes_on_rerun(interrupted_run, unfinished):
+        response = _resume(auth_client, interrupted_run)
+        assert response.status_code == 202, response.content
 
-    assert response.status_code == 202, response.content
     assert response.json()["successful_reruns"] == [str(unfinished.id)]
     assert _status(finished) == CallExecution.CallStatus.COMPLETED
     assert _status(unfinished) == CallExecution.CallStatus.PENDING
     interrupted_run.refresh_from_db()
     # The same Run, queued again, scoped to the one unfinished call.
     assert interrupted_run.state == HostedHarnessJob.State.QUEUED
+    assert interrupted_run.credentials_revoked_through == 1
+    assert not HostedHarnessReceipt.no_workspace_objects.filter(
+        job=interrupted_run, execution__call_execution=unfinished
+    ).exists()
     keys = interrupted_run.payload["metadata"][RERUN_EXECUTION_KEYS]
     assert keys == [
         HostedHarnessExecution.no_workspace_objects.get(

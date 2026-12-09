@@ -94,6 +94,7 @@ from simulate.services.hosted_harness import (
     LaunchStopped,
     NothingToLaunch,
     activate_attempt_capability,
+    attempt_displaced,
     build_lost,
     current_run_receipts,
     design_ignored,
@@ -734,6 +735,14 @@ def _lock_job_and_attempt(attempt: HostedHarnessAttempt) -> HostedHarnessAttempt
         id=current.job_id
     )
     return current
+
+
+def _publication_job(attempt: HostedHarnessAttempt) -> HostedHarnessJob | None:
+    """Return the job a poll can publish to in the caller's transaction."""
+    job: HostedHarnessJob = (
+        HostedHarnessJob.no_workspace_objects.select_for_update().get(pk=attempt.job_id)
+    )
+    return None if attempt_displaced(attempt, job) else job
 
 
 def _superseded(attempt: HostedHarnessAttempt) -> bool:
@@ -6608,21 +6617,30 @@ class HostedHarnessGateway:
                 if packed.exit_code:
                     raise RuntimeError(str(packed.result or "authoring pack failed"))
                 body = sandbox.fs.download_file("/tmp/authoring-rerun.tar.gz", 300)
-                freeze_authoring_archive(
-                    job,
-                    body,
-                    extending=bool(metadata.get("scenario_extend")),
-                    proved_since=getattr(attempt, "created_at", None),
-                )
-                job.refresh_from_db()
-                store_build_contract(job, archive=body)
+                with transaction.atomic():
+                    locked = _publication_job(attempt)
+                    if locked is None:
+                        return
+                    freeze_authoring_archive(
+                        locked,
+                        body,
+                        extending=bool(metadata.get("scenario_extend")),
+                        proved_since=getattr(attempt, "created_at", None),
+                    )
+                    locked.refresh_from_db()
+                    store_build_contract(locked, archive=body)
+                job = locked
             except Exception:  # noqa: BLE001 - retry on the next poll; do not abort calls
                 logger.exception(
                     "could not freeze unified authoring snapshot job=%s attempt=%s",
                     job.id,
                     attempt.id,
                 )
-                _note_freeze_failure(job, attempt_number)
+                with transaction.atomic():
+                    locked = _publication_job(attempt)
+                    if locked is None:
+                        return
+                    _note_freeze_failure(locked, attempt_number)
                 job.refresh_from_db()
         outputs = authoring_stage_outputs(
             contract,
@@ -6645,13 +6663,17 @@ class HostedHarnessGateway:
             from simulate.services.harness_scenarios import index_scenarios
 
             try:
-                index_scenarios(
-                    job,
-                    scenarios,
-                    prune=authoring_complete
-                    or isinstance(invariants, dict)
-                    or isinstance(certified, dict),
-                )
+                with transaction.atomic():
+                    locked = _publication_job(attempt)
+                    if locked is None:
+                        return
+                    index_scenarios(
+                        locked,
+                        scenarios,
+                        prune=authoring_complete
+                        or isinstance(invariants, dict)
+                        or isinstance(certified, dict),
+                    )
             except Exception:  # noqa: BLE001 - indexing must never stop a run
                 logger.exception("could not index authored scenarios job=%s", job.id)
         stage = "understanding_agent"
@@ -6674,41 +6696,48 @@ class HostedHarnessGateway:
         HostedHarnessGateway._sync_adjustment_progress(job, sandbox)
         if not outputs:
             return
-        # Once the guest event channel advances into runtime stages it is authoritative.
-        if job.current_stage in {
-            "queued",
-            "admitted",
-            "acquiring_source",
-            "understanding_agent",
-            "generating_environment",
-            "generating_scenarios",
-        }:
-            job.current_stage = stage
-        # Authoring archives use per-scenario files rather than a top-level
-        # scenarios.json.  ``freeze_authoring_archive`` has already materialized
-        # that snapshot, so a later heartbeat must enrich the visible stages
-        # instead of deleting stages whose source file is not present here.
-        previous_stage = job.current_stage
-        previous_outputs = job.stage_outputs
-        merged = {
-            item.get("kind"): item
-            for item in (job.stage_outputs or [])
-            if isinstance(item, dict) and item.get("kind")
-        }
-        merged.update({item["kind"]: item for item in outputs})
-        order = {"contract": 0, "environment": 1, "scenarios": 2}
-        job.stage_outputs = sorted(
-            merged.values(), key=lambda item: order.get(item.get("kind"), 99)
-        )
-        update_fields = ["current_stage", "stage_outputs", "updated_at"]
-        # This runs on every poll tick and re-reads the same files, so the common
-        # case is that nothing moved. Only a real change counts as the
-        # environment being updated; otherwise the list would report a fresh
-        # timestamp every fifteen seconds for a run sitting still.
-        if job.current_stage != previous_stage or job.stage_outputs != previous_outputs:
-            job.content_updated_at = timezone.now()
-            update_fields.append("content_updated_at")
-        job.save(update_fields=update_fields)
+        with transaction.atomic():
+            locked = _publication_job(attempt)
+            if locked is None:
+                return
+            # Once the guest advances into runtime stages its events are authoritative.
+            if locked.current_stage in {
+                "queued",
+                "admitted",
+                "acquiring_source",
+                "understanding_agent",
+                "generating_environment",
+                "generating_scenarios",
+            }:
+                locked.current_stage = stage
+            # Authoring archives use per-scenario files rather than a top-level
+            # scenarios.json.  ``freeze_authoring_archive`` has already materialized
+            # that snapshot, so a later heartbeat must enrich the visible stages
+            # instead of deleting stages whose source file is not present here.
+            previous_stage = locked.current_stage
+            previous_outputs = locked.stage_outputs
+            merged = {
+                item.get("kind"): item
+                for item in (locked.stage_outputs or [])
+                if isinstance(item, dict) and item.get("kind")
+            }
+            merged.update({item["kind"]: item for item in outputs})
+            order = {"contract": 0, "environment": 1, "scenarios": 2}
+            locked.stage_outputs = sorted(
+                merged.values(), key=lambda item: order.get(item.get("kind"), 99)
+            )
+            update_fields = ["current_stage", "stage_outputs", "updated_at"]
+            # This runs on every poll tick and re-reads the same files, so the common
+            # case is that nothing moved. Only a real change counts as the
+            # environment being updated; otherwise the list would report a fresh
+            # timestamp every fifteen seconds for a run sitting still.
+            if (
+                locked.current_stage != previous_stage
+                or locked.stage_outputs != previous_outputs
+            ):
+                locked.content_updated_at = timezone.now()
+                update_fields.append("content_updated_at")
+            locked.save(update_fields=update_fields)
 
     @staticmethod
     def _sync_adjustment_progress(job: HostedHarnessJob, sandbox) -> None:

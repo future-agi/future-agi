@@ -117,11 +117,10 @@ process's environment or argv.
   `job_id`/`attempt_id`/`attempt_number` disagrees → `403
   attempt_mismatch`.
 - **Supersession:** `attempt_number` (1-based, monotonic per job) appears
-  here and on every event and receipt; ingestion rejects writes from
-  below the job's high-water number (`409 attempt_superseded`), which
-  advances when the gateway registers the next attempt — so a fenced
-  attempt's in-flight requests cannot land after registration of its
-  successor.
+  here and on every event and receipt. A hosted rerun accepts call and
+  scenario events only from its own attempt. Once the rerun is queued,
+  writes from earlier attempts receive `409 attempt_superseded`, including
+  while the next attempt is waiting to register.
 
 **Scenario pre-allocation under hosted:** the guest performs the
 provision call (Scenario Generation Contract §3) and the
@@ -285,7 +284,8 @@ resolves. The failed first try is recorded by `scenario_retried` /
 - **Idempotency:** keyed `(job_id, scenario_key)`. Same key + digest →
   `200` duplicate. Same key, same attempt, different digest → `409
   receipt_conflict` (platform keeps the first; guest logs, no retry).
-  Higher `attempt_number` supersedes; lower → `409 attempt_superseded`.
+  These receipt rules apply to the current attempt. Once a rerun is queued,
+  an earlier attempt's receipt receives `409 attempt_superseded`.
 - `status`: `passed` (all sub-goals held) / `failed` (≥1 not held — an
   agent result) / `errored` (no verdict; `failure` set — the code table
   lives in the world-handle contract) / `skipped` (never ran).

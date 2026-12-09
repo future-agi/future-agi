@@ -362,17 +362,28 @@ def recorded_worker_names(metadata: Mapping[str, Any] | None) -> dict[str, str]:
     }
 
 
-def attempt_reset(call_execution_id: UUID | str) -> datetime | None:
-    """When the call was last reset for a rerun of the call itself; None when it never was."""
-    return (
-        CallExecutionSnapshot.objects.filter(
-            call_execution_id=UUID(str(call_execution_id)),
-            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+def attempt_reset(
+    call_execution_id: UUID | str, *, non_hosted_only: bool = False
+) -> datetime | None:
+    """The latest call-and-eval reset. A tokenless worker read may bind only to a non-hosted reset."""
+    snapshots = CallExecutionSnapshot.objects.using("default").filter(
+        call_execution_id=UUID(str(call_execution_id)),
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+    )
+    if non_hosted_only:
+        snapshots = snapshots.filter(
+            call_execution__test_execution__hosted_harness_job__isnull=True
         )
-        .order_by("-snapshot_timestamp")
+    return (
+        snapshots.order_by("-snapshot_timestamp")
         .values_list("snapshot_timestamp", flat=True)
         .first()
     )
+
+
+def reset_token(reset: datetime | None) -> str:
+    """Identify the first attempt by an empty string and a rerun by its snapshot time."""
+    return reset.isoformat() if reset is not None else ""
 
 
 def _epoch(at: datetime) -> float:

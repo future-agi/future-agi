@@ -22,7 +22,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 
 from simulate.models import HostedHarnessAttempt
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, attempt_displaced
 from simulate.services.sandbox_relay import (
     HOP_BY_HOP_HEADERS,
     MAX_REQUEST_BYTES,
@@ -154,13 +154,18 @@ def _grant_from_token(token: str) -> IngressGrant:
 
 def _active_attempt(grant: IngressGrant) -> HostedHarnessAttempt:
     try:
-        attempt = HostedHarnessAttempt.no_workspace_objects.get(id=grant.attempt_id)
+        attempt: HostedHarnessAttempt = (
+            HostedHarnessAttempt.no_workspace_objects.using("default")
+            .select_related("job")
+            .get(id=grant.attempt_id)
+        )
     except HostedHarnessAttempt.DoesNotExist as exc:
         raise HostedHarnessError(
             "ingress_not_found", "the hosted callback URL is invalid", status_code=404
         ) from exc
     if (
         attempt.state in _CLOSED_STATES
+        or attempt_displaced(attempt, attempt.job)
         or attempt.cleanup_verified_at is not None
         or timezone.now() >= attempt.expires_at
     ):
