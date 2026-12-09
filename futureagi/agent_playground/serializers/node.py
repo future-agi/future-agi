@@ -412,6 +412,12 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         )
 
 
+def _validate_config_object(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise serializers.ValidationError("config must be an object")
+    return value
+
+
 class NodeWriteSerializer(serializers.Serializer):
     """Serializer for writing node data in requests."""
 
@@ -447,9 +453,7 @@ class NodeWriteSerializer(serializers.Serializer):
         return value
 
     def validate_config(self, value: Any) -> dict[str, Any]:
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("config must be an object")
-        return value
+        return _validate_config_object(value)
 
     def validate(self, attrs):
         version_status = self.context.get("version_status")
@@ -505,6 +509,7 @@ class CreateNodeSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None
     )
     position = serializers.JSONField(required=False, default=dict)
+    config = serializers.JSONField(required=False, default=dict)
     source_node_id = serializers.UUIDField(
         required=False, allow_null=True, default=None
     )
@@ -525,6 +530,9 @@ class CreateNodeSerializer(serializers.Serializer):
                 "Node name cannot contain reserved characters: . [ ] { }"
             )
         return value
+
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        return _validate_config_object(value)
 
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""
@@ -559,6 +567,7 @@ class UpdateNodeSerializer(serializers.Serializer):
 
     name = serializers.CharField(required=False, max_length=255)
     position = serializers.JSONField(required=False)
+    config = serializers.JSONField(required=False)
     prompt_template = PromptTemplateDataSerializer(required=False, allow_null=True)
     ref_graph_version_id = serializers.UUIDField(required=False, allow_null=True)
     input_mappings = InputMappingSerializer(
@@ -578,6 +587,9 @@ class UpdateNodeSerializer(serializers.Serializer):
                 "Node name cannot contain reserved characters: . [ ] { }"
             )
         return value
+
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        return _validate_config_object(value)
 
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""

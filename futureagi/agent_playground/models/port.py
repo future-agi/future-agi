@@ -1,4 +1,6 @@
 import uuid
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -62,6 +64,23 @@ class Port(BaseModel):
         ]
         indexes = [models.Index(fields=["node", "direction"])]
 
+    @staticmethod
+    def duplicate_port_error(ports: Iterable[Mapping[str, Any]]) -> str | None:
+        """One node's ports checked against the unique key/display_name constraints."""
+        seen_keys: set[str] = set()
+        seen_display_names: set[str] = set()
+        for port in ports:
+            key = port["key"]
+            if key != "custom":
+                if key in seen_keys:
+                    return f"Duplicate port key '{key}'"
+                seen_keys.add(key)
+            display_name = port["display_name"]
+            if display_name in seen_display_names:
+                return f"Duplicate port display name '{display_name}'"
+            seen_display_names.add(display_name)
+        return None
+
     @property
     def routing_key(self) -> str:
         """Key used for data routing.
@@ -71,6 +90,11 @@ class Port(BaseModel):
         """
         return self.display_name if self.key == "custom" else self.key
 
+    def _validate_ref_port_allowed(self) -> None:
+        """ref_port is only allowed on subgraph node ports; never loads ref_port."""
+        if self.ref_port_id and self.node.type != NodeType.SUBGRAPH:
+            raise ValidationError("ref_port is only allowed on ports of subgraph nodes")
+
     def _validate_ref_port(self) -> None:
         """Validate ref_port constraints for subgraph node ports.
 
@@ -79,11 +103,9 @@ class Port(BaseModel):
         - ref_port must belong to a node in node.ref_graph_version
         - Direction must match (input→input, output→output)
         """
+        self._validate_ref_port_allowed()
         if not self.ref_port_id:
             return
-
-        if self.node.type != NodeType.SUBGRAPH:
-            raise ValidationError("ref_port is only allowed on ports of subgraph nodes")
 
         if not self.node.ref_graph_version_id:
             raise ValidationError(

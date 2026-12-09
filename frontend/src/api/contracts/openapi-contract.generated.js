@@ -77133,6 +77133,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           default: {},
         },
+        config: {
+          title: "Config",
+          type: "object",
+          default: {},
+        },
         source_node_id: {
           title: "Source node id",
           type: "string",
@@ -120957,6 +120962,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         position: {
           title: "Position",
+          type: "object",
+        },
+        config: {
+          title: "Config",
           type: "object",
         },
         prompt_template: {

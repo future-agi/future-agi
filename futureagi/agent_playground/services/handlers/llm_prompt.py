@@ -23,6 +23,8 @@ class LLMPromptHandler(NodePortHandler):
     messages, and output ports from FE data or a default 'response' port.
     """
 
+    accepts_prompt_template = True
+
     def handle(
         self,
         node: Node,

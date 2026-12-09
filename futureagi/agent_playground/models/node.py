@@ -1,4 +1,6 @@
+import copy
 import uuid
+from typing import Any
 
 import jsonschema
 from django.core.exceptions import ValidationError
@@ -12,6 +14,54 @@ from agent_playground.models.choices import (
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node_template import NodeTemplate
 from tfc.utils.base_model import BaseModel
+
+# Keywords whose dict value maps names to subschemas (keep the names).
+_SCHEMA_NAME_MAPS = frozenset(
+    {
+        "properties",
+        "patternProperties",
+        "definitions",
+        "$defs",
+        "dependencies",
+        "dependentSchemas",
+    }
+)
+# Keywords whose value is literal data or combinator/conditional logic
+# (stripping `required` inside combinators changes their semantics).
+_SCHEMA_OPAQUE = frozenset(
+    {
+        "const",
+        "enum",
+        "default",
+        "examples",
+        "oneOf",
+        "anyOf",
+        "allOf",
+        "not",
+        "if",
+        "then",
+        "else",
+    }
+)
+
+
+def _strip_required(schema: Any) -> Any:
+    """Copy of a JSON Schema with `required` stripped outside combinators."""
+    if isinstance(schema, list):
+        return [_strip_required(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    stripped: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "required":
+            continue
+        if key in _SCHEMA_OPAQUE:
+            stripped[key] = copy.deepcopy(value)
+        elif key in _SCHEMA_NAME_MAPS and isinstance(value, dict):
+            stripped[key] = {name: _strip_required(sub) for name, sub in value.items()}
+        else:
+            stripped[key] = _strip_required(value)
+    return stripped
 
 
 class Node(BaseModel):
@@ -107,12 +157,14 @@ class Node(BaseModel):
         if self.ref_graph_version:
             raise ValidationError("Atomic nodes cannot have ref_graph_version")
 
-    def _validate_config_schema(self) -> None:
+    def _validate_config_schema(self, partial: bool = False) -> None:
         """
         Validate config against node_template's config_schema for atomic nodes.
 
         Atomic nodes must have a valid config schema.
         Skipped when a PromptTemplateNode exists (config lives in PTV snapshot).
+        partial=True (draft writes) checks shape only: `required` is ignored
+        outside combinator/conditional keywords.
         """
         if self.type != NodeType.ATOMIC or not self.node_template:
             return
@@ -122,12 +174,13 @@ class Node(BaseModel):
 
             if PromptTemplateNode.no_workspace_objects.filter(node_id=self.pk).exists():
                 return
+        schema = self.node_template.config_schema
+        if partial:
+            schema = _strip_required(schema)
         try:
-            jsonschema.validate(
-                instance=self.config, schema=self.node_template.config_schema
-            )
+            jsonschema.validate(instance=self.config, schema=schema)
         except jsonschema.ValidationError as e:
-            raise ValidationError(f"Invalid config: {e.message}")
+            raise ValidationError(f"Invalid config: {e.message}") from e
 
     def _validate_subgraph_node_config(self) -> None:
         """

@@ -2111,6 +2111,8 @@ export const CreateNodeApiType = {
 
 export type CreateNodeApiPosition = { [key: string]: unknown };
 
+export type CreateNodeApiConfig = { [key: string]: unknown };
+
 /**
  * Type of content item
  */
@@ -2272,6 +2274,7 @@ export interface CreateNodeApi {
   node_template_id?: string;
   ref_graph_version_id?: string;
   position?: CreateNodeApiPosition;
+  config?: CreateNodeApiConfig;
   source_node_id?: string;
   prompt_template?: PromptTemplateDataApi;
   ports?: PortCreateApi[];
@@ -2364,6 +2367,8 @@ export interface NodeReadApi {
 
 export type UpdateNodeApiPosition = { [key: string]: unknown };
 
+export type UpdateNodeApiConfig = { [key: string]: unknown };
+
 export interface UpdateNodeApi {
   /**
    * @minLength 1
@@ -2371,6 +2376,7 @@ export interface UpdateNodeApi {
    */
   name?: string;
   position?: UpdateNodeApiPosition;
+  config?: UpdateNodeApiConfig;
   prompt_template?: PromptTemplateDataApi;
   ref_graph_version_id?: string;
   /** List of input mappings from port display_name to source reference */

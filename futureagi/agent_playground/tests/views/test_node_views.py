@@ -22,6 +22,7 @@ from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
+from agent_playground.models.prompt_template_node import PromptTemplateNode
 
 # ── helpers ────────────────────────────────────────────────────────────
 
@@ -401,6 +402,117 @@ class TestCreateNodeAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "input_mappings" in response.data.get("result", {})
 
+    def test_create_node_with_valid_config(
+        self, authenticated_client, graph, graph_version, node_template
+    ):
+        url = _node_create_url(graph, graph_version)
+        payload = {
+            "id": str(uuid.uuid4()),
+            "type": "atomic",
+            "name": "Valid Config Node",
+            "node_template_id": str(node_template.id),
+            "config": {"param1": "a"},
+        }
+        response = authenticated_client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data["result"]["config"] == {"param1": "a"}
+
+    def test_create_node_with_invalid_config_returns_400(
+        self, authenticated_client, graph, graph_version, node_template
+    ):
+        node_id = str(uuid.uuid4())
+        url = _node_create_url(graph, graph_version)
+        payload = {
+            "id": node_id,
+            "type": "atomic",
+            "name": "Invalid Config Node",
+            "node_template_id": str(node_template.id),
+            "config": {"param1": 5},
+        }
+        response = authenticated_client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Invalid config" in str(response.data)
+        assert not Node.no_workspace_objects.filter(id=node_id).exists()
+
+    def test_create_subgraph_node_with_config_returns_400(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        active_referenced_graph_version,
+    ):
+        url = _node_create_url(graph, graph_version)
+        payload = {
+            "id": str(uuid.uuid4()),
+            "type": "subgraph",
+            "name": "Subgraph With Config",
+            "ref_graph_version_id": str(active_referenced_graph_version.id),
+            "config": {"a": 1},
+        }
+        response = authenticated_client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "config" in str(response.data)
+
+    def test_create_llm_node_with_ref_port_id_returns_400(
+        self, authenticated_client, graph, graph_version, llm_node_template, output_port
+    ):
+        node_id = str(uuid.uuid4())
+        payload = {
+            "id": node_id,
+            "type": "atomic",
+            "name": "LLM Ref Port",
+            "node_template_id": str(llm_node_template.id),
+            "ports": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "key": "response",
+                    "display_name": "response",
+                    "direction": "output",
+                    "ref_port_id": str(output_port.id),
+                }
+            ],
+        }
+        response = authenticated_client.post(
+            _node_create_url(graph, graph_version), payload, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "only allowed on ports of subgraph nodes" in str(response.data)
+        assert not Node.no_workspace_objects.filter(id=node_id).exists()
+
+    def test_create_node_with_non_object_config_returns_400(
+        self, authenticated_client, graph, graph_version, node_template
+    ):
+        url = _node_create_url(graph, graph_version)
+        payload = {
+            "id": str(uuid.uuid4()),
+            "type": "atomic",
+            "name": "List Config Node",
+            "node_template_id": str(node_template.id),
+            "config": [1],
+        }
+        response = authenticated_client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_create_node_with_required_schema_and_empty_config_returns_201(
+        self, authenticated_client, graph, graph_version, required_config_template
+    ):
+        url = _node_create_url(graph, graph_version)
+        payload = {
+            "id": str(uuid.uuid4()),
+            "type": "atomic",
+            "name": "Required Schema Draft",
+            "node_template_id": str(required_config_template.id),
+            "config": {},
+        }
+        response = authenticated_client.post(url, payload, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+
 
 # =====================================================================
 # RETRIEVE NODE
@@ -565,14 +677,11 @@ class TestUpdateNodeAPI:
         graph,
         graph_version,
         node,
-        llm_node_template,
         prompt_template,
         draft_prompt_version,
         prompt_template_node,
     ):
-        # Re-point node to llm_node_template and PTN to draft version
-        node.node_template = llm_node_template
-        node.save(skip_validation=True)
+        # Re-point PTN to draft version
         prompt_template_node.prompt_version = draft_prompt_version
         prompt_template_node.save()
 
@@ -817,7 +926,7 @@ class TestUpdateNodeAPI:
             "ports": [
                 {
                     "id": str(uuid.uuid4()),
-                    "key": "new_output",
+                    "key": "output1",
                     "display_name": "New Output",
                     "direction": PortDirection.OUTPUT,
                     "data_schema": {"type": "boolean"},
@@ -853,6 +962,153 @@ class TestUpdateNodeAPI:
         assert active_inputs.first().display_name == "Input 1"  # Preserved
         assert active_outputs.count() == 1
         assert active_outputs.first().display_name == "New Output"  # Replaced
+
+    def test_patch_config_valid_returns_200(
+        self, authenticated_client, graph, graph_version, node
+    ):
+        url = _node_detail_url(graph, graph_version, node.id)
+        response = authenticated_client.patch(
+            url, {"config": {"param1": "x"}}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["config"] == {"param1": "x"}
+
+    def test_patch_config_invalid_returns_400(
+        self, authenticated_client, graph, graph_version, node
+    ):
+        url = _node_detail_url(graph, graph_version, node.id)
+        response = authenticated_client.patch(
+            url, {"config": {"param1": 5}}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        node.refresh_from_db()
+        assert node.config == {}
+
+    def test_patch_prompt_template_on_non_llm_node_returns_400(
+        self, authenticated_client, graph, graph_version, node
+    ):
+        url = _node_detail_url(graph, graph_version, node.id)
+        response = authenticated_client.patch(
+            url,
+            {
+                "prompt_template": {
+                    "messages": [
+                        {
+                            "id": "msg-0",
+                            "role": "user",
+                            "content": [{"type": "text", "text": "Hi"}],
+                        }
+                    ]
+                }
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "llm_prompt" in str(response.data)
+        assert not PromptTemplateNode.no_workspace_objects.filter(node=node).exists()
+
+    @pytest.mark.parametrize(
+        "ref_port_fixture", ["foreign_org_port", "other_workspace_port"]
+    )
+    def test_patch_subgraph_ports_rejects_foreign_ref_port_id(
+        self,
+        request,
+        authenticated_client,
+        graph,
+        graph_version,
+        subgraph_node,
+        ref_port_fixture,
+    ):
+        ref_port = request.getfixturevalue(ref_port_fixture)
+        old_out = Port(
+            node=subgraph_node,
+            key="custom",
+            display_name="old_out",
+            direction=PortDirection.OUTPUT,
+        )
+        old_out.save(skip_validation=True)
+
+        new_port_id = uuid.uuid4()
+        unknown_ref_id = uuid.uuid4()
+        url = _node_detail_url(graph, graph_version, subgraph_node.id)
+
+        inaccessible_resp = authenticated_client.patch(
+            url,
+            {
+                "ports": [
+                    {
+                        "id": str(new_port_id),
+                        "key": "custom",
+                        "display_name": "x",
+                        "direction": "output",
+                        "ref_port_id": str(ref_port.id),
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert inaccessible_resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "not found" in str(inaccessible_resp.data)
+
+        unknown_resp = authenticated_client.patch(
+            url,
+            {
+                "ports": [
+                    {
+                        "id": str(new_port_id),
+                        "key": "custom",
+                        "display_name": "x",
+                        "direction": "output",
+                        "ref_port_id": str(unknown_ref_id),
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert unknown_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+        inaccessible_body = str(inaccessible_resp.data).replace(str(ref_port.id), "X")
+        unknown_body = str(unknown_resp.data).replace(str(unknown_ref_id), "X")
+        assert inaccessible_body == unknown_body
+
+        old_out.refresh_from_db()
+        assert old_out.deleted is False
+        assert not Port.no_workspace_objects.filter(id=new_port_id).exists()
+
+    def test_patch_atomic_ports_rejects_ref_port_id(
+        self, authenticated_client, graph, graph_version, node, output_port
+    ):
+        new_port_id = uuid.uuid4()
+
+        response = authenticated_client.patch(
+            _node_detail_url(graph, graph_version, node.id),
+            {
+                "ports": [
+                    {
+                        "id": str(new_port_id),
+                        "key": "output1",
+                        "display_name": "output1",
+                        "direction": "output",
+                        "ref_port_id": str(uuid.uuid4()),
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "only allowed on ports of subgraph nodes" in str(response.data)
+        output_port.refresh_from_db()
+        assert output_port.deleted is False
+        assert not Port.no_workspace_objects.filter(id=new_port_id).exists()
+        assert list(
+            Port.no_workspace_objects.filter(
+                node=node, direction=PortDirection.OUTPUT, deleted=False
+            ).values_list("id", flat=True)
+        ) == [output_port.id]
 
 
 # =====================================================================
@@ -1193,14 +1449,11 @@ class TestPromptTemplateScopeAPI:
         graph,
         graph_version,
         node,
-        llm_node_template,
         prompt_template,
         draft_prompt_version,
         other_prompt_version,
         prompt_template_node,
     ):
-        node.node_template = llm_node_template
-        node.save(skip_validation=True)
         prompt_template_node.prompt_version = draft_prompt_version
         prompt_template_node.save()
 
@@ -1448,7 +1701,7 @@ class TestUpdateNodeRefGraphVersionAPI:
                 "ports": [
                     {
                         "id": new_port_id,
-                        "key": "new_output",
+                        "key": "output1",
                         "display_name": "New Output",
                         "direction": "output",
                         "data_schema": {"type": "boolean"},
