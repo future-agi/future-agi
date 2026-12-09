@@ -1,4 +1,4 @@
-"""Database-authoritative liveness checks for SAML WebSocket sessions."""
+"""Database-authoritative liveness checks for WebSocket sign-ins."""
 
 from __future__ import annotations
 
@@ -12,6 +12,11 @@ from django.utils import timezone
 
 from accounts.models.auth_token import AuthToken
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
+from accounts.services.credential_generation import (
+    CREDENTIAL_GENERATION_SCOPE_KEY,
+    generation_is_current,
+    ordinary_sign_in_is_current,
+)
 
 security_logger = structlog.get_logger("saml2_auth.security")
 
@@ -24,9 +29,19 @@ DEFAULT_UNAVAILABLE_CLOSE_SECONDS = 60
 
 
 class SamlSocketGuard:
-    """Revalidate SAML credentials before inbound frames and periodic pushes.
+    """Revalidate sign-ins before inbound frames and pushes.
 
-    A refused credential closes the socket with 4001. A check that cannot
+    A socket opened through ``JWTAuthMiddleware`` carries the sign-in row it
+    was opened with and the user's credential generation. Every inbound frame
+    and every push reads them again, for SAML and ordinary sign-ins alike,
+    with no reuse of an earlier answer. Once an event that ends all of the
+    user's sessions has advanced the generation, or an ordinary sign-in's row
+    has been retired or its account turned off, the socket closes with 4001
+    and the consumer ends its work for that sign-in. A SAML row is checked by
+    the SAML credential check below.
+
+    SAML credentials are revalidated before inbound frames and periodic
+    pushes. A refused credential closes the socket with 4001. A check that cannot
     complete (for example a database error) refuses nothing. Before the first
     successful check, the transport is accepted and immediately closed with
     1011; no group is joined and no application frame is sent. After a prior
@@ -86,13 +101,19 @@ class SamlSocketGuard:
         return self.revoked or self.closed
 
     async def ensure_live(self, *, inbound: bool) -> bool:
-        """Return whether the socket remains usable, closing revoked sessions."""
+        """Return whether the socket remains usable, closing ended sign-ins."""
 
-        auth_scope = self.consumer.scope.get("auth_scope")
-        if auth_scope is None:
+        scope = self.consumer.scope
+        auth_scope = scope.get("auth_scope")
+        bound = CREDENTIAL_GENERATION_SCOPE_KEY in scope
+        if auth_scope is None and not bound:
             return True
         if self._is_inactive():
             return False
+        if bound and not await self._sign_in_is_current():
+            return False
+        if auth_scope is None:
+            return True
 
         now_monotonic = time.monotonic()
         interval = getattr(settings, "SAML_SOCKET_REVALIDATE_SECONDS", 30)
@@ -115,14 +136,74 @@ class SamlSocketGuard:
 
         if self._is_inactive():
             return False
-        self._validated_once = True
-        self._unavailable_since = None
-        self._cancel_window_check()
+        self._mark_checked()
         if generation == self._generation:
             self._last_validated_at = now_monotonic
         return True
 
-    async def _check_unavailable(self, error_type: str) -> None:
+    async def ensure_session(self, *, connecting: bool = False) -> bool:
+        """Read only the sign-in row and credential generation, as every frame
+        does, and close the socket once either has ended.
+
+        A consumer calls this after joining the user's group: a sign-in that
+        ended before the join is seen here, and one that ends later sends its
+        notice to the socket. ``connecting``: the socket is not accepted yet,
+        so a read that cannot complete closes it with 1011, as a first check
+        does. A scope without a generation (a consumer built directly rather
+        than through ``JWTAuthMiddleware``) has no sign-in to read.
+        """
+
+        if self._is_inactive():
+            return False
+        if CREDENTIAL_GENERATION_SCOPE_KEY not in self.consumer.scope:
+            return True
+        return await self._sign_in_is_current(connecting=connecting)
+
+    async def _sign_in_is_current(self, *, connecting: bool = False) -> bool:
+        """One read-only query; close the socket if its sign-in has ended."""
+
+        scope = self.consumer.scope
+        ordinary = scope.get("auth_scope") is None
+        user_id = scope["user"].pk
+        generation = scope[CREDENTIAL_GENERATION_SCOPE_KEY]
+        try:
+            if ordinary:
+                current = await database_sync_to_async(ordinary_sign_in_is_current)(
+                    scope.get("auth_token_id"), user_id, generation
+                )
+            else:
+                current = await database_sync_to_async(generation_is_current)(
+                    user_id, generation
+                )
+        except Exception as exc:  # noqa: BLE001 - unchecked is not refused
+            await self._check_unavailable(
+                type(exc).__name__,
+                connecting=connecting,
+                event="socket_sign_in_check_unavailable",
+            )
+            return False
+        if self._is_inactive():
+            return False
+        if not current:
+            await self._revoke("sign_in_ended", event="socket_sign_in_ended")
+            return False
+        if ordinary:
+            # The SAML check that follows records its own success.
+            self._mark_checked()
+        return True
+
+    def _mark_checked(self) -> None:
+        self._validated_once = True
+        self._unavailable_since = None
+        self._cancel_window_check()
+
+    async def _check_unavailable(
+        self,
+        error_type: str,
+        *,
+        connecting: bool = False,
+        event: str = "saml_socket_check_unavailable",
+    ) -> None:
         """Close with 1011 at connect; allow a recovery window after admission."""
 
         # Nothing may reuse an earlier result while the credential is unchecked.
@@ -135,11 +216,12 @@ class SamlSocketGuard:
             "SAML_SOCKET_UNAVAILABLE_CLOSE_SECONDS",
             DEFAULT_UNAVAILABLE_CLOSE_SECONDS,
         )
-        # Before the first successful check the handshake is still waiting,
-        # so there is nothing to keep open.
-        connecting = not self._validated_once
+        # Before the first successful check, or while the consumer has not
+        # accepted the socket yet, the handshake is still waiting, so there
+        # is nothing to keep open.
+        connecting = connecting or not self._validated_once
         security_logger.warning(
-            "saml_socket_check_unavailable",
+            event,
             error_type=error_type,
             transport="websocket",
         )
@@ -225,13 +307,13 @@ class SamlSocketGuard:
         if task is not None and task is not asyncio.current_task():
             task.cancel()
 
-    async def _revoke(self, reason: str) -> None:
+    async def _revoke(self, reason: str, *, event: str = "saml_socket_revoked") -> None:
         if self._is_inactive():
             return
         self.revoked = True
         self._cancel_window_check()
         security_logger.warning(
-            "saml_socket_revoked",
+            event,
             reason=reason,
             transport="websocket",
         )

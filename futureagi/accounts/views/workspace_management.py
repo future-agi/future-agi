@@ -65,6 +65,7 @@ from accounts.serializers.workspace import (
     WorkspaceListRequestSerializer,
     WorkspaceListSerializer,
 )
+from accounts.services.credential_generation import advance_credential_generation
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _enforce_not_last_owner,
@@ -166,6 +167,10 @@ def clear_user_redis_cache(user_id):
 
         # Deactivate all tokens in database
         user_tokens.update(is_active=False)
+        # The user's open sockets end with these sessions. In a savepoint of
+        # its own: if this fails, the caller's transaction stays usable.
+        with transaction.atomic():
+            advance_credential_generation(user_id)
 
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True

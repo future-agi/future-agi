@@ -21,6 +21,7 @@ from ee.usage.services.emitter import emit
 from ee.usage.services.metering import check_usage
 from sockets.membership import (
     MEMBERSHIP_CLOSE_CODE,
+    SIGN_IN_CHANGED_FIELD,
     MembershipSocketGuard,
     user_socket_group,
 )
@@ -221,6 +222,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         # The per-user group lets membership changes close this socket.
         self.user_group_name = user_socket_group(self.user.id)
         await self.channel_layer.group_add(self.user_group_name, self.channel_name)
+        # Read the sign-in once more now that the socket hears its notices.
+        if not await self._guard.ensure_session(connecting=True):
+            await self.channel_layer.group_discard(
+                self.user_group_name, self.channel_name
+            )
+            self.user_group_name = None
+            return
         self._membership.mark_validated(resolved_at)
         await self.accept()
         logger.info(
@@ -582,12 +590,22 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         await self._stop_all_agent_runs()
 
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships or sign-ins changed."""
 
         organization_id = event.get("organization_id")
         if organization_id is not None and organization_id != self.organization_id:
             return
+        if self._guard.revoked:
+            # Closed with 4001, and its runs ended with that close.
+            return
+        # Called before any await, so a frame being checked meanwhile is
+        # checked again before it is sent (see send_json).
         self._guard.expire()
+        if event.get(SIGN_IN_CHANGED_FIELD) and not self._close_sent:
+            # One or all of the user's sign-ins ended: read this socket's own.
+            await self._ensure_live(inbound=True)
+            return
+        # A run that outlives a closed socket still ends with the membership.
         await self._ensure_member(force=True)
 
     async def _handle_feedback(self, content):
@@ -922,10 +940,24 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 )
 
     async def send_json(self, content, close=False):
-        if not await self._ensure_live(inbound=False):
+        if self._close_sent or self._guard.closed:
+            # Closed or gone: nothing more is sent, and no sign-in check
+            # closes the socket a second time. A run that outlives the socket
+            # still ends with the membership (see _ensure_member); after a
+            # 4001 close its runs have ended already.
+            if not self._guard.revoked:
+                await self._ensure_member()
             return
-        if not await self._ensure_member():
-            return
+        while True:
+            notices = self._guard.generation
+            if not await self._ensure_live(inbound=False):
+                return
+            if not await self._ensure_member():
+                return
+            if self._guard.generation == notices:
+                break
+            # A notice arrived while this frame was checked; check it again,
+            # so the frame is sent only after a check that began after it.
         try:
             await super().send_json(content, close=close)
         except Exception as e:

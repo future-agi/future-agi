@@ -1,8 +1,9 @@
 """Open relay sockets follow the user's current organization membership.
 
 Sockets go through the production JWT middleware and URL router with real
-access tokens. Relay sends and membership changes go through the real HTTP
-views; only synthetic account setup uses the ORM directly.
+access tokens. Relay sends and most membership changes go through the real
+HTTP views; synthetic account setup, and tests that end one membership row on
+its own, use the ORM directly.
 """
 
 import asyncio
@@ -37,6 +38,9 @@ PASSWORD = "Synthetic-socket-membership-password"
 # The close code for a socket whose organization no longer authorizes the user;
 # the frontend does not reconnect after it.
 MEMBERSHIP_CLOSE_CODE = 4002
+# The close code for a socket whose sign-in was refused or has ended; the
+# frontend does not reconnect after it either.
+SIGN_IN_ENDED_CLOSE_CODE = 4001
 APPLICATION = JWTAuthMiddleware(URLRouter(websocket_urlpatterns))
 
 
@@ -170,8 +174,24 @@ def deactivate_member(owner, member):
     assert not organization_membership_is_active(member.pk, owner.organization_id)
 
 
-async def open_socket(user, org, target=None):
-    token = await sync_to_async(lambda: issue_tokens(user)["access"])()
+def end_membership(user, org):
+    """End one membership with a model save, which notifies open sockets.
+
+    The user's sign-ins stay live, unlike removal through the endpoint, which
+    also ends every sign-in of the member.
+    """
+
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=user, organization=org
+    )
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+    assert not organization_membership_is_active(user.pk, org.pk)
+
+
+async def open_socket(user, org, target=None, *, token=None):
+    if token is None:
+        token = await sync_to_async(lambda: issue_tokens(user)["access"])()
     socket = WebsocketCommunicator(
         APPLICATION, f"/ws/connect/?token={token}&organization_id={org.pk}"
     )
@@ -285,7 +305,9 @@ def test_open_socket_closes_when_member_is_deactivated_in_bulk():
             for message in sent:
                 assert await own.receive_json_from(timeout=10) == message
             events = await outputs(deactivated)
-            assert (frames(events), closed(events)) == ([], [MEMBERSHIP_CLOSE_CODE])
+            # Deactivation through the endpoint also ends every sign-in of the
+            # member; the socket reads its own sign-in first and closes.
+            assert (frames(events), closed(events)) == ([], [SIGN_IN_ENDED_CLOSE_CODE])
         finally:
             await disconnect(own, deactivated)
 
@@ -294,7 +316,7 @@ def test_open_socket_closes_when_member_is_deactivated_in_bulk():
 
 
 def test_socket_for_a_remaining_membership_stays_open():
-    org, owner, workspace, _ = create_organization()
+    org, _, workspace, _ = create_organization()
     elsewhere, _, elsewhere_workspace, elsewhere_key = create_organization()
     member = create_member(org, workspace)
     add_membership(member, elsewhere, elsewhere_workspace)
@@ -303,7 +325,8 @@ def test_socket_for_a_remaining_membership_stays_open():
     async def run():
         remaining = await open_socket(member, elsewhere, target)
         try:
-            await sync_to_async(remove_member)(owner, member)
+            # Only the membership in ``org`` ends; the sign-in stays live.
+            await sync_to_async(end_membership)(member, org)
             assert await remaining.receive_nothing(timeout=0.5)
             for message_target in (None, target):
                 message = await sync_to_async(relay)(elsewhere_key, message_target)

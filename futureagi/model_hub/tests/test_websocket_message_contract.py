@@ -355,8 +355,11 @@ def test_broadcast_uuid_is_application_data_not_a_subscription():
 def synthetic_listener():
     consumer = DataConsumer()
     consumer.organization_id = ORG
-    consumer._guard = AsyncMock()
-    consumer._membership = AsyncMock()
+    # An open socket whose sign-in and membership checks pass.
+    consumer._guard = AsyncMock(revoked=False, closed=False)
+    consumer._guard.ensure_live.return_value = True
+    consumer._membership = AsyncMock(closed=False)
+    consumer._membership.ensure_member.return_value = True
     consumer._pending_subscription_frames = []
     consumer.send_json = AsyncMock()
     return consumer

@@ -280,6 +280,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         the source it has, so a later caller cannot claim it and turn it back
         on. Returns whether this call turned the account off.
         """
+        from accounts.services.credential_generation import (
+            advance_credential_generation,
+        )
+
         with transaction.atomic():
             locked = (
                 type(self)
@@ -291,6 +295,9 @@ class User(AbstractBaseUser, PermissionsMixin):
                 locked.is_active = False
                 locked.deactivation_source = str(source)
                 locked.save(update_fields=["is_active", "deactivation_source"])
+                # An account that is off has no session, so its open sockets
+                # close too.
+                advance_credential_generation(self.pk)
         self.refresh_from_db(fields=["is_active", "deactivation_source"])
         return locked is not None
 

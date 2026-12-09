@@ -24,6 +24,7 @@ from asgiref.sync import sync_to_async
 from django.core.exceptions import ValidationError
 
 from accounts.authentication import WORKSPACE_WRITE_DENIED
+from sockets.membership import MEMBERSHIP_CHANGED_EVENT, SIGN_IN_CHANGED_FIELD
 from sockets.prompt_stream_consumer import (
     WS_CLOSE_CODE_NOT_FOUND,
     WS_CLOSE_CODE_PERMISSION_DENIED,
@@ -67,6 +68,50 @@ def test_close_code_constants_match_the_ws_contract():
     assert WS_CLOSE_CODE_UNAUTHENTICATED == 4001
     assert WS_CLOSE_CODE_PERMISSION_DENIED == 4003
     assert WS_CLOSE_CODE_NOT_FOUND == 4004
+
+
+def test_frame_checked_while_a_notice_arrives_is_checked_again_before_sending():
+    consumer = PromptStreamConsumer()
+    consumer.scope = {"type": "websocket"}
+    consumer.base_send = AsyncMock()
+    frame_checks = []
+
+    async def run():
+        notice_checking = asyncio.Event()
+        release = asyncio.Event()
+        handlers = []
+
+        async def check(*, inbound):
+            if inbound:
+                # The notice's own check, which reads the sign-in after commit.
+                notice_checking.set()
+                await release.wait()
+                return False
+            frame_checks.append(inbound)
+            if len(frame_checks) == 1:
+                # This frame's first check is in flight when the notice arrives.
+                notice = {
+                    "type": MEMBERSHIP_CHANGED_EVENT,
+                    "organization_id": None,
+                    SIGN_IN_CHANGED_FIELD: True,
+                }
+                handlers.append(
+                    asyncio.create_task(consumer.membership_changed(notice))
+                )
+                await notice_checking.wait()
+                return True
+            # The check that begins after the notice finds the sign-in ended.
+            return False
+
+        consumer._guard.ensure_live = check
+        await consumer.send_json({"type": "chunk", "text": "synthetic"})
+        release.set()
+        await handlers[0]
+
+    asyncio.run(run())
+
+    assert len(frame_checks) == 2
+    consumer.base_send.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

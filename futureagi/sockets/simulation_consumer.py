@@ -8,7 +8,11 @@ import structlog
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
-from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.membership import (
+    SIGN_IN_CHANGED_FIELD,
+    MembershipSocketGuard,
+    user_socket_group,
+)
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 
@@ -35,6 +39,9 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         self.user_group_name = None
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
+        # Set before the close for a failed Redis subscription, so no later
+        # check closes the socket a second time.
+        self._subscription_failed = False
 
     async def connect(self):
         user = self.scope.get("user")
@@ -64,6 +71,13 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         # The per-user group lets membership changes close this socket.
         self.user_group_name = user_socket_group(user.id)
         await self.channel_layer.group_add(self.user_group_name, self.channel_name)
+        # Read the sign-in once more now that the socket hears its notices.
+        if not await self._guard.ensure_session(connecting=True):
+            await self.channel_layer.group_discard(
+                self.user_group_name, self.channel_name
+            )
+            self.user_group_name = None
+            return
         self._membership.mark_validated(resolved_at)
         await self.accept()
         logger.info(
@@ -77,15 +91,49 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
         return await resolve_socket_organization(self.scope, self.scope.get("user"))
 
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships or sign-ins changed."""
 
         organization_id = event.get("organization_id")
         if organization_id is not None and organization_id != self.organization_id:
             return
+        if self._socket_closed():
+            # Closed already, with the code of the check that ended it.
+            return
+        # Called before any await, so an update being checked meanwhile is
+        # discarded (see _may_forward).
         self._guard.expire()
+        if event.get(SIGN_IN_CHANGED_FIELD):
+            # One or all of the user's sign-ins ended: read this socket's own.
+            if not await self._guard.ensure_live(inbound=True):
+                if self._guard.revoked or self._guard.closed:
+                    await self._stop_subscriber()
+            return
         if not await self._membership.ensure_member(force=True):
             if self._membership.closed:
                 await self._stop_subscriber()
+
+    def _socket_closed(self) -> bool:
+        return (
+            self._subscription_failed
+            or self._guard.revoked
+            or self._guard.closed
+            or self._membership.closed
+        )
+
+    def _may_forward(self, notices: int) -> bool:
+        """Whether an update whose checks began at ``notices`` may be sent.
+
+        Discarded when a notice arrived while it was checked (the notice's
+        own check decides), when a check is still pending, or once the socket
+        has closed.
+        """
+
+        return not (
+            self._socket_closed()
+            or self._guard.generation != notices
+            or self._guard.pending
+            or self._membership.revalidation_pending
+        )
 
     async def disconnect(self, close_code):
         self._guard.stop()
@@ -137,6 +185,9 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
 
             async for message in self._pubsub.listen():
                 if message["type"] == "message":
+                    if self._socket_closed():
+                        return
+                    notices = self._guard.generation
                     if not await self._guard.ensure_live(inbound=False):
                         if self._guard.revoked or self._guard.closed:
                             return
@@ -147,6 +198,8 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
                             return
                         # Deliver nothing until a membership check succeeds.
                         continue
+                    if not self._may_forward(notices):
+                        continue
                     try:
                         data = json.loads(message["data"])
                         await self.send_json(data)
@@ -156,6 +209,9 @@ class SimulationUpdateConsumer(AsyncJsonWebsocketConsumer):
             raise
         except Exception:
             logger.exception("Redis subscription error", channel=channel)
+            if self._socket_closed():
+                return
+            self._subscription_failed = True
             try:
                 await self.send_json(
                     {"type": "error", "message": "Subscription failed"}

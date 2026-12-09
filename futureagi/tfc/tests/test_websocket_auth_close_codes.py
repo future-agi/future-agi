@@ -60,7 +60,7 @@ def handshake(query_string):
     ids=["database", "connection", "cache"],
 )
 def test_unavailable_authentication_closes_with_a_retryable_code(failure):
-    with patch("tfc.middleware.jwt_auth.decode_token", side_effect=failure):
+    with patch("tfc.middleware.jwt_auth.decode_socket_token", side_effect=failure):
         events = handshake(b"token=synthetic-token")
     assert events == [("websocket.close", RETRYABLE)]
 
@@ -70,7 +70,7 @@ def test_unreachable_database_closes_with_a_retryable_code():
     unreachable.cursor.side_effect = OperationalError("synthetic database outage")
     with (
         patch("tfc.middleware.jwt_auth.connection", unreachable),
-        patch("tfc.middleware.jwt_auth.decode_token") as decode,
+        patch("tfc.middleware.jwt_auth.decode_socket_token") as decode,
     ):
         events = handshake(b"token=synthetic-token")
     decode.assert_not_called()
@@ -86,13 +86,13 @@ def test_unreachable_database_closes_with_a_retryable_code():
     ids=["invalid-token", "saml-credential"],
 )
 def test_refused_credential_keeps_the_no_reconnect_code(refusal):
-    with patch("tfc.middleware.jwt_auth.decode_token", side_effect=refusal):
+    with patch("tfc.middleware.jwt_auth.decode_socket_token", side_effect=refusal):
         events = handshake(b"token=synthetic-token")
     assert events == [("websocket.accept", None), ("websocket.close", REFUSED)]
 
 
 def test_missing_token_keeps_the_no_reconnect_code():
-    with patch("tfc.middleware.jwt_auth.decode_token") as decode:
+    with patch("tfc.middleware.jwt_auth.decode_socket_token") as decode:
         events = handshake(b"")
     decode.assert_not_called()
     assert events == [("websocket.accept", None), ("websocket.close", REFUSED)]
@@ -101,8 +101,8 @@ def test_missing_token_keeps_the_no_reconnect_code():
 def test_valid_token_reaches_the_consumer():
     user = MagicMock()
     with patch(
-        "tfc.middleware.jwt_auth.decode_token",
-        return_value=(user, "synthetic-token", None),
+        "tfc.middleware.jwt_auth.decode_socket_token",
+        return_value=(user, None, "synthetic-row-id", 0),
     ):
         events = handshake(b"token=synthetic-token")
     assert events == [("websocket.accept", None)]
@@ -152,8 +152,8 @@ def _guarded_events(inner, *, client_disconnects=False):
         return [(e["type"], e.get("code")) for e in events]
 
     with patch(
-        "tfc.middleware.jwt_auth.decode_token",
-        return_value=(MagicMock(), "synthetic-token", None),
+        "tfc.middleware.jwt_auth.decode_socket_token",
+        return_value=(MagicMock(), None, "synthetic-row-id", 0),
     ):
         return asyncio.run(run())
 
