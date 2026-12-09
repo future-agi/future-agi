@@ -9,6 +9,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 	"go.opentelemetry.io/collector/pdata/ptrace/ptraceotlp"
 	"google.golang.org/grpc/codes"
 )
@@ -51,7 +52,7 @@ func (s *Server) prepareExport(ctx context.Context, decode exportDecoder, header
 	// scrub, and every attempt reuses that record: a restart adds spans it has
 	// not seen but never replaces a saved name. The record stays in memory
 	// with the request's context.
-	ctx = pricing.WithSavedNames(ctx, pricing.NewSavedNames())
+	ctx = pricingname.WithSavedNames(ctx, pricingname.NewSavedNames())
 	for attempt := 0; ; attempt++ {
 		prepared, err := s.prepareExportAttempt(ctx, decode, headers, held)
 		if err == nil {

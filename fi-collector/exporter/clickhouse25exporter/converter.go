@@ -28,7 +28,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
-	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -582,7 +582,7 @@ func spanToRow(
 		// values.
 		model := hot.Model
 		viaOpenRouter := fromOpenRouter || adapter.ProviderIs(attrsStr, openRouterName)
-		if saved, ok := pricing.SavedNamesFrom(ctx).Lookup(projectID, span.TraceID(), span.SpanID()); ok {
+		if saved, ok := pricingname.SavedNamesFrom(ctx).Lookup(projectID, span.TraceID(), span.SpanID()); ok {
 			model = saved.Model()
 			viaOpenRouter = fromOpenRouter || saved.ProviderIs(openRouterName)
 		}

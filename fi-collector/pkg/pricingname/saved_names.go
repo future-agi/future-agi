@@ -1,4 +1,8 @@
-package pricing
+// Package pricingname keeps, for one request, the model and provider names
+// token pricing reads, as they were before the PII scrub. It depends on
+// nothing but the attribute adapter, so conversion, pricing and the server
+// can all share the record.
+package pricingname
 
 import (
 	"context"

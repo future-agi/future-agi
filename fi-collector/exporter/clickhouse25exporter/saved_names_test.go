@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
@@ -34,8 +34,8 @@ func savedNamesSpan() (ptrace.Traces, ptrace.Span) {
 }
 
 // saveNames records td's spans as the server does before the scrub.
-func saveNames(td ptrace.Traces) *pricing.SavedNames {
-	saved := pricing.NewSavedNames()
+func saveNames(td ptrace.Traces) *pricingname.SavedNames {
+	saved := pricingname.NewSavedNames()
 	saved.Save([]string{savedNamesProject}, []ptrace.ResourceSpans{td.ResourceSpans().At(0)})
 	return saved
 }
@@ -58,7 +58,7 @@ func TestSavedNamePricesMaskedModel(t *testing.T) {
 	sp.Attributes().PutStr("gen_ai.request.model", "<EMAIL_ADDRESS>") // as the scrub leaves it
 
 	pr := newRecordingPricer(t)
-	row := convertSavedNames(pricing.WithSavedNames(context.Background(), saved), t, td, pr)
+	row := convertSavedNames(pricingname.WithSavedNames(context.Background(), saved), t, td, pr)
 	if !slices.Equal(pr.models, []string{"gpt-4o"}) {
 		t.Fatalf("pricer was asked %q, want only the saved name", pr.models)
 	}
@@ -91,7 +91,7 @@ func TestSavedNameProviderDrivesOpenRouterPricing(t *testing.T) {
 	sp.Attributes().PutStr("gen_ai.request.model", "<ORGANIZATION>")
 
 	pr := newRecordingPricer(t)
-	row := convertSavedNames(pricing.WithSavedNames(context.Background(), saved), t, td, pr)
+	row := convertSavedNames(pricingname.WithSavedNames(context.Background(), saved), t, td, pr)
 	if !slices.Equal(pr.openRouterModels, []string{"openai/gpt-4o"}) || !slices.Equal(pr.models, []string{"openai/gpt-4o"}) {
 		t.Fatalf("pricer was asked %q (OpenRouter %q), want the saved slug as OpenRouter traffic", pr.models, pr.openRouterModels)
 	}
@@ -109,7 +109,7 @@ func TestSavedNameWithoutModelIsNotPricedFromToken(t *testing.T) {
 	sp.Attributes().PutStr("gen_ai.request.model", "<CREDIT_CARD>")
 
 	pr := newRecordingPricer(t)
-	row := convertSavedNames(pricing.WithSavedNames(context.Background(), saved), t, td, pr)
+	row := convertSavedNames(pricingname.WithSavedNames(context.Background(), saved), t, td, pr)
 	if !slices.Equal(pr.models, []string{""}) || row["cost"] != 0.0 || row["model"] != "<CREDIT_CARD>" {
 		t.Fatalf("pricer was asked %q, cost %v, model %v", pr.models, row["cost"], row["model"])
 	}
@@ -120,14 +120,14 @@ func TestSavedNameWithoutModelIsNotPricedFromToken(t *testing.T) {
 func TestSavedNameOnlyForItsSpan(t *testing.T) {
 	td, sp := savedNamesSpan()
 	sp.Attributes().PutStr("gen_ai.request.model", "gpt-4o-mini")
-	other := pricing.NewSavedNames()
+	other := pricingname.NewSavedNames()
 	elsewhere, _ := savedNamesSpan()
 	elsewhere.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr("gen_ai.request.model", "gpt-4o")
 	other.Save([]string{"another-project"}, []ptrace.ResourceSpans{elsewhere.ResourceSpans().At(0)})
 
 	for name, ctx := range map[string]context.Context{
 		"no record":         context.Background(),
-		"another project's": pricing.WithSavedNames(context.Background(), other),
+		"another project's": pricingname.WithSavedNames(context.Background(), other),
 	} {
 		pr := newRecordingPricer(t)
 		convertSavedNames(ctx, t, td, pr)
