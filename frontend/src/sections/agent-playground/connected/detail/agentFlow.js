@@ -1,10 +1,10 @@
 import Dagre from "@dagrejs/dagre";
 
-export const FLOW_NODE_WIDTH = 176;
-export const FLOW_NODE_HEIGHT = 40;
-export const FLOW_ENTRY_NODE_HEIGHT = 64;
-const NODESEP = 48;
-const RANKSEP = 56;
+export const FLOW_NODE_WIDTH = 232;
+export const FLOW_NODE_HEIGHT = 76;
+export const FLOW_ENTRY_NODE_HEIGHT = 84;
+const NODESEP = 44;
+const RANKSEP = 64;
 
 const MIN_GRAPH_HEIGHT = 320;
 const MAX_GRAPH_HEIGHT = 480;
@@ -107,9 +107,30 @@ export const buildAgentFlow = (behaviour, gaps) => {
 export const nodeHeightOf = (unit) =>
   unit.isEntry ? FLOW_ENTRY_NODE_HEIGHT : FLOW_NODE_HEIGHT;
 
-export const layoutAgentFlow = (units, edges) => {
+export const layoutAgentFlow = (units, edges, direction = "TB") => {
+  if (!edges.length && units.length > 2) {
+    const cols = 2;
+    const colGap = 32;
+    const rowGap = 28;
+    const cellW = FLOW_NODE_WIDTH + colGap;
+    const cellH = FLOW_ENTRY_NODE_HEIGHT + rowGap;
+    return Object.fromEntries(
+      units.map((unit, index) => [
+        unit.key,
+        {
+          x: (index % cols) * cellW + FLOW_NODE_WIDTH / 2,
+          y: Math.floor(index / cols) * cellH + nodeHeightOf(unit) / 2,
+        },
+      ]),
+    );
+  }
+  const isLR = direction === "LR";
   const g = new Dagre.graphlib.Graph().setDefaultEdgeLabel(() => ({}));
-  g.setGraph({ rankdir: "TB", nodesep: NODESEP, ranksep: RANKSEP });
+  g.setGraph({
+    rankdir: isLR ? "LR" : "TB",
+    nodesep: isLR ? 32 : NODESEP,
+    ranksep: isLR ? 40 : RANKSEP,
+  });
   units.forEach((unit) =>
     g.setNode(unit.key, {
       width: FLOW_NODE_WIDTH,
@@ -126,7 +147,18 @@ export const layoutAgentFlow = (units, edges) => {
   );
 };
 
-export const edgeHandles = (from, to) => {
+export const edgeHandles = (from, to, direction = "TB") => {
+  if (direction === "LR") {
+    if (!from || !to) return { sourceHandle: "right-out", targetHandle: "left-in" };
+    if (to.x > from.x) return { sourceHandle: "right-out", targetHandle: "left-in" };
+    if (to.x < from.x)
+      return from.y <= to.y
+        ? { sourceHandle: "bottom", targetHandle: "bottom-in" }
+        : { sourceHandle: "top-out", targetHandle: "top" };
+    return to.y >= from.y
+      ? { sourceHandle: "bottom", targetHandle: "top" }
+      : { sourceHandle: "top-out", targetHandle: "bottom-in" };
+  }
   if (!from || !to) return { sourceHandle: "bottom", targetHandle: "top" };
   if (to.y > from.y) return { sourceHandle: "bottom", targetHandle: "top" };
   if (to.y < from.y)
@@ -136,6 +168,11 @@ export const edgeHandles = (from, to) => {
   return to.x >= from.x
     ? { sourceHandle: "right-out", targetHandle: "left-in" }
     : { sourceHandle: "left-out", targetHandle: "right-in" };
+};
+
+export const isBackEdge = (from, to, direction = "TB") => {
+  if (!from || !to) return false;
+  return direction === "LR" ? to.x < from.x : to.y < from.y;
 };
 
 export const graphHeight = (count) =>

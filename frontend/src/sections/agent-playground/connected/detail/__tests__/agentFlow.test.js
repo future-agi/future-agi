@@ -4,6 +4,7 @@ import {
   buildAgentFlow,
   edgeHandles,
   graphHeight,
+  isBackEdge,
   layoutAgentFlow,
   unitName,
 } from "../agentFlow";
@@ -201,6 +202,20 @@ describe("edgeHandles", () => {
       sourceHandle: "right-out",
       targetHandle: "left-in",
     });
+  });
+  it("runs right for a forward LR edge and flags back edges in both directions", () => {
+    expect(edgeHandles({ x: 0, y: 0 }, { x: 200, y: 0 }, "LR")).toEqual({
+      sourceHandle: "right-out",
+      targetHandle: "left-in",
+    });
+    expect(edgeHandles({ x: 200, y: 0 }, { x: 0, y: 0 }, "LR")).toEqual({
+      sourceHandle: "bottom",
+      targetHandle: "bottom-in",
+    });
+    expect(isBackEdge({ x: 0, y: 100 }, { x: 0, y: 0 }, "TB")).toBe(true);
+    expect(isBackEdge({ x: 0, y: 0 }, { x: 0, y: 100 }, "TB")).toBe(false);
+    expect(isBackEdge({ x: 200, y: 0 }, { x: 0, y: 0 }, "LR")).toBe(true);
+    expect(isBackEdge({ x: 0, y: 0 }, { x: 200, y: 0 }, "LR")).toBe(false);
   });
 });
 

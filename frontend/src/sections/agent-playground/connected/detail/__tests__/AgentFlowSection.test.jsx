@@ -116,8 +116,39 @@ describe("AgentFlowSection", () => {
         ]}
       />,
     );
+    expect(screen.getByText("Prompt chain")).toBeInTheDocument();
     expect(detailValue("Role")).toHaveTextContent("Step 1");
     fireEvent.click(nodeButton("Prompt 2"));
     expect(detailValue("Role")).toHaveTextContent("Step 2");
+  });
+
+  it("steps through agents, toggles layout direction, and expands fullscreen", () => {
+    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    expect(screen.getByText("Multi-agent")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Copy prompt" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next agent" }));
+    expect(detailValue("Name")).toHaveTextContent("Researcher");
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous agent" }));
+    expect(detailValue("Name")).toHaveTextContent("Main");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch to left-to-right layout" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Switch to top-to-bottom layout" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand graph" }));
+    expect(
+      screen.getByTestId("agent-flow-graph-fullscreen"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close graph" }));
+    expect(
+      screen.queryByTestId("agent-flow-graph-fullscreen"),
+    ).toBeNull();
   });
 });
