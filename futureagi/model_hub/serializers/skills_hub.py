@@ -181,12 +181,47 @@ class LibraryQuery(PageQuery):
     order = s.ChoiceField(choices=["asc", "desc"], default="desc")
 
 
-FRONTMATTER_VALUE_OPS = {"equals", "contains", "not_equals", "not_contains"}
+FRONTMATTER_VALUE_OPS = {
+    "equals",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "not_equals",
+    "not_contains",
+}
 FRONTMATTER_PRESENCE_OPS = {"is_set", "is_not_set"}
 
 
-class SkillLibraryQuery(LibraryQuery):
+class ContentSearchText(s.CharField):
+    def to_internal_value(self, data):
+        try:
+            return limits.clean_content_query(data)
+        except ValueError as exc:
+            raise s.ValidationError(str(exc)) from exc
+
+
+# Text typed into the library search box. It travels only in the body of
+# POST /model-hub/skills/search/, never in a URL.
+LIBRARY_TEXT_FIELDS = ("search", "content_search")
+
+# GET /model-hub/skills/ has accepted name search since v1.60.0, so it stays as a
+# deprecated input, kept out of logs and traces on that path. Set this to False
+# to refuse it there like content_search; nothing else needs to change.
+LIBRARY_GET_ACCEPTS_SEARCH = True
+
+
+class SkillLibraryFilters(LibraryQuery):
     """Skill-only filters; agent contexts share LibraryQuery but have no frontmatter."""
+
+    latest_test_failed = s.BooleanField(required=False)
+    no_runtime_load_days = s.IntegerField(
+        min_value=1,
+        max_value=30,
+        required=False,
+        help_text="Recording-capable published skills with no verified load in the preceding N days.",
+    )
+    regressed_after_last_label_move = s.BooleanField(required=False)
+    used_by_agent_id = s.UUIDField(required=False)
 
     frontmatter_key = s.RegexField(
         limits.FRONTMATTER_KEY_RE,
@@ -203,6 +238,8 @@ class SkillLibraryQuery(LibraryQuery):
         choices=[
             "equals",
             "contains",
+            "starts_with",
+            "ends_with",
             "is_set",
             "not_equals",
             "not_contains",
@@ -210,8 +247,8 @@ class SkillLibraryQuery(LibraryQuery):
         ],
         required=False,
         help_text=(
-            "How frontmatter_key is matched; defaults to equals. contains ignores "
-            "case. not_equals and not_contains also match skills whose latest "
+            "How frontmatter_key is matched; defaults to equals. Contains, prefix "
+            "and suffix matches ignore case. not_equals and not_contains also match skills whose latest "
             "frontmatter lacks the key. Skills without a published version never "
             "match."
         ),
@@ -221,13 +258,24 @@ class SkillLibraryQuery(LibraryQuery):
         required=False,
         allow_blank=True,
         help_text=(
-            "Value for equals, contains and their negations; omit it for is_set "
+            "Value for a text match; omit it for is_set "
             "and is_not_set. Non-text values compare by their JSON text."
         ),
     )
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        # DRF treats an explicitly empty optional HTML query parameter as
+        # omitted. Evidence selectors must not silently broaden such a query.
+        for field in (
+            "content_search",
+            "used_by_agent_id",
+            "no_runtime_load_days",
+            "latest_test_failed",
+            "regressed_after_last_label_move",
+        ):
+            if field in self.initial_data and self.initial_data[field] == "":
+                raise s.ValidationError({field: "Enter a value or omit this filter."})
         for field in ("frontmatter_key", "frontmatter_value"):
             if attrs.get(field) == "":
                 attrs.pop(field)
@@ -247,6 +295,38 @@ class SkillLibraryQuery(LibraryQuery):
                 {"frontmatter_value": "Leave the value empty for presence matches."}
             )
         return attrs
+
+
+class SkillLibraryQuery(SkillLibraryFilters):
+    """GET /model-hub/skills/: filters, sort and paging, which a page URL may hold.
+
+    Typed search text belongs in POST /model-hub/skills/search/.
+    """
+
+    # DRF drops an inherited field that a subclass sets to None.
+    search = (
+        s.CharField(  # type: ignore[assignment]
+            required=False,
+            allow_blank=True,
+            help_text=(
+                "Deprecated: use POST /model-hub/skills/search/ instead, with "
+                "search in its JSON body. Never searches file text."
+            ),
+        )
+        if LIBRARY_GET_ACCEPTS_SEARCH
+        else None
+    )
+
+
+class SkillLibrarySearchRequest(SkillLibraryFilters):
+    """POST /model-hub/skills/search/ body: the library query with typed text."""
+
+    content_search = ContentSearchText(
+        min_length=limits.MIN_CONTENT_QUERY,
+        max_length=limits.MAX_CONTENT_QUERY,
+        required=False,
+        help_text="Literal text in eligible latest-version files. Narrow large searches with other filters.",
+    )
 
 
 class SelectorQuery(HubSerializer):
@@ -742,9 +822,29 @@ class Page(HubSerializer):
     total_pages = s.IntegerField()
 
 
+class ContentMatch(HubSerializer):
+    path = s.CharField()
+    version = s.IntegerField()
+    snippet = s.CharField(max_length=limits.MAX_CONTENT_SNIPPET)
+
+
+class SkillLibraryRow(SkillSummary):
+    # DRF forwards max_length to the many=True ListSerializer; stubs omit it.
+    content_matches = ContentMatch(many=True, required=False, max_length=1)  # type: ignore[call-arg]
+
+    @swagger_serializer_method(serializer_or_field=s.IntegerField(allow_null=True))
+    def get_file_count(self, obj):
+        return obj.library_file_count
+
+
 class SkillPage(Page):
-    results = SkillSummary(many=True)
+    results = SkillLibraryRow(many=True)
     stats = Stats()
+    # Present with content_search: some file text could not be searched safely.
+    content_search_incomplete = s.BooleanField(required=False)
+    # Present with content_search: how many skills were left out of file-text
+    # search, whatever the reason.
+    content_search_withheld = s.IntegerField(required=False, min_value=0)
 
 
 class VersionPage(Page):

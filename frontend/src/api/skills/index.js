@@ -1,6 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { saveAs } from "file-saver";
-import axios from "src/utils/axios";
+import axios, { endpoints as apiEndpoints } from "src/utils/axios";
+import {
+  buildConnectedAgentsParams,
+  mapConnectedAgent,
+} from "src/api/agents/connectedAgents";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { endpoints } from "./endpoints";
 import { skillsKeys } from "./keys";
@@ -12,6 +16,7 @@ import {
 } from "./testing";
 import {
   mapSkill,
+  mapSkillLibraryPage,
   mapPage,
   mapTemplate,
   mapSkillLimits,
@@ -79,24 +84,46 @@ const pageParams = ({ pageSize, ...params } = {}) => ({
   ...(pageSize != null ? { page_size: pageSize } : {}),
 });
 
-function useSkillsQuery(queryKey, url, mapper, params, enabled = true) {
+function useSkillsQuery(
+  queryKey,
+  url,
+  mapper,
+  params,
+  enabled = true,
+  keepPrevious = false,
+) {
   return useSkillV11Query({
     parts: ["legacy", ...queryKey.slice(1)],
     url,
     mapper,
     params,
     enabled,
+    keepPrevious,
   });
 }
 
-// Frontmatter params travel only with a key; the server rejects an op or value alone.
-const listParams = ({
+// The library request body. Frontmatter fields travel only with a key; the
+// server rejects an op or value alone. Evidence fields travel only when set:
+// the server rejects an empty one.
+const listBody = ({
   frontmatterKey,
   frontmatterOp,
   frontmatterValue,
+  contentSearch,
+  latestTestFailed,
+  noRuntimeLoadDays,
+  regressedAfterLastLabelMove,
+  usedByAgentId,
   ...params
 } = {}) => ({
   ...pageParams(params),
+  ...(contentSearch ? { content_search: contentSearch } : {}),
+  ...(latestTestFailed ? { latest_test_failed: true } : {}),
+  ...(noRuntimeLoadDays ? { no_runtime_load_days: noRuntimeLoadDays } : {}),
+  ...(regressedAfterLastLabelMove
+    ? { regressed_after_last_label_move: true }
+    : {}),
+  ...(usedByAgentId ? { used_by_agent_id: usedByAgentId } : {}),
   ...(frontmatterKey
     ? {
         frontmatter_key: frontmatterKey,
@@ -106,13 +133,46 @@ const listParams = ({
     : {}),
 });
 
+// Every library read is a POST to /model-hub/skills/search/ with all of its
+// fields in the JSON body, so text typed into a search box never enters a URL.
+// There is one path: no GET, with or without text.
+// The library keeps its rows on screen while a search, filter or page loads;
+// the table dims them instead of going back to a skeleton.
 export function useSkillsList(params = {}) {
-  return useSkillsQuery(
-    skillsKeys.list(params),
-    endpoints.list,
-    (data) => mapPage(data, mapSkill),
-    listParams(params),
-  );
+  const body = listBody(params);
+  return useSkillV11Query({
+    parts: ["legacy", ...skillsKeys.list(params).slice(1)],
+    load: async ({ signal, headers }) => {
+      const response = await axios.post(endpoints.search(), body, {
+        signal,
+        headers,
+      });
+      return mapSkillLibraryPage(result(response));
+    },
+    keepPrevious: true,
+  });
+}
+// Suggestions for the library's "Used by" agent picker: the first 25 agents
+// whose name matches. Read under the Skills scope, so a workspace or user
+// switch drops the previous scope's agents instead of showing them.
+export function useLibraryAgents(search, enabled) {
+  const params = buildConnectedAgentsParams({
+    page: 0,
+    pageSize: 25,
+    search,
+  });
+  return useSkillV11Query({
+    parts: ["library-agents", params],
+    params,
+    enabled,
+    load: async (config) => {
+      const { data } = await axios.get(
+        apiEndpoints.agentDefinitions.list,
+        config,
+      );
+      return (data.results || []).map(mapConnectedAgent);
+    },
+  });
 }
 export function useSkill(id) {
   return useSkillsQuery(

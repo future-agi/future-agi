@@ -277,13 +277,15 @@ def test_skills_openapi_has_all_routes_and_errors():
         "/model-hub/skills/archived/{resource_id}/restore/": {"post"},
         # The deployment's effective Skills limits, read by the editors and import screens.
         "/model-hub/skills/limits/": {"get"},
+        # The library list with its typed search text in the body: a read, never a GET.
+        "/model-hub/skills/search/": {"post"},
     }
     for path, allowed in archived_operations.items():
         assert {"get", "post", "put", "patch", "delete"}.intersection(
             legacy_paths[path]
         ) == allowed, path
-    assert len(legacy_paths) == 50
-    assert len(paths) == 152
+    assert len(legacy_paths) == 51
+    assert len(paths) == 153
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -295,7 +297,7 @@ def test_skills_openapi_has_all_routes_and_errors():
     assert sum(map(len, authoring_operations.values())) == 39
     assert sum(map(len, workflow_operations.values())) == 24
     assert sum(map(len, native_operations.values())) == 19
-    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 62
+    assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 63
     assert (
         sum(len(methods.intersection(paths[path])) for path in foundation_paths) == 11
     )

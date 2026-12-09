@@ -75,6 +75,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
     "/tracer/observation-span/create_otel_span/",
+    # A Skills library search carries the text typed into the search box. Only
+    # this route: the whole /model-hub/skills/ tree would cover every sub-route.
+    "/model-hub/skills/search/",
 )
 
 
@@ -96,6 +99,30 @@ SENSITIVE_BODY_PATHS = tuple(
 def is_sensitive_body_path(path: str) -> bool:
     """Whether a request to ``path`` must never have its body recorded."""
     return any(pattern.match(path) for pattern in SENSITIVE_BODY_PATHS)
+
+
+def is_skill_library_path(path: str) -> bool:
+    return path.rstrip("/") == "/model-hub/skills"
+
+
+def is_skill_library_search_path(path: str) -> bool:
+    return path.rstrip("/") == "/model-hub/skills/search"
+
+
+# Search-box text the library collection may still receive in its query.
+_SKILL_LIBRARY_TEXT_PARAMS = ("search", "content_search")
+
+
+def is_skill_library_private_query(request: HttpRequest) -> bool:
+    """Whether typed library search text can be in this request's query or in
+    its response: every library search, and the collection when its query
+    holds search text. Neither query nor response is recorded then."""
+    path = request.path_info
+    if is_skill_library_search_path(path):
+        return True
+    return is_skill_library_path(path) and any(
+        name in request.GET for name in _SKILL_LIBRARY_TEXT_PARAMS
+    )
 
 
 def _safe_json(value: Any, max_size: int = DEFAULT_MAX_BODY_SIZE) -> str:
@@ -277,10 +304,17 @@ class OTelContextMiddleware:
             span.set_attribute("http.route", request.path)
             # Without the query: it can hold a signed link token (unsubscribe
             # links). The masked parameters are recorded just below.
-            span.set_attribute("http.url", request.build_absolute_uri(request.path))
+            url = request.build_absolute_uri(request.path)
+            span.set_attribute("http.url", url)
 
-            # Query parameters (masked)
-            if request.GET:
+            # Library search text and the excerpts it finds are private text.
+            # Also overwrite URL attributes populated by HTTP instrumentation.
+            private_text = is_skill_library_private_query(request)
+            if private_text:
+                span.set_attribute("http.target", request.path)
+                span.set_attribute("url.full", url)
+                span.set_attribute("url.query", "[REDACTED]")
+            elif request.GET:
                 params = _mask_sensitive(dict(request.GET.items()))
                 span.set_attribute("http.query_params", _safe_json(params))
 
@@ -292,6 +326,7 @@ class OTelContextMiddleware:
             # Request body
             if (
                 self.capture_request_body
+                and not private_text
                 and not is_sensitive_body_path(request.path)
                 and request.body
             ):
@@ -356,9 +391,13 @@ class OTelContextMiddleware:
             # Response body; a sensitive path's error can echo its request.
             is_error = response.status_code >= 400
             should_capture = (
-                self.capture_response_body
-                or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path)
+                (
+                    self.capture_response_body
+                    or (is_error and self.capture_response_on_error)
+                )
+                and not is_sensitive_body_path(request.path)
+                and not is_skill_library_private_query(request)
+            )
 
             if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)

@@ -11,11 +11,15 @@ from rest_framework.test import APIClient
 from accounts.authentication import generate_encrypted_message
 from accounts.models import OrgApiKey
 from accounts.models.auth_token import AuthToken
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.skills_hub import HubSkill, HubSkillDraft, HubSkillLabelEvent
 from model_hub.services.skills_hub import drafts
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.principals import private_user
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 pytestmark = pytest.mark.django_db
 urlpatterns = [path("model-hub/skills/", include("model_hub.urls_skills_hub"))]
@@ -165,6 +169,22 @@ def test_system_keys_keep_public_consumption_and_push_without_private_identity(
     skill = private_draft.skill
     url = BASE + str(skill.pk) + "/"
     library = result(client.get(BASE))
+    denied = client.get(BASE, {"latest_test_failed": "true"})
+    assert (
+        denied.status_code == 403 and denied.data["code"] == "principal_not_supported"
+    )
+    # The library search reads like the list: what the list denies, it denies too.
+    search = BASE + "search/"
+    denied = client.post(search, {"latest_test_failed": True}, format="json")
+    assert (
+        denied.status_code == 403 and denied.data["code"] == "principal_not_supported"
+    )
+    assert result(client.post(search, {}, format="json")) == library
+    found = result(
+        client.post(search, {"content_search": PRIVATE_TEXT[:32]}, format="json")
+    )
+    assert found["count"] == 0
+    assert PRIVATE_TEXT not in json.dumps(found)
     assert library["stats"]["my_drafts"] == 0
     assert not library["results"][0]["has_draft"]
     detail = result(client.get(url))
@@ -194,6 +214,23 @@ def test_system_keys_keep_public_consumption_and_push_without_private_identity(
     assert not HubSkillDraft.objects.filter(skill_id=pushed["skill"]["id"]).exists()
     private_draft.refresh_from_db()
     assert PRIVATE_TEXT in private_draft.files[0]["content"]
+
+
+@pytest.mark.parametrize("kind", ["jwt", "user", "mcp", "system"])
+def test_read_only_principals_search_the_library_as_they_list_it(
+    make_client, user, organization, workspace, hub_skill, kind
+):
+    OrganizationMembership.no_workspace_objects.filter(
+        user=user, organization=organization
+    ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER)
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=user, workspace=workspace
+    ).update(role=OrganizationRoles.WORKSPACE_VIEWER, level=Level.VIEWER)
+    client = make_client(kind)
+    listed = client.get(BASE)
+    searched = client.post(BASE + "search/", {}, format="json")
+    assert listed.status_code == searched.status_code == 200, searched.data
+    assert searched.data["result"] == listed.data["result"]
 
 
 @pytest.mark.parametrize("kind", ["jwt", "user", "mcp"])

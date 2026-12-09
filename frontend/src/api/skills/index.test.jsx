@@ -7,7 +7,7 @@ import { saveAs } from 'file-saver';
 import * as api from './index';
 import useLabelHistoryPage from 'src/sections/skills/versions/useLabelHistoryPage';
 
-vi.mock('src/utils/axios', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
+vi.mock('src/utils/axios', () => ({ endpoints: { agentDefinitions: { list: '/simulate/agent-definitions/' } }, default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 vi.mock('file-saver', () => ({ saveAs: vi.fn() }));
 const contract = vi.hoisted(() => ({ archived: true }));
 vi.mock('src/api/contracts/api-surface', () => ({ apiPath: (path, params = {}) => path.replace(/\{([^}]+)\}/g, (_, key) => encodeURIComponent(params[key])), isContractedApiPath: (path) => path !== '/model-hub/skills/archived/' || contract.archived }));
@@ -82,24 +82,72 @@ describe('queries', () => {
     });
     expect(page.result.current.isError).toBe(false);
   });
-  it('maps list pagination and sends page_size and an AbortSignal', async () => {
-    axios.get.mockResolvedValue(envelope({ results: [], page: 2, page_size: 50, total_pages: 3, count: 101 }));
+  it('posts the library list to the search route with the text in the body, never in params', async () => {
+    axios.post.mockResolvedValue(envelope({ results: [], page: 2, page_size: 50, total_pages: 3, count: 101 }));
     const { result } = renderHook(() => api.useSkillsList({ page: 2, pageSize: 50, search: 'policy' }), { wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data.pageSize).toBe(50);
-    expect(axios.get).toHaveBeenCalledWith('/model-hub/skills/', { params: { page: 2, page_size: 50, search: 'policy' }, signal: expect.any(AbortSignal), headers });
+    // Only a file-text search reports skills it could not search.
+    expect(result.current.data).not.toHaveProperty('contentSearchWithheld');
+    expect(axios.post).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/search/', { page: 2, page_size: 50, search: 'policy' }, { signal: expect.any(AbortSignal), headers });
+    expect(axios.post.mock.lastCall[2]).not.toHaveProperty('params');
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+  it('posts without any text too, so a search never falls back to a GET', async () => {
+    axios.post.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
+    const { result } = renderHook(() => api.useSkillsList(), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.post).toHaveBeenCalledExactlyOnceWith('/model-hub/skills/search/', {}, { signal: expect.any(AbortSignal), headers });
+    expect(axios.get).not.toHaveBeenCalled();
   });
   it('sends frontmatter filters in snake case only with a key', async () => {
-    axios.get.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
+    axios.post.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
+    const config = { signal: expect.any(AbortSignal), headers };
     const filtered = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: 'metadata.owner', frontmatterOp: 'contains', frontmatterValue: 'ali' }), { wrapper });
     await waitFor(() => expect(filtered.result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1, frontmatter_key: 'metadata.owner', frontmatter_op: 'contains', frontmatter_value: 'ali' }, signal: expect.any(AbortSignal), headers });
+    expect(axios.post).toHaveBeenLastCalledWith('/model-hub/skills/search/', { page: 1, frontmatter_key: 'metadata.owner', frontmatter_op: 'contains', frontmatter_value: 'ali' }, config);
     const presence = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: 'review', frontmatterOp: 'is_set' }), { wrapper });
     await waitFor(() => expect(presence.result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1, frontmatter_key: 'review', frontmatter_op: 'is_set' }, signal: expect.any(AbortSignal), headers });
+    expect(axios.post).toHaveBeenLastCalledWith('/model-hub/skills/search/', { page: 1, frontmatter_key: 'review', frontmatter_op: 'is_set' }, config);
     const keyless = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: '', frontmatterOp: 'equals', frontmatterValue: 'ali' }), { wrapper });
     await waitFor(() => expect(keyless.result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1 }, signal: expect.any(AbortSignal), headers });
+    expect(axios.post).toHaveBeenLastCalledWith('/model-hub/skills/search/', { page: 1 }, config);
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+  it('keeps one match per row with only its file, version and snippet, and the withheld count', async () => {
+    const match = { path: 'guide.md', version: 1, snippet: 'Match in file' };
+    axios.post.mockResolvedValue(
+      envelope({
+        results: [
+          { id: 'id', content_matches: [{ ...match, offset: 42 }, { path: 'other.md', version: 1, snippet: 'Second' }] },
+          { id: 'plain' },
+        ],
+        content_search_withheld: 2,
+      }),
+    );
+    const id = '00000000-1111-2222-3333-444444444444';
+    const { result } = renderHook(() => api.useSkillsList({ contentSearch: 'handoff', latestTestFailed: true,
+      regressedAfterLastLabelMove: true, noRuntimeLoadDays: 3, usedByAgentId: id }), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data.results[0].contentMatches).toEqual([match]);
+    expect(result.current.data.results[1]).not.toHaveProperty('contentMatches');
+    expect(result.current.data.contentSearchWithheld).toBe(2);
+    expect(axios.post.mock.lastCall[0]).toBe('/model-hub/skills/search/');
+    expect(axios.post.mock.lastCall[1]).toEqual({ content_search: 'handoff',
+      latest_test_failed: true, regressed_after_last_label_move: true, no_runtime_load_days: 3, used_by_agent_id: id });
+    expect(axios.post.mock.lastCall[2]).toEqual({ signal: expect.any(AbortSignal), headers });
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it('does not keep agent suggestions across scope changes', async () => {
+    axios.get.mockResolvedValueOnce({ data: { results: [{ id: 'a', agent_name: 'First' }] } })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const hook = renderHook(() => api.useLibraryAgents('foo', true), { wrapper });
+    await waitFor(() => expect(hook.result.current.data?.[0]?.name).toBe('First'));
+    context.workspaceId = 'ws-b';
+    hook.rerender();
+    expect(hook.result.current.data).toBeUndefined();
+    expect(axios.get.mock.lastCall[1]).toMatchObject({ headers: { ...headers, 'X-Workspace-Id': 'ws-b' }, params: { search: 'foo', page: 1, limit: 25 } });
   });
   it('maps only draft_not_found to null', async () => {
     axios.get.mockRejectedValue({ code: 'draft_not_found', statusCode: 404 });

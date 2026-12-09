@@ -3,6 +3,7 @@
 import structlog
 from django_structlog.middlewares import RequestMiddleware
 
+from tfc.telemetry.middleware import is_skill_library_private_query
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 
 # Paths whose query carries a credential: SSO callbacks, and the signed
@@ -23,7 +24,8 @@ class CallbackRequestMiddleware(RequestMiddleware):
     @staticmethod
     def format_request(request):
         path = request.get_full_path()
-        if request.path_info.startswith(_QUERY_DROPPED_PREFIXES):
+        query_dropped = request.path_info.startswith(_QUERY_DROPPED_PREFIXES)
+        if query_dropped or is_skill_library_private_query(request):
             path = path.partition("?")[0]
         return f"{request.method} {path}"
 

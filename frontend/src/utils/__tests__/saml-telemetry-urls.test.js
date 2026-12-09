@@ -226,6 +226,161 @@ describe("known Sentry protocol URL fields", () => {
     expect(scrubSamlTelemetryEvent(event)).toEqual(event);
   });
 
+  it("removes file searches from network breadcrumbs and standalone HTTP spans", () => {
+    const marker = "synthetic-private-phrase";
+    const query = `content_search=${marker}&page=2`;
+    const path = "https://api.example.invalid/model-hub/skills/";
+    const url = `${path}?${query}`;
+    const crumb = {
+      category: "xhr",
+      type: "http",
+      data: { method: "GET", url, status_code: 200 },
+    };
+    const safeUrl = `${path}?page=2`;
+    expect(scrubSamlBreadcrumb(crumb)).toEqual({
+      ...crumb,
+      data: { ...crumb.data, url: safeUrl },
+    });
+    const span = {
+      op: "http.client",
+      description: `GET ${url}`,
+      data: {
+        "url.full": url,
+        "http.query": query,
+        "url.query": `?${query}`,
+        "http.request.method": "GET",
+      },
+    };
+    expect(scrubSamlSpan(span)).toEqual({
+      op: "http.client",
+      description: `GET ${safeUrl}`,
+      data: { "url.full": safeUrl, "http.request.method": "GET" },
+    });
+    // Standalone query attributes can survive even if the URL has no query.
+    expect(scrubSamlSpan({ data: { "url.query": query } }).data).toEqual({});
+    const safe = scrubSamlTelemetryEvent({
+      breadcrumbs: [crumb],
+      spans: [span],
+      request: { url: path, query_string: [["content_search", marker]] },
+    });
+    expect(JSON.stringify(safe)).not.toContain(marker);
+    expect(crumb.data.url).toBe(url);
+  });
+
+  it.each([
+    ["an encoded string", "%63ontent_search=synthetic-private-phrase&page=2"],
+    ["key/value pairs", [["Content_Search", "synthetic-private-phrase"]]],
+    ["a dictionary", { content_search: "synthetic-private-phrase", page: "2" }],
+  ])("drops a standalone file-search query given as %s", (_, query) => {
+    const event = { request: { url: "/model-hub/skills/", query_string: query } };
+    expect(scrubSamlTelemetryEvent(event).request).toEqual({
+      url: "/model-hub/skills/",
+    });
+  });
+
+  it("keeps an ordinary standalone query", () => {
+    const span = { data: { "http.query": "page=2&search=policy" } };
+    expect(scrubSamlSpan(span)).toEqual(span);
+  });
+
+  it.each([
+    [
+      "https://api.example.invalid/model-hub/skills/?search=synthetic-private-name&page=2",
+      "https://api.example.invalid/model-hub/skills/?page=2",
+    ],
+    ["/model-hub/skills?Search=synthetic-private-name", "/model-hub/skills"],
+    [
+      "https://api.example.invalid/backend/model-hub/skills/?%73earch=synthetic-private-name",
+      "https://api.example.invalid/backend/model-hub/skills/",
+    ],
+    [
+      "GET /model-hub/skills/?tag=support&search=synthetic-private-name",
+      "GET /model-hub/skills/?tag=support",
+    ],
+    [
+      "https://app.example.invalid/dashboard/skills?search=synthetic-private-name&sort=name",
+      "https://app.example.invalid/dashboard/skills?sort=name",
+    ],
+    [
+      "/dashboard/skills/?page=2#search=synthetic-private-name",
+      "/dashboard/skills/?page=2",
+    ],
+  ])("drops the library search text from %s", (input, expected) => {
+    expect(scrubProtocolUrl(input)).toBe(expected);
+    expect(scrubProtocolUrl(expected)).toBe(expected);
+  });
+
+  it.each([
+    "/model-hub/skills/contexts/?search=policy",
+    "https://api.example.invalid/simulate/agent-definitions/?search=Reader&page=1",
+    "/dashboard/skills/contexts?search=policy",
+    "/dashboard/skills/skill-1?search=policy",
+    "/model-hub/skillset/?search=policy",
+    "/dashboard/observe?search=policy",
+  ])("keeps search on a path outside the library: %s", (value) => {
+    expect(scrubProtocolUrl(value)).toBe(value);
+  });
+
+  it("drops the library search text from navigation breadcrumbs", () => {
+    expect(
+      scrubSamlBreadcrumb({
+        category: "navigation",
+        data: {
+          from: "/dashboard/skills?search=synthetic-private-name&tag=support",
+          to: "/dashboard/skills?tag=support",
+        },
+      }).data,
+    ).toEqual({
+      from: "/dashboard/skills?tag=support",
+      to: "/dashboard/skills?tag=support",
+    });
+  });
+
+  it("drops a standalone search query only beside a library URL", () => {
+    const marker = "synthetic-private-name";
+    expect(
+      scrubSamlTelemetryEvent({
+        request: {
+          url: "/model-hub/skills/",
+          query_string: `search=${marker}&page=2`,
+        },
+      }).request,
+    ).toEqual({ url: "/model-hub/skills/" });
+    expect(
+      scrubSamlSpan({
+        data: {
+          "url.full": `https://app.example.invalid/dashboard/skills?search=${marker}`,
+          "url.query": `?search=${marker}`,
+        },
+      }).data,
+    ).toEqual({ "url.full": "https://app.example.invalid/dashboard/skills" });
+    const other = {
+      request: {
+        url: "/model-hub/skills/contexts/",
+        query_string: [["search", "policy"]],
+      },
+    };
+    expect(scrubSamlTelemetryEvent(other)).toEqual(other);
+  });
+
+  it("removes file searches from breadcrumb messages", () => {
+    const marker = "synthetic-private-phrase";
+    expect(
+      scrubSamlBreadcrumb({
+        category: "console",
+        message: `GET /model-hub/skills/?content_search=${marker}&page=2`,
+      }).message,
+    ).toBe("GET /model-hub/skills/?page=2");
+    expect(
+      scrubSamlBreadcrumb({
+        category: "console",
+        message: `Request failed for /model-hub/skills/?content_search=${marker}`,
+      }).message,
+    ).toBe("[Filtered protocol URL]");
+    const ordinary = { category: "console", message: "Loaded 3 skills" };
+    expect(scrubSamlBreadcrumb(ordinary).message).toBe(ordinary.message);
+  });
+
   it("covers actual event/transaction/performance fields without mutating input", () => {
     const event = {
       type: "transaction",

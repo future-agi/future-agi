@@ -14,6 +14,71 @@ import {
 
 let initialized = false;
 
+// The Skills library keeps text typed into its search box out of its page
+// URL, but an old link can still open the page with ?search=. PostHog sends
+// the page URL with every event, so `search` is removed from URL properties
+// that point at the library page. Every other page, parameter, property and
+// event is sent unchanged.
+const LIBRARY_PAGE = /^\/dashboard\/skills\/?$/;
+const LIBRARY_SEARCH_KEY = "search";
+const URL_PROPERTIES = [
+  "$current_url",
+  "$pathname",
+  "$referrer",
+  "$initial_current_url",
+  "$initial_pathname",
+  "$initial_referrer",
+  "$session_entry_url",
+  "$session_entry_pathname",
+  "$session_entry_referrer",
+  "$prev_pageview_url",
+  "$prev_pageview_pathname",
+];
+const URL_BASE = "https://posthog-url.invalid/";
+
+export const scrubLibrarySearchUrl = (value) => {
+  if (typeof value !== "string" || !value.includes("?")) return value;
+  let parsed;
+  try {
+    parsed = new URL(value, URL_BASE);
+    if (!LIBRARY_PAGE.test(decodeURIComponent(parsed.pathname))) return value;
+  } catch {
+    return value;
+  }
+  const keys = [...parsed.searchParams.keys()].filter(
+    (key) => key.toLowerCase() === LIBRARY_SEARCH_KEY,
+  );
+  if (!keys.length) return value;
+  keys.forEach((key) => parsed.searchParams.delete(key));
+  // An empty query leaves no "?" behind.
+  parsed.search = parsed.searchParams.toString();
+  return /^[a-z][a-z\d+.-]*:/i.test(value) || value.startsWith("//")
+    ? parsed.href
+    : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+};
+
+const scrubUrlProperties = (properties) => {
+  if (!properties || typeof properties !== "object") return properties;
+  let result = properties;
+  URL_PROPERTIES.forEach((key) => {
+    if (!(key in properties)) return;
+    const value = scrubLibrarySearchUrl(properties[key]);
+    if (value !== properties[key]) result = { ...result, [key]: value };
+  });
+  return result;
+};
+
+// PostHog's before_send hook: returns the same event when nothing changed.
+export const scrubLibrarySearch = (event) => {
+  if (!event || typeof event !== "object") return event;
+  let result = event;
+  ["properties", "$set", "$set_once"].forEach((key) => {
+    const value = scrubUrlProperties(event[key]);
+    if (value !== event[key]) result = { ...result, [key]: value };
+  });
+  return result;
+};
+
 export const initPostHog = () => {
   if (initialized || !POSTHOG_KEY) {
     if (!POSTHOG_KEY) {
@@ -62,6 +127,8 @@ export const initPostHog = () => {
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
+      // Drop the Skills library's search text from page URLs.
+      before_send: scrubLibrarySearch,
     });
     initialized = true;
     logger.debug("PostHog initialized successfully");

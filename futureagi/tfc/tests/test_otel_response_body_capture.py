@@ -4,9 +4,11 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+import structlog
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.test import RequestFactory
 
+from tfc.logging.middleware import CallbackRequestMiddleware
 from tfc.telemetry.middleware import (
     SENSITIVE_BODY_PATH_PREFIXES,
     OTelContextMiddleware,
@@ -30,6 +32,171 @@ EXCLUDED_PATHS = sorted(
 
 def _attributes(span):
     return dict(call.args for call in span.set_attribute.call_args_list)
+
+
+def test_library_preflight_export_omits_search_query(settings):
+    from django.test import Client
+    from opentelemetry.instrumentation.django import DjangoInstrumentor
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+    from opentelemetry.trace import SpanKind
+
+    from tfc.settings.settings import MIDDLEWARE
+    from tfc.telemetry.naming import django_request_hook, django_response_hook
+
+    settings.MIDDLEWARE = list(MIDDLEWARE)
+    settings.CORS_ALLOW_ALL_ORIGINS = True
+    settings.SECURE_SSL_REDIRECT = False
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    instrumentor = DjangoInstrumentor()
+    assert not instrumentor.is_instrumented_by_opentelemetry
+    instrumentor.instrument(
+        tracer_provider=provider,
+        request_hook=django_request_hook,
+        response_hook=django_response_hook,
+    )
+    try:
+        path = "/model-hub/skills/"
+        marker = "synthetic-preflight-marker"
+        origin = "https://client.example.test"
+        response = Client().options(
+            f"{path}?content_search={marker}",
+            HTTP_ORIGIN=origin,
+            HTTP_ACCESS_CONTROL_REQUEST_METHOD="GET",
+        )
+        assert response.status_code == 200
+        assert response["Access-Control-Allow-Origin"] in (origin, "*")
+        assert (
+            "X-Request-ID" not in response
+        )  # CORS returned before context enrichment.
+        (span,) = [
+            s for s in exporter.get_finished_spans() if s.kind == SpanKind.SERVER
+        ]
+        for attribute in ("http.target", "http.url", "url.full"):
+            assert span.attributes[attribute] == path
+        assert span.attributes["url.query"] == "[REDACTED]"
+        assert marker not in span.to_json()
+    finally:
+        instrumentor.uninstrument()
+        provider.shutdown()
+
+
+@pytest.mark.parametrize("status", [200, 400])
+def test_file_search_never_records_query_or_response(settings, monkeypatch, status):
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "synthetic-file-search-marker"
+    request = RequestFactory().get("/model-hub/skills/", {"content_search": marker})
+    response = JsonResponse({"snippet": marker}, status=status)
+    span = MagicMock()
+    span.is_recording.return_value = True
+    monkeypatch.setattr("opentelemetry.trace.get_current_span", lambda: span)
+
+    assert OTelContextMiddleware(lambda req: response)(request) is response
+    attributes = _attributes(span)
+    assert attributes["http.status_code"] == status
+    assert attributes["url.query"] == "[REDACTED]"
+    assert "http.query_params" not in attributes
+    assert "http.response.body" not in attributes
+    assert marker not in str(span.set_attribute.call_args_list)
+
+
+LIBRARY_SEARCH = "/model-hub/skills/search/"
+
+
+@pytest.mark.parametrize("path", [LIBRARY_SEARCH, LIBRARY_SEARCH.rstrip("/")])
+@pytest.mark.parametrize("status", [200, 400])
+def test_library_search_records_no_body_query_or_response(
+    settings, monkeypatch, path, status
+):
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "synthetic-library-search-marker"
+    request = RequestFactory().post(
+        f"{path}?search={marker}",
+        data=json.dumps({"search": marker, "content_search": marker}),
+        content_type="application/json",
+    )
+    response = JsonResponse({"snippet": marker}, status=status)
+    span = MagicMock()
+    span.is_recording.return_value = True
+    monkeypatch.setattr("opentelemetry.trace.get_current_span", lambda: span)
+    structlog.contextvars.clear_contextvars()
+    try:
+        assert OTelContextMiddleware(lambda req: response)(request) is response
+        # Every log record of the request carries this bound context.
+        bound = structlog.contextvars.get_contextvars()
+    finally:
+        structlog.contextvars.clear_contextvars()
+    attributes = _attributes(span)
+    assert attributes["http.status_code"] == status
+    assert attributes["url.query"] == "[REDACTED]"
+    for name in ("http.request.body", "http.response.body", "http.query_params"):
+        assert name not in attributes
+    assert marker not in str(span.set_attribute.call_args_list)
+    assert marker not in str(bound)
+    # The request line in request_started, request_finished and request_failed.
+    assert CallbackRequestMiddleware.format_request(request) == f"POST {path}"
+
+
+@pytest.mark.parametrize(
+    "path,private",
+    [
+        ("/model-hub/skills/", True),
+        ("/model-hub/skills", True),
+        ("/model-hub/skills/contexts/", False),
+        ("/tracer/example/", False),
+    ],
+)
+def test_name_search_query_is_dropped_only_on_the_library(
+    settings, monkeypatch, path, private
+):
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    marker = "synthetic-name-search-marker"
+    request = RequestFactory().get(path, {"search": marker, "page": 1})
+    response = JsonResponse({"result": "ordinary"})
+    span = MagicMock()
+    span.is_recording.return_value = True
+    monkeypatch.setattr("opentelemetry.trace.get_current_span", lambda: span)
+    try:
+        OTelContextMiddleware(lambda req: response)(request)
+    finally:
+        structlog.contextvars.clear_contextvars()
+    attributes = _attributes(span)
+    assert (attributes.get("url.query") == "[REDACTED]") is private
+    assert ("http.query_params" in attributes) is not private
+    assert ("http.response.body" in attributes) is not private
+    assert (marker in str(attributes)) is not private
+    assert (marker in CallbackRequestMiddleware.format_request(request)) is not private
+
+
+@pytest.mark.parametrize(
+    "path,private",
+    [
+        (LIBRARY_SEARCH, True),
+        ("/model-hub/skills/", True),
+        ("/model-hub/skills/contexts/", False),
+    ],
+)
+def test_instrumentation_hooks_scrub_library_urls(path, private):
+    from tfc.telemetry.naming import django_request_hook, django_response_hook
+
+    marker = "synthetic-hook-marker"
+    request = RequestFactory().post(f"{path}?search={marker}")
+    span = MagicMock()
+    django_request_hook(span, request)
+    django_response_hook(span, request, JsonResponse({}))
+    attributes = _attributes(span)
+    assert (attributes.get("url.query") == "[REDACTED]") is private
+    if private:
+        assert attributes["http.target"] == attributes["url.full"] == path
+    assert marker not in str(attributes)
 
 
 @pytest.mark.parametrize("path", EXCLUDED_PATHS)

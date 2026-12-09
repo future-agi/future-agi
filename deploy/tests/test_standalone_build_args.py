@@ -22,10 +22,12 @@ class BuildArgTests(unittest.TestCase):
             images = dict(guard.recipes(source, powershell=powershell))
             self.assertEqual(set(images), set(guard.DOCKERFILES))
             self.assertEqual(images["future-agi"], ["IMAGE_VARIANT"])
-            if not powershell:
-                self.assertEqual(
-                    images["frontend"], ["VITE_SKILL_TRACES", "VITE_INSIGHTS_HUB"]
-                )
+            self.assertEqual(
+                images["frontend"],
+                ["VITE_SKILL_CONTENT_SEARCH"]
+                if powershell
+                else ["VITE_SKILL_TRACES", "VITE_SKILL_CONTENT_SEARCH", "VITE_INSIGHTS_HUB"],
+            )
             self.assertEqual(
                 set(images["standalone"]),
                 {
@@ -51,6 +53,7 @@ class BuildArgTests(unittest.TestCase):
                 env={
                     **os.environ,
                     "VITE_SKILL_TRACES": "on",
+                    "VITE_SKILL_CONTENT_SEARCH": "on" if topology == "standalone" else "",
                     "VITE_INSIGHTS_HUB": "on",
                 },
                 cwd=ROOT,
@@ -63,6 +66,8 @@ class BuildArgTests(unittest.TestCase):
                         "futureagi/frontend:guard",
                         "--build-arg",
                         "VITE_SKILL_TRACES=on",
+                        "--build-arg",
+                        f"VITE_SKILL_CONTENT_SEARCH={'on' if topology == 'standalone' else 'off'}",
                         "--build-arg",
                         "VITE_INSIGHTS_HUB=on",
                         "frontend",

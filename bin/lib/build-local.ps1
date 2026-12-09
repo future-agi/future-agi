@@ -19,7 +19,8 @@ function Build-LocalImages {
   $backendVariant = @()
   if (-not $Distributed) { $backendVariant = @('--build-arg', 'IMAGE_VARIANT=slim') }
   Build-Image 'futureagi/future-agi:local' (@('-f', 'futureagi/Dockerfile.oss') + $backendVariant + @('futureagi'))
-  Build-Image 'futureagi/frontend:local' @('frontend')
+  $contentSearch = if ($env:VITE_SKILL_CONTENT_SEARCH) { $env:VITE_SKILL_CONTENT_SEARCH } else { 'off' }
+  Build-Image 'futureagi/frontend:local' @('--build-arg', "VITE_SKILL_CONTENT_SEARCH=$contentSearch", 'frontend')
   Build-Image 'futureagi/fi-collector:local' @('fi-collector')
   Build-Image 'futureagi/agentcc-gateway:local' @('agentcc-gateway')
   if (-not $Distributed) {
