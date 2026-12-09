@@ -5,7 +5,7 @@ rising order (job, agent, the agent's runtime rows)."""
 import hashlib
 import re
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 import pytest
@@ -41,7 +41,13 @@ from simulate.tests.test_agent_move_api import _hosted_vapi_agent
 from simulate.tests.test_agent_overview_api import _environment
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
-from simulate.tests.test_harness_agent_creation import _post, _repo, _vapi
+from simulate.tests.test_harness_agent_creation import (
+    EGRESS,
+    VALUES,
+    _post,
+    _repo,
+    _vapi,
+)
 from simulate.tests.test_harness_agent_creation import (
     gates as gates,  # noqa: F401 - fixture
 )
@@ -619,3 +625,141 @@ def test_every_bind_entry_takes_locks_in_one_order(user, workspace, auth_client,
         assert 3 not in sequences[0], sequences
     else:
         assert sequences == EXPECTED[case], sequences
+
+
+def _build_advisory(organization, workspace):
+    """The ranked advisory locks of a build of the repository: its idempotency key 0,
+    the connect lock of the repository's folder 1, the project links P."""
+    return {
+        _advisory_key(idempotency_lock_name(organization, KEY)): 0,
+        _advisory_key(
+            connect_lock_name(
+                organization.id,
+                workspace.id,
+                {"kind": "github", "repository": "acme/agent"},
+            )
+        ): 1,
+        _org_project_links_lock_key(organization.id): "P",
+    }
+
+
+class _Rows(_Ranks):
+    """``_Ranks`` that tells the runtime rows of ``versions`` apart: a row locked by
+    its version (a bind's read) or updated by its own id (an entry claim) is keyed by
+    its version, and recorded once per transaction."""
+
+    def __init__(self, advisory, definitions, versions):
+        super().__init__(advisory, definitions)
+        self.rows = {}
+        for version in versions:
+            self.rows[str(version.id)] = str(version.id)
+            self.rows[str(_runtime(version).id)] = str(version.id)
+
+    def _key(self, kind, params):
+        if kind != RUNTIME:
+            return super()._key(kind, params)
+        known = [self.rows[one] for one in params if one in self.rows]
+        return (kind, known[0]) if known else None
+
+    def runtime_rows(self):
+        """The runtime rows each transaction of ``sequences`` locked, in order."""
+        self.end()
+        return [
+            [key for rank, key in transaction if rank == RANKS[RUNTIME]]
+            for transaction in self.transactions
+            if transaction
+        ]
+
+
+def _build_after_connect(user, workspace, body, entry=None):
+    """Post ``body``, a build naming no agent, whose admission finds no agent to
+    reuse: the repository's agent is connected after admission and before the
+    build's transaction opens, as a connect on the Agents page committing then would,
+    so the build binds through its source's connect. V1, the agent's connect
+    version, records ``entry`` when one is given; V2 is production. Every lock taken
+    from then on is recorded. The job, the recorder, V1 and V2."""
+    connected = {}
+    with ExitStack() as stack:
+
+        def connected_meanwhile(*_args, **_kwargs):
+            if connected:
+                return
+            agent, first, second = _two_versions(user, workspace)
+            set_production(second)
+            if entry:
+                # As a connect naming the entry leaves its row.
+                payload = {**_runtime(first).agent_payload, "entry": entry}
+                HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    agent_version=first
+                ).update(agent_payload=payload)
+            connected.update(first=first, second=second)
+            connected["ranks"] = stack.enter_context(
+                _recorded(
+                    _Rows(
+                        _build_advisory(user.organization, workspace),
+                        [agent.id],
+                        [first, second],
+                    )
+                )
+            )
+
+        with (
+            patch(FINGERPRINT, return_value=None),
+            patch(LOOKUP, side_effect=_github_answers()),
+            patch(EGRESS, side_effect=connected_meanwhile),
+        ):
+            built = _post(_client(user), workspace, body, key=KEY)
+
+    assert built.status_code == 202, built.content
+    assert connected, "the agent was never connected after the build's admission"
+    job = HostedHarnessJob.no_workspace_objects.get(id=built.json()["job"]["job_id"])
+    ranks = connected["ranks"]
+    # The job the build made is its own row, which no other transaction sees.
+    ranks.without((JOB, str(job.id)))
+    return job, ranks, connected["first"], connected["second"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("gates", "quiet", "storage")
+@pytest.mark.parametrize("entry", [E1, None], ids=["names_its_entry", "names_none"])
+def test_a_found_agent_with_no_claim_locks_the_row_it_binds(user, workspace, entry):
+    """A build that finds its repository's agent connected already, whose entry row
+    needs no claim (the row records the entry the build names, or the build names
+    none and the folder has one agent), locks the row of the version it binds after
+    the agent's row, as every other bind does, so a discard of that version waits
+    for the pin."""
+    job, ranks, _first, second = _build_after_connect(
+        user, workspace, _repo(values=VALUES, entry=entry), entry=entry
+    )
+
+    assert job.agent_version_id == second.id
+    sequences = ranks.sequences()
+    for sequence in sequences:
+        _rising(sequence)
+    # One transaction: the build's key, the folder's connect lock, the agent's row,
+    # then the row of V2, production, the version bound.
+    assert sequences == [[0, 1, 3, 4]], sequences
+    assert ranks.runtime_rows() == [[(RUNTIME, str(second.id))]]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("gates", "quiet", "storage")
+def test_a_claim_on_another_row_does_not_lock_the_bound_row(user, workspace):
+    """A build that finds its repository's agent connected with no entry claims V1's
+    row, the connect version's, for the entry it names, and binds V2, production:
+    holding the claimed row, it reads V2's row and never locks it, so it holds one
+    runtime row of the agent at most."""
+    job, ranks, first, second = _build_after_connect(
+        user, workspace, _repo(values=VALUES, entry=E1)
+    )
+
+    assert job.agent_version_id == second.id
+    assert _entry_of(first) == E1
+    sequences = ranks.sequences()
+    for sequence in sequences:
+        _rising(sequence)
+    # One transaction: the build's key, the folder's connect lock, the agent's row,
+    # then V1's row, claimed.
+    assert sequences == [[0, 1, 3, 4]], sequences
+    # The one runtime row held is the claimed one; V2's is read as it stands.
+    assert ranks.runtime_rows() == [[(RUNTIME, str(first.id))]]
