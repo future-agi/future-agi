@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { CitationChip, EvidenceQuote } from "./Citation";
 import { highlightTitle } from "./insightsFindings";
 import { useReport } from "./reportContext";
@@ -111,10 +112,20 @@ function HighlightCard({ highlight }) {
 
 HighlightCard.propTypes = { highlight: PropTypes.object.isRequired };
 
+// In the hub the grid starts with this many cards.
+const HUB_FIRST = 3;
+
 /** Exemplar conversations the summary points to, as a collapsible grid. */
 export default function Highlights({ highlights }) {
+  const { inHub } = useInsightsHub();
+  const runId = useReport()?.runId;
   const [open, setOpen] = useState(true);
+  // "Show all" holds for the run it was chosen on: {runId} or null.
+  const [allOf, setAllOf] = useState(null);
+  const all = allOf !== null && allOf.runId === runId;
   if (!highlights?.length) return null;
+  const many = inHub && highlights.length > HUB_FIRST;
+  const shown = many && !all ? highlights.slice(0, HUB_FIRST) : highlights;
   return (
     <Box component="section" aria-label="Highlighted examples">
       <Button
@@ -137,7 +148,7 @@ export default function Highlights({ highlights }) {
       >
         {open
           ? "Hide highlighted examples"
-          : `Show ${highlights.length} highlighted examples`}
+          : `Show ${shown.length} highlighted examples`}
       </Button>
       <Collapse in={open}>
         <Box
@@ -148,13 +159,24 @@ export default function Highlights({ highlights }) {
             gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
           }}
         >
-          {highlights.map((highlight) => (
+          {shown.map((highlight) => (
             <HighlightCard
               key={`${highlight.ref}-${highlight.unit_id}`}
               highlight={highlight}
             />
           ))}
         </Box>
+        {many && (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => setAllOf(all ? null : { runId })}
+            aria-expanded={all}
+            sx={{ mt: 1, px: 0.75, ml: -0.75, color: "text.secondary" }}
+          >
+            {all ? `Show ${HUB_FIRST}` : `Show all ${highlights.length}`}
+          </Button>
+        )}
       </Collapse>
     </Box>
   );
