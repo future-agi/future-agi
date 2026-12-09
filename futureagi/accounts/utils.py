@@ -10,7 +10,6 @@ import requests
 import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
-from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import close_old_connections, transaction
@@ -22,6 +21,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from slack_sdk import WebhookClient
 
 from accounts.disposable_domains import DISPOSABLE_EMAIL_DOMAINS
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -42,6 +42,9 @@ from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
 from tfc.utils.parse_errors import parse_serialized_errors
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -584,6 +587,29 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     return first_signup(signup_data, telemetry_source=telemetry_source)
 
 
+def workspace_invite_has_deactivated_account(emails: list[str]) -> bool:
+    """Check invitees under account locks held by the caller's write transaction."""
+    if not emails:
+        return False
+
+    # Match User.save's lock order. Both locks last until the invite transaction ends.
+    with cooperative_pg_response_writer():
+        accounts = (
+            User.objects.select_for_update(no_key=True)
+            .alias(email_lower=Lower("email"))
+            .filter(email_lower__in=[email.lower() for email in emails])
+            .order_by("pk")
+        )
+        for account in accounts:
+            if account.is_deactivated:
+                logger.info(
+                    "workspace_invite_refused_deactivated_account",
+                    user_id=str(account.id),
+                )
+                return True
+    return False
+
+
 def persist_pending_org_invite(
     organization,
     target_email,
@@ -651,7 +677,7 @@ def build_invite_accept_link(user):
     the API so an admin can share it manually when SMTP isn't configured.
     """
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = default_token_generator.make_token(user)
+    token = invite_token_generator.make_token(user)
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept/{uid}/{token}"
 
 

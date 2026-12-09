@@ -92,6 +92,9 @@ export default function InviteAcceptedPage() {
     resolver: zodResolver(ResetPasswordSchema),
   });
 
+  // The submit stays busy while the page leaves, so a used link cannot be
+  // submitted a second time.
+  const [leaving, setLeaving] = useState(false);
   const { mutate: setNewPassword, isPending } = useMutation({
     mutationFn: (body) =>
       axiosInstance.post(endpoints.invite.accept_invitation(uuid, token), {
@@ -99,6 +102,7 @@ export default function InviteAcceptedPage() {
         repeat_password: body.repeatPassword,
       }),
     onSuccess: async (response) => {
+      setLeaving(true);
       try {
         await login(response);
         window.location.replace(
@@ -244,7 +248,7 @@ export default function InviteAcceptedPage() {
         size="large"
         type="submit"
         variant="contained"
-        loading={isPending}
+        loading={isPending || leaving}
         color="primary"
       >
         Set Password & Continue

@@ -38,6 +38,7 @@ of the perf and PG-load relief without rewriting downstream eval code.
 from __future__ import annotations
 
 import contextvars
+import json
 import os
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
@@ -217,6 +218,7 @@ def filter_observation_spans_by_trace(
     *,
     project_id: str | None = None,
     heavy_span_ids: set[str] | None = None,
+    include_heavy: bool = False,
 ):
     """v2 equivalent of `ObservationSpan.objects.filter(trace=trace, deleted=False)`.
 
@@ -234,6 +236,10 @@ def filter_observation_spans_by_trace(
     first; a second heavy pass fetches only those spans in ``heavy_span_ids``
     that actually appeared in the trace, merging them back in. Spans not in
     the set stay lean. Pass ``None`` (default) for a fully lean load.
+
+    ``include_heavy=True`` reads every span of the trace with its heavy
+    columns in one pass (``heavy_span_ids`` is then not needed): for a read
+    path that must see every attribute of every span before it serves any.
     """
     from tracer.models.observation_span import ObservationSpan
     from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
@@ -258,12 +264,12 @@ def filter_observation_spans_by_trace(
 
         with get_reader() as reader:
             ch_rows = reader.list_by_trace(
-                trace_id, include_heavy=False, project_id=project_id
+                trace_id, include_heavy=include_heavy, project_id=project_id
             )
 
             # Second pass: replace lean rows for the requested heavy span ids.
             wanted = set(heavy_span_ids or ()) & {r.id for r in ch_rows}
-            if wanted:
+            if wanted and not include_heavy:
                 heavy_map = {
                     r.id: r
                     for r in reader.list_by_ids(
@@ -299,6 +305,27 @@ def filter_observation_spans_by_trace(
         obj = _construct_from_chspan(ch_row)
         out.append(obj)
     return out
+
+
+def _ch_span_metadata(raw) -> dict | None:
+    """The span metadata column as the Postgres model holds it: a dict or None.
+
+    ClickHouse returns it as JSON text (``toJSONString(metadata)``). Object
+    text is decoded, and decoded once more when it held quoted JSON text, so
+    ``"{}"`` reads ``{}``. Empty, malformed or non-object text reads None;
+    nothing here raises.
+    """
+    value = raw
+    for _ in range(2):
+        if not isinstance(value, str):
+            break
+        if not value.strip():
+            return None
+        try:
+            value = json.loads(value)
+        except (ValueError, TypeError, RecursionError):
+            return None
+    return value if isinstance(value, dict) else None
 
 
 def _construct_from_chspan(ch_row) -> ObservationSpan:
@@ -343,6 +370,9 @@ def _construct_from_chspan(ch_row) -> ObservationSpan:
         obj.output = ch_row.output or None
 
     obj.span_attributes = _ch_span_attributes(ch_row)
+    # Carried as the Postgres row carries it, so a read that looks for a
+    # span's simulation call in its metadata finds it on either read source.
+    obj.metadata = _ch_span_metadata(ch_row.metadata)
 
     try:
         obj.span_events = _j.loads(ch_row.span_events) if ch_row.span_events else []

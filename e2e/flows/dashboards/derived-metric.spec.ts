@@ -26,11 +26,13 @@ const UI_READY = 60_000;
 // clickhouse/v2/schema/002_spans_v2.sql, so it cannot be aged on the wire).
 // The product defaults are 30 minutes and 900 seconds
 // (tracer/models/derived_metric.py), per project, and a backend unit test
-// pins them. This flow gives its OWN project 5 minutes and 60 seconds
-// (lib/metric-settle.ts). Five minutes, not the minimum of one: the first
-// publication lands one or two dispatch ticks after the metric is saved, and
-// it must land while the conversations are still open, so the flow can see
-// them open and then see them settle. What the flow proves, in order:
+// pins them. This flow gives its OWN project 2 minutes and 60 seconds
+// (lib/metric-settle.ts). Two minutes, not the minimum of one: the settle
+// clock starts at ingestion, before the builder steps, and the first
+// publication must land while the conversations are still open, so the flow
+// can see them open and then see them settle. A green run (8 Dec) saw it about
+// 40 s into backendCheck 3, which leaves about a minute of margin. What the
+// flow proves, in order:
 //   1. a publication BEFORE the settle time reports the window as not final;
 //   2. the value does not become final before last arrival + settle;
 //   3. then the exact value is final, a snapshot freezes it, a dashboard
@@ -38,18 +40,20 @@ const UI_READY = 60_000;
 // A pass writes next_due_at = the earliest open due_at (admission.py), so the
 // settling pass normally runs at settle + one dispatch tick; the cadence term
 // covers the incremental_last_success_at + cadence_seconds admission.
-const SETTLE_MINUTES = 5;
+const SETTLE_MINUTES = 2;
 const CADENCE_SECONDS = 60;
 const SETTLE_MS = SETTLE_MINUTES * 60_000;
 const CADENCE_MS = CADENCE_SECONDS * 1000;
 // tfc/temporal/schedules/tracer.py: dispatch-derived-metrics and check-alerts.
+// One dispatch tick keeps reserving every 2 s for 40 s of its 60 s
+// (admission.py dispatch_until), so due work waits at most about 20 s.
 const DISPATCH_TICK_MS = 60_000;
 const ALERT_CHECK_TICK_MS = 60_000;
 const PASS_MARGIN_MS = 120_000;
-// Two cadences after the settle time. The 10-second poll is what sees the
-// open state: with a 5-minute settle the window is reported as not final for
-// two minutes or more, so no poll schedule can step over it.
-const VALUE_FINAL = { timeout: SETTLE_MS + 2 * (CADENCE_MS + DISPATCH_TICK_MS) + PASS_MARGIN_MS, intervals: [10_000] };
+// Two cadences after the settle time. The 5-second poll is what sees the
+// open state: with a 2-minute settle the window is reported as not final for
+// about a minute, so no poll schedule can step over it.
+const VALUE_FINAL = { timeout: SETTLE_MS + 2 * (CADENCE_MS + DISPATCH_TICK_MS) + PASS_MARGIN_MS, intervals: [5_000] };
 // The stack and the runner share one clock in CI; in attach mode they may
 // differ by a little.
 const CLOCK_TOLERANCE_MS = 5_000;
@@ -106,7 +110,7 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
     steps: [
       'ingest two minted conversations, each a root and a child span with numeric resolved/escalated outcomes, aged an hour so their 15-minute bucket is closed',
       'create the metric through New metric: name, project, Custom formula over conversations, two span-attribute inputs and the formula; Save metric validates, creates and queues the first calculation',
-      'give this project a 5-minute settle and a 60-second cadence (the defaults are 30 minutes and 900 seconds, and no API sets them), see a publication report the window as not final while the conversations are open, then wait for them to settle (5 minutes after their last arrival) and the next refresh to publish them',
+      'give this project a 2-minute settle and a 60-second cadence (the defaults are 30 minutes and 900 seconds, and no API sets them), see a publication report the window as not final while the conversations are open, then wait for them to settle (2 minutes after their last arrival) and the next refresh to publish them',
       'reload the metric page and read the Overview value on the default 7-day window and on a Custom window around the seeded bucket',
       'create a static below-threshold monitor through POST /tracer/user-alerts/, then Save snapshot on the Custom window',
       'create a dashboard with a metric widget pinned to the snapshot through the dashboard and widget APIs, then open it in the browser',
@@ -124,8 +128,8 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
 }, async ({ page, actor, probe }, testInfo) => {
   // Every chained budget, in order: source visibility, three builder steps, the
   // settled value, two Overview steps, Save snapshot, its capture, the alert,
-  // the dashboard load, and API/storage I/O. About 28 minutes as a ceiling; a
-  // healthy run spends about 6 to 8 of them, almost all in the settle wait.
+  // the dashboard load, and API/storage I/O. About 26 minutes as a ceiling; a
+  // healthy run spends about 3 of them, most in the settle wait.
   test.setTimeout(POLL.SPAN_VISIBLE.timeout + 3 * UI_READY + VALUE_FINAL.timeout + 2 * UI_READY + UI_READY
     + POLL.ASYNC_JOB.timeout + ALERT_RECORDED.timeout + UI_READY + IO_MARGIN_MS);
   const req = await request.newContext();
@@ -257,7 +261,7 @@ test('DASH-E2E-017: a saved custom-formula metric persists a correct value, rend
     const kpiPath = `${METRICS}${metric.id}/kpi/`;
 
     // Saving the first metric created the project's refresh row.
-    await test.step('the project takes a 5-minute settle and a 60-second cadence', async () => {
+    await test.step(`the project takes a ${SETTLE_MINUTES}-minute settle and a ${CADENCE_SECONDS}-second cadence`, async () => {
       await setMetricSettle(projectId, SETTLE_MINUTES, CADENCE_SECONDS);
     });
     // The product's last arrival is never earlier than the newest stored span

@@ -19,6 +19,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import e2e_db  # noqa: E402
 import test_db_dump as samples  # noqa: E402
+from test_e2e_db_control import install_timeout_shim  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONTROL = ROOT / "futureagi/.ci/e2e-db-control.sh"
@@ -1767,6 +1768,12 @@ class ControlTest(Workspace):
             FAKE_MIGRATE_CODE=str(BOUNDARY),
         )
         (self.dir / "tmp").mkdir()
+        # The control bounds each stage with GNU timeout, absent on macOS.
+        if shutil.which("timeout") is None:
+            shims = self.dir / "shims"
+            shims.mkdir()
+            install_timeout_shim(shims)
+            self.env["PATH"] = f"{shims}{os.pathsep}{self.env['PATH']}"
 
     def control(self, **env):
         return subprocess.run(

@@ -137,7 +137,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// Video tariffs are pinned independently of the chat model database.
 	switch rc.EndpointType {
 	case "video":
-		value, err := strconv.ParseFloat(rc.Metadata["video_cost_usd"], 64)
+		value, err := strconv.ParseFloat(rc.Metadata[models.MetadataVideoCostUSD], 64)
 		if err == nil && value >= 0 && !math.IsNaN(value) && !math.IsInf(value, 0) {
 			rc.Metadata["cost"] = fmt.Sprintf("%.6f", value)
 		}
@@ -168,8 +168,8 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		}
 	}
 	if orgPricing != nil && len(orgPricing.CustomPricing) > 0 {
-		if orgCost, done := p.tryOrgPricing(rc, model, orgPricing); done {
-			if orgCost > 0 {
+		if orgCost, found, record := p.tryOrgPricing(db, rc, model, orgPricing); found {
+			if record {
 				rc.Metadata["cost"] = fmt.Sprintf("%.6f", orgCost)
 				rc.Metadata["cost_source"] = CostSourceOrgCustom
 			}
@@ -276,10 +276,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		}
 		usage := rc.Response.Usage
 		billed = float64(usage.PromptTokens + usage.CompletionTokens)
-		cost, ok = db.CalculateCost(model, usage.PromptTokens, usage.CompletionTokens, opts)
+		if !servedFromCache(rc) {
+			opts = promptCacheOptions(usage)
+		}
+		cost, ok = db.CalculateProviderCost(served, rc.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts)
 		if !ok && rc.ResolvedModel != "" && rc.Model != "" {
 			consultRequested = true
-			cost, ok = db.CalculateCost(db.PriceKey(rc.Model, rc.Provider, table), usage.PromptTokens, usage.CompletionTokens, opts)
+			cost, ok = db.CalculateProviderCost(rc.Model, rc.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts)
 		}
 		// A trusted vendor's own statement of the cost wins over the
 		// catalogue, operator overrides included; org custom pricing has
@@ -381,7 +384,7 @@ func embeddingStatedFree(db *modeldb.ModelDB, rc *models.RequestContext, orgPric
 	if db.StatedNonzero(alias, rc.Provider, table) {
 		return false
 	}
-	if m, ok := db.Get(db.PriceKey(alias, rc.Provider, table)); ok && m.Pricing != (modeldb.PricingInfo{}) {
+	if m, ok := db.Get(db.PriceKey(alias, rc.Provider, table)); ok && m.Pricing.HasRate() {
 		return false
 	}
 	wireTable := table
@@ -490,6 +493,14 @@ func imageCost(db *modeldb.ModelDB, model string, rc *models.RequestContext) (co
 	return cost, ok, float64(n)
 }
 
+func promptCacheOptions(usage *models.Usage) modeldb.CostOptions {
+	opts := modeldb.CostOptions{ReadTokens: usage.CachedTokens(), WriteTokens: usage.CacheCreationInputTokens}
+	if usage.CacheCreation != nil {
+		opts.HourWriteTokens = usage.CacheCreation.OneHourTokens
+	}
+	return opts
+}
+
 // searchUnits is how many search units a rerank call is billed for: the
 // count the upstream reports, or one call when it reports none.
 func searchUnits(resp *models.RerankResponse) int {
@@ -533,8 +544,9 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model, priceHint string
 }
 
 // tryOrgPricing checks per-org custom pricing for the model.
-// Returns (cost, true) if org pricing was found and applied; (0, false) to fall through to global.
-func (p *Plugin) tryOrgPricing(rc *models.RequestContext, model string, ct *tenant.CostTrackingConfig) (float64, bool) {
+// A free cache rate on otherwise billable usage is a recorded price, unlike
+// a request without usage or an org tariff with no billable rate at all.
+func (p *Plugin) tryOrgPricing(db *modeldb.ModelDB, rc *models.RequestContext, model string, ct *tenant.CostTrackingConfig) (cost float64, found, record bool) {
 	var pricing *tenant.CustomPricing
 	if rc.EndpointType == "decision" {
 		for _, m := range decisionOrgPriceNames(rc) {
@@ -549,7 +561,7 @@ func (p *Plugin) tryOrgPricing(rc *models.RequestContext, model string, ct *tena
 		}
 	}
 	if pricing == nil {
-		return 0, false // No org pricing for this model, fall through to global.
+		return 0, false, false // No org pricing for this model, fall through to global.
 	}
 
 	var promptTokens, completionTokens int
@@ -560,15 +572,33 @@ func (p *Plugin) tryOrgPricing(rc *models.RequestContext, model string, ct *tena
 		}
 	default:
 		if rc.Response == nil || rc.Response.Usage == nil {
-			return 0, true
+			return 0, true, false
 		}
 		promptTokens = rc.Response.Usage.PromptTokens
 		completionTokens = rc.Response.Usage.CompletionTokens
 	}
 
-	cost := float64(promptTokens)*pricing.InputPerMTok/1_000_000 +
-		float64(completionTokens)*pricing.OutputPerMTok/1_000_000
-	return cost, true
+	orgRate := pricing.InputPerMTok / 1_000_000
+	input := float64(promptTokens) * orgRate
+	output := float64(completionTokens) * pricing.OutputPerMTok / 1_000_000
+	record = input+output > 0
+	if rc.EndpointType != "embedding" && !servedFromCache(rc) {
+		opts := promptCacheOptions(rc.Response.Usage)
+		if opts.ReadTokens > 0 || opts.WriteTokens > 0 {
+			table := p.tableName(rc)
+			cat, ok := db.GetPricing(db.PriceKey(model, rc.Provider, table))
+			if (!ok || cat.InputPerToken == 0) && rc.Model != "" && rc.Model != model {
+				cat, ok = db.GetPricing(db.PriceKey(rc.Model, rc.Provider, table))
+			}
+			if !ok && rc.RequestedModel != "" && rc.RequestedModel != rc.Model && rc.RequestedModel != model {
+				cat, ok = db.GetPricing(db.PriceKey(rc.RequestedModel, rc.Provider, table))
+			}
+			if ok {
+				input = cat.OrgPromptCost(promptTokens, opts, orgRate)
+			}
+		}
+	}
+	return input + output, true, record
 }
 
 // decisionOrgPriceNames is the order an org's custom decision prices are

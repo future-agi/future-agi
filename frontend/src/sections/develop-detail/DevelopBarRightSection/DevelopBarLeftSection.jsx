@@ -14,6 +14,7 @@ import Iconify from "src/components/iconify/iconify";
 import SvgColor from "src/components/svg-color/svg-color";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { defaultRowHeightMapping } from "src/utils/constants";
+import { isGridApiLive } from "src/utils/gridApi";
 import { Events } from "src/utils/Mixpanel/EventNames";
 import { trackEvent } from "src/utils/Mixpanel/mixpanel";
 import {
@@ -123,7 +124,7 @@ const DevelopBarLeftSection = ({
 
   const handleHeightSelect = ({ height }) => {
     const api = gridApi?.current;
-    if (!api) return;
+    if (!isGridApiLive(api)) return;
 
     api.forEachNode((node) => node.setRowHeight(height));
     api.onRowHeightChanged();

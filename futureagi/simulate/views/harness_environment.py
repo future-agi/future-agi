@@ -1906,18 +1906,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @action(detail=True, methods=["post"], url_path="design-review/approve")
     def approve_design(self, request, pk=None):
         from simulate.services.harness_design_review import approve, design_document
+        from simulate.services.hosted_harness_ingress import _public_base_url
 
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
-        base_url = (
-            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-            or request.build_absolute_uri("/")
-        ).rstrip("/")
         job = approve(
             job,
             user=request.user,
-            base_url=base_url,
+            base_url=_public_base_url(request),
             revision=request.validated_data["revision"],
             sources=request.validated_data.get("sources"),
             request=request,
