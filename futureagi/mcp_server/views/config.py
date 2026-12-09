@@ -21,6 +21,7 @@ from mcp_server.serializers.contracts import (
 from mcp_server.serializers.tool_config import MCPToolGroupConfigUpdateSerializer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tracer.utils.sdk_urls import sdk_api_url
 
 
 class MCPConfigView(APIView):
@@ -29,10 +30,11 @@ class MCPConfigView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _get_mcp_url(self):
-        """Build the public MCP endpoint URL."""
-        host = getattr(settings, "MCP_SERVER_HOST", None) or getattr(
-            settings, "BASE_URL", ""
-        )
+        """Build the public MCP endpoint URL: MCP_SERVER_HOST when set, else the
+        API's public URL. Off Future AGI Cloud that is FI_API_PUBLIC_URL, not
+        BASE_URL, which keeps its in-container default while ./bin/install
+        moves the published port."""
+        host = getattr(settings, "MCP_SERVER_HOST", None) or sdk_api_url()
         return f"{host}/mcp" if host else None
 
     @swagger_auto_schema(

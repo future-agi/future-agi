@@ -7,7 +7,7 @@ import InputAdornment from "@mui/material/InputAdornment";
 import IconButton from "@mui/material/IconButton";
 import { Alert, Box } from "@mui/material";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
-import { paths } from "src/routes/paths";
+import { redirectToLoginWithNotice } from "./password-success-notice";
 import Iconify from "src/components/iconify";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ResetPasswordSchema } from "./validation";
@@ -41,7 +41,7 @@ export default function ResetPasswordView() {
     }));
   };
 
-  const { handleSubmit, control, reset, watch, trigger } = useForm({
+  const { handleSubmit, control, watch, trigger } = useForm({
     mode: "onChange",
     defaultValues,
     resolver: zodResolver(ResetPasswordSchema),
@@ -76,6 +76,8 @@ export default function ResetPasswordView() {
     }
   }, [newPassword, repeatPassword]);
 
+  // The submit stays busy while the page leaves for login.
+  const [leaving, setLeaving] = useState(false);
   const { mutate: setNewPassword, isPending } = useMutation({
     mutationFn: (body) =>
       axios.post(endpoints.auth.passwordReset(uuid, token), body),
@@ -88,9 +90,8 @@ export default function ResetPasswordView() {
           updateClicked: true,
         },
       });
-      enqueueSnackbar("New password set successfully", { variant: "success" });
-      reset();
-      navigate(paths.auth.jwt.login);
+      setLeaving(true);
+      redirectToLoginWithNotice("reset", enqueueSnackbar, navigate);
     },
     meta: { errorHandled: true },
     onError: (error) => {
@@ -217,7 +218,7 @@ export default function ResetPasswordView() {
         size="large"
         type="submit"
         variant="contained"
-        loading={isPending}
+        loading={isPending || leaving}
         color="primary"
       >
         Update Password

@@ -54,13 +54,26 @@ type APIError struct {
 
 	// Set only by the gateway's provider admission constructors, never from the wire.
 	localAdmission bool
+
+	// Set only by ErrToolRefusal, never from the wire.
+	toolRefusal bool
 }
 
 // IsLocalAdmission distinguishes a routing refusal from an identically coded upstream error.
 func (e *APIError) IsLocalAdmission() bool { return e.localAdmission }
 
+// IsToolRefusal reports a 400 the gateway raised itself, before any upstream
+// call, because the request's tool settings cannot be carried faithfully. An
+// upstream error with the same code does not qualify.
+func (e *APIError) IsToolRefusal() bool { return e.toolRefusal }
+
 func (e *APIError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+}
+
+// ErrorTypeAttr identifies a failure in a warning without formatting its message.
+func ErrorTypeAttr(err error) slog.Attr {
+	return slog.String("error_type", fmt.Sprintf("%T", err))
 }
 
 // LoggedError is the text a log, span or audit event records for err. A
@@ -94,6 +107,17 @@ func newAPIError(status int, errType, code, message string) *APIError {
 
 func ErrBadRequest(code, message string) *APIError {
 	return newAPIError(http.StatusBadRequest, ErrTypeInvalidRequest, code, message)
+}
+
+// ErrToolRefusal is a 400 the gateway raises itself when it cannot carry the
+// request's tool settings faithfully (tool_choice, allowed callers, parallel
+// calls, unsupported tool types). Another target or model would not make the
+// request valid, and one that ignored the setting would answer 200 and hide
+// the refusal, so retry and failover skip it. The message must not echo request content.
+func ErrToolRefusal(code, message string) *APIError {
+	err := ErrBadRequest(code, message)
+	err.toolRefusal = true
+	return err
 }
 
 func ErrUnauthorized(message string) *APIError {
@@ -155,6 +179,12 @@ func ErrGuardrailUnavailable(message string) *APIError {
 	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_unavailable", message)
 }
 
+// ErrGuardrailMisconfigured is ErrGuardrailUnavailable for a check that cannot
+// run because of its own configuration. It fails closed with the same status.
+func ErrGuardrailMisconfigured(message string) *APIError {
+	return newAPIError(http.StatusServiceUnavailable, "guardrail", "guardrail_misconfigured", message)
+}
+
 // WriteError writes an OpenAI-compatible error JSON response.
 //
 // The message is redacted here as well as at construction. Most of this
@@ -170,7 +200,7 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 		err = guarded.GuardrailError(err)
 	}
 	// A post-stage refusal must not replay the already completed provider call.
-	if err.Code == "guardrail_unavailable" {
+	if err.Code == "guardrail_unavailable" || err.Code == "guardrail_misconfigured" {
 		w.Header().Set("x-should-retry", "false")
 	}
 	resp := ErrorResponse{

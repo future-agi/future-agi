@@ -434,15 +434,15 @@ def test_agent_graph_one_statement_replays_corrections_and_tombstones(ch_client)
                 row("root", "", "agent", 100, 0, 1, 0),
                 row("root", "", "agent", 10, 0, 2, 0),
                 # Two overlapping direct siblings start at the same instant
-                # and are both recorded children of root. Agent Graph may not
-                # invent a sibling-to-sibling transition; hierarchy alone is
-                # insufficient to publish an Agent Path.
+                # and are both recorded children of root. Overlap proves no
+                # order, so they get no path edge.
                 row("lookup", "root", "lookup", 20, 0, 1, 1, 4, "tool"),
                 row("search", "root", "search", 25, 0, 1, 1, 2, "retriever"),
-                # A later sibling remains a direct child in the hierarchy.
+                # A later sibling remains a direct child in the hierarchy and
+                # follows its start-order predecessor (search ends at +3).
                 row("answer", "root", "answer", 30, 0, 1, 6, 1, "llm"),
                 # The newest physical version is a tombstone and contributes
-                # neither a node nor a transition.
+                # neither a node nor a transition (no answer -> deleted path).
                 row("deleted", "root", "deleted", 40, 0, 1, 8, 1, "tool"),
                 row("deleted", "root", "deleted", 40, 1, 2, 8, 1, "tool"),
                 # Membership witnesses are not constrained by the root's
@@ -496,7 +496,16 @@ def test_agent_graph_one_statement_replays_corrections_and_tombstones(ch_client)
             ("agent:agent", "retriever:search"),
             ("agent:agent", "llm:answer"),
         }
-        assert payload["path_edges"] == []
+        assert payload["path_edges"] == [
+            {
+                "source": "retriever:search",
+                "target": "llm:answer",
+                "transition_count": 1,
+                "trace_count": 1,
+                "is_self_loop": False,
+                "ordering_basis": "observed_start_order",
+            }
+        ]
 
         remote_builder = AgentGraphQueryBuilderV2(
             project_id=project_id,
@@ -529,12 +538,235 @@ def test_agent_graph_one_statement_replays_corrections_and_tombstones(ch_client)
         }
         assert "remote-child" not in {node["name"] for node in remote_payload["nodes"]}
         assert remote_payload["edges"] == payload["edges"]
+        assert remote_payload["path_edges"] == payload["path_edges"]
         assert "graph_witness_start_date" not in remote_query
         remote_prewhere = remote_query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0]
         assert "start_time >=" not in remote_prewhere
         assert "start_time <" not in remote_prewhere
     finally:
         ch_client.execute(f"DROP TABLE {table}")
+
+
+AGENT_PATH_STARTED_AT = datetime(2026, 8, 1, 10, 0, tzinfo=UTC)
+SECOND_US = 1_000_000
+
+
+def _agent_path_payload(ch_client, project_id, spans):
+    """Run the real Agent Graph statement over literal sibling layouts.
+
+    Each span is ``(trace, id, parent, type, name, start_us, end_us,
+    latency_ms)`` relative to ``AGENT_PATH_STARTED_AT``; ``end_us=None``
+    stores a NULL ``end_time``.
+    """
+
+    table = f"_test_agent_path_{uuid.uuid4().hex[:8]}"
+    ch_client.execute(
+        f"""
+        CREATE TABLE {table} (
+            project_id UUID,
+            observation_type String,
+            service_name String,
+            start_time DateTime64(6, 'UTC'),
+            end_time Nullable(DateTime64(6, 'UTC')),
+            trace_id String,
+            id String,
+            parent_span_id String,
+            name String,
+            latency_ms Int32,
+            total_tokens Int32,
+            prompt_tokens Int32 MATERIALIZED 0,
+            completion_tokens Int32 MATERIALIZED 0,
+            attrs_string Map(String, String) MATERIALIZED map(),
+            cost Float64,
+            status String,
+            is_deleted UInt8,
+            _version UInt64
+        ) ENGINE = ReplacingMergeTree(_version, is_deleted)
+        PARTITION BY toDate(start_time)
+        ORDER BY (project_id, observation_type, service_name,
+                  toStartOfHour(start_time), trace_id, id)
+        """
+    )
+    try:
+        ch_client.execute(
+            f"INSERT INTO {table} VALUES",
+            [
+                (
+                    project_id,
+                    observation_type,
+                    "svc",
+                    AGENT_PATH_STARTED_AT + timedelta(microseconds=start_us),
+                    (
+                        None
+                        if end_us is None
+                        else AGENT_PATH_STARTED_AT + timedelta(microseconds=end_us)
+                    ),
+                    trace_id,
+                    span_id,
+                    parent_id,
+                    name,
+                    latency,
+                    0,
+                    0.0,
+                    "OK",
+                    0,
+                    1,
+                )
+                for (
+                    trace_id,
+                    span_id,
+                    parent_id,
+                    observation_type,
+                    name,
+                    start_us,
+                    end_us,
+                    latency,
+                ) in spans
+            ],
+        )
+        builder = AgentGraphQueryBuilderV2(
+            project_id=project_id,
+            filters=[
+                {
+                    "column_id": "created_at",
+                    "filter_config": {
+                        "filter_type": "datetime",
+                        "filter_op": "between",
+                        "filter_value": [
+                            AGENT_PATH_STARTED_AT - timedelta(hours=1),
+                            AGENT_PATH_STARTED_AT + timedelta(hours=1),
+                        ],
+                    },
+                }
+            ],
+        )
+        builder.TABLE = table
+        query, params = builder.build()
+        assert query.count(f"FROM {table}") == 1
+        return builder.format_result(_execute(ch_client, query, params), [])
+    finally:
+        ch_client.execute(f"DROP TABLE {table}")
+
+
+def _path_index(payload):
+    assert all(
+        edge["ordering_basis"] == "observed_start_order"
+        and not {"avg_latency_ms", "total_tokens", "total_cost"} & set(edge)
+        for edge in payload["path_edges"]
+    )
+    return {
+        (edge["source"], edge["target"]): (
+            edge["transition_count"],
+            edge["trace_count"],
+            edge["is_self_loop"],
+        )
+        for edge in payload["path_edges"]
+    }
+
+
+def test_agent_path_loops_become_cycles_and_aggregate_across_traces(ch_client):
+    """A -> B -> A -> B siblings publish cycle edges, summed over traces."""
+
+    s = SECOND_US
+    payload = _agent_path_payload(
+        ch_client,
+        "00000000-0000-4000-8000-000000000071",
+        [
+            ("loop-1", "r1", "", "agent", "planner", 0, 100 * s, 100_000),
+            # Span ids run opposite to start order, so only start order can
+            # produce these transitions. Each child ends exactly when the next
+            # starts; an equal boundary is sequential.
+            ("loop-1", "e", "r1", "llm", "think", 1 * s, 2 * s, 1000),
+            ("loop-1", "d", "r1", "tool", "search", 2 * s, 3 * s, 1000),
+            ("loop-1", "c", "r1", "llm", "think", 3 * s, 4 * s, 1000),
+            ("loop-1", "b", "r1", "tool", "search", 4 * s, 5 * s, 1000),
+            # A repeated visit to the same node is a flagged self-loop.
+            ("loop-1", "a", "r1", "tool", "search", 5 * s, 6 * s, 1000),
+            ("loop-2", "r2", "", "agent", "planner", 0, 100 * s, 100_000),
+            ("loop-2", "x", "r2", "llm", "think", 1 * s, 2 * s, 1000),
+            ("loop-2", "y", "r2", "tool", "search", 3 * s, 4 * s, 1000),
+        ],
+    )
+
+    assert _path_index(payload) == {
+        ("llm:think", "tool:search"): (3, 2, False),
+        ("tool:search", "llm:think"): (1, 1, False),
+        ("tool:search", "tool:search"): (1, 1, True),
+    }
+    # Topology is unchanged by the path projection.
+    assert {
+        (edge["source"], edge["target"]): (
+            edge["transition_count"],
+            edge["trace_count"],
+        )
+        for edge in payload["edges"]
+    } == {
+        ("agent:planner", "llm:think"): (3, 2),
+        ("agent:planner", "tool:search"): (4, 2),
+    }
+
+
+def test_agent_path_skips_overlap_and_cross_level_pairs(ch_client):
+    """Only adjacent, non-overlapping children of one parent are linked."""
+
+    s = SECOND_US
+    payload = _agent_path_payload(
+        ch_client,
+        "00000000-0000-4000-8000-000000000072",
+        [
+            ("rules", "root", "", "agent", "router", 0, 100 * s, 100_000),
+            # parse starts inside fetch: overlapping, no fetch -> parse.
+            ("rules", "k1", "root", "tool", "fetch", 1 * s, 5 * s, 4000),
+            ("rules", "k2", "root", "tool", "parse", 2 * s, 3 * s, 1000),
+            # fetch -> answer is not adjacent in start order; parse -> answer is.
+            ("rules", "k3", "root", "llm", "answer", 6 * s, 7 * s, 1000),
+            ("rules", "k4", "root", "tool", "notify", 8 * s, 9 * s, 1000),
+            # Children of answer form their own level: no answer -> lookup,
+            # parse -> lookup, or rerank -> notify edge.
+            ("rules", "g1", "k3", "retriever", "lookup", 6_100_000, 6_200_000, 100),
+            ("rules", "g2", "k3", "retriever", "rerank", 6_300_000, 6_400_000, 100),
+            # Equal start microseconds fall back to lexicographic span id:
+            # m (zero length, recorded end) precedes n.
+            ("ties", "t0", "", "agent", "router", 0, 100 * s, 100_000),
+            ("ties", "n", "t0", "tool", "after", 10 * s, 11 * s, 1000),
+            ("ties", "m", "t0", "tool", "zero", 10 * s, 10 * s, 0),
+            # Start order is compared at microsecond precision: p2 starts
+            # 1 us before p1, although p1 sorts first by id.
+            ("micro", "u0", "", "agent", "router", 0, 100 * s, 100_000),
+            ("micro", "p1", "u0", "llm", "second", 20 * s + 1, 20 * s + 2, 0),
+            ("micro", "p2", "u0", "llm", "first", 20 * s, 20 * s + 1, 0),
+        ],
+    )
+
+    assert _path_index(payload) == {
+        ("tool:parse", "llm:answer"): (1, 1, False),
+        ("llm:answer", "tool:notify"): (1, 1, False),
+        ("retriever:lookup", "retriever:rerank"): (1, 1, False),
+        ("tool:zero", "tool:after"): (1, 1, False),
+        ("llm:first", "llm:second"): (1, 1, False),
+    }
+
+
+def test_agent_path_needs_a_known_end_before_the_next_start(ch_client):
+    """A NULL end uses start + latency; with no duration the pair overlaps."""
+
+    s = SECOND_US
+    payload = _agent_path_payload(
+        ch_client,
+        "00000000-0000-4000-8000-000000000073",
+        [
+            ("ends", "q0", "", "agent", "router", 0, 100 * s, 100_000),
+            # No end_time and zero latency: the end is unknown, not instant.
+            ("ends", "a1", "q0", "tool", "unknown_end", 1 * s, None, 0),
+            # No end_time, 500 ms latency: ends at 2.5 s, before final.
+            ("ends", "a2", "q0", "tool", "fallback_end", 2 * s, None, 500),
+            ("ends", "a3", "q0", "llm", "final", 3 * s, 4 * s, 1000),
+        ],
+    )
+
+    assert _path_index(payload) == {
+        ("tool:fallback_end", "llm:final"): (1, 1, False),
+    }
 
 
 def test_exact_trace_graph_one_scan_matches_independent_sibling_filters(ch_client):
