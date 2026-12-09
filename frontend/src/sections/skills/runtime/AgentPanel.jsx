@@ -44,16 +44,10 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
     to,
     enabled: Boolean(open && agent?.projectId),
   });
-  // Only a successful read is shown: React Query keeps the last page through a
-  // later error, and that page, like the opener's fields, may predate a denial.
-  // While the first read is in flight, the opener's fields (from a list the
-  // user could read) name the panel.
-  const data = query.isSuccess ? query.data : undefined;
-  const identity = data ? { ...agent, ...data.agent } : query.isError ? null : agent;
-  const header = identity || {};
-  const unnamed = Boolean(identity) && (header.nameSource === 'project' || !(header.name || header.agentName));
-  const title = !identity ? AGENT_PANEL_TITLE : unnamed ? unnamedAgent(header.projectName) : header.name || header.agentName;
-  const rows = data?.rows ?? [];
+  const header = { ...agent, ...(query.data?.agent || {}) };
+  const unnamed = header.nameSource === 'project' || !(header.name || header.agentName);
+  const title = unnamed ? unnamedAgent(header.projectName) : header.name || header.agentName;
+  const rows = query.data?.rows ?? [];
   const topEval = useMemo(() => topEvalConfig(rows), [rows]);
   const columns = COLUMNS.filter((column) => column !== 'topEval' || topEval);
   const errorKind = query.isError ? runtimeErrorKind(query.error) : null;
@@ -63,7 +57,7 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
       <Stack spacing={2} sx={{ p: 3, minHeight: 0, height: '100%', overflowY: 'auto' }}>
         <Stack direction="row" alignItems="flex-start" justifyContent="space-between" spacing={1}>
           <Stack spacing={0.5} sx={{ minWidth: 0 }}>
-            {identity && <Typography variant="s3" color="text.secondary">{AGENT_PANEL_TITLE}</Typography>}
+            <Typography variant="s3" color="text.secondary">{AGENT_PANEL_TITLE}</Typography>
             <Stack direction="row" spacing={1} alignItems="baseline" useFlexGap sx={{ flexWrap: 'wrap' }}>
               <Typography id={titleId} variant="m1" component="h2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{title}</Typography>
               {unnamed && <NameIt />}
@@ -83,7 +77,7 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
           {header.bindingId && <StatusBadge status="connected" role="info" variant="badge" label={CONNECTED_APP_BADGE} />}
         </Stack>
         <RuntimeQueryState query={query} errorKind={errorKind} errorTitle={RUNTIME_ERROR} deniedText={CANT_OPEN_PROJECT} loadingLabel="Loading this agent's skills" rows={4} />
-        {data && !rows.length && (
+        {query.data && !rows.length && (
           <EmptyState variant="no-results" title={NO_LOADS_RECORDED} description={`${DIAGNOSIS.unknown}`} sx={{ flex: '0 0 auto', height: 'auto', py: 3 }} />
         )}
         {rows.length > 0 && (
@@ -119,10 +113,7 @@ export default function AgentPanel({ open, onClose, agent, window: windowValue =
 
           </Stack>
         )}
-        {/* As on the Runtime tab: kept while a later page loads or fails, hidden on a denial. */}
-        {errorKind !== 'denied' && (
-          <RuntimePagination paging={paging} query={{ data, isFetching: query.isFetching, isPending: query.isPending }} />
-        )}
+        <RuntimePagination paging={paging} query={query} />
       </Stack>
     </Drawer>
   );

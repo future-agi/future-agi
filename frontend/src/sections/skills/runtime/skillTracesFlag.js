@@ -1,16 +1,20 @@
 import { useEffect, useState } from "react";
 import posthog from "posthog-js";
-import { organizationFlagsPending } from "src/utils/PostHog/organizationFlags";
 
-// The `skillTraces` UI flag, decided in this order:
-//   1. a test or preview override (setSkillTracesOverride);
-//   2. the PostHog flag set to false turns skill traces off, even on a build
-//      that turns them on;
-//   3. the build setting VITE_SKILL_TRACES=on|true|1 turns them on;
-//   4. the PostHog flag set to true turns them on, except while the flags for
-//      a newly selected organization are still loading: the answer PostHog
-//      holds then may be the previous organization's.
-// With neither the build setting nor the PostHog flag, skill traces are off.
+// The `skillTraces` UI flag (SKILL-TRACES §7, §10 "The skillTraces flag",
+// verification item V12).
+//
+// V12 finding: at 8254acd488 the Skills UI had no feature-flag mechanism of
+// its own, and nothing in the app called the PostHog flag helpers. This module
+// is therefore the flag's single definition. Lane ST10 owns it; ST9 and UXF5
+// only read it through `useSkillTracesEnabled()` or `isSkillTracesEnabled()`.
+//
+// The flag is OFF unless one of these turns it on:
+//   1. the deployment build sets VITE_SKILL_TRACES=on (or true/1), which is
+//      how the standalone e2e stack and self-hosted installs enable it, since
+//      PostHog is not initialised there;
+//   2. the PostHog feature flag `skillTraces` is on for the workspace.
+// Tests use `setSkillTracesOverride(true | false | null)`.
 //
 // posthog-js is read directly (not through src/utils/PostHog) so this module
 // loads no app config: many suites mock src/config-global partially, and the
@@ -20,10 +24,6 @@ import { organizationFlagsPending } from "src/utils/PostHog/organizationFlags";
 // authorized by the server against the projects the person can open.
 
 export const SKILL_TRACES_FLAG = "skillTraces";
-
-// How long a page that lands on a tab by this flag waits for PostHog to
-// deliver this organization's flags before it treats skill traces as off.
-export const SKILL_TRACES_FLAG_WAIT_MS = 4000;
 
 const ON_VALUES = new Set(["on", "true", "1"]);
 let override = null;
@@ -38,39 +38,14 @@ function buildSetting() {
   }
 }
 
-function posthogLoaded() {
-  try {
-    return Boolean(posthog?.__loaded);
-  } catch {
-    return false;
-  }
-}
-
-function hasOrganizationGroup() {
-  try {
-    return Boolean(posthog.getGroups?.()?.organization);
-  } catch {
-    return false;
-  }
-}
-
-// Off is final unless PostHog is running and may still turn the flag on.
-function answerIsFinal() {
-  return override !== null || !posthogLoaded();
-}
-
 /** Synchronous read, for helpers that are not hooks (for example traces.js). */
 export function isSkillTracesEnabled() {
   if (override !== null) return override;
-  const buildEnabled = buildSetting();
+  if (buildSetting()) return true;
   try {
-    if (!posthog?.__loaded) return buildEnabled;
-    const flag = posthog.getFeatureFlag(SKILL_TRACES_FLAG);
-    if (flag === false) return false;
-    // A cached flag may still belong to the previous organization.
-    return buildEnabled || (Boolean(flag) && !organizationFlagsPending());
+    return Boolean(posthog?.__loaded && posthog.isFeatureEnabled(SKILL_TRACES_FLAG));
   } catch {
-    return buildEnabled;
+    return false;
   }
 }
 
@@ -103,73 +78,4 @@ export function useSkillTracesEnabled() {
     };
   }, []);
   return enabled;
-}
-
-/**
- * `{ enabled, ready }`, for a page that makes a one-time choice from the flag.
- * `ready` is false only while PostHog is running but has not yet delivered
- * the flags for the signed-in organization. It turns true when the flag is
- * on, when a flags answer arrives for the organization with nothing owed, or
- * after SKILL_TRACES_FLAG_WAIT_MS, and then stays true.
- *
- * posthog-js calls a new onFeatureFlags subscriber at once with the answer it
- * already holds. Right after sign-in that is the previous identity's answer,
- * so it does not count while an organization switch is waiting for its flags.
- */
-export function useSkillTracesFlag() {
-  const [state, setState] = useState(() => {
-    const enabled = isSkillTracesEnabled();
-    return { enabled, ready: enabled || answerIsFinal() };
-  });
-
-  useEffect(() => {
-    let active = true;
-    let flagsArrived = false;
-    const settle = (timedOut = false) => {
-      if (!active) return;
-      const enabled = isSkillTracesEnabled();
-      // The latch is read again: this subscriber may hear a flags answer
-      // before the one that clears it.
-      const settled =
-        timedOut ||
-        enabled ||
-        answerIsFinal() ||
-        (flagsArrived &&
-          hasOrganizationGroup() &&
-          !organizationFlagsPending());
-      setState((previous) => {
-        const ready = previous.ready || settled;
-        return previous.enabled === enabled && previous.ready === ready
-          ? previous
-          : { enabled, ready };
-      });
-    };
-    let subscribing = false;
-    const onFlags = () => {
-      // A stale answer replayed during subscribe is not the organization's.
-      if (subscribing && organizationFlagsPending()) return;
-      flagsArrived = true;
-      settle();
-    };
-    listeners.add(settle);
-    let unsubscribe;
-    try {
-      subscribing = true;
-      unsubscribe = posthogLoaded() ? posthog.onFeatureFlags(onFlags) : undefined;
-    } catch {
-      unsubscribe = undefined;
-    } finally {
-      subscribing = false;
-    }
-    const timer = setTimeout(() => settle(true), SKILL_TRACES_FLAG_WAIT_MS);
-    settle();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      listeners.delete(settle);
-      if (typeof unsubscribe === "function") unsubscribe();
-    };
-  }, []);
-
-  return state;
 }

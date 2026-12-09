@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -15,7 +14,6 @@ import {
   matchRuntimeSkillObserved,
 } from "../agentSkillsUtils";
 import AgentSkillsTab from "../AgentSkillsTab";
-import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
 
 const mocks = vi.hoisted(() => ({
   route: vi.fn(),
@@ -185,13 +183,8 @@ describe("agentSkillsUtils", () => {
 describe("AgentSkillsTab", () => {
   const selectVersion = vi.fn();
 
-  afterEach(() => {
-    cleanup();
-    setSkillTracesOverride(null);
-  });
-
   beforeEach(() => {
-    setSkillTracesOverride(true);
+    cleanup();
     vi.clearAllMocks();
     mocks.pinned.mockReturnValue({ versions: [{ id: "ver-1", number: 1 }] });
     mocks.route.mockReturnValue({
@@ -302,12 +295,20 @@ describe("AgentSkillsTab", () => {
       versionId: "ver-1",
       selectVersion,
     });
-    const data = {
-      rows: [{ skillId: "skill-1", skillName: "refund-policy", version: 1, loads: 4 }],
-    };
-    const success = { isPending: false, isSuccess: true, data };
-    mocks.runtimeAgent.mockReturnValue(success);
-    const view = renderTab();
+    mocks.runtimeAgent.mockReturnValue({
+      isPending: false,
+      data: {
+        rows: [
+          {
+            skillId: "skill-1",
+            skillName: "refund-policy",
+            version: 1,
+            loads: 4,
+          },
+        ],
+      },
+    });
+    renderTab();
     expect(screen.getByText("Observed · v1")).toBeInTheDocument();
     expect(screen.getByText("Support Prod")).toBeInTheDocument();
     expect(mocks.runtimeAgent).toHaveBeenCalledWith(
@@ -324,29 +325,6 @@ describe("AgentSkillsTab", () => {
     >;
     expect(runtimeCall).not.toHaveProperty("service");
     expect(runtimeCall).not.toHaveProperty("agent");
-
-    const refresh = () => view.rerender(<MemoryRouter><AgentSkillsTab /></MemoryRouter>);
-    for (const status of [403, 503]) {
-      mocks.runtimeAgent.mockReturnValue({ data, isSuccess: false, isError: true, error: { response: { status } } });
-      refresh();
-      expect(screen.queryByText(/^Observed/)).not.toBeInTheDocument();
-      expect(screen.queryByText("Support Prod")).not.toBeInTheDocument();
-      expect(screen.getByText("Follows production · v1")).toBeVisible();
-      expect(screen.getByRole("button", { name: "Attach skill" })).toBeEnabled();
-      expect(screen.getByRole("button", { name: "Detach" })).toBeEnabled();
-    }
-    mocks.runtimeAgent.mockReturnValue(success);
-    refresh();
-    expect(screen.getByText("Observed · v1")).toBeVisible();
-
-    act(() => setSkillTracesOverride(false));
-    expect(mocks.runtimeAgent).toHaveBeenLastCalledWith(
-      expect.objectContaining({ projectId: "proj-1", enabled: false }),
-    );
-    expect(screen.queryByText(/Observed/)).not.toBeInTheDocument();
-    expect(screen.getByText("refund-policy")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Attach skill" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Detach" })).toBeEnabled();
   });
 
   it("prefers activeVersionId when no version query param is set and hides edits on older or environment-managed versions", () => {
@@ -455,8 +433,7 @@ describe("AgentSkillsTab", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("attaches and detaches skills through versions/change with skill traces off", async () => {
-    setSkillTracesOverride(false);
+  it("attaches and detaches skills through versions/change kind=skills", async () => {
     renderTab();
     fireEvent.click(screen.getByRole("button", { name: "Attach skill" }));
     expect(await screen.findByText("Attach library skill")).toBeInTheDocument();

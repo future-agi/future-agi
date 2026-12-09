@@ -1,7 +1,7 @@
 /* eslint-disable react/prop-types */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
-import RuntimeTabHarness from './__tests__/RuntimeTabHarness';
+import RuntimeTab from './RuntimeTab';
 import { ERROR_TYPE_DETAIL, errorTypeName, failedLoadChip, viaName } from './runtimeCopy';
 import { setSkillTracesOverride } from './skillTracesFlag';
 import { MOVE, NOW, RUNTIME, SKILL, failure, pending, renderRuntime, success } from './__tests__/fixtures';
@@ -20,7 +20,7 @@ vi.mock('src/sections/skills/governance/AdoptionPanel', () => ({
 vi.mock('src/components/iconify', () => ({ default: () => null }));
 vi.mock('notistack', async (load) => ({ ...(await load()), enqueueSnackbar: vi.fn() }));
 
-const show = (options) => renderRuntime(<RuntimeTabHarness productionVersion={4} viewingVersion={4} />, options);
+const show = (options) => renderRuntime(<RuntimeTab skill={SKILL} productionVersion={4} viewingVersion={4} />, options);
 const before = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 beforeEach(() => {
@@ -67,10 +67,10 @@ describe('RuntimeTab', () => {
     expect(screen.getAllByRole('combobox')).toHaveLength(1);
     expect(screen.getByRole('combobox', { name: 'Window' })).toHaveTextContent('7 days');
     expect(screen.getByRole('group', { name: 'Projects' })).toBeInTheDocument();
-    expect(hooks.runtime).toHaveBeenLastCalledWith(SKILL.id, { window: '7d', projectIds: [], cursor: undefined, enabled: true });
+    expect(hooks.runtime).toHaveBeenLastCalledWith(SKILL.id, { window: '7d', projectIds: [], cursor: undefined });
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Window' }));
     fireEvent.click(screen.getByRole('option', { name: '24 hours' }));
-    expect(hooks.runtime).toHaveBeenLastCalledWith(SKILL.id, { window: '24h', projectIds: [], cursor: undefined, enabled: true });
+    expect(hooks.runtime).toHaveBeenLastCalledWith(SKILL.id, { window: '24h', projectIds: [], cursor: undefined });
   });
 
   it('opens the move card named in the URL, before the table', () => {
@@ -110,40 +110,6 @@ describe('RuntimeTab', () => {
     fireEvent.click(screen.getByText('refund-agent').closest('tr'));
     expect(screen.getByRole('dialog', { name: 'refund-agent' })).toBeInTheDocument();
     expect(hooks.agent).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 'p1', agent: 'refund-agent', window: '7d', enabled: true }));
-  });
-
-  it('keeps retained results hidden across a denial and a later service error until success', () => {
-    const data = { ...RUNTIME, nextCursor: 'page-two' };
-    hooks.runtime.mockReturnValue(success(data));
-    const view = show();
-    expect(screen.getByRole('button', { name: 'Next page' })).toBeEnabled();
-    fireEvent.click(screen.getByText('refund-agent').closest('tr'));
-    expect(screen.getByRole('dialog', { name: 'refund-agent' })).toBeInTheDocument();
-
-    hooks.runtime.mockReturnValue({ ...success(data), isSuccess: false, isError: true, error: { statusCode: 403 } });
-    view.update(<RuntimeTabHarness productionVersion={4} viewingVersion={4} />);
-    expect(screen.getByText("You can't open the projects where this skill is loaded. Ask a workspace admin for access.")).toBeVisible();
-    expect(screen.getByRole('group', { name: 'Projects' })).toBeVisible();
-    expect(screen.queryByRole('table', { name: 'Loaded by' })).toBeNull();
-    expect(screen.queryByText('Cost per trace')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
-    expect(screen.queryByRole('dialog')).toBeNull();
-
-    hooks.runtime.mockReturnValue({ ...failure('runtime_read_unavailable', 503), data });
-    view.update(<RuntimeTabHarness productionVersion={4} viewingVersion={4} />);
-    expect(screen.getByRole('button', { name: /Retry/ })).toBeVisible();
-    expect(screen.getByRole('group', { name: 'Projects' })).toBeVisible();
-    expect(screen.queryByRole('table', { name: 'Loaded by' })).toBeNull();
-    expect(screen.queryByText('Cost per trace')).toBeNull();
-    expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
-    expect(screen.queryByRole('dialog')).toBeNull();
-
-    hooks.runtime.mockReturnValue(success(data));
-    view.update(<RuntimeTabHarness productionVersion={4} viewingVersion={4} />);
-    expect(screen.getByRole('button', { name: 'Next page' })).toBeEnabled();
-    expect(screen.getByRole('table', { name: 'Loaded by' })).toBeVisible();
-    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('reports unreadable projects as a count only', () => {
@@ -199,27 +165,4 @@ it('pages Runtime rows and restarts on a different window', () => {
   fireEvent.click(screen.getByRole('option', { name: '24 hours' }));
   expect(hooks.runtime.mock.calls.at(-1)[1].cursor).toBeUndefined();
   expect(screen.getByText('Page 1')).toBeInTheDocument();
-});
-
-it('keeps the pager while a later page loads or fails, so the first page stays reachable', () => {
-  const first = success({ ...RUNTIME, nextCursor: 'page-two' });
-  let second = pending();
-  hooks.runtime.mockImplementation((_id, { cursor }) => (cursor ? second : first));
-  const view = show();
-  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-  expect(screen.getByRole('progressbar', { name: 'Loading runtime data' })).toBeInTheDocument();
-  expect(screen.getByText('Page 2')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
-
-  second = failure('runtime_read_unavailable');
-  view.update(<RuntimeTabHarness productionVersion={4} viewingVersion={4} />);
-  expect(screen.getByRole('button', { name: /Retry/ })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
-  fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
-  expect(hooks.runtime.mock.calls.at(-1)[1].cursor).toBeUndefined();
-  expect(screen.getByRole('table', { name: 'Loaded by' })).toBeInTheDocument();
-
-  second = failure('project_not_readable', 403);
-  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-  expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull();
 });

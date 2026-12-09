@@ -21,8 +21,10 @@ import {
   applyQuickFilters,
   TRACE_DEFAULT_COLUMNS,
   getTraceListColumnDefs,
+  FILTER_FOR_HAS_EVAL,
   generateAnnotationColumnsForTracing,
   normalizeConfigKeys,
+  toBackendFilters,
 } from "./common";
 import { RENDERER_CONFIG } from "./Renderers/common";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -81,8 +83,7 @@ import {
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
-import useObserveListScope from "./useObserveListScope";
-import SkillFilterPausedState from "./SkillFilterPausedState";
+import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
   skillsColumnDef,
@@ -136,7 +137,7 @@ const TraceGrid = React.forwardRef(
       pendingCustomColumnsRef,
       canonicalOrderRef,
       canonicalColumnsRef,
-      enabled: listEnabled = true,
+      enabled = true,
       // False while the list runs on a remembered project source that project
       // detail has not confirmed yet: responses are held until it is.
       sourceConfirmed = true,
@@ -202,17 +203,13 @@ const TraceGrid = React.forwardRef(
     const [usageSort, setUsageSort] = useState([]);
     // Skill traces (SKILL-TRACES §7.1, lane ST9): the Skills column reads the
     // loads of the traces on the shown page in one bounded request.
-    const { backendFilters, skillTracesEnabled, blocked, requestParams } = useObserveListScope({
-      filters, extraFilters, metricFilters, hasEvalFilter,
-    });
-    const enabled = listEnabled && !blocked;
+    const skillTracesEnabled = useSkillTracesEnabled();
     const [pageTraceIds, setPageTraceIds] = useState([]);
     // The list's probe for skill loads in the window: true, false, or null
     // while unknown (an older server, or a contract without the field). The
     // Skills column is hidden while the probe says there are none (§10 ST9).
     const [skillLinksExist, setSkillLinksExist] = useState(null);
     const [openAgent, setOpenAgent] = useState(null);
-    if (!skillTracesEnabled && openAgent) setOpenAgent(null);
     const needsSkillHydration =
       skillTracesEnabled &&
       skillLinksExist !== false &&
@@ -256,7 +253,15 @@ const TraceGrid = React.forwardRef(
     useEffect(() => {
       if (needsSkillHydration) syncShownTraceIds(gridRef?.current?.api);
     }, [gridRef, needsSkillHydration, syncShownTraceIds]);
-    const canUsageSort = supportsUsageSort(projectId, backendFilters);
+    const canUsageSort = supportsUsageSort(
+      projectId,
+      toBackendFilters([
+        ...filters,
+        ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
+        ...(extraFilters || EMPTY_EXTRA_FILTERS),
+        ...(metricFilters || []),
+      ]),
+    );
     const listSortKey = JSON.stringify(runtimeLatencySort ? [runtimeLatencySort] : canUsageSort ? usageSort : []);
     useEffect(() => {
       if (!canUsageSort && usageSort.length) {
@@ -610,7 +615,7 @@ const TraceGrid = React.forwardRef(
                   // project_id as org-scoped (used by the cross-project user
                   // detail page).
                   ...(projectId ? { project_id: projectId } : {}),
-                  ...requestParams(Boolean(projectId)),
+                  ...(projectId && skillTracesEnabled ? { include_skill_links: true } : {}),
                   page_size: requestPageSize,
                   ...(listSortKey !== "[]"
                     ? { sort_params: listSortKey }
@@ -620,6 +625,14 @@ const TraceGrid = React.forwardRef(
                   ...(requestedAttributeKeysKey === "[]"
                     ? {}
                     : { attribute_keys: requestedAttributeKeysKey }),
+                  filters: JSON.stringify(
+                    toBackendFilters([
+                      ...filters,
+                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
+                      ...(extraFilters || EMPTY_EXTRA_FILTERS),
+                      ...(metricFilters || []),
+                    ]),
+                  ),
                   ...(dateInterval && { interval: dateInterval }),
                 });
 
@@ -1115,7 +1128,6 @@ const TraceGrid = React.forwardRef(
       );
     }, [openReplaySessionDrawer, currentStep, validatedSteps]);
     const isGridReadPending = gridLoading || transitionLoading;
-    if (blocked) return <SkillFilterPausedState ref={gridElementRef} />;
 
     return (
       <Box
@@ -1265,7 +1277,7 @@ const TraceGrid = React.forwardRef(
           onPageChange={goToPage}
           onPageSizeChange={changePageSize}
         />
-        {skillTracesEnabled && openAgent && (
+        {openAgent && (
           <React.Suspense fallback={null}>
             <AgentPanel open agent={openAgent} onClose={() => setOpenAgent(null)} />
           </React.Suspense>
