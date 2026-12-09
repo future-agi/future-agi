@@ -3274,9 +3274,25 @@ def _with_policy_endpoint(
         endpoint["model"] = model
     metadata["policy_endpoint"] = endpoint
     document["metadata"] = metadata
+
+    target_provider_aliases = _target_provider_secret_aliases(document)
+    preserved_purposes = frozenset(
+        {"simulator_provider", _EXPORT_SECRET_PURPOSE, POLICY_SECRET_PURPOSE}
+    )
+
+    def _filtered_refs(refs: Mapping[str, Any] | None) -> dict[str, Any]:
+        return {
+            alias: ref
+            for alias, ref in (refs or {}).items()
+            if (isinstance(ref, Mapping) and ref.get("purpose") in preserved_purposes)
+            or not _is_target_model_secret(
+                alias, target_provider_aliases=target_provider_aliases
+            )
+        }
+
     agent = dict(document.get("agent") or {})
     agent["secret_refs"] = {
-        **(agent.get("secret_refs") or {}),
+        **_filtered_refs(agent.get("secret_refs")),
         POLICY_SECRET_ALIAS: {
             "manager": "platform-config",
             "key": POLICY_SECRET_ALIAS,
@@ -3284,6 +3300,30 @@ def _with_policy_endpoint(
         },
     }
     document["agent"] = agent
+    for container_key in ("agents", "services"):
+        entries = document.get(container_key)
+        if isinstance(entries, list):
+            document[container_key] = [
+                {
+                    **entry,
+                    "secret_refs": _filtered_refs(entry.get("secret_refs")),
+                }
+                if isinstance(entry, Mapping) and "secret_refs" in entry
+                else entry
+                for entry in entries
+            ]
+        elif isinstance(entries, Mapping):
+            document[container_key] = {
+                name: (
+                    {
+                        **entry,
+                        "secret_refs": _filtered_refs(entry.get("secret_refs")),
+                    }
+                    if isinstance(entry, Mapping) and "secret_refs" in entry
+                    else entry
+                )
+                for name, entry in entries.items()
+            }
     return document
 
 

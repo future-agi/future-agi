@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from django.core.servers.basehttp import ThreadedWSGIServer
@@ -350,24 +351,22 @@ def _wait_for_tunnel_url(
 
 
 @pytest.fixture
-def storage(settings, monkeypatch):
-    """Pin live storage to MinIO/local or an explicit scratch bucket, skipping otherwise."""
+def storage():
+    """Require local MinIO storage so live E2B tests never write to shared cloud buckets."""
     backend = os.environ.get("STORAGE_BACKEND", "s3").strip().lower()
-    scratch_bucket = os.environ.get("RL_LIVE_SCRATCH_BUCKET", "").strip()
-    if scratch_bucket:
-        settings.UPLOAD_BUCKET_NAME = scratch_bucket
-        monkeypatch.setattr(
-            "simulate.services.hosted_harness_gateway.UPLOAD_BUCKET_NAME",
-            scratch_bucket,
-        )
-        monkeypatch.setattr(
-            "simulate.services.harness_versioning.archives.UPLOAD_BUCKET_NAME",
-            scratch_bucket,
-        )
-    elif backend not in {"minio", "local"}:
+    endpoint = (
+        os.environ.get("S3_ENDPOINT")
+        or os.environ.get("S3_ENDPOINT_URL")
+        or os.environ.get("MINIO_URL")
+        or ""
+    ).strip()
+    host = (
+        urlsplit(endpoint if "://" in endpoint else f"//{endpoint}").hostname or ""
+    ).lower()
+    if backend != "minio" or host not in {"localhost", "127.0.0.1", "minio"}:
         pytest.skip(
-            "Set STORAGE_BACKEND=minio|local or RL_LIVE_SCRATCH_BUCKET to run live "
-            "storage tests safely."
+            "Live E2B storage tests require STORAGE_BACKEND=minio on a local endpoint "
+            "(localhost, 127.0.0.1, or minio)."
         )
     return get_storage_client()
 

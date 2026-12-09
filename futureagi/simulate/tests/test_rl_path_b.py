@@ -1532,7 +1532,20 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
                     "manager": "vault",
                     "key": "custom",
                     "purpose": "target_provider",
-                }
+                },
+                "OPENAI_API_KEY": {
+                    "manager": "vault",
+                    "key": "openai",
+                },
+                "GOOGLE_API_KEY": {
+                    "manager": "vault",
+                    "key": "google",
+                },
+                "CRM_API_KEY": {
+                    "manager": "vault",
+                    "key": "crm",
+                    "purpose": "tool",
+                },
             },
         },
         "security": {
@@ -1651,6 +1664,12 @@ def test_path_b_strips_target_model_secrets_and_simulator_hosts_from_agent_egres
     assert "oauth2.googleapis.com" not in agent_allowed
     assert "generativelanguage.googleapis.com" not in agent_allowed
     assert "api.openai.com" not in agent_allowed
+
+    dispatched_refs = job["agent"]["secret_refs"]
+    assert rl_runs.POLICY_SECRET_ALIAS in dispatched_refs
+    assert "CRM_API_KEY" in dispatched_refs
+    for stripped_ref in ("CUSTOM_LLM_SECRET", "OPENAI_API_KEY", "GOOGLE_API_KEY"):
+        assert stripped_ref not in dispatched_refs
 
 
 def test_fail_fast_cancels_run_on_policy_not_routed(
