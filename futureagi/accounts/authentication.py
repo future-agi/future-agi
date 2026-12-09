@@ -768,7 +768,11 @@ class APIKeyAuthentication(BaseAuthentication):
         # First, check if this is an API key request and get workspace from API key
         if hasattr(request, "org_api_key") and request.org_api_key:
             org_api_key = request.org_api_key
-            if org_api_key.workspace and org_api_key.workspace.is_active:
+            if (
+                org_api_key.workspace
+                and org_api_key.workspace.is_active
+                and not org_api_key.workspace.deleted
+            ):
                 if self._user_has_workspace_access(user, org_api_key.workspace):
                     return org_api_key.workspace
 
@@ -794,6 +798,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 has_any_ws = WorkspaceMembership.no_workspace_objects.filter(
                     user=user,
                     workspace__organization=organization,
+                    workspace__deleted=False,
                     is_active=True,
                 ).exists()
                 if has_any_ws:

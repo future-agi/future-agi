@@ -75,6 +75,7 @@ from tfc.middleware.workspace_context import (
     no_workspace_access_bound,
     set_workspace_context,
 )
+from tfc.utils.base_viewset import NO_WORKSPACE_ACCESS
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
@@ -1351,3 +1352,190 @@ def test_a_seat_in_a_deleted_workspace_reads_as_no_seat(organization, user):
 
     for path in ("/tracer/project/", "/model-hub/prompt-templates/"):
         assert _refused(_get(client, path), seated_in.id), path
+
+
+def _seat_in_a_workspace_to_delete(organization, user):
+    """A member whose only seat is in a new workspace, and that workspace."""
+    seated_in = Workspace.no_workspace_objects.create(
+        name=f"Synthetic seat {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    clear_workspace_context()
+    member = _org_user(
+        organization, Level.MEMBER, OrganizationRoles.MEMBER, (seated_in,)
+    )
+    return member, seated_in
+
+
+def _key_bound_to(workspace, member):
+    return OrgApiKey.objects.create(
+        name="Synthetic workspace key",
+        organization=workspace.organization,
+        workspace=workspace,
+        type="user",
+        user=member,
+    )
+
+
+def test_a_key_bound_to_a_deleted_workspace_reads_as_no_seat(organization, user):
+    """A member's API key bound to a workspace deleted afterwards no longer
+    binds it: with no other seat, data routes answer 403 with
+    no_workspace_access."""
+    member, seated_in = _seat_in_a_workspace_to_delete(organization, user)
+    key = _key_bound_to(seated_in, member)
+    seated_in.delete()
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+
+    for path in ("/tracer/project/", "/model-hub/prompt-templates/"):
+        assert _refused(_get(client, path), seated_in.id), path
+
+
+def test_a_key_bound_to_a_deleted_workspace_over_basic_auth_reads_as_no_seat(
+    organization, user
+):
+    """The same key sent over Basic auth no longer binds the deleted
+    workspace either."""
+    member, seated_in = _seat_in_a_workspace_to_delete(organization, user)
+    key = _key_bound_to(seated_in, member)
+    seated_in.delete()
+    pair = base64.b64encode(f"{key.api_key}:{key.secret_key}".encode()).decode()
+
+    response = _get(
+        APIClient(), "/api/public/traces", HTTP_AUTHORIZATION=f"Basic {pair}"
+    )
+
+    assert _refused(response, seated_in.id), response.content
+
+
+def test_a_key_bound_to_a_live_workspace_still_binds_it(organization, user):
+    """A member's key bound to a live workspace where they have a seat reads
+    there."""
+    member, seated_in = _seat_in_a_workspace_to_delete(organization, user)
+    key = _key_bound_to(seated_in, member)
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+
+    response = _get(client, "/tracer/project/")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+
+def test_an_organization_bound_sign_in_reads_a_deleted_seat_as_no_seat(
+    organization, user
+):
+    """An organization-bound sign-in whose only seat is in a deleted
+    workspace resolves no workspace and is marked."""
+    member, seated_in = _seat_in_a_workspace_to_delete(organization, user)
+    seated_in.delete()
+    clear_workspace_context()
+    request = Request(APIRequestFactory().get("/tracer/project/"))
+    request.auth_scope = SimpleNamespace(org_id=organization.id)
+
+    try:
+        APIKeyAuthentication()._set_workspace_context(request, member)
+
+        assert request.organization == organization
+        assert request.workspace is None
+        assert getattr(request, NO_WORKSPACE_ACCESS, False) is True
+    finally:
+        clear_workspace_context()
+
+
+def test_a_deleted_seat_is_not_counted_when_another_workspace_is_requested(
+    organization, user, team
+):
+    """A member whose only seat is in a deleted workspace and who asks for a
+    live workspace they have no seat in is treated as a member with no seat:
+    the allowlisted reads answer and data routes answer no_workspace_access."""
+    member, seated_in = _seat_in_a_workspace_to_delete(organization, user)
+    seated_in.delete()
+    client = _signed_in_client(member, organization, team)
+
+    listed = _get(client, "/accounts/workspace/list/")
+    refused = _get(client, "/tracer/project/")
+
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    assert listed.json()["results"] == []
+    assert _refused(refused, team.id), refused.content
+
+
+# Seat ids ordered so that, unfiltered, the first seat by primary key is the
+# one in the deleted workspace.
+_DELETED_SEAT_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
+_LIVE_SEAT_ID = uuid.UUID("ffffffff-ffff-4fff-bfff-fffffffffffe")
+
+
+def _seats_in_a_deleted_and_a_live_workspace(organization, user, team):
+    """A member seated in ``team`` and in a workspace deleted afterwards,
+    and that deleted workspace."""
+    seated_in = Workspace.no_workspace_objects.create(
+        name=f"Synthetic seat {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    clear_workspace_context()
+    member = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=member, organization=organization
+    )
+    for seat_id, workspace in ((_DELETED_SEAT_ID, seated_in), (_LIVE_SEAT_ID, team)):
+        WorkspaceMembership.no_workspace_objects.create(
+            id=seat_id,
+            user=member,
+            workspace=workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=membership,
+            is_active=True,
+        )
+    seated_in.delete()
+    clear_workspace_context()
+    return member, seated_in
+
+
+def _organization_bound_request(organization, **headers):
+    request = Request(APIRequestFactory().get("/tracer/project/", **headers))
+    request.auth_scope = SimpleNamespace(org_id=organization.id)
+    return request
+
+
+def test_an_organization_bound_sign_in_reads_in_the_live_seat(organization, user, team):
+    """An organization-bound sign-in seated in a deleted workspace and in a
+    live one reads in the live one."""
+    member, _ = _seats_in_a_deleted_and_a_live_workspace(organization, user, team)
+    request = _organization_bound_request(organization)
+
+    try:
+        APIKeyAuthentication()._set_workspace_context(request, member)
+
+        assert request.workspace == team
+        assert getattr(request, NO_WORKSPACE_ACCESS, False) is False
+    finally:
+        clear_workspace_context()
+
+
+def test_an_organization_bound_request_for_a_deleted_workspace_reads_in_the_live_seat(
+    organization, user, team
+):
+    """An organization-bound sign-in that asks for its deleted workspace by
+    X-Workspace-Id reads in its live seat instead."""
+    member, seated_in = _seats_in_a_deleted_and_a_live_workspace(
+        organization, user, team
+    )
+    request = _organization_bound_request(
+        organization, HTTP_X_WORKSPACE_ID=str(seated_in.id)
+    )
+
+    try:
+        APIKeyAuthentication()._set_workspace_context(request, member)
+
+        assert request.workspace == team
+        assert getattr(request, NO_WORKSPACE_ACCESS, False) is False
+    finally:
+        clear_workspace_context()
