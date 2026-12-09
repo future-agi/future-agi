@@ -3888,8 +3888,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             annotation_labels = get_annotation_labels_for_project(
                 project_version.project.id
             )
+            # The organization authentication resolved, not the legacy
+            # User.organization FK; without one, no annotation is joined.
             base_query = self._build_annotation_subqueries(
-                base_query, annotation_labels, _get_request_organization(request)
+                base_query, annotation_labels, getattr(request, "organization", None)
             )
 
             # Apply filters from request
@@ -8321,6 +8323,11 @@ class UsersView(APIView):
                     "id", "name"
                 )
             }
+            # The organization authentication resolved (always set outside
+            # /accounts/), not the legacy User.organization FK.
+            organization = getattr(request, "organization", None)
+            if organization is None:
+                return self._gm.forbidden_response("No organization for this request.")
             manager = UsersListManager(
                 organization_id=str(organization.id),
                 allowed_project_ids=list(allowed_projects),
