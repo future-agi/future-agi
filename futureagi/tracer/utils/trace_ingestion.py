@@ -59,35 +59,51 @@ OTLP_STATUS_MAP = {
 
 
 def _convert_attributes(
-    attributes: list[dict[str, Any]], *, int_values: bool = False
+    attributes: list[dict[str, Any]],
+    *,
+    int_values: bool = False,
+    double_values: bool = False,
 ) -> dict[str, Any]:
     """Convert a list of OTLP key-value pairs to a Python dictionary.
 
     With *int_values*, an ``int_value`` comes back as an int: protobuf
     ``MessageToDict`` and OTLP/JSON give an int64 as a decimal string.
+    With *double_values*, a ``double_value`` that is not finite comes back as
+    a float: ``MessageToDict`` and OTLP/JSON give it as the text "NaN",
+    "Infinity" or "-Infinity".
     """
     if not attributes:
         return {}
     return {
-        item["key"]: _attribute_value(item["value"], int_values)
+        item["key"]: _attribute_value(item["value"], int_values, double_values)
         for item in attributes
         if "key" in item and "value" in item and item["value"]
     }
 
 
 _INT_VALUE_FIELDS = ("int_value", "intValue")
+_DOUBLE_VALUE_FIELDS = ("double_value", "doubleValue")
+# The JSON text of a double that is not finite (the proto3 JSON mapping).
+_NONFINITE_DOUBLE_TEXT = ("NaN", "Infinity", "-Infinity")
 
 
-def _attribute_value(value: dict[str, Any], int_values: bool) -> Any:
+def _attribute_value(
+    value: dict[str, Any], int_values: bool, double_values: bool = False
+) -> Any:
     """The value an OTLP ``AnyValue`` dict carries in its first field."""
     if not value:
         return None
     field = next(iter(value))
     raw = value[field]
     if field in ("kvlist_value", "kvlistValue"):
-        return _convert_attributes(raw.get("values", []), int_values=int_values)
+        return _convert_attributes(
+            raw.get("values", []), int_values=int_values, double_values=double_values
+        )
     if field in ("array_value", "arrayValue"):
-        return [_attribute_value(item, int_values) for item in raw.get("values", [])]
+        return [
+            _attribute_value(item, int_values, double_values)
+            for item in raw.get("values", [])
+        ]
     if (
         int_values
         and field in _INT_VALUE_FIELDS
@@ -95,6 +111,12 @@ def _attribute_value(value: dict[str, Any], int_values: bool) -> Any:
         and re.fullmatch(r"-?[0-9]{1,19}", raw)
     ):
         return int(raw)
+    if (
+        double_values
+        and field in _DOUBLE_VALUE_FIELDS
+        and raw in _NONFINITE_DOUBLE_TEXT
+    ):
+        return float(raw)
     return raw
 
 
@@ -106,9 +128,15 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
     is a real session id. The shared no-session rule
     (``tracer.utils.otel.is_no_session``) treats the number 0 as no session,
     as the collector does for an int attribute, so the int 0 is put back.
-    Every other value keeps the form ``_convert_attributes`` gives it.
+
+    A double that is not finite is carried as the text "NaN", "Infinity" or
+    "-Infinity", which ``parse_nested_json`` keeps as text, as it does for a
+    string attribute with that text. Such a double comes back as a float, so
+    the stored copy has null for it (``_sanitize_nonfinite_floats``), while a
+    string attribute keeps its text. Every other value keeps the form
+    ``_convert_attributes`` gives it.
     """
-    converted = _convert_attributes(attributes)
+    converted = _convert_attributes(attributes, double_values=True)
     # The dict comprehension keeps the last usable entry for a repeated key.
     for item in reversed(attributes or []):
         if item.get("key") != SpanAttributes.SESSION_ID or not item.get("value"):
