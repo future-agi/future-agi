@@ -29,10 +29,10 @@ const VoiceAudioBridge = ({ data }) => {
   const setCurrentTime = useVoiceAudioStore((s) => s.setCurrentTime);
   const setDuration = useVoiceAudioStore((s) => s.setDuration);
   const setIsPlaying = useVoiceAudioStore((s) => s.setIsPlaying);
-  const reset = useVoiceAudioStore((s) => s.reset);
+  const clearInstance = useVoiceAudioStore((s) => s.clearInstance);
 
   const stopPolling = useCallback(() => {
-    if (rafRef.current) {
+    if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
@@ -71,15 +71,27 @@ const VoiceAudioBridge = ({ data }) => {
     }
   }, []);
 
+  const releaseInstance = useCallback(
+    (multitrack) => {
+      if (multitrackRef.current !== multitrack) return;
+      stopPolling();
+      disconnectResizeObserver();
+      multitrackRef.current = null;
+      durationRef.current = 0;
+      lastAppliedZoomRef.current = 0;
+      clearInstance(multitrack);
+    },
+    [clearInstance, stopPolling, disconnectResizeObserver],
+  );
+
   const handleInstance = useCallback(
     ({ multitrack, wavesurfers }) => {
       stopPolling();
       disconnectResizeObserver();
       multitrackRef.current = multitrack;
       lastAppliedZoomRef.current = 0;
-      setInstance({ multitrack, wavesurfers });
 
-      // Seed duration from the longest wavesurfer.
+      // Seed duration from the longest wavesurfer before applying a queued seek.
       let maxDur = 0;
       try {
         (wavesurfers || []).forEach((ws) => {
@@ -91,6 +103,7 @@ const VoiceAudioBridge = ({ data }) => {
       }
       durationRef.current = maxDur;
       if (maxDur > 0) setDuration(maxDur);
+      setInstance({ multitrack, wavesurfers });
 
       // Initial fit. Run on the next frame so the container has settled its
       // layout after the loading placeholder is removed.
@@ -128,8 +141,10 @@ const VoiceAudioBridge = ({ data }) => {
         rafRef.current = requestAnimationFrame(tick);
       };
       rafRef.current = requestAnimationFrame(tick);
+      return () => releaseInstance(multitrack);
     },
     [
+      releaseInstance,
       setInstance,
       setCurrentTime,
       setDuration,
@@ -141,15 +156,8 @@ const VoiceAudioBridge = ({ data }) => {
   );
 
   useEffect(() => {
-    return () => {
-      stopPolling();
-      disconnectResizeObserver();
-      multitrackRef.current = null;
-      durationRef.current = 0;
-      lastAppliedZoomRef.current = 0;
-      reset();
-    };
-  }, [reset, stopPolling, disconnectResizeObserver]);
+    return () => releaseInstance(multitrackRef.current);
+  }, [releaseInstance]);
 
   return (
     <Box ref={containerRef} sx={{ width: "100%", minWidth: 0 }}>

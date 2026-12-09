@@ -48,8 +48,8 @@ const MultiTrackAudioPlayer = ({
   const mtRef = useRef(null);
   const mediasRef = useRef([]);
   const onInstanceRef = useRef(onInstance);
-  const reportedInstanceRef = useRef(false);
-  const [ready, setReady] = useState(0);
+  const reportedInstanceRef = useRef(null);
+  const [loaded, setLoaded] = useState(null);
   const [failure, setFailure] = useState(null);
   const [attempt, setAttempt] = useState(0);
   // trackUrls is always the fixed [customer, assistant] pair; either side can
@@ -59,7 +59,7 @@ const MultiTrackAudioPlayer = ({
     () => trackUrls.filter(({ url }) => url),
     [trackUrls],
   );
-  const isReady = playable.length > 0 && ready === playable.length && !failure;
+  const isReady = loaded?.playable === playable && !failure;
 
   // Keep latest onInstance in a ref so the instance callback fires with the
   // freshest handler without re-running the WaveSurfer init effect.
@@ -73,11 +73,11 @@ const MultiTrackAudioPlayer = ({
     // over a set with no URL at all: AudioPlayerCustom says "No recording
     // found" for a call without one, and StereoMultiTrackPlayer reports a
     // failed stereo split itself.
+    setLoaded(null);
+    setIsPlaying(false);
     if (!multiTrackAudioRef.current || playable.length === 0) return;
     let cancelled = false;
-    setReady(0);
     setFailure(null);
-    reportedInstanceRef.current = false;
 
     // The player owns one media element per track and hands it to the track
     // below. wavesurfer-multitrack emits no error event, and when a track's
@@ -161,21 +161,19 @@ const MultiTrackAudioPlayer = ({
     // success path has to wait for it. A track whose media never loads never
     // gets this far — that is what the media listeners above are for.
     //
-    // Bound to `multitrack`, never `mtRef.current`: destroy() leaves its own
-    // listeners attached, so a torn-down instance can still emit canplay and
-    // would otherwise subscribe a second set of "ready" handlers to whatever
-    // instance is current, pushing the count past the total and stranding the
-    // loader. In wavesurfer-multitrack 0.4.12 destroy() mid-load is a no-op —
-    // its async init chain has no cancellation and keeps resolving after
-    // teardown — so `cancelled` is checked in every handler this chain can
-    // still reach, not just here.
+    // Each load tracks its own wavesurfers. The library can emit canplay and
+    // ready after destroy(), so both listeners check for cancellation.
+    const readyTracks = new Set();
     multitrack.on("canplay", () => {
       if (cancelled) return;
       playable.forEach((_, index) => {
         const currentWave = multitrack.wavesurfers?.[index];
         currentWave?.on("ready", () => {
-          if (cancelled) return;
-          setReady((prev) => prev + 1);
+          if (cancelled || readyTracks.has(index)) return;
+          readyTracks.add(index);
+          if (readyTracks.size === playable.length) {
+            setLoaded({ playable, multitrack });
+          }
         });
       });
     });
@@ -191,6 +189,10 @@ const MultiTrackAudioPlayer = ({
         media.removeEventListener("error", mediaErrorHandlers[index]);
         media.removeEventListener("pause", onMediaPause);
       });
+      // Let the subscriber release this player before its media is destroyed.
+      const dispose = reportedInstanceRef.current?.dispose;
+      reportedInstanceRef.current = null;
+      if (typeof dispose === "function") dispose();
       multitrack.destroy();
       mtRef.current = null;
     };
@@ -199,17 +201,23 @@ const MultiTrackAudioPlayer = ({
   }, [playable, height, cursorColor, trackBackground, attempt]);
 
   useEffect(() => {
-    if (!isReady || reportedInstanceRef.current || !mtRef.current) return;
-    reportedInstanceRef.current = true;
-
+    if (
+      !isReady ||
+      reportedInstanceRef.current ||
+      loaded.multitrack !== mtRef.current
+    ) {
+      return;
+    }
     // Hand the instance up to parents once every track is loaded. This runs
     // after render so parents can subscribe/seek without triggering React's
     // "setState while rendering another component" warning.
-    onInstanceRef.current?.({
-      multitrack: mtRef.current,
-      wavesurfers: playable.map((__, i) => mtRef.current?.wavesurfers?.[i]),
+    const { multitrack } = loaded;
+    const dispose = onInstanceRef.current?.({
+      multitrack,
+      wavesurfers: multitrack.wavesurfers.slice(0, loaded.playable.length),
     });
-  }, [isReady, playable]);
+    reportedInstanceRef.current = { dispose };
+  }, [isReady, loaded]);
 
   const togglePlay = useCallback(() => {
     if (!mtRef.current || !isReady) return;

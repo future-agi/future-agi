@@ -9,8 +9,8 @@ import { create } from "src/utils/zustand";
  *
  * The audio player captures the wavesurfer-multitrack instance on ready and
  * publishes time updates here. The transcript reads `currentTime` + calls
- * `seekTo` to jump playback. One store per mounted voice drawer — `reset` is
- * called on drawer close/open to clear stale refs.
+ * `seekTo` to jump playback. The bridge clears its player on disposal so seeks
+ * wait for the next ready player.
  */
 const audioState = (set, get) => ({
   multitrack: null,
@@ -24,12 +24,10 @@ const audioState = (set, get) => ({
   pendingSeek: null,
 
   setInstance: ({ multitrack, wavesurfers }) => {
-    set({ multitrack, wavesurfers });
-    const pending = get().pendingSeek;
-    if (pending != null) {
-      // Clear first so a re-entry doesn't loop.
-      set({ pendingSeek: null });
-      setTimeout(() => get().seekTo(pending), 0);
+    const { pendingSeek } = get();
+    set({ multitrack, wavesurfers, pendingSeek: null });
+    if (pendingSeek != null && get().multitrack === multitrack) {
+      get().seekTo(pendingSeek);
     }
   },
 
@@ -88,7 +86,8 @@ const audioState = (set, get) => ({
     set({ currentTime: time });
   },
 
-  reset: () =>
+  clearInstance: (multitrack) => {
+    if (get().multitrack !== multitrack) return;
     set({
       multitrack: null,
       wavesurfers: [],
@@ -96,7 +95,8 @@ const audioState = (set, get) => ({
       duration: 0,
       isPlaying: false,
       pendingSeek: null,
-    }),
+    });
+  },
 });
 
 // The one player every voice drawer shares.

@@ -65,6 +65,19 @@ vi.mock("src/sections/test-detail/AudioDownloadButton", () => ({
   default: () => <span data-testid="download" />,
 }));
 
+vi.mock("@iconify/react", async (importOriginal) => ({
+  ...(await importOriginal()),
+  Icon: () => null,
+}));
+
+vi.mock("src/sections/test-detail/common", () => ({
+  getLoadingStateWithRespectiveStatus: () => ({ isCallInProgress: false }),
+}));
+
+import VoiceAudioBridge from "src/components/VoiceDetailDrawerV2/VoiceAudioBridge";
+import useVoiceAudioStore, {
+  VoiceAudioScope,
+} from "src/components/VoiceDetailDrawerV2/voiceAudioStore";
 import MultiTrackAudioPlayer from "../MultiTrackAudioPlayer";
 
 // MediaError codes: 2 NETWORK, 3 DECODE, 4 SRC_NOT_SUPPORTED.
@@ -74,12 +87,12 @@ const DECODE = 3;
 
 const TRACKS = [
   {
-    url: "https://example.test/customer.wav",
+    url: "https://example.invalid/customer.wav",
     color: "#f00",
     name: "Customer Audio",
   },
   {
-    url: "https://example.test/assistant.wav",
+    url: "https://example.invalid/assistant.wav",
     color: "#00f",
     name: "Assistant Audio",
   },
@@ -184,7 +197,7 @@ describe("MultiTrackAudioPlayer — recording unavailable", () => {
       trackUrls: [
         { url: "", color: "#f00", name: "Customer Audio" },
         {
-          url: "https://example.test/assistant.wav",
+          url: "https://example.invalid/assistant.wav",
           color: "#00f",
           name: "Assistant Audio",
         },
@@ -256,6 +269,70 @@ describe("MultiTrackAudioPlayer — audio failed to load", () => {
 });
 
 describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
+  it("reports the replacement only after its own tracks are ready", () => {
+    const onInstance = vi.fn();
+    const { rerender } = renderPlayer({ onInstance });
+    const original = latest();
+    act(() => {
+      original.arrive();
+      original.wavesurfers[0].emit("ready");
+    });
+    expect(onInstance).not.toHaveBeenCalled();
+
+    rerender(
+      <MultiTrackAudioPlayer trackUrls={[TRACKS[1]]} onInstance={onInstance} />,
+    );
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    expect(onInstance).not.toHaveBeenCalled();
+
+    act(() => original.wavesurfers[1].emit("ready"));
+    expect(onInstance).not.toHaveBeenCalled();
+    act(() => replacement.arrive());
+    expect(onInstance).not.toHaveBeenCalled();
+
+    act(() => replacement.wavesurfers[0].emit("ready"));
+    expect(onInstance).toHaveBeenCalledTimes(1);
+    const [{ multitrack, wavesurfers }] = onInstance.mock.calls[0];
+    expect(multitrack).toBe(replacement);
+    expect(wavesurfers).toHaveLength(1);
+    expect(wavesurfers[0]).toBe(replacement.wavesurfers[0]);
+  });
+
+  it("reports the current player when readiness and height change together", () => {
+    const onInstance = vi.fn();
+    const { rerender } = renderPlayer({ onInstance });
+    const original = latest();
+    act(() => {
+      original.arrive();
+      original.wavesurfers[0].emit("ready");
+    });
+
+    act(() => {
+      original.wavesurfers[1].emit("ready");
+      rerender(
+        <MultiTrackAudioPlayer
+          trackUrls={TRACKS}
+          id="call-1"
+          height={80}
+          onInstance={onInstance}
+        />,
+      );
+    });
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    expect(onInstance).not.toHaveBeenCalled();
+
+    act(() => replacement.succeed());
+    expect(onInstance).toHaveBeenCalledTimes(1);
+    const [{ multitrack, wavesurfers }] = onInstance.mock.calls[0];
+    expect(multitrack).toBe(replacement);
+    expect(wavesurfers).toHaveLength(TRACKS.length);
+    replacement.wavesurfers.forEach((wave, i) => {
+      expect(wavesurfers[i]).toBe(wave);
+    });
+  });
+
   it("ignores a stale instance that finishes loading after a rebuild", async () => {
     const { rerender } = renderPlayer({ height: 50 });
     const stale = latest();
@@ -271,6 +348,29 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
     await waitFor(() =>
       expect(screen.queryByText(LOADING_COPY)).not.toBeInTheDocument(),
     );
+  });
+
+  it("plays on the first click after replacing a playing track", async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderPlayer();
+    const original = latest();
+    const playOriginal = vi.spyOn(original, "play");
+    act(() => original.succeed());
+    const button = screen.getByRole("button", { name: /play-pause/i });
+    await user.click(button);
+    expect(playOriginal).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MultiTrackAudioPlayer trackUrls={TRACKS} id="call-1" height={80} />,
+    );
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    const play = vi.spyOn(replacement, "play");
+    const pause = vi.spyOn(replacement, "pause");
+    act(() => replacement.succeed());
+    await user.click(button);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(pause).not.toHaveBeenCalled();
   });
 
   it("ignores ready events from wavesurfers subscribed before teardown", async () => {
@@ -313,7 +413,94 @@ describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
   });
 });
 
+describe("VoiceAudioBridge transcript seeks", () => {
+  const SeekButton = () => {
+    const seekTo = useVoiceAudioStore((s) => s.seekTo);
+    return (
+      <button type="button" onClick={() => seekTo(12)}>
+        Seek to row
+      </button>
+    );
+  };
+
+  const player = (customer) => (
+    <VoiceAudioScope>
+      <VoiceAudioBridge
+        data={{ status: "completed", recordings: { customer } }}
+      />
+      <SeekButton />
+    </VoiceAudioScope>
+  );
+
+  it("applies a seek made during replacement when the new player is ready", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(player(TRACKS[0].url));
+    const original = latest();
+    const originalSeek = vi.spyOn(original, "setTime");
+    act(() => original.succeed());
+    const seek = screen.getByRole("button", { name: /seek to row/i });
+    await user.click(seek);
+    expect(originalSeek).toHaveBeenCalledWith(12);
+    originalSeek.mockClear();
+
+    rerender(player("https://example.invalid/replacement.wav"));
+    const replacement = latest();
+    expect(replacement).not.toBe(original);
+    const replacementSeek = vi.spyOn(replacement, "setTime");
+    await user.click(seek);
+    expect(originalSeek).not.toHaveBeenCalled();
+    expect(replacementSeek).not.toHaveBeenCalled();
+
+    act(() => replacement.succeed());
+    await waitFor(() => expect(replacementSeek).toHaveBeenCalledWith(12));
+    expect(replacementSeek).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a queued seek with its recording across two replacements", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(player(TRACKS[0].url));
+    act(() => latest().succeed());
+
+    rerender(player("https://example.invalid/replacement.wav"));
+    const replacement = latest();
+    const replacementSeek = vi.spyOn(replacement, "setTime");
+    await user.click(screen.getByRole("button", { name: /seek to row/i }));
+    expect(replacementSeek).not.toHaveBeenCalled();
+
+    act(() => replacement.succeed());
+    rerender(player("https://example.invalid/next.wav"));
+    const next = latest();
+    expect(next).not.toBe(replacement);
+    const nextSeek = vi.spyOn(next, "setTime");
+    act(() => next.succeed());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(nextSeek).not.toHaveBeenCalled();
+    expect(replacementSeek).toHaveBeenCalledWith(12);
+    expect(replacementSeek).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("MultiTrackAudioPlayer — wavesurfer readiness", () => {
+  it("reports once after every distinct track is ready", () => {
+    const onInstance = vi.fn();
+    renderPlayer({ onInstance });
+    const current = latest();
+    act(() => current.arrive());
+    act(() => {
+      current.wavesurfers[0].emit("ready");
+      current.wavesurfers[0].emit("ready");
+    });
+    expect(onInstance).not.toHaveBeenCalled();
+
+    act(() => current.wavesurfers[1].emit("ready"));
+    expect(onInstance).toHaveBeenCalledTimes(1);
+    act(() => current.wavesurfers[1].emit("ready"));
+    expect(onInstance).toHaveBeenCalledTimes(1);
+  });
+
   it("still shows the waveform when one track readies and none error", async () => {
     renderPlayer();
 
@@ -341,13 +528,16 @@ describe("MultiTrackAudioPlayer failure behaviour", () => {
   });
 
   it("fails when one track errors even though the other is fine", async () => {
-    renderPlayer();
+    const onInstance = vi.fn();
+    renderPlayer({ onInstance });
 
     act(() => latest().arrive());
     act(() => latest().wavesurfers[0].emit("ready"));
     failMedia(1, SRC_NOT_SUPPORTED);
+    act(() => latest().wavesurfers[1].emit("ready"));
 
     expect(await screen.findByText(UNAVAILABLE_COPY)).toBeInTheDocument();
+    expect(onInstance).not.toHaveBeenCalled();
   });
 
   it("ignores a media error that arrives after teardown", async () => {
@@ -394,7 +584,7 @@ describe("MultiTrackAudioPlayer failure behaviour", () => {
     failMedia(0, SRC_NOT_SUPPORTED);
 
     await screen.findByText(UNAVAILABLE_COPY);
-    expect(screen.queryByText(/example\.test/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/example\./)).not.toBeInTheDocument();
   });
 
   it("hands the track the media element it owns, so a load error can be observed", () => {
