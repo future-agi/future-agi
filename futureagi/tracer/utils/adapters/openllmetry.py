@@ -39,7 +39,7 @@ from tracer.utils.adapters.base import (
     set_io_value,
     strip_keys,
 )
-from tracer.utils.otel import SpanAttributes
+from tracer.utils.otel import DETAILED_USAGE_KEYS, SpanAttributes
 
 # traceloop.span.kind → fi.span.kind
 _TRACELOOP_KIND_MAP = {
@@ -108,6 +108,20 @@ _TRACELOOP_LLM_KEYS = frozenset(
         "llm.usage.total_tokens",
         "llm.content.completion.chunk",
     }
+)
+
+# A sender's billed USD, and the cache/reasoning usage that makes an unbilled
+# span's price unknown, are read at pricing time (calculate_cost), so they
+# must survive the gen_ai.* strip. Only keys still on the span are kept: a
+# non-additive summary's values were already moved to fi.source.summary.*.
+_REPORTED_COST_KEYS = (
+    SpanAttributes.COST_TOTAL,
+    SpanAttributes.COST_INPUT,
+    SpanAttributes.COST_OUTPUT,
+    "gen_ai.usage.total_cost",
+    "gen_ai.usage.input_cost",
+    "gen_ai.usage.output_cost",
+    *DETAILED_USAGE_KEYS,
 )
 
 # Regex for indexed prompt/completion attributes
@@ -227,11 +241,16 @@ class OpenLLMetryAdapter(BaseTraceAdapter):
         # Association properties → metadata
         assoc_props = attributes.get("traceloop.association.properties")
 
+        reported_cost = {
+            key: attributes[key] for key in _REPORTED_COST_KEYS if key in attributes
+        }
+
         # --- Strip foreign keys ---
         strip_keys(attributes, "gen_ai.", "traceloop.")
         to_remove = [k for k in attributes if k in _TRACELOOP_LLM_KEYS]
         for k in to_remove:
             del attributes[k]
+        attributes.update(reported_cost)
 
         # --- Determine span kind ---
         span_kind = ""

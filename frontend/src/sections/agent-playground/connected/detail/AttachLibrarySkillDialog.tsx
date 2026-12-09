@@ -210,7 +210,7 @@ function AttachLibrarySkillForm({
   return (
     <ModalWrapper
       open
-      title="Attach library skill"
+      title="Attach skill"
       subTitle="Choose a published workspace skill and how this agent tracks its versions. Attaching creates a new agent version without modifying your code."
       modalWidth="560px"
       paperSx={{ maxWidth: "sm" }}
