@@ -471,8 +471,7 @@ class _ValueReader(_ValueDashboard):
         # value is left). Any other code is unavailable: ``query_failed`` is
         # forced wherever no recording verdict was reached.
         return _Read(
-            not metadata.query_complete
-            and metadata.query_error_code != "sample_limit",
+            not metadata.query_complete and metadata.query_error_code != "sample_limit",
             {name: [v for v in values if v == seeded.urls[name]] for name in names},
             f"{metadata.query_status}/{metadata.query_error_code}",
         )
