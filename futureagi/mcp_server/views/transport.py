@@ -206,12 +206,9 @@ class MCPToolListView(APIView):
         connection = get_or_create_connection(user, organization, workspace)
         enabled_tools = get_enabled_tools(connection)
 
-        has_api_key = getattr(request, "org_api_key", None) is not None
         tools = []
         for tool in registry.list_all():
-            if tool.name in enabled_tools and (
-                has_api_key or not tool.requires_api_key
-            ):
+            if tool.name in enabled_tools:
                 tools.append(tool.to_discovery_dict())
 
         return Response(
