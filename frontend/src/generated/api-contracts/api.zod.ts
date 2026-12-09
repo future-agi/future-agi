@@ -68559,6 +68559,10 @@ export const SimulateApiHarnessEnvironmentsReadQueryParams = zod.object({
     ),
 });
 
+export const simulateApiHarnessEnvironmentsReadResponseContractUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsReadResponseContractUntestableRulesItemRemovedDefault =
+  false;
+
 export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSelectedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSelectedItemPassThresholdMax = 1;
 
@@ -68712,6 +68716,24 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
             .optional(),
           enforced_by: zod.array(zod.string().min(1)).optional(),
           sub_goal: zod.string().optional(),
+        }),
+      )
+      .optional(),
+    untestable_rules: zod
+      .array(
+        zod.object({
+          id: zod
+            .string()
+            .default(
+              simulateApiHarnessEnvironmentsReadResponseContractUntestableRulesItemIdDefault,
+            ),
+          text: zod.string().min(1),
+          reason: zod.string(),
+          removed: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsReadResponseContractUntestableRulesItemRemovedDefault,
+            ),
         }),
       )
       .optional(),
@@ -69532,6 +69554,10 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateBody = zod.object({
     .max(simulateApiHarnessEnvironmentsPartialUpdateBodyNameMax),
 });
 
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseContractUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseContractUntestableRulesItemRemovedDefault =
+  false;
+
 export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMax = 1;
 
@@ -69685,6 +69711,24 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
             .optional(),
           enforced_by: zod.array(zod.string().min(1)).optional(),
           sub_goal: zod.string().optional(),
+        }),
+      )
+      .optional(),
+    untestable_rules: zod
+      .array(
+        zod.object({
+          id: zod
+            .string()
+            .default(
+              simulateApiHarnessEnvironmentsPartialUpdateResponseContractUntestableRulesItemIdDefault,
+            ),
+          text: zod.string().min(1),
+          reason: zod.string(),
+          removed: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsPartialUpdateResponseContractUntestableRulesItemRemovedDefault,
+            ),
         }),
       )
       .optional(),
@@ -78886,6 +78930,12 @@ export const simulateApiHarnessEnvironmentsDesignReviewResponseScenarioCountMin 
 
 export const simulateApiHarnessEnvironmentsDesignReviewResponseUseCasesItemPlannedScenariosMin = 0;
 
+export const simulateApiHarnessEnvironmentsDesignReviewResponseUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsDesignReviewResponseUntestableRulesItemRemovedDefault =
+  false;
+export const simulateApiHarnessEnvironmentsDesignReviewResponseUntestableRulesDefault =
+  [];
+
 export const SimulateApiHarnessEnvironmentsDesignReviewResponse = zod.object({
   environment_id: zod.string().uuid(),
   status: zod.enum(["awaiting_approval", "approved", "discarded"]),
@@ -78972,6 +79022,26 @@ export const SimulateApiHarnessEnvironmentsDesignReviewResponse = zod.object({
       removed: zod.boolean(),
     }),
   ),
+  untestable_rules: zod
+    .array(
+      zod.object({
+        id: zod
+          .string()
+          .default(
+            simulateApiHarnessEnvironmentsDesignReviewResponseUntestableRulesItemIdDefault,
+          ),
+        text: zod.string().min(1),
+        reason: zod.string(),
+        removed: zod
+          .boolean()
+          .default(
+            simulateApiHarnessEnvironmentsDesignReviewResponseUntestableRulesItemRemovedDefault,
+          ),
+      }),
+    )
+    .default(
+      simulateApiHarnessEnvironmentsDesignReviewResponseUntestableRulesDefault,
+    ),
   edits: zod.array(
     zod.object({
       edit_id: zod.string().min(1),
@@ -79062,6 +79132,12 @@ export const simulateApiHarnessEnvironmentsDesignReviewApproveResponseScenarioCo
 
 export const simulateApiHarnessEnvironmentsDesignReviewApproveResponseUseCasesItemPlannedScenariosMin = 0;
 
+export const simulateApiHarnessEnvironmentsDesignReviewApproveResponseUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsDesignReviewApproveResponseUntestableRulesItemRemovedDefault =
+  false;
+export const simulateApiHarnessEnvironmentsDesignReviewApproveResponseUntestableRulesDefault =
+  [];
+
 export const SimulateApiHarnessEnvironmentsDesignReviewApproveResponse =
   zod.object({
     environment_id: zod.string().uuid(),
@@ -79151,6 +79227,26 @@ export const SimulateApiHarnessEnvironmentsDesignReviewApproveResponse =
         removed: zod.boolean(),
       }),
     ),
+    untestable_rules: zod
+      .array(
+        zod.object({
+          id: zod
+            .string()
+            .default(
+              simulateApiHarnessEnvironmentsDesignReviewApproveResponseUntestableRulesItemIdDefault,
+            ),
+          text: zod.string().min(1),
+          reason: zod.string(),
+          removed: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsDesignReviewApproveResponseUntestableRulesItemRemovedDefault,
+            ),
+        }),
+      )
+      .default(
+        simulateApiHarnessEnvironmentsDesignReviewApproveResponseUntestableRulesDefault,
+      ),
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
@@ -79191,6 +79287,12 @@ export const SimulateApiHarnessEnvironmentsDesignReviewDiscardBody = zod.object(
 export const simulateApiHarnessEnvironmentsDesignReviewDiscardResponseScenarioCountMin = 0;
 
 export const simulateApiHarnessEnvironmentsDesignReviewDiscardResponseUseCasesItemPlannedScenariosMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignReviewDiscardResponseUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsDesignReviewDiscardResponseUntestableRulesItemRemovedDefault =
+  false;
+export const simulateApiHarnessEnvironmentsDesignReviewDiscardResponseUntestableRulesDefault =
+  [];
 
 export const SimulateApiHarnessEnvironmentsDesignReviewDiscardResponse =
   zod.object({
@@ -79281,6 +79383,26 @@ export const SimulateApiHarnessEnvironmentsDesignReviewDiscardResponse =
         removed: zod.boolean(),
       }),
     ),
+    untestable_rules: zod
+      .array(
+        zod.object({
+          id: zod
+            .string()
+            .default(
+              simulateApiHarnessEnvironmentsDesignReviewDiscardResponseUntestableRulesItemIdDefault,
+            ),
+          text: zod.string().min(1),
+          reason: zod.string(),
+          removed: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsDesignReviewDiscardResponseUntestableRulesItemRemovedDefault,
+            ),
+        }),
+      )
+      .default(
+        simulateApiHarnessEnvironmentsDesignReviewDiscardResponseUntestableRulesDefault,
+      ),
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
@@ -79334,6 +79456,12 @@ export const SimulateApiHarnessEnvironmentsDesignReviewEditBody = zod.object({
 export const simulateApiHarnessEnvironmentsDesignReviewEditResponseScenarioCountMin = 0;
 
 export const simulateApiHarnessEnvironmentsDesignReviewEditResponseUseCasesItemPlannedScenariosMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignReviewEditResponseUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsDesignReviewEditResponseUntestableRulesItemRemovedDefault =
+  false;
+export const simulateApiHarnessEnvironmentsDesignReviewEditResponseUntestableRulesDefault =
+  [];
 
 export const SimulateApiHarnessEnvironmentsDesignReviewEditResponse =
   zod.object({
@@ -79424,6 +79552,26 @@ export const SimulateApiHarnessEnvironmentsDesignReviewEditResponse =
         removed: zod.boolean(),
       }),
     ),
+    untestable_rules: zod
+      .array(
+        zod.object({
+          id: zod
+            .string()
+            .default(
+              simulateApiHarnessEnvironmentsDesignReviewEditResponseUntestableRulesItemIdDefault,
+            ),
+          text: zod.string().min(1),
+          reason: zod.string(),
+          removed: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsDesignReviewEditResponseUntestableRulesItemRemovedDefault,
+            ),
+        }),
+      )
+      .default(
+        simulateApiHarnessEnvironmentsDesignReviewEditResponseUntestableRulesDefault,
+      ),
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
@@ -79460,6 +79608,12 @@ export const SimulateApiHarnessEnvironmentsDesignReviewUndoParams = zod.object({
 export const simulateApiHarnessEnvironmentsDesignReviewUndoResponseScenarioCountMin = 0;
 
 export const simulateApiHarnessEnvironmentsDesignReviewUndoResponseUseCasesItemPlannedScenariosMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignReviewUndoResponseUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsDesignReviewUndoResponseUntestableRulesItemRemovedDefault =
+  false;
+export const simulateApiHarnessEnvironmentsDesignReviewUndoResponseUntestableRulesDefault =
+  [];
 
 export const SimulateApiHarnessEnvironmentsDesignReviewUndoResponse =
   zod.object({
@@ -79550,6 +79704,26 @@ export const SimulateApiHarnessEnvironmentsDesignReviewUndoResponse =
         removed: zod.boolean(),
       }),
     ),
+    untestable_rules: zod
+      .array(
+        zod.object({
+          id: zod
+            .string()
+            .default(
+              simulateApiHarnessEnvironmentsDesignReviewUndoResponseUntestableRulesItemIdDefault,
+            ),
+          text: zod.string().min(1),
+          reason: zod.string(),
+          removed: zod
+            .boolean()
+            .default(
+              simulateApiHarnessEnvironmentsDesignReviewUndoResponseUntestableRulesItemRemovedDefault,
+            ),
+        }),
+      )
+      .default(
+        simulateApiHarnessEnvironmentsDesignReviewUndoResponseUntestableRulesDefault,
+      ),
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
@@ -81267,6 +81441,10 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationBody 
     enable_tool_evaluation: zod.boolean(),
   });
 
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseContractUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseContractUntestableRulesItemRemovedDefault =
+  false;
+
 export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSelectedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSelectedItemPassThresholdMax = 1;
 
@@ -81421,6 +81599,24 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
               .optional(),
             enforced_by: zod.array(zod.string().min(1)).optional(),
             sub_goal: zod.string().optional(),
+          }),
+        )
+        .optional(),
+      untestable_rules: zod
+        .array(
+          zod.object({
+            id: zod
+              .string()
+              .default(
+                simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseContractUntestableRulesItemIdDefault,
+              ),
+            text: zod.string().min(1),
+            reason: zod.string(),
+            removed: zod
+              .boolean()
+              .default(
+                simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseContractUntestableRulesItemRemovedDefault,
+              ),
           }),
         )
         .optional(),
@@ -82483,6 +82679,10 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementBody =
       .optional(),
   });
 
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseContractUntestableRulesItemIdDefault = ``;
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseContractUntestableRulesItemRemovedDefault =
+  false;
+
 export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSelectedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSelectedItemPassThresholdMax = 1;
 
@@ -82637,6 +82837,24 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
               .optional(),
             enforced_by: zod.array(zod.string().min(1)).optional(),
             sub_goal: zod.string().optional(),
+          }),
+        )
+        .optional(),
+      untestable_rules: zod
+        .array(
+          zod.object({
+            id: zod
+              .string()
+              .default(
+                simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseContractUntestableRulesItemIdDefault,
+              ),
+            text: zod.string().min(1),
+            reason: zod.string(),
+            removed: zod
+              .boolean()
+              .default(
+                simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseContractUntestableRulesItemRemovedDefault,
+              ),
           }),
         )
         .optional(),

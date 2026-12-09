@@ -204216,6 +204216,35 @@
             },
             "x-nullable": true
         },
+        "DesignUntestableRule": {
+            "required": [
+                "text",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "default": ""
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "removed": {
+                    "title": "Removed",
+                    "type": "boolean",
+                    "default": false
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessEnvironmentSchemaColumn": {
             "required": [
                 "name",
@@ -205157,6 +205186,13 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/HarnessEnvironmentContractItem"
+                    },
+                    "x-nullable": true
+                },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
                     },
                     "x-nullable": true
                 },
@@ -207082,6 +207118,13 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/HarnessEnvironmentContractItem"
+                    },
+                    "x-nullable": true
+                },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
                     },
                     "x-nullable": true
                 },
@@ -215033,6 +215076,13 @@
                     "items": {
                         "$ref": "#/definitions/DesignUnsupported"
                     }
+                },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
+                    },
+                    "default": []
                 },
                 "edits": {
                     "type": "array",
