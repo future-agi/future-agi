@@ -643,6 +643,7 @@ import type {
   GatewayMCPGuardrailsUpdateRequestApi,
   GatewayMCPServerRemoveRequestApi,
   GatewayMCPServerUpdateRequestApi,
+  GatewayMCPServerUpdateResponseApi,
   GatewayMCPStatusResponseApi,
   GatewayMCPToolTestRequestApi,
   GatewayMCPToolTestResponseApi,
@@ -1356,6 +1357,8 @@ import type {
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
   ReviewItemRequestApi,
+  RlEvaluationApi,
+  RlEvaluationRequestApi,
   RlRunApi,
   RlRunEpisodesApi,
   RlRunRequestApi,
@@ -1398,6 +1401,7 @@ import type {
   SDKEvalTemplateResponseApi,
   SDKEvaluationDenialResponseApi,
   SDKEvaluationFailedResponseApi,
+  SDKEvaluationServerErrorResponseApi,
   SDKGetEvalsResponseApi,
   SDKSimulationAnalyticsResponseApi,
   SDKSimulationMetricsResponseApi,
@@ -14716,8 +14720,7 @@ export const getAgentccGatewaysTestMcpToolUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * Org-saved servers have no runtime connection for tool testing yet.
  */
 export const agentccGatewaysTestMcpTool = async (
   id: string,
@@ -15004,7 +15007,7 @@ export const agentccGatewaysUpdateMcpGuardrails = async (
 };
 
 export type agentccGatewaysUpdateMcpServerResponse200 = {
-  data: GatewayMutationResponseApi;
+  data: GatewayMCPServerUpdateResponseApi;
   status: 200;
 };
 
@@ -17004,7 +17007,7 @@ export const getAgentccRequestLogsMetadataValuesUrl = () => {
 };
 
 /**
- * Application, service and custom tag values seen in recent requests.
+ * Provider, model, application, service and custom tags seen in recent requests.
  */
 export const agentccRequestLogsMetadataValues = async (
   options?: RequestInit,
@@ -19335,7 +19338,9 @@ export const getApiDeploymentInfoListUrl = () => {
 };
 
 /**
- * Public deployment mode and host update status capability for the frontend.
+ * Public deployment mode, host update status capability and, off Future AGI
+Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first
+run screen shows them before anyone has signed in.
  */
 export const apiDeploymentInfoList = async (
   options?: RequestInit,
@@ -21677,6 +21682,69 @@ export const healthList = async (
   options?: RequestInit,
 ): Promise<healthListResponse> => {
   return apiMutator<healthListResponse>(getHealthListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type healthAuthListResponse200 = {
+  data: HealthCheckResponseApi;
+  status: 200;
+};
+
+export type healthAuthListResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type healthAuthListResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type healthAuthListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 500 | 503>;
+};
+
+export type healthAuthListResponseSuccess = healthAuthListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type healthAuthListResponseError = (
+  | healthAuthListResponse500
+  | healthAuthListResponse503
+  | healthAuthListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type healthAuthListResponse =
+  | healthAuthListResponseSuccess
+  | healthAuthListResponseError;
+
+export const getHealthAuthListUrl = () => {
+  return `/health/auth/`;
+};
+
+/**
+ * The request passes through the same middleware and the same default
+authentication classes as the sign-up POST. It checks that the cache
+returns this request's freshly written marker, that the database answers
+and is neither a standby in recovery nor read-only, and that token
+encryption works. No credentials, no reCAPTCHA, no user lookup and no
+database writes.
+
+Returns 200 with the ``auth-stack-ok`` marker when every probe passes,
+and 503 with a fixed body when any fails. Which probe failed is logged,
+never returned. The path does not end in ``login/``, ``token/`` or
+``signup/``, so the sign-in IP limits never count or block it.
+ * @summary ``GET /health/auth/``: whether sign-in and sign-up can work, for uptime
+checks.
+ */
+export const healthAuthList = async (
+  options?: RequestInit,
+): Promise<healthAuthListResponse> => {
+  return apiMutator<healthAuthListResponse>(getHealthAuthListUrl(), {
     ...options,
     method: "GET",
   });
@@ -40669,6 +40737,7 @@ export const getModelHubEvalTemplatesUpdateUpdateUrl = (templateId: string) => {
 
 /**
  * Update an eval template. Only user-owned templates can be updated.
+Composite evaluators return 400 and must use PATCH /model-hub/eval-templates/<id>/composite/.
  * @summary PUT /model-hub/eval-templates/<id>/update/
  */
 export const modelHubEvalTemplatesUpdateUpdate = async (
@@ -76082,6 +76151,9 @@ export const getModelHubUpdateEvalTemplateCreateUrl = () => {
   return `/model-hub/update-eval-template/`;
 };
 
+/**
+ * Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/.
+ */
 export const modelHubUpdateEvalTemplateCreate = async (
   updateEvalTemplateApi: UpdateEvalTemplateApi,
   options?: RequestInit,
@@ -77555,7 +77627,7 @@ export type sdkApiV1NewEvalCreateResponse429 = {
 };
 
 export type sdkApiV1NewEvalCreateResponse500 = {
-  data: SDKErrorResponseApi;
+  data: SDKEvaluationServerErrorResponseApi;
   status: 500;
 };
 
@@ -96103,6 +96175,101 @@ export const simulateApiPersonasDuplicate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(personaDuplicateRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlV1EvaluationsCreateResponse200 = {
+  data: RlEvaluationApi;
+  status: 200;
+};
+
+export type simulateApiRlV1EvaluationsCreateResponse202 = {
+  data: RlEvaluationApi;
+  status: 202;
+};
+
+export type simulateApiRlV1EvaluationsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 202>;
+};
+
+export type simulateApiRlV1EvaluationsCreateResponseSuccess = (
+  | simulateApiRlV1EvaluationsCreateResponse200
+  | simulateApiRlV1EvaluationsCreateResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateApiRlV1EvaluationsCreateResponseError =
+  simulateApiRlV1EvaluationsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1EvaluationsCreateResponse =
+  | simulateApiRlV1EvaluationsCreateResponseSuccess
+  | simulateApiRlV1EvaluationsCreateResponseError;
+
+export const getSimulateApiRlV1EvaluationsCreateUrl = () => {
+  return `/simulate/api/rl/v1/evaluations/`;
+};
+
+/**
+ * Start a blind evaluation of a checkpoint on the environment's whole test split.
+ */
+export const simulateApiRlV1EvaluationsCreate = async (
+  rlEvaluationRequestApi: RlEvaluationRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlV1EvaluationsCreateResponse> => {
+  return apiMutator<simulateApiRlV1EvaluationsCreateResponse>(
+    getSimulateApiRlV1EvaluationsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rlEvaluationRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlV1EvaluationsReadResponse200 = {
+  data: RlEvaluationApi;
+  status: 200;
+};
+
+export type simulateApiRlV1EvaluationsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlV1EvaluationsReadResponseSuccess =
+  simulateApiRlV1EvaluationsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlV1EvaluationsReadResponseError =
+  simulateApiRlV1EvaluationsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1EvaluationsReadResponse =
+  | simulateApiRlV1EvaluationsReadResponseSuccess
+  | simulateApiRlV1EvaluationsReadResponseError;
+
+export const getSimulateApiRlV1EvaluationsReadUrl = (evaluationId: string) => {
+  return `/simulate/api/rl/v1/evaluations/${evaluationId}/`;
+};
+
+/**
+ * An evaluation's counts and range; never a task.
+ */
+export const simulateApiRlV1EvaluationsRead = async (
+  evaluationId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlV1EvaluationsReadResponse> => {
+  return apiMutator<simulateApiRlV1EvaluationsReadResponse>(
+    getSimulateApiRlV1EvaluationsReadUrl(evaluationId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

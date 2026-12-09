@@ -29,9 +29,11 @@ const SMALLEST_SHOWN_COST = 0.00000005;
  * 40-token OpenRouter call costs about $0.00002), so those costs get the
  * seven decimals the trace list's Total Cost cell and the gateway use, with
  * trailing zeros dropped; anything that would still round to zero reads
- * "< $0.0000001".
+ * "< $0.0000001". Sub-dollar costs in [$0.01, $1) keep up to four decimals
+ * (trimming trailing zeros past cents) so trace detail matches the list cell
+ * (e.g. "$0.0525") without adding noise to round amounts ("$0.05", "$0.10").
  * @param {number|null} value - Cost in dollars
- * @returns {string} Formatted cost ("$0.00", "$0.000024", "$0.0015", "$1.23", or "-")
+ * @returns {string} Formatted cost ("$0.00", "$0.000024", "$0.0015", "$0.0525", "$1.23", or "-")
  */
 export function formatCost(value) {
   if (value == null || isNaN(value)) return "-";
@@ -39,7 +41,8 @@ export function formatCost(value) {
   const abs = Math.abs(value);
   if (abs < SMALLEST_SHOWN_COST) return "< $0.0000001";
   if (abs < 0.0001) return `$${value.toFixed(7).replace(/0+$/, "")}`;
-  if (value < 0.01) return `$${value.toFixed(4)}`;
+  if (abs < 0.01) return `$${value.toFixed(4)}`;
+  if (abs < 1) return `$${value.toFixed(4).replace(/(\.\d{2}\d*?)0+$/, "$1")}`;
   return `$${value.toFixed(2)}`;
 }
 
