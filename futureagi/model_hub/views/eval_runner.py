@@ -3722,7 +3722,15 @@ class CustomEvalTemplateCreateView(CreateAPIView):
             ):
                 return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
 
-            validated_data = prepare_user_eval_config(validated_data, bypass=False)
+            try:
+                validated_data = prepare_user_eval_config(
+                    validated_data,
+                    False,
+                    organization=organization,
+                    workspace=getattr(request, "workspace", None),
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
             logger.debug(f"Prepared eval config: {validated_data}")
             eval_template = EvalTemplate.objects.create(
                 name=validated_data.get("name"),
