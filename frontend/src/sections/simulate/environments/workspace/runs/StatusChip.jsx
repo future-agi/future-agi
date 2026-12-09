@@ -18,15 +18,18 @@ const ROLE_FALLBACK = {
 // Design system: every run status renders through the shared StatusBadge and
 // the one status map (src/utils/runStatus.js), so it matches every other screen.
 export default function StatusChip({ status, label, tip }) {
-  const meta = STATUS_META[status] || STATUS_META.queued;
-  const key = status === "finished" ? "completed" : status;
+  // A missing status reads as queued. A status this map doesn't know shows its
+  // own name in grey, so it never passes for a run that is merely waiting.
+  const known = status ? STATUS_META[status] : STATUS_META.queued;
+  const meta = known || { role: "neutral" };
+  const key = status === "finished" ? "completed" : (status ?? "queued");
   const badge = (
     <StatusBadge
       status={key}
-      label={label ?? meta.label}
+      label={label ?? known?.label}
       role={
         ROLE_FALLBACK[status] ??
-        (STOP_CHIP_STATUSES.has(status) ? meta.role : undefined)
+        (STOP_CHIP_STATUSES.has(status) || !known ? meta.role : undefined)
       }
       className={LIVE_STATUSES.includes(status) ? PULSING_DOT_CLASS : undefined}
     />
