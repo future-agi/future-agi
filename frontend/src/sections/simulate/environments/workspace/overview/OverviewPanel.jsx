@@ -494,7 +494,7 @@ export default function OverviewPanel({
         <WorldSkeleton wait={waits.world} />
       ) : noWorld ? (
         <Stack spacing={2} sx={{ mb: 3 }}>
-          <ConnectOnlyWorld env={env} />
+          <ConnectOnlyWorld env={env} bare />
           <DependsOnCard
             dependsOn={dependsOn}
             runtimeDependsOn={runtimeDependsOn}

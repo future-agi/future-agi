@@ -1,0 +1,196 @@
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import axios from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
+import type {
+  ErrorFeedIssueItemApi,
+  ErrorFeedIssuesResponseApi,
+  ErrorFeedSituationApi,
+  ErrorFeedSituationsResponseApi,
+  FailingCaseRowApi,
+  FailingCaseRunApi,
+  FailingCasesResponseApi,
+  ImportedSourcesResponseApi,
+} from "src/generated/api-contracts/api.schemas";
+
+export type ErrorFeedIssueItem = ErrorFeedIssueItemApi;
+export type ErrorFeedIssuesResponse = ErrorFeedIssuesResponseApi;
+export type ErrorFeedSituation = ErrorFeedSituationApi;
+export type ErrorFeedSituationsResponse = ErrorFeedSituationsResponseApi;
+export type FailingCaseRun = FailingCaseRunApi;
+export type FailingCaseRow = FailingCaseRowApi;
+export type FailingCasesResponse = FailingCasesResponseApi;
+
+const errorFeedPath = (envId: string) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/",
+    { id: envId },
+  );
+
+const errorFeedSituationsPath = (envId: string) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/",
+    { id: envId },
+  );
+
+const failingCasesPath = (envId: string) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/",
+    { id: envId },
+  );
+
+const importedSourcesPath = (envId: string) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/evidence-sources/imported/",
+    { id: envId },
+  );
+
+const workspacePath = (workspaceId: string) =>
+  apiPath("/accounts/workspaces/{workspace_id}/", {
+    workspace_id: workspaceId,
+  });
+
+export const errorFeedSourcesKey = (
+  envId: string,
+  params: { search?: string; severity?: string; status?: string },
+) => ["harness-evidence-error-feed", envId, params];
+
+export function useErrorFeedEvidenceSources(
+  envId: string,
+  {
+    search = "",
+    severity = "",
+    status = "open",
+    limit = 25,
+    offset = 0,
+    enabled = true,
+  }: {
+    search?: string;
+    severity?: string;
+    status?: "open" | "resolved" | "ignored" | "all";
+    limit?: number;
+    offset?: number;
+    enabled?: boolean;
+  } = {},
+) {
+  return useQuery({
+    queryKey: errorFeedSourcesKey(envId, { search, severity, status }),
+    queryFn: async () =>
+      (
+        await axios.get<ErrorFeedIssuesResponse>(errorFeedPath(envId), {
+          params: {
+            search: search || undefined,
+            severity: severity || undefined,
+            status,
+            limit,
+            offset,
+          },
+        })
+      ).data,
+    enabled: Boolean(enabled && envId),
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
+export function useErrorFeedIssueSituations(
+  envId: string,
+  clusterId: string | null,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: ["harness-evidence-error-feed-situations", envId, clusterId],
+    queryFn: async () =>
+      (
+        await axios.get<ErrorFeedSituationsResponse>(
+          errorFeedSituationsPath(envId),
+          { params: { cluster_id: clusterId } },
+        )
+      ).data,
+    enabled: Boolean(enabled && envId && clusterId),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
+export function useFailingCaseEvidenceSources(
+  envId: string,
+  {
+    runId = null,
+    limit = 20,
+    enabled = true,
+  }: { runId?: string | null; limit?: number; enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: ["harness-evidence-failing-cases", envId, runId ?? "latest"],
+    queryFn: async () =>
+      (
+        await axios.get<FailingCasesResponse>(failingCasesPath(envId), {
+          params: {
+            run_id: runId || undefined,
+            limit,
+          },
+        })
+      ).data,
+    enabled: Boolean(enabled && envId),
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
+export function useImportedEvidenceSources(
+  envId: string,
+  projectId: string | null,
+  ids: string[],
+) {
+  const keyIds = ids.slice(0, 100).join(",");
+  return useQuery({
+    queryKey: ["harness-evidence-imported-sources", envId, projectId, keyIds],
+    queryFn: async () =>
+      (
+        await axios.get<ImportedSourcesResponseApi>(
+          importedSourcesPath(envId),
+          { params: { project_id: projectId, ids: keyIds } },
+        )
+      ).data,
+    enabled: Boolean(envId && projectId && keyIds),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
+export function useUpdateWorkspaceProductionScenarios(_envId?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async ({
+      workspaceId,
+      allowProductionScenarios,
+    }: {
+      workspaceId: string;
+      allowProductionScenarios: boolean;
+    }) =>
+      (
+        await axios.put(workspacePath(workspaceId), {
+          allow_production_scenarios: allowProductionScenarios,
+        })
+      ).data,
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["harness-environment"],
+      });
+    },
+  });
+}
