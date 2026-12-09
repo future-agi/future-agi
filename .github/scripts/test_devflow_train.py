@@ -2123,7 +2123,7 @@ class RedHandling(unittest.TestCase):
         # rollup splits (bisection still ends) and a single member is parked
         # with train:hold, never train:red.
         self.assertEqual(train.on_red(self.manifest(6, retries=1), "infra"), {"action": "retry", "failure": "infra"})
-        infra_split = {**split, "infra_tries": train.INFRA_TRIES}
+        infra_split = {**split, "infra_tries": train.INFRA_TRIES - 1}
         self.assertEqual(train.on_red(self.manifest(6, retries=train.INFRA_TRIES), "infra"), infra_split)
         self.assertEqual(train.on_red(self.manifest(6, requeues=train.INFRA_TRIES), "infra", "queue"), infra_split)
         for kwargs in ({"retries": train.INFRA_TRIES}, {"requeues": train.INFRA_TRIES}):

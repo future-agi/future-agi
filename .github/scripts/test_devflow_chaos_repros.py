@@ -223,11 +223,14 @@ class B7InfraNeverEvictsAGreenMember(unittest.TestCase):
             levels += 1
             half = [m for m in members if m["number"] in act["halves"][0]]
             rollup = {**train.new_manifest(fx.DEV, half, rollup["id"]), "infra_tries": act.get("infra_tries", 0)}
+        # One infra retry per half (the single member's too, then parked),
+        # not INFRA_TRIES at each level.
         self.assertEqual((act["action"], act["pr"]), ("park", 1))
-        self.assertEqual((levels, retries), (2, 0), "INFRA_TRIES in all, not again at each level")
-        # A red that is not infra still gets the half's own one re-run.
-        self.assertEqual(train.on_red(rollup, "red")["action"], "retry")
-        self.assertEqual(train.new_manifest(fx.DEV, members, "p", 2)["infra_tries"], 2)
+        self.assertEqual((levels, retries), (2, 2))
+        # A red that is not infra still gets a half's own one re-run.
+        half = train.new_manifest(fx.DEV, members[:2], "p", train.INFRA_TRIES - 1)
+        self.assertEqual(half["infra_tries"], train.INFRA_TRIES - 1)
+        self.assertEqual(train.on_red(half, "red")["action"], "retry")
 
     def test_execute_opens_the_halves_with_the_tries_spent(self):
         red = [fx.run("Backend Tests Pass", "FAILURE")] + fx.green()[1:]
@@ -241,7 +244,7 @@ class B7InfraNeverEvictsAGreenMember(unittest.TestCase):
                 opened.append(([m["number"] for m in members], infra_tries))
 
         train.execute(result, Recorder("o/r", fx.FakeGitHub({}), fx.FakeGitHub({}), fx.cfg()), {})
-        self.assertEqual(opened, [([1], train.INFRA_TRIES), ([2], train.INFRA_TRIES)])
+        self.assertEqual(opened, [([1], train.INFRA_TRIES - 1), ([2], train.INFRA_TRIES - 1)])
 
     def test_a_cancelled_run_of_another_workflow_is_not_infra(self):
         class Reader(train.GitHub):

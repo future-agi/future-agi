@@ -1453,9 +1453,11 @@ def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
             # Bounded: a person looks. train:hold, never train:red.
             return {"action": "park", "pr": members[0]["pr"],
                     "why": f"red on infra {INFRA_TRIES} times, counting the rollups it was split from"}
-        # Bisection still ends: halves of any size, nothing blamed yet, and
-        # the halves start with the tries spent (no generic retry either).
-        return {"action": "split", "halves": halves(members), "infra_tries": spent}
+        # Bisection still ends: halves of any size, nothing blamed yet. Each
+        # half keeps one infra try of its own: a runner flake on a green
+        # member is retried, never parked at once (B7), and a deterministic
+        # hang costs one retry per level, not INFRA_TRIES.
+        return {"action": "split", "halves": halves(members), "infra_tries": min(spent, INFRA_TRIES - 1)}
     if signal == "queue" and manifest.get("requeues", 0) < 1:
         return {"action": "requeue"}
     if signal == "checks" and failure != "test" and manifest.get("retries", 0) < 1:
