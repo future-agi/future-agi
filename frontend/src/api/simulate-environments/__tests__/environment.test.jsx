@@ -863,6 +863,7 @@ describe("harnessJobQuery", () => {
   it("reads a design's chat from the start on its first read", async () => {
     const design = (conversation) => ({
       ...answer(conversation),
+      status: { stage: "generating_scenarios" },
       job: { metadata: { design: {} } },
     });
     const { sequences, asked } = await held(
