@@ -18,8 +18,8 @@ from accounts.models import Organization
 from simulate.models import CallExecution, CallExecutionSnapshot, HostedHarnessJob
 from simulate.services.hosted_harness import create_hosted_job, register_attempt
 from simulate.tests.test_hosted_harness_channels import _payload
+from simulate.tests.test_rerun_calls_in_run import BASE_URL
 from simulate.tests.test_rerun_calls_in_run import (
-    BASE_URL,
     finished_run as finished_run,  # pytest fixture
 )
 

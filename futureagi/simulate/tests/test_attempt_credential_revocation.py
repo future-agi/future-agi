@@ -29,7 +29,8 @@ from simulate.models import (
     HostedHarnessReceipt,
     TestExecution,
 )
-from simulate.services import harness_usage, hosted_harness_ingestion as ingestion
+from simulate.services import harness_usage
+from simulate.services import hosted_harness_ingestion as ingestion
 from simulate.services.hosted_harness import (
     AttemptCapability,
     HostedHarnessError,
@@ -44,14 +45,12 @@ from simulate.services.hosted_harness import (
 )
 from simulate.tests.test_harness_usage import _record, _report
 from simulate.tests.test_hosted_harness_channels import BASE, _headers, _payload
+from simulate.tests.test_rerun_calls_in_run import BASE_URL, _finish, _persona
+from simulate.tests.test_rerun_calls_in_run import _receipt as _receipt
 from simulate.tests.test_rerun_calls_in_run import (
-    BASE_URL,
-    _finish,
-    _persona,
-    _receipt as _receipt,
     finished_run_capability as finished_run_capability,
-    workflow as workflow,
 )
+from simulate.tests.test_rerun_calls_in_run import workflow as workflow
 from simulate.views.hosted_harness import HostedHarnessAttemptViewSet
 
 pytestmark = pytest.mark.django_db

@@ -20,12 +20,11 @@ from simulate.services.hosted_harness import register_attempt, rerun_calls_in_ru
 from simulate.services.hosted_harness_ingestion import ingest_result_receipt
 from simulate.tasks import alk_sim
 from simulate.tests.test_attempt_credential_revocation import RunCapability, _selected
+from simulate.tests.test_rerun_calls_in_run import BASE_URL, _receipt
 from simulate.tests.test_rerun_calls_in_run import (
-    BASE_URL,
-    _receipt,
     finished_run_capability as finished_run_capability,
-    workflow as workflow,
 )
+from simulate.tests.test_rerun_calls_in_run import workflow as workflow
 
 pytestmark = pytest.mark.django_db
 

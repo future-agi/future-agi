@@ -27,12 +27,12 @@ from simulate.services.scoring_status import settle_run
 
 # The in-run re-run's fixtures: a finished two-call Run, its calls, and the workflow mocks.
 from simulate.tests.test_rerun_calls_in_run import (  # noqa: F401
-    CALL as CALL,
     _receipt_closes_on_rerun,
     calls,
     finished_run,
     workflow,
 )
+from simulate.tests.test_rerun_calls_in_run import CALL as CALL
 
 
 def _result(run, call, *, status="passed", body=None):

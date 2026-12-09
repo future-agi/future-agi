@@ -29,11 +29,11 @@ from simulate.tests.test_attempt_credential_revocation import (
     _superseded,
     _upload_log,
 )
+from simulate.tests.test_rerun_calls_in_run import BASE_URL
 from simulate.tests.test_rerun_calls_in_run import (
-    BASE_URL,
     finished_run_capability as finished_run_capability,
-    workflow as workflow,
 )
+from simulate.tests.test_rerun_calls_in_run import workflow as workflow
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
