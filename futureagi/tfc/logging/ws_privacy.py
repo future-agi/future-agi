@@ -127,11 +127,12 @@ _CREDENTIAL_NAME = re.compile(
     r"|x[-_]api[-_]key|sec[-_]websocket[-_]protocol",
     re.I,
 )
-# A credential key as a quoted JSON key, in any letter case, with "-" or "_".
-_QUOTED_CREDENTIAL_KEY = re.compile(
-    r'"(?:'
+# A credential key as a quoted token, in any letter case, with "-" or "_": in
+# double or single quotes, escaped or not, as a key, a pair's name or a repr.
+_QUOTED_CREDENTIAL_NAME = re.compile(
+    r"""\\?["'](?:"""
     + "|".join(sorted(key.replace("_", "[-_]") for key in _CREDENTIAL_KEYS))
-    + r')"\s*:',
+    + r"""\\?["']""",
     re.I,
 )
 # A JSON escape of a letter, "-" or "_". An encoder writes those characters as
@@ -386,9 +387,9 @@ class _Snapshot:
         if not value.startswith(("{", "[")):
             return clean
         if len(value) > _MAX_JSON:
-            # Too long to decode: filtered whole when a key names a credential
-            # or an escape could spell one.
-            if _QUOTED_CREDENTIAL_KEY.search(value) or _ESCAPED_NAME.search(value):
+            # Too long to decode: filtered whole when a quoted token names a
+            # credential or an escape could spell one.
+            if _QUOTED_CREDENTIAL_NAME.search(value) or _ESCAPED_NAME.search(value):
                 return _FILTERED
             return clean
         named = bool(_CREDENTIAL_NAME.search(value) or _ESCAPED_NAME.search(value))
