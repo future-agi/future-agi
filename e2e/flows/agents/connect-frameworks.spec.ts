@@ -26,11 +26,11 @@ interface AvailabilityPayload {
 }
 
 test(
-  'AGENT-E2E-012: New agent shows supported and coming-soon frameworks with SDK snippets and opens the GitHub drawer',
+  'AGENT-E2E-013: New agent shows supported and coming-soon frameworks with SDK snippets and opens the GitHub drawer',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-012',
+      id: 'AGENT-E2E-013',
       area: 'agents',
       userGoal:
         'A developer signs in, opens Agents › New agent, views SDK snippets and supported vs coming-soon frameworks, opens the GitHub drawer from a supported framework, and searches a coming-soon framework',
