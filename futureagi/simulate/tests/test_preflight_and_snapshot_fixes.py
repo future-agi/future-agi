@@ -86,6 +86,25 @@ class TestConnectedBuildCredentialFiles:
         )
         assert response.json()["error"] == "credential_file_required"
 
+    def test_a_vertex_off_value_waives_the_credential_file(
+        self,
+        client,  # noqa: F811
+        workspace,
+        gates,  # noqa: F811
+        agent,  # noqa: F811
+        production,  # noqa: F811
+    ):
+        gates.scan.return_value = ([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 3)
+        body = _creation(agent)
+        body["credential_values"] = {"GOOGLE_GENAI_USE_VERTEXAI": "false"}
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version_id == production.id
+        assert "GOOGLE_APPLICATION_CREDENTIALS_JSON" not in (
+            job.payload["agent"].get("secret_refs") or {}
+        )
+
 
 class TestSnapshotStoresTheCode:
     def test_code_that_could_not_be_stored_is_retried(
