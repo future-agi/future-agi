@@ -25,19 +25,13 @@ try:
     )
 except ImportError:
     ConversationGraphGenerator = _ee_stub("ConversationGraphGenerator")
-from ee.voice.exceptions import VapiApiError
-from simulate.pydantic_schemas.chat import (
-    ChatMessage,
-    ChatRole,
-    ChatSessionResponse,
-    ChatSessionSendMessageResponse,
+
+from ee.voice.exceptions import (
+    VapiApiError,
+    VapiCallDataFetchError,
+    VapiPermanentCallDataFetchError,
 )
 from ee.voice.semantics import FAGICallData, RecordingPayload
-from simulate.semantics import (
-    CallExecutionStatus,
-    CallType,
-    ToolCallingSupportedProviders,
-)
 from ee.voice.services.types.voice import (
     CallResult,
     CostBreakdown,
@@ -54,6 +48,17 @@ from ee.voice.services.types.voice import (
     TranscriptMessage,
 )
 from ee.voice.services.voice_engine import VoiceServiceBlueprint
+from simulate.pydantic_schemas.chat import (
+    ChatMessage,
+    ChatRole,
+    ChatSessionResponse,
+    ChatSessionSendMessageResponse,
+)
+from simulate.semantics import (
+    CallExecutionStatus,
+    CallType,
+    ToolCallingSupportedProviders,
+)
 from tfc.utils.slack import send_critical_slack_notification
 from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
 from tracer.models.observability_provider import ProviderChoices
@@ -110,14 +115,26 @@ VAPI_STATUS_MESSAGES: dict[int, str] = {
 _VAPI_DEFAULT_ERROR_MESSAGE = "An unexpected error occurred while communicating with VAPI. Please try again later."
 
 
+def _is_permanent_call_read_error(exc: Exception) -> bool:
+    if isinstance(exc, VapiApiError):
+        status = exc.status_code
+    elif isinstance(exc, requests.HTTPError) and exc.response is not None:
+        status = exc.response.status_code
+    else:
+        return isinstance(exc, (ValueError, KeyError, TypeError, AttributeError))
+    return 400 <= status < 500 and status not in (408, 429)
+
+
 def _extract_vapi_message_content(item: dict, role: str) -> str:
     """Extract display content from a Vapi artifact message."""
     if role == "tool_calls":
         calls = item.get("toolCalls") or []
         return ", ".join(tc.get("function", {}).get("name", "") for tc in calls)
-    if role == "tool_call_result":
-        return item.get("name", "")
-    return item.get("message", "")
+    field = "name" if role == "tool_call_result" else "message"
+    content = item.get(field, "")
+    if not isinstance(content, str):
+        raise ValueError("Transcript message content must be a string.")
+    return content
 
 
 class VapiService(VoiceServiceBlueprint):
@@ -2680,19 +2697,26 @@ class VapiService(VoiceServiceBlueprint):
         fagi_call_data = None
         if provider_call_id:
             try:
-                loop = asyncio.get_running_loop()
-                fagi_call_data = await loop.run_in_executor(
-                    None,
-                    lambda: self.get_call(
-                        GetCallInput(call_id=provider_call_id, call_data_stored=True)
-                    ),
+                fagi_call_data = await self.get_call_async(
+                    GetCallInput(call_id=provider_call_id, call_data_stored=True)
                 )
-            except Exception as e:
-                logger.warning(
-                    "vapi_fetch_call_data_failed",
-                    call_id=call_execution_id,
-                    error=str(e),
-                )
+            except (
+                VapiApiError,
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+            ) as exc:
+                # A failed read or a malformed payload. Billing uses the monitored
+                # duration even if artifacts never arrive.
+                if duration_seconds is not None:
+                    call.duration_seconds = int(duration_seconds)
+                    await call.asave(update_fields=["duration_seconds"])
+                message = "VAPI call data unavailable."
+                if _is_permanent_call_read_error(exc):
+                    raise VapiPermanentCallDataFetchError(message) from None
+                raise VapiCallDataFetchError(message) from None
 
         message_count = 0
         has_agent_message = False

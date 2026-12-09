@@ -29,6 +29,7 @@ from accounts.models.user import (
 )
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.utils import build_invite_links
+from accounts.views import signup as signup_views
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -1604,6 +1605,23 @@ class TestFirstActivationStillWorks:
         assert invitee.activated_at is not None
         assert _has_active_membership(invitee, org)
 
+    def test_the_session_from_an_accepted_invite_signs_in(
+        self, owner_client, org, default_ws
+    ):
+        from accounts.authentication import decode_token
+
+        email = "first_time_session@test.com"
+        _invite_user(owner_client, [email], Level.MEMBER, _member_access(default_ws))
+        invitee = User.objects.get(email=email)
+
+        resp = _anonymous().post(
+            _accept_url(invitee, _invite_token(invitee)), ACCEPT_BODY, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        signed_in, _token, _scope = decode_token(resp.json()["access"])
+        assert signed_in.pk == invitee.pk
+
     def test_new_invitee_with_an_expired_invite_still_activates(
         self, owner_client, org, default_ws
     ):
@@ -1623,6 +1641,49 @@ class TestFirstActivationStillWorks:
         assert invitee.is_active is True
         assert invitee.activated_at is not None
         assert _has_active_membership(invitee, org)
+        # The invite is marked expired, not accepted, and names no account.
+        invite = OrganizationInvite.objects.get(organization=org, target_email=email)
+        assert invite.status == InviteStatus.EXPIRED
+        assert invite.accepted_by_id is None
+
+    def test_invite_cancelled_before_the_accept_lock_grants_nothing(
+        self, owner_client, org, default_ws
+    ):
+        email = "first_time_cancelled@test.com"
+        _invite_user(owner_client, [email], Level.MEMBER, _member_access(default_ws))
+        invitee = User.objects.get(email=email)
+        # The invite left the account's membership row in place, turned off.
+        assert OrganizationMembership.all_objects.filter(
+            user=invitee, organization=org, is_active=False
+        ).exists()
+        assert not _has_active_membership(invitee, org)
+        real_accept = OrganizationInvite.accept
+
+        def cancel_then_accept(invite, user):
+            # The view found the invite pending; a cancel commits before
+            # accept() takes the invite's lock.
+            OrganizationInvite.objects.filter(pk=invite.pk).update(
+                status=InviteStatus.CANCELLED
+            )
+            return real_accept(invite, user)
+
+        with (
+            patch.object(OrganizationInvite, "accept", cancel_then_accept),
+            patch(
+                "accounts.views.signup._activate_memberships",
+                wraps=signup_views._activate_memberships,
+            ) as activate,
+        ):
+            resp = _anonymous().post(
+                _accept_url(invitee, _invite_token(invitee)), ACCEPT_BODY, format="json"
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        activate.assert_not_called()
+        invite = OrganizationInvite.objects.get(organization=org, target_email=email)
+        assert invite.status == InviteStatus.CANCELLED
+        assert invite.accepted_by_id is None
+        assert not _has_active_membership(invitee, org)
 
     def test_unstamped_invitee_without_history_still_accepts(
         self, owner, org, default_ws

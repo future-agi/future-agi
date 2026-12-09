@@ -1036,10 +1036,10 @@ class LogLoss(FunctionEvaluator):
 
 
 class MeanAveragePrecision(FunctionEvaluator):
-    def __init__(self, display_name: str | None = None):
+    def __init__(self, display_name: str | None = None, k: int | None = None):
         super().__init__(
             function_name=FunctionEvalTypeId.MEAN_AVERAGE_PRECISION.value,
-            function_arguments={},
+            function_arguments={"k": k} if k is not None else {},
             display_name=display_name,
         )
 
@@ -1081,10 +1081,14 @@ class WordInfoPreserved(FunctionEvaluator):
 
 
 class NonLlmContextPrecision(FunctionEvaluator):
-    def __init__(self, display_name: str | None = None):
+    def __init__(
+        self, display_name: str | None = None, noise_score: bool | None = None
+    ):
         super().__init__(
             function_name=FunctionEvalTypeId.NON_LLM_CONTEXT_PRECISION.value,
-            function_arguments={},
+            function_arguments=(
+                {"noise_score": noise_score} if noise_score is not None else {}
+            ),
             display_name=display_name,
         )
 
