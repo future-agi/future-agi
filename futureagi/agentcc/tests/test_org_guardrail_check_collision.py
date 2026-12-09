@@ -144,7 +144,7 @@ def test_stored_collision_keeps_the_strongest_entrys_own_config(shape):
 
 
 @pytest.mark.unit
-def test_stored_collision_ties_take_the_first_enabled_entry():
+def test_stored_collision_ties_take_the_lower_cutoff_then_the_last_entry():
     email, ssn = {"entities": ["email"]}, {"entities": ["ssn"]}
     guardrails = {
         "rules": [
@@ -161,7 +161,62 @@ def test_stored_collision_ties_take_the_first_enabled_entry():
     entry = _transform_guardrails(guardrails)["checks"]["pii-detection"]
     assert entry["enabled"] is True
     assert entry["action"] == "warn"
-    assert entry["config"]["entities"] == ["email"]
+    # Both enabled entries run at the default cutoff: the last one is served.
+    assert entry["config"]["entities"] == ["ssn"]
+
+
+_ALL_ENTITIES = ["email", "ssn", "credit_card"]
+
+
+def _threshold_pair(shape, first, later):
+    rows = [
+        {"name": "pii-detector", "enabled": True, "action": "block", **first},
+        {"name": "pii-detection", "enabled": True, "action": "block", **later},
+    ]
+    return {"checks": rows} if shape == "checks-list" else {"rules": rows}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["checks-list", "rules"])
+@pytest.mark.parametrize("lower_last", [True, False])
+def test_stored_collision_serves_the_lower_cutoff_in_either_order(shape, lower_last):
+    strict = {"threshold": 0.95, "config": {"entities": ["email"]}}
+    broad = {"threshold": 0.5, "config": {"entities": _ALL_ENTITIES}}
+    first, later = (strict, broad) if lower_last else (broad, strict)
+    entry = _transform_guardrails(_threshold_pair(shape, first, later))["checks"][
+        "pii-detection"
+    ]
+    assert entry["confidence_threshold"] == 0.5
+    assert entry["config"]["entities"] == _ALL_ENTITIES
+    assert entry["action"] == "block"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["checks-list", "rules"])
+def test_stored_collision_with_equal_cutoffs_serves_the_last_entry(shape):
+    first = {"threshold": 0.5, "config": {"entities": ["email"]}}
+    later = {"threshold": 0.5, "config": {"entities": ["ssn"]}}
+    entry = _transform_guardrails(_threshold_pair(shape, first, later))["checks"][
+        "pii-detection"
+    ]
+    assert entry["confidence_threshold"] == 0.5
+    assert entry["config"]["entities"] == ["ssn"]
+
+
+@pytest.mark.unit
+def test_stored_collision_treats_a_missing_or_bad_cutoff_as_the_default():
+    # 0.8 is the default of the list and rules shapes: a missing and a
+    # non-numeric cutoff tie with an explicit 0.8, so the last entry wins; a
+    # lower explicit cutoff still beats them.
+    rows = [
+        {"name": "pii-detector", "action": "block", "threshold": "high"},
+        {"name": "pii-detection", "action": "block", "threshold": 0.8},
+    ]
+    entry = _transform_guardrails({"rules": rows})["checks"]["pii-detection"]
+    assert entry["confidence_threshold"] == 0.8
+    rows.append({"name": "pii-detector", "action": "block", "threshold": 0.7})
+    entry = _transform_guardrails({"rules": rows})["checks"]["pii-detection"]
+    assert entry["confidence_threshold"] == 0.7
 
 
 @pytest.mark.unit

@@ -236,7 +236,8 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         )
         # Read-only, never saved back: what the gateway runs for each check
         # (a map entry with no action runs as log), and the checks a stored
-        # config names twice, which a push refuses until one is removed.
+        # config names twice, which a push merges into one entry until one is
+        # removed.
         data["guardrail_runtime_actions"] = runtime_check_actions(data["guardrails"])
         data["guardrail_conflicts"] = [
             {"section": section, "keys": [first, later]}

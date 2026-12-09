@@ -364,33 +364,63 @@ def _refuse_colliding_checks(names, refuse):
 _ACTION_RANK = {"block": 2, "warn": 1, "log": 0}
 
 
-def _collapse_colliding_checks(grouped, default_action):
+def _collapse_colliding_checks(
+    grouped, default_action, default_threshold, spellings=None
+):
     """One wire entry per check; a check named more than once becomes a single
-    entry with the strongest setting of its entries, so a weaker spelling never
-    runs and the rest of the config is still served."""
-    return {
-        name: (
-            entries[0]
-            if len(entries) == 1
-            else _merge_colliding_entries(entries, default_action)
+    entry copied from one of its entries (the strongest action, then the lowest
+    cutoff, then the last one), so a weaker spelling never runs and the rest
+    of the config is still served. Entries of one check can differ in ways one
+    entry cannot hold together (for example different entities), so the merged
+    entry is the best single stand-in, not a union."""
+    merged: dict[str, Any] = {}
+    for name, entries in grouped.items():
+        if len(entries) == 1:
+            merged[name] = entries[0]
+            continue
+        logger.warning(
+            "agentcc_org_guardrail_check_entries_merged",
+            check=name,
+            spellings=sorted({str(s) for s in (spellings or {}).get(name, [])}),
+            entries=len(entries),
         )
-        for name, entries in grouped.items()
-    }
+        merged[name] = _merge_colliding_entries(
+            entries, default_action, default_threshold
+        )
+    return merged
 
 
-def _merge_colliding_entries(entries, default_action):
+def _effective_threshold(entry, default_threshold):
+    """The cutoff the gateway receives for an entry; a missing or non-numeric
+    value counts as the default of the projection that built the entry."""
+    value = entry.get("confidence_threshold") if isinstance(entry, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default_threshold
+    if not math.isfinite(value):
+        return default_threshold
+    return float(value)
+
+
+def _merge_colliding_entries(entries, default_action, default_threshold):
     """The one entry that stands for several entries of the same check.
 
     The check is enabled when any entry is enabled. The entry it is copied
-    from is the first one with the strongest action (block over warn over log)
-    among the enabled entries, or among all of them when none is enabled. It
-    keeps that entry's own config and threshold, so the check really runs;
-    its enabled flag and action are then set to the merged values.
+    from is chosen among the enabled entries, or among all of them when none
+    is enabled: strongest action first (block over warn over log), then the
+    lowest effective confidence threshold (that cutoff fires on more content),
+    then the last one stored. It keeps that entry's own config and threshold,
+    so the check really runs; its enabled flag and action are then set to the
+    merged values.
     """
     views = [_collision_view(entry, default_action) for entry in entries]
     live = [i for i, view in enumerate(views) if view["enabled"]]
     pool = live or list(range(len(entries)))
-    best = max(pool, key=lambda i: (_ACTION_RANK[views[i]["action"]], -i))
+    top = max(_ACTION_RANK[views[i]["action"]] for i in pool)
+    candidates = [i for i in pool if _ACTION_RANK[views[i]["action"]] == top]
+    best = min(
+        candidates,
+        key=lambda i: (_effective_threshold(entries[i], default_threshold), -i),
+    )
     source = entries[best]
     merged = dict(source) if isinstance(source, dict) else {}
     merged["enabled"] = bool(live)
@@ -419,9 +449,10 @@ def _transform_guardrails(
     When the section that is pushed names one check twice (by catalog name and
     alias, or the same name twice) it raises GuardrailCheckCollision if
     ``refuse_collisions`` is set (a save). Otherwise (stored data being pushed
-    or served) the colliding entries become one closed-by-default entry with
-    the strongest setting of them: enabled over disabled, block over warn over
-    log. The rest of the config is built as usual.
+    or served) the colliding entries become one entry copied from one of them:
+    enabled over disabled, then block over warn over log, then the lowest
+    confidence threshold, then the last stored. The rest of the config is
+    built as usual.
 
     Django stores: {"rules": [{"name": "pii-detector", "action": "block", ...}], "enabled": true}
     Gateway expects: {"checks": {"pii-detection": {"enabled": true, "action": "block", ...}}}
@@ -448,9 +479,11 @@ def _transform_guardrails(
         _inject_guardrail_credentials(raw_checks, org_id, policies=policies)
 
         list_groups: dict[str, list[dict[str, Any]]] = {}
+        list_spellings: dict[str, list[str]] = {}
         for rule in raw_checks:
             rule_name = rule.get("name", "")
             registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
+            list_spellings.setdefault(registry_name, []).append(rule_name)
             cfg = dict(rule.get("config") or {})
             if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
                 cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
@@ -463,7 +496,7 @@ def _transform_guardrails(
                     "config": cfg,
                 }
             )
-        checks = _collapse_colliding_checks(list_groups, "block")
+        checks = _collapse_colliding_checks(list_groups, "block", 0.8, list_spellings)
         if org_id:
             _inject_fi_credentials(checks, org_id)
         result = {
@@ -484,8 +517,10 @@ def _transform_guardrails(
         _inject_guardrail_credentials(raw_checks, org_id, policies=policies)
 
         mapped_groups: dict[str, list[Any]] = {}
+        mapped_spellings: dict[str, list[str]] = {}
         for name, cfg in raw_checks.items():
             registry_name = _RULE_TO_REGISTRY.get(name, name)
+            mapped_spellings.setdefault(registry_name, []).append(name)
             # Strip internal metadata keys before forwarding to gateway
             clean_cfg = (
                 {k: v for k, v in cfg.items() if not k.startswith("_")}
@@ -500,8 +535,10 @@ def _transform_guardrails(
                 inner.setdefault("provider", _RULE_PROVIDER_DEFAULTS[name])
             _normalize_eval_ids(inner)
             mapped_groups.setdefault(registry_name, []).append(clean_cfg)
-        # A map entry saved with no action runs as log on the gateway.
-        mapped = _collapse_colliding_checks(mapped_groups, "log")
+        # A map entry saved with no action runs as log on the gateway, and one
+        # saved with no threshold is sent without one, which the gateway reads
+        # as 0.
+        mapped = _collapse_colliding_checks(mapped_groups, "log", 0.0, mapped_spellings)
         if org_id:
             _inject_fi_credentials(mapped, org_id)
         return {**guardrails_data, "checks": mapped}
@@ -526,9 +563,11 @@ def _transform_guardrails(
     _inject_guardrail_credentials(rules, org_id, policies=policies)
 
     grouped: dict[str, list[dict[str, Any]]] = {}
+    rule_spellings: dict[str, list[str]] = {}
     for rule in rules:
         rule_name = rule.get("name", "")
         registry_name = _RULE_TO_REGISTRY.get(rule_name, rule_name)
+        rule_spellings.setdefault(registry_name, []).append(rule_name)
         cfg = dict(rule.get("config") or {})
         if rule_name in _RULE_PROVIDER_DEFAULTS and "provider" not in cfg:
             cfg["provider"] = _RULE_PROVIDER_DEFAULTS[rule_name]
@@ -541,7 +580,7 @@ def _transform_guardrails(
                 "config": cfg,
             }
         )
-    checks = _collapse_colliding_checks(grouped, "block")
+    checks = _collapse_colliding_checks(grouped, "block", 0.8, rule_spellings)
 
     # Auto-inject org's FI platform credentials for futureagi-eval
     if org_id:
