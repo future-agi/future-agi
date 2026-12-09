@@ -362,7 +362,9 @@ def test_bound_key_lists_no_members_of_another_workspace(
         password="testpassword123",
         name="Other Workspace Member",
         organization=org_primary,
-        organization_role=OrganizationRoles.MEMBER,
+        # A role the list does not include everywhere, so only the seat lists
+        # this member.
+        organization_role=OrganizationRoles.WORKSPACE_MEMBER,
     )
     membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
         user=other_member,
@@ -384,6 +386,36 @@ def test_bound_key_lists_no_members_of_another_workspace(
 
     clear_workspace_context()
     own = client.get(f"/accounts/user/list/?workspace_id={ws_primary.pk}")
+
+    assert own.status_code == 200, own.data
+    assert other_member.email not in own.content.decode()
+
+
+def test_bound_key_cannot_switch_the_saved_workspace_to_another(
+    auth_user, org_primary, ws_primary, ws_primary_staging
+):
+    """A bound key that switches to another workspace is refused and leaves
+    the person's saved workspaces as they were; switching to its own
+    workspace answers."""
+    client = _client_for(auth_user, org_primary, ws_primary, "user")
+    before = User.objects.get(pk=auth_user.pk).config
+
+    refused = client.post(
+        "/accounts/workspace/switch/",
+        {"new_workspace_id": str(ws_primary_staging.pk)},
+        format="json",
+    )
+
+    assert refused.status_code == 403, refused.data
+    assert BOUND_KEY_OTHER_WORKSPACE in str(refused.data)
+    assert User.objects.get(pk=auth_user.pk).config == before
+
+    clear_workspace_context()
+    own = client.post(
+        "/accounts/workspace/switch/",
+        {"new_workspace_id": str(ws_primary.pk)},
+        format="json",
+    )
 
     assert own.status_code == 200, own.data
 

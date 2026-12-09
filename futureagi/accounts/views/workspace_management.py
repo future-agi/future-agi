@@ -1987,6 +1987,8 @@ class SwitchWorkspaceAPIView(APIView):
                 )
 
             new_workspace_id = data["new_workspace_id"]
+            if bound_key_names_other_workspace(request, new_workspace_id):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
             try:
                 workspace = Workspace.objects.get(
