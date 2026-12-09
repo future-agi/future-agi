@@ -27,11 +27,29 @@ const (
 	layerPhoneReason = "The phone-shaped matcher also masks the nine-digit sample rejected by Python."
 )
 
+// layerExceptions are the superset matcher's. The parity matcher has the same
+// exceptions without the layerPhoneReason ones (layerExceptionsFor): its phone
+// numbers match Python's, and a metadata divergence would be listed with its
+// own reason.
 var layerExceptions = map[string]layerException{
 	"attr-messages-input-01": {layerPhoneReason, "gen_ai.input.messages", []layerExtraMask{
 		{"123-45-6789", "<PHONE_NUMBER>"},
 	}},
 	"value-tool-args-01": {layerPhoneReason, "", []layerExtraMask{{"123-45-6789", "<PHONE_NUMBER>"}}},
+}
+
+// layerExceptionsFor returns the exceptions of one phone matcher.
+func layerExceptionsFor(phone PhoneMatcher) map[string]layerException {
+	if phone != PhoneParity {
+		return layerExceptions
+	}
+	out := make(map[string]layerException, len(layerExceptions))
+	for id, e := range layerExceptions {
+		if e.reason != layerPhoneReason {
+			out[id] = e
+		}
+	}
+	return out
 }
 
 // The reference file was written with sorted object keys. Recover Python's
@@ -112,9 +130,9 @@ func TestLayerEqualChecksNestedOrder(t *testing.T) {
 	}
 }
 
-func layerCheck(t *testing.T, id string, input, got, python pcommon.Value) {
+func layerCheck(t *testing.T, exceptions map[string]layerException, id string, input, got, python pcommon.Value) {
 	t.Helper()
-	e, listed := layerExceptions[id]
+	e, listed := exceptions[id]
 	if layerEqual(input, got, python, layerRenamedKeys[id]) {
 		if listed {
 			t.Fatal("output now matches Python; remove the obsolete exception")
@@ -215,6 +233,14 @@ func layerReadValue(t *testing.T, d *json.Decoder, v pcommon.Value) {
 }
 
 func TestGoldenValueAndAttributeLayers(t *testing.T) {
+	for _, phone := range goldenPhoneMatchers {
+		t.Run(phone.String(), func(t *testing.T) { goldenLayers(t, phone) })
+	}
+}
+
+func goldenLayers(t *testing.T, phone PhoneMatcher) {
+	exceptions := layerExceptionsFor(phone)
+	newCache := func() *Cache { return NewCacheWithPhoneMatcher(nil, phone) }
 	type result struct {
 		Scrubbed json.RawMessage `json:"scrubbed"`
 	}
@@ -265,19 +291,19 @@ func TestGoldenValueAndAttributeLayers(t *testing.T) {
 				// Scrub a copy; the original supplies the reference member order.
 				v := pcommon.NewValueEmpty()
 				input.CopyTo(v)
-				if err := ScrubValue(v, NewCache()); err != nil {
+				if err := ScrubValue(v, newCache()); err != nil {
 					t.Fatal("native value scrub failed")
 				}
-				layerCheck(t, in.ID, input, v, want)
+				layerCheck(t, exceptions, in.ID, input, v, want)
 			}
 			str := pcommon.NewValueStr(text)
-			if err := ScrubValue(str, NewCache()); err != nil || str.Type() != pcommon.ValueTypeStr {
+			if err := ScrubValue(str, newCache()); err != nil || str.Type() != pcommon.ValueTypeStr {
 				t.Fatal("string value scrub failed")
 			}
 			if want.Type() != pcommon.ValueTypeStr {
 				str = layerNative(t, json.RawMessage(str.Str()))
 			}
-			layerCheck(t, in.ID, input, str, want)
+			layerCheck(t, exceptions, in.ID, input, str, want)
 		})
 	}
 	for _, in := range inputs.Attributes {
@@ -290,13 +316,13 @@ func TestGoldenValueAndAttributeLayers(t *testing.T) {
 			}
 			attrs := pcommon.NewValueMap()
 			input.CopyTo(attrs)
-			if err := ScrubContentAttributes(attrs.Map(), NewCache()); err != nil {
+			if err := ScrubContentAttributes(attrs.Map(), newCache()); err != nil {
 				t.Fatal("attribute scrub failed")
 			}
-			layerCheck(t, in.ID, input, attrs, want)
+			layerCheck(t, exceptions, in.ID, input, attrs, want)
 		})
 	}
-	for id := range layerExceptions {
+	for id := range exceptions {
 		if !seen[id] {
 			t.Errorf("exception has no fixture: %s", id)
 		}

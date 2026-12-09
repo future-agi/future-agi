@@ -47,9 +47,25 @@ func ParsePIIScrubMode(v string) (PIIScrubMode, error) {
 	return PIIScrubEnforce, errors.New("FI_PII_SCRUB must be off or enforce")
 }
 
-// PIIScrubConfig controls redaction for authenticated requests.
+// ParsePIIPhoneMatcher parses FI_PII_PHONE_MATCHER. An unset variable means
+// superset, the matcher that masks every phone shape; parity, which follows
+// the Python scrubber and so masks less, must be named. An unrecognised value
+// is an error, never parity.
+func ParsePIIPhoneMatcher(v string) (piiscrub.PhoneMatcher, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "superset":
+		return piiscrub.PhoneSuperset, nil
+	case "parity":
+		return piiscrub.PhoneParity, nil
+	}
+	return piiscrub.PhoneSuperset, errors.New("FI_PII_PHONE_MATCHER must be superset or parity")
+}
+
+// PIIScrubConfig controls redaction for authenticated requests. The zero
+// PhoneMatcher is the superset.
 type PIIScrubConfig struct {
-	Mode PIIScrubMode
+	Mode         PIIScrubMode
+	PhoneMatcher piiscrub.PhoneMatcher
 }
 
 // WithPIIScrub sets the server's PII scrub configuration.
@@ -276,7 +292,7 @@ func (s *Server) applyPII(td ptrace.Traces, actions map[string]piiAction, out *p
 		id := ids[i]
 		c := caches[id]
 		if c == nil {
-			c = piiscrub.NewCacheWithBudget(budget)
+			c = piiscrub.NewCacheWithPhoneMatcher(budget, s.pii.cfg.PhoneMatcher)
 			caches[id] = c
 		}
 		st, err := walk(resources.At(i), c)

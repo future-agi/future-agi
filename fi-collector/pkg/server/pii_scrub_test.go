@@ -337,6 +337,73 @@ func TestPIIScrubGRPC(t *testing.T) {
 	piiAssertScrubbedRow(t, rows[piiOnProject][0])
 }
 
+// FI_PII_PHONE_MATCHER reaches the walk through both receivers. "555-0100"
+// separates the two matchers: the superset masks the seven-digit shape, and
+// the parity matcher leaves it as the Python scrubber does (golden case
+// phone-reject-02).
+func TestPIIScrubPhoneMatcherThroughReceivers(t *testing.T) {
+	const text = "call 555-0100 now"
+	traces := func() ptrace.Traces {
+		td := piiTraces("pii-on")
+		td.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr("input.value", text)
+		return td
+	}
+	for _, tc := range []struct {
+		phone piiscrub.PhoneMatcher
+		want  string
+	}{
+		{piiscrub.PhoneSuperset, "call <PHONE_NUMBER> now"},
+		{piiscrub.PhoneParity, text},
+	} {
+		cfg := PIIScrubConfig{Mode: PIIScrubEnforce, PhoneMatcher: tc.phone}
+		check := func(t *testing.T, s *Server) {
+			t.Helper()
+			rows := piiRows(s)[piiOnProject]
+			if len(rows) != 1 {
+				t.Fatalf("redacting project rows = %d, want one", len(rows))
+			}
+			if got, _ := rows[0]["input"].(string); got != tc.want {
+				t.Fatalf("input is not redacted as the %s matcher redacts it", tc.phone)
+			}
+			// The matcher changes only phone numbers: the rest of the span is
+			// redacted as in every mode.
+			if msg, _ := rows[0]["status_message"].(string); !strings.Contains(msg, "<API_KEY>") {
+				t.Fatal("status_message is missing <API_KEY>")
+			}
+		}
+		t.Run(tc.phone.String(), func(t *testing.T) {
+			for _, ct := range []string{"application/x-protobuf", "application/json"} {
+				t.Run(ct, func(t *testing.T) {
+					s := piiHTTPServer(t, &piiTestResolver{}, cfg)
+					resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, traces())))
+					if resp.PartialSuccess().RejectedSpans() != 0 {
+						t.Fatalf("rejected spans = %d", resp.PartialSuccess().RejectedSpans())
+					}
+					check(t, s)
+				})
+			}
+			t.Run("grpc", func(t *testing.T) {
+				a := piiTestAuth(t, &piiTestResolver{})
+				s, conn, _ := startGRPCServer(t, Config{}, func(s *Server) {
+					attachRealAuth(s, a)
+					s.usage = NoopUsageEmitter{}
+					s.pii.cfg = cfg
+				})
+				ctx, cancel := context.WithTimeout(withKeys(context.Background()), 10*time.Second)
+				defer cancel()
+				resp, err := ptraceotlp.NewGRPCClient(conn).Export(ctx, ptraceotlp.NewExportRequestFromTraces(traces()))
+				if err != nil {
+					t.Fatalf("export failed with code %s", status.Code(err))
+				}
+				if resp.PartialSuccess().RejectedSpans() != 0 {
+					t.Fatalf("rejected spans = %d", resp.PartialSuccess().RejectedSpans())
+				}
+				check(t, s)
+			})
+		})
+	}
+}
+
 // A project whose redaction is fresh and off is neither scrubbed nor walked.
 func TestPIIScrubOffProjectIsNotWalked(t *testing.T) {
 	r := &piiTestResolver{}
@@ -917,7 +984,17 @@ func TestPIIUnknownActionRedacts(t *testing.T) {
 	}
 }
 
+// The near-limit batch must be redacted in full with either phone matcher.
+// Each matcher runs on the log fields it was written for: any eight-digit
+// counter is a superset phone shape, while the parity matcher needs numbers
+// that are valid in a default region.
 func TestPIIFullSizeBenignBatch(t *testing.T) {
+	t.Run("superset", func(t *testing.T) { checkPIIFullSizeBenignBatch(t, piiscrub.PhoneSuperset) })
+	t.Run("parity", func(t *testing.T) { checkPIIFullSizeBenignBatch(t, piiscrub.PhoneParity) })
+}
+
+func checkPIIFullSizeBenignBatch(t *testing.T, phone piiscrub.PhoneMatcher) {
+	parity := phone == piiscrub.PhoneParity
 	const spanCount, turns = 8192, 5
 	td := ptrace.NewTraces()
 	rs := td.ResourceSpans().AppendEmpty()
@@ -927,6 +1004,9 @@ func TestPIIFullSizeBenignBatch(t *testing.T) {
 	// Each distinct review includes six namespace separators and two numeric
 	// log fields: 65,536 candidates even before ordinary contact details. The
 	// reference redacts these shapes; none should cause a whole-leaf refusal.
+	// For the parity matcher the log fields hold North American numbers with
+	// their country code, and partition ids follow a letter, which that
+	// matcher rejects before parsing, so they cost nothing.
 	const rust = `use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -969,6 +1049,9 @@ bool replace_if_present(Index& index, const Key& key, const Value& replacement) 
 `
 	turn := func(i, j int, redacted bool) string {
 		id := strconv.Itoa(i)
+		if parity {
+			id = "p" + id
+		}
 		switch j {
 		case 0:
 			return "Review the indexing change for partition " + id + ". Check the missing-key case and summarize the test coverage."
@@ -982,11 +1065,22 @@ bool replace_if_present(Index& index, const Key& key, const Value& replacement) 
 			}
 			return "// partition " + id + "\n" + source
 		case 3:
-			read, elapsed := strconv.Itoa(16_000_000+i), strconv.Itoa(32_000_000+i)
-			if redacted {
-				read, elapsed = "<PHONE_NUMBER>", "<PHONE_NUMBER>"
+			if !parity {
+				read, elapsed := strconv.Itoa(16_000_000+i), strconv.Itoa(32_000_000+i)
+				if redacted {
+					read, elapsed = "<PHONE_NUMBER>", "<PHONE_NUMBER>"
+				}
+				return "partition=" + id + " operation=index bytes_read=" + read + " elapsed_ns=" + elapsed + " status=ok"
 			}
-			return "partition=" + id + " operation=index bytes_read=" + read + " elapsed_ns=" + elapsed + " status=ok"
+			// 1-212-555-xxxx and 1-415-555-xxxx for every i below 10,000. The
+			// labels are 11 bytes shorter than the superset's, which offsets
+			// the longer numbers and ids: every span, and so the body size, is
+			// the same in both fixtures.
+			from, to := strconv.Itoa(12_125_550_000+i), strconv.Itoa(14_155_550_000+i)
+			if redacted {
+				from, to = "<PHONE_NUMBER>", "<PHONE_NUMBER>"
+			}
+			return "partition=" + id + " operation=transfer from=" + from + " to=" + to + " status=ok"
 		default:
 			return "The lookup returns an empty result for a missing key. Add a regression test before shipping partition " + id + "."
 		}
@@ -1032,6 +1126,7 @@ bool replace_if_present(Index& index, const Key& key, const Value& replacement) 
 	// Exercise the receiver's real wire-shape and work admission checks, but
 	// keep the scrubbed pdata here to compare every leaf, not just counters.
 	s := New(Config{IngestBudgetMiB: 512}, nil, nil, NoopUsageEmitter{}, NoopMetering{})
+	s.pii.cfg.PhoneMatcher = phone
 	held, rej := s.leaseWork(t.Context(), body, false)
 	if rej != nil {
 		t.Fatalf("fixture was not admitted: %s", rej.reason)
@@ -1219,13 +1314,20 @@ type piiProjectFixture func(rs ptrace.ResourceSpans, attrs pcommon.Map) func(*te
 // one would stop at 70,000.
 func piiCheckSmallProjectFirst(t *testing.T, large, small piiProjectFixture) {
 	t.Helper()
+	piiCheckSmallProjectFirstWith(t, piiEnforce, large, small)
+}
+
+// piiCheckSmallProjectFirstWith is piiCheckSmallProjectFirst with the given
+// scrub configuration.
+func piiCheckSmallProjectFirstWith(t *testing.T, cfg PIIScrubConfig, large, small piiProjectFixture) {
+	t.Helper()
 	for _, largeFirst := range []bool{true, false} {
 		name := "small first"
 		if largeFirst {
 			name = "large first"
 		}
 		t.Run(name, func(t *testing.T) {
-			s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+			s := piiHTTPServer(t, &piiTestResolver{}, cfg)
 			w := &piiCountingWalk{}
 			s.pii.walk = w.walk
 			td := ptrace.NewTraces()
@@ -1286,7 +1388,19 @@ func TestPIIScanOrderCountsScannedNumbers(t *testing.T) {
 	// Each integer is a distinct 11-digit leaf that the walk scans as text.
 	// It costs one phone candidate and no other, so the large project needs
 	// 75,000 candidates in 825,000 scanned bytes, against 17 for the contact.
-	const numbers, firstNumber = 75_000, 20_000_000_000
+	t.Run("superset", func(t *testing.T) {
+		checkPIIScanOrderCountsScannedNumbers(t, piiEnforce, 20_000_000_000)
+	})
+	// For the parity matcher each leaf is 1 and a North American number
+	// (212-555-0100 to 212-562-5099), which the reference redacts.
+	t.Run("parity", func(t *testing.T) {
+		cfg := PIIScrubConfig{Mode: PIIScrubEnforce, PhoneMatcher: piiscrub.PhoneParity}
+		checkPIIScanOrderCountsScannedNumbers(t, cfg, 12_125_550_100)
+	})
+}
+
+func checkPIIScanOrderCountsScannedNumbers(t *testing.T, cfg PIIScrubConfig, firstNumber int64) {
+	const numbers = 75_000
 	large := func(_ ptrace.ResourceSpans, attrs pcommon.Map) func(*testing.T) {
 		list := attrs.PutEmptySlice("input.value")
 		list.EnsureCapacity(numbers)
@@ -1302,7 +1416,7 @@ func TestPIIScanOrderCountsScannedNumbers(t *testing.T) {
 			}
 		}
 	}
-	piiCheckSmallProjectFirst(t, large, piiContacts(1))
+	piiCheckSmallProjectFirstWith(t, cfg, large, piiContacts(1))
 }
 
 func TestPIIScanOrderIgnoresUnscannedAttributes(t *testing.T) {
@@ -1616,12 +1730,17 @@ type piiGoldenCase struct {
 	id, text, scrubbed string
 }
 
-// Additional replacements are pinned to original byte ranges. No exception
-// permits changing a token produced by the reference scrubber.
-var piiReceiverExtraPhones = map[string]struct {
+// piiGoldenExtraPhone is one additional phone replacement, pinned to its
+// original byte range.
+type piiGoldenExtraPhone struct {
 	from, to int
 	reason   string
-}{
+}
+
+// Additional replacements are pinned to original byte ranges. No exception
+// permits changing a token produced by the reference scrubber. These are the
+// superset matcher's, the same as piiscrub's goldenExtraPhones.
+var piiReceiverExtraPhones = map[string]piiGoldenExtraPhone{
 	"cc-lookahead-01": {0, 13, "The excluded card prefix is still a 13-digit phone shape."},
 	"cc-sep-01":       {0, 20, "Space-separated groups contain overlapping phone shapes."},
 	"cc-trailing-01":  {19, 23, "The phone window extends past the card into the trailing digit group."},
@@ -1649,15 +1768,30 @@ var piiReceiverExtraPhones = map[string]struct {
 	"phone-negative-version-01": {19, 30, "A version label does not exclude a dotted phone shape."},
 }
 
+// piiReceiverParityExtraPhones are the parity matcher's: phone-metadata
+// divergences documented in piiscrub's DIVERGENCES.md, the same ids as
+// piiscrub's goldenParityExtraPhones. There are none today.
+var piiReceiverParityExtraPhones = map[string]piiGoldenExtraPhone{}
+
+// piiReceiverExtraPhonesFor returns the exceptions of one phone matcher.
+func piiReceiverExtraPhonesFor(phone piiscrub.PhoneMatcher) map[string]piiGoldenExtraPhone {
+	if phone == piiscrub.PhoneParity {
+		return piiReceiverParityExtraPhones
+	}
+	return piiReceiverExtraPhones
+}
+
 type piiGoldenFinding struct {
 	EntityType string `json:"entity_type"`
 	ByteStart  int    `json:"byte_start"`
 	ByteEnd    int    `json:"byte_end"`
 }
 
-// piiGoldenCases builds the exact expected receiver output for every id.
-func piiGoldenCases(t *testing.T) []piiGoldenCase {
+// piiGoldenCases builds the exact expected receiver output for every id with
+// the given phone matcher.
+func piiGoldenCases(t *testing.T, phone piiscrub.PhoneMatcher) []piiGoldenCase {
 	t.Helper()
+	extras := piiReceiverExtraPhonesFor(phone)
 	var inputs struct {
 		Strings []struct {
 			ID   string `json:"id"`
@@ -1697,8 +1831,8 @@ func piiGoldenCases(t *testing.T) []piiGoldenCase {
 		}
 		seen[in.ID] = true
 		want := *exp.Scrubbed
-		extra, listed := piiReceiverExtraPhones[in.ID]
-		found := recognize.Analyze(in.Text)
+		extra, listed := extras[in.ID]
+		found := recognize.AnalyzeWith(in.Text, phone)
 		sort.Slice(found, func(i, j int) bool { return found[i].Start < found[j].Start })
 		if listed {
 			if extra.from < 0 || extra.to <= extra.from || extra.to > len(in.Text) || extra.reason == "" || !bytes.Contains(doc, []byte(extra.reason)) {
@@ -1739,7 +1873,7 @@ func piiGoldenCases(t *testing.T) []piiGoldenCase {
 		}
 		cases = append(cases, piiGoldenCase{id: in.ID, text: in.Text, scrubbed: want})
 	}
-	for id := range piiReceiverExtraPhones {
+	for id := range extras {
 		if !seen[id] {
 			t.Fatalf("%s: exception no longer in corpus", id)
 		}
@@ -1874,16 +2008,24 @@ func piiCheckGolden(t *testing.T, cases []piiGoldenCase, capt *piiCapture, rows 
 	}
 }
 
-// Golden parity through both receivers, with events. Every string of the
-// piiscrub golden corpus's strings layer, including phone-number cases, is
-// sent through OTLP/HTTP (protobuf and JSON) and gRPC as a span's status
-// message, its input.value attribute and an event attribute.
+// Golden parity through both receivers, with events, for each phone matcher.
+// Every string of the piiscrub golden corpus's strings layer, including
+// phone-number cases, is sent through OTLP/HTTP (protobuf and JSON) and gRPC
+// as a span's status message, its input.value attribute and an event
+// attribute.
 func TestPIIScrubGoldenStringsThroughReceivers(t *testing.T) {
-	cases := piiGoldenCases(t)
+	for _, phone := range []piiscrub.PhoneMatcher{piiscrub.PhoneSuperset, piiscrub.PhoneParity} {
+		t.Run(phone.String(), func(t *testing.T) { checkPIIGoldenThroughReceivers(t, phone) })
+	}
+}
+
+func checkPIIGoldenThroughReceivers(t *testing.T, phone piiscrub.PhoneMatcher) {
+	cfg := PIIScrubConfig{Mode: PIIScrubEnforce, PhoneMatcher: phone}
+	cases := piiGoldenCases(t, phone)
 	td := piiGoldenTraces(cases)
 	for _, ct := range []string{"application/x-protobuf", "application/json"} {
 		t.Run(ct, func(t *testing.T) {
-			s := piiHTTPServer(t, &piiTestResolver{}, piiEnforce)
+			s := piiHTTPServer(t, &piiTestResolver{}, cfg)
 			capt := &piiCapture{}
 			s.pii.walk = capt.walk
 			resp := piiDecodeResponse(t, ct, piiPost(s, ct, piiBody(t, ct, td)))
@@ -1899,7 +2041,7 @@ func TestPIIScrubGoldenStringsThroughReceivers(t *testing.T) {
 		s, conn, _ := startGRPCServer(t, Config{}, func(s *Server) {
 			attachRealAuth(s, a)
 			s.usage = NoopUsageEmitter{}
-			s.pii.cfg = piiEnforce
+			s.pii.cfg = cfg
 			s.pii.walk = capt.walk
 		})
 		ctx, cancel := context.WithTimeout(withKeys(context.Background()), 10*time.Second)
