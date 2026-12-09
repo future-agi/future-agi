@@ -8,23 +8,31 @@ delete organizations.
 """
 
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
 from django.contrib.admin.sites import AdminSite
 from django.db import models
 from django.db.migrations.loader import MigrationLoader
+from django.db.models.query import QuerySet
 from django.test import RequestFactory
+from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.test import APIClient
 
 from accounts.admin import CustomUserAdmin, OrganizationAdmin
 from accounts.invite_tokens import invite_token_generator
+from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import DEACTIVATION_SOURCE_STAFF, User
+from accounts.models.user import (
+    ACTIVATED_AT_INTRODUCED,
+    DEACTIVATION_SOURCE_STAFF,
+    User,
+)
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -224,6 +232,22 @@ def _invite(user, workspace, email):
         client.stop_workspace_injection()
 
 
+def _not_yet_active(label, organization, inviter):
+    """An invited account that was never stamped active and has no history."""
+    account = _account(
+        label,
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+        invited_by=inviter,
+        is_active=False,
+    )
+    User._base_manager.filter(pk=account.pk).update(
+        activated_at=None, deactivation_source=None
+    )
+    account.refresh_from_db()
+    return account
+
+
 def _inviter_in(label):
     """An organization, a workspace, and an Admin who invites people to it."""
     organization, workspace = _organization_with_workspace(label)
@@ -287,6 +311,146 @@ class TestDeletingAnInviterOfSomeoneStillJoining:
         assert turned_off.is_active is False
         assert turned_off.deactivation_source == DEACTIVATION_SOURCE_STAFF
         assert turned_off.is_deactivated
+
+    @pytest.mark.parametrize(
+        "history", ["refresh_token", "accepted_by", "accepted_before_the_stamp"]
+    )
+    def test_an_invitee_without_a_stamp_but_with_history_stays(self, history):
+        organization, _, inviter = _inviter_in(f"history-{history}")
+        survivor = _not_yet_active("survivor", organization, inviter)
+        never_joined = _not_yet_active("never-joined", organization, inviter)
+        if history == "refresh_token":
+            AuthToken.objects.create(
+                user=survivor,
+                auth_type=AuthTokenType.REFRESH.value,
+                is_active=False,
+                last_used_at=timezone.now(),
+            )
+        else:
+            other = Organization.objects.create(name=f"History {history} Org")
+            OrganizationInvite.objects.create(
+                organization=other,
+                target_email=survivor.email,
+                level=Level.MEMBER,
+                invited_by=inviter,
+                status=InviteStatus.ACCEPTED,
+                accepted_by=survivor if history == "accepted_by" else None,
+            )
+            if history == "accepted_before_the_stamp":
+                User._base_manager.filter(pk=survivor.pk).update(
+                    created_at=ACTIVATED_AT_INTRODUCED - timedelta(days=30)
+                )
+        survivor.refresh_from_db()
+        assert survivor.ever_activated
+        assert not never_joined.ever_activated
+
+        inviter.delete()
+
+        survivor.refresh_from_db()
+        assert survivor.invited_by_id is None
+        assert survivor.is_active is False
+        assert survivor.activated_at is None
+        assert not User._base_manager.filter(pk=never_joined.pk).exists()
+
+    @pytest.mark.parametrize("by", ["staff", "organization"])
+    def test_a_turned_off_invitee_with_no_other_history_stays(self, by):
+        organization, _, inviter = _inviter_in(f"source-{by}")
+        turned_off = _not_yet_active("source-only", organization, inviter)
+        source = DEACTIVATION_SOURCE_STAFF if by == "staff" else str(organization.id)
+        User._base_manager.filter(pk=turned_off.pk).update(deactivation_source=source)
+        turned_off.refresh_from_db()
+        # Only the deactivation source marks it: no stamp and no history.
+        assert not User._base_manager.filter(
+            User.ever_activated_q(), pk=turned_off.pk
+        ).exists()
+
+        inviter.delete()
+
+        turned_off.refresh_from_db()
+        assert turned_off.invited_by_id is None
+        assert turned_off.is_active is False
+        assert turned_off.deactivation_source == source
+
+    def test_an_invite_accepted_while_the_inviter_is_deleted_keeps_the_account(self):
+        organization, workspace, inviter = _inviter_in("accepting")
+        email = f"accepting-invitee-{uuid.uuid4().hex[:8]}@futureagi.com"
+        assert _invite(inviter, workspace, email).status_code == 200
+        invitee = User.objects.get(email=email)
+        accepted = []
+        read_pks = QuerySet.values_list
+
+        def read_then_accept(queryset, *fields, **kwargs):
+            result = read_pks(queryset, *fields, **kwargs)
+            if queryset.model is User and not accepted and invitee.pk in list(result):
+                # The invite is accepted after the invitees are read and
+                # before the invitee's row is locked.
+                User._base_manager.filter(pk=invitee.pk).update(
+                    is_active=True, activated_at=timezone.now()
+                )
+                accepted.append(invitee.pk)
+            return result
+
+        with patch.object(QuerySet, "values_list", read_then_accept):
+            inviter.delete()
+
+        assert accepted == [invitee.pk]
+        invitee.refresh_from_db()
+        assert invitee.is_active is True
+        assert invitee.invited_by_id is None
+
+    def test_an_account_that_names_itself_as_inviter_is_deleted_once(self):
+        organization, _, inviter = _inviter_in("self")
+        account = _not_yet_active("self-invited", organization, inviter)
+        User._base_manager.filter(pk=account.pk).update(invited_by=account)
+        account.refresh_from_db()
+
+        account.delete()
+
+        assert not User._base_manager.filter(pk=account.pk).exists()
+
+    def test_two_accounts_that_name_each_other_are_both_deleted_once(self):
+        organization, _, inviter = _inviter_in("cycle")
+        first = _not_yet_active("cycle-first", organization, inviter)
+        second = _not_yet_active("cycle-second", organization, inviter)
+        User._base_manager.filter(pk=first.pk).update(invited_by=second)
+        User._base_manager.filter(pk=second.pk).update(invited_by=first)
+        first.refresh_from_db()
+
+        first.delete()
+
+        assert not User._base_manager.filter(pk__in=[first.pk, second.pk]).exists()
+
+    def test_deleting_the_inviter_on_the_members_page_takes_the_invitee(
+        self, api_client
+    ):
+        organization, workspace, inviter = _inviter_in("members-page")
+        email = f"members-page-invitee-{uuid.uuid4().hex[:8]}@futureagi.com"
+        assert _invite(inviter, workspace, email).status_code == 200
+        joined = _account(
+            "members-page-joined",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+            invited_by=inviter,
+        )
+        owner = OrganizationMembership.no_workspace_objects.get(
+            organization=organization, level=Level.OWNER
+        ).user
+        api_client.force_authenticate(user=owner)
+
+        response = api_client.post(
+            "/accounts/user/delete/", {"user_id": str(inviter.id)}, format="json"
+        )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["result"]["level"] == "organization"
+        assert not User._base_manager.filter(pk=inviter.pk).exists()
+        assert not User._base_manager.filter(email=email).exists()
+        assert not OrganizationInvite.objects.filter(
+            target_email__iexact=email, status=InviteStatus.PENDING
+        ).exists()
+        joined.refresh_from_db()
+        assert joined.invited_by_id is None
+        assert joined.is_active is True
 
 
 @pytest.mark.django_db

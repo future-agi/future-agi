@@ -670,8 +670,10 @@ def test_an_invite_through_the_assistant_raises_a_legacy_role(
 
 @pytest.mark.parametrize("prefix", ["turned-off", "Turned-Off"])
 def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
-    tool_context, prefix
+    tool_context, prefix, mocker
 ):
+    from django.db.models.query import QuerySet
+
     from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.user import User
     from tfc.constants.roles import OrganizationRoles
@@ -688,11 +690,22 @@ def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
     account.save()
     assert account.is_deactivated
     email = account.email.lower()
+    # Refused before any invite is written for the address, not by a later
+    # check that rolls the write back.
+    written = []
+    get_or_create = QuerySet.get_or_create
 
+    def record_invite_writes(queryset, *args, **kwargs):
+        if queryset.model is OrganizationInvite:
+            written.append(kwargs.get("target_email"))
+        return get_or_create(queryset, *args, **kwargs)
+
+    mocker.patch.object(QuerySet, "get_or_create", record_invite_writes)
     result = run_tool(
         "invite_users", {"emails": [email], "role": "Member"}, tool_context
     )
 
+    assert written == []
     assert result.data["results"] == [], result.content
     assert result.data["errors"] == [
         {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
@@ -706,8 +719,10 @@ def test_an_invite_through_the_assistant_leaves_a_deactivated_account_off(
 
 @pytest.mark.parametrize("by", ["staff", "organization"])
 def test_an_invite_through_the_assistant_refuses_a_turned_off_fallback_only_account(
-    tool_context, by
+    tool_context, by, mocker
 ):
+    from django.db.models.query import QuerySet
+
     from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.user import DEACTIVATION_SOURCE_STAFF, User
     from tfc.constants.roles import OrganizationRoles
@@ -736,11 +751,22 @@ def test_an_invite_through_the_assistant_refuses_a_turned_off_fallback_only_acco
     assert account.activated_at is None
     assert account.is_deactivated
     email = account.email.lower()
+    # Refused before any invite is written for the address, not by a later
+    # check that rolls the write back.
+    written = []
+    get_or_create = QuerySet.get_or_create
 
+    def record_invite_writes(queryset, *args, **kwargs):
+        if queryset.model is OrganizationInvite:
+            written.append(kwargs.get("target_email"))
+        return get_or_create(queryset, *args, **kwargs)
+
+    mocker.patch.object(QuerySet, "get_or_create", record_invite_writes)
     result = run_tool(
         "invite_users", {"emails": [email], "role": "Member"}, tool_context
     )
 
+    assert written == []
     assert result.data["results"] == [], result.content
     assert result.data["errors"] == [
         {"email": email, "error": get_error_message("CANNOT_INVITE_ADDRESS")}
