@@ -13,6 +13,7 @@ const renderLimits = (props) =>
       fields={LIMIT_FIELDS}
       models={["small", "large"]}
       onSave={vi.fn()}
+      defaultOpen
       {...props}
     />,
   );
@@ -78,14 +79,15 @@ describe("ActorLimits", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows what a limit left empty takes, as the server says, and nothing for one with no default", () => {
+  it("shows what a limit left empty takes, as the server says, and the channel's default for one with none", () => {
     renderLimits();
     expect(field("How many at once on a call")).toHaveAttribute(
       "placeholder",
       "Default: 2",
     );
-    expect(field("User takes back after agent turns")).not.toHaveAttribute(
+    expect(field("User takes back after agent turns")).toHaveAttribute(
       "placeholder",
+      "Channel default",
     );
   });
 
@@ -98,6 +100,7 @@ describe("ActorLimits", () => {
         fields={LIMIT_FIELDS}
         models={["small", "large"]}
         onSave={vi.fn()}
+        defaultOpen
       />,
     );
     expect(field("How many at once on a call")).toHaveValue("3");

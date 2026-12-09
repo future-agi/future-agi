@@ -15,6 +15,7 @@ import asyncio
 from datetime import timedelta
 
 from temporalio import workflow
+from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.workflow import ActivityCancellationType
 
 from ee.voice.temporal.types.phone_number_dispatcher import PhoneNumberGrantedSignal
@@ -75,6 +76,9 @@ from tracer.models.observability_provider import ProviderChoices
 # Import Django model with sandbox passthrough for status enum access
 with workflow.unsafe.imports_passed_through():
     from simulate.models.test_execution import CallExecution as CallExecutionModel
+
+
+_REQUIRE_CALL_DATA_PATCH = "require-fetched-call-data"
 
 
 @workflow.defn
@@ -670,7 +674,7 @@ class CallExecutionWorkflow:
             # - Saves all call result fields to CallExecution
             # - Converts recordings to S3
             # - Updates CreateCallExecution status
-            fetch_persist_result = await workflow.execute_activity(
+            fetch_activity = workflow.execute_activity(
                 "fetch_and_persist_call_result",
                 FetchAndPersistCallResultInput(
                     call_id=input.call_id,
@@ -696,6 +700,16 @@ class CallExecutionWorkflow:
                 task_queue=QUEUE_L,
                 result_type=FetchAndPersistCallResultOutput,
             )
+            try:
+                fetch_persist_result = await fetch_activity
+            except ActivityError as exc:
+                if not (
+                    isinstance(exc.cause, ApplicationError)
+                    and exc.cause.type == "VapiCallDataFetchError"
+                    and workflow.patched(_REQUIRE_CALL_DATA_PATCH)
+                ):
+                    raise
+                fetch_persist_result = FetchAndPersistCallResultOutput(success=False)
 
             # ========================================
             # PHASE 5: POST-PERSISTENCE TASKS (PARALLEL)
@@ -787,6 +801,16 @@ class CallExecutionWorkflow:
                     workflow.logger.warning(
                         f"Post-persistence task '{task_name}' failed for call {input.call_id}: {result}"
                     )
+
+            # The call took place, so keep usage accounting even on a failed fetch.
+            if not fetch_persist_result.success and workflow.patched(
+                _REQUIRE_CALL_DATA_PATCH
+            ):
+                return await self._fail(
+                    input,
+                    "Could not fetch or store the call result.",
+                    result_storage_failed=True,
+                )
 
             # ========================================
             # PHASE 6: EVALUATION (CSAT + Evals in parallel)
@@ -1302,13 +1326,17 @@ class CallExecutionWorkflow:
                 error=str(e),
             )
 
-    async def _fail(self, input: CallExecutionInput, error: str) -> CallExecutionOutput:
+    async def _fail(
+        self,
+        input: CallExecutionInput,
+        error: str,
+        *,
+        result_storage_failed: bool = False,
+    ) -> CallExecutionOutput:
         """Mark workflow as failed and update database."""
         self._status = CallExecutionModel.CallStatus.FAILED
 
-        # Persist FAILED status to CallExecution in DB
-        # (fetch_and_persist_call_result does NOT update CallExecution.status —
-        # the workflow owns status transitions via update_call_status)
+        # After a storage failure, finalize both rows without redoing provider writes.
         try:
             await workflow.execute_activity(
                 "update_call_status",
@@ -1316,6 +1344,7 @@ class CallExecutionWorkflow:
                     call_id=input.call_id,
                     status=CallExecutionModel.CallStatus.FAILED,
                     test_execution_id=input.test_execution_id,
+                    result_storage_error=error if result_storage_failed else None,
                 ),
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=DB_RETRY_POLICY,
@@ -1409,33 +1438,35 @@ class CallExecutionWorkflow:
 
         # Persist failed status to database (updates CallExecution and CreateCallExecution)
         fetch_persist_result: FetchAndPersistCallResultOutput | None = None
-        try:
-            fetch_persist_result = await workflow.execute_activity(
-                "fetch_and_persist_call_result",
-                FetchAndPersistCallResultInput(
-                    call_id=input.call_id,
-                    status=CallExecutionModel.CallStatus.FAILED,
-                    provider_call_id=self._provider_call_id or "",
-                    provider=self._provider,
-                    call_type=(
-                        CallType.OUTBOUND.value
-                        if self._is_outbound
-                        else CallType.INBOUND.value
+        if not result_storage_failed:
+            try:
+                fetch_persist_result = await workflow.execute_activity(
+                    "fetch_and_persist_call_result",
+                    FetchAndPersistCallResultInput(
+                        call_id=input.call_id,
+                        status=CallExecutionModel.CallStatus.FAILED,
+                        provider_call_id=self._provider_call_id or "",
+                        allow_missing_provider_data=True,
+                        provider=self._provider,
+                        call_type=(
+                            CallType.OUTBOUND.value
+                            if self._is_outbound
+                            else CallType.INBOUND.value
+                        ),
+                        client_provider=self._client_provider,
+                        end_reason=error,
+                        provider_data=self._initiate_provider_data,
                     ),
-                    client_provider=self._client_provider,
-                    end_reason=error,
-                    provider_data=self._initiate_provider_data,
-                ),
-                start_to_close_timeout=timedelta(minutes=2),
-                heartbeat_timeout=timedelta(minutes=1),
-                retry_policy=DB_RETRY_POLICY,
-                task_queue=QUEUE_L,
-                result_type=FetchAndPersistCallResultOutput,
-            )
-        except Exception as e:
-            workflow.logger.warning(
-                f"Failed to persist failed status for call {input.call_id}: {str(e)}"
-            )
+                    start_to_close_timeout=timedelta(minutes=2),
+                    heartbeat_timeout=timedelta(minutes=1),
+                    retry_policy=DB_RETRY_POLICY,
+                    task_queue=QUEUE_L,
+                    result_type=FetchAndPersistCallResultOutput,
+                )
+            # Best-effort cleanup after a failure: the call is already failing, so a
+            # failed status write is logged and the workflow carries on, as before.
+            except Exception:  # noqa: BLE001
+                workflow.logger.warning("Failed to persist data for a failed call")
 
         # Persist explicit skipped outcomes for failed calls so UI can render
         # non-empty cells with reason (instead of blank/error ambiguity).
@@ -1620,6 +1651,7 @@ class CallExecutionWorkflow:
                         call_id=input.call_id,
                         status=CallExecutionModel.CallStatus.CANCELLED,
                         provider_call_id=self._provider_call_id or "",
+                        allow_missing_provider_data=True,
                         provider=self._provider,
                         call_type=(
                             CallType.OUTBOUND.value

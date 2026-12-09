@@ -9,6 +9,7 @@ from django.conf import settings
 from .base import (
     SandboxCommandRequest,
     SandboxConflictError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
@@ -65,6 +66,9 @@ class DaytonaProcessProxy(DaytonaToolboxProxy):
     def execute_session_command(
         self, session_id: str, request: SandboxCommandRequest
     ) -> Any:
+        if request.require_isolation:
+            raise SandboxIsolationUnavailable("provider cannot isolate")
+
         from daytona import SessionExecuteRequest
 
         command = request.command
