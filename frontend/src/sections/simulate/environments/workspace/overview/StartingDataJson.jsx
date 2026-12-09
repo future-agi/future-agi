@@ -1,19 +1,35 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Box, Stack, Typography } from "@mui/material";
-import { highlightMatches } from "src/components/VoiceDetailDrawerV2/highlightMatches";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import CodeBlock from "../world/CodeBlock";
 import { OVERVIEW_COPY } from "./overview.constants";
 import { DebouncedSearch } from "./StartingDataGrid";
 
 const LINE_HEIGHT = 20;
+const MARK_SX = {
+  bgcolor: "warning.lighter",
+  color: "warning.darker",
+  px: "2px",
+  borderRadius: "4px",
+};
+const ACTIVE_MARK_SX = {
+  ...MARK_SX,
+  bgcolor: "warning.main",
+  color: "warning.contrastText",
+};
 
-const countOf = (haystack, needle) => {
-  let n = 0;
-  for (let i = haystack.indexOf(needle); i !== -1; n += 1)
-    i = haystack.indexOf(needle, i + needle.length);
-  return n;
+// Index of the first value in the sorted list that is >= target.
+const lowerBound = (sorted, target) => {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 };
 
 // Only the lines in view render, so a few MB of JSON scrolls and searches
@@ -26,19 +42,40 @@ export default function StartingDataJson({ baseEnvironment }) {
         : JSON.stringify(baseEnvironment, null, 2),
     [baseEnvironment],
   );
-  const { lower, lines, widest } = useMemo(() => {
+  const { lower, lines, lineStarts, widest } = useMemo(() => {
     const split = code.split("\n");
+    const starts = [];
+    let at = 0;
+    for (const line of split) {
+      starts.push(at);
+      at += line.length + 1;
+    }
     return {
       lower: code.toLowerCase(),
       lines: split,
+      lineStarts: starts,
       widest: split.reduce((max, line) => Math.max(max, line.length), 0),
     };
   }, [code]);
   const [query, setQuery] = useState("");
-  const matches = useMemo(
-    () => (query ? countOf(lower, query) : 0),
-    [lower, query],
-  );
+  // Where each match starts in the code, in order.
+  const matches = useMemo(() => {
+    const found = [];
+    if (!query) return found;
+    for (
+      let i = lower.indexOf(query);
+      i !== -1;
+      i = lower.indexOf(query, i + query.length)
+    )
+      found.push(i);
+    return found;
+  }, [lower, query]);
+  const [active, setActive] = useState(0);
+  useEffect(() => setActive(0), [matches]);
+  const step = (by) =>
+    matches.length &&
+    setActive((at) => (at + by + matches.length) % matches.length);
+
   const body = useRef(null);
   const virtualizer = useVirtualizer({
     count: lines.length,
@@ -49,22 +86,88 @@ export default function StartingDataJson({ baseEnvironment }) {
     overscan: 20,
   });
 
-  // Bring the first match into view.
+  // Bring the current match into view, sideways too on long lines.
   useEffect(() => {
-    const first = query ? lower.indexOf(query) : -1;
-    if (first === -1) return;
-    const line = lower.slice(0, first).split("\n").length - 1;
+    if (!matches.length) return undefined;
+    const line = lowerBound(lineStarts, matches[active] + 1) - 1;
     virtualizer.scrollToIndex(line, { align: "center" });
-  }, [lower, query, virtualizer]);
+    const frame = requestAnimationFrame(() => {
+      const box = body.current;
+      const mark = box?.querySelector("mark[data-active]");
+      if (!mark) return;
+      const left = mark.offsetLeft;
+      if (
+        left < box.scrollLeft ||
+        left + mark.offsetWidth > box.scrollLeft + box.clientWidth
+      )
+        box.scrollLeft = Math.max(0, left - box.clientWidth / 3);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, matches, lineStarts, virtualizer]);
+
+  const renderLine = (index) => {
+    const text = lines[index];
+    if (!matches.length) return text;
+    const start = lineStarts[index];
+    const parts = [];
+    let from = 0;
+    for (
+      let m = lowerBound(matches, start);
+      m < matches.length && matches[m] < start + text.length;
+      m += 1
+    ) {
+      const at = matches[m] - start;
+      if (at > from) parts.push(text.slice(from, at));
+      parts.push(
+        <Box
+          key={at}
+          component="mark"
+          data-active={m === active || undefined}
+          sx={m === active ? ACTIVE_MARK_SX : MARK_SX}
+        >
+          {text.slice(at, at + query.length)}
+        </Box>,
+      );
+      from = at + query.length;
+    }
+    parts.push(text.slice(from));
+    return parts;
+  };
 
   return (
     <Box sx={{ p: 1.5 }}>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1.5 }}>
-        <DebouncedSearch label={OVERVIEW_COPY.searchJson} onQuery={setQuery} />
+        <DebouncedSearch
+          label={OVERVIEW_COPY.searchJson}
+          onQuery={setQuery}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            step(event.shiftKey ? -1 : 1);
+          }}
+        />
         {query && (
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {OVERVIEW_COPY.jsonMatches(matches)}
-          </Typography>
+          <Stack direction="row" alignItems="center" spacing={0.5}>
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              {OVERVIEW_COPY.jsonMatch(active + 1, matches.length)}
+            </Typography>
+            <IconButton
+              size="small"
+              aria-label={OVERVIEW_COPY.previousMatch}
+              disabled={matches.length < 2}
+              onClick={() => step(-1)}
+            >
+              <Iconify icon="solar:alt-arrow-up-linear" width={16} />
+            </IconButton>
+            <IconButton
+              size="small"
+              aria-label={OVERVIEW_COPY.nextMatch}
+              disabled={matches.length < 2}
+              onClick={() => step(1)}
+            >
+              <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+            </IconButton>
+          </Stack>
         )}
       </Stack>
       <CodeBlock file={OVERVIEW_COPY.startingFile} code={code} bodyRef={body}>
@@ -91,9 +194,7 @@ export default function StartingDataJson({ baseEnvironment }) {
                 transform: `translateY(${item.start}px)`,
               }}
             >
-              {matches
-                ? highlightMatches(lines[item.index], query)
-                : lines[item.index]}
+              {renderLine(item.index)}
             </Box>
           ))}
         </Box>

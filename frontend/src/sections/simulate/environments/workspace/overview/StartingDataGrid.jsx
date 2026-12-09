@@ -44,7 +44,7 @@ const fullText = (value) =>
 
 // Keystrokes stay in here: only the debounced query reaches the parent, so the
 // rows don't re-render on every key.
-export function DebouncedSearch({ label, onQuery }) {
+export function DebouncedSearch({ label, onQuery, ...rest }) {
   const [search, setSearch] = useState("");
   const query = useDebounce(search, SEARCH_DEBOUNCE_MS).trim().toLowerCase();
   useEffect(() => onQuery(query), [query, onQuery]);
@@ -55,6 +55,7 @@ export function DebouncedSearch({ label, onQuery }) {
       onChange={(event) => setSearch(event.target.value)}
       inputProps={{ "aria-label": label }}
       sx={{ flex: 1, maxWidth: 280 }}
+      {...rest}
     />
   );
 }

@@ -280,14 +280,22 @@ describe("OverviewPanel", () => {
       await user.click(screen.getByRole("button", { name: "JSON" }));
       expect(await screen.findByText("base_environment")).toBeInTheDocument();
       expect(screen.getByText(/"id": "p1"/)).toBeInTheDocument();
-      // The table list stays above the JSON, and search marks every match.
+      // The table list stays above the JSON; search marks every match and
+      // steps through them, wrapping at the ends.
       expect(screen.getByRole("button", { name: /patients/ })).toBeDisabled();
       await user.type(
         screen.getByRole("textbox", { name: "Search the starting data" }),
-        "P2",
+        "P",
       );
-      expect(await screen.findByText("1 match")).toBeInTheDocument();
-      expect(screen.getByText("p2", { selector: "mark" })).toBeInTheDocument();
+      expect(await screen.findByText("1 of 3 matches")).toBeInTheDocument();
+      expect(screen.getAllByText("p", { selector: "mark" })).toHaveLength(3);
+      await user.click(screen.getByRole("button", { name: "Previous match" }));
+      expect(screen.getByText("3 of 3 matches")).toBeInTheDocument();
+      await user.type(
+        screen.getByRole("textbox", { name: "Search the starting data" }),
+        "{Enter}",
+      );
+      expect(screen.getByText("1 of 3 matches")).toBeInTheDocument();
     });
 
     it("searches a starting-data table's rows across every column", async () => {

@@ -72,10 +72,12 @@ export const OVERVIEW_COPY = {
     `${m.toLocaleString()} of ${n.toLocaleString()} ${n === 1 ? "row" : "rows"} match`,
   noRowsMatch: "No rows match.",
   searchJson: "Search the starting data",
-  jsonMatches: (n) =>
+  jsonMatch: (at, n) =>
     n
-      ? `${n.toLocaleString()} ${n === 1 ? "match" : "matches"}`
+      ? `${at.toLocaleString()} of ${n.toLocaleString()} ${n === 1 ? "match" : "matches"}`
       : "No matches.",
+  previousMatch: "Previous match",
+  nextMatch: "Next match",
 };
 
 // The agent summary (test-subject) card copy.
