@@ -1,12 +1,12 @@
 """Editing and reading a finished run's authored suite."""
 
+import sys
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.utils import timezone
-
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from simulate.models import HostedHarnessJob, HostedHarnessStageOutput
@@ -169,6 +169,45 @@ def test_an_edit_reaching_a_live_guest_is_queued_not_applied(user, workspace):
     assert response.json()["receipts"][0]["outcome"] == "queued"
     pushed.assert_called_once()
     sealed.assert_called_once()
+
+
+def test_setting_a_field_to_the_value_it_has_rewrites_nothing(user, workspace):
+    job = _job(user, workspace, SUITE)
+    payload_before = dict(job.payload)
+    with (
+        patch(
+            "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
+            return_value=True,
+        ) as pushed,
+        patch(
+            "simulate.services.hosted_harness_gateway.rewrite_authoring_scenarios",
+            return_value=None,
+        ) as sealed,
+    ):
+        response = _post(
+            user,
+            job,
+            [
+                {
+                    "op": "set_field",
+                    "scenario": "one",
+                    "field": "max_turns",
+                    "value": 10,
+                }
+            ],
+        )
+    assert response.status_code == 200, response.content
+    receipt = response.json()["receipts"][0]
+    assert (receipt["outcome"], receipt["field"]) == ("applied", "max_turns")
+    assert "unchanged" in receipt["why"]
+    sealed.assert_not_called()
+    pushed.assert_not_called()
+    job.refresh_from_db()
+    assert job.payload == payload_before
+    output = HostedHarnessStageOutput.no_workspace_objects.get(
+        job=job, kind="scenarios"
+    )
+    assert output.data == SUITE
 
 
 def test_the_suite_is_read_a_page_at_a_time(user, workspace):
@@ -564,6 +603,86 @@ def test_an_edit_that_breaks_the_gates_is_still_refused(user, workspace):
         job=job, kind="scenarios"
     )
     assert output.data[0]["tests"] == "the agent holds the line"
+
+
+def _amend_without_harness(user, job, changes):
+    """Amend as the web backend does, where the harness package is not installed."""
+    with (
+        patch.dict(sys.modules, {"fi.alk.harness.scenario": None}),
+        patch(
+            "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
+            return_value=False,
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway.rewrite_authoring_scenarios",
+            return_value=None,
+        ) as sealed,
+    ):
+        return _post(user, job, changes), sealed
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("max_turns", "ten"),
+        ("max_turns", 0),
+        ("max_turns", True),
+        ("keywords", "refund"),
+        ("keywords", ["refund", 3]),
+        ("background_noise", {"bed": "street"}),
+        ("background_noise", None),
+        ("tests", ""),
+        ("tests", "   "),
+        ("tests", None),
+    ],
+)
+def test_a_value_the_runner_cannot_load_is_refused_without_the_harness(
+    user, workspace, field, value
+):
+    job = _job(user, workspace, SUITE)
+    response, sealed = _amend_without_harness(
+        user,
+        job,
+        [{"op": "set_field", "scenario": "one", "field": field, "value": value}],
+    )
+    assert response.status_code == 200, response.content
+    receipt = response.json()["receipts"][0]
+    assert (receipt["outcome"], receipt["code"], receipt["field"]) == (
+        "refused",
+        "edit_invalid",
+        field,
+    )
+    sealed.assert_not_called()
+    output = HostedHarnessStageOutput.no_workspace_objects.get(
+        job=job, kind="scenarios"
+    )
+    assert output.data == SUITE
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("max_turns", 12),
+        ("keywords", ["refund"]),
+        ("background_noise", "street"),
+        ("background_noise", False),
+    ],
+)
+def test_a_well_typed_value_still_applies_without_the_harness(
+    user, workspace, field, value
+):
+    job = _job(user, workspace, SUITE)
+    response, _ = _amend_without_harness(
+        user,
+        job,
+        [{"op": "set_field", "scenario": "one", "field": field, "value": value}],
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["receipts"][0]["outcome"] == "applied"
+    output = HostedHarnessStageOutput.no_workspace_objects.get(
+        job=job, kind="scenarios"
+    )
+    assert output.data[0][field] == value
 
 
 def test_an_archive_that_cannot_take_the_edit_leaves_everything_unchanged(

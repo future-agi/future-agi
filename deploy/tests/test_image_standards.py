@@ -77,14 +77,14 @@ IMAGES = {
         "user": "nonroot:nonroot",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
-        "floating": {"GO_IMAGE"},
+        "floating": set(),
     },
     "agentcc-gateway/Dockerfile": {
         "licenses": APACHE,
         "user": "65532:65532",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
-        "floating": {"GO_IMAGE"},
+        "floating": set(),
     },
     # Root is a documented exception
     # (https://docs.futureagi.com/docs/self-hosting/images#users); Helm runs it as 1000.
@@ -214,9 +214,16 @@ class DockerfileConventions(unittest.TestCase):
             with self.subTest(dockerfile=name):
                 steps = instructions(ROOT / name)
                 stages = set()
+                declared_defaults = {}
                 for keyword, rest in steps:
                     if keyword == "ARG":
                         arg, _, default = rest.partition("=")
+                        # ARG B=${A}: B is pinned exactly as A is.
+                        alias = re.fullmatch(r"\$\{([A-Z_]+)\}", default)
+                        if alias:
+                            self.assertIn(alias[1], declared_defaults, arg)
+                            default = declared_defaults[alias[1]]
+                        declared_defaults[arg] = default
                         if (
                             arg.endswith("_IMAGE") or arg.endswith("_BASE")
                         ) and default:
@@ -321,6 +328,128 @@ def probe_source(dockerfile: Path) -> str:
                 ["sh", "-c", command], capture_output=True, text=True, check=True
             ).stdout
     raise AssertionError(f"{dockerfile}: no healthcheck probe source")
+
+
+# ---------------------------------------------------------------------------
+# Go services: one digest-pinned Go image for every Go stage, both
+# Dockerfile.base files and go.mod, and the runtime CA bundle from it
+# ---------------------------------------------------------------------------
+
+# Service directory -> the ARG naming the image its commands compile in.
+GO_SERVICES = {"agentcc-gateway": "BUILDER_IMAGE", "fi-collector": "BUILD_IMAGE"}
+CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
+
+
+def named_stages(path: Path) -> dict[str, tuple[str, list[tuple[str, str]]]]:
+    """Stage name -> (the image it is built FROM, its instructions)."""
+    found, steps = {}, []
+    for keyword, rest in instructions(path):
+        if keyword != "FROM":
+            steps.append((keyword, rest))
+            continue
+        words = [w for w in rest.split() if not w.startswith("--platform=")]
+        steps = []
+        if len(words) == 3 and words[1].upper() == "AS":
+            found[words[2]] = (words[0], steps)
+    return found
+
+
+def single_base(path: Path) -> str:
+    """The image a single-stage Dockerfile is built FROM."""
+    ((image,),) = [
+        [w for w in rest.split() if not w.startswith("--platform=")][:1]
+        for keyword, rest in instructions(path)
+        if keyword == "FROM"
+    ]
+    return image
+
+
+class GoServiceToolchain(unittest.TestCase):
+    def test_every_go_stage_and_base_uses_one_pinned_image(self):
+        pins = set()
+        for service, builder in GO_SERVICES.items():
+            with self.subTest(service=service):
+                dockerfile = ROOT / service / "Dockerfile"
+                go_image = arg_default(dockerfile, "GO_IMAGE")
+                self.assertRegex(
+                    go_image, r"^golang:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}$"
+                )
+                # The default builder is the pinned image itself; a published
+                # dependency base is named by an explicit build argument.
+                self.assertEqual(arg_default(dockerfile, builder), "${GO_IMAGE}")
+                self.assertEqual(
+                    {image for image, _ in named_stages(dockerfile).values()},
+                    {"${GO_IMAGE}", f"${{{builder}}}"},
+                )
+                base = single_base(ROOT / service / "Dockerfile.base")
+                self.assertEqual(base, go_image)
+                pins.update({go_image, base})
+        self.assertEqual(len(pins), 1, pins)
+
+    def test_go_mod_names_the_release_of_the_pinned_image(self):
+        # Under GOTOOLCHAIN=local the `go` line is a floor: a builder image
+        # with an older Go stops there instead of compiling with it, and CI's
+        # setup-go (go-version-file) tests with the release the images ship.
+        for service in GO_SERVICES:
+            with self.subTest(service=service):
+                go_image = arg_default(ROOT / service / "Dockerfile", "GO_IMAGE")
+                match = re.match(r"golang:(\d+\.\d+\.\d+)-", go_image)
+                self.assertIsNotNone(match, go_image)
+                module = (ROOT / service / "go.mod").read_text(encoding="utf-8")
+                self.assertEqual(
+                    re.findall(r"(?m)^go (\S+)$", module), [match.group(1)]
+                )
+                self.assertEqual(re.findall(r"(?m)^toolchain\b.*$", module), [])
+
+    def test_collector_e2e_prerequisites_match_go_mod(self):
+        module = (ROOT / "fi-collector/go.mod").read_text(encoding="utf-8")
+        (minimum,) = re.findall(r"(?m)^go (\S+)$", module)
+        guide = ROOT / "futureagi/docs/E2E_TESTS.md"
+        runner = ROOT / "futureagi/scripts/run-e2e.sh"
+        for source, text in (
+            (guide, guide.read_text(encoding="utf-8")),
+            (runner, subprocess.check_output(["bash", runner, "--help"], text=True)),
+        ):
+            with self.subTest(source=source):
+                versions = re.findall(r"(?m)^(?:# *)?- Go (\d\S*)", text)
+                self.assertEqual(versions, [f"{minimum}+"])
+
+    def test_the_go_stages_keep_the_pinned_toolchain(self):
+        for service, builder in GO_SERVICES.items():
+            with self.subTest(service=service):
+                stages = named_stages(ROOT / service / "Dockerfile")
+                (compile_steps,) = [
+                    steps
+                    for image, steps in stages.values()
+                    if image == f"${{{builder}}}"
+                ]
+                base = instructions(ROOT / service / "Dockerfile.base")
+                for steps in (compile_steps, base):
+                    env = ("ENV", "GOTOOLCHAIN=local")
+                    self.assertIn(env, steps)
+                    runs = [
+                        i for i, (keyword, _) in enumerate(steps) if keyword == "RUN"
+                    ]
+                    self.assertTrue(runs)
+                    self.assertLess(steps.index(env), min(runs))
+
+    def test_the_runtime_ca_bundle_comes_from_the_pinned_go_image(self):
+        # Both services ship the CA bundle of GO_IMAGE, whatever builder image
+        # a build names.
+        for service in GO_SERVICES:
+            with self.subTest(service=service):
+                dockerfile = ROOT / service / "Dockerfile"
+                copies = [
+                    rest.split()
+                    for keyword, rest in final_stage(dockerfile)
+                    if keyword == "COPY" and CA_BUNDLE in rest
+                ]
+                self.assertEqual(len(copies), 1, copies)
+                source, *paths = copies[0]
+                self.assertEqual(paths, [CA_BUNDLE, CA_BUNDLE])
+                self.assertTrue(source.startswith("--from="), source)
+                stage = source.removeprefix("--from=")
+                self.assertEqual(named_stages(dockerfile)[stage][0], "${GO_IMAGE}")
 
 
 # ---------------------------------------------------------------------------
@@ -2433,6 +2562,34 @@ class NginxSecurityHeaders(unittest.TestCase):
         )
 
 
+class NginxAccessLog(unittest.TestCase):
+    """The frontend image logs request paths without their query string."""
+
+    def test_the_frontend_image_logs_paths_without_query_or_referrer(self):
+        text = nginx_config("frontend/nginx.conf")
+        formats = dict(
+            re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text)
+        )
+        servers = nginx_blocks(text, "server")
+        self.assertEqual(len(servers), 1)
+        used = re.findall(r"access_log\s+\S+\s+(\S+);", servers[0])
+        self.assertTrue(used, "the server block names its access log format")
+        forbidden = re.compile(
+            r"\$(?:request|request_uri|args|query_string|http_referer|arg_\w+)\b"
+        )
+        for name in used:
+            self.assertIn(name, formats)
+            self.assertIsNone(forbidden.search(formats[name]), formats[name])
+            self.assertIn("$futureagi_log_uri", formats[name])
+        mapping = nginx_blocks(text, "map")
+        self.assertEqual(len(mapping), 1)
+        for page in ("verify", "invitation/accept", "invitation/set-password"):
+            self.assertIn(page, mapping[0])
+        self.assertIn("/shared/", mapping[0])
+        self.assertEqual(mapping[0].count('"$1:token"'), 2)
+        self.assertIn("default $uri;", mapping[0])
+
+
 class NginxCaching(unittest.TestCase):
     """Standalone and the chart restate frontend/nginx.conf's caching of the SPA
     by hand (deploy/standalone/nginx.conf: "Caching mirrors ...")."""
@@ -2540,7 +2697,11 @@ class Workflows(unittest.TestCase):
         runs = "\n".join(
             step.get("run", "") for step in workflow["jobs"]["conventions"]["steps"]
         )
-        for module in ("test_image_standards.py", "test_image_size_budget.py"):
+        for module in (
+            "test_image_standards.py",
+            "test_image_size_budget.py",
+            "test_image_scan.py",
+        ):
             self.assertIn(f"-p '{module}'", runs)
         self.assertIn("PyYAML", runs)
         triggers = workflow[True]  # YAML 1.1 reads the `on` key as true
@@ -2555,6 +2716,9 @@ class Workflows(unittest.TestCase):
             "scripts/code-executor-base-pin.sh",
             "futureagi/requirements.txt",
             "deploy/images.toml",
+            "deploy/release-statements.lock",
+            "deploy/tests/fixtures/image-scan/release-statements.json",
+            "scripts/image_scan.py",
             "scripts/docs_site.py",
             ".github/workflows/release-images.yml",
         ):
@@ -2562,6 +2726,160 @@ class Workflows(unittest.TestCase):
                 self.assertTrue(any(fnmatch.fnmatch(path, glob) for glob in paths))
         collector = (WORKFLOWS / "fi-collector-ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("test_image_", collector)
+
+    @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
+    def test_release_images_report_every_built_image_without_enforcement(self):
+        import yaml
+
+        reusable_text = (WORKFLOWS / "build-image-multiarch.yml").read_text(
+            encoding="utf-8"
+        )
+        reusable = yaml.safe_load(reusable_text)
+        inputs = reusable[True]["workflow_call"]["inputs"]
+        self.assertEqual(
+            inputs["release-image-scan-enforce"],
+            {"required": False, "type": "boolean", "default": False},
+        )
+        steps = reusable["jobs"]["build"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        scan = names.index("Image scan (linux/${{ matrix.arch }})")
+        self.assertGreater(
+            scan, names.index("Verify the image on linux/${{ matrix.arch }}")
+        )
+        self.assertLess(scan, names.index("Export digest"))
+        scan_step = steps[scan]
+        self.assertIn(
+            "--statements-lock deploy/release-statements.lock", scan_step["run"]
+        )
+        self.assertNotIn("deploy/vex/", scan_step["run"])
+        self.assertEqual(
+            scan_step["env"]["MODE"],
+            "${{ inputs.release-image-scan-enforce && 'enforce' || 'report' }}",
+        )
+        # Report mode never fails the leg; enforce mode does.
+        report_only = "${{ !inputs.release-image-scan-enforce }}"
+        self.assertEqual(scan_step["continue-on-error"], report_only)
+        self.assertEqual(scan_step["env"]["IMAGE_NAME"], "${{ inputs.image }}")
+        for name in ("Check release statements pin", "Set up release statement tools"):
+            with self.subTest(step=name):
+                step = next(s for s in steps if s.get("name") == name)
+                self.assertEqual(step["continue-on-error"], report_only)
+        upload = next(s for s in steps if s.get("name") == "Upload image scan report")
+        self.assertEqual(upload["with"]["retention-days"], 90)
+
+        jobs = yaml_jobs(WORKFLOWS / "release-images.yml")
+        callers = [
+            name
+            for name, job in jobs.items()
+            if job.get("uses") == "./.github/workflows/build-image-multiarch.yml"
+        ]
+        self.assertEqual(
+            sorted(callers),
+            [
+                "backend",
+                "backend-slim",
+                "build",
+                "code-executor",
+                "serving-gpu",
+                "simulation-runner",
+                "standalone",
+            ],
+        )
+        for name in callers:
+            with self.subTest(job=name):
+                # Report mode for every image in this release.
+                self.assertIs(jobs[name]["with"]["release-image-scan-enforce"], False)
+        self.assertEqual(
+            jobs["image-scan-report"]["needs"],
+            [
+                "guard",
+                "approve",
+                "build",
+                "serving-gpu",
+                "code-executor-base",
+                "code-executor",
+                "backend",
+                "backend-slim",
+                "standalone",
+                "simulation-runner",
+            ],
+        )
+        report_ci = (WORKFLOWS / "images-ci.yml").read_text(encoding="utf-8")
+        self.assertIn("-p 'test_image_scan.py'", report_ci)
+
+    @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
+    def test_release_code_executor_base_is_scanned_in_report_mode(self):
+        import yaml
+
+        base = yaml.safe_load(
+            (WORKFLOWS / "base-image-publish.yml").read_text(encoding="utf-8")
+        )
+        inputs = base[True]["workflow_call"]["inputs"]
+        self.assertEqual(
+            inputs["release-image-scan-enforce"],
+            {"required": False, "type": "boolean", "default": False},
+        )
+        # Opt-in: only the release's code-executor base job turns the scan on.
+        self.assertIs(inputs["release-image-scan"]["default"], False)
+        dispatch = base[True]["workflow_dispatch"]["inputs"]
+        self.assertNotIn("release-image-scan", dispatch)
+        steps = base["jobs"]["build"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        scan = names.index("Image scan (linux/${{ matrix.arch }})")
+        self.assertGreater(scan, names.index("Build and push by digest"))
+        self.assertLess(scan, names.index("Export digest"))
+        scan_step = steps[scan]
+        self.assertIn(
+            "--statements-lock deploy/release-statements.lock", scan_step["run"]
+        )
+        self.assertNotIn("deploy/vex/", scan_step["run"])
+        self.assertEqual(
+            scan_step["env"]["MODE"],
+            "${{ inputs.release-image-scan-enforce && 'enforce' || 'report' }}",
+        )
+        self.assertEqual(
+            scan_step["env"]["IMAGE"],
+            "docker.io/futureagi/${{ inputs.image }}@${{ steps.build.outputs.digest }}",
+        )
+        self.assertEqual(
+            scan_step["env"]["IMAGE_NAME"], "futureagi/${{ inputs.image }}"
+        )
+        report_only = "${{ !inputs.release-image-scan-enforce }}"
+        for name in (
+            "Check release statements pin",
+            "Set up release statement tools",
+            "Image scan (linux/${{ matrix.arch }})",
+        ):
+            with self.subTest(step=name):
+                step = next(s for s in steps if s.get("name") == name)
+                self.assertEqual(step["continue-on-error"], report_only)
+                self.assertTrue(step["if"].startswith("inputs.release-image-scan"))
+        upload = next(s for s in steps if s.get("name") == "Upload image scan report")
+        self.assertEqual(upload["if"], "always() && inputs.release-image-scan")
+        self.assertEqual(
+            upload["with"]["name"], "image-scan-${{ inputs.image }}-${{ matrix.arch }}"
+        )
+        self.assertEqual(upload["with"]["retention-days"], 90)
+
+        job = yaml_jobs(WORKFLOWS / "release-images.yml")["code-executor-base"]
+        self.assertEqual(job["uses"], "./.github/workflows/base-image-publish.yml")
+        self.assertIs(job["with"]["release-image-scan"], True)
+        self.assertIs(job["with"]["release-image-scan-enforce"], False)
+
+    @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
+    def test_release_images_pass_only_declared_reusable_inputs(self):
+        # A `with:` key the called workflow does not declare fails only when a
+        # tag runs release-images.yml, which pull request CI never does.
+        import yaml
+
+        for name, job in yaml_jobs(WORKFLOWS / "release-images.yml").items():
+            uses = job.get("uses", "")
+            if not uses.startswith("./.github/workflows/"):
+                continue
+            callee = yaml.safe_load((ROOT / uses).read_text(encoding="utf-8"))
+            declared = set(callee[True]["workflow_call"].get("inputs") or {})
+            with self.subTest(job=name):
+                self.assertLessEqual(set(job.get("with") or {}), declared)
 
     def test_standalone_ci_builds_every_image_with_the_label_args(self):
         ci = (WORKFLOWS / "standalone-ci.yml").read_text(encoding="utf-8")

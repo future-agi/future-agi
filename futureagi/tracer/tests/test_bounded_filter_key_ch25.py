@@ -1639,6 +1639,8 @@ def test_eval_identity_only_span_and_trace_classifiers_execute_on_ch25(
     assert trace_rows[0][0] == "trace-eval"
 
 
+# Its 10 s deadline ran out under four pytest-xdist workers.
+@pytest.mark.exclusive
 @pytest.mark.parametrize("row_type", ["spans", "traces"])
 @pytest.mark.parametrize("limit", [5_100, 10_000])
 def test_eval_candidate_reader_proves_large_prefix_on_ch25(
@@ -2525,7 +2527,10 @@ def test_trace_pages_keep_older_live_root_when_newer_raw_root_is_tombstoned(
     seed_names = [name for name, _type in seed_schema]
     seed_rows = [dict(zip(seed_names, row, strict=True)) for row in seed_data]
     multi_seed = next(row for row in seed_rows if row["trace_id"] == "trace-multi")
-    assert multi_seed["root_span_id"] == "root-a-tombstoned"
+    assert seed_names == ["trace_id", "start_time"]
+    assert _unix_microseconds(multi_seed["start_time"]) == _unix_microseconds(
+        window_end - timedelta(minutes=1)
+    )
 
     first = read_bounded_filter_page(
         builder=builder,

@@ -4,11 +4,9 @@ import {
   Box,
   Button,
   Chip,
-  Divider,
   IconButton,
-  Link,
   ListItemIcon,
-  ListItemText,
+  ListSubheader,
   Menu,
   MenuItem,
   Popover,
@@ -20,7 +18,7 @@ import {
   useTheme,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { ShareDialog } from "src/components/share-dialog";
 import { copyToClipboard } from "src/utils/utils";
@@ -35,6 +33,8 @@ import {
 import IssueEpochAction from "./epoch/IssueEpochAction";
 import IssueEpochStrip from "./epoch/IssueEpochStrip";
 import RunEpochDrawer from "./epoch/RunEpochDrawer";
+import EscalationReason from "./components/EscalationReason";
+import ReopenedBanner from "./components/ReopenedBanner";
 import ErrorMetadataPanel, {
   LinearTeamPicker,
 } from "./components/ErrorMetadataPanel";
@@ -94,6 +94,72 @@ const TABS = [
 ];
 
 // ── Main view ─────────────────────────────────────────────────────────────────
+// The ⋯ menu's rows, as in the prototype: one line each, a quiet note on the
+// right, and small section labels.
+// Render with `disabled`: MenuList reads that prop off the element to skip it
+// when choosing the item that gets initial focus.
+function MenuSectionLabel({ children }) {
+  return (
+    <ListSubheader
+      sx={{
+        typography: "s3",
+        fontWeight: 500,
+        color: "text.tertiary",
+        bgcolor: "transparent",
+        lineHeight: "16px",
+        px: 1.5,
+        pt: 0.75,
+        pb: 0.25,
+      }}
+    >
+      {children}
+    </ListSubheader>
+  );
+}
+MenuSectionLabel.propTypes = {
+  children: PropTypes.node,
+  disabled: PropTypes.bool,
+};
+
+// `rest` carries the autoFocus/tabIndex that MenuList injects into its children.
+function ActionItem({
+  icon,
+  label,
+  ariaLabel,
+  note,
+  onClick,
+  disabled,
+  ...rest
+}) {
+  return (
+    <MenuItem
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={ariaLabel || label}
+      sx={{ gap: 1 }}
+      {...rest}
+    >
+      <ListItemIcon sx={{ minWidth: 0, color: "text.secondary" }}>
+        <Iconify icon={icon} width={16} sx={{ flexShrink: 0 }} />
+      </ListItemIcon>
+      <Typography sx={{ typography: "s2", flex: 1 }}>{label}</Typography>
+      {note && (
+        <Typography sx={{ typography: "s3", color: "text.tertiary", ml: 2 }}>
+          {note}
+        </Typography>
+      )}
+    </MenuItem>
+  );
+}
+ActionItem.propTypes = {
+  icon: PropTypes.string.isRequired,
+  label: PropTypes.string.isRequired,
+  ariaLabel: PropTypes.string,
+  note: PropTypes.string,
+  onClick: PropTypes.func,
+  disabled: PropTypes.bool,
+};
+
 export default function ErrorFeedDetailView() {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
@@ -103,6 +169,7 @@ export default function ErrorFeedDetailView() {
   const { id: routeId } = useParams();
   const id = shared ? shared.issue?.row?.cluster_id : routeId;
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { activeTab, setActiveTab } = useErrorFeedStore();
   const baseApiParams = useErrorFeedApiParams();
   const navListParams = useMemo(
@@ -127,7 +194,7 @@ export default function ErrorFeedDetailView() {
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [clusterIdCopied, setClusterIdCopied] = useState(false);
   const [exportAnchor, setExportAnchor] = useState(null);
-  const [actionsAnchor, setActionsAnchor] = useState(null);
+  const [moreAnchor, setMoreAnchor] = useState(null);
   const [shortcutsAnchor, setShortcutsAnchor] = useState(null);
   const {
     data: redirect,
@@ -148,6 +215,14 @@ export default function ErrorFeedDetailView() {
   // Epoch on this issue: never on a shared page. Each part checks the org has Epoch
   // and reads the issue's epoch itself; the reads are shared.
   const [epochOpen, setEpochOpen] = useState(false);
+  const openEpochParam = !shared && searchParams.get("openEpoch") === "1";
+  useEffect(() => {
+    if (!openEpochParam) return;
+    setEpochOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("openEpoch");
+    setSearchParams(next, { replace: true });
+  }, [openEpochParam, searchParams, setSearchParams]);
   const updateIssue = useUpdateErrorFeedIssue();
   const exportTraces = useExportErrorFeedTraces();
   const { enqueueSnackbar } = useSnackbar();
@@ -295,7 +370,7 @@ export default function ErrorFeedDetailView() {
         });
       } else if (
         e.key === "Escape" &&
-        !actionsAnchor &&
+        !moreAnchor &&
         !shortcutsAnchor &&
         !exportAnchor
       ) {
@@ -317,7 +392,7 @@ export default function ErrorFeedDetailView() {
     setActiveTab,
     currentError,
     updateIssue,
-    actionsAnchor,
+    moreAnchor,
     shortcutsAnchor,
     exportAnchor,
   ]);
@@ -385,217 +460,92 @@ export default function ErrorFeedDetailView() {
             bgcolor: "background.paper",
           }}
         >
-          {/* Breadcrumb row + issue stepper & keyboard shortcuts */}
-          <Stack
-            direction="row"
-            alignItems="center"
-            justifyContent="space-between"
-            gap={1}
-            mb={0.75}
-          >
-            <Stack
-              direction="row"
-              alignItems="center"
-              gap={0.5}
-              sx={{ minWidth: 0 }}
-            >
-              {shared ? (
-                <Typography
-                  typography="s3"
-                  color="text.secondary"
-                  sx={{ px: 0.5 }}
-                >
-                  Error Feed
-                </Typography>
-              ) : (
-                <Button
-                  size="small"
-                  variant="text"
-                  startIcon={
-                    <Iconify icon="solar:arrow-left-linear" width={14} />
-                  }
-                  onClick={() => navigate("/dashboard/error-feed")}
-                  sx={{
-                    color: "text.secondary",
-                    minWidth: 0,
-                    px: 0.5,
-                    "&:hover": {
-                      color: "text.primary",
-                      bgcolor: "action.hover",
-                    },
-                  }}
-                >
-                  Error Feed
-                </Button>
-              )}
-              {currentError.project && (
-                <>
-                  <Iconify
-                    icon="solar:alt-arrow-right-linear"
-                    width={13}
-                    sx={{ color: "text.disabled", flexShrink: 0 }}
-                  />
-                  {!shared && currentError.project_id ? (
-                    <Link
-                      component="button"
-                      type="button"
-                      underline="hover"
-                      onClick={() =>
-                        navigate(`/dashboard/observe/${currentError.project_id}`)
-                      }
-                      sx={{
-                        typography: "s3",
-                        fontWeight: 500,
-                        color: "text.primary",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 0.35,
-                        cursor: "pointer",
-                      }}
+          {/* Laid out like the prototype's issue header: "Error Feed / title"
+              on one line, the issue's type under it. Status and severity live
+              in the Triage panel and the trace count on the Traces tab, so
+              they aren't repeated here. */}
+          <Stack direction="row" alignItems="center" gap={2}>
+            <Stack gap={0.5} flex={1} minWidth={0}>
+              <Stack direction="row" alignItems="center" gap={1} minWidth={0}>
+                {!shared && (
+                  <Tooltip title="Back to Error Feed" arrow>
+                    <IconButton
+                      size="small"
+                      aria-label="Back to Error Feed"
+                      onClick={() => navigate("/dashboard/error-feed")}
+                      sx={{ color: "text.secondary", ml: -0.5 }}
                     >
-                      {currentError.project}
-                      <Iconify
-                        icon="solar:square-top-down-linear"
-                        width={12}
-                        sx={{ color: "text.secondary" }}
-                      />
-                    </Link>
-                  ) : (
-                    <Typography typography="s3" color="text.secondary" noWrap>
-                      {currentError.project}
-                    </Typography>
-                  )}
-                </>
-              )}
-              <Iconify
-                icon="solar:alt-arrow-right-linear"
-                width={13}
-                sx={{ color: "text.disabled", flexShrink: 0 }}
-              />
-              <Typography typography="s3" color="text.secondary" noWrap>
-                {currentError.error.type
-                  .replace(/Error$/, "")
-                  .replace(/([a-z])([A-Z])/g, "$1 $2")
-                  .trim()}
-              </Typography>
-            </Stack>
-
-            {!shared && (
-              <Stack
-                direction="row"
-                alignItems="center"
-                gap={0.5}
-                sx={{ flexShrink: 0 }}
-              >
-                {currentIssueIdx >= 0 && (
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    gap={0.25}
-                    sx={{
-                      bgcolor: "background.neutral",
-                      borderRadius: "6px",
-                      px: 0.4,
-                      py: 0.15,
-                    }}
-                  >
-                    <Tooltip title="Previous issue (K)" arrow>
-                      <span>
-                        <IconButton
-                          size="small"
-                          aria-label="Previous issue"
-                          disabled={!prevIssueId}
-                          onClick={goToPrevIssue}
-                          sx={{ p: 0.25 }}
-                        >
-                          <Iconify
-                            icon="solar:alt-arrow-left-linear"
-                            width={14}
-                          />
-                        </IconButton>
-                      </span>
-                    </Tooltip>
-                    <Typography
-                      typography="s3"
-                      color="text.secondary"
-                      sx={{
-                        px: 0.5,
-                        fontVariantNumeric: "tabular-nums",
-                        userSelect: "none",
-                      }}
-                    >
-                      {currentIssueIdx + 1} / {issueIds.length}
-                    </Typography>
-                    <Tooltip title="Next issue (J)" arrow>
-                      <span>
-                        <IconButton
-                          size="small"
-                          aria-label="Next issue"
-                          disabled={!nextIssueId}
-                          onClick={goToNextIssue}
-                          sx={{ p: 0.25 }}
-                        >
-                          <Iconify
-                            icon="solar:alt-arrow-right-linear"
-                            width={14}
-                          />
-                        </IconButton>
-                      </span>
-                    </Tooltip>
-                  </Stack>
+                      <Iconify icon="solar:arrow-left-linear" width={16} />
+                    </IconButton>
+                  </Tooltip>
                 )}
-                <Tooltip title="Keyboard shortcuts (?)" arrow>
-                  <IconButton
-                    id="ef-shortcuts-btn"
-                    size="small"
-                    aria-label="Keyboard shortcuts"
-                    onClick={(e) =>
-                      setShortcutsAnchor((cur) => (cur ? null : e.currentTarget))
+                <Stack
+                  direction="row"
+                  alignItems="baseline"
+                  gap={0.75}
+                  minWidth={0}
+                >
+                  {/* Not a tab stop: the back arrow already goes here. */}
+                  <Typography
+                    component="span"
+                    onClick={
+                      shared
+                        ? undefined
+                        : () => navigate("/dashboard/error-feed")
                     }
                     sx={{
-                      bgcolor: "background.neutral",
-                      p: 0.45,
+                      typography: "s1",
                       color: "text.secondary",
+                      flexShrink: 0,
+                      cursor: shared ? "default" : "pointer",
+                      "&:hover": shared ? {} : { color: "text.primary" },
                     }}
                   >
-                    <Iconify icon="solar:keyboard-linear" width={15} />
-                  </IconButton>
-                </Tooltip>
+                    Error Feed
+                  </Typography>
+                  <Typography
+                    sx={{
+                      typography: "s1",
+                      color: "text.disabled",
+                      flexShrink: 0,
+                    }}
+                  >
+                    /
+                  </Typography>
+                  <Tooltip title={currentError.error.name} arrow>
+                    <Typography
+                      component="h1"
+                      noWrap
+                      sx={{
+                        typography: "m1",
+                        fontWeight: 600,
+                        color: "text.primary",
+                        minWidth: 0,
+                      }}
+                    >
+                      {currentError.error.name}
+                    </Typography>
+                  </Tooltip>
+                </Stack>
               </Stack>
-            )}
-          </Stack>
-
-          {/* Issue title + scannable Project / Users / Traces strip + actions */}
-          <Stack
-            direction="row"
-            alignItems="flex-start"
-            justifyContent="space-between"
-            gap={2}
-          >
-            <Stack gap={0.6} flex={1} minWidth={0}>
-              <Typography
-                typography="m1"
-                fontWeight={600}
-                color="text.primary"
-                title={currentError.error.name}
-                sx={{
-                  lineHeight: 1.35,
-                  overflow: "hidden",
-                  display: "-webkit-box",
-                  WebkitBoxOrient: "vertical",
-                  WebkitLineClamp: 2,
-                  overflowWrap: "anywhere",
-                }}
-              >
-                {currentError.error.name}
-              </Typography>
               <Stack
                 direction="row"
                 alignItems="center"
-                gap={0.85}
+                gap={1}
+                minWidth={0}
                 flexWrap="wrap"
-                sx={{ mt: 0.25 }}
+                sx={{ pl: shared ? 0 : 4 }}
               >
+                <Tooltip arrow title="Error type">
+                  <Chip
+                    size="small"
+                    label={currentError.error.type
+                      .replace(/Error$/, "")
+                      .replace(/([A-Z])/g, " $1")
+                      .trim()}
+                    sx={{ flexShrink: 0 }}
+                  />
+                </Tooltip>
                 {currentError.project && (
                   <Box
                     component={
@@ -737,22 +687,94 @@ export default function ErrorFeedDetailView() {
                   </Typography>
                   <Iconify icon="solar:arrow-right-linear" width={12} />
                 </Box>
+                {/* On the chip's line, not one of its own — the header stays two rows. */}
+                <EscalationReason issue={currentError} inline />
               </Stack>
             </Stack>
 
-            {/* Action buttons */}
             <Stack
               direction="row"
               alignItems="center"
               gap={0.75}
               flexShrink={0}
             >
+              {!shared && currentIssueIdx >= 0 && (
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  gap={0.25}
+                  sx={{
+                    bgcolor: "background.neutral",
+                    borderRadius: "6px",
+                    px: 0.4,
+                    py: 0.15,
+                  }}
+                >
+                  <Tooltip title="Previous issue (K)" arrow>
+                    <span>
+                      <IconButton
+                        size="small"
+                        aria-label="Previous issue"
+                        disabled={!prevIssueId}
+                        onClick={goToPrevIssue}
+                        sx={{ p: 0.25 }}
+                      >
+                        <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                  <Typography
+                    typography="s3"
+                    color="text.secondary"
+                    sx={{
+                      px: 0.5,
+                      fontVariantNumeric: "tabular-nums",
+                      userSelect: "none",
+                    }}
+                  >
+                    {currentIssueIdx + 1} / {issueIds.length}
+                  </Typography>
+                  <Tooltip title="Next issue (J)" arrow>
+                    <span>
+                      <IconButton
+                        size="small"
+                        aria-label="Next issue"
+                        disabled={!nextIssueId}
+                        onClick={goToNextIssue}
+                        sx={{ p: 0.25 }}
+                      >
+                        <Iconify
+                          icon="solar:alt-arrow-right-linear"
+                          width={14}
+                        />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                </Stack>
+              )}
+              {!shared && (
+                <Tooltip title="Keyboard shortcuts (?)" arrow>
+                  <IconButton
+                    id="ef-shortcuts-btn"
+                    size="small"
+                    aria-label="Keyboard shortcuts"
+                    onClick={(e) =>
+                      setShortcutsAnchor((cur) => (cur ? null : e.currentTarget))
+                    }
+                    sx={{ color: "text.secondary" }}
+                  >
+                    <Iconify icon="solar:keyboard-linear" width={16} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {/* Icon-only, to keep the header to two lines. */}
               <Tooltip
                 title={clusterIdCopied ? "Copied" : "Copy cluster ID"}
                 arrow
               >
                 <IconButton
                   size="small"
+                  aria-label={clusterIdCopied ? "Copied" : "Copy cluster ID"}
                   onClick={handleCopyClusterId}
                   sx={{ color: "text.secondary" }}
                 >
@@ -762,7 +784,7 @@ export default function ErrorFeedDetailView() {
                         ? "solar:check-linear"
                         : "solar:copy-linear"
                     }
-                    width={14}
+                    width={16}
                   />
                 </IconButton>
               </Tooltip>
@@ -771,67 +793,58 @@ export default function ErrorFeedDetailView() {
                   <Tooltip title="Share" arrow>
                     <IconButton
                       size="small"
+                      aria-label="Share"
                       onClick={() => setShareDialogOpen(true)}
                       sx={{ color: "text.secondary" }}
                     >
-                      <Iconify icon="solar:share-linear" width={14} />
+                      <Iconify icon="solar:share-linear" width={16} />
                     </IconButton>
                   </Tooltip>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={
-                      <Iconify
-                        icon="solar:download-minimalistic-linear"
-                        width={14}
-                      />
-                    }
-                    endIcon={
-                      <Iconify icon="solar:alt-arrow-down-linear" width={14} />
-                    }
-                    disabled={exportTraces.isPending}
-                    onClick={(e) => setExportAnchor(e.currentTarget)}
-                    aria-haspopup="menu"
-                    sx={{ borderColor: "divider", color: "text.secondary" }}
-                  >
-                    Export
-                  </Button>
+                  <Tooltip title="Export" arrow>
+                    <span>
+                      <IconButton
+                        size="small"
+                        aria-label="Export"
+                        aria-haspopup="menu"
+                        disabled={exportTraces.isPending}
+                        onClick={(e) => setExportAnchor(e.currentTarget)}
+                        sx={{ color: "text.secondary" }}
+                      >
+                        <Iconify
+                          icon="solar:download-minimalistic-linear"
+                          width={16}
+                        />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
                   <Menu
                     anchorEl={exportAnchor}
                     open={Boolean(exportAnchor)}
                     onClose={() => setExportAnchor(null)}
                     anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
                     transformOrigin={{ vertical: "top", horizontal: "right" }}
+                    slotProps={{ paper: { sx: { minWidth: 220, mt: 0.5 } } }}
                   >
-                    <MenuItem
+                    <MenuSectionLabel disabled>Export</MenuSectionLabel>
+                    <ActionItem
+                      icon="solar:document-text-linear"
+                      label="Traces"
+                      note="CSV"
                       disabled={!currentError.trace_count}
                       onClick={() => {
                         setExportAnchor(null);
                         handleExportTraces(currentError.cluster_id);
                       }}
-                    >
-                      <ListItemIcon>
-                        <Iconify icon="solar:document-text-linear" width={16} />
-                      </ListItemIcon>
-                      <ListItemText
-                        primary="Traces"
-                        secondary="CSV · ready to upload as a dataset"
-                      />
-                    </MenuItem>
-                    <MenuItem
+                    />
+                    <ActionItem
+                      icon="solar:clipboard-text-linear"
+                      label="Analysis"
+                      note="Markdown"
                       onClick={() => {
                         setExportAnchor(null);
                         handleExportAnalysis(currentError);
                       }}
-                    >
-                      <ListItemIcon>
-                        <Iconify icon="solar:notes-linear" width={16} />
-                      </ListItemIcon>
-                      <ListItemText
-                        primary="Analysis"
-                        secondary="Markdown · cause, suggested change, pattern, traces"
-                      />
-                    </MenuItem>
+                    />
                   </Menu>
                   <Button
                     size="small"
@@ -859,78 +872,71 @@ export default function ErrorFeedDetailView() {
                   >
                     {currentError.status === "resolved" ? "Reopen" : "Resolve"}
                   </Button>
-                  <IssueEpochAction
-                    clusterId={currentError.cluster_id}
-                    projectId={currentError.project_id}
-                    onOpenDrawer={() => setEpochOpen(true)}
-                  />
-                  <IconButton
-                    size="small"
-                    aria-label="More issue actions"
-                    onClick={(e) => setActionsAnchor(e.currentTarget)}
-                    sx={{
-                      bgcolor: "background.neutral",
-                      color: "text.secondary",
-                    }}
-                  >
-                    <Iconify icon="solar:menu-dots-bold" width={16} />
-                  </IconButton>
+                  <Tooltip title="More actions" arrow>
+                    <IconButton
+                      size="small"
+                      aria-label="More actions"
+                      aria-haspopup="menu"
+                      onClick={(e) => setMoreAnchor(e.currentTarget)}
+                      sx={{ color: "text.secondary" }}
+                    >
+                      <Iconify icon="solar:menu-dots-bold" width={18} />
+                    </IconButton>
+                  </Tooltip>
                   <Menu
-                    anchorEl={actionsAnchor}
-                    open={Boolean(actionsAnchor)}
-                    onClose={() => setActionsAnchor(null)}
-                    PaperProps={{
-                      sx: {
-                        borderRadius: "8px",
-                        minWidth: 185,
-                        mt: 0.5,
-                      },
-                    }}
+                    anchorEl={moreAnchor}
+                    open={Boolean(moreAnchor)}
+                    onClose={() => setMoreAnchor(null)}
+                    anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                    transformOrigin={{ vertical: "top", horizontal: "right" }}
+                    slotProps={{ paper: { sx: { minWidth: 220, mt: 0.5 } } }}
                   >
-                    <MenuItem
-                      disabled={currentError.status === "acknowledged"}
+                    <MenuSectionLabel disabled>Status</MenuSectionLabel>
+                    {[
+                      [
+                        "acknowledged",
+                        "Acknowledge",
+                        "solar:check-circle-linear",
+                      ],
+                      [
+                        "for_review",
+                        "Move to review",
+                        "solar:eye-closed-linear",
+                      ],
+                      ["escalating", "Mark escalating", "solar:graph-up-linear"],
+                    ].map(([status, label, icon]) => (
+                      <ActionItem
+                        key={status}
+                        icon={icon}
+                        label={label}
+                        disabled={updateIssue.isPending}
+                        onClick={() => {
+                          setMoreAnchor(null);
+                          updateIssue.mutate({
+                            clusterId: currentError.cluster_id,
+                            status,
+                          });
+                        }}
+                      />
+                    ))}
+                    <MenuSectionLabel disabled>Linear</MenuSectionLabel>
+                    <ActionItem
+                      icon="solar:add-square-linear"
+                      label="Create Linear issue"
                       onClick={() => {
-                        setActionsAnchor(null);
-                        updateIssue.mutate({
-                          clusterId: currentError.cluster_id,
-                          status: "acknowledged",
-                        });
-                      }}
-                    >
-                      <ListItemIcon>
-                        <Iconify icon="solar:check-circle-linear" width={16} />
-                      </ListItemIcon>
-                      <ListItemText primary="Acknowledge" />
-                    </MenuItem>
-                    <MenuItem
-                      disabled={currentError.status === "escalating"}
-                      onClick={() => {
-                        setActionsAnchor(null);
-                        updateIssue.mutate({
-                          clusterId: currentError.cluster_id,
-                          status: "escalating",
-                        });
-                      }}
-                    >
-                      <ListItemIcon>
-                        <Iconify icon="solar:graph-up-linear" width={16} />
-                      </ListItemIcon>
-                      <ListItemText primary="Mark escalating" />
-                    </MenuItem>
-                    <Divider />
-                    <MenuItem
-                      onClick={() => {
-                        setActionsAnchor(null);
+                        setMoreAnchor(null);
                         setLinearPickerOpen(true);
                       }}
-                    >
-                      <ListItemIcon>
-                        <Iconify icon="solar:add-square-linear" width={16} />
-                      </ListItemIcon>
-                      <ListItemText primary="Create Linear issue" />
-                    </MenuItem>
+                    />
                   </Menu>
                 </>
+              )}
+              {!shared && currentError.status !== "reopened" && (
+                <IssueEpochAction
+                  clusterId={currentError.cluster_id}
+                  projectId={currentError.project_id}
+                  onOpenDrawer={() => setEpochOpen(true)}
+                />
               )}
             </Stack>
           </Stack>
@@ -940,9 +946,15 @@ export default function ErrorFeedDetailView() {
           <IssueEpochStrip
             clusterId={currentError.cluster_id}
             projectId={currentError.project_id}
+            projectName={currentError.project || currentError.project_name}
             onRunAgain={() => setEpochOpen(true)}
           />
         )}
+        <ReopenedBanner
+          issue={currentError}
+          readOnly={Boolean(shared)}
+          onFixAgain={shared ? undefined : () => setEpochOpen(true)}
+        />
 
         {/* ── Tab bar ── */}
         <Box
@@ -1105,6 +1117,7 @@ export default function ErrorFeedDetailView() {
             clusterId={currentError.cluster_id}
             projectId={currentError.project_id}
             issueTitle={currentError.error?.name}
+            traceCount={currentError.trace_count}
           />
         </>
       )}

@@ -1,5 +1,6 @@
-"""Deleting a project stops its Instant eval and Insights work and removes the
-trace text they copied (excerpts, unit readings, report results)."""
+"""Deleting a project stops its Instant eval and Insights work. Their rows are
+kept behind a soft-deleted parent (eval task, Insights run), so no read path
+serves them; the report results that quote the copied trace text are cleared."""
 
 import uuid
 from unittest import mock
@@ -91,16 +92,19 @@ def _delete(project):
     return pause
 
 
-def test_instant_eval_copies_are_removed_and_the_run_cancelled(observe_project):
+def test_instant_eval_rows_are_kept_behind_their_deleted_task(observe_project):
     task, run = _instant_run(observe_project)
 
     _delete(observe_project)
 
-    assert not InstantEvalRow.objects.filter(task_id=task.id).exists()
-    assert not InstantEvalAnswer.objects.filter(task_id=task.id).exists()
+    # Nothing is removed permanently: the rows stay, reachable only through
+    # their task, which is soft-deleted and so hidden from every read path.
+    assert InstantEvalRow.objects.filter(task_id=task.id).count() == 1
+    assert InstantEvalAnswer.objects.filter(task_id=task.id).count() == 1
     run.refresh_from_db()
     assert run.cancelled_at is not None
     assert EvalTask.all_objects.get(id=task.id).deleted is True
+    assert not EvalTask.objects.filter(id=task.id).exists()
 
 
 def test_an_active_instant_run_is_paused_after_commit(
@@ -134,10 +138,17 @@ def test_insights_reports_lose_their_copied_text(observe_project):
 
     _delete(observe_project)
 
-    assert not InsightUnit.objects.filter(run__in=[run, earlier]).exists()
+    # The units are kept behind their soft-deleted runs; the report results
+    # that quote them are cleared outright.
+    assert InsightUnit.objects.filter(run__in=[run, earlier]).count() == 2
+    assert not InsightUnit.objects.filter(
+        run__in=[run, earlier], run__deleted=False
+    ).exists()
     for report in InsightRun._base_manager.filter(id__in=[run.id, earlier.id]):
         assert report.deleted is True
         assert report.result == {}
+        assert report.settings == {}
+        assert report.progress == {}
         assert report.status == "completed"
     assert InsightConfig._base_manager.get(id=config.id).deleted is True
     assert not InsightRun.objects.filter(project=observe_project).exists()

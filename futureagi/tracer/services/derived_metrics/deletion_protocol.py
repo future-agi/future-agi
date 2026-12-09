@@ -68,6 +68,17 @@ if TYPE_CHECKING:
 _lock_budget: ContextVar["ProjectLease | None"] = ContextVar(
     "metric_lifecycle_lock_budget", default=None
 )
+# PostgreSQL rejects a lock_timeout above INT_MAX milliseconds (about 24.8 days).
+_PG_MAX_LOCK_TIMEOUT_MS = 2_147_483_647
+
+
+def bounded_lock_timeout_ms(milliseconds: int) -> int:
+    """A lock_timeout PostgreSQL accepts: at least 1 ms (0 would disable the
+    timeout) and at most INT_MAX ms. Real leases stay far below the cap; a
+    lease read on another clock must not turn every guarded statement into an
+    invalid-parameter error.
+    """
+    return min(_PG_MAX_LOCK_TIMEOUT_MS, max(1, milliseconds))
 
 
 @contextmanager
@@ -95,7 +106,7 @@ def _budgeted_row_lock(execute, sql, params, many, context):
         or (statement.startswith("SELECT ") and "FOR UPDATE" in statement)
     ):
         return execute(sql, params, many, context)
-    milliseconds = max(1, int(lease.remaining_seconds() * 1000))
+    milliseconds = bounded_lock_timeout_ms(int(lease.remaining_seconds() * 1000))
     db = context["connection"]
     try:
         with transaction.atomic(using=db.alias):
@@ -667,6 +678,14 @@ def unreachable_closed_attempts(project_id, *, now, grace, limit=100):
         )
 
 
+def _parent_delete_payload(org, project, using):
+    # The collector removes refresh state even when it has no definitions or
+    # runs. Preserve this observation while the graph is still locked and live.
+    from tracer.services.derived_metrics.erasure_install import has_control_markers
+
+    return {"metric_state_present": has_control_markers(org, project, using=using)}
+
+
 def _before_delete(sender, instance, using, **kwargs):
     """Collector-safe signal; model instances may already have deferred fields."""
     if sender is DerivedMetricRun:
@@ -710,7 +729,11 @@ def _before_delete(sender, instance, using, **kwargs):
     elif sender._meta.label_lower == "tracer.project":
         metric = instance
         scope = "project"
-        payload = {}
+        payload = {
+            "store_payload": _parent_delete_payload(
+                instance.organization_id, instance.id, using
+            )
+        }
     else:
         # Project cascades supply the per-project locks and durable jobs; this
         # extra org intent also covers an organization with no remaining project.
@@ -719,6 +742,7 @@ def _before_delete(sender, instance, using, **kwargs):
             scope="organization",
             using=using,
             deletion_key=f"organization:{instance.id}",
+            store_payload=_parent_delete_payload(instance.id, None, using),
         )
         return
     project_id = metric.id if scope == "project" else metric.project_id

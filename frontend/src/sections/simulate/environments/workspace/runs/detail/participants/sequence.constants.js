@@ -1,5 +1,5 @@
 export const SEQUENCE_COPY = {
-  caller: "Caller",
+  caller: "User",
   coordinator: "Coordinator",
   worker: "Participant",
   workerNotDeclared: "Participant · not declared",

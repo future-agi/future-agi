@@ -102,6 +102,13 @@ def storage(monkeypatch):
     return fake
 
 
+def _recorded(contract: dict) -> dict:
+    """A run contract as a save records it now: stamped with the revision of the reading that wrote it."""
+    from simulate.selectors.environment_documents import RUN_CONTRACT_VERSION
+
+    return {"run_contract": contract, "run_contract_version": RUN_CONTRACT_VERSION}
+
+
 def _built(contract=AUTHORED, sealed=SEALED, **extra) -> bytes:
     """A build's archive: the authored contract at the root, and the bundle it sealed with ``sealed``."""
     files = {"environment-bundle/contract.json": json.dumps(sealed)} if sealed else {}
@@ -475,7 +482,10 @@ class TestVersionRecordedBeforeItsSealedContract:
             user, workspace, "rc-faults", monkeypatch
         )
         HarnessEnvironmentVersion._base_manager.filter(id=version.id).update(
-            documents={**version.documents, "run_contract": SEALED}
+            documents={
+                **version.documents,
+                **_recorded({**SEALED, "one_liner": "sealed"}),
+            }
         )
         self._bundle(environment, version, storage)
 
@@ -488,8 +498,8 @@ class TestVersionRecordedBeforeItsSealedContract:
                 type(environment).no_workspace_objects.filter(id=environment.id)
             )
         ).get()
-        assert listed.version_contract == SEALED
-        assert environment_row(listed)["tools_count"] == len(TOOLS)
+        row = environment_row(listed)
+        assert (row["description"], row["tools_count"]) == ("sealed", len(TOOLS))
 
     def test_the_scenarios_page_and_a_draft_write_judge_faults_on_the_sealed_contract(
         self, user, workspace, monkeypatch, auth_client
@@ -717,10 +727,13 @@ class TestVersionRecordedBeforeItsSealedContract:
         sealed = {one["tool"]: one for one in SEALED["tool_entrypoints"]}
         assert entries == {**sealed, "get_order": changed}
         blocked, statuses = self._through_the_views(auth_client, environment)
-        # get_order now reaches the returns ledger itself, so the ledger is an API this test cannot stand in for: every
-        # tool that uses it reads Unsupported, as the production-only rule says of a shared dependency.
-        assert blocked == sorted(TOOLS)
-        assert set(statuses.values()) == {"unsupported"}
+        # get_order now reaches the returns ledger itself, so it reads Unsupported; the tools the agent's own tools
+        # service still serves stay as built, though they share the ledger with it.
+        assert blocked == ["get_order"]
+        assert statuses == {
+            **{one["tool"]: one["status"] for one in tool_status(SEALED)},
+            "get_order": "unsupported",
+        }
 
     def test_a_build_that_amends_a_tool_keeps_its_own_entry_for_that_tool(
         self, user, workspace, monkeypatch
@@ -784,10 +797,9 @@ class TestVersionRecordedBeforeItsSealedContract:
         HarnessEnvironmentVersion._base_manager.filter(id=saved.id).update(
             documents={
                 "contract": moved,
-                "run_contract": {
-                    **moved,
-                    "tool_entrypoints": AUTHORED["tool_entrypoints"],
-                },
+                **_recorded(
+                    {**moved, "tool_entrypoints": AUTHORED["tool_entrypoints"]}
+                ),
             }
         )
         saved.refresh_from_db()
@@ -875,8 +887,8 @@ class TestVersionRecordedBeforeItsSealedContract:
 
         blocked, _ = self._through_the_views(auth_client, environment)
 
-        # get_order now reaches the shared ledger itself, so every tool on it is held, as on dev.
-        assert blocked == sorted(TOOLS)
+        # get_order now reaches the shared ledger itself, so it alone is held; the served tools stay as built.
+        assert blocked == ["get_order"]
 
     def test_a_seal_that_writes_out_a_default_the_author_left_out_still_reaches_the_tools_as_built(
         self, user, workspace, monkeypatch, auth_client
@@ -1099,11 +1111,78 @@ class TestVersionRecordedBeforeItsSealedContract:
         assert production_only(version_contract(environment, parent)) == []
         # A recorded run contract stops the walk where it is.
         HarnessEnvironmentVersion._base_manager.filter(id=parent.parent_id).update(
-            documents={"contract": AUTHORED, "run_contract": SEALED}
+            documents={"contract": AUTHORED, **_recorded(SEALED)}
         )
         with CaptureQueriesContext(connection) as queries:
             assert production_only(version_contract(environment, parent)) == []
         assert len(queries) < 10
+
+    def test_a_run_contract_an_earlier_reading_recorded_is_never_trusted_over_the_build_s_seal(
+        self, user, workspace, monkeypatch
+    ):
+        """As on a stack that ran an earlier build of this code: the first build sealed the four tools behind the
+        tools service, a chat save kept the author's entries and recorded them imported with no revision stamp. The
+        save is read through its ancestry to the build's seal; only a record this reading stamped stops the walk."""
+        from simulate.selectors.environment_documents import version_contract
+
+        environment, version, storage = self._version(
+            user, workspace, "rc-stale-record", monkeypatch
+        )
+        self._bundle(environment, version, storage)
+        saved = HarnessEnvironmentVersion._base_manager.create(
+            job=environment,
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            status="active",
+            origin="chat",
+            version_number=version.version_number + 1,
+            hash="sha256:" + "5" * 64,
+            parent=version,
+            archive_size=0,
+            documents={"contract": AUTHORED, "run_contract": AUTHORED},
+        )
+
+        unstamped = version_contract(environment, saved)
+        HarnessEnvironmentVersion._base_manager.filter(id=saved.id).update(
+            documents={"contract": AUTHORED, **_recorded(AUTHORED)}
+        )
+        saved.refresh_from_db()
+
+        assert production_only(unstamped) == []
+        assert (
+            recorded_contract(saved.documents)["tool_entrypoints"][0]["mode"]
+            == "import"
+        )
+        assert sorted(production_only(version_contract(environment, saved))) == sorted(
+            TOOLS
+        )
+
+    def test_the_list_reads_a_recorded_run_contract_only_when_this_reading_stamped_it(
+        self, user, workspace, monkeypatch
+    ):
+        from simulate.models import HostedHarnessJob
+        from simulate.services.harness_environment import (
+            environment_row,
+            with_version_contract,
+        )
+
+        environment, version, _ = self._version(
+            user, workspace, "rc-list-stamp", monkeypatch
+        )
+        authored = {**AUTHORED, "one_liner": "authored"}
+        sealed = {**SEALED, "one_liner": "sealed"}
+
+        def listed(documents):
+            HarnessEnvironmentVersion._base_manager.filter(id=version.id).update(
+                documents=documents
+            )
+            row = with_version_contract(
+                HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
+            ).get()
+            return environment_row(row)["description"]
+
+        assert listed({"contract": authored, "run_contract": sealed}) == "authored"
+        assert listed({"contract": authored, **_recorded(sealed)}) == "sealed"
 
 
 def test_a_builder_save_that_seals_the_authored_entries_again_runs_as_the_first_build(
@@ -1374,7 +1453,7 @@ class TestARecordedRunContractStopsTheWalkAtAReseal:
                 hash=f"sha256:{number:064d}",
                 parent=parent,
                 archive_size=0,
-                documents={"contract": AUTHORED, "run_contract": SEALED},
+                documents={"contract": AUTHORED, **_recorded(SEALED)},
             )
             versions.append(parent)
         HarnessAssembledBundle._base_manager.bulk_create(

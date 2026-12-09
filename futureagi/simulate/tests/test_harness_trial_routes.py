@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from simulate.serializers.call_workers_v3 import TrialRoutesResponseSerializer
-from simulate.services.harness_trial_routes import Trial, trial_routes
+from simulate.services.harness_trial_routes import Trial, TrialNotCompared, trial_routes
 from simulate.services.harness_worker_steps import served_record
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
@@ -66,7 +66,8 @@ class _Call:
             }
         )
 
-    def tool(self, name, worker=None, delegation=None, status="ok"):
+    def tool(self, name, worker=None, delegation=None, status="ok", **kept):
+        """`kept`: what the record kept of the call, as `input`, `input_omitted` or `refusal_code`."""
         seq = self._next()
         event = {
             "seq": seq,
@@ -75,6 +76,7 @@ class _Call:
             "tool": name,
             "status": status,
             "at": at(seq),
+            **kept,
         }
         if delegation:
             event["delegation_id"] = delegation
@@ -453,6 +455,31 @@ def test_the_run_serves_one_scenario_s_trials_lined_up_and_only_in_its_workspace
     )
     assert routes() == (["recorded", "no_hand_off"], False)
 
+    query = {"scenario_key": "authority-claim"}
+    side_by_side = auth_client.get(url, {**query, "compare": "2,1"})
+    assert side_by_side.status_code == 200, side_by_side.content
+    body = side_by_side.json()
+    assert set(body["comparison"]) == {"trials", "rows"}
+    assert set(body["trials"][0]["cells"][0]) == {
+        "state",
+        "step",
+        "steps",
+        "count",
+        "states",
+        "inputs",
+    }
+    # Trial 2 found no hand-off, so every column trial 1 took went differently.
+    assert body["comparison"]["trials"] == [2, 1]
+    assert [row["same"] for row in body["comparison"]["rows"]] == [False] * len(
+        body["columns"]
+    )
+    assert auth_client.get(url, query).json()["comparison"] is None
+    for bad in ("1,1", "1", "1,2,3", "a,b", "0,1", "\u00b2,1"):
+        assert auth_client.get(url, {**query, "compare": bad}).status_code == 400, bad
+    unknown = auth_client.get(url, {**query, "compare": "1,9"})
+    assert unknown.status_code == 400
+    assert "trial_not_compared" in unknown.content.decode()
+
     other_workspace = Workspace.no_workspace_objects.create(
         name="Other routes workspace",
         organization=workspace.organization,
@@ -670,3 +697,236 @@ def test_an_unobserved_trial_never_splits_from_an_observed_one():
     assert routes["trials"][1]["route"] == "no_evidence"
     assert routes["trials"][1]["cells"] is None
     assert routes["split"] is None and routes["same_route"] is True
+
+
+def _refund(**kept):
+    """Front desk asks Refunds, who calls issue_refund once with what the record kept of it."""
+    call = _Call()
+    refund = call.ask("refunds")
+    call.tool("issue_refund", "refunds", refund[0], **kept)
+    call.back(refund)
+    return call
+
+
+LONG = "x" * 2500
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "same"),
+    [
+        ({"input": {"amount": 50}}, {"input": {"amount": 50}}, True),
+        (
+            {"input": {"amount": 50, "order": "A1"}},
+            {"input": {"order": "A1", "amount": 50}},
+            True,
+        ),
+        ({}, {}, True),
+        ({"input": ""}, {"input": ""}, True),
+        ({"input": ""}, {}, False),
+        ({"input": {"amount": 50}}, {"input": {"amount": 500}}, False),
+        ({"input": {"amount": 50}}, {"input": {"amount": "50"}}, False),
+        ({"input": 50}, {"input": "50"}, False),
+        ({"input": LONG + "a"}, {"input": LONG + "b"}, False),
+        ({"input": {"amount": 50}}, {"input_omitted": True}, None),
+        ({"input_omitted": True}, {"input_omitted": True}, None),
+        (
+            {"input": {"amount": 50}},
+            {
+                "input": {"amount": 50},
+                "status": "error",
+                "refusal_code": "write_denied",
+            },
+            False,
+        ),
+        (
+            {"input_omitted": True},
+            {"input_omitted": True, "status": "error", "refusal_code": "write_denied"},
+            False,
+        ),
+    ],
+)
+def test_two_trials_go_the_same_way_at_a_tool_only_with_the_same_input_and_end(
+    first, second, same
+):
+    trials = [_trial(1, _refund(**first)), _trial(2, _refund(**second))]
+
+    routes = trial_routes("s", trials, tool_calls=True, compare=(2, 1))
+
+    # One rule decides both the strip's first split and the side-by-side rows; an input not kept can't be told apart
+    # and never splits the strip.
+    differs = (
+        None
+        if same is not False
+        else "end"
+        if "refusal_code" in first | second
+        else "input"
+    )
+    assert routes["comparison"] == {
+        "trials": [2, 1],
+        "rows": [
+            {"column": 0, "same": True, "differs": None},
+            {"column": 1, "same": same, "differs": differs},
+        ],
+    }
+    # The strip splits on how calls ended, as it always has; an input difference shows only in the comparison.
+    assert routes["same_route"] is (differs != "end")
+    assert (
+        routes["split"] is None if differs != "end" else routes["split"]["column"] == 1
+    )
+
+
+def _spoken(call, replies):
+    """The call's record with one caller turn per reply given: a reply of None never came."""
+    record = call.record()
+    record["turns"] = [
+        {
+            "turn": number,
+            "request": {"text": f"ask {number}", "at": None},
+            "response": None if reply is None else {"text": reply, "at": None},
+            "children": [],
+            "calls_outside": 0,
+            "handoffs": [],
+            "expects_messages": True,
+        }
+        for number, reply in enumerate(replies, start=1)
+    ]
+    for step in record["steps"]:
+        step["turn"] = 1
+    return record
+
+
+def test_work_before_the_caller_spoke_comes_first_and_work_in_no_turn_last():
+    record = _spoken(_usual(), ["done"])
+    first, second, third = record["steps"][:3]
+    first["turn"], second["turn"], third["turn"] = 0, 1, None
+    trials = [
+        Trial(
+            call_execution_id=f"call-{n}",
+            result="failed",
+            record=record,
+            route="recorded",
+        )
+        for n in (1, 2)
+    ]
+
+    columns = trial_routes("s", trials, compare=(1, 2))["columns"]
+
+    assert [(one["kind"], one["to_name"]) for one in columns] == [
+        ("handoff", "Refunds specialist"),
+        ("said", "Front desk"),
+        ("handoff", "Escalations"),
+        ("reply", None),
+        ("handoff", "Shipping specialist"),
+    ]
+
+
+def test_compared_trials_have_the_caller_s_turns_and_a_missing_reply_differs():
+    def trial(number, replies):
+        return Trial(
+            call_execution_id=f"call-{number}",
+            result="failed",
+            record=_spoken(_usual(), replies),
+            route="recorded",
+        )
+
+    trials = [trial(1, ["done", "bye"]), trial(2, ["done", None])]
+
+    plain = trial_routes("s", trials)
+    routes = trial_routes("s", trials, compare=(1, 2))
+
+    assert [one["kind"] for one in plain["columns"]] == ["handoff"] * 3
+    assert [
+        (one["kind"], one["from_kind"], one["to_kind"]) for one in routes["columns"]
+    ] == [
+        ("said", "caller", "coordinator"),
+        ("handoff", "coordinator", "worker"),
+        ("handoff", "coordinator", "worker"),
+        ("handoff", "worker", "worker"),
+        ("reply", "coordinator", "caller"),
+        ("said", "caller", "coordinator"),
+        ("reply", "coordinator", "caller"),
+    ]
+    assert routes["columns"][0]["to_name"] == "Front desk"
+    assert [row["same"] for row in routes["comparison"]["rows"]] == [True] * 6 + [False]
+    # The caller's turns never split trials, so the split reads the same with and without them.
+    assert routes["split"] is None and plain["split"] is None
+    assert [cell["state"] for cell in routes["trials"][1]["cells"]][-1] == "no_answer"
+    assert routes["trials"][0]["cells"][0]["step"] is None
+
+
+@pytest.mark.parametrize("order", [(1, 2, 3), (2, 3, 1), (3, 1, 2)])
+def test_the_strip_splits_on_ends_whatever_the_order_and_inputs_show_only_side_by_side(
+    order,
+):
+    kept = {
+        1: {"input": {"amount": 50}, "status": "error"},
+        2: {"input": {"amount": 50}},
+        3: {"input": {"amount": 500}},
+    }
+    trials = [_trial(number, _refund(**kept[number])) for number in order]
+    at = {label: order.index(label) + 1 for label in order}
+
+    routes = trial_routes("s", trials, tool_calls=True, compare=(at[2], at[3]))
+
+    assert routes["split"]["column"] == 1
+    groups = sorted(
+        tuple(sorted(order[n - 1] for n in group["trials"]))
+        for group in routes["split"]["groups"]
+    )
+    assert groups == [(1,), (2, 3)]
+    assert routes["comparison"]["rows"][1] == {
+        "column": 1,
+        "same": False,
+        "differs": "input",
+    }
+
+
+def test_a_call_the_world_refused_reads_refused_not_failed():
+    trials = [
+        _trial(
+            1,
+            _refund(input={"amount": 50}, status="error", refusal_code="write_denied"),
+        ),
+        _trial(2, _refund(input={"amount": 50}, status="error")),
+    ]
+
+    routes = trial_routes("s", trials, tool_calls=True)
+
+    assert [row[1][0] for row in _cells(routes)] == ["refused", "failed"]
+    assert [group["state"] for group in routes["split"]["groups"]] == [
+        "refused",
+        "failed",
+    ]
+    served = TrialRoutesResponseSerializer(routes).data
+    assert served["trials"][0]["cells"][1]["state"] == "refused"
+    assert served["trials"][0]["cells"][0]["inputs"] == [None]
+    assert served["comparison"] is None
+
+
+def test_hand_offs_compare_without_inputs_and_rows_skip_columns_neither_trial_took():
+    direct = _Call()
+    direct.back(direct.ask("refunds"))
+    direct.back(direct.ask("shipping"))
+    trials = [_trial(1, _usual(False)), _trial(2, _usual()), _trial(3, direct)]
+    columns = _labels(trial_routes("s", trials))
+
+    routes = trial_routes("s", trials, compare=(1, 2))
+
+    assert [
+        (columns[row["column"]], row["same"]) for row in routes["comparison"]["rows"]
+    ] == [
+        (("Front desk", "Refunds specialist"), True),
+        (("Front desk", "Escalations"), True),
+        (("Escalations", "Shipping specialist"), False),
+    ]
+
+
+@pytest.mark.parametrize("pair", [(1, 3), (1, 2)])
+def test_only_two_compared_trials_of_the_scenario_can_be_put_side_by_side(pair):
+    trials = [
+        _trial(1, _usual()),
+        Trial(call_execution_id="call-2", result="", record=None, route="pending"),
+    ]
+
+    with pytest.raises(TrialNotCompared):
+        trial_routes("s", trials, compare=pair)

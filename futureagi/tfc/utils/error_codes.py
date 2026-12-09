@@ -104,6 +104,9 @@ err_dict = {
     "FILTER_VALUE_INVENTORY_TOO_BROAD": [
         "Too many values to browse exactly. Enter a more specific search."
     ],
+    "FILTER_VALUES_UNAVAILABLE": [
+        "Filter values are temporarily unavailable. Please retry."
+    ],
     "DATASET_LIMIT_CHECK_FAILED": [
         "Could not verify your plan's dataset limit. Please try again in a moment."
     ],
@@ -859,7 +862,6 @@ err_dict = {
     "MEMBER_ALREADY_ACTIVE": ["Cannot Update Role of Active User."],
     "ROLE_NOT_MENTIONED": ["Please mention the updated role of the user."],
     "USER_CANNOT_CHANGE_ROLE": ["You cannot change your own role."],
-    "MEMBER_NOT_IN_ORG": ["User not found in the organization."],
     "UNABLE_TO_UPDATE_ROLE": ["Unable to update role. Please try again."],
     "FAILED_TO_RUN_EVAL": ["Unable to run evaluation. Please try again."],
     "ERROR_AUDIO_UPLOAD": ["Audio upload failed. Try again."],
@@ -1094,6 +1096,7 @@ err_dict = {
     "LAST_OWNER_DEMOTE": ["Cannot demote the last owner of the organization."],
     "LAST_OWNER_REMOVE": ["Cannot remove the last owner of the organization."],
     "CANNOT_INVITE_SELF": ["You cannot invite yourself."],
+    "CANNOT_INVITE_ADDRESS": ["This email address cannot be invited."],
     "ALREADY_ORG_MEMBER": ["is already an active member of this organization."],
     "CANNOT_REMOVE_SELF": ["You cannot remove yourself."],
     "CANNOT_REACTIVATE_SELF": ["You cannot reactivate yourself."],

@@ -27,6 +27,8 @@ from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.tests._ch_seed import (
+    _ensure_ch_eval_logger_table,
+    _get_ch_client,
     seed_ch_span,
     seed_ch_spans,
     seed_ch_trace_sessions,
@@ -61,6 +63,32 @@ def pytest_collection_modifyitems(config, items):
             modules[path] = is_metrics_suite_module(path.resolve())
         if modules[path]:
             item.add_marker(pytest.mark.metrics)
+
+
+@pytest.fixture(autouse=True)
+def _metric_schema_installed(monkeypatch):
+    """Scenario fixtures create only the ClickHouse tables they read, so the
+    deployment readiness probe would refuse them. test_metric_schema_install
+    resets this to exercise the probe itself."""
+    from tracer.services.derived_metrics import schema_install
+
+    monkeypatch.setattr(schema_install._cache, "installed", True)
+
+
+@pytest.fixture
+def _debug_failures_readable(monkeypatch):
+    """Lets a one- or two-call run past Debug failures' minimum-calls-and-a-failure
+    rule, for modules that test the job mechanics on such runs. A module opts in
+    with ``pytest.mark.usefixtures``; test_simulation_investigation_rule.py and
+    simulate/tests/test_debug_analysis_refusals.py read the rule for real."""
+    from tracer.services import simulation_investigation
+
+    monkeypatch.setattr(
+        simulation_investigation,
+        "connected_call_count",
+        lambda _: simulation_investigation.MIN_CONNECTED_CALLS,
+    )
+    monkeypatch.setattr(simulation_investigation, "failing_call_count", lambda _: 1)
 
 
 @pytest.fixture(autouse=True)
@@ -121,6 +149,21 @@ def retained_metrics_source_policy(workspace, monkeypatch):
         defaults={"value_int": 900},
     )
     return policy
+
+
+@pytest.fixture(scope="module")
+def ch_eval_logger_table():
+    """Create the legacy CDC ``tracer_eval_logger`` table if it is absent.
+
+    The v2 schema apply does not create it, but ``CH25_EVAL_LOGGER_TABLE``
+    defaults to it. Request this fixture instead of relying on an earlier test
+    to have created it. Module scope re-checks after a test drops the table.
+    """
+    client = _get_ch_client()
+    try:
+        _ensure_ch_eval_logger_table(client)
+    finally:
+        client.close()
 
 
 @pytest.fixture

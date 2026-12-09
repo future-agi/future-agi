@@ -986,6 +986,23 @@ wheels = [
 ]
 
 [[package]]
+name = "chdb"
+version = "3.7.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pandas" },
+    { name = "pyarrow" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bd/a5/d83bfd989e5819944cf2f238e4d5150669a8aad1c013a1f34af38af17fb2/chdb-3.7.2-cp38-abi3-macosx_10_15_x86_64.whl", hash = "sha256:2cc22753ae4b042d091d810e2de60cb8badfd6ae9829109406b24bab75bbcb6b", size = 97945158, upload-time = "2025-11-13T02:40:20.009Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/97/460dea74d213d8e5bd831e0b7ab4cf1872b977373f674b8aa3135b1e1093/chdb-3.7.2-cp38-abi3-macosx_11_0_arm64.whl", hash = "sha256:baaf88db434196b1db900c1747f6e47c0cde0c175cd3a3aaba7a8770bb56ddb2", size = 87499449, upload-time = "2025-11-12T13:25:20.29Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/86/c5b8cf8319c9fce0b54e339becf2bd6886cd19784797f29b601d5e8817c1/chdb-3.7.2-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:605f121162b55bb3944af07c56a6f2290110b8f298c888047457c70105a0667b", size = 122954587, upload-time = "2025-11-12T10:08:56.069Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/05/8ee5fcbebd3ea6fba18265b688f028e6c758115af0be276b22144e34f9bd/chdb-3.7.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c119f0830c12438a4e4b60b8370859ba50992e8b1b01a8c681e1c57eeb2dc82d", size = 178830227, upload-time = "2025-11-12T10:11:50.237Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/ff/f7485d5ceec2223032a588abde6815f486d7f164da1f3f716bb342eda2d5/chdb-3.7.2-cp38-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:9eb9ad98e0449a63c52d2296785fbb22d2ae8bd94846244179316a8f15581711", size = 145043926, upload-time = "2025-11-12T11:19:01.152Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/56/f5561b8f10ec5c6638fa288efe0ae48021af3ff7dff8d915517aa5238247/chdb-3.7.2-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:2b8e2f45f0d856130de90d0908dec06581d49c794faf95528733f47883f7f050", size = 187017848, upload-time = "2025-11-12T10:13:19.818Z" },
+]
+
+[[package]]
 name = "chevron"
 version = "0.14.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1396,7 +1413,6 @@ dependencies = [
     { name = "lz4" },
     { name = "mcp" },
     { name = "minio" },
-    { name = "mixpanel" },
     { name = "multidict" },
     { name = "nltk" },
     { name = "numpy" },
@@ -1554,6 +1570,7 @@ voice = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "chdb", marker = "sys_platform == 'darwin' or sys_platform == 'linux'" },
     { name = "en-core-web-sm" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -1635,7 +1652,6 @@ requires-dist = [
     { name = "lz4", specifier = "==4.4.5" },
     { name = "mcp", specifier = ">=1.28.1,<2" },
     { name = "minio" },
-    { name = "mixpanel" },
     { name = "multidict", specifier = ">=6.7.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.8.0" },
     { name = "nltk", specifier = ">=3.10.4" },
@@ -1739,6 +1755,7 @@ provides-extras = ["sandbox", "billing", "ops", "gcp", "langchain", "localizer",
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "chdb", marker = "sys_platform == 'darwin' or sys_platform == 'linux'", specifier = "==3.7.2" },
     { name = "en-core-web-sm", url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" },
     { name = "pytest", specifier = ">=8.4.1" },
     { name = "pytest-asyncio", specifier = ">=0.21.0" },
@@ -4691,21 +4708,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/40/df/6dfc6540f96a74125a11653cce717603fd5b7d0001a8e847b3e54e72d238/minio-7.2.20.tar.gz", hash = "sha256:95898b7a023fbbfde375985aa77e2cd6a0762268db79cf886f002a9ea8e68598", size = 136113, upload-time = "2025-11-27T00:37:15.569Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3e/9a/b697530a882588a84db616580f2ba5d1d515c815e11c30d219145afeec87/minio-7.2.20-py3-none-any.whl", hash = "sha256:eb33dd2fb80e04c3726a76b13241c6be3c4c46f8d81e1d58e757786f6501897e", size = 93751, upload-time = "2025-11-27T00:37:13.993Z" },
-]
-
-[[package]]
-name = "mixpanel"
-version = "5.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "asgiref" },
-    { name = "httpx" },
-    { name = "pydantic" },
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/2c/1e/d2a733cb35b380942e0f1791427d23afa1bc1c37b8ce7089b2c691176d0f/mixpanel-5.0.0.tar.gz", hash = "sha256:ef78b7b36150fbf24796972bf44871515c6d1381a69be683eb26a65d44b84bb5", size = 21083, upload-time = "2025-11-04T22:10:23.502Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/cd/05/248580e987b203c24e4cce53f5e5d60ea749550af5c756c770196d549f96/mixpanel-5.0.0-py3-none-any.whl", hash = "sha256:5c5fee75a304bd2940828a08a31f74fae7f02d5fe81914a851ed87e8884096ec", size = 23848, upload-time = "2025-11-04T22:10:22.233Z" },
 ]
 
 [[package]]

@@ -28,6 +28,7 @@ class FoundAgentSerializer(serializers.Serializer):
     evidence = serializers.ListField(child=serializers.CharField(), read_only=True)
     env_names = serializers.ListField(child=serializers.CharField(), read_only=True)
     estimates = FoundAgentEstimatesSerializer(read_only=True)
+    connected_agent_id = serializers.UUIDField(read_only=True, allow_null=True)
 
 
 class AgentScanErrorSerializer(serializers.Serializer):
@@ -64,6 +65,17 @@ class AgentConnectResponseSerializer(serializers.Serializer):
     agent_id = serializers.UUIDField(read_only=True)
     version_id = serializers.UUIDField(read_only=True)
     exists = serializers.BooleanField(read_only=True)
+
+
+class ConnectedAgentResponseSerializer(serializers.Serializer):
+    """The connected agent an environment build would run on, with the names of the
+    keys it holds as references; nothing when there is none."""
+
+    agent_id = serializers.UUIDField(read_only=True, allow_null=True)
+    agent_name = serializers.CharField(read_only=True, allow_null=True)
+    secret_refs = serializers.DictField(
+        child=serializers.DictField(child=serializers.CharField()), read_only=True
+    )
 
 
 class AgentConnectAvailabilityResponseSerializer(serializers.Serializer):

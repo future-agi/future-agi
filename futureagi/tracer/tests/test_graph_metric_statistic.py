@@ -303,13 +303,24 @@ def _session_graph(config, *, filters=(), analytics=None):
 
 
 class TestSessionGraphEnvelopes:
-    def test_rollup_tokens(self, monkeypatch):
+    def test_rollup_error_rate(self, monkeypatch):
         monkeypatch.setattr(
             session_graph,
             "_fetch_rollup_system_metric_graph",
             lambda **call: _complete(call["metric_id"]),
         )
+        response = _session_graph({"type": "SYSTEM_METRIC", "id": "error_rate"})
+        assert response["metric_statistic"] == "percentage"
+
+    def test_unfiltered_tokens_is_an_exact_snapshot(self, monkeypatch):
+        # Session sum metrics never read the rollup's sum states.
+        monkeypatch.setattr(
+            session_graph,
+            "read_or_schedule_exact_snapshot",
+            lambda namespace, identity, **call: call["pending_payload"],
+        )
         response = _session_graph({"type": "SYSTEM_METRIC", "id": "tokens"})
+        assert response["query_status"] == "pending"
         assert response["metric_statistic"] == "sum"
 
     def test_unfiltered_latency_is_an_exact_snapshot(self, monkeypatch):
@@ -327,11 +338,11 @@ class TestSessionGraphEnvelopes:
 
     def test_rollup_degraded_without_read_policy(self):
         response = _session_graph(
-            {"type": "SYSTEM_METRIC", "id": "tokens"},
+            {"type": "SYSTEM_METRIC", "id": "session_count"},
             analytics=_NoReadPolicyAnalytics(),
         )
         assert response["query_status"] == "degraded"
-        assert response["metric_statistic"] == "sum"
+        assert response["metric_statistic"] == "count"
 
     @pytest.mark.parametrize(
         ("metric_id", "expected"),
@@ -605,7 +616,9 @@ class TestResponseContract:
         )
         definitions = json.loads(swagger_path.read_text())["definitions"]
         observe = definitions["ObserveGraphDataResult"]["properties"]
-        assert observe["metric_statistic"]["enum"] == list(METRIC_STATISTIC_CHOICES)
+        # Skill-version cohorts publish exact root p95; ordinary Observe and
+        # the project chart bundle retain their existing mean-latency contract.
+        assert observe["metric_statistic"]["enum"] == [*METRIC_STATISTIC_CHOICES, "p95"]
         project = definitions["ProjectGraphDataResult"]["properties"]
         assert project["system_metric_statistics"]["additionalProperties"][
             "enum"

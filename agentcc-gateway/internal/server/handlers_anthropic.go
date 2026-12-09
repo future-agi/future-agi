@@ -116,6 +116,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
 			rc.SetMetadata("model_alias", rc.Model)
 			rc.Model = resolved
 			model = resolved
@@ -273,6 +274,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
 		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
 		if resolved != rc.Model {
+			rc.RequestedModel = rc.Model
 			rc.SetMetadata("model_alias", rc.Model)
 			rc.Model = resolved
 			model = resolved
@@ -397,7 +399,8 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 // because that is what the cost plugin prices from; it carries usage only, not
 // a translation of the response.
 func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
-	inputTokens, outputTokens := anthropicfmt.ExtractUsage(respBody)
+	u := anthropicfmt.ExtractUsage(respBody)
+	inputTokens, outputTokens := u.PromptTokens, u.CompletionTokens
 	if inputTokens > 0 {
 		rc.Metadata["input_tokens"] = strconv.Itoa(inputTokens)
 	}
@@ -416,11 +419,7 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 	}
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
-		Usage: &models.Usage{
-			PromptTokens:     inputTokens,
-			CompletionTokens: outputTokens,
-			TotalTokens:      inputTokens + outputTokens,
-		},
+		Usage: u,
 	}
 }
 
@@ -529,7 +528,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	events := streaming.NewEventReader(stream)
 	for {
 		ev, readErr := events.Next()
-		usage.Write(ev.Raw)
+		if ev.Name == "message_start" || ev.Name == "message_delta" || ev.Name == "" {
+			usage.Observe(ev.Data())
+		}
 		if ev.Name == "content_block_delta" {
 			streamed.addEvent(ev.Data())
 		}
@@ -583,11 +584,14 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
-	inputTokens, outputTokens, ok := usage.Usage()
-	if streamed > 0 && !usage.Finished() {
-		outputTokens = estimatedStreamUsage(rc, inputTokens, streamed).CompletionTokens
+	u, ok := usage.Usage()
+	if (ok || streamed > 0) && !usage.Finished() {
+		u.CompletionTokens = estimatedTokens(int(streamed))
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+		rc.Metadata[usageEstimatedKey] = "true"
 		ok = true
 	}
+	inputTokens, outputTokens := u.PromptTokens, u.CompletionTokens
 	if !ok {
 		// Leave rc.Response nil so the cost plugin skips it — a gap is honest
 		// where a zero is not.
@@ -605,11 +609,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 	}
 	rc.Response = &models.ChatCompletionResponse{
 		Model: model,
-		Usage: &models.Usage{
-			PromptTokens:     inputTokens,
-			CompletionTokens: outputTokens,
-			TotalTokens:      inputTokens + outputTokens,
-		},
+		Usage: u,
 	}
 }
 
@@ -631,7 +631,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 
 	var canonicalResp *models.ChatCompletionResponse
 	err := h.processTextInspection(ctx, rc, "messages.create", func(ctx context.Context, rc *models.RequestContext) error {
-		noteResponsesRouteDrops(w, rc, provider, canonicalReq)
+		noteRouteDrops(w, rc, provider, canonicalReq)
 		var callErr error
 		canonicalResp, callErr = provider.ChatCompletion(ctx, canonicalReq)
 		if callErr != nil {
@@ -758,7 +758,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		// Do not commit a 200/SSE response until the upstream has actually
 		// produced a chunk. Vertex can terminate before its first chunk (for
 		// example, an unexpected EOF), which must remain a retryable HTTP error.
-		noteResponsesRouteDrops(w, rc, provider, canonicalReq)
+		noteRouteDrops(w, rc, provider, canonicalReq)
 		for attempt := 0; attempt < 2; attempt++ {
 			rawChunkCh, errCh = provider.StreamChatCompletion(streamCtx, canonicalReq)
 			if rawChunkCh == nil {
@@ -931,7 +931,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("translator stream error", "request_id", rc.RequestID, "error", err)
+				slog.Warn("translator stream error", "request_id", rc.RequestID, models.ErrorTypeAttr(err))
 				// The translator reports on errs first, then queues its own
 				// error event. Forward what it queued, or the client never
 				// learns why the stream ended.
@@ -954,7 +954,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", err)
+				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
 				if apiErr := streamEndError(ctx, err); apiErr != nil {
 					writeAnthropicStreamError(w, flusher, rc, apiErr)
 				}
@@ -1012,27 +1012,54 @@ func takeToolNameMapping(req *models.ChatCompletionRequest) map[string]string {
 // streamUsage is what a finished stream reported about itself, and how much
 // output it carried.
 type streamUsage struct {
-	usage *models.Usage
-	model string
-	chars streamedChars
+	usage, provisional *models.Usage
+	model              string
+	chars              streamedChars
+}
+
+func (s *streamUsage) observe(chunk models.StreamChunk) {
+	s.chars.addChunk(chunk)
+	s.observeCounts(chunk)
+	if chunk.Model != "" {
+		s.model = chunk.Model
+	}
+}
+
+func (s *streamUsage) observeCounts(chunk models.StreamChunk) {
+	if chunk.ProvisionalUsage != nil {
+		s.provisional = chunk.ProvisionalUsage
+	}
+	if chunk.Usage != nil {
+		s.usage = chunk.Usage
+	}
+}
+
+func (s *streamUsage) accounted(rc *models.RequestContext) *models.Usage {
+	if s.usage != nil {
+		return s.usage
+	}
+	if s.provisional != nil {
+		u := *s.provisional
+		if u.PromptTokens == 0 {
+			u.PromptTokens = chatPromptTokens(rc.Request)
+		}
+		u.CompletionTokens = estimatedTokens(int(s.chars))
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+		rc.Metadata[usageEstimatedKey] = "true"
+		return &u
+	}
+	if s.chars > 0 {
+		return estimatedStreamUsage(rc, chatPromptTokens(rc.Request), s.chars)
+	}
+	return nil
 }
 
 // teeStreamUsage passes chunks through untouched, keeping the last usage and
 // model. The result travels on a channel so reading it after the drain loop is
 // ordered against the goroutine that wrote it.
-func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan models.StreamChunk, <-chan streamUsage) {
-	out := make(chan models.StreamChunk)
+func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk, initial ...models.StreamChunk) (<-chan models.StreamChunk, <-chan streamUsage) {
+	out := make(chan models.StreamChunk, len(initial))
 	done := make(chan streamUsage, 1)
-
-	record := func(seen *streamUsage, chunk models.StreamChunk) {
-		seen.chars.addChunk(chunk)
-		if chunk.Usage != nil {
-			seen.usage = chunk.Usage
-		}
-		if chunk.Model != "" {
-			seen.model = chunk.Model
-		}
-	}
 
 	go func() {
 		var seen streamUsage
@@ -1041,8 +1068,13 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 			close(done)
 			close(out)
 		}()
+		// The first chunk may already have been read to check stream startup.
+		for _, chunk := range initial {
+			seen.observe(chunk)
+			out <- chunk // Buffered for exactly these initial chunks.
+		}
 		for chunk := range in {
-			record(&seen, chunk)
+			seen.observe(chunk)
 			select {
 			case out <- chunk:
 			case <-ctx.Done():
@@ -1052,7 +1084,7 @@ func teeStreamUsage(ctx context.Context, in <-chan models.StreamChunk) (<-chan m
 				// and the provider stream. Keep draining so the counts still
 				// arrive, just stop forwarding.
 				for c := range in {
-					record(&seen, c)
+					seen.observe(c)
 				}
 				return
 			}
@@ -1089,9 +1121,7 @@ func applyCanonicalStreamUsage(rc *models.RequestContext, usageCh <-chan streamU
 	if seen.model != "" {
 		rc.ResolvedModel = seen.model
 	}
-	if seen.usage == nil && seen.chars > 0 {
-		seen.usage = estimatedStreamUsage(rc, chatPromptTokens(rc.Request), seen.chars)
-	}
+	seen.usage = seen.accounted(rc)
 	if seen.usage == nil {
 		return
 	}
@@ -1131,35 +1161,18 @@ func setUsageResponse(rc *models.RequestContext, promptTokens, completionTokens 
 	}
 }
 
-// noteResponsesRouteDrops adds what provider's Responses route drops from a
-// translated request to the drops the route reports (x-agentcc-translation-drops
-// and the log's translation_drops). It runs in the provider call, after the
-// pre-plugins, so a request a policy changed or refused reports only what its
-// final form loses.
-func noteResponsesRouteDrops(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) {
-	rc.ResponsesCarriage = responsesCarriage(provider, req)
-	setResponsesRouteDrops(w, rc, responsesRouteDrops(provider, req))
-}
-
-// noteChatResponsesRouteDrops records what provider's Responses route drops
-// from any chat request: each as <name>_unsupported in the log's translation_drops
-// and the x-agentcc-translation-drops header, the gateway's notes channel. It
-// runs per provider attempt, so a failover attempt never keeps another's.
-func noteChatResponsesRouteDrops(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) {
-	rc.ResponsesCarriage = responsesCarriage(provider, req)
-	drops := responsesRouteDrops(provider, req)
-	names := make([]string, len(drops))
-	for i, drop := range drops {
-		names[i] = drop + "_unsupported"
+// noteRouteDrops rebuilds the serving attempt's notes after routing and pre-plugins.
+// A fallback must not inherit warnings or a cache marker from a prior attempt.
+func noteRouteDrops(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, req *models.ChatCompletionRequest) {
+	var drops []string
+	rc.ChatRoute = ""
+	if p, ok := provider.(interface {
+		ChatRouteDrops(*models.ChatCompletionRequest) (models.ChatRoute, []string)
+	}); ok {
+		rc.ChatRoute, drops = p.ChatRouteDrops(req)
 	}
-	setResponsesRouteDrops(w, rc, names)
-}
-
-// Rebuild per attempt from trusted translator notes, never from headers or
-// arbitrary metadata. A nil writer supports async/scheduled request logs;
-// their admission response precedes execution and cannot report future drops.
-func setResponsesRouteDrops(w http.ResponseWriter, rc *models.RequestContext, extra []string) {
-	joined := rc.SetResponsesRouteDrops(extra)
+	joined := rc.SetRouteDrops(models.RouteNotes(req, drops))
+	// Async/scheduled requests have no response writer at dispatch time.
 	if w == nil {
 		return
 	}
@@ -1168,26 +1181,4 @@ func setResponsesRouteDrops(w http.ResponseWriter, rc *models.RequestContext, ex
 		return
 	}
 	w.Header().Set("x-agentcc-translation-drops", joined)
-}
-
-// responsesCarriage reports whether provider sends req over its Responses
-// route. The response cache stores this with the response, so a hit can name
-// what that route omits from the request the cached answer is served to.
-func responsesCarriage(provider providers.Provider, req *models.ChatCompletionRequest) bool {
-	rp, ok := provider.(interface {
-		ChatNeedsResponses(*models.ChatCompletionRequest) bool
-	})
-	return ok && rp.ChatNeedsResponses(req)
-}
-
-// responsesRouteDrops names what provider's Responses route will omit;
-// nil for any other provider, route or invalid conversion.
-func responsesRouteDrops(provider providers.Provider, req *models.ChatCompletionRequest) []string {
-	rp, ok := provider.(interface {
-		ResponsesDrops(*models.ChatCompletionRequest) []string
-	})
-	if !ok {
-		return nil
-	}
-	return rp.ResponsesDrops(req)
 }

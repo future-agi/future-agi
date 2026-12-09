@@ -813,3 +813,15 @@ export const getReasoningFormValues = (reasoningConfig, savedValues) => {
     showReasoningProcess: savedValues?.showReasoningProcess ?? true,
   };
 };
+
+// The sample dataset's Run Prompt column comes preselected with the built-in
+// gpt-4o-mini, so ask for an OpenAI key before running it when none is
+// configured. The seeded column saves no provider, so a missing provider
+// counts as built-in. A custom model with the same name under another
+// provider brings its own credentials and needs no OpenAI key.
+export const needsOpenAiKey = (config, apiKeysStatus) => {
+  if (config?.model !== "gpt-4o-mini") return false;
+  const provider = config?.run_prompt_config?.providers;
+  if (provider && provider !== "openai") return false;
+  return !apiKeysStatus?.find((key) => key.provider === "openai")?.hasKey;
+};

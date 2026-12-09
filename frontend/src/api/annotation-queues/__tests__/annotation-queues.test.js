@@ -22,6 +22,7 @@ import {
   useCreateDiscussionComment,
   useDeleteDiscussionComment,
   useGetOrCreateDefaultQueue,
+  useEditableQueueLabels,
   useAddLabelToQueue,
   useRemoveLabelFromQueue,
   useAnnotateDetail,
@@ -846,6 +847,42 @@ describe("Annotation Queues API", () => {
         },
       },
     };
+
+    it.each(["add", "remove"])(
+      "keeps a successful %s in the editable labels when the refresh fails",
+      async (action) => {
+        const client = createTestQueryClient();
+        const queueId = "queue-1";
+        const other = { id: "other", name: "Off-page label" };
+        const label = { id: "label-1", name: "Review" };
+        const adding = action === "add";
+        client.setQueryData(
+          annotationQueueKeys.editableLabels(queueId),
+          adding ? [other] : [other, label],
+        );
+        axios.post.mockResolvedValueOnce({
+          data: { result: adding ? { label } : { removed: true } },
+        });
+        axios.get.mockRejectedValueOnce(new Error("Queue detail unavailable"));
+        const { result } = renderHook(
+          () => ({
+            labels: useEditableQueueLabels(queueId),
+            add: useAddLabelToQueue(),
+            remove: useRemoveLabelFromQueue(),
+          }),
+          { wrapper: createQueryWrapper(client) },
+        );
+
+        result.current[action].mutate({ queueId, labelId: label.id });
+        await waitFor(() =>
+          expect(result.current[action].isSuccess).toBe(true),
+        );
+        expect(result.current.labels.isRefetchError).toBe(true);
+        expect(result.current.labels.data).toEqual(
+          adding ? [other, label] : [other],
+        );
+      },
+    );
 
     it("sanitizes add-label failures and owns the global error policy", async () => {
       axios.post.mockRejectedValueOnce(infrastructureError);

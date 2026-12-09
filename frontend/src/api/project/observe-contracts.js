@@ -13,18 +13,30 @@ import { z } from "zod";
 // keep all generated metadata validation while accepting the null gaps that
 // the backend and chart renderers explicitly support.
 const nullableGraphPoint = TracerTraceGetGraphMethodsResponse.shape.result.shape.data.element.extend({
-  timestamp: z.string().min(1),
+  timestamp: z.string(),
   value: z.number().nullable(),
   primary_traffic: z.number().nullable().optional(),
 });
+// Validate metric fields even on a point with an empty timestamp; discard
+// only that unplottable point, not its valid siblings, its cohort or the graph.
+const plottablePoints = (point) =>
+  z.array(point)
+    .transform((points) => points.filter((item) => item.timestamp.trim() !== ""));
 // The generated schema closes `metric_statistic` to today's enum. A newer
 // server may name a statistic this tab predates (for example p95); rejecting
 // it would fail the whole graph until a reload. Accept any string: the label
 // logic keys on "mean" for latency and falls back to the plain name otherwise.
 const traceGraphResponse = TracerTraceGetGraphMethodsResponse.extend({
   result: TracerTraceGetGraphMethodsResponse.shape.result.extend({
-    data: z.array(nullableGraphPoint),
+    data: plottablePoints(nullableGraphPoint),
     metric_statistic: z.string().optional(),
+    series: z.array(z.object({
+      version_id: z.string().uuid(),
+      label: z.string(),
+      data: plottablePoints(
+        nullableGraphPoint.extend({ traces: z.number(), incomplete: z.number() }),
+      ),
+    })).optional(),
   }),
 });
 

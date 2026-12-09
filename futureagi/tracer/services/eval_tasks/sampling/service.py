@@ -40,6 +40,7 @@ from tracer.services.eval_tasks.sampling.errors import (
     SamplingReconcileBusy,
 )
 from tracer.services.eval_tasks.sampling.policy import (
+    ATTRIBUTE_SEMANTICS,
     InvalidSamplingPolicy,
     parse_time,
     policy_version,
@@ -147,6 +148,8 @@ def member_metadata(
     member: EvalSamplingMember, policy: dict, version: str, *, frozen_at: datetime
 ) -> dict:
     metadata = _member_metadata(member, policy, version, frozen_at=frozen_at)
+    if ATTRIBUTE_SEMANTICS in policy:
+        metadata[ATTRIBUTE_SEMANTICS] = policy[ATTRIBUTE_SEMANTICS]
     if policy.get("coordination", "independent") != "independent":
         # Results of coordinated policies share one random number per unit,
         # so their inclusion events are dependent across tasks: say so.
@@ -265,6 +268,7 @@ def preview_policy(
     precision = preview_precision(cells)
     return {
         "policy_version": version,
+        ATTRIBUTE_SEMANTICS: policy.get(ATTRIBUTE_SEMANTICS, "legacy"),
         "sampling_unit": policy["sampling_unit"],
         "window": policy["window"],
         "preview_window": query.scan_window,
@@ -692,6 +696,14 @@ def reconcile_policy(
         task.pk, now, require_running=require_running
     )
     try:
+        logger.info(
+            "sampling.attribute_semantics",
+            extra={
+                "task_id": str(task.pk),
+                "cohort_id": str(cohort.pk),
+                ATTRIBUTE_SEMANTICS: policy.get(ATTRIBUTE_SEMANTICS, "legacy"),
+            },
+        )
         if policy["mode"] == "closed" and not cohort.complete:
             _freeze_closed(task, policy, version, cohort, fence)
         with fence.write() as locked:

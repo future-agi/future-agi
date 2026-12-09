@@ -1,12 +1,14 @@
 import uuid
 
 from django.contrib.postgres.fields import ArrayField
-from django.db import models
+from django.db import models, transaction
 
 from accounts.models import Organization
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from tfc.utils.base_model import BaseModel
 from tracer.models.observability_provider import ObservabilityProvider
+
+_UNSET_WORKSPACE = object()
 
 
 class AgentDefinitionAuthenticationChoices(models.TextChoices):
@@ -229,6 +231,7 @@ class AgentDefinition(BaseModel):
         """Get the currently active version of this agent"""
         return self.versions.filter(id=id).first()
 
+    @transaction.atomic
     def create_version(
         self,
         description,
@@ -236,19 +239,49 @@ class AgentDefinition(BaseModel):
         release_notes=None,
         status="draft",
         version_number=None,
+        *,
+        organization_id=None,
+        workspace=_UNSET_WORKSPACE,
     ):
-        """Create a new version of this agent"""
-        from .agent_version import AgentVersion
+        """Create a version of this definition, re-fetched under its lock.
 
-        # Create a new version
+        The request's workspace filter must not hide it (a job or another
+        workspace may create the version). A caller that passes an organization
+        or workspace gets the version only inside that scope; one that passes
+        neither already holds this definition, as before.
+        """
+        from simulate.models.agent_version import AgentVersion
+        from simulate.services.voice_binding import workspace_scope_q
+
+        definitions = (
+            AgentDefinition.no_workspace_objects.using("default")
+            .select_for_update(of=("self",))
+            .filter(pk=self.pk)
+        )
+        if organization_id is not None:
+            definitions = definitions.filter(organization_id=organization_id)
+        if workspace is not _UNSET_WORKSPACE:
+            scope_org = organization_id or self.organization_id
+            definitions = definitions.filter(workspace_scope_q(workspace, scope_org))
+        definition = definitions.first()
+        if definition is None:
+            raise AgentDefinition.DoesNotExist
+        if version_number is None:
+            # Numbered over every row of the locked agent, in any workspace, so a
+            # caller outside the agent's workspace cannot reuse a taken number.
+            numbers = AgentVersion._base_manager.using("default").filter(
+                agent_definition_id=definition.pk
+            )
+            top = numbers.aggregate(top=models.Max("version_number"))["top"]
+            version_number = (top or 0) + 1
         version = AgentVersion.objects.create(
-            agent_definition=self,
-            organization=self.organization,
+            agent_definition=definition,
+            organization=definition.organization,
             commit_message=commit_message,
             description=description,
             release_notes=release_notes,
             status=status,
-            workspace=self.workspace,
+            workspace=definition.workspace,
             version_number=version_number,
         )
 
@@ -257,6 +290,33 @@ class AgentDefinition(BaseModel):
     def get_version_history(self):
         """Get all versions of this agent ordered by version number"""
         return self.versions.order_by("-version_number")
+
+
+class AgentEpochConstraint(models.Model):
+    """Per-agent rules every Epoch reads and may only narrow, never widen.
+
+    Stored out of line from ``AgentDefinition`` because
+    ``simulate_agent_definition`` is replicated to ClickHouse while Epoch
+    constraints are Django control-plane state only. Absence of a row means
+    safe defaults (Prompt and Tools only, model locked, no protected paths).
+    """
+
+    agent_definition = models.OneToOneField(
+        AgentDefinition,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="epoch_constraints_record",
+    )
+    constraints = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "simulate_agent_epoch_constraint"
+        verbose_name = "Agent Epoch Constraint"
+        verbose_name_plural = "Agent Epoch Constraints"
+
+    def __str__(self) -> str:
+        return f"Epoch constraints for {self.agent_definition_id}"
 
 
 class ProviderCredentials(BaseModel):

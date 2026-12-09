@@ -86,7 +86,12 @@ def kpis(call, auth_client):
             f"/simulate/test-executions/{call.test_execution_id}/kpis/"
         )
         assert response.status_code == 200
-        return response.json()
+        data = response.json()
+        # The failing count follows the evals (a failed eval fails the call), so
+        # it differs between these reads by design. Its own tests are in
+        # test_optimiser_analysis_refusals.py.
+        data.pop("failing_calls")
+        return data
 
     return get
 
@@ -233,13 +238,17 @@ def test_noncolliding_keys_values_and_null_behavior(bind, kpis):
         bind(3, "Mood", "choices", "warm", choices=("Warm", "Cold")),
         bind(4, "Unscored", "score", None),
         bind(5, "Empty", "choices", None, choices=("Yes", "No")),
+        bind(6, "Gate", "Pass/Fail", None),
+        bind(7, "Strict", "Pass/Fail", "Failed"),
     ) == {
         **system,
         "avg_accuracy": 80,
         "avg_rank": 3,
         "mood": {"Warm": 1, "Cold": 0, "choices": ["Warm", "Cold"]},
-        "avg_unscored": 0,
+        "avg_unscored": None,
         "empty": {"Yes": 0, "No": 0, "choices": ["Yes", "No"]},
+        "avg_gate": None,
+        "avg_strict": 0,
     }
 
 
@@ -330,4 +339,6 @@ def test_responses_without_projection_collisions_are_unchanged(
         response = auth_client.get(url)
         # Compared byte for byte with the same run on the previous revision.
         _save_payload(f"{name}.bytes", response.content)
-        assert response.json() == data == system | evals
+        raw = response.json()
+        raw.pop("failing_calls")  # As the kpis fixture does.
+        assert raw == data == system | evals

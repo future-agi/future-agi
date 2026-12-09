@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -10,6 +12,8 @@ from simulate.serializers.harness_job import (
     HarnessJobInfoSerializer,
     HarnessPreflightSerializer,
 )
+from simulate.serializers.harness_release import HarnessReleaseAgentRequestSerializer
+from simulate.services.harness_releases import adaptation_payload
 from simulate.tests.test_hosted_harness_parallelism import _create_data
 from tfc.utils.serializer_fields import JsonValueField
 
@@ -88,6 +92,59 @@ def test_metadata_values_are_open_json_in_the_generated_contract(definition):
     assert values["x-json-value"] is True
 
 
+# What the scenario screens read: open objects carry any JSON value, and a change's `affects` is its scenario keys or
+# `all`, so the generated types match what the server sends.
+OPEN_OBJECTS = [
+    ("HarnessEnvironmentWorld", "runtime"),
+    ("HarnessEnvironmentScenario", "fixture"),
+    ("HarnessEnvironmentScenario", "persona"),
+    ("HarnessEnvironmentSettings", "source"),
+    ("HarnessEnvironmentSettings", "runtime"),
+    ("HarnessEnvironmentSettings", "security"),
+    ("HarnessEnvironmentSettings", "artifacts"),
+]
+
+
+@pytest.mark.parametrize(("definition", "field"), OPEN_OBJECTS)
+def test_the_scenario_screens_open_objects_carry_any_json_value(definition, field):
+    values = _swagger_definitions()[definition]["properties"][field][
+        "additionalProperties"
+    ]
+
+    assert values["x-json-value"] is True
+
+
+@pytest.mark.parametrize("field", ["patch", "sources"])
+def test_a_review_change_s_patch_and_sources_carry_any_json_value(field):
+    items = _swagger_definitions()["HarnessReviewChange"]["properties"][field]["items"]
+
+    assert items["additionalProperties"]["x-json-value"] is True
+
+
+def test_a_review_change_affects_its_scenario_keys_or_all():
+    from simulate.serializers.harness_environment import HarnessReviewChangeSerializer
+
+    field = HarnessReviewChangeSerializer().fields["affects"]
+
+    affects = _swagger_definitions()["HarnessReviewChange"]["properties"]["affects"]
+
+    assert affects["x-string-or-array"] is True
+    assert field.to_representation(["refund"]) == ["refund"]
+    assert field.to_representation("all") == "all"
+
+
+def test_the_run_warning_declares_the_scenarios_it_names():
+    keys = _swagger_definitions()["HarnessRunWarning"]["properties"]["scenario_keys"]
+
+    assert keys["type"] == "array" and keys["items"]["type"] == "string"
+
+
+def test_a_readiness_fix_can_open_the_agent_s_versions():
+    category = _swagger_definitions()["HarnessCapabilityFix"]["properties"]["category"]
+
+    assert "agent_version" in category["enum"]
+
+
 def _source_errors(source):
     data = _create_data(parallelism=1)
     data["source"] = {**data["source"], **source}
@@ -132,3 +189,56 @@ def test_subfolder_refuses_an_unsafe_path(settings, subfolder):
     settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
 
     assert "subfolder" in _source_errors({**_GITHUB, "subfolder": subfolder})
+
+
+def test_release_adaptation_reuses_write_only_hosted_credentials():
+    organization = SimpleNamespace(id=uuid4())
+    world = SimpleNamespace(
+        parent_id=None, digest="world", name="Order support", object_key="world.tar.gz"
+    )
+    suite = SimpleNamespace(
+        id=uuid4(),
+        organization_id=organization.id,
+        environment=world,
+        personas=[{}],
+        digest="suite",
+        name="Order scenarios",
+        object_key="suite.tar.gz",
+    )
+    version = SimpleNamespace(
+        id=uuid4(),
+        organization_id=organization.id,
+        agent_definition=SimpleNamespace(agent_type="voice"),
+        agent_definition_id=uuid4(),
+        configuration_snapshot={},
+    )
+    credential = "release-credential-fixture"
+    serializer = HarnessReleaseAgentRequestSerializer(
+        data={
+            "suite_id": str(suite.id),
+            "agent_version_id": str(version.id),
+            "agent": {
+                "connector": "vapi",
+                "mode": "provider_import",
+                "config": {"assistant_id": "order-agent"},
+            },
+            "credential_values": {"VAPI_API_KEY": credential},
+            "name": "Order release",
+            "idempotency_key": "use-release",
+        },
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert credential not in json.dumps(serializer.data, default=str)
+    data = serializer.validated_data
+    job = adaptation_payload(
+        organization,
+        suite=suite,
+        agent=data["agent"],
+        agent_version=version,
+        name=data["name"],
+        secret_values=data["credential_values"],
+    )
+    assert job.pop("credential_values") == {"VAPI_API_KEY": credential}
+    assert "VAPI_API_KEY" in job["agent"]["secret_refs"]
+    assert credential not in json.dumps(job)

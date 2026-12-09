@@ -13,14 +13,20 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { paths } from "src/routes/paths";
 import PlatformLogo from "src/sections/simulate/environments/components/PlatformLogo";
 import { PLATFORM_LOGOS } from "src/sections/simulate/environments/components/platformLogos";
-import { sourceLabel } from "../connectedAgentLabels";
+import { isProviderSource, sourceLabel } from "../connectedAgentLabels";
 import AddVersionDialog from "./AddVersionDialog";
 import SyncAgentDialog from "./SyncAgentDialog";
 import UploadVersionDialog from "./UploadVersionDialog";
 import { newVersionAction } from "./newVersionAction";
 import AgentMoreMenu from "./AgentMoreMenu";
 import { LineSkeleton, Pill } from "./bits";
-import { MONO, ago, syncTooltip, syncedText } from "./format";
+import {
+  MONO,
+  ago,
+  effectiveSourceCheckedAt,
+  syncTooltip,
+  syncedText,
+} from "./format";
 
 const SOURCE_ICONS = {
   github: "simple-icons:github",
@@ -71,10 +77,11 @@ function NewVersionButton({ agent }) {
       {
         onSuccess: (data) => {
           const label = data.version.version_name_display;
+          const current = isProviderSource(agent.source)
+            ? `${label} already matches what's on ${sourceLabel(agent.source)}`
+            : `${label} is already at the latest commit`;
           enqueueSnackbar(
-            data.up_to_date
-              ? `${label} is already at the latest commit`
-              : `${label} created; it is being checked`,
+            data.up_to_date ? current : `${label} created; it is being checked`,
             { variant: data.up_to_date ? "info" : "success" },
           );
         },
@@ -164,22 +171,20 @@ export default function AgentDetailHeader({
 }) {
   const navigate = useNavigate();
   const isCode = agent.agentKind === "source";
-  const { source, managedBy } = agent;
+  const { source, managedBy, managedByEnvironment } = agent;
   const openManager = () =>
     navigate(paths.dashboard.simulate.environments.detail(managedBy.id));
   const where = isCode
-    ? source
-      ? sourceLabel(source)
-      : null
-    : agent.assistantId;
+    ? null
+    : agent.assistantId ||
+      agent.contactNumber ||
+      agent.livekitAgentName ||
+      agent.livekitUrl ||
+      null;
   const envs = environmentsText(agent.environmentCount);
   const pieces = [
     where && (
-      <Box
-        component="span"
-        key="where"
-        sx={isCode ? undefined : { fontFamily: MONO }}
-      >
+      <Box component="span" key="where" sx={{ fontFamily: MONO }}>
         {where}
       </Box>
     ),
@@ -187,7 +192,7 @@ export default function AgentDetailHeader({
     source === "github" && agent.sourceCheckIntervalSeconds > 0 && (
       <SyncedAt
         key="synced"
-        checkedAt={agent.sourceCheckedAt}
+        checkedAt={effectiveSourceCheckedAt(agent)}
         intervalSeconds={agent.sourceCheckIntervalSeconds}
       />
     ),
@@ -210,7 +215,12 @@ export default function AgentDetailHeader({
       ) : (
         envs
       )),
-    managedBy && (
+    managedByEnvironment && !managedBy && (
+      <Box component="span" key="managed" data-testid="agent-managed-by">
+        Managed by an environment
+      </Box>
+    ),
+    managedByEnvironment && managedBy && (
       <Box
         component="span"
         key="managed"

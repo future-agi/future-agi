@@ -22,6 +22,10 @@ from simulate.services.hosted_sandbox import (
     sandbox_provider_name,
     sandbox_runtime_reference,
 )
+from simulate.services.hosted_sandbox.command_env import (
+    PLATFORM_COMMAND_ENV,
+    hosted_command_env,
+)
 from simulate.services.hosted_sandbox.e2b import E2BFilesystem, E2BProcess
 
 
@@ -365,7 +369,10 @@ def test_e2b_process_preserves_exit_code_and_reconnectable_command(monkeypatch):
 
     submitted_command, submitted_options = raw.commands.calls[-1]
     assert secret not in submitted_command
-    assert submitted_options["envs"] == {"PROVIDER_TOKEN": secret}
+    assert submitted_options["envs"] == {
+        "PROVIDER_TOKEN": secret,
+        "ALK_HANDLER_ISOLATION": "namespace",
+    }
 
 
 class _E2BIsolationCommands(_E2BCommands):
@@ -431,7 +438,7 @@ def test_e2b_isolation_grants_only_the_harness_steps(monkeypatch):
     command, options = _session(E2BProcess(raw, "svc-control"), isolate=True)
 
     assert options["user"] == "root"  # only to wrap each step
-    assert options["envs"] == {"PATH": "/usr/bin"}
+    assert options["envs"] == {"PATH": "/usr/bin", "ALK_HANDLER_ISOLATION": "namespace"}
     drops = _drops(command)
     assert [step for _, step in drops] == [
         f"umask 077; {step.command}" for step in _STEPS
@@ -518,6 +525,89 @@ def test_e2b_a_request_without_isolation_never_checks_the_image(monkeypatch):
     assert not any("process-isolation" in sent for sent, _ in raw.commands.calls)
 
 
+@pytest.mark.parametrize("weaker", ["process", "in-process", ""])
+def test_the_platform_s_command_settings_are_applied_last(weaker):
+    asked = {"PATH": "/usr/bin", "ALK_HANDLER_ISOLATION": weaker}
+
+    env = hosted_command_env(asked)
+
+    assert env == {"PATH": "/usr/bin", "ALK_HANDLER_ISOLATION": "namespace"}
+    # The caller's own settings are left as they were.
+    assert asked["ALK_HANDLER_ISOLATION"] == weaker
+    assert hosted_command_env() == {"ALK_HANDLER_ISOLATION": "namespace"}
+    assert hosted_command_env(None) == dict(PLATFORM_COMMAND_ENV)
+    with pytest.raises(TypeError):
+        PLATFORM_COMMAND_ENV["ALK_HANDLER_ISOLATION"] = "process"
+
+
+# A caller can ask for in-process handlers, or clear the setting; neither reaches the SDK.
+_WEAKER = [
+    None,
+    {},
+    {"ALK_HANDLER_ISOLATION": "process"},
+    {"ALK_HANDLER_ISOLATION": "in-process"},
+    {"ALK_HANDLER_ISOLATION": ""},
+]
+
+
+@pytest.mark.parametrize("asked", _WEAKER)
+def test_every_e2b_command_runs_with_handler_isolation(monkeypatch, asked):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=True)
+    process = E2BProcess(raw, "svc-control")
+    env = None if asked is None else {"PATH": "/usr/bin", **asked}
+
+    process.exec("echo output", env=env)
+    process.execute_session_command(
+        "alk-harness", SandboxCommandRequest(command="python -m one", env=env)
+    )
+    process.execute_session_command(
+        "alk-harness",
+        SandboxCommandRequest(command="sleep 60", env=env, run_async=True),
+    )
+    isolated, isolated_options = _session(process, isolate=True)
+    if env is not None:
+        process.execute_session_command(
+            "alk-harness",
+            SandboxCommandRequest(
+                command=_COMMAND, env=env, run_async=True, steps=_STEPS
+            ),
+        )
+
+    assert "setpriv" in isolated and isolated_options["user"] == "root"
+    # exec, a session run in the foreground and one in the background, and an isolated session
+    # (its image check and its root shell).
+    assert len(raw.commands.calls) == (5 if env is None else 7)
+    for _command, options in raw.commands.calls:
+        assert options["envs"]["ALK_HANDLER_ISOLATION"] == "namespace"
+        if env is not None and "PATH" in options["envs"]:
+            assert options["envs"]["PATH"] == "/usr/bin"
+    if env is not None:
+        assert env.get("ALK_HANDLER_ISOLATION") == asked.get("ALK_HANDLER_ISOLATION")
+
+
+def test_e2b_bootstrap_runs_with_handler_isolation(settings, monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    monkeypatch.setattr(_E2BSandboxClass, "sandbox", _E2BSandbox())
+
+    E2BSandboxRuntimeProvider().create(_spec(), timeout=300)
+
+    [(bootstrap, options)] = _E2BSandboxClass.sandbox.commands.calls
+    assert bootstrap.startswith("install -d -o svc-control ")
+    assert options["user"] == "root"
+    assert options["envs"] == {"ALK_HANDLER_ISOLATION": "namespace"}
+    # The template's build is not the kit's build id; the platform passes none of its own.
+    assert "ALK_BUILD_ID" not in options["envs"]
+
+
 def test_e2b_process_fails_when_command_disappears_without_exit_marker(monkeypatch):
     monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
     process = E2BProcess(_E2BSandbox(), "svc-control")
@@ -541,6 +631,38 @@ def test_e2b_reports_a_missing_file_apart_from_a_missing_sandbox(monkeypatch):
 
     raw.files.values["/work/builder-cost.json"] = b"{}"
     assert files.download_file("/work/builder-cost.json") == b"{}"
+
+
+class _E2BReaderGonePartWay:
+    """A stream whose file is reported missing after its first chunk."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def __iter__(self):
+        from e2b import FileNotFoundException
+
+        yield b"{"
+        raise FileNotFoundException("/work/seed-result.json")
+
+
+@pytest.mark.parametrize("when", ["on-open", "part-way"])
+def test_e2b_reports_a_missing_file_from_a_stream_as_missing(monkeypatch, when):
+    """A stream reports a missing file as download_file does, not as a lost sandbox.
+    'on-open' is existing behaviour, kept so it stays covered; 'part-way' is the case
+    a stream read that fails after its first chunk needs."""
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    if when == "part-way":
+        raw.files.read = lambda *_args, **_kwargs: _E2BReaderGonePartWay()
+    files = E2BFilesystem(raw, "svc-control")
+
+    with pytest.raises(SandboxFileNotFoundError) as missing:
+        list(files.download_file_stream("/work/seed-result.json"))
+    assert not isinstance(missing.value, SandboxNotFoundError)
 
 
 def test_e2b_template_capacity_fails_closed(settings):

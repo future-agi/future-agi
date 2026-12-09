@@ -5,8 +5,10 @@ from __future__ import annotations
 import inspect
 import json
 from dataclasses import dataclass
-from typing import Any
-from urllib.parse import quote, urlencode
+from itertools import islice
+from typing import Any, cast
+from urllib.parse import quote, unquote, urlencode
+from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
 from django.urls import Resolver404, get_resolver, resolve
@@ -16,13 +18,17 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.authentication import APIKeyAuthentication, workspace_write_denied
-from mcp_server.generated_registry import GeneratedTool
+from mcp_server.generated_registry import GeneratedTool, registry
+from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
+from mcp_server.usage_helpers import is_redacted_param, redact_params
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    restored_workspace_context,
+    restores_workspace_context,
     set_workspace_context,
     workspace_context,
 )
@@ -60,11 +66,128 @@ def load_urlconf_outside_workspace() -> None:
         set_workspace_context(workspace=saved[0], organization=saved[1], user=saved[2])
 
 
+_NAME_ONLY_VALIDATORS = frozenset(
+    {"required", "additionalProperties", "dependentRequired", "dependencies"}
+)
+
+
+def _argument_error(exc: ValidationError) -> str:
+    path = [str(part) for part in exc.absolute_path]
+    if exc.validator in _NAME_ONLY_VALIDATORS or not (
+        any(is_redacted_param(part) for part in path)
+        or redact_params(exc.instance) != exc.instance
+    ):
+        return str(exc.message)
+    return f"{'.'.join(path) or 'arguments'} failed the {exc.validator} check"
+
+
 class APIExecutionError(RuntimeError):
     def __init__(self, message: str, *, status_code: int = 500, data: Any = None):
         super().__init__(message)
         self.status_code = status_code
+        self.public_message = message if status_code < 500 else "Tool execution failed"
         self.data = data
+
+
+def _verification_read(tool: GeneratedTool) -> str:
+    if tool.name == "amend_environment_scenarios":
+        return "list_harness_scenarios and review_environment_drafts"
+    # Prefer the most specific catalog read on the same resource or collection.
+    reads = (
+        read
+        for read in registry.list_by_groups([tool.group])
+        if read.annotations["readOnlyHint"]
+        and tool.request["path"].startswith(read.request["path"])
+    )
+    read = max(reads, key=lambda item: len(item.request["path"]), default=None)
+    if read and read.name == "list_environment_versions":
+        return f"the versions API (GET {read.request['path']})"
+    return read.name if read else "a matching read-only tool from tools/list"
+
+
+def _receipt_fields(data: dict, *keys: str) -> dict[str, Any]:
+    return {
+        key: value
+        for key in keys
+        if key in data
+        and ((value := data[key]) is None or isinstance(value, str | int | float))
+        and len(str(value)) <= 200
+    }
+
+
+def _receipt_counts(rows: Any) -> dict | None:
+    if not isinstance(rows, list) or not rows:
+        return None
+    counts: dict[str, Any] = {}
+    for row in rows:
+        outcome = row.get("outcome") if isinstance(row, dict) else None
+        if outcome not in ("applied", "queued", "refused"):
+            return None
+        group = counts.setdefault(outcome, {"count": 0, "codes": {}})
+        group["count"] += 1
+        code = row.get("code")
+        if code is not None:
+            codes = group["codes"]
+            if (
+                not isinstance(code, str)
+                or len(code) > 64
+                or (code not in codes and len(codes) >= 16)
+            ):
+                code = "other"
+            codes[code] = codes.get(code, 0) + 1
+    return counts
+
+
+def _oversized_write_receipt(tool: GeneratedTool, result: Any, status: int) -> dict:
+    data = result if isinstance(result, dict) else {}
+    ids = (k for k in data if isinstance(k, str) and len(k) <= 64 and k.endswith("_id"))
+    receipt = _receipt_fields(data, "id", "status", "state", *islice(ids, 8))
+    meta: dict[str, Any] = {"truncated": True, "http_status": status}
+    receipt["_mcp"] = meta
+    counts = _receipt_counts(data.get("receipts"))
+    if counts is not None:
+        receipt["receipt_counts"] = counts
+        if "draft" in data:
+            draft = data["draft"]
+            receipt["draft"] = (
+                _receipt_fields(draft, "id", "revision")
+                if isinstance(draft, dict)
+                else None
+            )
+            meta["target"] = "draft"
+        elif tool.name == "amend_environment_scenarios" and (
+            "applied" in counts or "queued" in counts
+        ):
+            meta["target"] = "environment"
+
+    if status == 202:
+        validation = data.get("validation")
+        if isinstance(validation, dict):
+            receipt["validation"] = _receipt_fields(validation, "state", "job_id")
+        message = "Request accepted; completion is not confirmed."
+    elif counts is not None:
+        message = "Per-change outcomes are summarized by reason code."
+    elif status == 201 and "receipts" not in data:
+        message = "Resource creation succeeded."
+    elif status == 200 and tool.name == "get_prompt_template" and receipt.get("id"):
+        message = "The prompt template was opened."
+    elif (
+        200 <= status < 300
+        and status != 207
+        and "receipts" not in data
+        and tool.name != "amend_environment_scenarios"
+    ):
+        message = "Response exceeded the MCP size limit. Use the API for full content."
+    else:
+        raise APIExecutionError(
+            "Response exceeded the MCP size limit. The write may or may not have "
+            f"applied. Check {_verification_read(tool)} before retrying; use the "
+            "API if the full resource exceeds the MCP limit.",
+            status_code=413,
+            data=receipt,
+        )
+    meta["message"] = message
+    return receipt
 
 
 @dataclass(frozen=True)
@@ -102,10 +225,18 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
-        return await sync_to_async(self.execute_sync, thread_sensitive=True)(
-            tool, arguments, context
-        )
+        # On cancellation, sync_to_async can copy the worker's context back
+        # before execute_sync leaves the view and restores its bindings.
+        with restored_workspace_context(
+            workspace=get_current_workspace(),
+            organization=get_current_organization(),
+            user=get_current_user(),
+        ):
+            return await sync_to_async(self.execute_sync, thread_sensitive=True)(
+                tool, arguments, context
+            )
 
+    @restores_workspace_context
     def execute_sync(
         self,
         tool: GeneratedTool,
@@ -116,7 +247,7 @@ class DjangoAPIExecutor:
             tool.validator.validate(arguments)
         except ValidationError as exc:
             raise APIExecutionError(
-                f"Invalid tool arguments: {exc.message}", status_code=400
+                f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
         parameter_map = tool.request["parameters"]
@@ -137,12 +268,27 @@ class DjangoAPIExecutor:
         if query:
             request_path = f"{path}?{urlencode(query, doseq=True)}"
 
-        request_kwargs = {
+        request_kwargs: dict[str, Any] = {
             "HTTP_X_ORGANIZATION_ID": str(context.organization.id),
             "HTTP_X_WORKSPACE_ID": (
                 str(context.workspace.id) if context.workspace is not None else ""
             ),
         }
+        for name, header in parameter_map.get("headers", {}).items():
+            if arguments.get(name) is not None:
+                request_kwargs["HTTP_" + header.upper().replace("-", "_")] = str(
+                    arguments[name]
+                )
+        try:
+            for name in validate_header_mapping(parameter_map.get("header", [])):
+                if name in arguments:
+                    value = arguments[name]
+                    UUID(value)
+                    request_kwargs["HTTP_" + name.upper().replace("-", "_")] = value
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise APIExecutionError(
+                "Invalid caller header mapping or UUID.", status_code=400
+            ) from exc
         if body:
             request = self._request_factory.generic(
                 method,
@@ -163,13 +309,22 @@ class DjangoAPIExecutor:
             raise APIExecutionError(
                 f"Generated API route no longer resolves: {method} {path}"
             ) from exc
+        # Match encoded segments first, then give the view their original text.
+        # A slash in a value is data, not a separator selecting another route.
+        match.kwargs = {
+            name: unquote(value) if isinstance(value, str) else value
+            for name, value in match.kwargs.items()
+        }
         request.resolver_match = match
         request.mcp_response = True
+        # The tool groups an OAuth token was granted (None for any other credential):
+        # a view reads less for a token that holds only a coding agent's tools.
+        cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
 
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.
         if context.api_key is not None:
-            request.org_api_key = context.api_key
+            cast(Any, request).org_api_key = context.api_key
         try:
             self._require_tenant_access(context)
             authentication = APIKeyAuthentication()
@@ -210,29 +365,7 @@ class DjangoAPIExecutor:
             return bounded_response(result)
         except ResponseTooLargeError as exc:
             if not tool.annotations["readOnlyHint"]:
-                # The API has already committed this write. Preserve its receipt
-                # so clients do not retry a successful mutation after a size error.
-                receipt = {
-                    "_mcp": {
-                        "truncated": True,
-                        "message": (
-                            "The operation succeeded. Its response exceeded the MCP size limit; "
-                            "use the API to retrieve the full resource."
-                        ),
-                    }
-                }
-                if isinstance(result, dict):
-                    for key, value in result.items():
-                        if (
-                            (key == "id" or key.endswith("_id") or key == "status")
-                            and (
-                                value is None
-                                or isinstance(value, (str, int, float, bool))
-                            )
-                            and len(str(value)) <= 200
-                        ):
-                            receipt[key] = value
-                return receipt
+                return _oversized_write_receipt(tool, result, response.status_code)
             raise APIExecutionError(str(exc), status_code=413) from exc
 
     @staticmethod
@@ -281,7 +414,8 @@ class DjangoAPIExecutor:
     ) -> str:
         path = path_template
         for name in path_parameters:
-            if name not in arguments or arguments[name] is None:
+            # An empty value would drop a path segment and reach another route, or none.
+            if name not in arguments or not str(arguments[name] or "").strip():
                 raise APIExecutionError(
                     f"Missing required path parameter: {name}", status_code=400
                 )

@@ -115,6 +115,8 @@ Kept on purpose, delete them when you mean it:
 - Secrets created by `externalSecrets` (their ExternalSecrets are hooks with
   `creationPolicy: Orphan`).
 - The bundled datastores' PersistentVolumeClaims (`data-futureagi-postgres-0`, ...).
+- With `fiCollector.persistence`, the collector's dead-letter claim
+  (`futureagi-fi-collector-data`).
 
 ```sh
 kubectl -n futureagi delete secret futureagi-secrets
@@ -480,6 +482,37 @@ membership models in particular, need the same review first.
   `bootstrap.propertyCatalog=false` and create them yourself). The bundled
   ClickHouse has only the `default` user, so `clickhouse.user` stays
   `default` with it.
+- The bundled stacks run the app and the collector as the `default` user
+  defined in the server's XML configuration. An external ClickHouse with a
+  narrower SQL user (`clickhouse.user`) must give it read access to the
+  system tables the app reads, for example:
+
+  ```sql
+  GRANT SELECT ON system.parts TO <user>;
+  GRANT SELECT ON system.query_log TO <user>;
+  GRANT SELECT ON system.processes TO <user>;
+  GRANT SELECT ON system.merges TO <user>;
+  GRANT SELECT ON system.mutations TO <user>;
+  GRANT SELECT ON system.clusters TO <user>;
+  GRANT SELECT ON system.grants TO <user>;
+  GRANT SELECT ON system.role_grants TO <user>;
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SELECT ON system.data_skipping_indices TO <user>;
+  ```
+
+  A span writer on a replicated cluster with the trajectory store on also
+  needs:
+
+  ```sql
+  GRANT SELECT(database, table, total_replicas, active_replicas) ON system.replicas TO <user>;
+  ```
+- Keep `access_control_improvements.select_from_system_db_requires_grant`
+  at its default, `true`. With it, system tables other than the few
+  ClickHouse always allows (such as `system.one` and `system.settings`),
+  including `system.query_log` and `system.processes`, need an explicit
+  grant; the SQL workbench's ClickHouse users must not read them. The bundled
+  ClickHouse sets this explicitly
+  ([`files/clickhouse/config.d/zz-access-control.xml`](files/clickhouse/config.d/zz-access-control.xml)).
 
 ### Redis
 
@@ -505,12 +538,69 @@ supported yet.
 
 AWS S3, Google Cloud Storage (HMAC keys) or any S3-compatible service, with
 an access key and secret key: IAM roles for service accounts, Workload
-Identity and Entra ID are not supported. On GCS, create the bucket
-(`objectStorage.bucket`) in advance and let anyone read objects by URL;
-elsewhere the app creates it on the first upload with that policy (anonymous
-reads of an object by its URL; no listing, no writes). Browsers download
-stored files by plain object URLs, so the bucket's endpoint must be
-reachable from your users' browsers.
+Identity and Entra ID are not supported. Browsers download stored files by
+plain object URLs, so the bucket's endpoint must be reachable from your users'
+browsers.
+
+On S3 and S3-compatible services, the app creates the bucket on the first
+upload with a policy that lets anyone read an object by its URL, except what
+the app reads only with its own keys: agent code under `agent-fix/`,
+`harness-sources/`, `code-archives/`, `harness-conversations/` and
+`agent-contracts/`, and the harness archives and records under
+`harness-environments/`, `harness-suites/`, `harness-authoring/`,
+`harness-sealed/`, `harness-assembled/`, `harness-bundles/`,
+`harness-releases/` and `harness-diagnostics/`. Those stay private to the
+app's own credentials. Nobody can list or write without the app's keys.
+
+With `objectStorage.mode=bundled`, the app also keeps the policy of an
+existing bucket current. Each backend and worker process checks it once, on
+its first upload that checks the bucket (a dataset file, agent source and
+most other uploads), and again after a failed attempt. To apply it right
+after an upgrade, upload a file to a dataset, then check the policy as below.
+
+The app does not add to the policy of an existing bucket you run yourself
+(`objectStorage.mode=external`). Add this statement to its `Statement` list,
+with your bucket's name in place of `futureagi`. If it already has a
+`PrivateObjectsNotAnonymous` statement, replace it with this one:
+
+```json
+{
+  "Sid": "PrivateObjectsNotAnonymous",
+  "Effect": "Deny",
+  "Principal": {"AWS": ["*"]},
+  "Action": ["s3:GetObject"],
+  "Resource": [
+    "arn:aws:s3:::futureagi/agent-fix/*",
+    "arn:aws:s3:::futureagi/harness-sources/*",
+    "arn:aws:s3:::futureagi/code-archives/*",
+    "arn:aws:s3:::futureagi/harness-conversations/*",
+    "arn:aws:s3:::futureagi/agent-contracts/*",
+    "arn:aws:s3:::futureagi/harness-environments/*",
+    "arn:aws:s3:::futureagi/harness-suites/*",
+    "arn:aws:s3:::futureagi/harness-authoring/*",
+    "arn:aws:s3:::futureagi/harness-sealed/*",
+    "arn:aws:s3:::futureagi/harness-assembled/*",
+    "arn:aws:s3:::futureagi/harness-bundles/*",
+    "arn:aws:s3:::futureagi/harness-releases/*",
+    "arn:aws:s3:::futureagi/harness-diagnostics/*"
+  ],
+  "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
+}
+```
+
+Keep the condition key in lowercase: MinIO refuses `aws:PrincipalType`.
+
+To check a bucket, read its policy and look for the
+`PrivateObjectsNotAnonymous` statement: `mc anonymous get-json <alias>/<bucket>`
+on MinIO, `aws s3api get-bucket-policy --bucket <bucket>` on S3.
+
+A GCS bucket (`objectStorage.bucket`) must be created in advance.
+
+On GCS, bucket policies can't restrict anonymous reads by prefix: a bucket
+with public read serves every object in it, including agent source archives.
+The app serves stored files by plain object URLs, so a private bucket breaks
+those downloads; until source archives move to a bucket of their own, choose
+between them.
 
 ### Bundled datastores
 
@@ -1159,6 +1249,15 @@ For bundled datastores, use a tested PersistentVolumeClaim backup/restore
 process such as Velero or storage snapshots. Snapshot creation alone does not
 prove application-consistent recovery.
 
+With `fiCollector.persistence`, each collector pod keeps its dead-letter file at
+`<pod name>/dead_letter.jsonl` on the claim, and every rollout leaves the
+previous pod's directory behind. The collector image has no shell: mount the
+claim in a short-lived pod (with a ReadWriteOnce claim, while the collector is
+scaled to 0), replay each file as the
+[collector README](../../../fi-collector/README.md#replaying-the-dead-letter-file)
+describes, then delete that pod's directory. A full volume makes new dead-letter
+writes fail, which `/metrics` counts.
+
 ## Observability
 
 - **Logs.** `config.envType: production` (the default) writes JSON logs;
@@ -1228,9 +1327,11 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
 - The code sandbox (`codeExecutor.enabled`) is the exception: nsjail needs a
   **privileged** container. Pod Security Admission `baseline` and
   `restricted` namespaces and some managed clusters refuse it. With the
-  sandbox off, custom code evals are refused; set `codeExecutor.localFallback`
-  to `true` only when everyone who can create evals is trusted: the code then
-  runs inside the worker pods.
+  sandbox off, code evals are refused, and that includes the built-in evals
+  that are defined as code (`is_json`, `equals`, `regex`, `bleu_score` and
+  the other deterministic ones). Set `codeExecutor.localFallback` to `true`
+  only when everyone who can create evals is trusted: the code then runs
+  inside the worker pods.
 - `networkPolicy.enabled` limits the datastores, gateway, serving and the
   sandbox to this release's pods, lets `networkPolicy.ingressFrom` (or anyone)
   reach the UI, API and collector, and blocks the sandbox from every private,
@@ -1245,9 +1346,11 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   reach it from, and never publish the bundled bucket beyond an evaluation.
 - reCAPTCHA (`config.recaptcha`) is off by default. On, it guards sign-up,
   login and token refresh for every host but localhost, and needs
-  `secrets.extra.RECAPTCHA_SECRET_KEY` plus a frontend image built with
-  `VITE_GOOGLE_SITE_KEY` (a build-time setting the published image lacks):
-  without both, every login is refused.
+  `secrets.extra.RECAPTCHA_SECRET_KEY` plus a frontend site key,
+  `VITE_GOOGLE_SITE_KEY`, either built into the image or set in the frontend
+  container's environment, which writes it to the runtime config at start
+  (the published image has none built in): without both, every login is
+  refused.
 - No pod mounts a service account token, unless
   `serviceAccount.automountServiceAccountToken` is on (for a sidecar that
   needs one): then the backend, worker, UI, collector, gateway and serving
@@ -1280,7 +1383,7 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
 | API answers 400 Bad Request | `config.allowedHosts`: the Host header is not an allowed host |
 | The load balancer marks the API or collector unhealthy (`no healthy upstream`, 502, 503) | its own health checks, which skip the readiness probes: GKE `gatewayApi.gke.healthChecks`, EKS the `alb.ingress.kubernetes.io/healthcheck-*` Service annotations ([Gateway API](#gateway-api-recommended)) |
 | WebSockets drop, or long uploads fail after 15 to 60 s | [Timeouts and WebSockets](#timeouts-and-websockets) |
-| Custom code evals fail with "sandbox unavailable" | `codeExecutor` (see [Security](#security)) |
+| Code evals, including built-in function evals such as `is_json`, fail with "Code executor unavailable: the code-executor service could not be reached" | The workers cannot reach a code sandbox. With the defaults (`codeExecutor.enabled=false`, `codeExecutor.localFallback=false`) there is none, so every code eval is refused. Set `codeExecutor.enabled=true` (a privileged pod, see [Security](#security)); where the namespace refuses privileged pods and everyone who can create evals is trusted, set `codeExecutor.localFallback=true` instead. With the sandbox on, check `kubectl get pods` and the `code-executor` pod's logs |
 | The first-run setup screen marks a service down | `kubectl get pods`, then that service's logs |
 | Filters and widgets suggest no attributes, fi-collector logs `observed catalog replay failed` | the observed-attribute index and its `observed_catalog_writer` user (created by the bootstrap job unless `bootstrap.propertyCatalog=false`) |
 
@@ -1367,7 +1470,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin plus `extraCsrfOrigins` once the UI has a public URL (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`), else every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
 | `config.telemetry` | `true` | Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains). |
-| `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail). |
+| `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
 | `config.cdcMode` | `"outbox"` | [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data). |
@@ -1679,6 +1782,11 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem). |
 | `fiCollector.extraVolumes` | `[]` | Extra volumes, e.g. the CA of `postgres.external.sslMode=verify-full`. |
 | `fiCollector.extraVolumeMounts` | `[]` | Extra volume mounts. |
+| `fiCollector.persistence.enabled` | `false` | Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod. |
+| `fiCollector.persistence.accessMode` | `"ReadWriteOnce"` | `ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume. |
+| `fiCollector.persistence.size` | `"1Gi"` | Size of the volume. |
+| `fiCollector.persistence.storageClass` | `""` | StorageClass of the volume. Empty: `global.storageClass`, else the cluster default. |
+| `fiCollector.persistence.existingClaim` | `""` | An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it. |
 | `fiCollector.nodeSelector` | `{}` | Node selector. Empty: the top-level `nodeSelector`. |
 | `fiCollector.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `fiCollector.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |

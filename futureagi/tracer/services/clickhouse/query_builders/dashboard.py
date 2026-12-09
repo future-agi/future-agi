@@ -13,6 +13,7 @@ Supports four metric types:
 - **custom_attribute** -- ``span_attr_num`` / ``span_attr_str`` map columns on ``spans``
 """
 
+import json
 import logging
 import math
 import re
@@ -41,8 +42,12 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_source,
     eval_logger_version_column,
 )
+from tracer.services.clickhouse.query_builders.base import (
+    filtered_window_statement,
+)
 from tracer.services.clickhouse.query_builders.expressions import (
     annotation_numeric_value_expr,
+    nullable_score_project_expr,
 )
 from tracer.services.clickhouse.query_builders.filters import (
     BooleanMetaFilterShapeError,
@@ -106,9 +111,43 @@ _USAGE_EVAL_LATEST_COLUMNS = (
 )
 
 
+def _usage_eval_project_expr() -> str:
+    from model_hub.selectors.eval_usage import _SOURCE_PROJECT_EXPR
+
+    return f"toUUIDOrZero({_SOURCE_PROJECT_EXPR})"
+
+
 def _usage_eval_latest_projection(alias: str, *, include_config: bool = False) -> str:
     columns = _USAGE_EVAL_LATEST_COLUMNS + (("config",) if include_config else ())
-    return ",\n                        ".join(f"{alias}.{column}" for column in columns)
+    expressions = [f"{alias}.{column}" for column in columns]
+    expressions.append(f"{_usage_eval_project_expr()} AS eval_project_id")
+    return ",\n                        ".join(expressions)
+
+
+def _visible_trace_keys(candidate_trace_ids: str | None = None) -> str:
+    """Live project/trace keys; a missing stamp matches only a sole owner."""
+    candidates = (
+        f"AND trace_project_scan.id IN ({candidate_trace_ids})"
+        if candidate_trace_ids
+        else ""
+    )
+    return f"""
+        SELECT
+            if(GROUPING(trace_project_scan.project_id) = 1,
+               toUUID('{NIL_UUID}'), trace_project_scan.project_id) AS recorded_project_id,
+            trace_project_scan.id AS trace_id,
+            argMax(trace_project_scan.project_id, trace_project_scan._version) AS owner_project_id,
+            toUInt8(1) AS matched
+        FROM traces AS trace_project_scan
+        PREWHERE trace_project_scan.project_id IN %(project_ids)s {candidates}
+        GROUP BY GROUPING SETS (
+            (trace_project_scan.project_id, trace_project_scan.id),
+            (trace_project_scan.id)
+        )
+        HAVING argMax(trace_project_scan.is_deleted, trace_project_scan._version) = 0
+           AND (GROUPING(trace_project_scan.project_id) = 0
+                OR uniqExact(trace_project_scan.project_id) = 1)
+    """
 
 
 def _sanitize_attr_key(key: str) -> str:
@@ -426,6 +465,16 @@ def _prefix_spans_columns(clause: str) -> str:
     and filter values are data: a key named ``start_time`` must never become
     ``s.start_time`` inside quotes.
     """
+
+    if clause.startswith("/* skill membership */"):
+        # The shared compiler owns all subquery aliases. Only qualify the
+        # outer composite identity; rewriting nested project/date columns
+        # would accidentally correlate a whole-window membership read.
+        return re.sub(
+            r"\(project_id, trace_id\) ((?:NOT )?IN) \(SELECT project_id, trace_id FROM",
+            r"(s.project_id, s.trace_id) \1 (SELECT project_id, trace_id FROM",
+            clause,
+        )
 
     # Odd pieces are complete SQL single-quoted literals (including doubled
     # quote escapes); rewrite only the even, executable SQL pieces.
@@ -842,10 +891,29 @@ class DashboardQueryBuilder:
         Returns:
             (sql_string, params_dict)
         """
+        skill_dimensions = [
+            bd
+            for bd in self.breakdowns
+            if bd.get("type", "system_metric") == "system_metric"
+            and bd.get("name") in {"skill", "skill_version", "skill_agent"}
+        ]
+        if skill_dimensions:
+            return self._build_skill_cohort_metric(metric, skill_dimensions)
         metric_type = metric.get("type", "system_metric")
         metric_name = metric.get("id") or metric.get("name", "")
         aggregation = metric.get("aggregation", "avg")
         per_metric_filters = metric.get("filters", [])
+        from tracer.services.clickhouse.query_builders.filters import is_skill_filter
+
+        if metric_type in {"eval_metric", "annotation_metric"} and any(
+            is_skill_filter(item.get("canonical_filter", item))
+            for item in self.global_filters + per_metric_filters
+        ):
+            # Those metric sources have their own membership adapters; until
+            # they preserve grouped SKILL leaves, never silently drop them.
+            raise InvalidMetricCombinationError(
+                "SKILL filters on eval/annotation dashboard metrics are not yet supported."
+            )
 
         start_date, end_date = self.parse_time_range()
         bucket_fn = GRANULARITY_TO_CH.get(self.granularity, "toStartOfDay")
@@ -867,23 +935,111 @@ class DashboardQueryBuilder:
                     metric_name,
                     role="metric",
                 )
-            return self._build_system_metric_query(
+            sql, params = self._build_system_metric_query(
                 metric_name, aggregation, bucket_fn, per_metric_filters, params
             )
         elif metric_type == "eval_metric":
-            return self._build_eval_metric_query(
+            sql, params = self._build_eval_metric_query(
                 metric, aggregation, bucket_fn, per_metric_filters, params
             )
         elif metric_type == "annotation_metric":
-            return self._build_annotation_metric_query(
+            sql, params = self._build_annotation_metric_query(
                 metric, aggregation, bucket_fn, per_metric_filters, params
             )
         elif metric_type == "custom_attribute":
-            return self._build_custom_attr_query(
+            sql, params = self._build_custom_attr_query(
                 metric, aggregation, bucket_fn, per_metric_filters, params
             )
         else:
             raise ValueError(f"Unknown metric type: {metric_type}")
+
+        # The same request window scopes both the result and any nested
+        # candidate/replay scans. Render it after composing those sources so
+        # an empty-text attribute match cannot disappear in an inner query.
+        return filtered_window_statement(
+            sql,
+            params,
+            (
+                item["canonical_filter"]
+                for item in self.global_filters + per_metric_filters
+                if isinstance(item.get("canonical_filter"), dict)
+            ),
+        )
+
+    def _build_skill_cohort_metric(
+        self, metric: dict, dimensions: list[dict]
+    ) -> tuple[str, dict]:
+        """Cohorts cannot use the ordinary per-span dashboard aggregation.
+
+        Unsupported combinations fail visibly rather than silently counting
+        load spans, averaging per-project percentiles or summing overlaps.
+        """
+        from tracer.services.clickhouse.query_builders.time_series import (
+            TimeSeriesQueryBuilder,
+        )
+
+        if (
+            len(self.project_ids) != 1
+            or len(dimensions) != 1
+            or len(self.breakdowns) != 1
+        ):
+            raise InvalidMetricCombinationError(
+                "Skill cohorts currently require one project and one skill breakdown."
+            )
+        if metric.get("type", "system_metric") != "system_metric":
+            raise InvalidMetricCombinationError(
+                "This metric is not supported for skill cohorts."
+            )
+        name = str(metric.get("id") or metric.get("name", "")).lower()
+        aggregation = metric.get("aggregation", "avg")
+        expressions = {
+            ("trace_count", "count_distinct"): "traces",
+            ("traces", "count_distinct"): "traces",
+            ("failed_requests", "count"): "failed_requests",
+            ("failed_requests", "avg"): "failed_request_rate",
+            ("latency", "p50"): "latency_p50",
+            ("latency", "p95"): "latency_p95",
+            ("cost", "avg"): "cost_per_trace",
+            ("cost", "sum"): "total_cost",
+            ("tokens", "avg"): "tokens_per_trace",
+            ("tokens", "sum"): "total_tokens",
+        }
+        expression = expressions.get((name, aggregation))
+        if expression is None:
+            raise InvalidMetricCombinationError(
+                "Choose traces, failed requests, root latency p50/p95, or cost/tokens per trace for a skill cohort."
+            )
+        filters = []
+        for item in self.global_filters + metric.get("filters", []):
+            if item.get("source", "traces") not in {"traces", ""}:
+                raise InvalidMetricCombinationError(
+                    "Skill cohorts require trace-source filters."
+                )
+            canonical = item.get("canonical_filter", item)
+            if "filter_config" not in canonical:
+                raise InvalidMetricCombinationError(
+                    "Skill cohorts require canonical filters."
+                )
+            filters.append(canonical)
+        start, end = self.parse_time_range()
+        builder = TimeSeriesQueryBuilder(
+            project_id=str(self.project_ids[0]),
+            filters=filters,
+            interval=self.granularity,
+            start_date=start,
+            end_date=end,
+            observe_type="trace",
+            exact_snapshot=True,
+        )
+        sql, params = builder.build_skill_cohort_query(dimension=dimensions[0]["name"])
+        return (
+            "SELECT time_bucket, cohort_key AS breakdown_value, "
+            + expression
+            + " AS value FROM ("
+            + sql
+            + ")",
+            params,
+        )
 
     @staticmethod
     def _reject_unknown_cataloged_system_dimension(
@@ -1722,6 +1878,7 @@ class DashboardQueryBuilder:
             self.global_filters + per_metric_filters,
             params,
             "s_",
+            project_id_expr="s.project_id" if has_annotation_bd else "project_id",
             trace_id_expr="s.trace_id" if has_annotation_bd else "trace_id",
         )
         params.update(subquery_params)
@@ -1892,18 +2049,10 @@ class DashboardQueryBuilder:
         # template/time filters. On large tenants that was the Code 159 hot path.
         # Keeping the deletion predicates outside LIMIT 1 BY is required: an
         # inner live filter would resurrect a superseded row after a tombstone.
-        # Resolve ownership from the narrow ``traces`` primary-key prefix.  The
-        # previous candidate relation reread this same usage slice before the
-        # main latest-state scan.  Large but otherwise healthy slices therefore
-        # crossed the query-wide row budget only because every usage row was
-        # consumed twice.  Project membership is immutable; latest-live and
-        # ambiguous-ID handling remain exact in the project-bounded relation.
-        trace_projects = latest_live_project_traces_sql()
+        # Use the visible owner only to collapse reruns. Keep the winner's stamp.
         eval_source = f"""
             (
-                SELECT
-                    usage_main_latest.*,
-                    usage_trace_project.project_id AS eval_project_id
+                SELECT usage_main_latest.*
                 FROM (
                     SELECT {_usage_eval_latest_projection("usage_main_scan")}
                     FROM usage_apicalllog AS usage_main_scan
@@ -1914,19 +2063,16 @@ class DashboardQueryBuilder:
                     ORDER BY usage_main_scan._peerdb_version DESC
                     LIMIT 1 BY usage_main_scan.id
                 ) AS usage_main_latest
-                LEFT JOIN ({trace_projects}) AS usage_trace_project
-                  ON usage_trace_project.trace_id =
-                     toUUIDOrZero(usage_main_latest.eval_trace_id)
+                LEFT JOIN ({_visible_trace_keys()}) AS visible_trace
+                  ON visible_trace.recorded_project_id = usage_main_latest.eval_project_id
+                 AND visible_trace.trace_id = toUUIDOrZero(usage_main_latest.eval_trace_id)
                 WHERE usage_main_latest._peerdb_is_deleted = 0
                   AND usage_main_latest.deleted = 0
                   AND usage_main_latest.status = 'success'
-                  AND (
-                    usage_main_latest.eval_trace_id = ''
-                    OR usage_trace_project.project_id IN %(project_ids)s
-                  )
+                  AND (usage_main_latest.eval_trace_id = '' OR ifNull(visible_trace.matched, 0) = 1)
                 ORDER BY usage_main_latest.created_at DESC,
                          usage_main_latest.id DESC
-                LIMIT 1 BY if(
+                LIMIT 1 BY visible_trace.owner_project_id, if(
                     usage_main_latest.eval_trace_id = '',
                     concat('row:', toString(usage_main_latest.id)),
                     concat('trace:', usage_main_latest.eval_trace_id)
@@ -1974,18 +2120,17 @@ class DashboardQueryBuilder:
                 )
 
             elif bd_name == "project":
-                _proj_uuid = "e.eval_project_id"
                 bd_expr = (
-                    f"if({_trace_id_expr} != '' "
-                    f"AND {_proj_uuid} != toUUID('00000000-0000-0000-0000-000000000000'), "
-                    f"toString({_proj_uuid}), "
+                    f"if({_trace_id_expr} != '', "
+                    f"if(e.eval_project_id = toUUID('{NIL_UUID}'), '(not set)', "
+                    "toString(e.eval_project_id)), "
                     + _eval_source_bucket_expr(exclude="project")
                     + ")"
                 )
             elif bd_name in SYSTEM_METRICS:
                 need_spans_join = True
                 span_expr = self._system_metric_expression(bd_name, alias="s")
-                bd_expr = f"if(s.trace_id = '', '(not set)', toString({span_expr}))"
+                bd_expr = f"if(ifNull(s.trace_id, '') = '', '(not set)', toString({span_expr}))"
 
             elif bd_name in (
                 "model",
@@ -2016,7 +2161,9 @@ class DashboardQueryBuilder:
                     "prompt_label": "prompt_label",
                 }
                 scol = _span_col_map.get(bd_name, bd_name)
-                bd_expr = f"if(s.trace_id = '', '(not set)', toString(s.{scol}))"
+                bd_expr = (
+                    f"if(ifNull(s.trace_id, '') = '', '(not set)', toString(s.{scol}))"
+                )
 
             elif bd_type == "eval_metric":
                 ev_tid = bd.get("config_id") or bd.get("label_id") or bd_name
@@ -2044,22 +2191,21 @@ class DashboardQueryBuilder:
                     param_key = f"_ev_bd{bd_idx}_tid"
                     params[param_key] = ev_tid
                     need_eval_join[ev_alias] = param_key
+                    not_matched = f"ifNull({ev_alias}.eval_matched, 0) = 0"
                     if bd_output_type == "PASS_FAIL":
                         label_expr = eval_pass_fail_label_expr(
                             f"{ev_alias}.eval_score", f"{ev_alias}.eval_output_str"
                         )
-                        bd_expr = (
-                            f"if({ev_alias}.id IS NULL, '(not set)', {label_expr})"
-                        )
+                        bd_expr = f"if({not_matched}, '(not set)', {label_expr})"
                     elif bd_output_type in ("CHOICE", "CHOICES"):
                         bd_expr = (
-                            f"if({ev_alias}.id IS NULL OR "
+                            f"if({not_matched} OR "
                             f"{ev_alias}.eval_output_str = '', '(not set)', "
                             f"{ev_alias}.eval_output_str)"
                         )
                     else:
                         bd_expr = (
-                            f"if({ev_alias}.id IS NULL, '(not set)', "
+                            f"if({not_matched}, '(not set)', "
                             f"toString(round({ev_alias}.eval_score * 100)))"
                         )
 
@@ -2087,6 +2233,7 @@ class DashboardQueryBuilder:
             order_parts.append("breakdown_value")
 
         # --- Resolve filters (from any source) ---
+        filter_on_span = False
         for i, f in enumerate(per_metric_filters + self.global_filters):
             f_type = f.get("metric_type") or f.get("type", "")
             f_name = f.get("metric_name") or f.get("name") or f.get("id", "")
@@ -2099,7 +2246,7 @@ class DashboardQueryBuilder:
             # the same semantics as trace/span listing APIs.
             canonical_filter = f.get("canonical_filter")
             if f_type == "custom_attribute" and isinstance(canonical_filter, dict):
-                need_spans_join = True
+                filter_on_span = True
                 predicate, predicate_params = compile_span_attribute_row_predicate(
                     canonical_filter,
                     index=i,
@@ -2126,8 +2273,7 @@ class DashboardQueryBuilder:
             val_key = f"_evf_{i}_val"
 
             if f_type == "system_metric" and f_name.lower() in SYSTEM_METRICS:
-                # Trace dimension filter → JOIN spans
-                need_spans_join = True
+                filter_on_span = True
                 metric_key = f_name.lower()
                 string_expression = self._string_filter_column_expression(metric_key)
                 span_expr = (
@@ -2190,6 +2336,7 @@ class DashboardQueryBuilder:
                     fkey = f"_evf_{i}_tid"
                     params[fkey] = ev_tid
                     need_eval_join[ev_alias] = fkey
+                    where_parts.append(f"ifNull({ev_alias}.eval_matched, 0) = 1")
                     if f_out_type == "PASS_FAIL":
                         ev_col = eval_pass_fail_label_expr(
                             f"{ev_alias}.eval_score", f"{ev_alias}.eval_output_str"
@@ -2206,7 +2353,7 @@ class DashboardQueryBuilder:
                         params[val_key] = _coerce_filter_value(val, op)
 
             elif f_type == "custom_attribute":
-                need_spans_join = True
+                filter_on_span = True
                 key_param = f"_evf_{i}_attr_key"
                 params[key_param] = _validate_attribute_key(f_name)
                 attr_type = f.get("attribute_type", "string")
@@ -2225,45 +2372,39 @@ class DashboardQueryBuilder:
                     else _coerce_filter_value(val, op)
                 )
 
-        if need_spans_join:
+        if filter_on_span:
+            where_parts.append("ifNull(s.span_matched, 0) = 1")
+        if need_spans_join or filter_on_span:
             spans_joined = self._spans_source(
                 None,
                 per_metric_filters,
                 "s",
                 params=params,
             )
-            # Scope the right-hand table before ClickHouse builds the JOIN.
-            # The previous ``s.trace_id = e.eval_trace_id`` ON clause was
-            # correlated only after the right side had been read, allowing an
-            # eval + span-attribute dashboard to scan every tenant's spans.
-            # Reuse the already tenant/template/time-bounded eval candidates;
-            # converting their UUID projection back to String matches the
-            # physical spans.trace_id type without changing membership.
+            # Bound the root-span side to recorded project/trace pairs.
             usage_trace_candidates = f"""
                 SELECT DISTINCT
-                    toUUIDOrZero(usage_trace_candidate.eval_trace_id) AS trace_id
+                    {_usage_eval_project_expr()} AS eval_project_id,
+                    usage_trace_candidate.eval_trace_id
                 FROM usage_apicalllog AS usage_trace_candidate
                 PREWHERE {_usage_main_scope.replace("usage_main_scan", "usage_trace_candidate")}
                   AND usage_trace_candidate.source_id = %(eval_template_id)s
                   AND usage_trace_candidate.created_at >= %(start_date)s
                   AND usage_trace_candidate.created_at < %(end_date)s
                 WHERE usage_trace_candidate.eval_trace_id != ''
+                  AND eval_project_id != toUUID('{NIL_UUID}')
             """
-            span_trace_candidates = (
-                "SELECT toString(trace_id) AS trace_id FROM ("
-                f"{usage_trace_candidates}"
-                ") AS usage_span_trace_candidates"
-            )
             bounded_spans_join = f"""(
-                SELECT *
+                SELECT *, toUInt8(1) AS span_matched
                 FROM {spans_joined}
                 WHERE s.project_id IN %(project_ids)s
-                  AND s.trace_id IN ({span_trace_candidates})
+                  AND (s.project_id, s.trace_id) IN ({usage_trace_candidates})
                   AND s.parent_span_id = ''
                   AND s._peerdb_is_deleted = 0
             ) AS s"""
             joins.append(
-                f"LEFT JOIN {bounded_spans_join} ON s.trace_id = {_trace_id_expr}"
+                f"LEFT JOIN {bounded_spans_join} ON s.project_id = e.eval_project_id "
+                f"AND s.trace_id = {_trace_id_expr}"
             )
 
         _join_scope = (
@@ -2273,7 +2414,7 @@ class DashboardQueryBuilder:
         )
         for ev_alias, param_key in need_eval_join.items():
             # Cross-eval JOIN: preselect only this config/range, collapse row
-            # versions, then keep its latest successful attempt per trace.
+            # versions, then keep its latest successful attempt per project/trace.
             # The one-day edge buffer covers normal async eval ingestion skew
             # without restoring the previous unbounded all-history FINAL.
             scan_alias = f"usage_cross_{ev_alias}_scan"
@@ -2283,33 +2424,45 @@ class DashboardQueryBuilder:
                 if self.workspace_id
                 else f"{scan_alias}.organization_id = toUUID(%(organization_id)s)"
             )
+            # Choose the latest attempt the way the main metric does, then
+            # keep it only if it recorded its project.
             cross_source = f"""
                 (
-                    SELECT *
+                    SELECT *, toUInt8(1) AS eval_matched
                     FROM (
-                        SELECT {_usage_eval_latest_projection(scan_alias)}
-                        FROM usage_apicalllog AS {scan_alias}
-                        PREWHERE {cross_scope}
-                          AND {scan_alias}.source_id = %({param_key})s
-                          AND {scan_alias}.created_at >=
-                              %(start_date)s - INTERVAL 1 DAY
-                          AND {scan_alias}.created_at <
-                              %(end_date)s + INTERVAL 1 DAY
-                        ORDER BY {scan_alias}._peerdb_version DESC
-                        LIMIT 1 BY {scan_alias}.id
-                    ) AS {latest_alias}
-                    WHERE {latest_alias}._peerdb_is_deleted = 0
-                      AND {latest_alias}.deleted = 0
-                      AND {latest_alias}.status = 'success'
-                      AND {latest_alias}.eval_trace_id != ''
-                    ORDER BY {latest_alias}.created_at DESC,
-                             {latest_alias}.id DESC
-                    LIMIT 1 BY {latest_alias}.eval_trace_id
+                        SELECT {latest_alias}.*
+                        FROM (
+                            SELECT {_usage_eval_latest_projection(scan_alias)}
+                            FROM usage_apicalllog AS {scan_alias}
+                            PREWHERE {cross_scope}
+                              AND {scan_alias}.source_id = %({param_key})s
+                              AND {scan_alias}.created_at >=
+                                  %(start_date)s - INTERVAL 1 DAY
+                              AND {scan_alias}.created_at <
+                                  %(end_date)s + INTERVAL 1 DAY
+                            ORDER BY {scan_alias}._peerdb_version DESC
+                            LIMIT 1 BY {scan_alias}.id
+                        ) AS {latest_alias}
+                        LEFT JOIN ({_visible_trace_keys()}) AS {latest_alias}_visible
+                          ON {latest_alias}_visible.recorded_project_id = {latest_alias}.eval_project_id
+                         AND {latest_alias}_visible.trace_id = toUUIDOrZero({latest_alias}.eval_trace_id)
+                        WHERE {latest_alias}._peerdb_is_deleted = 0
+                          AND {latest_alias}.deleted = 0
+                          AND {latest_alias}.status = 'success'
+                          AND {latest_alias}.eval_trace_id != ''
+                          AND ifNull({latest_alias}_visible.matched, 0) = 1
+                        ORDER BY {latest_alias}.created_at DESC,
+                                 {latest_alias}.id DESC
+                        LIMIT 1 BY {latest_alias}_visible.owner_project_id,
+                                   {latest_alias}.eval_trace_id
+                    )
+                    WHERE eval_project_id != toUUID('{NIL_UUID}')
                 ) AS {ev_alias}
             """
             joins.append(
                 f"LEFT JOIN {cross_source} "
-                f"ON {ev_alias}.eval_trace_id = {_trace_id_expr} "
+                f"ON {ev_alias}.eval_project_id = e.eval_project_id "
+                f"AND {ev_alias}.eval_trace_id = {_trace_id_expr} "
                 f"AND {ev_alias}.source_id = %({param_key})s "
                 f"{_join_scope.format(alias=ev_alias)} "
                 f"AND {ev_alias}.status = 'success' "
@@ -2466,27 +2619,24 @@ class DashboardQueryBuilder:
                 WHERE annotation_trace_candidate.trace_id IS NOT NULL
             """
 
+        stamp = nullable_score_project_expr("a.tracer_project_id")
         if self._direct_trace_project_scope_available:
-            trace_projects = latest_live_trace_projects_sql(
-                candidate_trace_ids_sql=annotation_trace_candidates
-            )
+            trace_projects = _visible_trace_keys(annotation_trace_candidates)
             trace_project_join = (
-                "LEFT JOIN ("
-                f"{trace_projects}"
-                ") AS annotation_trace_project "
-                "ON annotation_trace_project.trace_id = a.trace_id"
+                f"LEFT JOIN ({trace_projects}) AS annotation_trace_project "
+                "ON annotation_trace_project.trace_id = a.trace_id "
+                "AND annotation_trace_project.recorded_project_id = "
+                f"ifNull(a.tracer_project_id, toUUID('{NIL_UUID}'))"
             )
-            trace_project_scope = (
-                "(a.trace_id IS NOT NULL "
-                "AND annotation_trace_project.trace_id = a.trace_id "
-                "AND annotation_trace_project.project_id IN %(project_ids)s)"
-            )
+            trace_project_fallback = "annotation_trace_project.owner_project_id"
+            trace_project_scope = "(a.trace_id IS NOT NULL AND ifNull(annotation_trace_project.matched, 0) = 1)"
         else:
             trace_project_join = ""
+            trace_project_fallback = "dictGet('trace_dict', 'project_id', a.trace_id)"
+            # A stamp supplies the owner, not proof that the trace exists.
             trace_project_scope = (
-                "(a.trace_id IS NOT NULL "
-                "AND dictGet('trace_dict', 'project_id', a.trace_id) "
-                "IN %(project_ids)s)"
+                "(a.trace_id IS NOT NULL AND dictHas('trace_dict', a.trace_id) "
+                f"AND ifNull({stamp}, {trace_project_fallback}) IN %(project_ids)s)"
             )
 
         annotation_span_scope = ""
@@ -2551,18 +2701,10 @@ class DashboardQueryBuilder:
             "if(a.trace_id IS NOT NULL, toString(a.trace_id), "
             "annotation_subject_span.trace_id)"
         )
-        if self._direct_trace_project_scope_available:
-            annotation_subject_project_id = (
-                "if(a.trace_id IS NOT NULL, "
-                "annotation_trace_project.project_id, "
-                "annotation_subject_span.project_id)"
-            )
-        else:
-            annotation_subject_project_id = (
-                "if(a.trace_id IS NOT NULL, "
-                "dictGet('trace_dict', 'project_id', a.trace_id), "
-                "annotation_subject_span.project_id)"
-            )
+        annotation_subject_project_id = (
+            f"ifNull({stamp}, if(a.trace_id IS NOT NULL, "
+            f"{trace_project_fallback}, annotation_subject_span.project_id))"
+        )
         annotation_subject_trace_candidates = f"""
             SELECT DISTINCT annotation_subject_candidate.trace_id AS trace_id
             FROM (
@@ -2584,6 +2726,7 @@ class DashboardQueryBuilder:
                 "(a.observation_span_id IS NOT NULL "
                 "AND a.observation_span_id != '' "
                 "AND annotation_subject_span.id = a.observation_span_id "
+                f"AND ({stamp} IS NULL OR {stamp} = annotation_subject_span.project_id) "
                 "AND annotation_subject_span.project_id IN %(project_ids)s)"
                 ")"
             ),
@@ -2775,6 +2918,7 @@ class DashboardQueryBuilder:
                 membership_filters,
                 params,
                 "ann_metric_",
+                project_id_expr=annotation_subject_project_id,
                 trace_id_expr=annotation_subject_trace_id,
             )
             if len(membership_clauses) != len(membership_filters):
@@ -2979,6 +3123,25 @@ class DashboardQueryBuilder:
             bd.get("name") == "project" for bd in self.breakdowns
         )
 
+        skill_dimension = next(
+            (
+                bd.get("name")
+                for bd in self.breakdowns
+                if bd.get("type", "system_metric") == "system_metric"
+                and bd.get("name") in {"skill", "skill_version", "skill_agent"}
+            ),
+            None,
+        )
+        skill_labels = {}
+        if skill_dimension in {"skill", "skill_version"}:
+            from tracer.services.clickhouse.query_builders.filters import (
+                resolve_skill_cohort_catalog,
+            )
+
+            skill_labels = resolve_skill_cohort_catalog(self.project_ids)[
+                skill_dimension
+            ]
+
         for metric_info, rows in metric_results:
             metric_name = metric_info.get("name", "")
             metric_id = metric_info.get("id", "")
@@ -2989,6 +3152,14 @@ class DashboardQueryBuilder:
             series_data: dict[str, dict[str, Any]] = {}
             for row in rows:
                 breakdown_key = str(row.get("breakdown_value", "total"))
+                if skill_dimension in {"skill", "skill_version"}:
+                    breakdown_key = skill_labels.get(breakdown_key, "Unknown skill")
+                elif skill_dimension == "skill_agent":
+                    project, service, agent = json.loads(breakdown_key)
+                    project_name = (project_name_map or {}).get(project, project)
+                    breakdown_key = (
+                        f"{agent or 'Unnamed agent'} / {service} / {project_name}"
+                    )
                 # Resolve project UUID to name if breaking down by project
                 if has_project_breakdown and project_name_map:
                     if " / " in breakdown_key:
@@ -3045,6 +3216,8 @@ class DashboardQueryBuilder:
                 "series_total": series_total,
                 "series_truncated": len(series) < series_total,
             }
+            if skill_dimension:
+                formatted_metric["totals_note"] = "cohorts overlap; not additive"
             for metadata_field in DASHBOARD_QUERY_METADATA_FIELDS:
                 if metadata_field in metric_info:
                     formatted_metric[metadata_field] = metric_info[metadata_field]
@@ -3186,7 +3359,7 @@ class DashboardQueryBuilder:
                        tupleElement(score_state, 4) AS source_type,
                        tupleElement(score_state, 5) AS trace_id,
                        tupleElement(score_state, 6) AS observation_span_id,
-                       tupleElement(score_state, 7) AS tracer_project_id
+                       {nullable_score_project_expr("tupleElement(score_state, 7)")} AS tracer_project_id
                 FROM (
                     SELECT argMax(tuple({alias}_score.value, {alias}_score.label_id,
                                         {alias}_score.organization_id, {alias}_score.source_type,
@@ -3257,6 +3430,15 @@ class DashboardQueryBuilder:
             if bd_source in ("datasets", "simulation"):
                 continue
 
+            if bd_type == "system_metric" and bd_name in {
+                "skill",
+                "skill_version",
+                "skill_agent",
+            }:
+                result.append(
+                    {"type": "skill_cohort", "expr": "cohort_key", "join": None}
+                )
+                continue
             if bd_type == "system_metric":
                 breakdown_expr = self._breakdown_column_expression(bd_name)
                 if breakdown_expr is not None:
@@ -3353,6 +3535,8 @@ class DashboardQueryBuilder:
                 ).upper()
                 # Auto-detect output type from PG if missing
                 if not output_type and eval_template_id:
+                    from django.core.exceptions import ValidationError
+
                     try:
                         from model_hub.models.evals_metric import EvalTemplate
 
@@ -3364,37 +3548,78 @@ class DashboardQueryBuilder:
                                 .upper()
                                 .replace("/", "_")
                             )
-                    except Exception:
-                        pass
+                    except (ValueError, ValidationError):
+                        # A malformed legacy id cannot name a template.
+                        output_type = ""
 
                 alias = f"ev{ann_idx}"
                 param_key = f"_ev_bd_cfg_{ann_idx}"
                 params[param_key] = eval_template_id
                 ann_idx += 1
 
+                # A span with no matching eval row reads "(not set)". With
+                # join_use_nulls off, ClickHouse fills the eval side of an
+                # unmatched LEFT JOIN row with column defaults (id 0, score 0,
+                # empty text), not NULL, so the label checks the constant
+                # ``eval_matched`` marker each eval row carries: 1 on a match,
+                # 0 (or NULL with join_use_nulls on) otherwise.
+                not_matched = f"ifNull({alias}.eval_matched, 0) = 0"
                 # Use materialized columns for fast extraction
                 if output_type == "PASS_FAIL":
                     label_expr = eval_pass_fail_label_expr(
                         f"{alias}.eval_score", f"{alias}.eval_output_str"
                     )
-                    val_expr = f"if({alias}.id IS NULL, '(not set)', {label_expr})"
+                    val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 elif output_type in ("CHOICE", "CHOICES"):
                     val_expr = (
-                        f"if({alias}.id IS NULL, '(not set)', {alias}.eval_output_str)"
+                        f"if({not_matched}, '(not set)', {alias}.eval_output_str)"
                     )
                 else:
                     # SCORE: show as percentage
                     val_expr = (
-                        f"if({alias}.id IS NULL, '(not set)', "
+                        f"if({not_matched}, '(not set)', "
                         f"toString(round({alias}.eval_score * 100)))"
                     )
 
+                # Scope the eval rows to the workspace (or organization when no
+                # workspace is set) and skip deleted rows, like the other eval
+                # joins.
+                params["organization_id"] = self.organization_id
+                params["workspace_id"] = self.workspace_id
+                eval_scope = (
+                    f"{alias}.workspace_id = toUUID(%(workspace_id)s)"
+                    if self.workspace_id
+                    else f"{alias}.organization_id = toUUID(%(organization_id)s)"
+                )
+                scan_alias = f"usage_{alias}_scan"
+                scan_scope = (
+                    f"{scan_alias}.workspace_id = toUUID(%(workspace_id)s)"
+                    if self.workspace_id
+                    else f"{scan_alias}.organization_id = toUUID(%(organization_id)s)"
+                )
+                # The tombstone predicate stays on the scan alias: the v2
+                # builder keeps ``_peerdb_is_deleted`` only on ``usage_*``
+                # aliases and on aliases written right after the table name.
+                eval_rows = (
+                    "(SELECT "
+                    "toUInt8(1) AS eval_matched, "
+                    f"{_usage_eval_latest_projection(scan_alias)} "
+                    f"FROM usage_apicalllog AS {scan_alias} FINAL "
+                    f"WHERE {scan_scope} "
+                    f"AND eval_project_id != toUUID('{NIL_UUID}') "
+                    f"AND {scan_alias}.source_id = %({param_key})s "
+                    f"AND {scan_alias}.status = 'success' "
+                    f"AND {scan_alias}._peerdb_is_deleted = 0 "
+                    f"AND {scan_alias}.deleted = 0)"
+                )
                 join_clause = (
-                    f"LEFT JOIN usage_apicalllog AS {alias} FINAL "
-                    f"ON {alias}.eval_trace_id = s.trace_id "
+                    f"LEFT JOIN {eval_rows} AS {alias} "
+                    f"ON {alias}.eval_project_id = s.project_id "
+                    f"AND {alias}.eval_trace_id = s.trace_id "
                     f"AND {alias}.source_id = %({param_key})s "
+                    f"AND {eval_scope} "
                     f"AND {alias}.status = 'success' "
-                    f"AND {alias}._peerdb_is_deleted = 0"
+                    f"AND {alias}.deleted = 0"
                 )
                 result.append(
                     {"type": "annotation", "expr": val_expr, "join": join_clause}
@@ -3446,8 +3671,28 @@ class DashboardQueryBuilder:
         all_filters = [
             f for f in all_filters if f.get("source", "traces") in ("traces", "")
         ]
+        from tracer.services.clickhouse.query_builders.filters import is_skill_filter
+        from tracer.services.clickhouse.v2.query_builders.filters import (
+            ClickHouseFilterBuilderV2,
+        )
+
+        skill_filters = [
+            item.get("canonical_filter", item)
+            for item in all_filters
+            if is_skill_filter(item.get("canonical_filter", item))
+        ]
+        if skill_filters:
+            skill_builder = ClickHouseFilterBuilderV2(project_ids=self.project_ids)
+            try:
+                predicate, skill_params = skill_builder.translate(skill_filters)
+            except ValueError as exc:
+                raise InvalidMetricCombinationError(str(exc)) from exc
+            clauses.append("/* skill membership */ " + predicate)
+            params.update(skill_params)
         idx = 0
         for filter_index, f in enumerate(all_filters):
+            if is_skill_filter(f.get("canonical_filter", f)):
+                continue
             f_type = f.get("metric_type", "")
             if f_type == "system_metric":
                 f_name = (f.get("metric_name", "") or "").lower()
@@ -3594,6 +3839,7 @@ class DashboardQueryBuilder:
         params: dict,
         prefix: str,
         trace_id_expr: str = "trace_id",
+        project_id_expr: str = "project_id",
     ) -> tuple[list[str], dict]:
         """Build IN-subquery clauses for eval/annotation metric filters on spans."""
         clauses: list[str] = []
@@ -3731,7 +3977,7 @@ class DashboardQueryBuilder:
                     # The physical eval_score is non-nullable: absent, null,
                     # and invalid output all materialize as zero. Inspect raw
                     # typed output only for presence/ranges, preserving a real
-                    # zero and avoiding large config reads on other queries.
+                    # zero without projecting raw config for other comparisons.
                     filter_condition = eval_output_presence_expr(
                         f"JSONExtractString({latest_alias}.config), 'output', 'output'",
                         output_type,
@@ -3741,8 +3987,8 @@ class DashboardQueryBuilder:
                 else:
                     filter_condition = f"{eval_col} {op_symbol} %({val_key})s"
 
-                subquery = f"""{trace_id_expr} {membership} (
-                    SELECT {latest_alias}.eval_trace_id
+                subquery = f"""({project_id_expr}, {trace_id_expr}) {membership} (
+                    SELECT {latest_alias}.eval_project_id, {latest_alias}.eval_trace_id
                     FROM (
                         SELECT {_usage_eval_latest_projection(scan_alias, include_config=needs_raw_output)}
                         FROM usage_apicalllog AS {scan_alias}
@@ -3756,6 +4002,7 @@ class DashboardQueryBuilder:
                     WHERE {latest_alias}._peerdb_is_deleted = 0
                       AND {latest_alias}.deleted = 0
                       AND {latest_alias}.status = 'success'
+                      AND {latest_alias}.eval_project_id != toUUID('{NIL_UUID}')
                       AND {latest_alias}.eval_trace_id != ''
                       AND {filter_condition}
                 )"""

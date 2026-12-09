@@ -34,6 +34,15 @@ export const took = (sec) => {
   return r ? `${m} min ${r} s` : `${m} min`;
 };
 
+// A drawn row works from the keyboard as from a click.
+export const onEnter = (act) => (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    e.stopPropagation();
+    act();
+  }
+};
+
 export function useWidth(ref) {
   const [w, setW] = useState(820);
   useLayoutEffect(() => {
@@ -176,4 +185,20 @@ export const layoutOf = (lanes, width, ordered) => {
       return Math.min(svgW - half, Math.max(half, mid));
     },
   };
+};
+
+// A text button in the panel's small type, underlined like a link (Show trials, Compare 1 with 2, Try again).
+export const linkSx = {
+  typography: "s3",
+  fontWeight: 500,
+  color: "text.secondary",
+  p: 0,
+  border: 0,
+  bgcolor: "transparent",
+  cursor: "pointer",
+  whiteSpace: "nowrap",
+  textDecoration: "underline",
+  textUnderlineOffset: "2px",
+  textDecorationColor: (t) => t.palette.divider,
+  "&:hover": { textDecorationColor: "currentColor" },
 };

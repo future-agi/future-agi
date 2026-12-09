@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -14,14 +15,35 @@ def contract_data(job: HostedHarnessJob) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+# The revision of how a save records the contract a version runs with. A record without it was written before this
+# reading of reach (by an earlier build of this code) and may name a reach its own build's seal does not: it is never
+# trusted, and the version's ancestry is read instead.
+RUN_CONTRACT_VERSION = 2
+
+
+def stamped_run_contract(documents: Any) -> dict[str, Any] | None:
+    """The run contract a version's save recorded, when this revision of the reading recorded it; None otherwise."""
+    documents = documents if isinstance(documents, dict) else {}
+    contract = documents.get("run_contract")
+    if (
+        isinstance(contract, dict)
+        and contract
+        and documents.get("run_contract_version") == RUN_CONTRACT_VERSION
+    ):
+        return contract
+    return None
+
+
 def recorded_contract(documents: Any) -> dict[str, Any]:
     """The contract a version's documents record it runs with: the one its build sealed (or the default's it
     keeps), else the authored one."""
     documents = documents if isinstance(documents, dict) else {}
-    for field in ("run_contract", "contract"):
-        contract = documents.get(field)
-        if isinstance(contract, dict) and contract:
-            return contract
+    recorded = stamped_run_contract(documents)
+    if recorded is not None:
+        return recorded
+    contract = documents.get("contract")
+    if isinstance(contract, dict) and contract:
+        return contract
     return {}
 
 
@@ -61,7 +83,8 @@ def default_bundle_key(job: HostedHarnessJob) -> str | None:
     from simulate.services.hosted_harness import HostedHarnessError, resolve_run_pins
 
     try:
-        pins = resolve_run_pins(job)
+        # A key needs the agent's side row, never its credential blob.
+        pins = resolve_run_pins(job, credential_blob=False)
     except HostedHarnessError:
         return None
     return pins_bundle_key(pins) if pins is not None else None
@@ -110,12 +133,10 @@ def _resolve(job: HostedHarnessJob, version: Any, key: str | None) -> dict[str, 
             # A build's seal: how it reaches each tool.
             base, stop = seal.contract, node
             break
-        if (
-            isinstance(documents.get("run_contract"), dict)
-            and documents["run_contract"]
-        ):
+        recorded = stamped_run_contract(documents)
+        if recorded is not None:
             # Recorded as this version runs, its reseal included: nothing further back is read.
-            base, stop = documents["run_contract"], node
+            base, stop = recorded, node
             break
         if seal is not None:
             own = seal.contract
@@ -253,5 +274,12 @@ def row_stage_output(job: HostedHarnessJob, kind: str) -> Any:
 
 
 def registration_key(value: Any) -> str:
-    """The key the runner registers a scenario under: its name slugged to ASCII."""
-    return re.sub(r"[^a-z0-9]+", "-", str(value or "").strip().lower()).strip("-")
+    """The key the runner registers a scenario under: its name slugged to ASCII, as
+    the runner slugs it. A name with no ASCII letter or digit falls back to a digest,
+    as the runner's does, so two such names never share the empty key; no name, no
+    key."""
+    text = str(value or "")
+    cleaned = re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
+    if cleaned or not text:
+        return cleaned
+    return "scenario-" + hashlib.sha256(text.encode()).hexdigest()[:12]

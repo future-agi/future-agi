@@ -10,7 +10,14 @@ from uuid import UUID
 from django.conf import settings
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
-from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+from rest_framework.exceptions import (
+    APIException,
+    AuthenticationFailed,
+    NotFound,
+    PermissionDenied,
+)
+
+from accounts.authentication import APIKeyAuthentication
 
 if TYPE_CHECKING:
     from accounts.models import OrgApiKey
@@ -36,12 +43,8 @@ class InternalServiceAuthentication(BaseAuthentication):
         if not configured_secret:
             return None
 
-        try:
-            supplied_secret = parts[1].decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-
-        if not secrets.compare_digest(supplied_secret, configured_secret):
+        # Compared as bytes: compare_digest refuses non-ASCII str input.
+        if not secrets.compare_digest(parts[1], configured_secret.encode("utf-8")):
             return None
         # Authentication has already consumed the bearer credential. Do not
         # retain the fleet-wide secret on request.auth for downstream code or
@@ -182,6 +185,30 @@ class AgentFixEngineAuthentication(BaseAuthentication):
         return AgentFixEngineUser(fix_run), fix_run
 
 
+class TrainerApiKeyAuthentication(APIKeyAuthentication):
+    """An outside trainer's Open Reward Standard client, which sends one ``X-API-Key``.
+
+    Its value is the organization key pair as ``<api key>:<secret key>``, or the API key alone
+    with ``X-Secret-Key`` beside it. Either way it is the same key, with every refusal an API
+    key gets; a browser session's bearer token is never accepted here. An ``rl_trainer`` key
+    is accepted here and nowhere else; a person's key is accepted too.
+    """
+
+    accepts_rl_trainer_keys = True
+
+    def authenticate(self, request):
+        supplied = request.headers.get("X-API-Key")
+        if not supplied:
+            return None
+        api_key, _, secret_key = supplied.partition(":")
+        secret_key = secret_key or request.headers.get("X-Secret-Key", "")
+        if not api_key or not secret_key:
+            raise AuthenticationFailed(
+                "X-API-Key must be <api key>:<secret key>", code="api_key_malformed"
+            )
+        return self._authenticate_key_pair(request, api_key, secret_key)
+
+
 class HarnessConversationUser:
     is_authenticated = True
     is_harness_conversation = True
@@ -284,14 +311,18 @@ _CALL = _Target("call_execution_id", "test_execution__calls__id")
 # Every call a coding agent's key may make, by resolved view name and method, and
 # what in its path ties it to an environment. Anything not listed is refused, so a
 # new route stays closed to the key until it is added here. A ``None`` target
-# names no environment: the source upload only stores an archive, and the agent
-# version made from it names the environment.
+# names no environment in its path: the source upload only stores an archive, and
+# the agent version made from it names the environment. An outside attempt's brief,
+# submit and verdict name a run in the query or the multipart body, which is not
+# parsed here, before the view's upload limit: AgentFixRunViewSet reads only the
+# key's environment.
 CODING_AGENT_ROUTES: dict[tuple[str, str], _Target | None] = {
     ("simulate:harness-job-source-upload", "POST"): None,
     ("simulate:harness-environment-detail", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-versions", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-create-agent-version", "POST"): _ENVIRONMENT,
     ("simulate:harness-environment-suite-members", "GET"): _ENVIRONMENT,
+    ("simulate:harness-environment-suite-member-page", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-run-plan", "GET"): _ENVIRONMENT,
     ("simulate:harness-environment-run", "POST"): _ENVIRONMENT,
     ("simulate:harness-environment-verify", "POST"): _ENVIRONMENT,
@@ -300,19 +331,23 @@ CODING_AGENT_ROUTES: dict[tuple[str, str], _Target | None] = {
     ("simulate:test-execution-detail", "GET"): _EXECUTION,
     ("simulate:v3-test-execution-calls", "GET"): _EXECUTION,
     ("simulate:v3-call-execution-detail", "GET"): _CALL,
+    ("simulate:agent-fix-run-brief", "GET"): None,
+    ("simulate:agent-fix-run-submit-attempt", "POST"): None,
+    ("simulate:agent-fix-run-submit-changes", "POST"): None,
+    ("simulate:agent-fix-run-verdict", "GET"): None,
 }
 
 
 class CodingAgentNeedsSuiteVersion(APIException):
     """No case can be held back from a coding agent whose environment has no suite
-    version, or on an install with versioning off; its key is refused, so it is never
+    version, or on an install with versioning off; its call is refused, so it is never
     served every case."""
 
     status_code = status.HTTP_409_CONFLICT
     default_code = "coding_agent_needs_suite_version"
     default_detail = (
-        "A coding agent key needs an environment with a scenario version and"
-        " versioning on, to hold cases back from it"
+        "A coding agent needs an environment with a scenario version and"
+        " versioning on, so cases can be held back from it"
     )
 
 

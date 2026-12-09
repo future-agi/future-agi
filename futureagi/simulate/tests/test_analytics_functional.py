@@ -29,7 +29,13 @@ from simulate.models.hosted_harness import (
 )
 from simulate.models.run_test import RunTest
 from simulate.models.simulator_agent import SimulatorAgent
-from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.models.test_execution import (
+    CallExecution,
+    CallExecutionSnapshot,
+    TestExecution,
+)
+from simulate.selectors.debug_failures import connected_call_count
+from simulate.services.run_dashboard_v3 import CHART_BUCKETS
 from simulate.services.run_results_v3_page import CALL_VALUE_FIELDS, group_call_values
 from simulate.services.run_results_v3_queries import run_calls_queryset
 
@@ -377,6 +383,145 @@ def _make_other_workspace_test_execution(
     return hidden_run_test, hidden_test_execution
 
 
+@pytest.mark.integration
+@pytest.mark.api
+class TestCallReporting:
+    def test_deleting_a_failed_call_updates_run_reports(
+        self, auth_client, run_test, scenario, pass_fail_eval_config
+    ):
+        test_execution = TestExecution.objects.create(
+            run_test=run_test,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            total_calls=3,
+            completed_calls=2,
+            failed_calls=1,
+        )
+        first, second, failed = [
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status=call_status,
+                duration_seconds=duration,
+                avg_agent_latency_ms=latency,
+                eval_outputs={
+                    str(pass_fail_eval_config.id): {
+                        "name": pass_fail_eval_config.name,
+                        "output_type": "Pass/Fail",
+                        "output": verdict,
+                    }
+                },
+            )
+            for call_status, verdict, duration, latency in (
+                ("completed", "Passed", 10, 100),
+                ("completed", "Passed", 20, 200),
+                ("failed", "Failed", 100, 1000),
+            )
+        ]
+        CallExecutionSnapshot.objects.create(
+            call_execution=failed,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=failed.status,
+        )
+        kpis_url = f"/simulate/test-executions/{test_execution.id}/kpis/"
+        before = auth_client.get(kpis_url)
+        assert before.status_code == status.HTTP_200_OK
+        assert (before.data["total_calls"], before.data["failed_calls"]) == (3, 1)
+
+        deleted = auth_client.delete(f"/simulate/call-executions/{failed.id}/delete/")
+        assert deleted.status_code == status.HTTP_204_NO_CONTENT
+
+        after = auth_client.get(kpis_url)
+        assert after.status_code == status.HTTP_200_OK
+        assert (after.data["total_calls"], after.data["failed_calls"]) == (2, 0)
+        assert after.data["total_duration"] == 30
+        assert after.data["avg_quality_gate"] == 100
+
+        params = {"execution_id": str(test_execution.id)}
+        analytics = auth_client.get("/sdk/api/v1/simulation/analytics/", params)
+        assert analytics.status_code == status.HTTP_200_OK
+        result = analytics.json()["result"]
+        assert result["system_summary"]["total_calls"] == 2
+        (summary,) = result["eval_results"]
+        assert summary["total_pass_rate"] == 100
+        assert result["eval_averages"]["avg_quality_gate"] == summary["total_pass_rate"]
+
+        metrics = auth_client.get("/sdk/api/v1/simulation/metrics/", params)
+        assert metrics.status_code == status.HTTP_200_OK
+        live_metrics = metrics.json()["result"]["metrics"]
+        calls = live_metrics["calls"]
+        assert (calls["total"], calls["completed"], calls["failed"]) == (2, 2, 0)
+        percentiles = live_metrics["latency"]["percentiles"]
+        assert percentiles == {"p50": 150, "p95": 195, "p99": 199}
+
+        url = f"/simulate/run-tests/{test_execution.run_test_id}/call-executions/"
+        expected_ids = {str(first.id), str(second.id)}
+        # The smaller page would come back short if the deleted call used a slot.
+        for limit in (10, 2):
+            response = auth_client.get(url, {"limit": limit})
+            assert response.status_code == status.HTTP_200_OK
+            page = response.json()
+            assert page["count"] == len(page["results"]) == 2
+            assert {row["id"] for row in page["results"]} == expected_ids
+            assert page["next"] is None
+
+    def test_run_call_list_excludes_deleted_snapshots(
+        self, auth_client, test_execution, scenario
+    ):
+        call = CallExecution.objects.create(
+            test_execution=test_execution, scenario=scenario, status="completed"
+        )
+        live_snapshot = CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+        )
+        # The newest snapshot would occupy a page slot if filtered after pagination.
+        CallExecutionSnapshot.objects.create(
+            call_execution=call,
+            rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+            status=call.status,
+            deleted=True,
+        )
+
+        url = f"/simulate/run-tests/{test_execution.run_test_id}/call-executions/"
+        expected_ids = {str(call.id), str(live_snapshot.id)}
+        response = auth_client.get(url, {"limit": len(expected_ids)})
+        assert response.status_code == status.HTTP_200_OK
+        page = response.json()
+        assert page["count"] == len(page["results"]) == len(expected_ids)
+        assert {row["id"] for row in page["results"]} == expected_ids
+        assert page["next"] is None
+
+    def test_cancelled_call_keeps_its_execution_failure_count(
+        self, auth_client, run_test, scenario
+    ):
+        from simulate.services.alk_simulate_ingestion import _roll_up_external_execution
+
+        execution = TestExecution.objects.create(
+            run_test=run_test, status=TestExecution.ExecutionStatus.RUNNING
+        )
+        for call_status in (
+            CallExecution.CallStatus.CANCELLED,
+            CallExecution.CallStatus.FAILED,
+        ):
+            CallExecution.objects.create(
+                test_execution=execution, scenario=scenario, status=call_status
+            )
+        _roll_up_external_execution(execution.id)
+
+        response = auth_client.get(
+            "/sdk/api/v1/simulation/metrics/", {"execution_id": str(execution.id)}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        calls = result["metrics"]["calls"]
+        assert result["total_calls"] == calls["total"] == 2
+        assert result["completed_calls"] == calls["completed"] == 0
+        # Only the status-specific KPI excludes cancellations from its failed count.
+        assert result["failed_calls"] == 2
+        assert calls["failed"] == 1
+
+
 # ============================================================================
 # TestExecutionAnalyticsView
 # ============================================================================
@@ -605,7 +750,7 @@ class TestRunResultsV3Views:
         assert body["results"][0]["outcome"] == expected
         assert body["results"][0]["execution_status"] == execution_status
         assert body["summary"]["outcomes"][expected] == 1
-        assert body["summary"]["measured"] == 0
+        assert body["summary"]["measured"] == int(execution_status == "failed")
         assert body["facets"]["status"] == [{"value": expected, "count": 1}]
         assert body["groups"][0]["label"] == label
         detail = auth_client.get(f"/simulate/v3/call-executions/{call.id}/")
@@ -662,8 +807,11 @@ class TestRunResultsV3Views:
             ("pass_fail", "Passed", False, 0.5, {}, "error", "inconclusive", None),
         ],
     )
+    @pytest.mark.parametrize("required_rule", [False, True])
     def test_configured_eval_verdict_agrees_across_rows_filters_and_analytics(
         self,
+        settings,
+        required_rule,
         auth_client,
         test_execution,
         scenario,
@@ -687,12 +835,19 @@ class TestRunResultsV3Views:
             update_fields=["output_type_normalized", "choice_scores"]
         )
         pass_fail_eval_config.config = {
+            "required": True,
             "run_config": {
                 "reverse_output": reverse,
                 "pass_threshold": threshold,
-            }
+            },
         }
         pass_fail_eval_config.save(update_fields=["config"])
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+        call_expected = (
+            (expected if expected in ("failed", "inconclusive") else "passed")
+            if required_rule
+            else expected
+        )
         call = CallExecution.objects.create(
             test_execution=test_execution,
             scenario=scenario,
@@ -709,18 +864,18 @@ class TestRunResultsV3Views:
         )
         assert (
             call_outcome(call, {str(pass_fail_eval_config.id): pass_fail_eval_config})
-            == expected
+            == call_expected
         )
         assert (
             run_calls_queryset(test_execution).get(pk=call.pk).result_outcome
-            == expected
+            == call_expected
         )
 
         base = f"/simulate/v3/test-executions/{test_execution.id}"
         rows_response = auth_client.get(f"{base}/calls/")
         assert rows_response.status_code == 200
         row = rows_response.json()["results"][0]
-        assert row["outcome"] == expected
+        assert row["outcome"] == call_expected
         if expected_score is None:
             assert row["evaluations"][0]["score"] is None
         else:
@@ -729,8 +884,12 @@ class TestRunResultsV3Views:
             True if expected == "passed" else False if expected == "failed" else None
         )
 
+        assert row["required_evals_failed"] == (
+            ["Quality Gate"] if expected == "failed" else []
+        )
+
         filtered = auth_client.get(
-            f"{base}/calls/", {"filters": json.dumps({"status": [expected]})}
+            f"{base}/calls/", {"filters": json.dumps({"status": [call_expected]})}
         )
         assert filtered.status_code == 200
         assert filtered.json()["count"] == 1
@@ -738,7 +897,7 @@ class TestRunResultsV3Views:
         analytics = auth_client.get(f"{base}/analytics/")
         assert analytics.status_code == 200
         body = analytics.json()
-        assert body["summary"]["outcomes"][expected] == 1
+        assert body["summary"]["outcomes"][call_expected] == 1
         evaluation = next(
             item
             for item in body["evaluations"]
@@ -777,7 +936,8 @@ class TestRunResultsV3Views:
             update_fields=["output_type_normalized", "choice_scores"]
         )
         pass_fail_eval_config.config = {
-            "run_config": {"choice_scores": {"Good": 0.0}, "pass_threshold": 0.5}
+            "required": True,
+            "run_config": {"choice_scores": {"Good": 0.0}, "pass_threshold": 0.5},
         }
         pass_fail_eval_config.save(update_fields=["config"])
         call = CallExecution.objects.create(
@@ -1516,9 +1676,19 @@ class TestRunResultsV3Views:
             }
         ]
 
-    def test_a_failed_eval_on_a_call_with_no_scored_sub_goal_still_reads_failed(
-        self, auth_client, test_execution, analytics_call_executions
+    @pytest.mark.parametrize(
+        ("required_rule", "expected"), [(False, "failed"), (True, "failed")]
+    )
+    def test_a_failed_harness_eval_on_a_call_with_no_scored_sub_goal(
+        self,
+        settings,
+        required_rule,
+        expected,
+        auth_client,
+        test_execution,
+        analytics_call_executions,
     ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
         call = analytics_call_executions[0]
         call.status = CallExecution.CallStatus.COMPLETED
         call.call_metadata = {
@@ -1544,11 +1714,22 @@ class TestRunResultsV3Views:
         row = next(
             item for item in response.json()["results"] if item["id"] == str(call.id)
         )
-        assert row["outcome"] == "failed"
+        assert row["outcome"] == expected
+        assert row["evaluations"][0]["passed"] is False
 
-    def test_a_passing_eval_scores_a_call_whose_sub_goals_did_not_apply(
-        self, auth_client, test_execution, analytics_call_executions
+    @pytest.mark.parametrize(
+        ("required_rule", "expected"), [(False, "passed"), (True, "passed")]
+    )
+    def test_a_passing_harness_eval_on_a_call_whose_sub_goals_did_not_apply(
+        self,
+        settings,
+        required_rule,
+        expected,
+        auth_client,
+        test_execution,
+        analytics_call_executions,
     ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
         call = analytics_call_executions[0]
         call.status = CallExecution.CallStatus.COMPLETED
         call.call_metadata = {
@@ -1573,9 +1754,9 @@ class TestRunResultsV3Views:
         ).json()["results"]
 
         assert next(row for row in rows if row["id"] == str(call.id))["outcome"] == (
-            "passed"
+            expected
         )
-        assert str(call.id) in {row["id"] for row in passed}
+        assert (str(call.id) in {row["id"] for row in passed}) is (expected == "passed")
 
     def test_calls_rows_expose_scoring_states(
         self, auth_client, test_execution, scenario
@@ -1667,7 +1848,13 @@ class TestRunResultsV3Views:
                 )
             }
 
-        empty = {"type": "", "value": None, "score": None, "passed": None}
+        empty = {
+            "type": "",
+            "value": None,
+            "score": None,
+            "passed": None,
+            "required": False,
+        }
         assert _scoring(scoring) == {
             "scoring_status": "pending",
             "csat_status": "pending",
@@ -2677,6 +2864,10 @@ class TestRunResultsV3Views:
                 self.timeouts.append(timeout)
                 raise RuntimeError("cache write refused")
 
+            def set_many(self, data, timeout):
+                self.timeouts.append(timeout)
+                raise RuntimeError("cache write refused")
+
         page_cache = RefusesWrites()
         monkeypatch.setattr("simulate.services.run_results_v3_page.cache", page_cache)
 
@@ -2758,9 +2949,9 @@ class TestRunResultsV3Views:
             "inconclusive": 2,
             "no_score": 0,
         }
-        # An infrastructure error says nothing about the agent, so it is not in the rate.
-        assert body["summary"]["measured"] == 1
-        assert body["summary"]["pass_rate"] == 100.0
+        # The failed transport has no hosted membership: it is a graded failure.
+        assert body["summary"]["measured"] == 2
+        assert body["summary"]["pass_rate"] == 50.0
         assert body["summary"]["latency"]["measured"] == 1
         assert body["summary"]["latency"]["total"] == 4
         assert "critical_failures" not in body["summary"]
@@ -2808,8 +2999,9 @@ class TestRunResultsV3Views:
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
         assert body["summary"]["outcomes"]["error"] == 1
-        assert body["summary"]["measured"] == 5
-        assert body["summary"]["pass_rate"] == 60.0
+        # Harness metadata alone does not exempt the errored trial from grading.
+        assert body["summary"]["measured"] == 6
+        assert body["summary"]["pass_rate"] == 50.0
         assert {row["scenario"]: row["total"] for row in body["scenario_risk"]} == {
             "always-passes": 2,
             "flips": 2,
@@ -2820,12 +3012,13 @@ class TestRunResultsV3Views:
         assert reliability["scenarios"] == 3
         assert reliability["consistent_pass"] == 1
         assert reliability["passed_at_least_once"] == 2
-        assert reliability["repeated"] == 2
+        # Every scenario ran twice; the errored trial still counts as a run.
+        assert reliability["repeated"] == 3
         assert reliability["flaky"] == 1
         by_key = {row["scenario"]: row for row in reliability["rows"]}
         assert by_key["flips"]["verdict"] == "flaky"
         assert by_key["fails-then-errors"]["error"] == 1
-        # The errored trial is out of every denominator: (1 + 1/2 + 0) / 3.
+        # Trial reliability still excludes the errored trial: (1 + 1/2 + 0) / 3.
         assert reliability["inconclusive"] == 1
         assert reliability["pass_hat_1"] == 50.0
         assert reliability["k"] == 2
@@ -2862,7 +3055,7 @@ class TestRunResultsV3Views:
         )
         assert drop_off["value"] is None
         assert drop_off["measured"] == 0
-        assert dashboard["evaluation_summary"]["pass_rate"] == 60.0
+        assert dashboard["evaluation_summary"]["pass_rate"] == 50.0
 
     def test_end_reason_categories_do_not_imply_early_caller_drop_off(
         self, auth_client, test_execution, scenario
@@ -2969,6 +3162,30 @@ class TestRunResultsV3Views:
         )
         assert metric["measured"] == 3
         assert metric["value"] == expected_drop_off
+
+    def test_voice_call_without_transcript_counts_as_connected(
+        self, auth_client, test_execution, scenario
+    ):
+        CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=scenario,
+            simulation_call_type=CallExecution.SimulationCallType.VOICE,
+            status=CallExecution.CallStatus.COMPLETED,
+            duration_seconds=30,
+            message_count=0,
+            transcript_available=False,
+        )
+        response = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        dashboard = response.json()["dashboard"]
+        assert connected_call_count(test_execution) == 1
+        assert dashboard["run_health"]["connected"] == 1
+        rate = next(
+            row for row in dashboard["metrics"] if row["key"] == "connected_rate"
+        )
+        assert rate["value"] == 100
 
     def test_dashboard_prioritises_decision_metrics_and_shared_scenario_change(
         self,
@@ -3276,7 +3493,8 @@ class TestRunResultsV3Views:
         assert not {"wpm", "stop", "talk", "turn_count"} & metrics.keys()
         assert {key: metrics[key]["label"] for key in metrics} == {
             "pass_rate": "Chats passed",
-            "trial_pass": "Trials passed",
+            # Trial reliability, labelled as such so it never reads as a second pass rate.
+            "trial_pass": "Reliability (errors excluded)",
             "total": "Total chats",
             "ran_cleanly": "Chats ran cleanly",
             "connected_rate": "Chats connected (%)",
@@ -3542,10 +3760,10 @@ class TestRunResultsV3Views:
 
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
-        expected = (
-            body["summary"]["outcomes"]["failed"] + body["summary"]["outcomes"]["error"]
-        )
-        assert sum(item["failures"] for item in body["failure_breakdown"]) == expected
+        # An evaluation failure and an ordinary transport failure, both gradable.
+        assert body["summary"]["outcomes"]["failed"] == 1
+        assert body["summary"]["outcomes"]["error"] == 1
+        assert sum(item["failures"] for item in body["failure_breakdown"]) == 2
 
     def test_v3_endpoints_reject_other_workspace(
         self, auth_client, organization, user, agent_definition, simulator_agent
@@ -4550,3 +4768,170 @@ def test_the_aggregate_average_leaves_out_results_that_are_neither_a_pass_nor_a_
         CallExecution.objects.filter(test_execution=test_execution)
     )
     assert metrics["avg_noticed"] == 50.0
+
+
+@pytest.mark.django_db
+def test_voice_only_metrics_ignore_chat_calls_in_a_mixed_run(
+    auth_client, test_execution, scenario
+):
+    base = {
+        "test_execution": test_execution,
+        "scenario": scenario,
+        "status": "completed",
+    }
+    CallExecution.objects.create(
+        **base,
+        simulation_call_type="voice",
+        phone_number="+9300000001",
+        bot_wpm=120,
+        user_interruption_count=1,
+        customer_latency_metrics={"model": 400},
+    )
+    CallExecution.objects.create(
+        **base,
+        simulation_call_type="text",
+        bot_wpm=150,
+        user_interruption_count=3,
+        customer_latency_metrics={"model": 900},
+    )
+
+    response = auth_client.get(
+        f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    dashboard = response.json()["dashboard"]
+    metrics = {metric["key"]: metric for metric in dashboard["metrics"]}
+    assert (metrics["wpm"]["value"], metrics["wpm"]["measured"]) == (120.0, 1)
+    assert dashboard["interruptions"] == {"total": 1, "measured": 1, "average": 1.0}
+    model = next(slo for slo in dashboard["voice_slos"] if slo["key"] == "model")
+    assert (model["measured"], model["average"], model["max"]) == (1, 400.0, 400.0)
+
+
+@pytest.mark.django_db
+def test_row_charts_total_the_rows_they_count(
+    auth_client, test_execution, scenario, monkeypatch
+):
+    """A call the shared rows missed (it landed after the read) is in no row chart."""
+    from simulate.services import run_dashboard_v3
+
+    # The omitted third call has its own CSAT and turns, so averaging it shows.
+    calls = []
+    for index, (csat, turns) in enumerate([(9, 2), (None, 5), (3, 11)]):
+        calls.append(
+            CallExecution.objects.create(
+                test_execution=test_execution,
+                scenario=scenario,
+                status="completed",
+                simulation_call_type="voice",
+                phone_number=f"+940000000{index}",
+                conversation_metrics_data={"turn_count": turns, "csat_score": csat},
+            )
+        )
+    omitted_id = calls[2].id
+    read_rows = run_dashboard_v3.dashboard_call_rows
+    monkeypatch.setattr(
+        run_dashboard_v3,
+        "dashboard_call_rows",
+        lambda **kwargs: [
+            row for row in read_rows(**kwargs) if row["id"] != omitted_id
+        ],
+    )
+
+    response = auth_client.get(
+        f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    dashboard = response.json()["dashboard"]
+    for breakdown in dashboard["breakdowns"]:
+        assert breakdown["total"] == 2, breakdown["key"]
+        assert sum(segment["count"] for segment in breakdown["segments"]) == 2
+    assert dashboard["csat"]["total"] == 2
+    assert dashboard["agent_response_time"]["total"] == 2
+    metrics = {metric["key"]: metric for metric in dashboard["metrics"]}
+    assert (metrics["turns"]["value"], metrics["turns"]["measured"]) == (3.5, 2)
+    assert (metrics["csat"]["value"], metrics["csat"]["measured"]) == (9.0, 1)
+    assert metrics["csat"]["measured"] == sum(
+        row["count"] for row in dashboard["csat"]["bins"]
+    )
+
+
+@pytest.mark.django_db
+def test_row_averages_are_null_when_no_row_is_read(
+    auth_client, test_execution, scenario, monkeypatch
+):
+    """Calls the shared rows missed never yield an average with nothing measured."""
+    from simulate.services import run_dashboard_v3
+
+    CallExecution.objects.create(
+        test_execution=test_execution,
+        scenario=scenario,
+        status="completed",
+        simulation_call_type="voice",
+        phone_number="+9500000000",
+        conversation_metrics_data={"turn_count": 5, "csat_score": 7.5},
+    )
+    monkeypatch.setattr(run_dashboard_v3, "dashboard_call_rows", lambda **kwargs: [])
+
+    response = auth_client.get(
+        f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    metrics = {
+        metric["key"]: metric for metric in response.json()["dashboard"]["metrics"]
+    }
+    for key in ("csat", "turns"):
+        assert (metrics[key]["value"], metrics[key]["measured"]) == (None, 0), key
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("calls", [CHART_BUCKETS, CHART_BUCKETS + 1])
+def test_series_switches_to_time_buckets_past_the_per_call_limit(
+    auth_client, test_execution, scenario, calls
+):
+    """Up to CHART_BUCKETS calls chart one point each; one more buckets by time."""
+    # One call every 100 s spans 99 bucket widths of exactly 100 s; the extra
+    # call repeats the first start, so only the first bucket holds two calls.
+    rows = [(100 + index, 1, 100 * index) for index in range(CHART_BUCKETS)]
+    rows += [(300, 1, 0)] * (calls - CHART_BUCKETS)
+    _latency_calls(test_execution, scenario, rows)
+
+    response = auth_client.get(
+        f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    dashboard = response.json()["dashboard"]
+    series = dashboard["series"]
+    assert dashboard["series_limit"] == CHART_BUCKETS
+    assert [row["label"] for row in series] == [
+        str(index + 1) for index in range(CHART_BUCKETS)
+    ]
+    assert [row["duration_ms"] for row in series] == [1000.0] * CHART_BUCKETS
+    if calls == CHART_BUCKETS:
+        assert dashboard["series_mode"] == "calls"
+        assert [row["calls"] for row in series] == [1] * CHART_BUCKETS
+        assert [row["latency_ms"] for row in series] == [
+            100.0 + index for index in range(CHART_BUCKETS)
+        ]
+    else:
+        assert dashboard["series_mode"] == "time_buckets"
+        assert [row["calls"] for row in series] == [2] + [1] * (CHART_BUCKETS - 1)
+        assert [row["latency_ms"] for row in series] == [200.0] + [
+            100.0 + index for index in range(1, CHART_BUCKETS)
+        ]
+
+
+@pytest.mark.django_db
+def test_cold_analytics_get_runs_a_fixed_number_of_queries(
+    auth_client, test_execution, analytics_call_executions, django_assert_num_queries
+):
+    """Pins the cold analytics read's query budget; a new query must update it."""
+    cache.clear()
+    with django_assert_num_queries(20):
+        response = auth_client.get(
+            f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
+        )
+    assert response.status_code == status.HTTP_200_OK

@@ -14,32 +14,44 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
 from django.db.models import (
+    Case,
     Count,
+    Exists,
+    F,
+    Func,
     JSONField,
     OuterRef,
     Prefetch,
     Q,
     QuerySet,
     Subquery,
+    TextField,
+    Value,
+    When,
+    prefetch_related_objects,
 )
-from django.db.models.fields.json import KeyTransform
-from django.db.models.functions import Coalesce
+from django.db.models.fields.json import KT, KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast, Coalesce, Lower, NullIf, Trim
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
 from simulate.constants.harness_environment import (
+    ADAPTATION_APPROVAL_PREFIX,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
+    STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
     STATUS_COMPLETED,
     STATUS_FAILED,
+    STATUS_READING,
     STATUS_RUNNING,
     ActorsTab,
 )
@@ -47,33 +59,52 @@ from simulate.constants.hosted_harness import WORKER_ENFORCEMENT_LABELS
 from simulate.models import (
     AgentVersion,
     HarnessEnvironmentVersion,
+    HarnessSourceReview,
+    HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessScenario,
     HostedHarnessStageOutput,
+    RunTest,
     TestExecution,
 )
 from simulate.models.harness_versioning import VersionStatus
 from simulate.selectors.environment_documents import (
+    RUN_CONTRACT_VERSION,
     contract_data,
     registration_key,
     row_stage_output,
     version_contract,
 )
-from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
+from simulate.selectors.runs import (
+    execution_not_deleted,
+    user_environment_runs,
+    user_executions,
+    user_runs,
+)
 from simulate.selectors.stage_outputs import stage_output
+from simulate.services.harness_environment_evidence import (
+    EnvironmentEvidence,
+    _secret_safe,
+    environment_detail_v2,
+    has_verified_system_prompt,
+)
 from simulate.services.harness_scenarios import (
     call_actor_choice_labels,
     call_actor_entries,
 )
 from simulate.services.run_outcome import outcome_fields, receipt_outcome_counts
-from simulate.services.run_reliability_v3 import trial_passes
+from simulate.services.run_reliability_v3 import scenario_summaries, trial_passes
+from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
 from simulate.types import ContractCallActor, ContractWorker, worker_enforcement
 
 if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
+    from simulate.services.agent_fix_agents import EpochPickable
     from simulate.services.harness_actor_rules import ActorRecord, ActorRules
     from simulate.services.scenario_faults import FaultTarget
-from simulate.utils.ended_reason import canonical_ended_reasons
+from simulate.utils.ended_reason import canonical_ended_reasons, ended_reason_groups
 
 logger = structlog.get_logger(__name__)
 
@@ -95,6 +126,13 @@ _RUN_STATES = frozenset(
 # both connectors, and voice wins: the recording is the thing that would be lost
 # if the environment were rendered as chat.
 _VOICE_CONNECTORS = frozenset({"livekit", "vapi", "retell", "phone"})
+
+
+@dataclass(frozen=True)
+class ListedDocuments:
+    contract: dict[str, Any]
+    tools_count: int | None
+    sub_goals_count: int | None
 
 
 class TableField(TypedDict):
@@ -123,21 +161,40 @@ def annotate_for_list(
     so an environment can never be visible on one surface and absent from the
     other.
     """
+    from simulate.services.harness_designs import annotate_design_phase
+
+    # Count each relation separately. Joining both multiplies scenarios by runs
+    # before pagination and forces the paginator to count grouped job rows.
+    scenarios = (
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job_id=OuterRef("pk"), deleted=False
+        )
+        .order_by()
+        .values("job_id")
+        .annotate(n=Count("id"))
+        .values("n")
+    )
+    runs = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(),
+            execution_not_deleted(),
+            environment_id=OuterRef("pk"),
+            deleted=False,
+        )
+        .order_by()
+        .values("environment_id")
+        .annotate(n=Count("id", distinct=True))
+        .values("n")
+    )
     return (
-        queryset.annotate(
-            # An annotation walks the relation directly, so the soft-delete
-            # filter the model's manager would apply has to be restated here.
-            registered_scenarios=Count(
-                "scenario_registrations",
-                filter=Q(scenario_registrations__deleted=False),
-                distinct=True,
+        annotate_design_phase(queryset)
+        .annotate(
+            registered_scenarios=Coalesce(Subquery(scenarios), 0),
+            simulation_run_count=Coalesce(Subquery(runs), 0),
+            approval_requested=Exists(
+                _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
-            simulation_run_count=Count(
-                "simulation_runs",
-                filter=Q(simulation_runs__deleted=False)
-                & user_runs("simulation_runs__"),
-                distinct=True,
-            ),
+            sources_reading=Exists(_sources_reading()),
             last_execution_id=Subquery(
                 user_executions()
                 .filter(run_test=OuterRef("run_test"))
@@ -145,18 +202,286 @@ def annotate_for_list(
                 .values("id")[:1]
             ),
         )
-        .select_related("agent_version")
-        .defer("agent_version__configuration_snapshot")
+        .annotate(
+            listed_live_contract=_contract_facts(_live_output("contract")),
+            listed_live_sub_goal_names=_sub_goal_names(_live_output("sub_goals")),
+        )
+        .select_related("agent_version", "environment_version")
+        .defer(
+            "stage_outputs",
+            "failure",
+            "capability_snapshot",
+            "agent_version__configuration_snapshot",
+            "environment_version__diff",
+            "environment_version__documents",
+            "environment_version__snapshot_diff",
+        )
         .prefetch_related(
             Prefetch(
                 "normalized_stage_outputs",
                 queryset=HostedHarnessStageOutput.no_workspace_objects.filter(
                     kind__in=_ROW_STAGE_KINDS, deleted=False
-                ),
+                )
+                .annotate(
+                    listed_contract=_contract_facts(F("data")),
+                    listed_sub_goal_names=_sub_goal_names(F("data")),
+                )
+                .defer("data"),
                 to_attr="row_outputs",
             )
         )
         .order_by("-created_at")
+    )
+
+
+def _contract_facts(document: Any) -> Func:
+    return Func(
+        document,
+        template=(
+            "(SELECT CASE WHEN jsonb_typeof(doc) = 'object' "
+            "THEN jsonb_build_object("
+            "'one_liner', doc -> 'one_liner', "
+            "'modality', doc -> 'modality', "
+            "'tools', CASE WHEN jsonb_typeof(doc -> 'tools') = 'array' "
+            "THEN jsonb_array_length(doc -> 'tools') END, "
+            "'empty', doc = '{}'::jsonb"
+            ") END "
+            "FROM (SELECT (%(expressions)s) AS doc OFFSET 0) AS contract)"
+        ),
+        output_field=JSONField(),
+    )
+
+
+def _live_output(kind: str) -> Func:
+    return Func(
+        F("stage_outputs"),
+        Func(
+            template="'strict $[*] ? (@.kind == $kind).data'::jsonpath",
+            output_field=TextField(),
+        ),
+        Func(
+            Cast(Value(kind), TextField()),
+            template="jsonb_build_object('kind', %(expressions)s)",
+            output_field=JSONField(),
+        ),
+        Value(True),
+        function="jsonb_path_query_first",
+        output_field=JSONField(),
+    )
+
+
+def _sub_goal_names(catalogue: Func | F) -> Func:
+    return Func(
+        catalogue,
+        template=(
+            "(SELECT CASE WHEN jsonb_typeof(goals) = 'array' "
+            "THEN COALESCE((SELECT jsonb_agg(entry -> 'name') "
+            "FROM jsonb_array_elements(goals) AS entry "
+            "WHERE jsonb_typeof(entry) = 'object'), '[]'::jsonb) END "
+            "FROM (SELECT (%(expressions)s) -> 'sub_goals' AS goals OFFSET 0) AS catalogue)"
+        ),
+        output_field=JSONField(),
+    )
+
+
+def filter_for_list(
+    queryset: QuerySet[HostedHarnessJob],
+    *,
+    search: str | None = None,
+    status: str | None = None,
+    agent_type: str | None = None,
+) -> QuerySet[HostedHarnessJob]:
+    term = (search or "").strip()
+    if term:
+        matches = Q(list_name__icontains=term) | Q(list_repository__icontains=term)
+        try:
+            matches |= Q(pk=uuid.UUID(term))
+        except ValueError:
+            pass  # A name or repository, not an exact environment ID.
+        queryset = queryset.annotate(
+            list_name=Coalesce(
+                _blank_as_null("name"),
+                _blank_as_null(KT("payload__metadata__agent_name")),
+                _blank_as_null(KT("payload__metadata__name")),
+                _blank_as_null(KT("payload__source__repository")),
+                output_field=TextField(),
+            ),
+            list_repository=KT("payload__source__repository"),
+        ).filter(matches)
+    if status:
+        queryset = queryset.filter(_status_q(status))
+    if agent_type:
+        # ``list_agent_type`` is the annotation ``_with_agent_type`` adds; a Q, as for
+        # ``list_name`` above, since its declared return type does not carry it.
+        queryset = _with_agent_type(queryset).filter(Q(list_agent_type=agent_type))
+    return queryset
+
+
+def _with_agent_type(
+    queryset: QuerySet[HostedHarnessJob],
+) -> QuerySet[HostedHarnessJob]:
+    """Project the same nullable type as ``agent_type`` without fetching documents."""
+    if "version_contract" not in queryset.query.annotations:
+        queryset = with_version_contract(queryset)
+    return queryset.alias(
+        list_design_modality=KT("payload__metadata__design__modality"),
+        list_connector=Coalesce(
+            Lower(Trim(KT("payload__agent__connector"))),
+            Value(""),
+            output_field=TextField(),
+        ),
+        list_version_modality=Lower(Trim(KT("version_contract__modality"))),
+        list_legacy_modality=Lower(
+            Func(
+                KeyTextTransform("modality", _live_output("contract")),
+                Value(r"^\s+|\s+$"),
+                Value(""),
+                Value("g"),
+                function="REGEXP_REPLACE",
+                output_field=TextField(),
+            )
+        ),
+    ).annotate(
+        list_agent_type=Case(
+            When(
+                list_design_modality__in=(AGENT_TYPE_CHAT, AGENT_TYPE_VOICE),
+                then=F("list_design_modality"),
+            ),
+            # Any design object, even an empty one, owns its modality.
+            When(payload__metadata__design__contains={}, then=Value(None)),
+            When(_voice_q(), then=Value(AGENT_TYPE_VOICE)),
+            default=Value(AGENT_TYPE_CHAT),
+            output_field=TextField(),
+        )
+    )
+
+
+def _blank_as_null(expression: Any) -> NullIf:
+    return NullIf(Trim(expression), Value(""))
+
+
+def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
+    pending = ~Q(
+        state__in=_TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
+    )
+    counts = queryset.order_by().aggregate(
+        pending=Count("id", filter=pending),
+        reading=Count("id", filter=_status_q(STATUS_READING)),
+        awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
+        running=Count("id", filter=_status_q(STATUS_RUNNING)),
+        completed=Count("id", filter=_status_q(STATUS_COMPLETED)),
+        failed=Count("id", filter=_status_q(STATUS_FAILED)),
+    )
+    counts[STATUS_BUILDING] = (
+        counts.pop("pending")
+        - counts[STATUS_READING]
+        - counts[STATUS_AWAITING_APPROVAL]
+    )
+    return counts
+
+
+def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
+    """Conversations whose open question is the adaptation's approval: the mapping has been
+    checked on every case and the person is asked whether to build it."""
+    return HostedHarnessConversation.no_workspace_objects.filter(
+        blocking_input__prompt__startswith=ADAPTATION_APPROVAL_PREFIX
+    )
+
+
+def _sources_reading() -> QuerySet[HarnessSourceReview]:
+    """A build's picked sources still being read, while its design waits on the person."""
+    return HarnessSourceReview.objects.filter(
+        owner_id=OuterRef("pk"),
+        owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
+        state=HarnessSourceReview.State.READING,
+    )
+
+
+def _reads_sources(job: HostedHarnessJob, reading: bool | None = None) -> bool:
+    if job.state != HostedHarnessJob.State.RECEIVED:
+        return False
+    if reading is None:
+        reading = getattr(job, "sources_reading", None)
+    if reading is None:
+        reading = HarnessSourceReview.objects.filter(
+            owner_id=job.pk,
+            owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
+            state=HarnessSourceReview.State.READING,
+        ).exists()
+    return bool(reading)
+
+
+def _status_q(status: str) -> Q:
+    parked = HostedHarnessJob.State.PARKED
+    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
+    awaiting = Q(
+        Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
+        payload__metadata__adaptation__mode="review",
+    )
+    from simulate.services.harness_design_review import AWAITING_STAGE, READING
+    from simulate.services.harness_designs import (
+        AWAITING_REVIEW,
+        DESIGN_JOBS,
+        PENDING_DISPATCH,
+        _proposals,
+    )
+
+    sources_reading = Q(Exists(_sources_reading())) & Q(
+        state=HostedHarnessJob.State.RECEIVED
+    )
+    # An unfinished design waits on the person while its sources are in review or its
+    # proposal is open, as `design_phase` reads it for the row.
+    reviewing = Q(current_stage=AWAITING_REVIEW)
+    dispatching = Q(current_stage=PENDING_DISPATCH)
+    proposal_open = Q(Exists(_proposals(OuterRef("pk"))))
+    design_waits = DESIGN_JOBS & (reviewing | (proposal_open & ~dispatching))
+    # CASE maps a missing JSON key to false, so negating `waits` keeps other jobs.
+    design_asks = Q(Case(When(design_waits, then=True), default=False))
+    waits = (Q(current_stage=AWAITING_STAGE) & ~sources_reading) | design_asks
+    if status == STATUS_AWAITING_APPROVAL:
+        return Q(state=parked) | (~Q(state__in=known) & (awaiting | waits))
+    if status == STATUS_COMPLETED:
+        return Q(state=HostedHarnessJob.State.COMPLETED)
+    if status == STATUS_FAILED:
+        return Q(state__in=_TERMINAL_FAILED)
+    if status == STATUS_RUNNING:
+        return Q(state__in=_RUN_STATES)
+    # CASE maps a missing JSON key to false before negation.
+    unasked = (
+        ~Q(state__in=known)
+        & ~Q(Case(When(awaiting, then=True), default=False))
+        & ~waits
+    )
+    reading = (
+        Q(
+            Case(
+                When(payload__metadata__design_review__status=READING, then=True),
+                default=False,
+            )
+        )
+        | sources_reading
+    )
+    if status == STATUS_READING:
+        return unasked & reading
+    return unasked & ~reading
+
+
+def _voice_q() -> Q:
+    contracts = HostedHarnessStageOutput.no_workspace_objects.filter(
+        job=OuterRef("pk"), kind="contract", deleted=False
+    )
+    voice_contract = contracts.annotate(
+        modality=Lower(Trim(KT("data__modality")))
+    ).filter(modality=AGENT_TYPE_VOICE)
+    snapshot_says_voice = Exists(voice_contract) | (
+        ~Exists(contracts) & Q(list_legacy_modality=AGENT_TYPE_VOICE)
+    )
+    has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
+    contract_says_voice = (
+        has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
+    ) | (~has_version_contract & snapshot_says_voice)
+    return Q(list_connector__in=_VOICE_CONNECTORS) | (
+        Q(list_connector__in=("", "auto")) & contract_says_voice
     )
 
 
@@ -165,65 +490,473 @@ def with_version_contract(
 ) -> QuerySet[HostedHarnessJob]:
     """The list's jobs with the contract each default version records it runs with, read in the same query. Only
     the list reads it: every other read of a job never touches a version's documents."""
-    return queryset.annotate(
-        version_contract=Coalesce(
-            KeyTransform("run_contract", "environment_version__documents"),
-            KeyTransform("contract", "environment_version__documents"),
+    return queryset.alias(
+        version_contract=Case(
+            # A run contract only this revision of the reading recorded, as every other reader takes it.
+            When(
+                environment_version__documents__run_contract_version=RUN_CONTRACT_VERSION,
+                then=Coalesce(
+                    KeyTransform("run_contract", "environment_version__documents"),
+                    KeyTransform("contract", "environment_version__documents"),
+                    output_field=JSONField(),
+                ),
+            ),
+            default=KeyTransform("contract", "environment_version__documents"),
             output_field=JSONField(),
         )
+    ).annotate(
+        listed_version_contract=_contract_facts(F("version_contract")),
     )
 
 
+def _listed_version_facts(job: HostedHarnessJob) -> dict[str, Any] | None:
+    facts = getattr(job, "listed_version_contract", None)
+    if not isinstance(facts, dict) or facts.get("empty", True):
+        return None
+    return facts
+
+
+def _listed_version_contract(job: HostedHarnessJob) -> dict[str, Any] | None:
+    facts = _listed_version_facts(job)
+    if facts is None:
+        return None
+    return {
+        "one_liner": facts.get("one_liner"),
+        "modality": facts.get("modality"),
+    }
+
+
+def _listed_contract(job: HostedHarnessJob) -> dict[str, Any]:
+    """The contract ``with_version_contract`` read for ``job``, else the one it records."""
+    listed = _listed_version_contract(job)
+    return listed if listed is not None else contract_data(job)
+
+
+def _row_output(job: HostedHarnessJob, kind: str) -> HostedHarnessStageOutput | None:
+    outputs: list[HostedHarnessStageOutput] = getattr(job, "row_outputs", None) or []
+    for output in outputs:
+        if output.kind == kind:
+            return output
+    return None
+
+
+def _named_count(names: Any) -> int | None:
+    return sum(1 for name in names if name) if isinstance(names, list) else None
+
+
+def _listed_documents(job: HostedHarnessJob) -> ListedDocuments:
+    version_facts = _listed_version_facts(job)
+    if version_facts is not None:
+        contract = {
+            "one_liner": version_facts.get("one_liner"),
+            "modality": version_facts.get("modality"),
+        }
+        tools = version_facts.get("tools")
+    elif hasattr(job, "listed_live_contract"):
+        output = _row_output(job, "contract")
+        facts = (
+            getattr(output, "listed_contract", None)
+            if output is not None
+            else getattr(job, "listed_live_contract", None)
+        )
+        if isinstance(facts, dict):
+            contract = {
+                "one_liner": facts.get("one_liner"),
+                "modality": facts.get("modality"),
+            }
+            tools = facts.get("tools")
+        else:
+            contract, tools = {}, None
+    else:
+        contract = contract_data(job)
+        tools = _tools_count(contract)
+    if hasattr(job, "listed_live_sub_goal_names"):
+        sub_goals = _row_output(job, "sub_goals")
+        sub_goals_count = _named_count(
+            getattr(sub_goals, "listed_sub_goal_names", None)
+            if sub_goals is not None
+            else getattr(job, "listed_live_sub_goal_names", None)
+        )
+    else:
+        sub_goals_count = _sub_goals_count(row_stage_output(job, "sub_goals"))
+    return ListedDocuments(
+        contract=contract, tools_count=tools, sub_goals_count=sub_goals_count
+    )
+
+
+def environment_menu(queryset: QuerySet[HostedHarnessJob]) -> list[dict[str, Any]]:
+    """What a menu of environments shows of each job in ``queryset``, in its order: the
+    list row's id, name and agent type. One query of a few keys: a job's payload and
+    build snapshots can be large, and a menu lists every environment."""
+    rows = (
+        _with_agent_type(queryset)
+        .annotate(
+            ref_agent_name=KT("payload__metadata__agent_name"),
+            ref_name=KT("payload__metadata__name"),
+            ref_repository=KT("payload__source__repository"),
+        )
+        .values_list(
+            "id",
+            "name",
+            "ref_agent_name",
+            "ref_name",
+            "ref_repository",
+            "list_agent_type",
+        )
+    )
+    return [
+        {
+            "id": str(job_id),
+            "name": _environment_name(job_id, name, agent_name, meta_name, repository),
+            "agent_type": row_type,
+        }
+        for job_id, name, agent_name, meta_name, repository, row_type in rows
+    ]
+
+
 def environment_row(
-    job: HostedHarnessJob, contract: dict[str, Any] | None = None
+    job: HostedHarnessJob,
+    contract: dict[str, Any] | None = None,
+    *,
+    registered_scenarios: int | None = None,
+    runs_count: int | None = None,
+    sources_reading: bool | None = None,
+    agent_source: dict[str, Any] | None = None,
+    agent_versions: Mapping[Any, Any] | None = None,
+    superseded_ids: set[uuid.UUID] | None = None,
 ) -> dict[str, Any]:
     """One list row. Safe to call on a job that has never finished building. ``contract``: the one the default
     version runs with, when the caller has it; a listed row reads the one its version records."""
     from simulate.services.harness_agent_versions import environment_policy
+    from simulate.services.hosted_harness import environment_agent_versions
+    from simulate.services.public_benchmarks import (
+        benchmark_release_metadata,
+        benchmark_upstream_update,
+    )
 
     if contract is None:
-        listed = getattr(job, "version_contract", None)
-        contract = listed if isinstance(listed, dict) and listed else contract_data(job)
-    runs_count = getattr(job, "simulation_run_count", None)
+        listed = _listed_documents(job)
+    else:
+        listed = ListedDocuments(
+            contract=contract,
+            tools_count=_tools_count(contract),
+            sub_goals_count=_sub_goals_count(row_stage_output(job, "sub_goals")),
+        )
+    contract = listed.contract
+    one_liner = _secret_safe(contract.get("one_liner"), key="one_liner")
+    if runs_count is None:
+        runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
         runs_count = user_environment_runs(job).count()
+    if agent_versions is None:
+        agent_versions = environment_agent_versions([job])
     return {
         "id": str(job.id),
         "name": environment_name(job),
-        "description": _description(contract),
+        "description": _description({"one_liner": one_liner}),
         "domain": _domain(job),
         "source_kind": _source_kind(job),
         "agent_type": agent_type(job, contract),
-        "status": status_for(job),
+        "status": status_for(job, sources_reading=sources_reading),
         "stage": job.current_stage,
-        "scenario_count": scenario_count(job),
-        "sub_goals_count": _sub_goals_count(row_stage_output(job, "sub_goals")),
-        "tools_count": _tools_count(contract),
+        "scenario_count": scenario_count(job, registered_scenarios),
+        "sub_goals_count": listed.sub_goals_count,
+        "tools_count": listed.tools_count,
         "runs_count": runs_count,
-        "agent_version": version_ref(job.agent_version),
+        "agent_version": version_ref(
+            agent_versions[job.id],
+            source=agent_source or (job.payload or {}).get("source"),
+        ),
+        "environment_version": version_ref(job.environment_version),
         "agent_policy": environment_policy(job),
+        "benchmark_release": benchmark_release_metadata(job),
+        "upstream_update": benchmark_upstream_update(
+            job, superseded_ids=superseded_ids
+        ),
         "last_updated": _isoformat(job.content_updated_at or job.created_at),
         "created_at": _isoformat(job.created_at),
     }
 
 
-def environment_rows(jobs: list[HostedHarnessJob]) -> list[dict[str, Any]]:
+def environment_rows(
+    jobs: Sequence[WithAnnotations[HostedHarnessJob, EpochPickable]],
+) -> list[dict[str, Any]]:
+    """The list's rows, from jobs ``with_epoch_pickable`` annotated."""
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.hosted_harness import environment_agent_versions
+
     executions = TestExecution.no_workspace_objects.filter(
         id__in=[job.last_execution_id for job in jobs if job.last_execution_id]
     ).select_related("agent_version", "run_test")
     last_runs = run_summaries(list(executions))
+    agents = _agents_by_run_test(jobs)
+    build_agents = _agents_by_version(jobs)
+    metadata_agents = _agents_by_metadata_definition(jobs, build_agents)
+    prefetch_related_objects(
+        [job for job in jobs if job.agent_version_id is None and job.run_test_id],
+        Prefetch(
+            "run_test__agent_version",
+            queryset=AgentVersion._base_manager.defer("configuration_snapshot"),
+        ),
+    )
+    agent_versions = environment_agent_versions(jobs)
+    agent_version_ids = [
+        version.id for version in agent_versions.values() if version is not None
+    ]
+    runtime_sources = (
+        dict(
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id__in=agent_version_ids
+            ).values_list("agent_version_id", "source")
+        )
+        if agent_version_ids
+        else {}
+    )
+    # Count each relation on its own, after pagination: joining both would
+    # visit every pairing of a scenario and a run for each environment.
+    ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
+    scenario_counts = dict(
+        HostedHarnessScenario.no_workspace_objects.filter(job_id__in=ids, deleted=False)
+        .order_by()
+        .values("job_id")
+        .annotate(total=Count("pk"))
+        .values_list("job_id", "total")
+    )
+    run_counts = environment_run_counts(
+        [job.id for job in jobs if not hasattr(job, "simulation_run_count")]
+    )
+    reading_ids = [
+        job.id
+        for job in jobs
+        if not hasattr(job, "sources_reading")
+        and job.state == HostedHarnessJob.State.RECEIVED
+    ]
+    reading = (
+        set(
+            HarnessSourceReview.objects.filter(
+                owner_id__in=reading_ids,
+                owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
+                state=HarnessSourceReview.State.READING,
+            ).values_list("owner_id", flat=True)
+        )
+        if reading_ids
+        else set()
+    )
+    from simulate.services.public_benchmarks import superseded_latest_environment_ids
+
+    superseded_ids = superseded_latest_environment_ids(jobs)
     return [
-        {**environment_row(job), "last_run": last_runs.get(job.last_execution_id)}
+        {
+            **environment_row(
+                job,
+                registered_scenarios=getattr(
+                    job, "registered_scenarios", scenario_counts.get(job.id, 0)
+                ),
+                runs_count=getattr(
+                    job, "simulation_run_count", run_counts.get(job.id, 0)
+                ),
+                sources_reading=getattr(job, "sources_reading", job.id in reading),
+                agent_source=(
+                    runtime_sources.get(resolved_version.id)
+                    if (resolved_version := agent_versions.get(job.id)) is not None
+                    else None
+                ),
+                agent_versions=agent_versions,
+                superseded_ids=superseded_ids,
+            ),
+            "agent": _row_agent(job, agents, build_agents, metadata_agents),
+            "last_run": last_runs.get(job.last_execution_id),
+            "epoch_pickable": job.epoch_pickable,
+        }
         for job in jobs
     ]
 
 
+def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """Visible child runs per environment on this page; absent groups have no runs."""
+    return dict(
+        HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(), execution_not_deleted(), environment_id__in=ids, deleted=False
+        )
+        .order_by()
+        .values("environment_id")
+        .annotate(total=Count("pk"))
+        .values_list("environment_id", "total")
+    )
+
+
+def _parse_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not value:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _metadata_agent_version_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    metadata = (job.payload or {}).get("metadata") or {}
+    if not isinstance(metadata, dict):
+        return None
+    review = metadata.get("design_review")
+    adaptation = metadata.get("adaptation")
+    for raw in (
+        metadata.get("build_agent_version_id"),
+        metadata.get("agent_version_id"),
+        metadata.get("admitted_agent_version_id"),
+        review.get("agent_version_id") if isinstance(review, dict) else None,
+        adaptation.get("agent_version_id") if isinstance(adaptation, dict) else None,
+    ):
+        parsed = _parse_uuid(raw)
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _metadata_agent_definition_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    metadata = (job.payload or {}).get("metadata") or {}
+    if not isinstance(metadata, dict):
+        return None
+    return _parse_uuid(metadata.get("agent_definition_id"))
+
+
+def _agents_by_run_test(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[Any, dict[str, Any]]:
+    run_tests = RunTest.no_workspace_objects.filter(
+        id__in=[job.run_test_id for job in jobs if job.run_test_id],
+        deleted=False,
+        agent_definition__isnull=False,
+        agent_definition__deleted=False,
+    ).select_related("agent_definition")
+    agents: dict[Any, dict[str, Any]] = {}
+    for run_test in run_tests:
+        agent = run_test.agent_definition
+        if agent is not None:
+            agents[run_test.id] = {
+                "id": str(agent.id),
+                "name": agent.agent_name or None,
+            }
+    return agents
+
+
+def _agents_by_version(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[Any, dict[str, Any]]:
+    direct_ids: set[Any] = set()
+    meta_ids: set[uuid.UUID] = set()
+    for job in jobs:
+        if job.run_test_id is not None:
+            continue
+        if job.agent_version_id:
+            direct_ids.add(job.agent_version_id)
+        else:
+            meta_version_id = _metadata_agent_version_id(job)
+            if meta_version_id is not None:
+                meta_ids.add(meta_version_id)
+    version_ids = list(direct_ids | meta_ids)
+    if not version_ids:
+        return {}
+    rows = AgentVersion._base_manager.filter(
+        id__in=version_ids,
+        agent_definition__deleted=False,
+    ).values_list(
+        "id",
+        "agent_definition_id",
+        "agent_definition__agent_name",
+        "agent_definition__organization_id",
+        "agent_definition__workspace_id",
+    )
+    agents: dict[Any, dict[str, Any]] = {}
+    for version_id, definition_id, name, org_id, workspace_id in rows:
+        entry = {"id": str(definition_id), "name": name or None}
+        if version_id in direct_ids:
+            agents[version_id] = entry
+        if version_id in meta_ids:
+            agents[(org_id, workspace_id, version_id)] = entry
+    return agents
+
+
+def _agents_by_metadata_definition(
+    jobs: Sequence[HostedHarnessJob],
+    build_agents: Mapping[Any, dict[str, Any]],
+) -> dict[tuple[Any, Any, uuid.UUID], dict[str, Any]]:
+    from simulate.models import AgentDefinition
+
+    definition_ids: set[uuid.UUID] = set()
+    for job in jobs:
+        if job.run_test_id is not None:
+            continue
+        if job.agent_version_id and job.agent_version_id in build_agents:
+            continue
+        meta_version_id = _metadata_agent_version_id(job)
+        if (
+            meta_version_id is not None
+            and (job.organization_id, job.workspace_id, meta_version_id) in build_agents
+        ):
+            continue
+        definition_id = _metadata_agent_definition_id(job)
+        if definition_id is not None and job.organization_id is not None:
+            definition_ids.add(definition_id)
+    if not definition_ids:
+        return {}
+    rows = AgentDefinition.no_workspace_objects.filter(
+        id__in=definition_ids,
+        deleted=False,
+    ).values_list("organization_id", "workspace_id", "id", "agent_name")
+    return {
+        (org_id, workspace_id, definition_id): {
+            "id": str(definition_id),
+            "name": name or None,
+        }
+        for org_id, workspace_id, definition_id, name in rows
+    }
+
+
+def _row_agent(
+    job: HostedHarnessJob,
+    agents: Mapping[Any, dict[str, Any]],
+    build_agents: Mapping[Any, dict[str, Any]],
+    metadata_agents: Mapping[tuple[Any, Any, uuid.UUID], dict[str, Any]],
+) -> dict[str, Any] | None:
+    if job.run_test_id:
+        return agents.get(job.run_test_id)
+    if job.agent_version_id and job.agent_version_id in build_agents:
+        return build_agents[job.agent_version_id]
+    meta_version_id = _metadata_agent_version_id(job)
+    if meta_version_id is not None:
+        key = (job.organization_id, job.workspace_id, meta_version_id)
+        if key in build_agents:
+            return build_agents[key]
+    definition_id = _metadata_agent_definition_id(job)
+    if definition_id is not None and job.organization_id is not None:
+        return metadata_agents.get(
+            (job.organization_id, job.workspace_id, definition_id)
+        )
+    return None
+
+
 def version_ref(
     version: AgentVersion | HarnessEnvironmentVersion | None,
+    *,
+    source: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     if version is None:
         return None
-    return {"id": str(version.id), "version_number": version.version_number}
+    ref: dict[str, Any] = {
+        "id": str(version.id),
+        "version_number": version.version_number,
+    }
+    if isinstance(source, dict):
+        git_ref = str(source.get("ref") or "").strip() or None
+        commit_sha = str(source.get("commit_sha") or "").strip() or None
+        if git_ref:
+            ref["ref"] = git_ref
+        if commit_sha:
+            ref["commit_sha"] = commit_sha
+    return ref
 
 
 def _scenario_history(
@@ -280,13 +1013,31 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
         job.test_execution_id: job
         for job in HostedHarnessJob.no_workspace_objects.filter(
             test_execution_id__in=ids, deleted=False
-        ).select_related("environment", "environment_version")
+        )
+        .select_related("environment", "environment_version")
+        .defer(
+            "stage_outputs",
+            "failure",
+            "capability_snapshot",
+            "environment__stage_outputs",
+            "environment__failure",
+            "environment__capability_snapshot",
+            "environment_version__diff",
+            "environment_version__documents",
+            "environment_version__snapshot_diff",
+        )
     }
     counts = receipt_outcome_counts(job.id for job in jobs.values())
     history = _scenario_history(
         {job.environment_id for job in jobs.values() if job.environment_id}
     )
-    trials = trial_passes(executions)
+    specs = live_eval_specs_by_run_test({one.run_test_id for one in executions})
+    trials = trial_passes(executions, specs)
+    scenario_rollups = scenario_summaries(executions, trials, specs)
+    # The pass rate the run's own page and compare show, so the agent's pages read the same number.
+    from simulate.services.run_results_v3_page import graded_passes
+
+    graded = graded_passes(executions)
     run_numbers = dict(
         TestExecution.no_workspace_objects.filter(id__in=ids)
         .annotate(
@@ -336,6 +1087,8 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
                 calls=None,
             ),
             **trials[execution.id],
+            **scenario_rollups[execution.id],
+            **graded[execution.id],
             "started_at": _isoformat(execution.started_at),
             "completed_at": _isoformat(execution.completed_at),
         }
@@ -350,26 +1103,44 @@ def environment_name(job: HostedHarnessJob) -> str:
     """
     renamed = str(job.name or "").strip()
     if renamed:
+        # Before the payload, which a narrowed read of the job may have left out.
         return renamed[:255]
     payload = job.payload or {}
     metadata = payload.get("metadata") or {}
-    for key in ("agent_name", "name"):
-        value = str(metadata.get(key) or "").strip()
+    source = payload.get("source") or {}
+    return _environment_name(
+        job.id,
+        renamed,
+        metadata.get("agent_name"),
+        metadata.get("name"),
+        source.get("repository"),
+    )
+
+
+def _environment_name(
+    job_id: Any, renamed: Any, agent_name: Any, name: Any, repository: Any
+) -> str:
+    """``environment_name`` from the values it reads."""
+    shown = str(renamed or "").strip()
+    if shown:
+        return shown[:255]
+    for value in (agent_name, name):
+        value = str(value or "").strip()
         if value:
             return value[:255]
-    source = payload.get("source") or {}
-    repository = str(source.get("repository") or "").strip()
-    if repository:
-        return repository.rsplit("/", 1)[-1] or repository
-    return f"simulation-{str(job.id)[:8]}"
+    repo = str(repository or "").strip()
+    if repo:
+        return repo.rsplit("/", 1)[-1] or repo
+    return f"simulation-{str(job_id)[:8]}"
 
 
-def status_for(job: HostedHarnessJob) -> str:
+def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) -> str:
     """Collapse the lifecycle into the four states the list draws.
 
     Everything before the calls start is "building", because from the outside
     acquiring a source and seeding a world are the same activity: the
-    environment is not ready yet.
+    environment is not ready yet. An unfinished design says instead whether it is
+    still being drafted or waiting on the person (`design_phase`).
     """
     if job.state == HostedHarnessJob.State.COMPLETED:
         return STATUS_COMPLETED
@@ -377,17 +1148,55 @@ def status_for(job: HostedHarnessJob) -> str:
         return STATUS_FAILED
     if job.state in _RUN_STATES:
         return STATUS_RUNNING
+    if job.state == HostedHarnessJob.State.PARKED:
+        # A copy paused on a question: it waits for the person, as an approval does. A copy
+        # carries `metadata.design`, so this comes before the design's own phase.
+        return STATUS_AWAITING_APPROVAL
+    from simulate.services.harness_designs import design_phase
+
+    phase = design_phase(job)
+    if phase:
+        return phase
+    adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
+    if adaptation.get("mode") == "review":
+        asked = getattr(job, "approval_requested", None)
+        if asked is None:
+            asked = _asked_to_approve().filter(job=job).exists()
+        if asked:
+            return STATUS_AWAITING_APPROVAL
+    from simulate.services.harness_design_review import (
+        AWAITING_STAGE,
+        READING,
+        stored_review,
+    )
+
+    if (stored_review(job) or {}).get("status") == READING or _reads_sources(
+        job, sources_reading
+    ):
+        return STATUS_READING
+    if job.current_stage == AWAITING_STAGE:
+        return STATUS_AWAITING_APPROVAL
     return STATUS_BUILDING
 
 
-def agent_type(job: HostedHarnessJob, contract: dict[str, Any] | None = None) -> str:
-    """Voice or chat, from the strongest evidence available.
+def agent_type(
+    job: HostedHarnessJob, contract: dict[str, Any] | None = None
+) -> str | None:
+    """Voice or chat, from the strongest evidence available; ``None`` for a design whose
+    builder has not decided yet.
+
+    A design (or copy) records its type in ``metadata.design.modality``: set at creation or
+    approved by the builder.
 
     The user's explicit connector wins. Under ``auto`` it is genuinely unknown
     until authoring reports a modality, and chat is the safe default: a chat run
     rendered as chat merely looks plainer, whereas a voice run rendered as chat
     loses its recordings.
     """
+    design = ((job.payload or {}).get("metadata") or {}).get("design")
+    if isinstance(design, dict):
+        decided = design.get("modality")
+        return decided if decided in (AGENT_TYPE_VOICE, AGENT_TYPE_CHAT) else None
     agent = (job.payload or {}).get("agent") or {}
     connector = str(agent.get("connector") or "").strip().lower()
     if connector in _VOICE_CONNECTORS:
@@ -397,23 +1206,38 @@ def agent_type(job: HostedHarnessJob, contract: dict[str, Any] | None = None) ->
     if contract is None:
         contract = contract_data(job)
     modality = str((contract or {}).get("modality") or "").strip().lower()
-    return AGENT_TYPE_VOICE if modality == "voice" else AGENT_TYPE_CHAT
+    return AGENT_TYPE_VOICE if modality == AGENT_TYPE_VOICE else AGENT_TYPE_CHAT
 
 
-def scenario_count(job: HostedHarnessJob) -> int:
+def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
     """How many scenarios this environment has, not how many were asked for.
 
-    Before authoring registers them the only number available is the request, so
-    that is what is reported; afterwards the registrations are the truth, and
-    they can differ when a suite is extended.
+    While authoring is still in progress, incremental indexing writes partial
+    registrations (e.g. 1 or 12 of 30); report the target build count until
+    authoring finishes so the list, environment header, and builder chat agree.
+    Afterwards the registrations are the truth, and they can differ when a
+    suite is extended or capped by build yield.
     """
-    registered = getattr(job, "registered_scenarios", None)
+    if (
+        job.state
+        not in _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
+        and job.current_stage in _AUTHORING_STAGES
+        and job.scenario_count
+    ):
+        return int(job.scenario_count)
+    if registered is None:
+        registered = getattr(job, "registered_scenarios", None)
     if registered is None:
         registered = job.scenario_registrations.filter(deleted=False).count()
     return int(registered or 0) or int(job.scenario_count or 0)
 
 
 def _source_kind(job: HostedHarnessJob) -> str:
+    # A design has no source; its row opens the design's own page.
+    from simulate.services.harness_designs import is_design
+
+    if is_design((job.payload or {}).get("metadata") or {}):
+        return "design"
     source = (job.payload or {}).get("source") or {}
     return str(source.get("kind") or "") or "unknown"
 
@@ -473,10 +1297,15 @@ _CONTRACT_FIELDS = (
     "one_liner",
     "modality",
     "call_direction",
+    "domain",
+    "system_prompt",
+    "system_prompt_origin",
     "system_prompt_excerpt",
     "tools",
     "real_use_cases",
+    "real_use_case_details",
     "hard_constraints",
+    "hard_constraint_details",
     "runtime",
     "dependencies",
     "runtime_dependencies",
@@ -485,8 +1314,14 @@ _CONTRACT_FIELDS = (
     # The workers the app's source declares (id, name, tools, allowed tools, binding, address variable, process).
     "workers",
     "data_store",
+    "data_schema",
+    "data_schema_columns",
+    "base_environment",
+    "refusal_signature",
     "open_questions",
     "amendments",
+    "amendment_details",
+    "actors",
     "notes",
     "chosen_evals",
 )
@@ -518,18 +1353,24 @@ _SETTINGS_FIELDS = ("runtime", "security", "artifacts", "scenario_count", "seed"
 _PERSONA_COLUMNS = ("persona", "situation", "outcome")
 
 
-def environment_detail(job: HostedHarnessJob) -> dict[str, Any]:
+def environment_detail(
+    job: HostedHarnessJob, *, contract_version: int = 1
+) -> dict[str, Any]:
     """The whole environment, section by section, from what the job already holds.
 
     A section is ``None`` until the stage that produces it has finished, so a
-    caller can tell "not built yet" from "built with nothing in it". Nothing is
-    computed that ALK did not write; the contract is passed through whole.
+    caller can tell "not built yet" from "built with nothing in it".
     """
-    contract, from_draft = working_contract(job)
-    environment = stage_output(job, "environment")
-    scenario_docs = stage_output(job, "scenarios")
-    catalogue = stage_output(job, "sub_goals")
-    stores = stage_output(job, "stores")
+    working, from_draft = working_contract(job)
+    evidence = _environment_evidence(job)
+    if from_draft or job.environment_version_id is not None:
+        evidence = replace(evidence, contract=_secret_safe(working))
+    contract = evidence.contract
+    environment = evidence.environment
+    scenario_docs = evidence.scenarios
+    catalogue = evidence.sub_goals
+    schema_tables = evidence.schema_tables()
+    stores = evidence.store_tables(schema_tables)
     registrations = list(
         job.scenario_registrations.filter(deleted=False)
         .select_related("scenario")
@@ -539,6 +1380,7 @@ def environment_detail(job: HostedHarnessJob) -> dict[str, Any]:
     rows = _persona_rows(registrations)
     # Imported here: these modules load hosted_harness, whose import chain reaches back to this module.
     from simulate.services.harness_actor_rules import actor_rules
+    from simulate.services.harness_fit import connect_status
     from simulate.services.harness_tool_reach import door_targets
 
     call_actors = stage_output(job, "call_actors")
@@ -566,20 +1408,22 @@ def environment_detail(job: HostedHarnessJob) -> dict[str, Any]:
             # count is restated from it rather than from the live copy the row
             # fell back to.
             "sub_goals_count": _sub_goals_count(catalogue),
+            "description": _description(contract),
+            "tools_count": _tools_count(contract),
             "flows_count": _count(contract.get("real_use_cases")),
             "guardrails_count": _count(contract.get("hard_constraints")),
             "personas_count": len(personas) if personas else None,
             "evaluations_count": len(selected),
             "run": _run_link(job),
             "agent": _agent(job),
+            "container_image": _container_image_provenance(job),
+            "connect": connect_status(job),
         }
     )
     contract_section = _contract_section(
         job,
-        contract,
-        environment,
-        catalogue,
-        scenario_docs,
+        evidence,
+        schema_tables,
         call_actors=call_actors,
         rules=rules,
         cast=actor_cast,
@@ -587,7 +1431,7 @@ def environment_detail(job: HostedHarnessJob) -> dict[str, Any]:
     if contract_section is not None:
         # An open draft's contract: shown here, used by no run until it is saved.
         contract_section["from_draft"] = from_draft
-    return {
+    detail = {
         "id": str(job.id),
         "overview": overview,
         "contract": contract_section,
@@ -595,10 +1439,177 @@ def environment_detail(job: HostedHarnessJob) -> dict[str, Any]:
             environment, personas, stores, contract=contract, rules=rules
         ),
         "scenarios": scenarios,
-        "evaluations": {"selected": selected, "results": _results(receipts)},
+        "evaluations": {
+            "selected": selected,
+            "suggested": _suggested_evals(job),
+            "results": _results(receipts),
+        },
         "settings": _settings(job),
         "actors_tab": _actors_tab(contract_section),
+        "composition": _composition_section(job),
     }
+    entrypoints = (contract_section or {}).get("tool_entrypoints")
+    if contract_section is not None and entrypoints:
+        from simulate.services.harness_tool_source import with_tool_sources
+
+        contract_section["tool_entrypoints"] = with_tool_sources(job, entrypoints)
+    if contract_version == 2:
+        return environment_detail_v2(
+            detail, contract.get("tool_entrypoint_details") or []
+        )
+    return detail
+
+
+def _container_image_provenance(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """Container-image provenance when this environment's composition release was sealed from an image."""
+    from simulate.models import HarnessEnvironmentRelease
+    from simulate.services.harness_releases import (
+        _visible,
+        composition_of,
+        container_image_provenance,
+    )
+
+    composition = composition_of(job)
+    if composition is not None:
+        for entry in reversed(composition.get("environment") or []):
+            digest = entry.get("digest") if isinstance(entry, dict) else None
+            if not digest:
+                continue
+            release = _visible(HarnessEnvironmentRelease, job.organization, digest)
+            if release is None:
+                continue
+            provenance = container_image_provenance(release.manifest)
+            if provenance is not None:
+                return provenance
+    return None
+
+
+def _composition_section(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """What a composition is made of (contract §7.6); None for an authored environment."""
+    from simulate.models import (
+        AgentVersion,
+        HarnessEnvironmentRelease,
+        HarnessSuiteRelease,
+    )
+    from simulate.services.harness_releases import (
+        _visible,
+        composition_of,
+        scenario_origin,
+    )
+
+    composition = composition_of(job)
+    if composition is None:
+        return None
+    # A copy made for RL "train my whole agent" has no agent of ours bound: the trainer's agent is
+    # outside. It still has its releases and tasks to show.
+    binding = composition.get("binding") or {}
+    suite = _visible(
+        HarnessSuiteRelease, job.organization, composition["suite"]["digest"]
+    )
+    manifest = suite.manifest if suite is not None else {}
+    profile = manifest.get("policy_profile") or {}
+    environment = _visible(
+        HarnessEnvironmentRelease,
+        job.organization,
+        composition["environment"][-1]["digest"],
+    )
+    scored = profile.get("scored_agent_rules") or {}
+    agent = binding.get("agent") or {}
+    version = (
+        AgentVersion.no_workspace_objects.filter(id=agent["agent_version_id"])
+        .select_related("agent_definition")
+        .first()
+        if agent.get("agent_version_id")
+        else None
+    )
+    proof = composition.get("binding_proof")
+    return {
+        "environment": [
+            {"digest": entry["digest"], "name": entry["name"]}
+            for entry in composition["environment"]
+        ],
+        "suite": {
+            "digest": composition["suite"]["digest"],
+            "name": composition["suite"]["name"],
+            "parent_digest": (manifest.get("parent") or {}).get("digest"),
+            "policy_profile": profile,
+            "unscored_agent_rules": [
+                {"id": rule["id"], "text": rule.get("text") or ""}
+                for rule in ((environment.policy if environment else {}) or {}).get(
+                    "rules"
+                )
+                or []
+                if rule.get("class") == "agent_policy" and rule["id"] not in scored
+            ],
+            "scenarios": [
+                {
+                    "key": entry["key"],
+                    "origin": scenario_origin(entry),
+                    "derived_from": entry.get("derived_from"),
+                }
+                for entry in manifest.get("scenarios") or []
+            ],
+        },
+        "binding": (
+            {
+                "digest": binding["digest"],
+                "mode": binding["mode"],
+                "agent_tools": binding.get("agent_tools") or [],
+                "tools": binding.get("tools") or [],
+            }
+            if binding
+            else None
+        ),
+        "agent": {
+            **{
+                key: agent.get(key)
+                for key in ("agent_definition_id", "agent_version_id", "connector")
+            },
+            "name": (
+                version.agent_definition.agent_name or None
+                if version is not None
+                else None
+            ),
+            "version_name": (version.version_name or None) if version else None,
+        },
+        "alignment": composition.get("alignment"),
+        "binding_proof": (
+            {
+                "passed": bool(proof.get("passed")),
+                "scenarios": proof.get("scenarios") or {},
+            }
+            if isinstance(proof, dict)
+            else None
+        ),
+    }
+
+
+def _environment_evidence(job: HostedHarnessJob) -> EnvironmentEvidence:
+    kinds = {
+        "contract": dict,
+        "environment": dict,
+        "scenarios": list,
+        "sub_goals": dict,
+        "stores": list,
+        "source_model": dict,
+        "tool_certification": dict,
+    }
+    documents = {
+        output["kind"]: output.get("data")
+        for output in job.stage_outputs or []
+        if isinstance(output, dict) and output.get("kind") in kinds
+    }
+    documents.update(
+        HostedHarnessStageOutput.no_workspace_objects.filter(
+            job=job, kind__in=kinds, deleted=False
+        ).values_list("kind", "data")
+    )
+    values: dict[str, Any] = {
+        kind: value if isinstance(value := documents.get(kind), shape) else None
+        for kind, shape in kinds.items()
+    }
+    values["contract"] = _secret_safe(values["contract"] or {})
+    return EnvironmentEvidence(**values)
 
 
 def working_contract(job: HostedHarnessJob) -> tuple[dict[str, Any], bool]:
@@ -735,24 +1746,70 @@ def _catalogue_index(catalogue: Any) -> dict[str, dict[str, Any]]:
             "what": str(entry.get("what") or ""),
             "kind": "judge" if entry.get("judged") else "checkpoint",
             "claim": str(entry.get("judged") or ""),
+            "output": str(entry.get("output") or "pass_fail"),
+            "overlay": str(entry.get("overlay") or ""),
         }
     return index
 
 
-def sub_goal_catalogue(run_test_id) -> dict[str, dict[str, Any]]:
+def environment_sub_goals(environment: HostedHarnessJob) -> dict[str, dict[str, Any]]:
+    """What each sub-goal of an environment checks, by name."""
+    return _catalogue_index(stage_output(environment, "sub_goals"))
+
+
+def sub_goal_catalogue(
+    run_test_id, *, test_execution_id=None
+) -> dict[str, dict[str, Any]]:
     """What each sub-goal of a run's environment checks, by name, for reading results."""
-    environment_ids = (
-        HostedHarnessJob.no_workspace_objects.filter(
-            run_test_id=run_test_id, environment_id__isnull=False
-        )
-        .order_by("-created_at")
-        .values_list("environment_id", flat=True)
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        run_test_id=run_test_id, environment_id__isnull=False
+    )
+    if test_execution_id is not None:
+        jobs = jobs.filter(test_execution_id=test_execution_id)
+    environment_ids = jobs.order_by("-created_at").values_list(
+        "environment_id", flat=True
     )
     for environment in HostedHarnessJob.no_workspace_objects.filter(
         id__in=list(environment_ids)[:1]
     ):
-        return _catalogue_index(stage_output(environment, "sub_goals"))
+        return environment_sub_goals(environment)
     return {}
+
+
+def environment_has_tools(run_test_id, *, test_execution_id=None) -> bool:
+    """Whether the run's environment declares any tools in its contract."""
+    jobs = HostedHarnessJob.no_workspace_objects.filter(
+        run_test_id=run_test_id, environment_id__isnull=False
+    )
+    if test_execution_id is not None:
+        jobs = jobs.filter(test_execution_id=test_execution_id)
+    environment_ids = list(
+        jobs.order_by("-created_at").values_list("environment_id", flat=True)[:1]
+    )
+    if environment_ids:
+        environment = HostedHarnessJob.no_workspace_objects.filter(
+            id=environment_ids[0]
+        ).first()
+    else:
+        environment = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                run_test_id=run_test_id, environment_id__isnull=True
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    if environment is None:
+        return False
+    contract = contract_data(environment)
+    tools = contract.get("tools")
+    if isinstance(tools, list) and len(tools) > 0:
+        return True
+    workers = contract.get("workers")
+    if isinstance(workers, list):
+        for worker in workers:
+            if isinstance(worker, dict) and worker.get("tools"):
+                return True
+    return False
 
 
 def _status_of(reg, receipt: HostedHarnessReceipt | None) -> str:
@@ -774,18 +1831,31 @@ def _scenarios(
     from simulate.services.harness_actor_labels import resolved_scenario_actors
     from simulate.services.harness_tool_reach import door_problem
 
+    # A registration pairs with the document holding its exact key first (a document's
+    # own key before another's name), then by the slug, which two keys can share.
+    listed = [
+        doc for doc in (docs if isinstance(docs, list) else []) if isinstance(doc, dict)
+    ]
+    exact: dict[str, dict[str, Any]] = {}
     by_key: dict[str, dict[str, Any]] = {}
-    for doc in docs if isinstance(docs, list) else []:
-        if isinstance(doc, dict):
-            for key in (doc.get("scenario_key"), doc.get("name")):
-                normalized = registration_key(key)
-                if normalized:
-                    by_key.setdefault(normalized, doc)
+    for field in ("scenario_key", "name"):
+        for doc in listed:
+            if doc.get(field):
+                exact.setdefault(str(doc[field]), doc)
+    for doc in listed:
+        for key in (doc.get("scenario_key"), doc.get("name")):
+            normalized = registration_key(key)
+            if normalized:
+                by_key.setdefault(normalized, doc)
     goals = _catalogue_index(catalogue)
     scenarios: list[dict[str, Any]] = []
     for reg in registrations:
         platform_name = getattr(reg.scenario, "name", "") or ""
-        doc = by_key.get(registration_key(reg.scenario_key)) or {}
+        doc = (
+            exact.get(str(reg.scenario_key or ""))
+            or by_key.get(registration_key(reg.scenario_key))
+            or {}
+        )
         cells = rows.get(str(reg.dataset_row_id), {}) if reg.dataset_row_id else {}
         fixture = doc.get("fixture")
         steps = doc.get("steps")
@@ -867,13 +1937,18 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
 
     Each row is the same entry the picker shows, built from the mapping that is
     actually stored — so what was shown when it was added is what runs — plus
-    its `id`, which is what remove addresses, and `runnable`, true by
-    construction here.
+    its `id`, which is what remove addresses, and `runnable`. `runnable` is
+    false for an eval whose stored mapping reads the call recording when the
+    job's artifact level keeps none, since it has nothing to grade there; the
+    row is still listed, never dropped, so it can be seen and removed.
     """
     from simulate.services.eval_config_edit import has_own_mapping
+    from simulate.services.harness_eval_suggestions import eval_requirement
     from simulate.services.harness_evals import (
         _required_keys,
         eval_entry,
+        reads_recording,
+        recordings_kept,
         selected_eval_configs,
     )
 
@@ -881,6 +1956,7 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
     if run_test is None:
         return []
     modality = eval_modality(job)
+    keeps_recordings = recordings_kept(job.artifact_level)
     rows: list[dict[str, Any]] = []
     configs = selected_eval_configs(run_test, mapping_only=True)
     labels = _scenario_column_labels(run_test, configs)
@@ -923,11 +1999,20 @@ def _selected_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
             {
                 **entry,
                 "id": str(config.id),
-                "runnable": True,
+                "runnable": keeps_recordings or not reads_recording(config.mapping),
                 "editable": has_own_mapping(config),
+                **eval_requirement(config),
             }
         )
     return rows
+
+
+def _suggested_evals(job: HostedHarnessJob) -> list[dict[str, Any]]:
+    from simulate.services.harness_eval_suggestions import suggested_evals
+
+    return suggested_evals(
+        job, job.run_test if job.run_test_id else None, eval_modality(job)
+    )
 
 
 def _scenario_column_labels(run_test, configs) -> dict[str, str]:
@@ -980,18 +2065,27 @@ def _results(receipts: dict[str, HostedHarnessReceipt]) -> list[dict[str, Any]]:
 
 def _contract_section(
     job: HostedHarnessJob,
-    contract: dict[str, Any],
-    environment: Any,
-    catalogue: Any,
-    scenario_docs: Any,
+    evidence: EnvironmentEvidence,
+    schema_tables: list[dict[str, Any]] | None,
     *,
     call_actors: object,
     rules: ActorRules,
     cast: list[ActorRecord],
 ) -> dict[str, Any] | None:
+    contract = evidence.contract
     if not contract:
         return None
-    section = {field: contract.get(field) for field in _CONTRACT_FIELDS}
+    section: dict[str, Any] = {field: contract.get(field) for field in _CONTRACT_FIELDS}
+    if not has_verified_system_prompt(contract):
+        section["system_prompt"] = None
+        section["system_prompt_origin"] = None
+    if schema_tables is not None:
+        section["data_schema_tables"] = schema_tables
+        section["data_schema_columns"] = {
+            table["name"]: table["columns"] for table in schema_tables
+        }
+    if evidence.tool_certification is not None:
+        section["tool_certification"] = evidence.tool_certification.get("tools", [])
     declared = contract.get("workers")
     section["workers"] = [
         _contract_worker(one)
@@ -999,10 +2093,21 @@ def _contract_section(
         if isinstance(one, dict) and one.get("id")
     ]
     section["amendments"] = _amendments(contract.get("amendments"))
-    section["sub_goals"] = _catalogue_entries(catalogue)
-    section["call_actors"] = _call_actor_list(call_actors, scenario_docs)
-    section["end_conditions"] = _end_conditions(job, contract, scenario_docs)
-    section["provenance"] = _provenance(job, environment)
+    section["sub_goals"] = _catalogue_entries(evidence.sub_goals)
+    goal_names = {goal["name"] for goal in section["sub_goals"]}
+    for field in ("hard_constraint_details", "real_use_case_details"):
+        if isinstance(section[field], list):
+            section[field] = [
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key != "sub_goal" or value in goal_names
+                }
+                for item in section[field]
+            ]
+    section["call_actors"] = _call_actor_list(call_actors, evidence.scenarios)
+    section["end_conditions"] = _end_conditions(job, contract, evidence.scenarios)
+    section["provenance"] = _provenance(job, evidence.environment)
     from simulate.services.harness_tool_reach import (
         door_reach,
         fault_targets,
@@ -1038,6 +2143,8 @@ def _catalogue_entries(catalogue: Any) -> list[dict[str, Any]]:
                 "kind": "judge" if judged else "checkpoint",
                 "claim": judged,
                 "check": str(entry.get("check") or ""),
+                "output": str(entry.get("output") or "pass_fail"),
+                "overlay": str(entry.get("overlay") or ""),
             }
         )
     return goals
@@ -1104,12 +2211,17 @@ def _end_conditions(
     """
     runtime = (job.payload or {}).get("runtime") or {}
     voice = agent_type(job, contract) == AGENT_TYPE_VOICE
-    return {
+    conditions = {
         "max_turns": None if voice else _max_turns(scenario_docs),
         "max_duration_seconds": runtime.get("max_duration_seconds"),
         "clock": "real-time" if voice else "stepped",
         "ended_reasons": canonical_ended_reasons(),
+        **ended_reason_groups(voice=voice),
     }
+    seed = (job.payload or {}).get("seed")
+    if type(seed) is int:
+        conditions["seed"] = {"value": str(seed), "controls": ["scenario_world_rng"]}
+    return conditions
 
 
 def _max_turns(docs: Any) -> int | None:
@@ -1310,20 +2422,68 @@ def _world_tables(
 
 def _agent(job: HostedHarnessJob) -> dict[str, Any] | None:
     """The agent under test, as the platform recorded it for this environment's run."""
-    from simulate.models import RunTest
+    from simulate.models import AgentDefinition, AgentVersion, RunTest
+    from simulate.services.harness_versioning.versions import default_agent_version_id
+    from simulate.services.hosted_harness import unpinned_agent_version
 
-    if not job.run_test_id:
-        return None
     run_test = (
-        RunTest.objects.filter(id=job.run_test_id, deleted=False)
+        RunTest.no_workspace_objects.filter(id=job.run_test_id, deleted=False)
         .select_related("agent_definition")
         .first()
+        if job.run_test_id
+        else None
     )
     definition = getattr(run_test, "agent_definition", None)
+    if definition is not None and definition.deleted:
+        definition = None
+    metadata_version = None
+    if definition is None and job.agent_version is not None:
+        candidate = job.agent_version.agent_definition
+        if candidate is not None and not candidate.deleted:
+            definition = candidate
+    if definition is None and job.run_test_id is None:
+        workspace_id = job.workspace_id
+        meta_version_id = _metadata_agent_version_id(job)
+        if meta_version_id is not None:
+            version_workspace_filter = (
+                Q(agent_definition__workspace_id=workspace_id)
+                if workspace_id is not None
+                else Q(agent_definition__workspace__isnull=True)
+            )
+            metadata_version = (
+                AgentVersion._base_manager.select_related("agent_definition")
+                .filter(
+                    version_workspace_filter,
+                    id=meta_version_id,
+                    agent_definition__organization_id=job.organization_id,
+                    agent_definition__deleted=False,
+                )
+                .first()
+            )
+            if metadata_version is not None:
+                definition = metadata_version.agent_definition
+        if definition is None:
+            meta_definition_id = _metadata_agent_definition_id(job)
+            if meta_definition_id is not None:
+                definition_workspace_filter = (
+                    Q(workspace_id=workspace_id)
+                    if workspace_id is not None
+                    else Q(workspace__isnull=True)
+                )
+                definition = AgentDefinition.no_workspace_objects.filter(
+                    definition_workspace_filter,
+                    id=meta_definition_id,
+                    organization_id=job.organization_id,
+                    deleted=False,
+                ).first()
     if definition is None:
         return None
-    # The environment's own pin; an unpinned environment runs the agent's active version.
-    version = job.agent_version or definition.active_version
+    pinned = default_agent_version_id(job)
+    version = (
+        (AgentVersion._base_manager.filter(id=pinned).first() if pinned else None)
+        or metadata_version
+        or (unpinned_agent_version(job) if run_test is not None else None)
+    )
     if version is not None and version.agent_definition_id != definition.id:
         version = definition.active_version
     return {
@@ -1357,12 +2517,13 @@ def _run_link(job: HostedHarnessJob) -> dict[str, Any]:
 def _settings(job: HostedHarnessJob) -> dict[str, Any]:
     """The build request with every secret value removed, plus the one key a person can set."""
     from simulate.services.harness_credentials import is_credential_file_ref
-    from simulate.services.hosted_harness_gateway import _secret_safe
 
     payload = job.payload or {}
     agent = payload.get("agent") or {}
     source = payload.get("source") or {}
     settings = {field: payload.get(field) for field in _SETTINGS_FIELDS}
+    if type(settings["seed"]) is int:
+        settings["seed"] = str(settings["seed"])
     settings["schema_version"] = payload.get("schema_version")
     settings["source"] = {
         field: source.get(field)
@@ -1396,4 +2557,8 @@ def _settings(job: HostedHarnessJob) -> dict[str, Any]:
     settings["enable_tool_evaluation"] = bool(
         job.run_test.enable_tool_evaluation if job.run_test_id else False
     )
+    settings["allow_production_scenarios"] = bool(
+        job.workspace.allow_production_scenarios if job.workspace is not None else True
+    )
+    settings["workspace_id"] = str(job.workspace_id) if job.workspace_id else None
     return settings

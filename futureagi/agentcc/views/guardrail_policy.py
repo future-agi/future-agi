@@ -11,20 +11,20 @@ from rest_framework.viewsets import ModelViewSet
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
     OrgConfigRejected,
     push_org_config,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import sync_guardrail_policies
 from agentcc.services.org_config_service import get_or_create_org_config
+from agentcc.services.outbound_settings import Lookups
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
-)
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
 
 
 class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -66,6 +66,16 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             validate_org_config(config)
         return policy, push_org_config(str(org.id), config)
 
+    def _serializer_context(self, request, org):
+        # Every outbound address check of one save shares one deadline and
+        # the lookup slots of this organization and the user who saves, and
+        # each host is looked up once.
+        return {
+            "request": request,
+            "organization": org,
+            "lookups": Lookups(org, request.user),
+        }
+
     def _response(self, policy, synced):
         data = AgentccGuardrailPolicySerializer(policy).data
         data["gateway_synced"] = synced
@@ -79,7 +89,7 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             if org is None:
                 return self._gm.bad_request("Organization context is required")
             serializer = AgentccGuardrailPolicySerializer(
-                data=request.data, context={"request": request, "organization": org}
+                data=request.data, context=self._serializer_context(request, org)
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
@@ -103,7 +113,7 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
                 instance,
                 data=request.data,
                 partial=kwargs.get("partial", False),
-                context={"request": request, "organization": org},
+                context=self._serializer_context(request, org),
             )
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
@@ -174,7 +184,7 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
                     instance,
                     data={"scope": "key", "applied_keys": key_ids},
                     partial=True,
-                    context={"request": request, "organization": org, "view": self},
+                    context={**self._serializer_context(request, org), "view": self},
                 )
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)
@@ -236,6 +246,9 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
+        except OrgConfigRejected as e:
+            # Fixed text from validate_org_config; nothing was saved.
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception("guardrail_policy_sync_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -244,6 +257,8 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
         """Sync policies to gateway. Returns True on success, False on failure."""
         try:
             return sync_guardrail_policies(org, user=user)
+        except OrgConfigRejected:
+            raise
         except Exception as e:
             logger.warning(
                 "guardrail_policy_sync_failed",

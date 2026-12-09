@@ -1,6 +1,7 @@
 """Response bodies of routes excluded from body capture are not copied onto OTel spans."""
 
 import json
+import uuid
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,6 +19,8 @@ ROUTED_PREFIXES = [
 ]
 # The Langfuse-compatible ingestion endpoint, routed without a trailing slash.
 LANGFUSE_INGESTION = "/api/public/ingestion"
+# The single-span OTel ingest endpoint; its body is a JSON list of spans.
+SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
 # Original routes plus one path under every configured excluded prefix, so a
 # prefix added later is covered for responses as well as requests.
 EXCLUDED_PATHS = sorted(
@@ -58,6 +61,57 @@ def test_excluded_route_response_body_not_captured(
     assert attributes["http.status_code"] == status
     assert attributes["http.duration_ms"] == 12.5
     assert "http.response.headers" in attributes
+
+
+@pytest.mark.parametrize("script_name", ["", "/api"])
+@pytest.mark.parametrize(
+    "capture_all,capture_errors,status",
+    [
+        (True, False, 200),
+        (True, True, 200),
+        (True, False, 404),
+        (True, True, 404),
+        (False, True, 404),
+        (True, False, 500),
+        (True, True, 500),
+        (False, True, 500),
+    ],
+)
+def test_an_agent_step_detail_response_body_is_not_captured(
+    settings, capture_all, capture_errors, status, script_name
+):
+    """The routed step detail: it carries the step's raw port payloads and its
+    error message, and the builder polls it while the step runs. Every case
+    has a capture flag that would otherwise record this response, served at
+    the root and with Django mounted under a script prefix."""
+    settings.OTEL_CAPTURE_RESPONSE_BODY = capture_all
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = capture_errors
+    # The routed "graph-node-execution-detail" path.
+    path = f"/agent-playground/executions/{uuid.uuid4()}/nodes/{uuid.uuid4()}/"
+    marker = "SYNTHETIC_STEP_PAYLOAD"
+    response = JsonResponse(
+        {
+            "result": {
+                "status": "failed",
+                "error_message": marker,
+                "outputs": [{"port_key": "response", "payload": marker}],
+            }
+        },
+        status=status,
+    )
+    request = RequestFactory(SCRIPT_NAME=script_name).get(path)
+    # The full path carries the prefix; the route-relative path does not.
+    assert request.path == script_name + path
+    assert request.path_info == path
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: response)._capture_response(
+        span, request, response, 3.5
+    )
+    attributes = _attributes(span)
+    assert "http.response.body" not in attributes
+    assert marker not in str(attributes)
+    assert attributes["http.status_code"] == status
 
 
 @pytest.mark.parametrize(
@@ -118,6 +172,77 @@ def test_a_langfuse_ingestion_request_body_is_not_captured(settings, path, captu
             {"batch": [{"type": "trace-create", "body": {"input": marker}}]}
         ),
         content_type="application/json",
+    )
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: None)._capture_request(span, request)
+    attributes = _attributes(span)
+    assert attributes["http.route"] == path
+    assert ("http.request.body" in attributes) is captured
+    assert (marker in str(attributes)) is captured
+
+
+@pytest.mark.parametrize(
+    "path,body",
+    [
+        (
+            "/simulate/agents/connect/",
+            {
+                "kind": "archive",
+                "name": "Support",
+                "env_values": {"DATABASE_URL": "postgres://u:p@h/db"},
+            },
+        ),
+        (
+            "/mcp/internal/tool-call/",
+            {
+                "tool_name": "connect_agent",
+                "params": {"env_values": {"DATABASE_URL": "postgres://u:p@h/db"}},
+            },
+        ),
+        (
+            "/mcp/internal/tool-call/",
+            {"params": {"a": {"b": {"c": {"d": {"x": "postgres://u:p@h/db"}}}}}},
+        ),
+        (
+            "/tracer/example/",
+            {"agent": {"env": {"DATABASE_URL": "postgres://u:p@h/db"}}},
+        ),
+    ],
+)
+def test_env_values_in_a_request_body_are_not_captured(settings, path, body):
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    request = RequestFactory().post(
+        path, data=json.dumps(body), content_type="application/json"
+    )
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: None)._capture_request(span, request)
+    attributes = _attributes(span)
+    assert "http.request.body" in attributes
+    assert "postgres://u:p@h/db" not in str(attributes)
+
+
+@pytest.mark.parametrize(
+    "path,captured",
+    [
+        (SINGLE_SPAN_INGEST, False),
+        (SINGLE_SPAN_INGEST.rstrip("/"), False),
+        ("/tracer/example/", True),
+    ],
+)
+def test_a_single_span_ingest_request_body_is_not_captured(settings, path, captured):
+    """Its spans carry raw content and resource attributes, before PII redaction.
+    The list body is not masked, so the path is excluded. An ordinary path, as a
+    control, still has the same body captured."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    marker = "SYNTHETIC_SPAN_CONTENT"
+    otel_span = {
+        "attributes": {"input.value": marker},
+        "resource": {"attributes": {"user.query": marker}},
+    }
+    request = RequestFactory().post(
+        path, data=json.dumps([otel_span]), content_type="application/json"
     )
     request.user = MagicMock(is_authenticated=False)
     span = MagicMock()

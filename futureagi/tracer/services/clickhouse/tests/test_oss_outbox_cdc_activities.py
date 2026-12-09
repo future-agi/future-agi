@@ -109,10 +109,11 @@ def installed(pg, ch, backend_env):
     config = tasks._config()
     tables = core.landing_tables(include_usage_schema=config.include_usage_schema)
     source = cdc.inspect_source(cdc._pg_query(pg), source=config.source, tables=tables)
-    capture = cdc.install_capture(pg, tables)
-    created, _ = cdc.ensure_landing_tables(
-        ch, source, include_usage_schema=config.include_usage_schema, pg=pg
+    definitions = cdc.landing_definitions(
+        source, include_usage_schema=config.include_usage_schema
     )
+    capture = cdc.install_capture(pg, tables)
+    created, _ = cdc.ensure_landing_tables(ch, source, definitions=definitions, pg=pg)
     assert sorted(created) == sorted(tables) == sorted(capture["new_state"])
     return tables
 

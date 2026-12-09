@@ -8,6 +8,7 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import ErrorState from "src/components/error-state";
 import {
   useDiscardVersion,
+  useRestoreVersion,
   useRetryVersion,
   useSetProduction,
 } from "src/api/agents/agentDetail";
@@ -90,11 +91,13 @@ export default function AgentVersionsTab() {
   const { search } = useLocation();
   const { enqueueSnackbar } = useSnackbar();
   const activate = useSetProduction(agentId);
+  const restore = useRestoreVersion(agentId);
   const retry = useRetryVersion(agentId);
   const discard = useDiscardVersion(agentId);
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
   const [toActivate, setToActivate] = useState(null);
+  const [toRestore, setToRestore] = useState(null);
   const [toDiscard, setToDiscard] = useState(null);
   const {
     versions,
@@ -217,6 +220,33 @@ export default function AgentVersionsTab() {
     );
   };
 
+  const restoreVersion = () => {
+    const v = toRestore;
+    restore.mutate(
+      { versionId: v.id },
+      {
+        onSuccess: (data) => {
+          setToRestore(null);
+          const created = data?.version;
+          const nextLabel = created?.version_number
+            ? `v${created.version_number}`
+            : "a new version";
+          enqueueSnackbar(
+            `Rolled back to ${v.label} — saved as ${nextLabel}.`,
+            {
+              variant: "success",
+            },
+          );
+          if (created?.id) selectVersion(created.id);
+        },
+        onError: (e) =>
+          enqueueSnackbar(errorMessage(e), {
+            variant: "error",
+          }),
+      },
+    );
+  };
+
   const makeActive = () => {
     const v = toActivate;
     activate.mutate(
@@ -228,7 +258,7 @@ export default function AgentVersionsTab() {
           enqueueSnackbar(
             moved
               ? `${v.label} is now in production; ${moved} environment${moved === 1 ? "" : "s"} following production moved to it.`
-              : `${v.label} is now in production. Pinned environments keep the version each is pinned to.`,
+              : `${v.label} is now in production. Environments that didn't move keep their version and are offered it.`,
             { variant: "success" },
           );
         },
@@ -359,8 +389,10 @@ export default function AgentVersionsTab() {
                       <Pill>Draft</Pill>
                     )}
                     {checkLabel(v) && <Pill>{checkLabel(v)}</Pill>}
-                    {environmentsLabel(v.environmentsCount) && (
-                      <Pill>{environmentsLabel(v.environmentsCount)}</Pill>
+                    {environmentsLabel(v.environmentsCount, v.check) && (
+                      <Pill>
+                        {environmentsLabel(v.environmentsCount, v.check)}
+                      </Pill>
                     )}
                   </Stack>
                   {v.commitMessage && (
@@ -418,11 +450,23 @@ export default function AgentVersionsTab() {
                         Compare
                       </Button>
                     )}
-                    {canEdit && agent && !agent.managedBy && canPromote(v) && (
-                      <Button {...actionProps(() => setToActivate(v))}>
-                        Set as production
-                      </Button>
-                    )}
+                    {canEdit &&
+                      agent &&
+                      !agent.managedByEnvironment &&
+                      canPromote(v) && (
+                        <Button {...actionProps(() => setToActivate(v))}>
+                          Set as production
+                        </Button>
+                      )}
+                    {canEdit &&
+                      isCode &&
+                      agent &&
+                      !agent.managedByEnvironment &&
+                      canPromote(v) && (
+                        <Button {...actionProps(() => setToRestore(v))}>
+                          Roll back
+                        </Button>
+                      )}
                     {canEdit && canRetry(v) && (
                       <Button {...actionProps(() => retryCheck(v))}>
                         Retry
@@ -474,8 +518,8 @@ export default function AgentVersionsTab() {
         content={
           <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
             It becomes the version in production. Environments that follow
-            production move to it; pinned ones keep their version and are
-            offered this one.
+            production move to it when the change keeps their world working; the
+            others keep their version and are offered this one.
           </Typography>
         }
         action={
@@ -487,6 +531,29 @@ export default function AgentVersionsTab() {
             onClick={makeActive}
           >
             Set as production
+          </Button>
+        }
+      />
+      <ConfirmDialog
+        open={!!toRestore}
+        onClose={() => (restore.isPending ? null : setToRestore(null))}
+        closeDisabled={restore.isPending}
+        title={toRestore ? `Roll back to ${toRestore.label}?` : ""}
+        content={
+          <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
+            Saves a new version restoring {toRestore?.label} and its attached
+            library skills. Earlier versions stay intact in history.
+          </Typography>
+        }
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={restore.isPending}
+            onClick={restoreVersion}
+          >
+            {restore.isPending ? "Rolling back…" : "Roll back"}
           </Button>
         }
       />

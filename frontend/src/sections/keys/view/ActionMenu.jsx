@@ -13,12 +13,12 @@ import React, { useState } from "react";
 import SvgColor from "src/components/svg-color";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
-import CellMarkdown from "src/sections/common/CellMarkdown";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
 import { LoadingButton } from "@mui/lab";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
+import { KEY_SWITCH_DENIED, switchLocked } from "../keys.constants";
 import { isKeyExpired } from "./keyExpiry";
 
 const allMenuItems = [
@@ -165,16 +165,24 @@ const ActionMenu = ({ data, onRefresh }) => {
       >
         {menuItems.map((item) => (
           <CustomTooltip
-            show={data?.type === "system"}
+            show={
+              data?.type === "system" || switchLocked(data, item.actionType)
+            }
             key={item.title}
-            title={`Can't ${item.actionType} system key`}
+            title={
+              data?.type === "system"
+                ? `Can't ${item.actionType} system key`
+                : KEY_SWITCH_DENIED
+            }
             placement="left"
             arrow
           >
             <Box>
               <MenuItem
                 onClick={() => handleMenuItemClick(item)}
-                disabled={data?.type === "system"}
+                disabled={
+                  data?.type === "system" || switchLocked(data, item.actionType)
+                }
                 sx={{
                   py: 0.5,
                   "&:hover": {
@@ -216,9 +224,7 @@ const ActionMenu = ({ data, onRefresh }) => {
         content={
           <Box>
             <Typography typography="s1" fontWeight="fontWeightRegular">
-              <CellMarkdown
-                text={`Are you sure you want to delete **${data.key_name}**? `}
-              />
+              Are you sure you want to delete <strong>{data.key_name}</strong>?
             </Typography>
             <Typography typography="s1" fontWeight="fontWeightRegular">
               Both the API key and secret Key will be permanently deleted and
@@ -261,9 +267,7 @@ const ActionMenu = ({ data, onRefresh }) => {
         content={
           <Box>
             <Typography typography="s1" fontWeight="fontWeightRegular">
-              <CellMarkdown
-                text={`Are you sure you want to disable **${data.key_name}**?`}
-              />
+              Are you sure you want to disable <strong>{data.key_name}</strong>?
             </Typography>
             <Typography typography="s1" fontWeight="fontWeightRegular">
               Both the API key and Secret Key will be disabled
@@ -295,9 +299,8 @@ const ActionMenu = ({ data, onRefresh }) => {
         content={
           <Box>
             <Typography typography="s1" fontWeight="fontWeightRegular">
-              <CellMarkdown
-                text={`Are you sure you want to re-enable **${data.key_name}**?`}
-              />
+              Are you sure you want to re-enable{" "}
+              <strong>{data.key_name}</strong>?
             </Typography>
             <Typography typography="s1" fontWeight="fontWeightRegular">
               Both the API key and Secret Key will be re-enabled again

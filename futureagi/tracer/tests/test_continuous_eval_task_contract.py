@@ -2115,10 +2115,12 @@ def test_changed_eval_refs_follow_authoritative_legacy_table(
     assert "skipped_reason" not in query
     assert "config_hash" not in query
     assert "attempts" not in query
-    assert "_peerdb_synced_at >= %(arrival_floor)s" in query
-    assert "_peerdb_synced_at < %(arrival_ceiling)s" in query
-    assert observed["params"]["arrival_floor"] == floor
-    assert observed["params"]["arrival_ceiling"] == ceiling
+    arrival = "toUnixTimestamp64Micro(_peerdb_synced_at)"
+    assert f"{arrival} >= %(arrival_floor_us)s" in query
+    assert f"{arrival} < %(arrival_ceiling_us)s" in query
+    # Integer epoch microseconds: a bound datetime would lose its fraction.
+    assert observed["params"]["arrival_floor_us"] == int(floor.timestamp() * 1e6)
+    assert observed["params"]["arrival_ceiling_us"] == int(ceiling.timestamp() * 1e6)
 
 
 @pytest.mark.unit

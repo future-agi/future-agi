@@ -80,6 +80,7 @@ def get_combined_call_executions_and_snapshots_query(
         JOIN simulate_test_execution te ON ce.test_execution_id = te.id
         JOIN simulate_scenarios s ON ce.scenario_id = s.id
         WHERE te.run_test_id = %s
+        AND ce.deleted = false
         {search_conditions}
         {status_conditions}
 
@@ -98,6 +99,8 @@ def get_combined_call_executions_and_snapshots_query(
         JOIN simulate_test_execution te2 ON ce2.test_execution_id = te2.id
         JOIN simulate_scenarios s2 ON ce2.scenario_id = s2.id
         WHERE te2.run_test_id = %s
+        AND ce2.deleted = false
+        AND ces.deleted = false
         AND ces.rerun_type = 'call_and_eval'
         {search_conditions.replace("ce.", "ce2.").replace("s.name", "s2.name")}
         {status_conditions.replace("ce.status", "ces.status")}
@@ -156,6 +159,7 @@ def get_combined_call_executions_and_snapshots_count_query(
         JOIN simulate_test_execution te ON ce.test_execution_id = te.id
         JOIN simulate_scenarios s ON ce.scenario_id = s.id
         WHERE te.run_test_id = %s
+        AND ce.deleted = false
         {search_conditions}
         {status_conditions}
 
@@ -166,6 +170,8 @@ def get_combined_call_executions_and_snapshots_count_query(
         JOIN simulate_test_execution te2 ON ce2.test_execution_id = te2.id
         JOIN simulate_scenarios s2 ON ce2.scenario_id = s2.id
         WHERE te2.run_test_id = %s
+        AND ce2.deleted = false
+        AND ces.deleted = false
         AND ces.rerun_type = 'call_and_eval'
         {search_conditions.replace("ce.", "ce2.").replace("s.name", "s2.name")}
         {status_conditions.replace("ce.status", "ces.status")}
@@ -183,6 +189,21 @@ def get_combined_call_executions_and_snapshots_count_query(
     )
 
     return count_query, params
+
+
+def _reversed_eval_ids(test_execution_id):
+    """Eval config ids whose stored score reads as 1 - raw, as in run results."""
+    from simulate.models import SimulateEvalConfig
+    from simulate.services.run_results_v3_scoring import resolve_eval_scoring_spec
+
+    configs = SimulateEvalConfig.objects.filter(
+        run_test__executions__id=test_execution_id
+    ).select_related("eval_template")
+    return [
+        str(config.id)
+        for config in configs
+        if resolve_eval_scoring_spec(config).reverse_output
+    ]
 
 
 def get_kpi_eval_metrics_query(test_execution_id):
@@ -204,12 +225,23 @@ def get_kpi_eval_metrics_query(test_execution_id):
         SELECT
             e.key                                              AS metric_id,
             COALESCE(e.value->>'name', 'metric_' || e.key)    AS metric_name,
-            e.value->>'output_type'                            AS output_type,
+            CASE REGEXP_REPLACE(
+                LOWER(e.value->>'output_type'), '^[[:space:]]+|[[:space:]]+$', '', 'g'
+            )
+                WHEN 'pass/fail' THEN 'Pass/Fail'
+                WHEN 'pass_fail' THEN 'Pass/Fail'
+                WHEN 'score' THEN 'score'
+                WHEN 'percentage' THEN 'score'
+                WHEN 'choices' THEN 'choices'
+                WHEN 'deterministic' THEN 'choices'
+            END                                                AS output_type,
             e.value->'output'                                  AS output_raw,
-            e.value->>'output'                                 AS output_text
+            e.value->>'output'                                 AS output_text,
+            e.key = ANY(%s::text[])                            AS reverse_output
         FROM simulate_call_execution ce,
-             jsonb_each(ce.eval_outputs) AS e(key, value)
+             jsonb_each(CASE WHEN jsonb_typeof(ce.eval_outputs) = 'object' THEN ce.eval_outputs ELSE '{}'::jsonb END) AS e(key, value)
         WHERE ce.test_execution_id = %s
+          AND ce.deleted = false
           AND ce.eval_outputs IS NOT NULL
           AND jsonb_typeof(ce.eval_outputs) = 'object'
           AND e.value ? 'output'
@@ -232,27 +264,44 @@ def get_kpi_eval_metrics_query(test_execution_id):
           )
     ),
 
-    -- Pass/Fail and score: aggregate to a single avg per metric_name
-    scalar_agg AS (
-        SELECT
-            metric_id,
-            metric_name,
-            output_type,
-            ROUND(AVG(
-                CASE
-                    WHEN output_type = 'Pass/Fail' AND output_text = 'Passed' THEN 100.0
-                    WHEN output_type = 'Pass/Fail' AND output_text = 'Failed' THEN 0.0
-                    WHEN output_type = 'score' AND jsonb_typeof(output_raw) IN ('number')
-                         THEN (output_text)::numeric * 100
-                    WHEN output_type = 'score' AND jsonb_typeof(output_raw) = 'object'
-                         AND jsonb_typeof(output_raw->'score') = 'number'
-                         THEN (output_raw->>'score')::numeric * 100
-                END
-            )::numeric, 1) AS avg_value,
-            NULL::text AS choice_value,
-            0 AS choice_count
+    scalar_values AS (
+        SELECT metric_id, metric_name, output_type,
+               -- A stored Pass/Fail verdict is already final.
+               output_type = 'score' AND reverse_output AS reverse_score,
+               CASE
+                   WHEN output_type = 'Pass/Fail' THEN
+                       CASE
+                           WHEN output_text = 'Passed' THEN 1.0
+                           WHEN output_text = 'Failed' THEN 0.0
+                           WHEN output_raw->'failure' = 'false'::jsonb THEN 1.0
+                           WHEN output_raw->'failure' = 'true'::jsonb THEN 0.0
+                       END
+                   -- Cast only JSON numbers, never strings such as NaN or Infinity.
+                   WHEN jsonb_typeof(output_raw) = 'number' THEN output_text::numeric
+                   WHEN jsonb_typeof(output_raw->'score') = 'number'
+                       THEN (output_raw->>'score')::numeric
+               END AS raw_score
         FROM eval_entries
         WHERE output_type IN ('Pass/Fail', 'score')
+    ),
+
+    scalar_percentages AS (
+        SELECT metric_id, metric_name, output_type, reverse_score,
+               CASE
+                   -- Scores above one are already percentages, not fractions.
+                   WHEN raw_score > 1 THEN LEAST(100, raw_score)
+                   WHEN raw_score IS NOT NULL THEN GREATEST(0, raw_score) * 100
+               END AS percentage
+        FROM scalar_values
+    ),
+
+    scalar_agg AS (
+        SELECT metric_id, metric_name, output_type,
+               ROUND(AVG(CASE WHEN reverse_score THEN 100 - percentage
+                              ELSE percentage END), 1) AS avg_value,
+               NULL::text AS choice_value,
+               0 AS choice_count
+        FROM scalar_percentages
         GROUP BY metric_id, metric_name, output_type
     ),
 
@@ -344,7 +393,7 @@ def get_kpi_eval_metrics_query(test_execution_id):
     UNION ALL
     SELECT * FROM choice_errored_agg
     """
-    params = [str(test_execution_id)]
+    params = [_reversed_eval_ids(test_execution_id), str(test_execution_id)]
     return query, params
 
 
@@ -396,6 +445,7 @@ def get_kpi_metrics_query(test_execution_id):
         ROUND(AVG((conversation_metrics_data->>'csat_score')::numeric), 2) AS avg_csat_score
     FROM simulate_call_execution
     WHERE test_execution_id = %s
+      AND deleted = false
     """
     params = [str(test_execution_id)]
     return query, params

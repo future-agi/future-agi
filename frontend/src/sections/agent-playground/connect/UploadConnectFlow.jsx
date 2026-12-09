@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
+import PropTypes from "prop-types";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { Box, Button, Stack, Typography } from "@mui/material";
+import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -11,9 +14,11 @@ import {
   useStartScan,
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
-import { TextLink } from "./connectBits";
+import useSoleAgentPick from "./useSoleAgentPick";
+import { KeysNotChecked, TextLink } from "./connectBits";
 import {
   clearConnectDraft,
   credentialsOf,
@@ -24,29 +29,54 @@ import {
   shownEnvValues,
 } from "./connectDraft";
 import { UPLOAD_SOURCE } from "./connectSources";
-import { MONO } from "./connectStyles";
+import { ACTION_SX, MONO } from "./connectStyles";
+import useConnectPreflight from "./useConnectPreflight";
 import FolderUploadField from "./FolderUploadField";
+import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
+import {
+  PROJECT_KEPT_ON_RECONNECT,
+  parseProjectLinkConflict,
+  tracingProjectRequestFields,
+} from "../connected/detail/autoTracerCatalog";
 
 const WHOLE_UPLOAD = "Connect the uploaded folder anyway";
 
 const defaultName = (picked, folder) => folder?.name || picked?.name || "";
 
+const stageOf = (saved) => (saved === "details" ? "details" : "pick");
+
 /**
- * Connect an agent from a folder: upload it, find the agents in it, pick one,
- * give it a name and its values, connect. The agent page then shows it being
- * read. A reload comes back to the same step; the upload is never sent twice.
+ * Connect an agent from a folder in two steps. Pick: upload it, the agents in
+ * it are listed below, pick one and continue. Details: give it a name and its
+ * values, connect. The agent page then shows it being read. A reload comes back
+ * to the same step; the upload is never sent twice.
  */
-export default function UploadConnectFlow() {
+export default function UploadConnectFlow({
+  onComplete,
+  onConnected,
+  onBusyChange,
+  draftKey,
+  prefillProjectId: prefillProjectIdProp = null,
+  prefillProjectName: prefillProjectNameProp = null,
+}) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const prefillProjectId =
+    prefillProjectIdProp || searchParams.get("projectId") || null;
+  const prefillProjectName =
+    prefillProjectNameProp || searchParams.get("projectName") || null;
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const canConnect =
     !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
-  const [draft] = useState(() => readConnectDraft(UPLOAD_SOURCE) || {});
+  const keepsDraft = !onComplete || !!draftKey;
+  const [draft] = useState(
+    () => (keepsDraft && readConnectDraft(UPLOAD_SOURCE, draftKey)) || {},
+  );
   const [folder, setFolder] = useState(draft.folder || null);
   const [uploading, setUploading] = useState(false);
   const [stage, setStage] = useState(
-    draft.scanId ? draft.stage || "source" : "source",
+    draft.scanId ? stageOf(draft.stage) : "pick",
   );
   const [scanId, setScanId] = useState(draft.scanId || null);
   const [picked, setPicked] = useState(draft.picked || null);
@@ -54,18 +84,57 @@ export default function UploadConnectFlow() {
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
+  const [scanFailed, setScanFailed] = useState(null);
+  const scannedFor = useRef(draft.scanId ? draft.folder?.sourceId : null);
+  const [tracingProject, setTracingProject] = useState(() =>
+    prefillProjectId
+      ? {
+          mode: "existing",
+          projectId: prefillProjectId,
+          existingName: prefillProjectName || undefined,
+        }
+      : draft.tracingProject || { mode: "create", projectName: "" },
+  );
+  const [projectConflict, setProjectConflict] = useState(null);
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  useEffect(() => {
+    onBusyChange?.(connect.isPending);
+    return () => onBusyChange?.(false);
+  }, [connect.isPending, onBusyChange]);
+  const connecting = useRef(false);
+  const check = useConnectPreflight();
 
   useEffect(() => {
-    const next = { stage, folder, scanId, picked, manual, name, named };
+    if (!keepsDraft) return;
+    const next = {
+      stage,
+      folder,
+      scanId,
+      picked,
+      manual,
+      name,
+      named,
+      tracingProject,
+    };
     if (draftHasProgress(next)) {
-      saveConnectDraft(next, UPLOAD_SOURCE);
+      saveConnectDraft(next, UPLOAD_SOURCE, draftKey);
     } else {
-      clearConnectDraft(UPLOAD_SOURCE);
+      clearConnectDraft(UPLOAD_SOURCE, draftKey);
     }
-  }, [stage, folder, scanId, picked, manual, name, named]);
+  }, [
+    keepsDraft,
+    draftKey,
+    stage,
+    folder,
+    scanId,
+    picked,
+    manual,
+    name,
+    named,
+    tracingProject,
+  ]);
 
   const source = folder?.sourceId
     ? { kind: "archive", archive_artifact_id: folder.sourceId }
@@ -73,6 +142,7 @@ export default function UploadConnectFlow() {
 
   const forgetUpload = (next) => {
     setFolder(next);
+    setScanFailed(null);
     setScanId(null);
     setPicked(null);
     setManual(false);
@@ -84,23 +154,89 @@ export default function UploadConnectFlow() {
     if (busy) forgetUpload(null);
   };
 
-  const findAgents = () =>
+  const sourceId = folder?.sourceId || null;
+  const currentUpload = useRef(sourceId);
+  useEffect(() => {
+    currentUpload.current = sourceId;
+  }, [sourceId]);
+
+  const findAgents = () => {
+    const scanning = sourceId;
+    scannedFor.current = scanning;
+    setScanFailed(null);
+    setScanId(null);
+    setPicked(null);
+    setManual(false);
     startScan.mutate(source, {
       onSuccess: (data) => {
+        if (currentUpload.current !== scanning) return;
         setScanId(data.id);
-        setPicked(null);
-        setManual(false);
-        setStage("agents");
       },
-      onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+      onError: (e) => {
+        if (currentUpload.current !== scanning) return;
+        setScanFailed(errorMessage(e));
+      },
     });
+  };
+  const findAgentsNow = useRef(findAgents);
+  findAgentsNow.current = findAgents;
+  useEffect(() => {
+    if (stage !== "pick" || !sourceId || uploading || !canConnect) return;
+    if (scannedFor.current === sourceId) return;
+    findAgentsNow.current();
+  }, [stage, sourceId, uploading, canConnect]);
+
+  useSoleAgentPick({
+    scan: scanId ? scan.data : null,
+    scanId,
+    picked,
+    manual,
+    onPick: setPicked,
+    settledScanId: draft.scanId || null,
+  });
 
   const envNames = manual ? [] : picked?.envNames || [];
   const chosenEntry = manual ? "" : picked?.entry || "";
   const selection = selectionKey(source, scanId, chosenEntry, manual);
   const credentials = credentialsOf(held, selection);
+  const checkedInputs = JSON.stringify([
+    selection,
+    name,
+    credentials.values,
+    credentials.extra,
+  ]);
+  const resetCheck = check.reset;
+  useEffect(() => {
+    resetCheck();
+  }, [checkedInputs, resetCheck]);
+  const scannedEntry = soleScannedEntry(
+    scan.data,
+    manual ? null : picked,
+    "archive",
+  );
+  const checkSource = () => ({
+    kind: "upload",
+    folderName: folder?.name || "",
+    entry: chosenEntry,
+    ...(chosenEntry ? { scannedEntry } : {}),
+    standalone: !onComplete,
+    archive_artifact_id: folder?.sourceId,
+    displayName: name.trim(),
+    envValues: shownEnvValues(credentials, envNames),
+  });
 
   const toDetails = () => {
+    if (onComplete) {
+      onComplete({
+        source,
+        folderName: folder?.name || "",
+        entry: chosenEntry,
+        ...(manual ? {} : { scannedEntry }),
+        envNames,
+        name: defaultName(manual ? null : picked, folder),
+      });
+      return;
+    }
     if (named !== selection) {
       setName(defaultName(manual ? null : picked, folder));
       setNamed(selection);
@@ -108,28 +244,57 @@ export default function UploadConnectFlow() {
     setStage("details");
   };
 
-  const connectAgent = () =>
+  const projectMissing =
+    tracingProject?.mode === "existing" && !tracingProject.projectId;
+  const connectable = check.ready || Boolean(check.keysUnchecked);
+
+  const connectAgent = (confirmMove = false) => {
+    if (connecting.current) return;
+    connecting.current = true;
+    setProjectConflict(null);
     connect.mutate(
       {
         ...source,
         ...(chosenEntry ? { entry: chosenEntry } : {}),
         name: name.trim(),
         env_values: shownEnvValues(credentials, envNames),
+        ...tracingProjectRequestFields(tracingProject, { confirmMove }),
       },
       {
         onSuccess: (data) => {
-          clearConnectDraft(UPLOAD_SOURCE);
+          clearConnectDraft(UPLOAD_SOURCE, draftKey);
           enqueueSnackbar(
             data.exists
-              ? "This agent is already connected"
+              ? tracingProject?.mode === "none"
+                ? PROJECT_KEPT_ON_RECONNECT
+                : "This agent is already connected"
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
+          // Embedded drawers take the connected agent back instead of opening it.
+          if (onConnected)
+            onConnected({
+              id: data.agent_id,
+              name: name.trim(),
+              modality: "text",
+              source: "archive",
+            });
+          else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
-        onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+        onError: (e) => {
+          const conflict = parseProjectLinkConflict(e);
+          if (conflict) {
+            setProjectConflict(conflict);
+            return;
+          }
+          enqueueSnackbar(errorMessage(e), { variant: "error" });
+        },
+        onSettled: () => {
+          connecting.current = false;
+        },
       },
     );
+  };
 
   const folderLine = (
     <Typography
@@ -139,27 +304,65 @@ export default function UploadConnectFlow() {
       <Box component="span" sx={{ fontFamily: MONO, color: "text.primary" }}>
         {folder?.name}
       </Box>
-      {stage === "details"
-        ? " · the whole folder"
-        : ` · ${folder?.files} file${folder?.files === 1 ? "" : "s"}`}
-      {" · "}
-      <TextLink
-        onClick={() => setStage(stage === "details" ? "agents" : "source")}
-      >
-        Change
-      </TextLink>
+      {" · the whole folder · "}
+      <TextLink onClick={() => setStage("pick")}>Change</TextLink>
     </Typography>
   );
 
   let body;
   let hint;
   let action;
-  if (stage === "source") {
+  if (stage === "pick") {
+    let found = null;
+    if (scanFailed) {
+      found = (
+        <ErrorState
+          title="Couldn't read the folder"
+          detail={scanFailed}
+          onRetry={findAgents}
+          sx={{ py: 2 }}
+          data-testid="scan-start-error"
+        />
+      );
+    } else if (scanId && manual) {
+      found = (
+        <Stack spacing={1} data-testid="connect-whole-upload">
+          <Typography sx={{ typography: "s1" }}>
+            {`We connect ${folder?.name || "the upload"} as one agent and read it from the top of the folder.`}
+          </Typography>
+          <TextLink
+            onClick={() => setManual(false)}
+            sx={{ alignSelf: "flex-start" }}
+          >
+            Back to the agents we found
+          </TextLink>
+        </Stack>
+      );
+    } else if (scanId || (source && startScan.isPending)) {
+      found = (
+        <FoundAgents
+          scan={scanId ? scan.data : null}
+          scanId={scanId}
+          sourceLabel={folder?.name || undefined}
+          loadError={scanId && scan.isError ? scan.error : null}
+          onRetry={() => scan.refetch()}
+          picked={picked}
+          onPick={setPicked}
+          onManual={() => {
+            setPicked(null);
+            setManual(true);
+          }}
+          manualLabel={WHOLE_UPLOAD}
+          failedManualLabel={WHOLE_UPLOAD}
+          rootLabel="the whole folder"
+        />
+      );
+    }
     body = (
       <>
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
           Pick the folder with the agent&apos;s code, not a whole repository. We
-          upload it once and read it as one agent.
+          upload it once and list the agents in it.
         </Typography>
         <FolderUploadField
           folder={folder}
@@ -168,69 +371,33 @@ export default function UploadConnectFlow() {
           disabled={!canConnect || startScan.isPending}
           testId="connect-upload-dropzone"
         />
+        {found}
       </>
     );
-    hint = uploading
-      ? "Uploading the folder"
-      : source
-        ? `We read ${folder.name} and list the agents in it.`
-        : "Choose a folder";
+    const ready = !!scanId && (manual || !!picked);
+    if (!canConnect) {
+      hint = "You don't have permission to connect agents";
+    } else if (uploading) {
+      hint = "Uploading the folder";
+    } else if (!source) {
+      hint = "Choose a folder";
+    } else if (!ready) {
+      hint = "Pick the agent to connect";
+    } else {
+      hint = onComplete
+        ? "Next: add its values"
+        : "Next: name it and add its values";
+    }
     action = (
       <Button
         variant="contained"
         color="primary"
-        disabled={!source || uploading || !canConnect || startScan.isPending}
-        onClick={findAgents}
-        endIcon={<Iconify icon="solar:magnifer-linear" width={14} />}
-        sx={{ flexShrink: 0 }}
-      >
-        Find agents
-      </Button>
-    );
-  } else if (stage === "agents") {
-    body = (
-      <>
-        {folderLine}
-        {manual ? (
-          <Stack spacing={1} data-testid="connect-whole-upload">
-            <Typography sx={{ typography: "s1" }}>
-              {`We connect ${folder?.name || "the upload"} as one agent and read it from the top of the folder.`}
-            </Typography>
-            <TextLink onClick={() => setManual(false)}>
-              Back to the agents we found
-            </TextLink>
-          </Stack>
-        ) : (
-          <FoundAgents
-            scan={scan.data}
-            loadError={scan.isError ? scan.error : null}
-            onRetry={() => scan.refetch()}
-            picked={picked}
-            onPick={setPicked}
-            onManual={() => {
-              setPicked(null);
-              setManual(true);
-            }}
-            manualLabel={WHOLE_UPLOAD}
-            failedManualLabel={WHOLE_UPLOAD}
-          />
-        )}
-      </>
-    );
-    const ready = manual || !!picked;
-    hint = ready
-      ? "Next: name it and add its values"
-      : "Pick the agent to connect";
-    action = (
-      <Button
-        variant="contained"
-        color="primary"
-        disabled={!ready}
+        disabled={!ready || uploading || !canConnect}
         onClick={toDetails}
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={{ flexShrink: 0 }}
+        sx={ACTION_SX}
       >
-        Next
+        Continue
       </Button>
     );
   } else {
@@ -256,19 +423,61 @@ export default function UploadConnectFlow() {
             setHeld((prev) => ({ ...credentialsOf(prev, selection), extra }))
           }
         />
+        <ConnectTracingProjectLine
+          agentName={name}
+          agentKind="code"
+          value={tracingProject}
+          onChange={(next) => {
+            setTracingProject(next);
+            setProjectConflict(null);
+          }}
+          prefillProjectId={prefillProjectId}
+          prefillProjectName={prefillProjectName}
+          disabled={connect.isPending}
+          conflict={projectConflict}
+          busy={connect.isPending}
+          onConfirmMove={() => connectAgent(true)}
+        />
+        <RuntimePreflight
+          status={check.status}
+          canRun={!!name.trim() && canConnect}
+          blockedReason={name.trim() ? null : "Name the agent first."}
+          onRun={() => check.run(checkSource())}
+          result={check.result}
+          error={check.error}
+        />
+        {!check.ready && check.keysUnchecked && (
+          <KeysNotChecked
+            names={check.keysUnchecked}
+            rejected={check.keysRejected}
+          />
+        )}
       </>
     );
-    hint = name.trim()
-      ? "We read the agent once it's connected"
-      : "Name the agent";
+    hint = !name.trim()
+      ? "Name the agent"
+      : projectMissing
+        ? "Pick a tracing project"
+        : !connectable
+          ? check.status === "done" || check.status === "error"
+            ? "Fix what preflight found, then run it again"
+            : "Run preflight first"
+          : "We read the agent once it's connected";
     action = (
       <Button
         variant="contained"
         color="primary"
-        disabled={!name.trim() || !canConnect || connect.isPending}
-        onClick={connectAgent}
+        disabled={
+          !name.trim() ||
+          projectMissing ||
+          !connectable ||
+          !canConnect ||
+          connect.isPending ||
+          Boolean(projectConflict?.activePoller)
+        }
+        onClick={() => connectAgent(false)}
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={{ flexShrink: 0 }}
+        sx={ACTION_SX}
       >
         Connect agent
       </Button>
@@ -294,10 +503,10 @@ export default function UploadConnectFlow() {
           bgcolor: "background.paper",
         }}
       >
-        {stage !== "source" && (
+        {stage === "details" && (
           <Button
             color="inherit"
-            onClick={() => setStage(stage === "details" ? "agents" : "source")}
+            onClick={() => setStage("pick")}
             startIcon={
               <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             }
@@ -315,3 +524,13 @@ export default function UploadConnectFlow() {
     </Box>
   );
 }
+
+UploadConnectFlow.propTypes = {
+  onComplete: PropTypes.func,
+  // Embedded drawers take the new agent back instead of opening it.
+  onConnected: PropTypes.func,
+  onBusyChange: PropTypes.func,
+  draftKey: PropTypes.string,
+  prefillProjectId: PropTypes.string,
+  prefillProjectName: PropTypes.string,
+};

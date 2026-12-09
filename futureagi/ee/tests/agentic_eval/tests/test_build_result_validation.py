@@ -17,8 +17,7 @@ from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 
 
 EVAL_FAILED_MSG = (
-    "Evaluation failed. Please try again by updating your "
-    "eval prompt or the input parameters."
+    "Evaluation failed. Please try again. If the problem persists, contact support."
 )
 
 
@@ -93,7 +92,8 @@ class TestScoreValidation:
     def test_string_number_accepted(self):
         ev = _make_evaluator(output_type="score")
         result = ev._build_result(_agent_result("0.5"), runtime_ms=100)
-        assert result["data"]["result"] == "0.5"
+        assert isinstance(result["data"]["result"], float)
+        assert result["data"]["result"] == 0.5
 
     def test_non_numeric_rejected(self):
         ev = _make_evaluator(output_type="score")

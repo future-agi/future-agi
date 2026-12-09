@@ -36,6 +36,10 @@ from typing import Any
 import structlog
 from django.http import HttpRequest, HttpResponse
 
+from tfc.utils.client_ip import get_client_ip as resolve_client_ip
+from tfc.utils.client_ip import trusted_proxies_configured
+from tfc.utils.path_redaction import redact_token_path
+
 from .context import set_request_context, set_user_context
 
 logger = structlog.get_logger(__name__)
@@ -48,8 +52,15 @@ DEFAULT_MAX_ITEMS = 50
 SENSITIVE_BODY_PATH_PREFIXES = (
     "/telemetry/",
     "/saml2_auth/",
+    "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-jobs/secret-values/",
     "/simulate/api/harness-jobs/secret-files/",
+    "/simulate/api/harness-jobs/sources/",
+    "/simulate/api/harness-environment-designs/documents/",
+    "/simulate/api/harness-environments/*/sources/",
+    "/simulate/api/harness-source-reviews/",
+    # Carries ephemeral private registry credentials on /inspect/.
+    "/simulate/api/harness-image-worlds/",
     # Signed over its raw bytes and may carry committer emails; never read early.
     "/simulate/api/harness/github/webhook/",
     # A transcript import carries the raw transcript, before redaction.
@@ -58,8 +69,16 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness/conversations/",
     # The fix engine's model calls and callbacks carry the agent's source and transcripts.
     "/simulate/api/agent-fix-engine/",
+    # A coding agent's attempt carries the agent's source tree, refused by size before
+    # the view reads it.
+    "/simulate/api/agent-fix-runs/coding-agent-attempts/",
     # A Langfuse ingestion batch carries the raw trace input and output.
     "/api/public/ingestion",
+    # A single-span ingest request carries raw span content, before PII redaction.
+    "/tracer/observation-span/create_otel_span/",
+    # An agent step's detail carries its raw port payloads and error message,
+    # and is polled while the step runs.
+    "/agent-playground/executions/*/nodes/",
 )
 
 
@@ -121,8 +140,8 @@ def _parse_json_body(body: bytes, max_size: int = DEFAULT_MAX_BODY_SIZE) -> dict
 
 def _mask_sensitive(data: dict, depth: int = 0) -> dict:
     """Recursively mask sensitive fields in a dictionary."""
-    if depth > 3:  # Prevent infinite recursion
-        return data
+    if depth > 3:
+        return {"__truncated__": True}
 
     sensitive = {
         "password",
@@ -134,14 +153,15 @@ def _mask_sensitive(data: dict, depth: int = 0) -> dict:
         "api_key",
         "apikey",
         "authorization",
-        "environment_values",
-        "credential_values",
+        "_values",
     }
     masked = {}
 
     for key, value in data.items():
         key_lower = key.lower()
-        if any(s in key_lower for s in sensitive):
+        if key_lower in ("env", "environment") or any(
+            s in key_lower for s in sensitive
+        ):
             masked[key] = "[REDACTED]"
         elif isinstance(value, dict):
             masked[key] = _mask_sensitive(value, depth + 1)
@@ -214,11 +234,12 @@ class OTelContextMiddleware:
             or str(uuid.uuid4())
         )
 
-        # Bind context to structlog (flows through all logs in this request)
+        # Bind context to structlog (flows through all logs in this request).
+        # Some link paths carry a token, logged as "[token]".
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
             http_method=request.method,
-            http_path=request.path,
+            http_path=redact_token_path(request.path),
             client_ip=self._get_client_ip(request),
         )
 
@@ -257,9 +278,13 @@ class OTelContextMiddleware:
     def _capture_request(self, span, request: HttpRequest) -> None:
         """Capture request details in span."""
         try:
-            # Route/path
-            span.set_attribute("http.route", request.path)
-            span.set_attribute("http.url", request.build_absolute_uri())
+            # Route/path, with a link token in the path shown as "[token]".
+            path = redact_token_path(request.path)
+            span.set_attribute("http.route", path)
+            # Without the query: it can hold a signed link token (unsubscribe
+            # links). The masked parameters are recorded just below.
+            url: str = redact_token_path(request.build_absolute_uri(request.path))
+            span.set_attribute("http.url", url)
 
             # Query parameters (masked)
             if request.GET:
@@ -271,10 +296,11 @@ class OTelContextMiddleware:
             if headers:
                 span.set_attribute("http.request.headers", _safe_json(headers))
 
-            # Request body
+            # Request body; the route-relative path, so a deployment mounted
+            # under a script prefix is matched too.
             if (
                 self.capture_request_body
-                and not is_sensitive_body_path(request.path)
+                and not is_sensitive_body_path(request.path_info)
                 and request.body
             ):
                 self._capture_request_body(span, request)
@@ -336,17 +362,14 @@ class OTelContextMiddleware:
             self._capture_user_context(span, request)
 
             # Response body; a sensitive path's error can echo its request.
+            # Matched on the route-relative path, as for the request body.
             is_error = response.status_code >= 400
             should_capture = (
                 self.capture_response_body
                 or (is_error and self.capture_response_on_error)
-            ) and not is_sensitive_body_path(request.path)
+            ) and not is_sensitive_body_path(request.path_info)
 
-            if (
-                should_capture
-                and not request.path.startswith(SENSITIVE_BODY_PATH_PREFIXES)
-                and hasattr(response, "content")
-            ):
+            if should_capture and hasattr(response, "content"):
                 self._capture_response_body(span, response, is_error)
 
         except Exception as e:
@@ -424,6 +447,10 @@ class OTelContextMiddleware:
             meta_key = f"HTTP_{header.upper().replace('-', '_')}"
             if meta_key in request.META:
                 headers[header] = request.META[meta_key]
+        if "referer" in headers:
+            # The page a browser came from: its query can hold a signed link
+            # token (an unsubscribe page posting its own form), as http.url can.
+            headers["referer"] = headers["referer"].split("?", 1)[0].split("#", 1)[0]
 
         # Direct META keys
         if "CONTENT_TYPE" in request.META:
@@ -435,6 +462,8 @@ class OTelContextMiddleware:
 
     def _get_client_ip(self, request: HttpRequest) -> str | None:
         """Get client IP, handling proxies."""
+        if trusted_proxies_configured():
+            return str(resolve_client_ip(request)[0])
         x_forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
         if x_forwarded:
             return x_forwarded.split(",")[0].strip()

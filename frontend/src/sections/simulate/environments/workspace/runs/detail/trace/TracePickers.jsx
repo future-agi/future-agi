@@ -25,13 +25,18 @@ import {
 } from "./traceTable.constants";
 
 // Group-by axis picker.
-export function TraceGroupByPicker({ value, onChange }) {
+export function TraceGroupByPicker({
+  value,
+  onChange,
+  options = GROUPINGS,
+  disabled = false,
+}) {
   const [anchor, setAnchor] = useState(null);
-  const current = GROUPINGS.find((g) => g.id === value) || GROUPINGS[0];
+  const current = options.find((g) => g.id === value) || options[0];
   return (
     <>
       <CustomTooltip
-        show
+        show={!disabled}
         size="small"
         arrow
         title={`Group by · ${current.label}`}
@@ -39,6 +44,7 @@ export function TraceGroupByPicker({ value, onChange }) {
         <Button
           size="small"
           variant="outlined"
+          disabled={disabled}
           onClick={(e) => setAnchor(e.currentTarget)}
           startIcon={
             <Iconify
@@ -76,7 +82,7 @@ export function TraceGroupByPicker({ value, onChange }) {
         </Button>
       </CustomTooltip>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-        {GROUPINGS.map((g) => (
+        {options.map((g) => (
           <MenuItem
             key={g.id}
             selected={g.id === value}
@@ -99,6 +105,9 @@ export function TraceGroupByPicker({ value, onChange }) {
 TraceGroupByPicker.propTypes = {
   value: PropTypes.string.isRequired,
   onChange: PropTypes.func.isRequired,
+  options: PropTypes.array,
+  // While the data behind it loads.
+  disabled: PropTypes.bool,
 };
 
 // The theme's icon slot (36px wide plus a 16px margin) leaves each label far
@@ -134,7 +143,8 @@ const toggled = (set, key) => {
 
 // Column-visibility picker, bucketed into sections in declaration order: the
 // fixed columns, then one entry per evaluation the run has. Those come from the
-// calls API, and an eval is shown unless the user turned it off.
+// calls API, and an eval is shown unless the user turned it off. `columns` and
+// `defaults` let a table offer its own fixed columns (run compare adds Status).
 export function TraceColumnsPicker({
   value,
   onChange,
@@ -142,10 +152,11 @@ export function TraceColumnsPicker({
   evals = [],
   hiddenEvals = new Set(),
   onHiddenEvalsChange,
+  columns = TRACE_COLUMNS,
+  defaults = defaultTraceColumns,
+  disabled = false,
 }) {
-  const offered = hidden
-    ? TRACE_COLUMNS.filter((c) => !hidden.has(c.key))
-    : TRACE_COLUMNS;
+  const offered = hidden ? columns.filter((c) => !hidden.has(c.key)) : columns;
   const [anchor, setAnchor] = useState(null);
   const shownCount =
     offered.filter((c) => value.has(c.key)).length +
@@ -176,7 +187,7 @@ export function TraceColumnsPicker({
   return (
     <>
       <CustomTooltip
-        show
+        show={!disabled}
         size="small"
         arrow
         title={`Columns · ${shownCount}/${offered.length + evals.length}`}
@@ -184,6 +195,7 @@ export function TraceColumnsPicker({
         <Button
           size="small"
           variant="outlined"
+          disabled={disabled}
           onClick={(e) => setAnchor(e.currentTarget)}
           startIcon={
             <Iconify
@@ -262,7 +274,7 @@ export function TraceColumnsPicker({
         <Divider sx={{ my: 0.5 }} />
         <MenuItem
           onClick={() => {
-            onChange(defaultTraceColumns());
+            onChange(defaults());
             onHiddenEvalsChange?.(new Set());
           }}
           sx={columnItemSx}
@@ -288,4 +300,13 @@ TraceColumnsPicker.propTypes = {
   ),
   hiddenEvals: PropTypes.instanceOf(Set),
   onHiddenEvalsChange: PropTypes.func,
+  columns: PropTypes.arrayOf(
+    PropTypes.shape({
+      key: PropTypes.string,
+      label: PropTypes.string,
+      group: PropTypes.string,
+    }),
+  ),
+  defaults: PropTypes.func,
+  disabled: PropTypes.bool,
 };

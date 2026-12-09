@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { test, expect } from '../lib/fixtures';
 
 // Test-image-only E2EIssueRequest; production never registers this endpoint.
@@ -8,6 +9,33 @@ const FEED_LIST = '/tracer/feed/issues/';
 type Seed = { issue_id: string; cluster_id: string };
 type Times = { id: string; project_id: string; title: string; first_seen: Date | null; last_seen: Date | null };
 type Feed = { result: { total: number; data: { cluster_id: string; error: { name: string } }[] } };
+type Detail = { result: { description: string | null; fix_hypothesis: string | null; falsifier: string | null } };
+
+test('stored analysis can be seeded and read through the real detail API', async ({ actor }) => {
+  const created = await actor.api.post<{ result: { project_id: string } }>(PROJECT_CREATE, {
+    name: `e2e-feed-analysis-${randomUUID()}`, trace_type: 'observe', model_type: 'GenerativeLLM',
+  });
+  const projectId = created.result.project_id;
+  // The first seed creates the grouping scope; the second must reuse it.
+  for (const index of [1, 2]) {
+    await test.step(`Read stored analysis for issue ${index}`, async () => {
+      const values = {
+        mechanism: `mechanism-${randomUUID()}`,
+        suggested_change: `suggested-change-${randomUUID()}`,
+        wrong_if: `wrong-if-${randomUUID()}`,
+      };
+      const seeded = await actor.api.post<Seed>(ISSUE_SEED, {
+        project_id: projectId, title: `Analysis fixture ${index}`, source: 'scanner', analysis: values,
+      });
+      const detail = await actor.api.get<Detail>(`/tracer/feed/issues/${seeded.cluster_id}/`, { project_id: projectId });
+      expect(detail.result).toMatchObject({
+        description: values.mechanism,
+        fix_hypothesis: values.suggested_change,
+        falsifier: values.wrong_if,
+      });
+    });
+  }
+});
 
 test('issue fixture is visible in the real feed time window and updates preserve its observation times', async ({ actor, probe }, testInfo) => {
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;

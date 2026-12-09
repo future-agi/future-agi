@@ -14,6 +14,7 @@ from django.db.models import (
     Q,
     QuerySet,
     Subquery,
+    UUIDField,
     Value,
     When,
     Window,
@@ -27,21 +28,26 @@ from simulate.models import (
     AgentVersion,
     AgentVersionSetup,
     HarnessAgentVersionRuntime,
+    HarnessSuiteMember,
     HostedHarnessJob,
+)
+from simulate.selectors.agent_environments import (
+    OWNER,
+    environment_jobs,
+    in_scope,
+    listed_environment_jobs,
+    owned_by,
 )
 from simulate.selectors.runs import user_executions
 from simulate.services.harness_environment import environment_name, run_summaries
+from simulate.services.production_project import project_has_traces
+from tracer.models.project import Project
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
 
 ENVIRONMENTS_PER_ROW = 5
 
-_OBSERVE_LINKED = Q(
-    observability_provider__enabled=True,
-    observability_provider__deleted=False,
-    observability_provider__project__deleted=False,
-)
 _ENVIRONMENT_CONDITIONS = {
     "with": Q(_in_environment=True),
     "without": Q(_in_environment=False),
@@ -59,29 +65,27 @@ class _JobOwner(TypedDict):
     _owner: Any
 
 
-def _environment_jobs() -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
-    # An environment of a deleted test is gone from the page, so it is not
-    # counted, as recent runs leave its runs out. One not yet given a test
-    # still holds the agent through the version it pins.
-    return HostedHarnessJob.no_workspace_objects.filter(
-        environment__isnull=True, deleted=False
-    ).annotate(
-        _owner=Case(
-            When(run_test__isnull=True, then=F("agent_version__agent_definition_id")),
-            When(run_test__deleted=False, then=F("run_test__agent_definition_id")),
-            default=None,
-        )
-    )
+def _environment_jobs(
+    workspace: Any,
+) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
+    # The environments the list shows the viewer in ``workspace``, each with the agent it
+    # tests: an agent counts exactly the rows its Environments tab lists.
+    return listed_environment_jobs().filter(in_scope(workspace)).annotate(_owner=OWNER)
 
 
-def _environments() -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
-    return _environment_jobs().filter(_owner=OuterRef("pk"))
+def _environments(
+    workspace: Any,
+) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
+    return _environment_jobs(workspace).filter(owned_by(OuterRef("pk")))
 
 
 def annotate_agent_rows(
-    queryset: QuerySet[AgentDefinition],
+    queryset: QuerySet[AgentDefinition], *, workspace: Any
 ) -> QuerySet[AgentDefinition]:
-    environments = _environments()
+    """The agent rows, each counting the environments the viewer in ``workspace`` lists."""
+    from simulate.services.agent_versions import configured_connector_expression
+
+    environments = _environments(workspace)
     first_environment = environments.order_by("created_at")
     stored_setups = AgentVersionSetup.no_workspace_objects.filter(
         agent_version__agent_definition=OuterRef("pk"),
@@ -126,6 +130,11 @@ def annotate_agent_rows(
             0,
         ),
         _in_environment=Exists(environments),
+        # Whatever still tests the agent, listed here or not, as the delete guard reads
+        # it: the page offers Delete only when the server would delete.
+        _tested_by_environment=Exists(
+            environment_jobs().filter(owned_by(OuterRef("pk")))
+        ),
     ).annotate(
         _source=Case(
             When(_agent_kind="source", then=F("_build_source_kind")),
@@ -137,17 +146,27 @@ def annotate_agent_rows(
                 ],
                 then=F("_version_source_kind"),
             ),
-            default=F("provider"),
+            When(
+                _version_source_kind__in=[
+                    HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+                    HarnessAgentVersionRuntime.SourceKind.PHONE,
+                ],
+                then=F("_version_source_kind"),
+            ),
+            When(
+                Q(provider__isnull=True) | Q(provider=""),
+                then=F("_build_source_kind"),
+            ),
+            default=configured_connector_expression(),
             output_field=CharField(),
         ),
         _observed=Case(
             When(
-                _agent_kind="source",
+                production_project_id__isnull=False,
                 production_project__deleted=False,
+                production_project__simulation_agent__isnull=True,
                 then=Value(True),
             ),
-            When(_agent_kind="source", then=Value(False)),
-            When(_OBSERVE_LINKED, then=Value(True)),
             default=Value(False),
             output_field=BooleanField(),
         ),
@@ -163,11 +182,14 @@ def filter_agent_rows(
     return queryset
 
 
-def environment_refs(agents: list[AgentDefinition]) -> dict[UUID, list[dict[str, str]]]:
+def environment_refs(
+    agents: list[AgentDefinition], *, workspace: Any
+) -> dict[UUID, list[dict[str, str]]]:
     refs: dict[UUID, list[dict[str, str]]] = {}
     jobs = (
-        _environment_jobs()
+        _environment_jobs(workspace)
         .filter(_owner__in=[agent.id for agent in agents])
+        .defer("stage_outputs", "failure", "capability_snapshot")
         .annotate(
             position=Window(
                 RowNumber(),
@@ -185,32 +207,95 @@ def environment_refs(agents: list[AgentDefinition]) -> dict[UUID, list[dict[str,
     return refs
 
 
+def agent_must_pass_summary(
+    agent: AgentDefinition, *, workspace: Any
+) -> dict[str, Any]:
+    """Total must-pass scenarios across ``agent``'s visible environments."""
+    environments = list(
+        listed_environment_jobs()
+        .filter(in_scope(workspace))
+        .filter(owned_by(agent.id))
+        .only("id", "name", "payload", "suite_version_id")
+        .order_by("created_at", "id")
+    )
+    if not environments:
+        return {"total": 0, "environments": []}
+    suite_ids = [
+        env.suite_version_id for env in environments if env.suite_version_id is not None
+    ]
+    counts_by_suite: dict[Any, int] = {}
+    if suite_ids:
+        counts_by_suite = dict(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version_id__in=suite_ids,
+                content__must_pass=True,
+            )
+            .order_by()
+            .values("suite_version_id")
+            .annotate(total=Count("id"))
+            .values_list("suite_version_id", "total")
+        )
+    env_rows = [
+        {
+            "id": str(env.id),
+            "name": environment_name(env),
+            "count": int(counts_by_suite.get(env.suite_version_id, 0)),
+        }
+        for env in environments
+    ]
+    return {
+        "total": sum(row["count"] for row in env_rows),
+        "environments": env_rows,
+    }
+
+
 def observability_on(agent: AgentDefinition) -> bool:
     row = agent.observability_provider
     return bool(row and row.enabled and not row.deleted and not row.project.deleted)
 
 
-def observe_project(agent: AgentDefinition, kind: str | None) -> dict[str, str] | None:
+def observe_project(
+    agent: AgentDefinition, kind: str | None = None
+) -> dict[str, str] | None:
     """The Observe project the agent's production traces or calls land in.
 
-    A code agent's is the one the user linked; a hosted agent's is the one its
-    calls are pulled into while observability is on.
+    ``AgentDefinition.production_project`` is the single source of truth for
+    every agent kind (code, hosted voice, endpoint, and phone).
     """
-    if kind == "source":
+    del kind  # Retained for caller compatibility; production_project is unified.
+    if agent.production_project_id is None:
+        return None
+    if AgentDefinition.production_project.is_cached(agent):
         project = agent.production_project
-        if project is None or project.deleted:
-            return None
-    elif observability_on(agent) and agent.observability_provider is not None:
-        project = agent.observability_provider.project
     else:
+        project = (
+            Project.no_workspace_objects.filter(
+                pk=agent.production_project_id,
+                deleted=False,
+            )
+            .only("id", "name", "deleted", "simulation_agent_id")
+            .first()
+        )
+    if project is None or project.deleted or project.simulation_agent_id is not None:
         return None
     return {"id": str(project.id), "name": project.name}
 
 
-def environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:
-    """How many environments test each agent, keyed by agent id; absent when none."""
+def observe_project_detail(agent: AgentDefinition) -> dict[str, Any] | None:
+    """Detail-only ``observe_project`` ref enriched with bounded ``has_traces``."""
+    ref = observe_project(agent)
+    if ref is None:
+        return None
+    return {**ref, "has_traces": project_has_traces(ref["id"])}
+
+
+def testing_environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:
+    """How many environments test each agent, in any workspace and whether or not the
+    list shows them, keyed by agent id; absent when none. For the delete guard: what
+    still tests an agent, not what one viewer's tab lists."""
     rows = (
-        _environment_jobs()
+        environment_jobs()
+        .annotate(_owner=OWNER)
         .filter(_owner__in=agent_ids)
         .values("_owner")
         .annotate(total=Count("id"))
@@ -219,9 +304,11 @@ def environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:
 
 
 def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
-    """What the versions list needs beside each row: its side row and how many
-    environments have it as their default."""
+    """What the versions list needs beside each row: its side row, how many
+    environments have it as their default, and its attached library skills."""
     from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.agent_skills import resolve_version_skills
+    from simulate.services.hosted_harness import current_agent_versions
 
     ids = [version.id for version in versions]
     runtimes = {
@@ -230,19 +317,49 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             agent_version_id__in=ids
         ).defer("credential_blob", "diff")
     }
+    following = {
+        definition_id: version.id
+        for definition_id, version in current_agent_versions(
+            version.agent_definition_id for version in versions
+        ).items()
+        if version.id in ids
+    }
+    held = Q(agent_version_id__in=ids) | Q(
+        agent_version__isnull=True, run_test__agent_version_id__in=ids
+    )
+    runs = Coalesce("agent_version_id", "run_test__agent_version_id")
+    if following:
+        held |= Q(
+            agent_version__isnull=True,
+            run_test__agent_version__isnull=True,
+            run_test__agent_definition_id__in=following,
+        )
+        runs = Coalesce(
+            "agent_version_id",
+            "run_test__agent_version_id",
+            Case(
+                *(
+                    When(run_test__agent_definition_id=agent_id, then=Value(version_id))
+                    for agent_id, version_id in following.items()
+                ),
+                output_field=UUIDField(),
+            ),
+        )
     counts = (
         HostedHarnessJob.no_workspace_objects.filter(
-            agent_version_id__in=ids,
-            run_test__deleted=False,
+            held,
+            Q(run_test__isnull=True) | Q(run_test__deleted=False),
             environment__isnull=True,
             deleted=False,
         )
-        .values("agent_version_id")
+        .annotate(_version=runs)
+        .values("_version")
         .annotate(total=Count("id"))
     )
     return {
         "runtimes": runtimes,
-        "environments_count": {row["agent_version_id"]: row["total"] for row in counts},
+        "environments_count": {row["_version"]: row["total"] for row in counts},
+        "library_skills": resolve_version_skills(versions),
     }
 
 

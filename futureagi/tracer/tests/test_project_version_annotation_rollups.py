@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 import uuid
 from datetime import timedelta
 
@@ -201,3 +203,28 @@ def test_export_data_omitted_run_ids_exports_all_project_runs(auth_client, user)
     csv_body = b"".join(response.streaming_content).decode("utf-8")
     assert f"{project_version.name} - {project_version.version}" in csv_body
     assert label.name in csv_body
+
+
+@pytest.mark.django_db
+def test_export_data_keeps_a_formula_like_run_name_as_text(auth_client, user):
+    organization, workspace = _make_second_org_workspace(user)
+    project, project_version, _ = _make_project_version_with_score(
+        user, organization, workspace
+    )
+    project_version.name = '=HYPERLINK("https://example.invalid","x")'
+    project_version.save(update_fields=["name"])
+
+    auth_client.set_workspace(workspace)
+    response = auth_client.post(
+        "/tracer/project-version/get_export_data/",
+        {"project_id": str(project.id)},
+        format="json",
+    )
+
+    assert response.status_code == 200
+    rows = list(
+        csv.reader(io.StringIO(b"".join(response.streaming_content).decode("utf-8")))
+    )
+    cells = [cell for row in rows[1:] for cell in row]
+    assert f"'{project_version.name} - v1" in cells
+    assert not any(cell.startswith("=") for cell in cells)

@@ -22,11 +22,14 @@ from tracer.serializers.filters import (
 )
 from tracer.services.eval_tasks.configuration import update_task_configuration
 from tracer.services.eval_tasks.sampling.policy import (
+    ATTRIBUTE_SEMANTICS,
+    OVERFLOW_V1,
     InvalidSamplingPolicy,
     policy_task_filters,
     validate_live_filter_sources,
     validate_policy,
 )
+from tracer.services.eval_tasks.sampling.semantics import resolve_policy_update
 from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
@@ -39,6 +42,9 @@ EVAL_TASK_LIST_DEFAULT_PAGE_SIZE = settings.EVAL_TASK_LIST_DEFAULT_PAGE_SIZE
 EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE = (
     settings.EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE
 )
+EVAL_TASK_USAGE_MAX_RANGE = timedelta(days=366)
+# A DST rollback can add two elapsed hours between the picker's local midnights.
+EVAL_TASK_USAGE_DST_ALLOWANCE = timedelta(hours=2)
 
 
 class PageSizeQuerySerializer(serializers.Serializer):
@@ -104,10 +110,11 @@ class EvalTaskUsageQuerySerializer(StrictInputSerializer):
             )
         if start_date is not None and end_date is not None and start_date >= end_date:
             raise serializers.ValidationError("start_date must be before end_date.")
+        max_elapsed = EVAL_TASK_USAGE_MAX_RANGE + EVAL_TASK_USAGE_DST_ALLOWANCE
         if (
             start_date is not None
             and end_date is not None
-            and end_date - start_date > timedelta(days=366)
+            and end_date - start_date > max_elapsed
         ):
             raise serializers.ValidationError(
                 "Evaluation usage date range cannot exceed 366 days."
@@ -471,26 +478,38 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        existing_policy = getattr(self.instance, "sampling_policy", None)
-        if "sampling_policy" in attrs or (
-            existing_policy is not None
-            and any(key in attrs for key in ("row_type", "project"))
-        ):
-            project = attrs.get("project") or getattr(self.instance, "project", None)
-            try:
-                attrs["sampling_policy"] = validate_policy(
-                    attrs.get("sampling_policy", existing_policy),
-                    row_type=attrs.get(
-                        "row_type", getattr(self.instance, "row_type", RowType.SPANS)
-                    ),
-                    contact_attribute=getattr(
-                        project, "sampling_contact_attribute", ""
-                    ),
-                )
-            except InvalidSamplingPolicy as exc:
-                raise serializers.ValidationError(
-                    {"sampling_policy": str(exc)}
-                ) from exc
+        try:
+            if self.context.get("sampling_edit_preflight"):
+                # The contract decorator validates without the stored instance.
+                # Check the union of valid wire policies here; the scoped
+                # instance serializer below is authoritative before any save.
+                policy = attrs.get("sampling_policy")
+                if policy is not None:
+                    row_type = attrs.get("row_type", RowType.SPANS)
+                    contact = getattr(
+                        attrs.get("project"), "sampling_contact_attribute", ""
+                    )
+                    try:
+                        attrs["sampling_policy"] = validate_policy(
+                            policy,
+                            row_type=row_type,
+                            contact_attribute=contact,
+                        )
+                    except InvalidSamplingPolicy:
+                        if ATTRIBUTE_SEMANTICS in policy or not policy.get(
+                            "cell_quotas"
+                        ):
+                            raise
+                        # A quota copied from a marked task may contain [1,null].
+                        attrs["sampling_policy"] = validate_policy(
+                            {**policy, ATTRIBUTE_SEMANTICS: OVERFLOW_V1},
+                            row_type=row_type,
+                            contact_attribute=contact,
+                        )
+            else:
+                resolve_policy_update(self.instance, attrs)
+        except InvalidSamplingPolicy as exc:
+            raise serializers.ValidationError({"sampling_policy": str(exc)}) from exc
         run_type = attrs.get("run_type")
         spans_limit = attrs.get("spans_limit")
         has_policy = attrs.get(
@@ -520,7 +539,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
                 attrs["filters"] = clean_filters
         if (
             has_policy
-            and has_policy["mode"] == "live"
+            and has_policy.get("mode", "closed") == "live"
             and attrs.get("run_type", getattr(self.instance, "run_type", None))
             != RunType.CONTINUOUS
         ):

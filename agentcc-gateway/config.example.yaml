@@ -37,6 +37,22 @@ server:
   #   key_file: /var/run/secrets/futureagi/tls/tls.key
   #   min_version: "1.2"     # or "1.3"
   #   reload_interval: 30s   # above 0, at most 1m
+  # Baseline response headers, on by default: X-Content-Type-Options nosniff,
+  # X-Frame-Options DENY, Referrer-Policy no-referrer and
+  # Content-Security-Policy default-src 'none' on every response, plus
+  # Strict-Transport-Security on requests that arrived over HTTPS (the TLS
+  # listener, or X-Forwarded-Proto: https from the proxy in front).
+  # hsts_max_age is a duration with a unit (8760h, 31536000s); 0s sends no
+  # Strict-Transport-Security (a bare 0 works too, other bare numbers fail). Set
+  # hsts_include_subdomains only once every subdomain serves HTTPS;
+  # hsts_preload needs it and a max-age of at least a year.
+  # Env: AGENTCC_SECURITY_HEADERS_ENABLED, AGENTCC_HSTS_MAX_AGE,
+  # AGENTCC_HSTS_INCLUDE_SUBDOMAINS.
+  # security_headers:
+  #   enabled: true
+  #   hsts_max_age: 8760h    # one year
+  #   hsts_include_subdomains: false
+  #   hsts_preload: false
 
 providers:
   openai:
@@ -205,6 +221,7 @@ providers:
   # Speech vendors, relayed over their own streaming WebSocket APIs at /deepgram/... and
   # /cartesia/... (point the vendor SDK's base URL there and use a gateway key as its key).
   # Only internal keys may use them, since they run on the platform's vendor credentials.
+  # Deepgram also serves pre-recorded /v1/audio/transcriptions and /v1/audio/speech.
   # deepgram:
   #   base_url: "https://api.deepgram.com"
   #   api_key: "${DEEPGRAM_API_KEY}"
@@ -433,6 +450,8 @@ routing:
 #     o1-mini: 180s
 #     claude-3-opus-20240229: 120s
 #   mirror:                                 # Traffic mirroring for shadow testing
+#     # Mirror targets are configured providers, so requests from byok and
+#     # managed keys are not mirrored.
 #     enabled: true
 #     max_concurrent: 64                    # In-flight mirrors; beyond this, mirrors are dropped (default 64)
 #     rules:
@@ -526,6 +545,15 @@ logging:
 #       mode: "sync"
 #       action: "warn"
 #       threshold: 0.7
+#     - name: "granite-guardian"
+#       stage: "pre"
+#       mode: "sync"
+#       action: "block"
+#       config:
+#         provider: "ibm_ai"
+#         api_key: "${IBM_API_KEY}"
+#         project_id: "${IBM_PROJECT_ID}"
+#         max_new_tokens: 20            # Generation token limit (default: 20)
 #     - name: "usage-logger"
 #       stage: "pre"
 #       mode: "async"                   # Async guardrails don't block the pipeline
@@ -824,6 +852,13 @@ logging:
 #   drain_timeout: 30s
 
 # Shared state across replicas. Fallback to in-memory on Redis outage.
+# Required to run more than one replica: batches (/-/batches) are then kept in
+# Redis so any replica can read and cancel them; without it a batch exists only
+# on the replica that accepted it. The batch keys must not be evicted: a batch
+# records which items were already sent, and that record is what stops a takeover
+# sending an item twice. Run Redis with maxmemory-policy noeviction (as the video
+# store also requires); the gateway logs a warning at startup when it can see
+# that eviction is enabled.
 # redis:
 #   enabled: true
 #   address: "localhost:6379"

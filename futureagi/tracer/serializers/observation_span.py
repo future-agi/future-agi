@@ -1,14 +1,17 @@
 import json
 import re
 from datetime import UTC
+from typing import cast
 
 from django.db.models import Q
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_aware
 from rest_framework import serializers
 
+from model_hub.models.run_prompt import PromptVersion
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.constants.provider_logos import PROVIDER_LOGOS
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
@@ -307,6 +310,24 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
         self.fields["project_version"].queryset = version_manager.filter(
             related_project_scope, deleted=False
         )
+        # Prompt versions carry no organization of their own; match the
+        # ingestion lookup, which resolves them through their template.
+        prompt_versions = PromptVersion.no_workspace_objects.filter(
+            original_template__organization=organization
+        )
+        prompt_field = cast(
+            serializers.PrimaryKeyRelatedField, self.fields["prompt_version"]
+        )
+        prompt_field.queryset = prompt_versions
+        # Eval configs carry no organization of their own; they belong to the
+        # request organization through their project.
+        configs = CustomEvalConfig.no_workspace_objects.filter(
+            related_project_scope, deleted=False
+        )
+        config_field = cast(
+            serializers.PrimaryKeyRelatedField, self.fields["custom_eval_config"]
+        )
+        config_field.queryset = configs
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -336,6 +357,22 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
                 {
                     "project_version": (
                         "Project version must belong to the selected project."
+                    )
+                }
+            )
+
+        # Only a config sent with this request is checked, so a request that
+        # clears it with null, or leaves it out, is not held to the old value.
+        custom_eval_config = attrs.get("custom_eval_config")
+        if (
+            project
+            and custom_eval_config
+            and custom_eval_config.project_id != project.id
+        ):
+            raise serializers.ValidationError(
+                {
+                    "custom_eval_config": (
+                        "Eval config must belong to the selected project."
                     )
                 }
             )

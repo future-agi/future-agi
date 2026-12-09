@@ -23,7 +23,7 @@ const auth = { role: "Owner" };
 vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
 
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), put: vi.fn() },
+  default: { get: vi.fn(), put: vi.fn(), post: vi.fn() },
   endpoints: {
     agentDefinitions: {
       edit: (id) => `/simulate/agent-definitions/${id}/edit/`,
@@ -71,13 +71,34 @@ const SETUP_CODE = {
   instruments: {},
 };
 
-const PRODUCTION = { id: "p-prod", name: "Harbor production" };
-const STAGING = { id: "p-stage", name: "Harbor staging" };
+const PRODUCTION = {
+  id: "p-prod",
+  name: "Harbor production",
+  has_traces: true,
+};
+const WAITING = {
+  id: "p-wait",
+  name: "uber-voice-agent",
+  has_traces: false,
+};
+const STAGING = {
+  id: "p-stage",
+  name: "Harbor staging",
+  linked_agent: { id: "a-other", name: "Other bot" },
+};
 
 const codeAgent = (extra = {}) =>
   mapAgentDetail({ ...CODE_AGENT_DETAIL, ...extra });
 const hostedAgent = (extra = {}) =>
   mapAgentDetail({ ...HOSTED_AGENT_DETAIL, ...extra });
+const phoneAgent = (extra = {}) =>
+  mapAgentDetail({
+    ...HOSTED_AGENT_DETAIL,
+    agent_kind: "endpoint",
+    source: "phone",
+    provider: "others",
+    ...extra,
+  });
 
 let currentLocation;
 const LocationProbe = () => {
@@ -85,7 +106,7 @@ const LocationProbe = () => {
   return null;
 };
 
-const renderCard = (agent) =>
+const renderCard = (agent, search = "") =>
   render(
     <QueryClientProvider
       client={
@@ -98,7 +119,9 @@ const renderCard = (agent) =>
       }
     >
       <MemoryRouter
-        initialEntries={[`/dashboard/agents/connected/${agent.id}/overview`]}
+        initialEntries={[
+          `/dashboard/agents/connected/${agent.id}/overview${search}`,
+        ]}
       >
         <Routes>
           <Route
@@ -115,21 +138,19 @@ const renderCard = (agent) =>
 const traces = () => screen.getByTestId("next-step-traces");
 const environment = () => screen.getByTestId("next-step-environment");
 
-const openDrawer = async () => {
-  fireEvent.click(
-    within(traces()).getByRole("button", { name: "Connect traces" }),
-  );
-  return screen.findByRole("presentation");
-};
-
-const pick = async (drawer, name) => {
-  fireEvent.mouseDown(within(drawer).getByLabelText("Observe project"));
-  fireEvent.click(await screen.findByRole("option", { name }));
+const confirmIn = async (name) => {
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name }));
+  return dialog;
 };
 
 beforeEach(() => {
+  localStorage.clear();
   auth.role = "Owner";
-  projects.current = [PRODUCTION, STAGING];
+  projects.current = [
+    { id: PRODUCTION.id, name: PRODUCTION.name, linked_agent: null },
+    STAGING,
+  ];
   environments.current = AGENT_ENVIRONMENTS;
   enqueueSnackbar.mockReset();
   axios.get.mockReset();
@@ -145,116 +166,242 @@ describe("observeProjectPath", () => {
   });
 });
 
-const confirmIn = async (name) => {
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name }));
-  return dialog;
-};
-
 describe("AgentNextSteps", () => {
-  it("shows the two ways forward, side by side", () => {
-    renderCard(codeAgent({ environment_count: 0 }));
+  it("keeps Build environment enabled when unlinked while showing Link a tracing project and preventing Hide", () => {
+    renderCard(codeAgent({ environment_count: 0, observe_project: null }));
     expect(screen.getByText("Next steps")).toBeInTheDocument();
-    expect(traces()).toHaveTextContent("From real calls");
-    expect(traces()).toHaveTextContent("Get its traces");
-    expect(traces()).toHaveTextContent(
-      "Choose the Observe project its production calls land in.",
+    expect(
+      screen.getByText("Do either first; the other is here when you need it."),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("next-steps-needed-gate")).toHaveTextContent(
+      "Needed for Error Feed and real-call tracing · 1 left",
     );
     expect(traces()).toHaveTextContent(
-      "Error Feed finds issues in real calls, and Fix can repair them.",
+      "No tracing project yet. Link the project its traces land in, or create one.",
     );
-    expect(environment()).toHaveTextContent("In simulation");
-    expect(environment()).toHaveTextContent("Build an environment");
+    expect(environment()).not.toHaveTextContent(
+      "After its tracing project is linked",
+    );
     expect(
       within(environment()).getByRole("button", { name: "Build environment" }),
     ).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Hide" })).toBeNull();
   });
 
-  it("keeps the setup code in a drawer for a code agent", async () => {
-    renderCard(codeAgent());
-    expect(screen.queryByText("Install dependencies")).toBeNull();
-    expect(axios.get).not.toHaveBeenCalled();
-    const drawer = await openDrawer();
-    await waitFor(() =>
-      expect(drawer).toHaveTextContent("pip install fi-instrumentation-otel"),
-    );
-    ["Install dependencies", "Load API keys", "Set up telemetry"].forEach(
-      (title) => expect(within(drawer).getByText(title)).toBeInTheDocument(),
-    );
-    expect(drawer).toHaveTextContent('register(project_name="FUTURE_AGI")');
-    expect(axios.get).toHaveBeenCalledWith(
-      "/tracer/project/project_sdk_code/",
-      { params: { project_type: "observe" } },
-    );
-    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
-    await waitFor(() =>
-      expect(screen.queryByText("Install dependencies")).toBeNull(),
-    );
-  });
-
-  it("switches every snippet with one language picker", async () => {
-    renderCard(codeAgent());
-    const drawer = await openDrawer();
-    await waitFor(() =>
-      expect(drawer).toHaveTextContent("pip install fi-instrumentation-otel"),
-    );
+  it("enables Build environment once linked even while waiting for the first trace (has_traces === false)", () => {
+    renderCard(codeAgent({ environment_count: 0, observe_project: WAITING }));
+    expect(screen.queryByTestId("next-steps-needed-gate")).toBeNull();
+    expect(traces()).toHaveTextContent("waiting for its first trace");
+    expect(traces()).toHaveTextContent("Add traceAI to its code.");
     expect(
-      within(drawer).getAllByRole("button", { name: "TypeScript" }),
-    ).toHaveLength(1);
-    fireEvent.click(within(drawer).getByRole("button", { name: "TypeScript" }));
-    expect(drawer).toHaveTextContent("npm install @futureagi/instrumentation");
-    expect(drawer).toHaveTextContent('register({ projectName: "FUTURE_AGI" })');
+      within(environment()).getByRole("button", { name: "Build environment" }),
+    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Hide" })).toBeInTheDocument();
   });
 
-  it("links the project the user picks, under a label above the field", async () => {
-    axios.put.mockResolvedValue({ data: { message: "ok" } });
-    renderCard(codeAgent());
-    const drawer = await openDrawer();
-    expect(within(drawer).getByText("Observe project").tagName).toBe("LABEL");
-    const button = within(drawer).getByRole("button", { name: "Link project" });
-    expect(button).toBeDisabled();
-    await pick(drawer, "Harbor production");
-    expect(button).toBeEnabled();
-    fireEvent.click(button);
+  it("uses endpoint setup copy for an endpoint agent waiting for its first trace", () => {
+    renderCard(
+      phoneAgent({
+        source: "livekit",
+        provider: "livekit",
+        environment_count: 0,
+        observe_project: WAITING,
+      }),
+    );
+    expect(traces()).toHaveTextContent("Add traceAI where it runs.");
+  });
+
+  it.each([
+    ["unlinked", null],
+    ["linked", WAITING],
+  ])(
+    "shows a %s phone agent no tracing step and lets it build",
+    (_state, project) => {
+      renderCard(
+        phoneAgent({ environment_count: 0, observe_project: project }),
+        "?setup=tracing",
+      );
+      expect(screen.queryByTestId("next-step-traces")).toBeNull();
+      expect(screen.queryByTestId("next-steps-needed-gate")).toBeNull();
+      expect(screen.queryByText(/tracing project/i)).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Link/ })).toBeNull();
+      expect(
+        within(environment()).getByRole("button", {
+          name: "Build environment",
+        }),
+      ).toBeEnabled();
+    },
+  );
+
+  it("opens inline LinkTracingProjectPanel, creates a default tracing project, and transitions into 6-lang Set up tracing", async () => {
+    axios.put.mockResolvedValue({
+      data: {
+        observe_project: { id: "p-created", name: "uber-voice-agent" },
+      },
+    });
+    renderCard(codeAgent({ environment_count: 0, observe_project: null }));
+
+    fireEvent.click(
+      within(traces()).getByRole("button", { name: "Link a tracing project" }),
+    );
+    const panel = screen.getByTestId("link-tracing-project-panel");
+    expect(panel).toHaveTextContent("Create a new project");
+    expect(panel).toHaveTextContent("Use an existing project");
+    // 6-language auto-tracer steps are visible immediately when creating a project, with NO Listen for traces
+    expect(screen.getByTestId("send-traces-setup")).toHaveTextContent(
+      "fi-instrument",
+    );
+    expect(screen.queryByText(/Listen for traces/i)).toBeNull();
+
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Save project" }),
+    );
+
     await waitFor(() =>
       expect(axios.put).toHaveBeenCalledWith(
         `/simulate/agent-definitions/${CODE_AGENT_DETAIL.id}/edit/`,
-        { production_project_id: "p-prod" },
+        {
+          reserve_project: true,
+          production_project_name: "uber-voice-agent",
+        },
       ),
-    );
-    await waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "Linked to Harbor production",
-        { variant: "success" },
-      ),
-    );
-    await waitFor(() =>
-      expect(screen.queryByText("Install dependencies")).toBeNull(),
     );
   });
 
-  it("shows the server's reason when a link is refused", async () => {
-    axios.put.mockRejectedValue({
-      response: { data: { detail: "That Observe project was not found." } },
-    });
-    renderCard(codeAgent());
-    const drawer = await openDrawer();
-    await pick(drawer, "Harbor staging");
+  it("handles 409 project_already_linked move confirmation and active_poller hard block inline", async () => {
+    axios.put
+      .mockRejectedValueOnce({
+        statusCode: 409,
+        code: "project_already_linked",
+        linked_agent: { id: "a-other", name: "Other bot" },
+        active_poller: false,
+      })
+      .mockRejectedValueOnce({
+        statusCode: 409,
+        code: "project_already_linked",
+        linked_agent: { id: "a-live", name: "Vapi live" },
+        active_poller: true,
+        message: "Vapi live is actively pulling calls into this project.",
+      });
+    renderCard(codeAgent({ observe_project: null }));
+
     fireEvent.click(
-      within(drawer).getByRole("button", { name: "Link project" }),
+      within(traces()).getByRole("button", { name: "Link a tracing project" }),
+    );
+    const panel = screen.getByTestId("link-tracing-project-panel");
+    fireEvent.click(
+      within(panel).getByRole("radio", {
+        name: /Use an existing project/i,
+      }),
+    );
+    const picker = within(panel).getByPlaceholderText(
+      "Choose a tracing project",
+    );
+    fireEvent.mouseDown(picker);
+    fireEvent.click(await screen.findByText("Harbor staging"));
+
+    expect(
+      screen.getByTestId("observe-project-move-warning"),
+    ).toHaveTextContent(
+      "Other bot uses Harbor staging. Taking one moves it here, and that agent needs a new one.",
+    );
+
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Move Harbor staging here" }),
+    );
+    const moveBanner = await screen.findByTestId(
+      "project-conflict-move-warning",
+    );
+    expect(moveBanner).toHaveTextContent("Other bot");
+
+    fireEvent.click(
+      within(moveBanner).getByRole("button", { name: "Move project here" }),
     );
     await waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "That Observe project was not found.",
-        { variant: "error" },
+      expect(axios.put).toHaveBeenLastCalledWith(
+        `/simulate/agent-definitions/${CODE_AGENT_DETAIL.id}/edit/`,
+        { production_project_id: "p-stage", confirm_move: true },
       ),
     );
+    const hardBlock = await screen.findByTestId(
+      "project-conflict-active-poller",
+    );
+    expect(hardBlock).toHaveTextContent(
+      "Vapi live is actively pulling calls into this project.",
+    );
     expect(
-      within(drawer).getByText("Install dependencies"),
+      within(hardBlock).queryByRole("button", { name: "Move project here" }),
+    ).toBeNull();
+  });
+
+  it("auto-opens Set up tracing when ?setup=tracing is present, strips the query param, and allows Hide afterwards", () => {
+    localStorage.setItem(`agent.nextSteps.hidden.${CODE_AGENT_DETAIL.id}`, "1");
+    renderCard(codeAgent({ observe_project: WAITING }), "?setup=tracing");
+    expect(screen.getByTestId("send-traces-setup")).toBeInTheDocument();
+    expect(screen.getByTestId("send-traces-setup")).toHaveTextContent(
+      "uber-voice-agent",
+    );
+    expect(currentLocation.search).toBe("");
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(screen.queryByTestId("next-step-traces")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Show next steps" }),
     ).toBeInTheDocument();
   });
 
-  it("once linked, names the project and marks the step done", () => {
+  it("does not open code auto-tracer setup on ?setup=tracing for a linked hosted Vapi/Retell agent", () => {
+    renderCard(
+      hostedAgent({
+        observe_project: PRODUCTION,
+        observability_enabled: false,
+      }),
+      "?setup=tracing",
+    );
+    expect(screen.queryByTestId("send-traces-setup")).toBeNull();
+    expect(currentLocation.search).toBe("");
+  });
+
+  it("can be hidden in localStorage once linked and restored with Show next steps", () => {
+    renderCard(codeAgent({ observe_project: PRODUCTION }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(
+      localStorage.getItem(`agent.nextSteps.hidden.${CODE_AGENT_DETAIL.id}`),
+    ).toBe("1");
+    expect(screen.queryByTestId("next-step-traces")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show next steps" }));
+    expect(screen.getByTestId("next-step-traces")).toBeInTheDocument();
+    expect(
+      localStorage.getItem(`agent.nextSteps.hidden.${CODE_AGENT_DETAIL.id}`),
+    ).toBeNull();
+  });
+
+  it("keeps one primary button: the first step still to do", () => {
+    const primaries = (container) =>
+      [...container.querySelectorAll("button.MuiButton-contained")].map(
+        (b) => b.textContent,
+      );
+    const first = renderCard(
+      codeAgent({ environment_count: 0, observe_project: null }),
+    );
+    expect(primaries(first.container)).toEqual(["Link a tracing project"]);
+    first.unmount();
+
+    const second = renderCard(
+      codeAgent({ environment_count: 0, observe_project: PRODUCTION }),
+    );
+    expect(primaries(second.container)).toEqual(["Build environment"]);
+    second.unmount();
+
+    const third = renderCard(
+      codeAgent({ environment_count: 1, observe_project: PRODUCTION }),
+    );
+    expect(primaries(third.container)).toEqual([]);
+  });
+
+  it("once linked with traces, names the project, marks the step done, and confirms before unlinking", async () => {
+    axios.put.mockResolvedValue({ data: { message: "ok" } });
     renderCard(codeAgent({ observe_project: PRODUCTION }));
     expect(traces()).toHaveTextContent("Harbor production");
     expect(traces()).toHaveTextContent("Done");
@@ -262,44 +409,13 @@ describe("AgentNextSteps", () => {
     expect(
       within(traces()).getByRole("link", { name: "Open in Observe" }),
     ).toHaveAttribute("href", "/dashboard/observe/p-prod/llm-tracing");
-    expect(screen.queryByText("Connect traces")).toBeNull();
-  });
 
-  it("opens Change project on the linked project, and starts fresh after closing", async () => {
-    renderCard(codeAgent({ observe_project: PRODUCTION }));
-    fireEvent.click(
-      within(traces()).getByRole("button", { name: "Change project" }),
-    );
-    const drawer = await screen.findByRole("presentation");
-    const input = within(drawer).getByLabelText("Observe project");
-    expect(input).toHaveValue("Harbor production");
-    expect(
-      within(drawer).getByRole("button", { name: "Link project" }),
-    ).toBeDisabled();
-    await pick(drawer, "Harbor staging");
-    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
-    await waitFor(() =>
-      expect(screen.queryByText("Install dependencies")).toBeNull(),
-    );
-    fireEvent.click(
-      within(traces()).getByRole("button", { name: "Change project" }),
-    );
-    const reopened = await screen.findByRole("presentation");
-    expect(within(reopened).getByLabelText("Observe project")).toHaveValue(
-      "Harbor production",
-    );
-  });
-
-  it("asks before unlinking, and leaves the observability switch alone", async () => {
-    axios.put.mockResolvedValue({ data: { message: "ok" } });
-    renderCard(codeAgent({ observe_project: PRODUCTION }));
     fireEvent.click(within(traces()).getByRole("button", { name: "Unlink" }));
     expect(axios.put).not.toHaveBeenCalled();
     const dialog = await screen.findByRole("dialog");
     expect(
       within(dialog).getByText("Unlink Harbor production?"),
     ).toBeInTheDocument();
-    expect(dialog).toHaveTextContent("simulation traces are not affected");
     await confirmIn("Unlink");
     await waitFor(() =>
       expect(axios.put).toHaveBeenCalledWith(
@@ -307,20 +423,22 @@ describe("AgentNextSteps", () => {
         { production_project_id: null },
       ),
     );
-    await waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "Unlinked from Harbor production",
-        { variant: "success" },
-      ),
-    );
   });
 
-  it("turns observability on for a hosted agent instead of asking for code", async () => {
+  it("handles hosted agents with linked project + observability OFF and ON", async () => {
     axios.put.mockResolvedValue({ data: { message: "ok" } });
-    renderCard(hostedAgent());
-    expect(traces()).toHaveTextContent("Enable observability");
-    expect(traces()).toHaveTextContent("Its Vapi calls are pulled into");
-    expect(screen.queryByText("Connect traces")).toBeNull();
+    const offView = renderCard(
+      hostedAgent({
+        observe_project: PRODUCTION,
+        observability_enabled: false,
+      }),
+    );
+    expect(traces()).toHaveTextContent(
+      "Linked to Harbor production — its Vapi calls come in once observability is on.",
+    );
+    expect(
+      within(environment()).getByRole("button", { name: "Build environment" }),
+    ).toBeEnabled();
     fireEvent.click(
       within(traces()).getByRole("button", { name: "Turn on observability" }),
     );
@@ -330,41 +448,30 @@ describe("AgentNextSteps", () => {
         { observability_enabled: true },
       ),
     );
-  });
+    offView.unmount();
 
-  it("asks before turning a hosted agent's observability off", async () => {
-    axios.put.mockResolvedValue({ data: { message: "ok" } });
-    renderCard(hostedAgent({ observe_project: PRODUCTION }));
-    expect(traces()).toHaveTextContent("Harbor production");
+    renderCard(
+      hostedAgent({ observe_project: PRODUCTION, observability_enabled: true }),
+    );
     expect(traces()).toHaveTextContent("its Vapi calls are pulled in");
     expect(within(traces()).queryByText("Unlink")).toBeNull();
     fireEvent.click(within(traces()).getByRole("button", { name: "Turn off" }));
-    expect(axios.put).not.toHaveBeenCalled();
+    expect(axios.put).toHaveBeenCalledTimes(1);
     await confirmIn("Turn off");
     await waitFor(() =>
-      expect(axios.put).toHaveBeenCalledWith(
+      expect(axios.put).toHaveBeenLastCalledWith(
         `/simulate/agent-definitions/${HOSTED_AGENT_DETAIL.id}/edit/`,
         { observability_enabled: false },
       ),
     );
   });
 
-  it("offers nothing to turn on for a hosted agent with no provider", () => {
-    renderCard(hostedAgent({ source: null, provider: null }));
-    expect(traces()).toHaveTextContent("Add a provider to this agent first");
-    expect(traces()).not.toHaveTextContent("Its — calls");
-    expect(
-      within(traces()).queryByRole("button", { name: "Turn on observability" }),
-    ).toBeNull();
-  });
-
-  it("names the environments once one exists and opens the tab", async () => {
-    renderCard(codeAgent({ environment_count: 2 }));
+  it("names existing environments and navigates to the Environments tab", async () => {
+    renderCard(
+      codeAgent({ environment_count: 2, observe_project: PRODUCTION }),
+    );
     expect(
       await within(environment()).findByText("ride-voice-agent +1 more"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Do either first; the other is here when you need it."),
     ).toBeInTheDocument();
     fireEvent.click(
       within(environment()).getByRole("button", { name: "View environments" }),
@@ -374,63 +481,25 @@ describe("AgentNextSteps", () => {
     );
   });
 
-  it("drops the hint once both steps are done", () => {
-    renderCard(
-      codeAgent({ environment_count: 1, observe_project: PRODUCTION }),
+  it("blocks viewers from linking, changing, unlinking, or building while still letting them read Set up tracing", () => {
+    auth.role = "workspace_viewer";
+    const first = renderCard(
+      codeAgent({ environment_count: 0, observe_project: null }),
     );
     expect(
-      screen.queryByText(
-        "Do either first; the other is here when you need it.",
-      ),
-    ).toBeNull();
-  });
-
-  it("won't let a viewer connect, change or unlink", () => {
-    auth.role = "workspace_viewer";
-    renderCard(codeAgent());
-    expect(
-      within(traces()).getByRole("button", { name: "Connect traces" }),
+      within(traces()).getByRole("button", { name: "Link a tracing project" }),
     ).toBeDisabled();
-    renderCard(codeAgent({ observe_project: PRODUCTION }));
     expect(
-      screen.getByRole("button", { name: "Change project" }),
+      within(environment()).getByRole("button", { name: "Build environment" }),
     ).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Unlink" })).toBeDisabled();
-  });
+    first.unmount();
 
-  it("tells a viewer why connecting traces and building are off", async () => {
-    auth.role = "workspace_viewer";
-    renderCard(codeAgent({ environment_count: 0 }));
-    const connect = within(traces()).getByRole("button", {
-      name: "Connect traces",
-    });
-    fireEvent.mouseOver(connect.parentElement);
+    renderCard(codeAgent({ observe_project: WAITING }));
     expect(
-      await screen.findByText("You don't have permission to connect traces."),
-    ).toBeInTheDocument();
-    const build = within(environment()).getByRole("button", {
-      name: "Build environment",
-    });
-    expect(build).toBeDisabled();
-    fireEvent.mouseOver(build.parentElement);
+      within(traces()).getByRole("button", { name: "Change project" }),
+    ).toBeDisabled();
     expect(
-      await screen.findByText(
-        "You don't have permission to build an environment.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("can't be hidden, so linking stays reachable", () => {
-    renderCard(codeAgent());
-    expect(screen.queryByRole("button", { name: "Hide" })).toBeNull();
-  });
-
-  it("says when the setup code can't be loaded", async () => {
-    axios.get.mockRejectedValue({ message: "SDK snippets unavailable" });
-    renderCard(codeAgent());
-    const drawer = await openDrawer();
-    expect(
-      await within(drawer).findByText("SDK snippets unavailable"),
-    ).toBeInTheDocument();
+      within(traces()).getByRole("button", { name: "Set up tracing" }),
+    ).toBeEnabled();
   });
 });

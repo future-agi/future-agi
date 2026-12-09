@@ -1,18 +1,20 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { alpha } from "@mui/material/styles";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import { useFixScenarioRows } from "src/api/simulate-environments/fixRuns";
 
 import {
+  ceilingCards,
   checksLine,
   describeChecks,
   headline,
   pct,
   provenOnTargetsOnly,
   verdictCards,
+  verifiedHeldBackLabel,
   winnerOf,
 } from "./fixRunView";
 import CheckLine from "./CheckLine";
@@ -22,11 +24,22 @@ import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 const num = { fontVariantNumeric: "tabular-nums" };
 const line = { typography: "s3", color: "text.subtitle" };
 
+// A rate card reads from → to, the gap in points; a cost or reply-time card
+// comes already worded.
+const cardValue = (card) => {
+  // The gap's size; its note says which side did better.
+  if (card.id === "gap") return `${Math.abs(card.value)} pts`;
+  if (card.from != null) return `${card.from}% → ${card.to}%`;
+  return card.value;
+};
+
 function Card({ card }) {
-  const value =
-    card.id === "gap" ? `${card.value} pts` : `${card.from}% → ${card.to}%`;
+  const value = cardValue(card);
   return (
-    <Box sx={{ px: 2, py: 0.875, minWidth: 0 }}>
+    <Box
+      data-testid={`verdict-card-${card.id}`}
+      sx={{ px: 2, py: 0.875, minWidth: 0 }}
+    >
       <Typography noWrap sx={line}>
         {card.label}
       </Typography>
@@ -48,9 +61,12 @@ function Card({ card }) {
           </Typography>
         )}
       </Stack>
-      <Typography noWrap sx={line}>
-        {card.note}
-      </Typography>
+      {/* A why that does not fit on one line reads in full on hover. */}
+      <Tooltip arrow describeChild title={card.note} enterDelay={400}>
+        <Typography noWrap sx={line}>
+          {card.note}
+        </Typography>
+      </Tooltip>
     </Box>
   );
 }
@@ -60,7 +76,10 @@ function Checks({ tiers }) {
   const [all, setAll] = useState(false);
   const failed = tiers.filter((t) => t.status === "failed");
   return (
-    <Box sx={{ borderTop: "1px solid", borderColor: "divider" }}>
+    <Box
+      data-testid="verdict-checks"
+      sx={{ borderTop: "1px solid", borderColor: "divider" }}
+    >
       <Stack
         direction="row"
         alignItems="center"
@@ -149,35 +168,35 @@ function Checks({ tiers }) {
 }
 Checks.propTypes = { tiers: PropTypes.array.isRequired };
 
-function MustPassBreaks({ verdict }) {
-  const counted = verdict.must_pass_regressions || [];
-  const noise = verdict.must_pass_within_noise || [];
-  if (!counted.length && !noise.length) return null;
+// What a reviewer must know before trusting the winner, in the server's words:
+// the pull request lists the same sentences.
+function Caveats({ caveats }) {
+  if (!caveats.length) return null;
   return (
     <Box
-      data-testid="must-pass-breaks"
+      data-testid="verdict-caveats"
       sx={{ px: 2, py: 0.75, borderTop: "1px solid", borderColor: "divider" }}
     >
-      <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-        Must-pass breaks
-      </Typography>
-      {counted.map((key) => (
-        <Typography key={key} sx={{ typography: "s2", color: BUILD_TONES.red }}>
-          {key}
-        </Typography>
-      ))}
-      {noise.map((key) => (
-        <Typography
-          key={key}
-          sx={{ typography: "s2", color: "text.secondary" }}
-        >
-          {`${key} · within normal noise, not counted`}
-        </Typography>
+      {caveats.map((caveat) => (
+        <Stack key={caveat} direction="row" spacing={1} alignItems="baseline">
+          <Iconify
+            icon="solar:danger-triangle-linear"
+            width={14}
+            sx={{
+              color: BUILD_TONES.amber,
+              flexShrink: 0,
+              alignSelf: "center",
+            }}
+          />
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            {caveat}
+          </Typography>
+        </Stack>
       ))}
     </Box>
   );
 }
-MustPassBreaks.propTypes = { verdict: PropTypes.object.isRequired };
+Caveats.propTypes = { caveats: PropTypes.arrayOf(PropTypes.string).isRequired };
 
 // Platform evals the winner scores worse on than the base version. They are
 // shown, never counted: the verdict stands on the scenarios' own checks.
@@ -226,12 +245,8 @@ function EvalWarnings({ warnings }) {
 }
 EvalWarnings.propTypes = { warnings: PropTypes.array.isRequired };
 
-// The held-back cases a fix needs to be called verified. The read does not
-// carry it: mirrors HELD_BACK_VERIFIED_MIN in simulate/pydantic_schemas/agent_fix.py.
-const HELD_BACK_VERIFIED_MIN = 4;
-
 // How many held-back scenarios the winner fixed, scenario by scenario as on
-// the Per scenario tab, for a fix held back on too few cases to call it proven.
+// the Scenarios tab, for a fix held back on too few cases to call it proven.
 function HeldBackTally({ fix, winner }) {
   const { before, after, isLoading, isError } = useFixScenarioRows(
     fix,
@@ -246,6 +261,7 @@ function HeldBackTally({ fix, winner }) {
   );
   if (!failing) return null;
   const scenarios = failing === 1 ? "scenario" : "scenarios";
+  const minimum = fix.held_back_verified_min;
   return (
     <Typography
       sx={{
@@ -256,7 +272,8 @@ function HeldBackTally({ fix, winner }) {
         color: "text.secondary",
       }}
     >
-      {`Too few to tell · Fixed ${fixed} of ${failing} failing ${scenarios} it never saw — it takes ${HELD_BACK_VERIFIED_MIN} or more to tell.`}
+      {`Too few to tell · Fixed ${fixed} of ${failing} failing ${scenarios} it never saw`}
+      {minimum == null ? "." : ` — it takes ${minimum} or more to tell.`}
     </Typography>
   );
 }
@@ -266,15 +283,16 @@ HeldBackTally.propTypes = {
 };
 
 // The design's verdict block: the headline, the cards side by side, the checks
-// on one line, then any must-pass breaks.
+// on one line, then its caveats.
 export default function FixVerdict({ fix }) {
   const winner = winnerOf(fix);
   const text = headline(fix);
   if (!winner || !text) return null;
-  const cards = verdictCards(fix);
+  const cards = [...verdictCards(fix), ...ceilingCards(fix)];
   // Too few held back to call it verified, whatever the verdict says.
   const limited = !!fix.limited_validation;
   const provenOnTargets = provenOnTargetsOnly(fix);
+  const verifiedLabel = verifiedHeldBackLabel(fix);
   return (
     <Box
       sx={{
@@ -302,12 +320,20 @@ export default function FixVerdict({ fix }) {
               borderRadius: 0.5,
               typography: "s3",
               fontWeight: 600,
-              color: BUILD_TONES.amber,
-              bgcolor: alpha(BUILD_TONES.amber, 0.12),
+              color: "status.warning.fg",
+              bgcolor: "status.warning.bg",
             }}
           >
             Limited validation
           </Box>
+        )}
+        {!limited && verifiedLabel && (
+          <StatusBadge
+            status="passed"
+            label={verifiedLabel}
+            size="sm"
+            data-testid="verified-held-back-badge"
+          />
         )}
         <Typography
           sx={{ typography: "s1", fontWeight: 600, lineHeight: 1.45 }}
@@ -357,11 +383,11 @@ export default function FixVerdict({ fix }) {
             winner.verdict.tiers,
             fix.request,
             winner.verdict,
-            fix.plan,
+            winner.wording,
           )}
         />
       )}
-      <MustPassBreaks verdict={winner.verdict} />
+      <Caveats caveats={winner.wording?.caveats || []} />
       {fix.eval_warnings?.length > 0 && (
         <EvalWarnings warnings={fix.eval_warnings} />
       )}

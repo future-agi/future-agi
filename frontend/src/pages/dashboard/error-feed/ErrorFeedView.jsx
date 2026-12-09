@@ -1,5 +1,15 @@
-import React, { useCallback, useMemo, useState } from "react";
-import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Box,
+  Button,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { useOrganization } from "src/contexts/OrganizationContext";
+import EscalationSettingsDialog from "./components/EscalationSettingsDialog";
 import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
@@ -8,13 +18,20 @@ import {
   useErrorFeedList,
   useErrorFeedStats,
   useObserveProjectList,
+  useObserveProjectScanStatus,
 } from "src/api/errorFeed/error-feed";
 import { useErrorFeedAlerts } from "src/api/errorFeed/alerts";
 import { useIntegrationConnections } from "src/api/integrations";
+import ConfigureProject from "src/sections/project-detail/ConfigureProject";
 import ErrorFeedFilters from "./components/ErrorFeedFilters";
 import ErrorFeedTable from "./components/ErrorFeedTable";
-import { deriveFeedPageState } from "./feedPageState";
-import { useErrorFeedApiParams, useErrorFeedStore } from "./store";
+import { deriveFeedPageState, FEED_PAGE_STATE } from "./feedPageState";
+import { deriveScanEmptyState } from "src/api/errorFeed/scanStatus";
+import {
+  selectHasAttributeFilters,
+  useErrorFeedApiParams,
+  useErrorFeedStore,
+} from "./store";
 
 // Re-read on every visit/focus: a first Observe project is created by SDK
 // instrumentation, not by a mutation this page could invalidate, so a user
@@ -30,8 +47,18 @@ export default function ErrorFeedView() {
   const [selected, setSelected] = useState([]);
   const [alertBannerDismissed, setAlertBannerDismissed] = useState(false);
 
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [configureProjectId, setConfigureProjectId] = useState(null);
+  const { currentWorkspaceId } = useWorkspace();
+  const { currentOrganizationId } = useOrganization();
+  useEffect(() => {
+    setSettingsOpen(false);
+    setConfigureProjectId(null);
+  }, [currentWorkspaceId, currentOrganizationId]);
+
   const apiParams = useErrorFeedApiParams();
   const selectedProject = useErrorFeedStore((s) => s.selectedProject);
+  const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
   const feed = useErrorFeedList(apiParams, REVALIDATE_ON_ENTRY);
   const stats = useErrorFeedStats(
     selectedProject ? { project_id: selectedProject } : {},
@@ -55,6 +82,38 @@ export default function ErrorFeedView() {
   const projectOptions = useMemo(
     () => [{ value: "", label: "All Projects" }, ...(catalog.data ?? [])],
     [catalog.data],
+  );
+
+  const scopedProjects = useMemo(() => {
+    const all = catalog.data ?? [];
+    if (!selectedProject) return all;
+    const match = all.find((project) => project.value === selectedProject);
+    return match ? [match] : [];
+  }, [catalog.data, selectedProject]);
+
+  const checkScanStatus =
+    pageState === FEED_PAGE_STATE.FEED &&
+    rows.length === 0 &&
+    totalCount === 0 &&
+    !hasAttributeFilters &&
+    scopedProjects.length > 0;
+  const scanStatus = useObserveProjectScanStatus(scopedProjects, {
+    enabled: checkScanStatus,
+  });
+  const scanEmptyState = useMemo(
+    () =>
+      deriveScanEmptyState({
+        scopedProjects,
+        projectDetails: scanStatus.projects,
+        hasError: scanStatus.hasError,
+        truncated: scanStatus.truncated,
+      }),
+    [
+      scopedProjects,
+      scanStatus.projects,
+      scanStatus.hasError,
+      scanStatus.truncated,
+    ],
   );
 
   const handleRetry = useCallback(() => {
@@ -126,6 +185,23 @@ export default function ErrorFeedView() {
           description="Agent failures grouped by root cause."
           actions={
             <>
+              <Tooltip title="Escalation settings" arrow>
+                <span>
+                  <IconButton
+                    aria-label="Escalation settings"
+                    size="small"
+                    disabled={!currentWorkspaceId || !currentOrganizationId}
+                    onClick={() => setSettingsOpen(true)}
+                    sx={{
+                      border: "1px solid",
+                      borderColor: "divider",
+                      color: "text.secondary",
+                    }}
+                  >
+                    <Iconify icon="solar:settings-linear" width={16} />
+                  </IconButton>
+                </span>
+              </Tooltip>
               <Button
                 variant={activeAlertCount === 0 ? "contained" : "outlined"}
                 size="small"
@@ -179,6 +255,26 @@ export default function ErrorFeedView() {
           }
         />
       </Box>
+
+      {settingsOpen && (
+        <EscalationSettingsDialog
+          key={`${currentOrganizationId}:${currentWorkspaceId}`}
+          open
+          organizationId={currentOrganizationId}
+          workspaceId={currentWorkspaceId}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {configureProjectId && (
+        <ConfigureProject
+          open
+          id={configureProjectId}
+          module="observe"
+          onClose={() => setConfigureProjectId(null)}
+          refreshGrid={handleRetry}
+        />
+      )}
 
       {/* ── Content ── */}
       <Box
@@ -279,8 +375,12 @@ export default function ErrorFeedView() {
         <ErrorFeedTable
           rows={rows}
           totalCount={totalCount}
-          isLoading={feed.isLoading}
+          isLoading={
+            feed.isLoading || (checkScanStatus && scanStatus.isLoading)
+          }
           pageState={pageState}
+          scanEmptyState={scanEmptyState}
+          onConfigureProject={setConfigureProjectId}
           onRetry={handleRetry}
           selected={selected}
           onSelect={handleSelect}

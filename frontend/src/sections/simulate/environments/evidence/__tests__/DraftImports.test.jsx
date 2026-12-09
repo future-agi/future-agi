@@ -93,7 +93,13 @@ describe("DraftImports", () => {
     const { onResume } = renderStrip();
 
     const strip = await screen.findByTestId("draft-imports");
-    expect(strip).toHaveTextContent("Draft imports");
+    // B6: With drafted cases waiting, shows compact waiting-drafts line until expanded.
+    expect(strip).toHaveTextContent(
+      "3 drafted scenarios waiting for your review",
+    );
+    await userEvent.click(
+      within(strip).getByRole("button", { name: "Show all (4)" }),
+    );
     // Nothing was saved: the time is when it was imported.
     expect(
       within(screen.getByTestId(`draft-import-${listed[0].id}`)).getByText(
@@ -124,8 +130,63 @@ describe("DraftImports", () => {
         { name: "Resume" },
       ),
     );
-    expect(onResume).toHaveBeenCalledWith(listed[1].id);
+    expect(onResume).toHaveBeenCalledWith(listed[1].id, { drafting: false });
   });
+
+  it("opens the primary drafted import directly from the compact waiting-drafts Review link", async () => {
+    listed = [
+      item({
+        id: "44444444-4444-4444-4444-444444444444",
+        source_kind: "error_feed",
+        source_name: "Support prod",
+        case_count: 4,
+        drafted_count: 4,
+        status: "drafted",
+      }),
+    ];
+    const { onResume } = renderStrip();
+    const summary = await screen.findByTestId("draft-imports-summary");
+    expect(summary).toHaveTextContent(
+      "4 drafted scenarios waiting for your review",
+    );
+    await userEvent.click(
+      within(summary).getByRole("button", { name: "Review" }),
+    );
+    expect(onResume).toHaveBeenCalledWith(listed[0].id, { drafting: false });
+  });
+
+  // Resume opens drafting's progress until one draft is ready, then the review.
+  it.each([
+    [0, true],
+    [40, false],
+  ])(
+    "says how far a drafting import got (%i drafted) and resumes where it is",
+    async (drafted, drafting) => {
+      listed = [
+        item({ status: "drafting", case_count: 120, drafted_count: drafted }),
+      ];
+      const { onResume } = renderStrip();
+
+      const strip = await screen.findByTestId("draft-imports");
+      if (drafted > 0) {
+        await userEvent.click(
+          within(strip).getByRole("button", { name: "Details" }),
+        );
+      }
+      const row = await screen.findByTestId(`draft-import-${listed[0].id}`);
+      expect(
+        within(row).getByText(
+          new RegExp(
+            `^120 sessions from Support agent · Drafting ${drafted} of 120 · `,
+          ),
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        within(row).getByRole("button", { name: "Resume" }),
+      );
+      expect(onResume).toHaveBeenCalledWith(listed[0].id, { drafting });
+    },
+  );
 
   it("discards an import never added after a confirm, and lists again", async () => {
     axios.delete.mockResolvedValue({ data: undefined });
@@ -135,7 +196,9 @@ describe("DraftImports", () => {
     await userEvent.click(within(row).getByRole("button", { name: "Discard" }));
     const dialog = screen.getByRole("dialog");
     // The confirm names the import it discards.
-    expect(dialog).toHaveTextContent("Discard “3 sessions from Support agent”?");
+    expect(dialog).toHaveTextContent(
+      "Discard “3 sessions from Support agent”?",
+    );
     expect(dialog).toHaveTextContent(
       "Its cases are removed, and nothing joins the suite. The sources stay in Observe.",
     );
@@ -156,6 +219,10 @@ describe("DraftImports", () => {
   it("says a partly added import keeps what was added", async () => {
     listed = [item({ case_count: 3, added_count: 2, status: "partly_added" })];
     renderStrip();
+    const strip = await screen.findByTestId("draft-imports");
+    await userEvent.click(
+      within(strip).getByRole("button", { name: "Details" }),
+    );
     const row = await screen.findByTestId(`draft-import-${listed[0].id}`);
 
     await userEvent.click(within(row).getByRole("button", { name: "Discard" }));

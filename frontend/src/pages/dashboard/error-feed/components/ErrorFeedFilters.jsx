@@ -26,6 +26,7 @@ import PropTypes from "prop-types";
 const STATUS_OPTIONS = [
   { value: "", label: "All Statuses" },
   { value: "escalating", label: "Escalating" },
+  { value: "reopened", label: "Reopened" },
   { value: "acknowledged", label: "Acknowledged" },
   { value: "for_review", label: "For review" },
   { value: "resolved", label: "Resolved" },
@@ -65,14 +66,7 @@ const FIX_LAYER_OPTIONS = [
 // the panel rows and the store stay interchangeable.
 const withoutAll = (options) => options.filter((opt) => opt.value !== "");
 
-const buildFilterFields = (projectOptions) => [
-  {
-    id: "project",
-    label: "Project",
-    type: "enum",
-    options: withoutAll(projectOptions),
-    operators: ["equals"],
-  },
+const buildFilterFields = () => [
   {
     id: "status",
     label: "Status",
@@ -572,14 +566,10 @@ export default function ErrorFeedFilters({
     setSelectedProject(ids.join(","));
   };
 
-  const filterFields = useMemo(
-    () => buildFilterFields(projectOptions),
-    [projectOptions],
-  );
+  const filterFields = useMemo(() => buildFilterFields(), []);
   const filterValue = useMemo(
     () =>
       [
-        ["project", selectedProjectIds],
         ["status", selectedStatus ? [selectedStatus] : []],
         ["severity", selectedSeverity ? [selectedSeverity] : []],
         ["fix_layer", selectedFixLayer ? [selectedFixLayer] : []],
@@ -592,22 +582,15 @@ export default function ErrorFeedFilters({
           operator: "equals",
           value: vals,
         })),
-    [
-      selectedProjectIds,
-      selectedStatus,
-      selectedSeverity,
-      selectedFixLayer,
-      selectedSource,
-    ],
+    [selectedStatus, selectedSeverity, selectedFixLayer, selectedSource],
   );
   const handleFilterChange = (rows) => {
-    const valuesOf = (field) =>
-      (rows || []).find((row) => row.field === field)?.value ?? [];
-    setSelectedProject(valuesOf("project").join(","));
-    setSelectedStatus(valuesOf("status")[0] ?? "");
-    setSelectedSeverity(valuesOf("severity")[0] ?? "");
-    setSelectedFixLayer(valuesOf("fix_layer")[0] ?? "");
-    setSelectedSource(valuesOf("source")[0] ?? "");
+    const valueOf = (field) =>
+      (rows || []).find((row) => row.field === field)?.value?.[0] ?? "";
+    setSelectedStatus(valueOf("status"));
+    setSelectedSeverity(valueOf("severity"));
+    setSelectedFixLayer(valueOf("fix_layer"));
+    setSelectedSource(valueOf("source"));
   };
 
   const quickViews = useMemo(

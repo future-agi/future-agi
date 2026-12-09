@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
 
 import pytest
@@ -9,19 +11,25 @@ from saml2_auth.tests.log_capture import capture_security_logging
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
 
-def test_no_traceback_with_request_body_on_deny(capsys):
+def test_no_traceback_with_request_body_on_deny():
     """SAML dependency diagnostics must not serialize an assertion-like marker."""
 
     marker = "SAMLResponse=<saml:Assertion>private-marker@example.test</saml:Assertion>"
     dependency = logging.getLogger("saml2.response")
+    # Logging is reconfigured while sys.stderr is still pytest's own capture
+    # file: under capsys, closing an earlier handler bound to that file (absl's,
+    # once rouge_score is imported) would close pytest's capture and end the run.
+    stderr = io.StringIO()
     try:
         raise ValueError(marker)
     except ValueError:
         with capture_security_logging() as captured:
-            dependency.error("signature processing failed: %s", marker, exc_info=True)
+            with contextlib.redirect_stderr(stderr):
+                dependency.error(
+                    "signature processing failed: %s", marker, exc_info=True
+                )
 
-    stderr = capsys.readouterr().err
-    rendered = captured.rendered + stderr
+    rendered = captured.rendered + stderr.getvalue()
     assert "private-marker@example.test" not in rendered
     assert "SAMLResponse" not in rendered
     assert "Traceback" not in rendered
@@ -82,16 +90,16 @@ def test_acs_body_is_not_copied_onto_the_tracing_span():
     """Verifier finding 1 (P1): the ACS form body must never reach a tracing span.
 
     OTelContextMiddleware copies request.POST onto the current span unless the
-    path is in SENSITIVE_BODY_PATH_PREFIXES. The ACS endpoint receives the raw
+    path is sensitive. The ACS endpoint receives the raw
     SAMLResponse, so /saml2_auth/ must be treated as sensitive or the assertion
     is exported on every request, success or failure.
     """
 
-    from tfc.telemetry.middleware import SENSITIVE_BODY_PATH_PREFIXES
+    from tfc.telemetry.middleware import is_sensitive_body_path
 
-    assert any(
-        "/saml2_auth/acs/".startswith(prefix) for prefix in SENSITIVE_BODY_PATH_PREFIXES
-    ), "ACS path is not excluded from request-body span capture"
+    assert is_sensitive_body_path("/saml2_auth/acs/"), (
+        "ACS path is not excluded from request-body span capture"
+    )
 
 
 def test_denials_log_their_own_reason(api_client, idp_a):

@@ -148,12 +148,19 @@ class WallCappedAnalytics:
     A server profile locked at ``readonly=1`` accepts no query setting, so on
     that lane the cap cannot reach the server (the service drops every
     per-query setting); only the profile's own limits apply there.
+
+    A caller's ``server_rows_to_read_cap`` is passed through unchanged, and
+    only when given, so a delegate without that keyword keeps working.
     """
 
     def __init__(self, delegate: Any, deadline: ReadDeadline, *, floor_ms: int) -> None:
         self._delegate = delegate
         self._deadline = deadline
         self._floor_ms = int(floor_ms)
+
+    @property
+    def supports_server_rows_to_read_cap(self) -> bool:
+        return bool(getattr(self._delegate, "supports_server_rows_to_read_cap", False))
 
     def execute_ch_query(
         self,
@@ -163,9 +170,15 @@ class WallCappedAnalytics:
         settings: dict | None = None,
         *,
         server_execution_cap_ms: int | None = None,
+        server_rows_to_read_cap: int | None = None,
     ) -> Any:
         cap_ms = self._deadline.remaining_ms(
             server_execution_cap_ms, floor_ms=self._floor_ms
+        )
+        row_cap = (
+            {}
+            if server_rows_to_read_cap is None
+            else {"server_rows_to_read_cap": server_rows_to_read_cap}
         )
         return self._delegate.execute_ch_query(
             query,
@@ -173,6 +186,7 @@ class WallCappedAnalytics:
             timeout_ms=timeout_ms,
             settings=settings,
             server_execution_cap_ms=cap_ms,
+            **row_cap,
         )
 
     def __getattr__(self, name: str) -> Any:
@@ -217,6 +231,10 @@ def is_clickhouse_query_size_error(exc: Exception) -> bool:
     return _clickhouse_error_code(exc) == ErrorCodes.SYNTAX_ERROR and bool(
         _CLICKHOUSE_MAX_QUERY_SIZE_RE.search(str(exc))
     )
+
+
+def is_clickhouse_unknown_identifier(exc: Exception) -> bool:
+    return _clickhouse_error_code(exc) == int(ErrorCodes.UNKNOWN_IDENTIFIER)
 
 
 def is_clickhouse_query_error(exc: Exception) -> bool:

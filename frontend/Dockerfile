@@ -32,6 +32,8 @@ RUN yarn install --frozen-lockfile --non-interactive
 # VITE_ at build time and bakes them into the bundle.
 ARG VITE_HOST_API=http://localhost:8000
 ARG VITE_ENVIRONMENT=production
+ARG VITE_SKILL_TRACES=off
+ARG VITE_INSIGHTS_HUB=off
 ENV VITE_HOST_API=${VITE_HOST_API} \
     VITE_ENVIRONMENT=${VITE_ENVIRONMENT}
 

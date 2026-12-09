@@ -12,7 +12,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from sentry_sdk.integrations.dedupe import DedupeIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
 
-from tfc.logging.sentry import _get_before_send
+from tfc.logging.sentry import _REDACTED, _get_before_send
 from tfc.tests.sentry_capture import sentry_capture
 
 LOGGER = "ee.agenthub.explanation_agent.exp_agent"
@@ -189,7 +189,7 @@ def test_litellm_logger_errors_are_breadcrumbs_and_our_captures_stay_issues(
     )
     assert any(
         crumb.get("category") == "LiteLLM"
-        and "Failed to load vertex credentials" in crumb.get("message", "")
+        and crumb.get("message") == "Vertex credential loading failed"
         for crumb in event["breadcrumbs"]["values"]
     )
 
@@ -200,11 +200,63 @@ def test_litellm_logger_errors_are_breadcrumbs_and_our_captures_stay_issues(
     ]
 
 
+def test_posthog_dropped_batch_is_a_breadcrumb_not_an_issue(transport, monkeypatch):
+    # Drive the SDK's own consumer so every record it logs for a dropped batch
+    # (its "error uploading" record and backoff's give-up) is covered, not a
+    # hand-made copy. The client's on_error callback reports it as a warning.
+    from queue import Queue
+
+    from posthog import consumer as posthog_consumer
+
+    from analytics.posthog_util import _log_upload_failure
+
+    def failing_batch_post(*args, **kwargs):
+        raise ConnectionError("synthetic upload failure")
+
+    monkeypatch.setattr(posthog_consumer, "batch_post", failing_batch_post)
+    queue = Queue()
+    queue.put({"event": "synthetic_event", "distinct_id": "synthetic-user"})
+    sdk_consumer = posthog_consumer.Consumer(
+        queue,
+        "synthetic-key",
+        flush_at=1,
+        retries=0,
+        on_error=_log_upload_failure,
+    )
+    assert sdk_consumer.upload() is False
+    assert transport.events == []
+
+    posthog = logging.getLogger("posthog")
+    posthog.error("[FEATURE FLAGS] Error loading feature flags: synthetic")
+    [event] = transport.events
+    assert event["logger"] == "posthog"
+
+    # Another library's backoff give-up is still an issue.
+    logging.getLogger("backoff").error(
+        "Giving up %s(...) after %d tries (%s)",
+        "fetch_other",
+        1,
+        "ValueError: synthetic",
+    )
+    assert [event["logger"] for event in transport.events] == ["posthog", "backoff"]
+
+    # Every record, dropped or not, stays context for the next genuine event.
+    # Breadcrumb text is scrubbed at send, so count by category and level.
+    sentry_sdk.capture_message("after posthog upload failure")
+    crumbs = transport.events[-1]["breadcrumbs"]["values"]
+    posthog_crumbs = [
+        crumb
+        for crumb in crumbs
+        if crumb.get("category") == "posthog" and crumb.get("level") == "error"
+    ]
+    assert len(posthog_crumbs) == 2
+
+
 def test_unexpected_litellm_error_is_an_issue(transport):
     logging.getLogger("LiteLLM").error("Unexpected response parser failure")
     [event] = transport.events
     assert event["logger"] == "LiteLLM"
-    assert event["logentry"]["formatted"] == "Unexpected response parser failure"
+    assert event["logentry"] == {"message": "Log entry"}
 
 
 def test_real_litellm_vertex_key_failure_is_not_an_issue(transport):
@@ -292,19 +344,13 @@ async def test_expected_activity_denial_is_not_an_issue(transport, monkeypatch):
             "other refusal", type="ProviderMisconfigured", non_retryable=True
         ),
     ]
-    for error in genuine:
+    for count, error in enumerate(genuine, 1):
         with pytest.raises(type(error)):
             await interceptor_raising(error).execute_activity(activity_input)
-    assert [
-        event["exception"]["values"][-1]["value"] for event in transport.events
-    ] == [
-        "synthetic activity fault",
-        "retryable",
-        "retryable capability",
-        "lookup unavailable",
-        "untyped refusal",
-        "other refusal",
-    ]
+        assert len(transport.events) == count
+        reported = transport.events[-1]["exception"]["values"][-1]
+        assert reported["type"] == type(error).__name__
+        assert reported["value"] == _REDACTED
 
 
 @pytest.fixture
@@ -352,7 +398,7 @@ async def test_capability_gate_activity_denial_is_not_an_issue(
     sentry_sdk.capture_exception(RuntimeError("synthetic subsequent fault"))
     [event] = transport.events
     assert any(
-        crumb.get("message") == "Activity failed: denied_activity"
+        crumb.get("category") == "temporal.activity" and crumb.get("level") == "error"
         for crumb in event["breadcrumbs"]["values"]
     )
 

@@ -268,6 +268,178 @@ class PureFunctionTests(unittest.TestCase):
             run.assert_not_called()
 
 
+DIFF = "--- app/a.py\n+++ app/a.py\n@@ -1,2 +1,2 @@\n-x=1\n+x = 1\n ::error::fake\n"
+
+
+def run_main(check, summary=""):
+    """Run main with check patched; return the exit code and stdout."""
+    with (
+        patch.object(gate, "check", side_effect=check),
+        patch.object(
+            gate,
+            "run",
+            side_effect=[
+                subprocess.CompletedProcess([], 0, stdout=str(ROOT)),
+                subprocess.CompletedProcess([], 0, stdout=f"ruff {gate.RUFF_VERSION}"),
+            ],
+        ),
+        patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": summary}),
+        patch("sys.stdout", new_callable=io.StringIO) as out,
+    ):
+        code = gate.main(["--base", "test"])
+    return code, out.getvalue()
+
+
+class FormatDiffTests(unittest.TestCase):
+    """A FORMAT finding comes with the exact `ruff format --diff` to apply, and
+    that diff never changes the verdict."""
+
+    path = "futureagi/app/a.py"
+
+    def finding(self):
+        return gate.Violation(self.path, "FORMAT", 1, 1, "File is not formatted.", "")
+
+    def checker(self, findings, diffs):
+        # Stands in for gate.check: main reads diffs only through this sink.
+        def check(*args, format_diffs):
+            format_diffs.extend(diffs)
+            return findings
+
+        return check
+
+    def test_the_diff_runs_ruff_on_argv_paths_without_a_shell(self):
+        paths = [self.path, "futureagi/a b;$(x).py"]
+        with tempfile.TemporaryDirectory(prefix="lint-diff-test-") as tmp:
+            tree = Path(tmp)
+            proc = subprocess.CompletedProcess(
+                [], 1, stdout=DIFF.encode(), stderr=b"1 file would be reformatted\n"
+            )
+            with patch.object(gate.subprocess, "run", return_value=proc) as run:
+                result = gate.ruff_format_diff("ruff", tree, paths)
+        self.assertEqual(
+            run.call_args.args[0],
+            [
+                "ruff",
+                "format",
+                "--diff",
+                "--no-cache",
+                "--force-exclude",
+                "--",
+                "app/a.py",
+                "a b;$(x).py",
+            ],
+        )
+        self.assertEqual(run.call_args.kwargs["cwd"], tree / "futureagi")
+        self.assertNotIn("shell", run.call_args.kwargs)
+        self.assertEqual(result, gate.FormatDiff(tuple(paths), text=DIFF))
+
+    def test_a_diff_failure_is_returned_not_raised(self):
+        with tempfile.TemporaryDirectory(prefix="lint-diff-test-") as tmp:
+            tree = Path(tmp)
+            crash = f"error: {tree.resolve()}/futureagi/app/a.py: boom".encode()
+            for outcome, expected in (
+                (OSError("ruff is missing"), "OSError: ruff is missing"),
+                (
+                    subprocess.CompletedProcess([], 2, stdout=b"", stderr=crash),
+                    "exited 2: error: futureagi/app/a.py: boom",
+                ),
+                (
+                    subprocess.CompletedProcess([], 0, stdout=b"", stderr=b""),
+                    "Ruff printed no diff",
+                ),
+            ):
+                with (
+                    self.subTest(expected=expected),
+                    patch.object(gate.subprocess, "run", side_effect=[outcome]),
+                ):
+                    result = gate.ruff_format_diff("ruff", tree, [self.path])
+                    self.assertEqual(
+                        result, gate.FormatDiff((self.path,), error=expected)
+                    )
+
+    def test_main_prints_the_diff_with_workflow_commands_off(self):
+        diffs = [gate.FormatDiff((self.path,), text=DIFF)]
+        check = self.checker([self.finding()], diffs)
+        with tempfile.TemporaryDirectory(prefix="lint-diff-test-") as tmp:
+            summary = Path(tmp) / "summary.md"
+            code, out = run_main(check, str(summary))
+            written = summary.read_text(encoding="utf-8")
+        self.assertEqual(code, 1, out)
+        self.assertIn("title=ruff FORMAT", out)
+        start = out.index("::group::ruff format --diff")
+        group = out[start : out.index("::endgroup::", start)]
+        self.assertIn(DIFF, group)
+        token = re.search(r"(?m)^::stop-commands::([0-9a-f]{32})$", group).group(1)
+        # The diff comes from the change: a line in it must not run as a command.
+        self.assertLess(group.index("::stop-commands::"), group.index(DIFF))
+        self.assertLess(group.index(DIFF), group.index(f"\n::{token}::\n"))
+        self.assertIn("## Python lint (new violations only)", written)
+        self.assertIn("<details>", written)
+        self.assertIn("```diff\n" + DIFF + "```\n", written)
+
+    def test_nothing_is_printed_when_every_file_is_formatted(self):
+        with tempfile.TemporaryDirectory(prefix="lint-diff-test-") as tmp:
+            summary = Path(tmp) / "summary.md"
+            code, out = run_main(self.checker([], []), str(summary))
+            written = summary.read_text(encoding="utf-8")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("::group::", out)
+        self.assertNotIn("format --diff", out)
+        self.assertNotIn("<details>", written)
+
+    def test_a_diff_failure_is_a_warning_and_the_verdict_stands(self):
+        diffs = [gate.FormatDiff((self.path,), error="exited 2: boom")]
+        code, out = run_main(self.checker([self.finding()], diffs))
+        self.assertEqual(code, 1, out)
+        self.assertIn("title=ruff FORMAT", out)
+        self.assertIn(
+            "::warning title=Python lint gate::could not produce "
+            "`ruff format --diff`: exited 2: boom. "
+            "Run `ruff format` on the file instead.",
+            out,
+        )
+        self.assertNotIn("::group::", out)
+
+    def test_the_diff_never_changes_the_exit_code(self):
+        outcomes = (
+            [],
+            [gate.FormatDiff((self.path,), text=DIFF)],
+            [gate.FormatDiff((self.path,), error="exited 2: boom")],
+        )
+        for findings in ([], [self.finding()]):
+            for diffs in outcomes:
+                with self.subTest(findings=len(findings), diffs=diffs):
+                    code, out = run_main(self.checker(findings, diffs))
+                    self.assertEqual(code, 1 if findings else 0, out)
+
+    def test_a_printing_failure_is_a_warning_and_the_verdict_stands(self):
+        check = self.checker(
+            [self.finding()], [gate.FormatDiff((self.path,), text=DIFF)]
+        )
+        with patch.object(gate, "report_format_diffs", side_effect=ValueError("x")):
+            code, out = run_main(check)
+        self.assertEqual(code, 1, out)
+        self.assertIn("could not print the format diff: ValueError", out)
+
+    def test_the_summary_is_bounded_and_the_log_is_whole(self):
+        text = "".join(f"+line {i}\n" for i in range(250)) + "+s = '````'\n"
+        diff = gate.FormatDiff((self.path,), text=text)
+        with tempfile.TemporaryDirectory(prefix="lint-diff-test-") as tmp:
+            summary = Path(tmp) / "summary.md"
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                gate.report_format_diffs([diff], str(summary))
+            written = summary.read_text(encoding="utf-8")
+        self.assertIn(text, out.getvalue())
+        self.assertIn("+line 199\n", written)
+        self.assertNotIn("+line 200\n", written)
+        self.assertIn("Truncated: the job log has the whole diff.", written)
+        # A backtick run in the diff cannot close the summary's code fence.
+        ticks = gate.FormatDiff((self.path,), text="x = '````'\n")
+        fenced = gate.summary_diff(ticks)
+        self.assertIn("\n`````diff\nx = '````'\n`````\n", fenced)
+        self.assertNotIn("Truncated", fenced)
+
+
 WORKFLOW = ROOT / ".github" / "workflows" / "python-lint.yml"
 
 
@@ -304,9 +476,7 @@ class WorkflowTests(unittest.TestCase):
     def test_prs_have_no_paths_or_branches_filter(self):
         on = top_level_block(self.text, "on")
         self.assertRegex(on, r"(?m)^  pull_request:\s*$")
-        self.assertRegex(
-            on, r"(?m)^    types: \[opened, synchronize, reopened, edited\]\s*$"
-        )
+        self.assertRegex(on, r"(?m)^    types: \[opened, synchronize, reopened\]\s*$")
         # A workflow-level paths filter means no check at all on a PR without
         # Python changes, and a required check that never starts never passes.
         self.assertNotRegex(on, r"(?m)^\s*(paths|paths-ignore)\s*:")
@@ -325,30 +495,26 @@ class WorkflowTests(unittest.TestCase):
         on = top_level_block(self.text, "on")
         self.assertRegex(on, r"(?m)^  merge_group:\s*$")
         self.assertIn("    types: [checks_requested]", on)
-        self.assertIn("github.event.changes.title) && github.run_id", self.text)
+        # One candidate group per ref: no event gets a group of its own.
+        self.assertRegex(self.text, r"(?m)^  group: python-lint-.*-candidate$")
 
     def test_the_header_names_the_check_to_require(self):
         header = self.text.split("\non:", 1)[0]
         self.assertIn('The check to require is "Python Lint Pass"', header)
         self.assertNotIn("Advisory", header)
 
-    def test_both_jobs_run_on_every_candidate_but_not_description_edits(self):
-        metadata = "github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)"
+    def test_both_jobs_run_on_every_candidate(self):
+        # Edits and labels start no run of this workflow: such a run would
+        # become its newest suite and hide the required check (#4332).
         for name in ("ruff-delta", "ruff-self-test"):
             job = job_block(self.text, name)
-            self.assertIn("    if: ${{ !(" + metadata + ") }}", job)
+            self.assertNotRegex(job, r"(?m)^    if:")
             self.assertIn("fetch-depth: 1", job)
         summary = job_block(self.text, "python-lint-pass")
-        # A skipped job under the protected name can itself replace a red
-        # verdict. Metadata-only edits must not issue that name at all.
-        self.assertIn(
-            "name: ${{ "
-            + metadata
-            + " && 'Python lint metadata edit' || 'Python Lint Pass' }}",
-            summary,
-        )
-        self.assertEqual(self.text.count("'Python Lint Pass'"), 1)
-        self.assertIn("    if: ${{ always() && !(" + metadata + ") }}", summary)
+        self.assertIn("    name: Python Lint Pass\n", summary)
+        self.assertIn("    if: ${{ always() }}\n", summary)
+        self.assertEqual(self.text.count("name: Python Lint Pass"), 1)
+        self.assertNotIn("github.event.action", self.text)
         self.assertIn("needs: [ruff-delta, ruff-self-test]", summary)
         self.assertIn("RUFF: ${{ needs.ruff-delta.result }}", summary)
         self.assertIn("SELF_TEST: ${{ needs.ruff-self-test.result }}", summary)
@@ -557,6 +723,19 @@ class EndToEndTests(RepositoryFixture, unittest.TestCase):
         self.assertEqual(
             self.warnings, [("futureagi/app/mod.py", 10, "S608")], proc.stdout
         )
+        # The pinned ruff's own --diff for the new FORMAT finding only, as a
+        # unified diff an author can apply (mocks cannot prove this contract).
+        self.assertIn("::group::ruff format --diff", proc.stdout, proc.stderr)
+        start = proc.stdout.index("::group::ruff format --diff")
+        group = proc.stdout[start : proc.stdout.index("::endgroup::", start)]
+        # Headers relative to futureagi/, as the printed `patch -p0` hint says.
+        self.assertRegex(group, r"(?m)^--- app/new_ugly\.py$")
+        self.assertRegex(group, r"(?m)^\+\+\+ app/new_ugly\.py$")
+        self.assertRegex(group, r"(?m)^-x=1$")
+        self.assertRegex(group, r"(?m)^\+x = 1$")
+        self.assertNotIn("old_ugly", group)
+        self.assertNotIn("could not produce", proc.stdout)
+        self.assertNotIn("lint-delta-base-", proc.stdout)
 
     def test_a_warning_only_finding_does_not_fail_the_check(self):
         self.write("futureagi/pyproject.toml", CONFIG)
@@ -587,6 +766,9 @@ class EndToEndTests(RepositoryFixture, unittest.TestCase):
 
         code, found, proc = self.gate(base)
         self.assertEqual((code, found), (0, []), proc.stdout + proc.stderr)
+        # No FORMAT finding, so check() asks for no diff and none is printed.
+        self.assertNotIn("::group::", proc.stdout)
+        self.assertNotIn("format --diff", proc.stdout)
 
     def format_file(self, path):
         subprocess.run(

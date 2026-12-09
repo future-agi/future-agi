@@ -2,7 +2,7 @@
 import React, { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
 const panel = vi.hoisted(() => ({ props: null }));
@@ -100,9 +100,20 @@ const renderBar = (unit, initial = defaultScope(unit)) => {
   return onChange;
 };
 
+// Preset windows read the clock and start on a whole UTC hour, so the clock
+// is fixed: the window the bar computes and the one expected here are the
+// same. No zone has a local midnight between 14:37 and 15:00 UTC.
+const NOW = new Date(Date.UTC(2026, 10, 20, 14, 37, 12));
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   panel.props = null;
   picker.props = null;
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("the scope bar", () => {
@@ -195,7 +206,7 @@ describe("the scope bar", () => {
       filters: [STATUS],
       label: "Past 30D · 1 filter",
     });
-    expect(next.window).toEqual(presetWindow("30D"));
+    expect(next.window).toEqual(presetWindow("30D", NOW));
   });
 
   it("searches users as the Users view does, and only users", () => {

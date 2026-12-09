@@ -1,16 +1,19 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
 import { configure } from "@testing-library/react";
-import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 
 // Heavy ScenariosStep render — give async utils headroom so these assertions
 // stay load-stable under full-suite parallelism.
 configure({ asyncUtilTimeout: 5000 });
 afterAll(() => configure({ asyncUtilTimeout: 1000 }));
 
-import { MOCK_WORLD } from "src/api/simulate-environments/_fixtures/world";
-import { generatedPool } from "src/api/simulate-environments/_fixtures/scenarioPool";
 import ScenariosStep from "../ScenariosStep";
-import AddScenariosDrawer from "../AddScenariosDrawer";
 import {
   TEST_ENV,
   SERVER_ROWS,
@@ -45,22 +48,12 @@ const { queryScenarioFixture, resetScenarioFixture } = await import(
   "src/api/simulate-environments/_fixtures/scenariosFixtures"
 );
 
-const env = MOCK_WORLD;
-// The Add drawer offers scenarios not already on the environment; it is rendered
-// directly (the trigger is disabled), so it keeps its own pooled candidates.
-const pooled = generatedPool(env).slice(0, 12);
-
 // The first displayed row (default goal-grouped view) — the one the edit pencil
 // opens.
 const firstRow = () => queryScenarioFixture({ limit: 25 }).results[0];
 
-const renderStep = () => {
-  const patch = vi.fn();
-  renderWithClient(
-    <ScenariosStep env={TEST_ENV} envState={envStateFor()} patch={patch} />,
-  );
-  return { patch };
-};
+const renderStep = () =>
+  renderWithClient(<ScenariosStep env={TEST_ENV} envState={envStateFor()} />);
 
 beforeEach(() => {
   resetScenarioFixture();
@@ -72,47 +65,14 @@ beforeEach(() => {
   amendScenarios.mockResolvedValue({ receipts: [] });
 });
 
-describe("ScenariosStep — add", () => {
-  it("disables the Add scenarios button (coming soon) — the drawer stays built", () => {
-    renderStep();
-    expect(
-      screen.getByRole("button", { name: "Add scenarios" }),
-    ).toBeDisabled();
-  });
-
-  // The drawer is kept fully wired even though the Add button is disabled for
-  // now, so it is exercised directly here rather than through the trigger.
-  it("the add drawer appends the chosen scenarios through onAdd", () => {
-    const onAdd = vi.fn();
-    render(
-      <AddScenariosDrawer
-        open
-        env={env}
-        selected={pooled}
-        onAdd={onAdd}
-        onClose={() => {}}
-      />,
-    );
-
-    expect(screen.getByText(/could not know to write/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("checkbox", { name: /select all/i }));
-    fireEvent.click(
-      screen.getByRole("button", { name: /^Add \d+ scenarios?$/ }),
-    );
-
-    expect(onAdd).toHaveBeenCalledTimes(1);
-    const added = onAdd.mock.calls[0][0];
-    expect(added.length).toBeGreaterThan(0);
-  });
-});
-
 describe("ScenariosStep — edit", () => {
-  it("enables the per-row edit pencil", async () => {
+  it("enables the per-row action menu", async () => {
     renderStep();
     await screen.findByRole("table");
-    const pencils = screen.getAllByRole("button", { name: "Edit scenario" });
-    expect(pencils[0]).toBeEnabled();
+    const menus = screen.getAllByRole("button", {
+      name: /^More actions for /,
+    });
+    expect(menus[0]).toBeEnabled();
   });
 
   it("opens the editor prefilled, gates read-only fields, and amends the changed editable field", async () => {
@@ -120,16 +80,17 @@ describe("ScenariosStep — edit", () => {
     await screen.findByRole("table");
     const row = firstRow();
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Edit scenario" })[0],
+      screen.getAllByRole("button", { name: /^More actions for / })[0],
     );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit scenario" }));
 
-    // Name is proved, not described — it prefills but is read-only (not in the
-    // server's editable_fields).
-    const nameField = screen.getAllByLabelText("Name", {
-      selector: "input",
-    })[0];
-    expect(nameField).toHaveValue(row.name);
-    expect(nameField).toBeDisabled();
+    // Name, Use case, and Branch render as read-only identity rows above
+    // "Directly editable" rather than editable inputs.
+    const identitySummary = screen.getByTestId("scenario-identity-summary");
+    expect(within(identitySummary).getByText(row.name)).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText("Name", { selector: "input" }),
+    ).toBeNull();
 
     // "Passes when" (tests) IS editable; the save enables only after a change.
     const passesWhen = screen.getByLabelText("Passes when");

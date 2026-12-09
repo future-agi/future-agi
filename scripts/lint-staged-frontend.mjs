@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
+import { resolveFrontendTool } from "./resolve-frontend-tool.mjs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -48,6 +49,13 @@ const normalizeFrontendPath = (file) => {
   }
   if (
     relativeToFrontend.startsWith(
+      path.join("src", "api", "contracts", "read-query-routes.generated"),
+    )
+  ) {
+    return null;
+  }
+  if (
+    relativeToFrontend.startsWith(
       path.join("src", "api", "contracts", "api-surface.generated"),
     )
   ) {
@@ -78,14 +86,14 @@ const prettierFiles = uniqueFiles.filter((file) =>
 );
 
 const run = (bin, args) => {
-  const command = path.join(frontendDir, "node_modules", ".bin", bin);
-  if (!existsSync(command)) {
+  const script = resolveFrontendTool(frontendDir, bin);
+  if (!script) {
     console.error(
       `Missing ${bin}. Run "yarn --cwd frontend install" before committing.`,
     );
     process.exit(1);
   }
-  const result = spawnSync(command, args, {
+  const result = spawnSync(process.execPath, [script, ...args], {
     cwd: frontendDir,
     stdio: "inherit",
   });

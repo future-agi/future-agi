@@ -5,7 +5,7 @@ import statistics
 
 import pandas as pd
 import structlog
-from django.db import models
+from django.db import transaction
 from django.db.models import (
     Avg,
     Case,
@@ -36,7 +36,7 @@ from model_hub.models.score import Score
 from model_hub.serializers.develop_annotations import (
     AnnotationProjectVersionMapperSerializer,
 )
-from tfc.routers import uses_db
+from tfc.routers import primary_required, uses_db
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -53,6 +53,7 @@ from tracer.serializers.project_version import (
     ProjectVersionSerializer,
 )
 from tracer.services.clickhouse.v2 import get_reader
+from tracer.utils.bounded_csv import escape_csv_formula
 from tracer.utils.filters import ColType, FilterEngine
 from tracer.utils.helper import (
     get_default_project_version_config,
@@ -102,18 +103,45 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     return Q(**{workspace_field: workspace})
 
 
+@primary_required
 def _soft_delete_project_version_tree(project_versions):
-    now = timezone.now()
-    deleted_ids = []
-    for project_version in project_versions:
-        project_version.traces.update(deleted=True, deleted_at=now)
-        project_version.winner_version.update(deleted=True, deleted_at=now)
-        project_version.observation_spans.update(deleted=True, deleted_at=now)
+    from tracer.views.trace import _soft_delete_trace_tree
 
-        project_version.deleted = True
-        project_version.deleted_at = now
-        project_version.save(update_fields=["deleted", "deleted_at", "updated_at"])
-        deleted_ids.append(str(project_version.id))
+    project_versions = list(project_versions)
+    if not project_versions:
+        return []
+
+    with transaction.atomic(using="default"):
+        # Bulk requests must acquire every project fence before any child lock.
+        list(
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk__in={version.project_id for version in project_versions})
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        traces = list(
+            Trace.no_workspace_objects.using("default")
+            .filter(project_version_id__in=[version.id for version in project_versions])
+            .only("id", "project_id", "session_id")
+            .order_by()
+        )
+        # Reuse retirement-before-eval-sweep ordering and the same transaction;
+        # capture trace/session lineage before the source rows are tombstoned.
+        _soft_delete_trace_tree(traces)
+
+        now = timezone.now()
+        deleted_ids = []
+        for project_version in project_versions:
+            project_version.winner_version.update(deleted=True, deleted_at=now)
+            # Span and trace version FKs are independently nullable. Preserve
+            # the direct version cascade even for spans outside its trace set.
+            project_version.observation_spans.update(deleted=True, deleted_at=now)
+
+            project_version.deleted = True
+            project_version.deleted_at = now
+            project_version.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            deleted_ids.append(str(project_version.id))
 
     return deleted_ids
 
@@ -1042,7 +1070,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                             reverse=(direction == "desc"),
                         )
 
-            df = pd.DataFrame(table_data)
+            df = pd.DataFrame(table_data).map(escape_csv_formula)
 
             # Convert to CSV buffer
             buffer = io.BytesIO()
@@ -1167,43 +1195,52 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         try:
             project_version_id = self.request.data.get("project_version_id")
             annotation_values = self.request.data.get("annotation_values")
+            organization = _get_request_organization(self.request)
             project_version = ProjectVersion.objects.get(
                 _project_workspace_scope_q(self.request),
                 id=project_version_id,
-                project__organization=_get_request_organization(self.request),
+                project__organization=organization,
             )
 
             if not project_version:
                 raise Exception("Project version id is required")
 
+            # Labels may only come from the caller's organization and workspace.
+            label_ids = None
+            if isinstance(annotation_values, dict) and "labels" in annotation_values:
+                label_ids = {str(label_id) for label_id in annotation_values["labels"]}
+                found_labels = AnnotationsLabels.no_workspace_objects.filter(
+                    _project_workspace_scope_q(self.request, project_prefix=""),
+                    id__in=label_ids,
+                    organization=organization,
+                ).count()
+                if found_labels != len(label_ids):
+                    return self._gm.bad_request("Annotation label not found")
+
             curr_annotation = project_version.annotations
 
             if curr_annotation is None:
                 if annotation_values is not None:
-                    annotation_values["organization"] = _get_request_organization(
-                        self.request
-                    )
+                    annotation_values["organization"] = organization
                     serializer = AnnotationProjectVersionMapperSerializer(
                         data=annotation_values
                     )
                     if serializer.is_valid():
-                        annotation = serializer.save(
-                            organization=_get_request_organization(self.request)
-                        )
+                        annotation = serializer.save(organization=organization)
                     else:
                         return self._gm.bad_request(serializer.errors)
                 else:
                     raise Exception("Annotation details are required")
             else:
-                for key, value in annotation_values.items():
-                    if hasattr(curr_annotation, key):
-                        field = getattr(curr_annotation, key)
-                        if isinstance(
-                            field, models.Manager
-                        ):  # Check if it's a many-to-many field
-                            field.set(value)  # Use set() for many-to-many fields
-                        else:
-                            setattr(curr_annotation, key, value)
+                if not isinstance(annotation_values, dict):
+                    raise Exception("Annotation details are required")
+                if curr_annotation.organization_id != organization.id:
+                    return self._gm.bad_request("Annotation not found")
+                # Only the name and the label set can change here.
+                if "name" in annotation_values:
+                    curr_annotation.name = annotation_values["name"]
+                if label_ids is not None:
+                    curr_annotation.labels.set(label_ids)
                 curr_annotation.save()
                 annotation = curr_annotation
 
@@ -1259,8 +1296,12 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # ``project=project_version.project``, so the org/workspace
             # gate is preserved through the trace_ids pre-step.
             trace_ids_str = [str(tid) for tid in trace_ids]
+            # Pinned to the version's project: the same trace id can exist in
+            # another project, whose spans must not enter these metrics.
             with get_reader() as reader:
-                ch_spans = reader.list_by_trace_ids(trace_ids_str)
+                ch_spans = reader.list_by_trace_ids(
+                    trace_ids_str, project_id=str(project_version.project_id)
+                )
 
             # CH stores parent_span_id as non-nullable String (schema 001);
             # root spans have an empty string. Mirror the original

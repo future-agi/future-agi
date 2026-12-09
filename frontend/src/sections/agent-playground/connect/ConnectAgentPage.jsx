@@ -7,33 +7,83 @@ import Iconify from "src/components/iconify";
 import PageHeader from "src/components/page-header";
 import SideDrawer from "src/sections/simulate/environments/components/SideDrawer";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
-import ConnectCatalog from "./ConnectCatalog";
+import ConnectSection from "src/sections/simulate/environments/buildDrawer/ConnectSection";
+import BrandLogoTile from "src/sections/simulate/environments/buildDrawer/LogoTile";
+import useConnectWays, {
+  requiresReading,
+} from "src/sections/simulate/environments/buildDrawer/useConnectWays";
 import GitHubConnectFlow from "./GitHubConnectFlow";
+import PlatformConnectFlow from "./PlatformConnectFlow";
+import SdkFrameworks from "./SdkFrameworks";
 import UploadConnectFlow from "./UploadConnectFlow";
-import { LogoTile } from "./connectBits";
-import { GITHUB_SOURCE, UPLOAD_SOURCE } from "./connectSources";
-import { clearConnectDraft, hasConnectDraft } from "./connectDraft";
+import UploadDropZone from "./UploadDropZone";
+import {
+  AGENT_CONNECT_ITEMS,
+  COMING_SOON_FRAMEWORKS,
+  GITHUB_SOURCE,
+  LIVE_FRAMEWORKS,
+  LIVE_FRAMEWORK_IDS,
+  PLATFORM_SOURCES,
+  UPLOAD_SOURCE,
+  connectItemOf,
+} from "./connectSources";
+import {
+  clearConnectDraft,
+  hasConnectDraft,
+  saveConnectDraft,
+} from "./connectDraft";
 
 export default function ConnectAgentPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const source = params.get("source");
+  const prefillProjectId = params.get("projectId") || null;
+  const prefillProjectName = params.get("projectName") || null;
+  const withPrefill = (next = {}) => ({
+    ...(prefillProjectId ? { projectId: prefillProjectId } : {}),
+    ...(prefillProjectName ? { projectName: prefillProjectName } : {}),
+    ...next,
+  });
   const onGitHub = source === GITHUB_SOURCE;
   const onUpload = source === UPLOAD_SOURCE;
-  const drawerOpen = onGitHub || onUpload;
+  const onPlatform = PLATFORM_SOURCES.includes(source);
+  const drawerOpen = onGitHub || onUpload || onPlatform;
+  const opened = drawerOpen ? connectItemOf(source) : null;
   const [confirmClose, setConfirmClose] = useState(false);
   const close = () => {
     if (hasConnectDraft(source)) {
       setConfirmClose(true);
       return;
     }
-    setParams({});
+    setParams(withPrefill());
+  };
+  // A folder dropped on the page is already uploaded and being read, so the
+  // drawer opens with the agents it found listed under the folder.
+  const openScanned = ({ folder, scanId }) => {
+    saveConnectDraft({ stage: "pick", folder, scanId }, UPLOAD_SOURCE);
+    setParams(withPrefill({ source: UPLOAD_SOURCE }));
   };
   const discard = () => {
     clearConnectDraft(source);
     setConfirmClose(false);
-    setParams({});
+    setParams(withPrefill());
   };
+
+  const { note: readingNote } = useConnectWays();
+  const readingAvailable = readingNote === null;
+  const pageItems = readingAvailable
+    ? AGENT_CONNECT_ITEMS
+    : AGENT_CONNECT_ITEMS.map((item) =>
+        LIVE_FRAMEWORK_IDS.has(item.id) || requiresReading(item)
+          ? { ...item, disabled: true, next: readingNote }
+          : item,
+      );
+  const pickSource = (item) =>
+    setParams(
+      withPrefill({
+        source: LIVE_FRAMEWORK_IDS.has(item.id) ? GITHUB_SOURCE : item.id,
+      }),
+    );
 
   return (
     <Box sx={{ height: "100%", overflow: "auto", px: 3, pt: 2, pb: 4 }}>
@@ -53,9 +103,25 @@ export default function ConnectAgentPage() {
         title="New agent"
         description="Connect it from where it runs today."
       />
-      <ConnectCatalog
-        pickedId={source}
-        onPick={(item) => setParams({ source: item.id })}
+      <ConnectSection
+        head={false}
+        items={pageItems}
+        onPick={pickSource}
+        sdkSlot={
+          <SdkFrameworks
+            liveItems={LIVE_FRAMEWORKS}
+            comingSoonItems={COMING_SOON_FRAMEWORKS}
+            onPick={pickSource}
+            readingNote={readingNote}
+          />
+        }
+        uploadSlot={
+          <UploadDropZone
+            onScanned={openScanned}
+            disabled={drawerOpen || !readingAvailable}
+            unavailableNote={readingNote}
+          />
+        }
       />
       <SideDrawer open={drawerOpen} onClose={close} width={960}>
         {drawerOpen && (
@@ -80,24 +146,33 @@ export default function ConnectAgentPage() {
                 flexShrink: 0,
               }}
             >
-              <LogoTile
-                icon={
-                  onUpload
-                    ? "solar:upload-minimalistic-linear"
-                    : "simple-icons:github"
-                }
+              <BrandLogoTile
+                logo={opened?.logo}
+                icon={opened?.icon}
                 size={32}
               />
               <Typography noWrap sx={{ typography: "m2", fontWeight: 600 }}>
-                {onUpload ? "Upload a folder" : "GitHub"}
+                {onUpload ? "Upload a folder" : opened?.name}
               </Typography>
             </Stack>
             <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
-              {onUpload ? (
-                <UploadConnectFlow />
+              {onPlatform ? (
+                <PlatformConnectFlow
+                  key={source}
+                  platform={source}
+                  prefillProjectId={prefillProjectId}
+                  prefillProjectName={prefillProjectName}
+                />
+              ) : onUpload ? (
+                <UploadConnectFlow
+                  prefillProjectId={prefillProjectId}
+                  prefillProjectName={prefillProjectName}
+                />
               ) : (
                 <GitHubConnectFlow
                   outcome={params.get("github") || undefined}
+                  prefillProjectId={prefillProjectId}
+                  prefillProjectName={prefillProjectName}
                 />
               )}
             </Box>

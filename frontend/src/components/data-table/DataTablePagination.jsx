@@ -19,6 +19,19 @@ import Iconify from "src/components/iconify";
  *  disabled  — freeze every control (a page is in flight).
  *  loading   — show a "Loading page…" status next to the controls.
  *  leading   — node pinned to the left edge (e.g. a Stop button).
+ *
+ * @param {{
+ *   page?: number,
+ *   pageSize?: number,
+ *   total?: number,
+ *   onPageChange?: (newPage: number) => void,
+ *   onPageSizeChange?: (newSize: number) => void,
+ *   pageSizeOptions?: number[],
+ *   pageCount?: number | null,
+ *   disabled?: boolean,
+ *   loading?: boolean,
+ *   leading?: import("react").ReactNode,
+ * }} props
  */
 export default function DataTablePagination({
   page = 0,

@@ -3,23 +3,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      register: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
     get: vi.fn(),
     post: vi.fn(),
     enqueueSnackbar: vi.fn(),
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: mocks.get, post: mocks.post },
   endpoints: {
@@ -49,13 +44,13 @@ const values = {
 };
 
 const trackedProperties = (eventName) =>
-  mocks.mixpanel.track.mock.calls
+  mocks.posthog.capture.mock.calls
     .filter(([name]) => name === eventName)
     .map(([, properties]) => properties);
 
 describe("billing information analytics events", () => {
   beforeEach(() => {
-    mocks.mixpanel.track.mockClear();
+    mocks.posthog.capture.mockClear();
     mocks.get.mockReset();
     mocks.post.mockReset();
     mocks.enqueueSnackbar.mockClear();
@@ -174,7 +169,7 @@ describe("billing information analytics events", () => {
         expect(properties).toEqual({}),
       );
     }
-    const tracked = JSON.stringify(mocks.mixpanel.track.mock.calls);
+    const tracked = JSON.stringify(mocks.posthog.capture.mock.calls);
     for (const marker of [
       values.name,
       values.email,
@@ -187,7 +182,7 @@ describe("billing information analytics events", () => {
     ]) {
       expect(tracked).not.toContain(marker);
     }
-    const names = mocks.mixpanel.track.mock.calls.map(([name]) => name);
+    const names = mocks.posthog.capture.mock.calls.map(([name]) => name);
     expect(names.filter((name) => typeof name !== "string")).toEqual([]);
   });
 
@@ -221,7 +216,7 @@ describe("billing information analytics events", () => {
         expect(sent).toEqual(properties),
       );
     }
-    const names = mocks.mixpanel.track.mock.calls.map(([name]) => name);
+    const names = mocks.posthog.capture.mock.calls.map(([name]) => name);
     expect(names.filter((name) => typeof name !== "string")).toEqual([]);
   });
 });

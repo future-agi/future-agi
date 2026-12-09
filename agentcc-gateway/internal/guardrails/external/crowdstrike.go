@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 type crowdstrikeAdapter struct {
@@ -17,6 +18,9 @@ type crowdstrikeAdapter struct {
 	clientSecret      string
 	baseURL           string
 	severityThreshold int
+
+	// transport carries the token request; nil means the default transport.
+	transport http.RoundTripper
 
 	mu          sync.Mutex
 	cachedToken string
@@ -80,7 +84,8 @@ func (a *crowdstrikeAdapter) getToken(ctx context.Context) (string, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	// The client secret reaches only the token URL: a redirect is refused.
+	client := &http.Client{Timeout: 10 * time.Second, Transport: a.transport, CheckRedirect: netguard.RefuseRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err

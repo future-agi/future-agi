@@ -9,17 +9,10 @@ import {
   TAG_W,
   cut,
   kindOf,
+  onEnter,
   took,
 } from "./sequenceLayout";
 import HoverCard, { HoverWords } from "./SequenceHoverCard";
-
-const onEnter = (act) => (e) => {
-  if (e.key === "Enter" || e.key === " ") {
-    e.preventDefault();
-    e.stopPropagation();
-    act();
-  }
-};
 
 /* A step's number, on its arrow (or beside its tool loop). */
 const bubble = (c, cx, cy, s, text = String(s.n)) => {

@@ -1,4 +1,9 @@
+from datetime import timedelta
+from typing import Any
+
 import structlog
+from django.db import DatabaseError
+from django.db.models import Exists, OuterRef
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -16,6 +21,7 @@ from simulate.models import (
     SimulatorAgent,
     TestExecution,
 )
+from simulate.models.chat_message import ChatMessageModel
 from simulate.pydantic_schemas.chat import ChatSendMessageViewResponse, SendChatRequest
 from simulate.serializers.chat_simulation import (
     ChatSDKCodeResponseSerializer,
@@ -25,7 +31,19 @@ from simulate.serializers.chat_simulation import (
     SendChatRequestSerializer,
     TestExecutionChatBatchResponseSerializer,
 )
-from simulate.services.chat_sim import initiate_chat, send_message_to_chat
+from simulate.services.alk_simulate_ingestion import (
+    FINISHED_CALL_WRITE_REFUSAL,
+    is_terminal_call,
+)
+from simulate.services.chat_sim import (
+    ChatStartClaimLost,
+    initiate_chat,
+    send_message_to_chat,
+)
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
@@ -36,8 +54,73 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.general_methods import GeneralMethods
+from tracer.utils.sdk_urls import sdk_base_url_export
 
 logger = structlog.get_logger(__name__)
+
+# How long a start claim may stand with no message stored under it before it
+# is taken as abandoned (the process holding it died or could not release it)
+# and a new initiate may claim the call. Only a liveness bound: initiate_chat
+# fences every write on the start it holds, so a slow live initiate whose claim
+# was taken over writes nothing. Below the 30-minute chat-timeout sweep, so an
+# abandoned claim can be reclaimed before the sweep fails the call. On a FAILED
+# call that holds only while its run is open: the run monitor fails a run whose
+# calls are all final with none completed.
+CHAT_START_CLAIM_TIMEOUT = timedelta(minutes=15)
+
+
+def _messages_since(start):
+    """Chat messages of the outer call stored at or after `start`."""
+    return ChatMessageModel.objects.filter(
+        call_execution_id=OuterRef("id"), created_at__gte=start
+    )
+
+
+def _has_messages_since(call_execution_id, start):
+    """Whether the call has a chat message stored at or after `start`."""
+    return ChatMessageModel.objects.filter(
+        call_execution_id=call_execution_id, created_at__gte=start
+    ).exists()
+
+
+def _is_abandoned_claim(call_execution_id, start):
+    """Whether `start` is a start claim left behind by an initiate that never
+    finished (its process died, or its release failed): no message stored
+    since it and older than any initiate takes. Nothing is charged under it,
+    so the call may be claimed again."""
+    if start > timezone.now() - CHAT_START_CLAIM_TIMEOUT:
+        return False
+    return not _has_messages_since(call_execution_id, start)
+
+
+def _is_retryable_failed_start(call_execution) -> bool:
+    """Whether a FAILED call is a start that failed, which may be initiated
+    again, and not a chat that ran. A call the abandoned-chat sweep closed
+    (completed_at set) is not one. Otherwise the failed initiate either
+    released its start (no started_at: the release clears it only when no
+    message was stored since the claim; messages an attempt before a rerun
+    left do not count, as for the claim), or its release failed and left an
+    abandoned claim. A chat that ran keeps its start, with messages since.
+
+    The retry is possible only while the run is still open: the chat run
+    monitor counts every FAILED call as final, so once all of a run's calls
+    are final with none completed it fails the run, and an initiate is then
+    refused because the run is not running (see
+    monitor_test_execution_for_chat)."""
+    if (
+        call_execution.status != CallExecution.CallStatus.FAILED
+        or call_execution.completed_at is not None
+    ):
+        return False
+    start = call_execution.started_at
+    return start is None or _is_abandoned_claim(call_execution.id, start)
+
+
+def _is_moved_retry_claim(call_execution) -> bool:
+    """A claim that moved a failed start to PENDING: it keeps the failure's
+    ended_at, which a rerun reset clears."""
+    pending = call_execution.status == CallExecution.CallStatus.PENDING
+    return pending and None not in (call_execution.started_at, call_execution.ended_at)
 
 
 class RunTestNameView(APIView):
@@ -66,9 +149,10 @@ class RunTestNameView(APIView):
             )
 
             qs = RunTest.no_workspace_objects.filter(
+                run_test_workspace_filter(request),
                 name=run_test_name,
                 organization=organization,
-            )
+            ).order_by("-created_at")
             count = qs.count()
             if count > 1:
                 logger.warning(
@@ -158,6 +242,9 @@ class RunTestChatExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
+                execution_metadata={
+                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                },
             )
 
             return self.gm.success_response(
@@ -214,10 +301,19 @@ class TestExecutionChatBatchView(APIView):
         hasMore is true until ALL row_ids of ALL scenarios have CallExecution objects created.
         """
         try:
+            # Scoped to the caller's organization and workspace, as send-message
+            # is: another workspace's run reads exactly like a missing one, and
+            # nothing below (the hosted-run refusal included) sees it.
             try:
                 test_execution = TestExecution.objects.select_related(
                     "run_test", "run_test__agent_definition", "agent_version"
-                ).get(id=test_execution_id, deleted=False)
+                ).get(
+                    run_test_workspace_filter(request, "run_test"),
+                    id=test_execution_id,
+                    deleted=False,
+                    run_test__organization=get_request_organization(request),
+                    run_test__deleted=False,
+                )
             except TestExecution.DoesNotExist:
                 return self.gm.bad_request("Test execution not found")
 
@@ -476,6 +572,44 @@ class ChatSendMessageView(APIView):
         super().__init__(**kwargs)
         self.gm = GeneralMethods()
 
+    @staticmethod
+    def _release_start_claim(call_execution_id, claimed_at, own_start, moved=False):
+        """Clear a start this initiate wrote (its claim, or initiate_chat's
+        own start, `own_start`) when it stored no message, so the call can
+        be initiated again. Only those two values are cleared, never a start
+        another initiate wrote. Runs for any failure, including one after
+        initiate_chat wrote its own start. If the release itself fails, the
+        claim is taken as abandoned once CHAT_START_CLAIM_TIMEOUT passes,
+        also on a call the failed initiate left FAILED, provided its run is
+        still open then (see _is_retryable_failed_start). A claim that
+        `moved` a failed start to PENDING puts FAILED back, only while the
+        row is still PENDING on this claim: any other write since wins."""
+        if moved:
+            try:
+                CallExecution.objects.filter(
+                    ~Exists(_messages_since(claimed_at)),
+                    id=call_execution_id,
+                    started_at=claimed_at,
+                    status=CallExecution.CallStatus.PENDING,
+                    completed_at__isnull=True,
+                ).update(status=CallExecution.CallStatus.FAILED, started_at=None)
+            except DatabaseError:
+                logger.exception(
+                    "chat_start_claim_restore_failed",
+                    call_execution_id=str(call_execution_id),
+                )
+        try:
+            CallExecution.objects.filter(
+                ~Exists(_messages_since(claimed_at)),
+                id=call_execution_id,
+                started_at__in=[claimed_at, own_start],
+            ).update(started_at=None)
+        except DatabaseError:
+            logger.exception(
+                "chat_start_claim_release_failed",
+                call_execution_id=str(call_execution_id),
+            )
+
     @validated_request(
         request_serializer=SendChatRequestSerializer,
         responses={
@@ -507,6 +641,25 @@ class ChatSendMessageView(APIView):
             ):
                 return self.gm.bad_request("Call execution is not a chat execution")
 
+            # A finished call takes no further messages, whether the request
+            # starts the chat or continues it. Refused before anything is
+            # written. The trusted internal runner is not refused, and neither
+            # is an initiate of a start that failed (see
+            # _is_retryable_failed_start): it may be initiated again.
+            is_internal_runner = getattr(request.user, "is_internal_service", False)
+            asks_initiate = (request.validated_data or {}).get("initiate_chat") is True
+            retries_failed_start = asks_initiate and _is_retryable_failed_start(
+                call_execution
+            )
+            # A retry's claim holds its failed start PENDING: a send is refused.
+            in_retry_claim = not asks_initiate and _is_moved_retry_claim(call_execution)
+            if (
+                not is_internal_runner
+                and not retries_failed_start
+                and (is_terminal_call(call_execution) or in_retry_claim)
+            ):
+                return self.gm.custom_error_response(409, FINISHED_CALL_WRITE_REFUSAL)
+
             request_data = request.validated_data
 
             if (
@@ -535,6 +688,37 @@ class ChatSendMessageView(APIView):
                 )
 
             if chat_request.initiate_chat:
+                # A started chat is not initiated again: that would move
+                # started_at past the turns already stored, and the charge
+                # counts only messages stored since started_at. Checked before
+                # any write. Prompt chats start only through
+                # run_single_prompt_chat, which calls initiate_chat itself, so
+                # they are refused here in every status: a rerun resets a
+                # running prompt call to PENDING with no started_at while its
+                # attempt still runs. A rerun of an SDK chat resets the call
+                # to PENDING with no started_at, so it can start again.
+                started_statuses = (
+                    CallExecution.CallStatus.ONGOING,
+                    CallExecution.CallStatus.ANALYZING,
+                    CallExecution.CallStatus.COMPLETED,
+                    CallExecution.CallStatus.CANCELLED,
+                )
+                source_type = call_execution.test_execution.run_test.source_type
+                # A start claim left behind by an initiate that never finished
+                # may be claimed again (see _is_abandoned_claim).
+                started_at = call_execution.started_at
+                abandoned_claim = started_at is not None and _is_abandoned_claim(
+                    call_execution.id, started_at
+                )
+                if (
+                    (started_at is not None and not abandoned_claim)
+                    or call_execution.status in started_statuses
+                    or source_type == RunTest.SourceTypes.PROMPT
+                ):
+                    return self.gm.custom_error_response(
+                        409, "This chat has already started."
+                    )
+
                 if call_execution.test_execution.status not in [
                     TestExecution.ExecutionStatus.RUNNING,
                     TestExecution.ExecutionStatus.EVALUATING,
@@ -544,12 +728,61 @@ class ChatSendMessageView(APIView):
                         "Test execution is not running, evaluating, or pending so no call to be made"
                     )
 
-                message = initiate_chat(
-                    call_execution=call_execution,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    workspace=request.workspace,
+                # The check above reads an unlocked row: claim the first start
+                # in one UPDATE, so two first initiates cannot both start the
+                # chat (the later one would move started_at past turns stored
+                # under the earlier one). The claim matches the start that was
+                # read (none, or an abandoned claim) and holds only while no
+                # message is stored since it. initiate_chat then writes its own
+                # start before its first message, as on the prompt path. The
+                # claim also matches the completed_at that was read, so a call
+                # a sweep closed after the read is not claimed. A retried failed
+                # start, or a stranded claim of one, is claimed PENDING: an outside
+                # FAILED breaks initiate_chat's fence; the release restores it.
+                claimed_at = timezone.now()
+                moved = _is_moved_retry_claim(call_execution) or (
+                    call_execution.status == CallExecution.CallStatus.FAILED
+                    and call_execution.completed_at is None
                 )
+                claim: dict[str, Any] = {"started_at": claimed_at}
+                if moved:
+                    claim["status"] = CallExecution.CallStatus.PENDING
+                claimed = CallExecution.objects.filter(
+                    ~Exists(_messages_since(OuterRef("started_at"))),
+                    id=call_execution.id,
+                    status=call_execution.status,
+                    started_at=started_at,
+                    completed_at=call_execution.completed_at,
+                ).update(**claim)
+                if not claimed:
+                    return self.gm.custom_error_response(
+                        409, "This chat has already started."
+                    )
+                for name, value in claim.items():
+                    setattr(call_execution, name, value)
+
+                message = None
+                try:
+                    message = initiate_chat(
+                        call_execution=call_execution,
+                        organization=getattr(request, "organization", None)
+                        or request.user.organization,
+                        workspace=request.workspace,
+                        claimed_at=claimed_at,
+                    )
+                except ChatStartClaimLost:
+                    # Another initiate took over the claim and owns the start.
+                    return self.gm.custom_error_response(
+                        409, "This chat has already started."
+                    )
+                finally:
+                    if message is None:
+                        self._release_start_claim(
+                            call_execution.id,
+                            claimed_at,
+                            call_execution.started_at,
+                            moved,
+                        )
                 if message is None:
                     return self.gm.bad_request("Failed to initiate chat")
 
@@ -656,7 +889,11 @@ class ChatSDKCodeView(APIView):
             except RunTest.DoesNotExist:
                 return self.gm.not_found("Run test not found")
 
-            rendered_code = CHAT_SDK_CODE.format(run_id=run_test.id)
+            # The SDK defaults to Future AGI Cloud: off it, name this install's
+            # API next to the keys.
+            rendered_code = CHAT_SDK_CODE.format(
+                run_id=run_test.id, base_url_export=sdk_base_url_export()
+            )
 
             return self.gm.success_response(
                 {

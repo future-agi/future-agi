@@ -1,12 +1,15 @@
 import { dsPalette } from "src/theme/ds-tokens";
+import { CATEGORY_SLOTS } from "src/sections/projects/LLMTracing/InstantEval/results/answerColors";
 
 // Category identities keep their slot across sorting, filters and run paging.
-// The four slots are the brand set (dataBrand): purple, then the org design
-// guide's green, red and amber, each mode with its own documented step. Hue
+// The four slots are Instant eval's category hues (blue, teal, pink and lime
+// from the data set, each mode with its own step), never a status hue: red
+// would read as the high-severity mark beside it. Hue
 // and identity bounds are independent: the original eight named series remain
 // selectable; slots five through eight use neutral marks. Only the original
 // identity overflow and unmatched items fold into labelled Other.
-const categorySteps = (mode) => dsPalette(mode).dataBrand;
+const categorySteps = (mode) =>
+  CATEGORY_SLOTS.map((i) => dsPalette(mode).data[i]);
 export const CATEGORY_PALETTE = {
   light: categorySteps("light"),
   dark: categorySteps("dark"),
@@ -29,6 +32,11 @@ export const isMutedCategory = (category) =>
   /^other$/i.test(String(category?.name || "").trim());
 
 const byCountDesc = (a, b) => (b.count || 0) - (a.count || 0);
+const text = (value) => String(value || "");
+const byCountThenName = (a, b) =>
+  byCountDesc(a, b) ||
+  text(a.name).localeCompare(text(b.name)) ||
+  text(a.id).localeCompare(text(b.id));
 
 // Top-level items of a run in the shape the charts use.
 export const runTops = (run) =>
@@ -54,10 +62,15 @@ export const resultTops = (categories = []) =>
 /**
  * Slot order for category ids. The report's saved categories (`taxonomy`
  * tops, the same on the reports home and the report page) come first, then
- * categories first seen in `runs` (oldest run first), then `extra` (the
- * current run's tops, which may not be in the run list yet).
+ * `lead` as given, then categories first seen in `runs` (oldest run first),
+ * then `extra` (the current run's tops, which may not be in the run list yet).
  */
-export function buildColorOrder({ taxonomy, runs = [], extra = [] } = {}) {
+export function buildColorOrder({
+  taxonomy,
+  lead = [],
+  runs = [],
+  extra = [],
+} = {}) {
   const order = [];
   const seen = new Set();
   const add = (item) => {
@@ -66,11 +79,54 @@ export function buildColorOrder({ taxonomy, runs = [], extra = [] } = {}) {
     order.push(item.id);
   };
   (taxonomy?.tops || []).forEach(add);
+  lead.forEach(add);
   [...runs]
     .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
     .forEach((run) => [...runTops(run)].sort(byCountDesc).forEach(add));
   [...extra].sort(byCountDesc).forEach(add);
   return order;
+}
+
+/**
+ * The slot order of one report, shared by its card on the rail and its
+ * page. `config` is a list item (latest run only) or the full report (with
+ * `runs`); `extra` is the open run's tops. With saved categories the order
+ * is theirs, as before; categories that are not saved then follow the runs
+ * each side can see, so they can still differ between the two. With none
+ * saved the rail cannot see older runs, so on both the latest completed run's
+ * categories (largest first, ties by name) take the first slots; categories
+ * found only in other runs follow.
+ */
+export function reportColorOrder(config, { extra = [] } = {}) {
+  const latest = config?.latest_run;
+  const runs = config?.runs || (latest ? [latest] : []);
+  const taxonomy = config?.taxonomy;
+  if (taxonomy?.tops?.length) return buildColorOrder({ taxonomy, runs, extra });
+  // The detail response lists runs newest first. Starting another run does
+  // not change the slots of the completed results on screen.
+  const completed = runs.filter((run) => run.status === "completed");
+  const anchor = latest?.status === "completed" ? latest : completed[0];
+  const lead = runTops(anchor).sort(byCountThenName);
+  return buildColorOrder({ lead, runs: completed, extra });
+}
+
+/** A rail card's bar: the latest completed run, in the report's colours. */
+export function railSegments(config, { mode = "light", max } = {}) {
+  const run = config?.latest_run;
+  if (run?.status !== "completed") return [];
+  const order = reportColorOrder(config);
+  // Equal counts keep slot order, so the legend cap folds the last slots
+  // into Other, never the first.
+  const slot = (item) => {
+    const index = order.indexOf(item.id);
+    return index < 0 ? order.length : index;
+  };
+  return buildSegments(runTops(run), {
+    order,
+    compare: (a, b) => byCountDesc(a, b) || slot(a) - slot(b),
+    mode,
+    max,
+  });
 }
 
 export function colorFor(id, order, mode = "light") {
@@ -87,12 +143,12 @@ export function colorFor(id, order, mode = "light") {
  */
 export function buildSegments(
   items = [],
-  { order = [], mode = "light", max } = {},
+  { order = [], mode = "light", max, compare = byCountDesc } = {},
 ) {
   const total = items.reduce((sum, item) => sum + (item.count || 0), 0);
   const colored = [];
   const other = { id: OTHER_ID, name: "Other", count: 0, members: [] };
-  [...items].sort(byCountDesc).forEach((item) => {
+  [...items].sort(compare).forEach((item) => {
     const identified =
       !isMutedCategory(item) && hasIdentitySlot(item.id, order);
     const color =
@@ -273,11 +329,23 @@ export function sortCategoryTree(tree, key = "count", direction = "desc") {
  */
 export function buildAreaSeries(
   runs = [],
-  { order = [], mode = "light" } = {},
+  { order = [], taxonomy, mode = "light" } = {},
 ) {
   const completed = [...runs]
     .filter((run) => run.status === "completed" && run.distribution?.length)
     .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  // Without saved categories, every category that has a hue in the report
+  // keeps its named series and colour here too; the remaining identity slots
+  // go to the oldest runs first, so history stays named.
+  const hued = order.slice(0, CATEGORY_PALETTE.light.length);
+  const identityOrder = taxonomy?.tops?.length
+    ? order
+    : [
+        ...hued,
+        ...buildColorOrder({ runs: completed }).filter(
+          (id) => !hued.includes(id),
+        ),
+      ];
   const names = new Map();
   const used = new Set();
   let otherUsed = false;
@@ -288,7 +356,7 @@ export function buildAreaSeries(
     const counts = {};
     tops.forEach((item) => {
       const identified =
-        !isMutedCategory(item) && hasIdentitySlot(item.id, order);
+        !isMutedCategory(item) && hasIdentitySlot(item.id, identityOrder);
       const key = identified ? item.id : OTHER_ID;
       if (identified) {
         names.set(item.id, item.name);
@@ -308,7 +376,7 @@ export function buildAreaSeries(
       fresh: run.taxonomy_mode === "discover",
     };
   });
-  const series = order
+  const series = identityOrder
     .filter((id) => used.has(id))
     .map((id) => ({
       id,

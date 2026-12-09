@@ -12,6 +12,7 @@ import difflib
 import logging
 import re
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from functools import partial
 from pathlib import PurePosixPath
 from typing import Any
@@ -73,6 +74,9 @@ _SOURCE_ID = {
 _PROMPT_SETTINGS = frozenset({"config.target_system_prompt"})
 _ADC = "GOOGLE_APPLICATION_CREDENTIALS"
 _IN_FLIGHT = (State.QUEUED, State.RUNNING)
+# Why a card closed, or a landed rebuild left the default agent where it was: a value
+# changed since its version was made.
+VALUES_CHANGED = "values_changed"
 
 
 def nudges_enabled() -> bool:
@@ -97,7 +101,10 @@ def _start(kind: str, environment_id: str, *args: Any) -> None:
         elif kind == "check":
             tasks.schedule_nudge_check_task(environment_id)
         else:
-            tasks.schedule_reconcile_task(environment_id)
+            try:
+                tasks.schedule_reconcile_task(environment_id)
+            except Exception:  # noqa: BLE001 - once more: no later trigger is certain
+                tasks.schedule_reconcile_task(environment_id)
     except Exception as exc:  # noqa: BLE001 - the next trigger or reconcile recovers it
         logger.warning(
             "harness_nudge_schedule_failed type=%s environment=%s error=%s",
@@ -127,6 +134,227 @@ def schedule_environment_nudge(
             str(outgoing_agent_version_id) if outgoing_agent_version_id else None,
         )
     )
+
+
+def nudge_after_move(
+    locked: HostedHarnessJob, version: AgentVersion, *, outgoing: Any, quiet: bool
+) -> None:
+    """The environment nudge after its default agent moved to ``version``, inside the
+    move's transaction. After a ``quiet`` move (only its values changed) an open card
+    that names the older values is replaced at once, not by the raise that follows:
+    answering it would rebuild with them."""
+    base = outgoing
+    if quiet:
+        bases = [one.base_agent_version_id for one in settle_older_values(locked)]
+        # What the replaced card offered is still to rebuild, from where it started.
+        base = next((one for one in bases if one is not None), outgoing)
+    schedule_environment_nudge(
+        locked.id, version.id, default_moved=True, outgoing_agent_version_id=base
+    )
+
+
+def replace_offer(environment_id: Any, version: AgentVersion) -> None:
+    """After a values-only change the environment did not move to: an open offer of
+    the version with the older values is replaced by one of ``version``."""
+    with transaction.atomic():
+        locked = _head(environment_id, lock=True)
+        if locked is None or locked.agent_version_id == version.id:
+            return
+        if settle_older_values(locked):
+            schedule_environment_nudge(locked.id, version.id, default_moved=False)
+
+
+def settle_older_values(
+    locked: HostedHarnessJob, card: HarnessNudge | None = None
+) -> list[HarnessNudge]:
+    """Close the locked environment's open cards whose version would bring back a value
+    changed since it was made, or differs from the environment's default or from
+    production in older values alone; ``card`` narrows it to one, by the first reason
+    only. Where a version of the same code holds today's values, its card is written in
+    the same transaction. Returns what closed."""
+    from simulate.services.harness_agent_versions import takes_values_back
+
+    cards = HarnessNudge.no_workspace_objects.filter(
+        job=locked,
+        target=Target.ENVIRONMENT,
+        state__in=(State.PENDING, State.FAILED),
+    ).exclude(trigger_agent_version_id=locked.agent_version_id)
+    if card is not None:
+        cards = cards.filter(id=card.id)
+    closed = []
+    for one in cards.order_by("created_at"):
+        if (version := one.trigger_agent_version) is None:
+            continue
+        today = _todays_values(locked, version)
+        refused = takes_values_back(locked, version)
+        if not refused and (card is not None or today is None):
+            continue
+        _close(
+            HarnessNudge.no_workspace_objects.filter(id=one.id),
+            State.REPLACED,
+            code=VALUES_CHANGED if today is None else None,
+        )
+        closed.append(one)
+        if today is not None:
+            _write_card(locked, today, one)
+    if any((one.facts or {}).get("agent_default_moved") for one in closed):
+        # An offer held behind it can be raised now.
+        schedule_reconcile(locked.id)
+    return closed
+
+
+def _todays_values(
+    locked: HostedHarnessJob, version: AgentVersion
+) -> AgentVersion | None:
+    """The newer version that differs from ``version`` in its values alone: the
+    environment's default, else the agent's production."""
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        production_of,
+        values_only,
+    )
+
+    runtime = _side_row(version.id)
+    for one in (locked.agent_version, production_of(version.agent_definition_id)):
+        if (
+            one is not None
+            and one.agent_definition_id == version.agent_definition_id
+            and (one.version_number or 0) > (version.version_number or 0)
+            and values_only(runtime, _side_row(one.id))
+        ):
+            return one
+    return None
+
+
+def _write_card(
+    locked: HostedHarnessJob, version: AgentVersion, card: HarnessNudge
+) -> None:
+    """The card for ``version`` in place of the closed ``card`` for the same code with
+    older values. Written from what is stored, so an environment that is being built
+    keeps its offer; none where the same rebuild was built, is open or running, or was
+    answered since ``card`` was made."""
+    from simulate.services.harness_agent_versions import _side_row, values_only
+
+    default_moved = locked.agent_version_id == version.id
+    built = getattr(locked.environment_version, "agent_version_id", None)
+    runtime = _side_row(version.id)
+    base = card.base_agent_version
+    standing = _standing(locked, version.id, default_moved, runtime=runtime)
+    if standing is not None and standing.state not in (State.PENDING, *_IN_FLIGHT):
+        # An answer given before ``card`` was made did not stop it.
+        answered = standing.answered_at
+        standing = standing if answered and answered > card.created_at else None
+    if (
+        not nudges_enabled()
+        or locked.environment_version_id is None
+        or _superseded(locked, version.id, default_moved)
+        or built == version.id
+        or (built is not None and values_only(runtime, _side_row(built)))
+        or standing is not None
+    ):
+        return
+    variables = _variables(
+        locked, _effective(locked, base), _effective(locked, version)
+    )
+    upsert_nudge(
+        locked,
+        Target.ENVIRONMENT,
+        facts={
+            **(card.facts or {}),
+            "variables": variables,
+            "agent_default_moved": default_moved,
+        },
+        trigger_agent_version_id=version.id,
+        base_agent_version_id=card.base_agent_version_id,
+        base_environment_version_id=locked.environment_version_id,
+        base_suite_version_id=locked.suite_version_id,
+    )
+
+
+def offer_quietly(environment_id: Any, version_id: Any, *, outcome: str | None) -> None:
+    """Where a quiet move to ``version_id`` ends without landing and nobody chose that,
+    its card is written at once. It refuses what the reconcile's raise refuses, and
+    differs from it in two ways only: it does not wait for a busy environment to
+    complete (one that failed never does), and it reads the facts under the lock, so
+    only a version that differs from the base in values alone; other code, here or in a
+    legacy base's own row, is left to the reconcile. ``outcome`` is what the move's end
+    records for the environment; only one the reconcile offers writes a card. Never
+    raises: the reconcile scheduled with it writes the card."""
+    try:
+        _offer_quietly(environment_id, version_id, outcome)
+    except Exception as exc:  # noqa: BLE001 - the reconcile scheduled with it recovers
+        logger.warning(
+            "harness_quiet_offer_failed environment=%s version=%s error=%s",
+            environment_id,
+            version_id,
+            type(exc).__name__,
+        )
+
+
+def _offer_quietly(environment_id: Any, version_id: Any, outcome: str | None) -> None:
+    from simulate.services.harness_agent_versions import (
+        _LEFT_BEHIND,
+        _OFFERED,
+        _side_row,
+        production_of,
+        values_only,
+    )
+    from simulate.services.hosted_harness import DELETE_CANCEL_REASON
+
+    # As the reconcile offers: production's move not asked, turned down, or left behind.
+    if outcome != "not_requested" and outcome not in _OFFERED | _LEFT_BEHIND:
+        return
+    with transaction.atomic():
+        locked = _head(environment_id, lock=True)
+        version = AgentVersion._base_manager.filter(id=version_id).first()
+        if (
+            locked is None
+            or version is None
+            # Left behind is offered only while the version is still production.
+            or (
+                outcome in _LEFT_BEHIND
+                and getattr(production_of(version.agent_definition_id), "id", None)
+                != version.id
+            )
+            or not nudges_enabled()
+            or locked.cancel_reason == DELETE_CANCEL_REASON
+            or locked.environment_version_id is None
+            or locked.agent_version_id == version.id
+            or _superseded(locked, version.id, False)
+        ):
+            return
+        cards = _without_older_no(
+            HarnessNudge.no_workspace_objects.filter(
+                job=locked,
+                target=Target.ENVIRONMENT,
+                trigger_agent_version_id=version.id,
+            ).exclude(state=State.REPLACED),
+            _asked_at(locked, version.id),
+        )
+        base = _base_agent(locked, version, default_moved=False)
+        if cards.exists() or (
+            base is not None
+            and (
+                not values_only(_side_row(version.id), _side_row(base.id))
+                # A legacy base stands for this environment's own source.
+                or _source(_effective(locked, base), _effective(locked, version))[
+                    "changed"
+                ]
+            )
+        ):
+            return
+        facts = diff_facts(locked, base, version)
+        if facts_empty(facts):
+            return
+        upsert_nudge(
+            locked,
+            Target.ENVIRONMENT,
+            facts={**facts, "agent_default_moved": False},
+            trigger_agent_version_id=version.id,
+            base_agent_version_id=base.id if base is not None else None,
+            base_environment_version_id=locked.environment_version_id,
+            base_suite_version_id=locked.suite_version_id,
+        )
 
 
 def schedule_environment_moved(
@@ -178,8 +406,10 @@ def _superseded(
     environment: HostedHarnessJob, agent_version_id: Any, default_moved: bool
 ) -> bool:
     """A default move another move replaced, or an offer the environment took since,
-    can't pick, has a newer offer standing, or holds until its default's pending card
-    is answered."""
+    can't pick, has a newer offer standing, holds until its default's pending card is
+    answered, or would bring back a value changed since its version was made."""
+    from simulate.services.harness_agent_versions import takes_values_back
+
     is_default = str(environment.agent_version_id) == str(agent_version_id)
     if default_moved:
         return not is_default
@@ -189,7 +419,8 @@ def _superseded(
     offered = AgentVersion._base_manager.filter(id=agent_version_id).first()
     return (
         is_default
-        or not agent_version_pickable(environment, agent_version_id)
+        or not (offered and agent_version_pickable(environment, agent_version_id))
+        or takes_values_back(environment, offered)
         or environment_nudges.filter(
             state=State.PENDING,
             trigger_agent_version_id=environment.agent_version_id,
@@ -200,6 +431,12 @@ def _superseded(
             trigger_agent_version__version_number__gt=offered.version_number or 0,
         )
         .exclude(state=State.REPLACED)
+        .exclude(
+            # Production is offered again after one that landed and did not move it.
+            Q(state=State.APPLIED, summary__has_key="agent_not_moved")
+            if offered.status == AgentVersion.StatusChoices.ACTIVE
+            else Q(pk__in=())
+        )
         .exclude(facts__agent_default_moved=True)
         .exists()
     )
@@ -1172,6 +1409,24 @@ def upsert_nudge(
 # --- raise --------------------------------------------------------------------------
 
 
+def _asked_at(environment: HostedHarnessJob, version_id: Any) -> datetime | None:
+    """When ``environment`` last asked for the version; None where it never did (it is
+    pinned, or a move only offered it)."""
+    from simulate.services.harness_agent_versions import _requested_at
+
+    asked = _requested_at(version_id).get(str(environment.id))
+    return datetime.fromisoformat(asked) if asked else None
+
+
+def _without_older_no(cards: Any, asked: datetime | None) -> Any:
+    """``cards`` less any No given before ``asked``, the environment's latest request
+    for the version: asked for since, that No no longer stands. With no request, or no
+    answer time, a No stands."""
+    if asked is None:
+        return cards
+    return cards.exclude(state=State.ANSWERED_NO, answered_at__lt=asked)
+
+
 def _blocking(nudges: Any, default_moved: bool) -> HarnessNudge | None:
     """The row that stands for this raise, if any; a pending one learns that the
     default moved."""
@@ -1202,6 +1457,39 @@ def _blocking(nudges: Any, default_moved: bool) -> HarnessNudge | None:
         # A skipped offer, then the version made the default by hand: ask again.
         return None
     return final
+
+
+def _standing(
+    locked: HostedHarnessJob,
+    version_id: Any,
+    default_moved: bool,
+    *,
+    runtime: Any,
+    asked: datetime | None = None,
+) -> HarnessNudge | None:
+    """The card that stands for this version's rebuild; with ``runtime`` also the same
+    rebuild, answered or running under its earlier values. A No for this version given
+    before ``asked``, the environment's latest request for it, does not stand; one for
+    an earlier version does."""
+    from simulate.services.harness_agent_versions import _side_row, values_only
+
+    named = HarnessNudge.no_workspace_objects.filter(
+        job=locked,
+        target=Target.ENVIRONMENT,
+        base_environment_version_id=locked.environment_version_id,
+    )
+    same = _without_older_no(named.filter(trigger_agent_version_id=version_id), asked)
+    if runtime is not None:
+        settled = named.exclude(state__in=(State.PENDING, State.FAILED, State.REPLACED))
+        # values_only is False for a row against itself, so the version's own cards
+        # are never in this set: only ``same`` answers for them.
+        earlier = [
+            one
+            for one in set(settled.values_list("trigger_agent_version_id", flat=True))
+            if values_only(runtime, _side_row(one))
+        ]
+        same = same | settled.filter(trigger_agent_version_id__in=earlier)
+    return _blocking(same.order_by("-created_at"), default_moved)
 
 
 class _EnvironmentMoved(Exception):
@@ -1236,9 +1524,17 @@ def _raise_environment_nudge(
     default_moved: bool,
     outgoing_agent_version_id: Any = None,
 ) -> HarnessNudge | None:
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        moved_quietly,
+        values_only,
+    )
+
     environment = _head(environment_id)
-    if not _raisable(environment) or _superseded(
-        environment, agent_version_id, default_moved
+    if (
+        environment is None
+        or not _raisable(environment)
+        or _superseded(environment, agent_version_id, default_moved)
     ):
         return None
     new = AgentVersion._base_manager.filter(id=agent_version_id).first()
@@ -1250,8 +1546,15 @@ def _raise_environment_nudge(
         default_moved=default_moved,
         outgoing_agent_version_id=outgoing_agent_version_id,
     )
-    # Outside any transaction: it may read storage or GitHub.
-    facts = diff_facts(environment, base, new)
+    quiet = default_moved and moved_quietly(environment, new.id)
+    runtime = _side_row(new.id) if quiet else None
+    if quiet and base is not None and values_only(runtime, _side_row(base.id)):
+        # Only its values differ from what the environment was built with: nothing
+        # to rebuild.
+        facts: dict[str, Any] = {}
+    else:
+        # Outside any transaction: it may read storage or GitHub.
+        facts = diff_facts(environment, base, new)
     with transaction.atomic():
         locked = _head(environment_id, lock=True)
         if not _raisable(locked) or _superseded(locked, new.id, default_moved):
@@ -1294,13 +1597,14 @@ def _raise_environment_nudge(
                 new.id,
             )
             return None
-        same = HarnessNudge.no_workspace_objects.filter(
-            job=locked,
-            target=Target.ENVIRONMENT,
-            trigger_agent_version_id=new.id,
-            base_environment_version_id=locked.environment_version_id,
-        ).order_by("-created_at")
-        existing = _blocking(same, default_moved)
+        assert locked is not None  # else not _raisable
+        existing = _standing(
+            locked,
+            new.id,
+            default_moved,
+            runtime=runtime,
+            asked=_asked_at(locked, new.id),
+        )
         if existing is not None:
             if default_moved:
                 _close_cards(locked, open_nudges.filter(stale_default), State.REPLACED)
@@ -1416,18 +1720,25 @@ def _missed_offer(environment: HostedHarnessJob) -> Any:
     """The one offer a reconcile may raise. At most one environment nudge is pending,
     and a pending default-move card wins: the raise holds an offer behind it. Else
     the candidate is the newest passed version above the default that this
-    environment can pick and whose recorded activation is waiting; older ones are
+    environment can pick and whose recorded activation is waiting, or is production's
+    and left it behind; older ones are
     never offered. It is offered only if it has no environment nudge other than
     replaced ones: a skipped, open or empty (no_change) one stands. A direct offer
     holds while such an offer row stands for a newer version. Closing a pending
     default-move card schedules one reconcile; a reconcile that closes none
     schedules none."""
-    from simulate.services.harness_agent_versions import _OFFERED, lineage_version_ids
+    from simulate.services.harness_agent_versions import (
+        _LEFT_BEHIND,
+        _OFFERED,
+        lineage_version_ids,
+        production_of,
+    )
 
     default = AgentVersion._base_manager.filter(id=environment.agent_version_id).first()
     if default is None:
         return None
     waiting = ("environment_busy", "not_requested", *_OFFERED)
+    production = production_of(default.agent_definition_id)
     allowed = lineage_version_ids(environment, default.agent_definition_id)
     for runtime in (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -1441,24 +1752,24 @@ def _missed_offer(environment: HostedHarnessJob) -> Any:
         if allowed is not None and str(runtime.agent_version_id) not in allowed:
             continue
         outcome = reads._activation_outcome(runtime.preflight_report, environment.id)
-        if outcome in waiting and agent_version_pickable(
-            environment, runtime.agent_version_id
-        ):
+        left = production is not None and production.id == runtime.agent_version_id
+        if (
+            outcome in waiting or (left and outcome in _LEFT_BEHIND)
+        ) and agent_version_pickable(environment, runtime.agent_version_id):
             break
     else:
         return None
     if outcome == "environment_busy":
         # A busy environment's activation is retried, not offered.
         return None
-    offered = (
+    offered = _without_older_no(
         HarnessNudge.no_workspace_objects.filter(
             job=environment,
             target=Target.ENVIRONMENT,
             trigger_agent_version_id=runtime.agent_version_id,
-        )
-        .exclude(state=State.REPLACED)
-        .exists()
-    )
+        ).exclude(state=State.REPLACED),
+        _asked_at(environment, runtime.agent_version_id),
+    ).exists()
     return None if offered else runtime.agent_version_id
 
 
@@ -1490,6 +1801,34 @@ def _reconcile_suite(environment: HostedHarnessJob) -> None:
     )
 
 
+def _newer_asked_for(environment: HostedHarnessJob | None) -> bool:
+    """Whether the default's own card would take the place of an open offer of a newer
+    version that is production, or undo a rebuild that landed and left this default where
+    it was for changed values. A card for a moved default is not an offer."""
+    from simulate.services.harness_agent_versions import production_of
+
+    default = environment.agent_version if environment is not None else None
+    production = production_of(default.agent_definition_id) if default else None
+    if environment is None or default is None or production in (None, default):
+        return False
+    landed = getattr(environment.environment_version, "nudge", None)
+    if (
+        landed is not None
+        and (landed.summary or {}).get("agent_not_moved") == VALUES_CHANGED
+        and (landed.draft_snapshot or {}).get("answered_default_agent_id")
+        == str(default.id)
+    ):
+        return True
+    return HarnessNudge.no_workspace_objects.filter(
+        ~Q(facts__contains={"agent_default_moved": True}),
+        job=environment,
+        target=Target.ENVIRONMENT,
+        state__in=(State.PENDING, State.FAILED),
+        trigger_agent_version=production,
+        trigger_agent_version__version_number__gt=default.version_number or 0,
+    ).exists()
+
+
 def reconcile_environment_nudges(environment_id: Any) -> str:
     """Raise what busy guards, flag timing or a lost schedule skipped; the one offer
     is ``_missed_offer``'s. It schedules another reconcile only when it closes a
@@ -1497,7 +1836,8 @@ def reconcile_environment_nudges(environment_id: Any) -> str:
     environment = _head(environment_id)
     if not _raisable(environment):
         return "skipped"
-    if environment.environment_version.agent_version_id is not None:
+    built = environment.environment_version.agent_version_id
+    if built is not None and not _newer_asked_for(environment):
         raise_environment_nudge(
             environment.id, environment.agent_version_id, default_moved=True
         )
@@ -1592,6 +1932,25 @@ def _queued_behind_input(nudge: HarnessNudge) -> bool:
     )
 
 
+def _missing_values(nudge: HarnessNudge) -> list[str]:
+    """The required names, and production's own, that the version a rebuild would use
+    has no value for, read now and not as the offer was raised; none once it can't be
+    answered."""
+    from simulate.services.harness_agent_versions import (
+        _side_row,
+        production_of,
+        values_to_warn_of,
+    )
+
+    version = nudge.trigger_agent_version
+    if nudge.state not in (State.PENDING, State.FAILED) or version is None:
+        return []
+    production = production_of(version.agent_definition_id)
+    return values_to_warn_of(
+        _side_row(version.id), _side_row(production.id) if production else None
+    )
+
+
 def nudge_item(
     nudge: HarnessNudge, *, replaced_by: HarnessNudge | None = None
 ) -> dict[str, Any]:
@@ -1604,6 +1963,7 @@ def nudge_item(
         "target": nudge.target,
         "state": nudge.state,
         "facts": _public_facts(nudge.facts),
+        "missing_values": _missing_values(nudge),
         "trigger_agent_version": ref(agent=nudge.trigger_agent_version),
         "base_agent_version": ref(agent=nudge.base_agent_version),
         "base_environment_version": ref(

@@ -14,7 +14,9 @@ This module provides comprehensive OpenTelemetry instrumentation for:
 LLM instrumentation uses traceAI (https://github.com/future-agi/traceAI).
 """
 
+import re
 from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import wraps
 from typing import Any, Callable, Optional
 
@@ -171,13 +173,20 @@ def instrument_mistralai() -> bool:
 
 def instrument_litellm() -> bool:
     """Instrument LiteLLM for unified LLM provider tracing (100+ providers)."""
-    return _instrument_library(
+    instrumented = _instrument_library(
         "litellm",
         "traceai_litellm",
         "LiteLLMInstrumentor",
         use_tracer_provider=True,
         via="traceai",
     )
+    if instrumented:
+        # Older traceai-litellm stream wrappers raise IndexError on chunks
+        # with no choices (e.g. Azure's prompt-filter chunk); let those through.
+        from .traceai_litellm_compat import patch_traceai_litellm_stream_wrappers
+
+        patch_traceai_litellm_stream_wrappers()
+    return instrumented
 
 
 # =============================================================================
@@ -396,6 +405,19 @@ def instrument_all_vector_dbs() -> None:
 
 # Global tracer for custom instrumentation
 _clickhouse_tracer = None
+_suppress_clickhouse_query_span = ContextVar(
+    "suppress_clickhouse_query_span", default=False
+)
+
+
+@contextmanager
+def suppress_clickhouse_query_span():
+    """Omit synchronous query spans in this call context, not on the pooled client."""
+    token = _suppress_clickhouse_query_span.set(True)
+    try:
+        yield
+    finally:
+        _suppress_clickhouse_query_span.reset(token)
 
 
 def _get_clickhouse_tracer():
@@ -423,6 +445,8 @@ def trace_clickhouse_query(func: Callable) -> Callable:
 
     @wraps(func)
     def wrapper(*args, **kwargs):
+        if _suppress_clickhouse_query_span.get():
+            return func(*args, **kwargs)
         name, kind, attributes = _clickhouse_span_args(args, kwargs)
         with _get_clickhouse_tracer().start_as_current_span(
             name, kind=kind, attributes=attributes
@@ -1375,73 +1399,55 @@ def instrument_psycopg(
         return False
 
 
+_REDIS_KEY_WORD = re.compile(r"[A-Za-z_-]{1,32}")
+_REDIS_KEY_MAX_SEGMENTS = 4
+_REDIS_HASH_FIELD_COMMANDS = frozenset(
+    {"HGET", "HSET", "HDEL", "HEXISTS", "HINCRBY", "HINCRBYFLOAT", "HSETNX"}
+)
+
+
+def _redis_key_pattern(key: Any) -> str:
+    """
+    Low-cardinality shape of a Redis key, e.g. "usage:{id}:credits:{id}".
+
+    Splits on ":" and keeps only short plain-word segments; any other segment
+    (uuids, numbers, hashes, dates, emails) becomes "{id}". At most four
+    segments are kept, and a trailing "*" marks the rest.
+    """
+    if isinstance(key, bytes):
+        key = key.decode("utf-8", errors="replace")
+    segments = str(key).split(":")
+    shown = [
+        segment if _REDIS_KEY_WORD.fullmatch(segment) else "{id}"
+        for segment in segments[:_REDIS_KEY_MAX_SEGMENTS]
+    ]
+    if len(segments) > _REDIS_KEY_MAX_SEGMENTS:
+        shown.append("*")
+    return ":".join(shown)
+
+
 def _redis_request_hook(span, instance, args, kwargs) -> None:
     """
-    Improve Redis span naming to include command and key.
+    Record the key shape on Redis command spans.
 
-    Updates span name from generic "GET" to "GET user:session:123".
+    The span keeps the instrumentation's name, the command alone (GET, MGET,
+    HSET, ...), so span names stay bounded. Keys often embed ids, so only
+    their _redis_key_pattern() form is recorded, never the key itself.
 
-    In Redis execute_command, args structure is:
-    - args[0] = command name (GET, SET, HGET, etc.)
-    - args[1] = key (for most commands)
-    - args[2+] = additional arguments (value for SET, field for HGET, etc.)
+    In Redis execute_command, args[0] is the command and args[1] the key
+    (for most commands); HGET-style commands carry a field in args[2].
     """
     try:
-        if not span.is_recording():
+        if not span.is_recording() or len(args) < 2:
             return
 
-        if not args or len(args) < 1:
-            return
+        span.set_attribute("db.redis.key_pattern", _redis_key_pattern(args[1]))
 
-        # Extract command name from first arg
         command = args[0]
         if isinstance(command, bytes):
             command = command.decode("utf-8", errors="replace")
-        if not isinstance(command, str):
-            command = str(command)
-
-        # Extract key from second arg (if present)
-        key = None
-        if len(args) >= 2:
-            key = args[1]
-            if isinstance(key, bytes):
-                key = key.decode("utf-8", errors="replace")
-            if not isinstance(key, str):
-                key = str(key) if key is not None else None
-
-        if key:
-            # Truncate long keys for readability
-            max_key_len = 50
-            if len(key) > max_key_len:
-                key = key[:max_key_len] + "..."
-
-            # Update span name to include command and key
-            span.update_name(f"{command} {key}")
-
-            # Also set as attribute for filtering
-            span.set_attribute("db.redis.key", key)
-
-            # For hash commands, capture the field too
-            command_upper = command.upper()
-            if len(args) >= 3 and command_upper in (
-                "HGET",
-                "HSET",
-                "HDEL",
-                "HEXISTS",
-                "HINCRBY",
-                "HINCRBYFLOAT",
-                "HSETNX",
-            ):
-                field = args[2]
-                if isinstance(field, bytes):
-                    field = field.decode("utf-8", errors="replace")
-                if isinstance(field, str):
-                    span.set_attribute("db.redis.field", field)
-                    # Update name to include field
-                    span.update_name(f"{command} {key} {field}")
-        else:
-            # Commands without keys (like PING, INFO, etc.)
-            span.update_name(command)
+        if len(args) >= 3 and str(command).upper() in _REDIS_HASH_FIELD_COMMANDS:
+            span.set_attribute("db.redis.field_pattern", _redis_key_pattern(args[2]))
 
     except Exception:
         pass  # Don't fail the Redis operation if hook fails
@@ -1449,11 +1455,20 @@ def _redis_request_hook(span, instance, args, kwargs) -> None:
 
 def _redis_response_hook(span, instance, response) -> None:
     """
-    Capture Redis response metadata.
+    Capture Redis response metadata and bound pipeline span names.
     """
     try:
         if not span.is_recording():
             return
+
+        # A pipeline span is named after every queued command ("GET GET ..."),
+        # so its name grows with the pipeline's length. Name it by its distinct
+        # commands; db.redis.pipeline_length keeps the count. Commands a
+        # pipeline runs immediately (WATCH mode) have no length and keep
+        # their command name.
+        if "db.redis.pipeline_length" in (span.attributes or {}):
+            commands = sorted(set(span.name.split()))
+            span.update_name(" ".join(["PIPELINE", *commands]))
 
         # Capture response type for debugging
         if response is not None:
@@ -1477,12 +1492,10 @@ def instrument_redis() -> bool:
     - db.statement: Redis command
     - net.peer.name: Redis host
     - net.peer.port: Redis port
-    - db.redis.key: The Redis key being accessed (via hook)
+    - db.redis.key_pattern: the key's shape with ids as "{id}" (via hook)
 
-    Span names are formatted as:
-    - "GET user:session:123" (instead of just "GET")
-    - "SET cache:api:results" (instead of just "SET")
-    - "HGET user:preferences theme" (instead of just "HGET")
+    Span names are the command alone ("GET", "MGET", "HGET"); a pipeline is
+    named by its distinct commands ("PIPELINE GET SET").
 
     Returns:
         True if instrumentation succeeded

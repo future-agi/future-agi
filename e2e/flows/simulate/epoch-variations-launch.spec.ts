@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
-
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no builder and no simulation runner, so it cannot hold a
-// finished run or an epoch. Stub only those responses here, as FEED-E2E-001
+// The isolated E2E stack has no builder and no simulation runner, so it cannot
+// hold a finished run or an epoch. Stub only those responses here, as FEED-E2E-001
 // does; the routing, the drawer, the launch form, the request it sends and the
 // epoch page are the product's own. The launch flag, the variation rows, the
 // sweep and the refusals behind this are covered by
@@ -49,18 +47,20 @@ const DEFAULTS = {
 
 // What the form says for that pick: countsLine and variationsNote in
 // frontend/src/sections/simulate/environments/workspace/improvements/launchFormView.js.
-const SCENARIOS_LINE = '6 failing, and up to 18 variations of them · 6 protected';
+const SCENARIOS_LINE = '6 failing, and up to 18 variations of them · 6 must-pass';
 const VARIATIONS_NOTE =
   'An epoch needs 12 failing cases. It first writes 3 variations of each, then fixes the ones the current version also fails.';
 // The epoch page's first step for a fix that writes variations (fixRunView.js variationLines).
 const VARIATIONS_STEP_LINE = 'Writes variations of the 6 failing cases, then keeps those the current version also fails';
-const STEP_IDS = ['step-variations', 'step-reproduce', 'step-search', 'step-verify', 'step-done'];
+const STEP_IDS = ['step-variations', 'step-reproduce', 'step-diagnose', 'step-search', 'step-verify'];
 
 type Json = Record<string, unknown>;
 
 // GET /simulate/v3/test-executions/<id>/calls/: the run's execution, the part
 // the run page reads (fetchRunCalls and useRunDetail in api/simulate-environments).
-function runCalls(executionId: string): Json {
+// Fifteen calls, six of them failing; `connectedCalls` of them connected
+// (RunExecutionSerializer.connected_calls in futureagi/simulate/views/run_results_v3.py).
+function runCalls(executionId: string, connectedCalls: number): Json {
   return {
     count: 0,
     results: [],
@@ -73,10 +73,14 @@ function runCalls(executionId: string): Json {
       agent_version: 'v1',
       started_at: '2026-11-14T09:00:00Z',
       fix_run: null,
-      summary: { total: 12, outcomes: { passed: 6, failed: 6 }, pass_rate: 50 },
+      connected_calls: connectedCalls,
+      summary: { total: 15, outcomes: { passed: 9, failed: 6 }, pass_rate: 60 },
     },
   };
 }
+
+// Debug failures' reason below 15 connected calls (frontend/src/sections/test-detail/debugFailuresRule.ts).
+const TOO_FEW_CALLS = 'You need at least 15 connected calls to debug failures.';
 
 // GET/POST /simulate/test-executions/<id>/debug-analysis/: a finished diagnosis,
 // in the raw shape mapDebugAnalysis (api/simulate-environments/debugAnalysis.js) reads.
@@ -84,7 +88,7 @@ const DIAGNOSIS: Json = {
   status: 'completed',
   report: null,
   error_message: null,
-  summary: { measured_call_count: 12, broken_goal_count: 1, broken_call_count: 6, one_off_count: 0 },
+  summary: { measured_call_count: 12, broken_goal_count: 1, broken_call_count: 6 },
   goals: [
     {
       goal: 'escalated',
@@ -96,10 +100,18 @@ const DIAGNOSIS: Json = {
       unexplained_call_ids: [],
     },
   ],
-  one_offs: [],
+  one_offs: [
+    { id: 'oo-1', title: 'Omits the fare', phrase: 'omits the fare', call_ids: ['call-a', 'call-b'] },
+    { id: 'oo-2', title: 'Omits The Fare', phrase: 'Omits the fare', call_ids: ['call-c'] },
+  ],
 };
 // What the drawer reads when it opens. A finished diagnosis is read, never queued again.
 const DIAGNOSIS_ON_OPEN: Json = DIAGNOSIS;
+// The read of a run with no diagnosis yet. The run page reads it while the rule
+// blocks the button: a diagnosis already made would keep the button open.
+const NOT_DIAGNOSED: Json = {
+  status: 'not_requested', report: null, error_message: null, summary: null, goals: [], one_offs: [], findings: [],
+};
 
 // GET /simulate/api/agent-fix-runs/launch-options/: AgentFixLaunchOptionsSerializer,
 // shaped as fixtureLaunchOptions in frontend/src/api/simulate-environments/__tests__/fixtures/fixRuns.js.
@@ -123,12 +135,14 @@ function launchOptions(executionId: string): Json {
     limits: LIMITS,
     blocked: null,
     variations_blocked: null,
+    held_back_scenario_keys: null,
+    ship: { path: 'make_default', blocked: null },
   };
 }
 
 // POST /simulate/api/agent-fix-runs/ and GET .../<id>/: a queued epoch that
 // writes variations first, in AgentFixRunSerializer's read shape (the fix() fixture).
-function queuedEpoch(fixId: string, executionId: string, body: Json): Json {
+function queuedEpoch(fixId: string, executionId: string, body: Json) {
   return {
     id: fixId,
     number: 1,
@@ -179,18 +193,13 @@ function queuedEpoch(fixId: string, executionId: string, body: Json): Json {
 const endsWith = (suffix: string) => (url: URL) => url.pathname.endsWith(suffix);
 
 async function stubEpochApi(page: Page, executionId: string, fixId: string) {
-  const seen = { diagnosisPosts: 0, launchSourceRunIds: [] as string[], launchBodies: [] as Json[] };
+  const seen = {
+    connectedCalls: 14, diagnosed: false, diagnosisPosts: 0, launchSourceRunIds: [] as string[], launchBodies: [] as Json[],
+  };
   let epoch: Json | null = null;
 
-  // The real capabilities, with only fix_my_agent switched on.
-  await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    json.features = { ...json.features, fix_my_agent: { ...json.features?.fix_my_agent, allowed: true } };
-    await route.fulfill({ response, json });
-  });
   await page.route(endsWith(`/simulate/v3/test-executions/${executionId}/calls/`), (route) =>
-    route.fulfill({ json: runCalls(executionId) }),
+    route.fulfill({ json: runCalls(executionId, seen.connectedCalls) }),
   );
   // The run header's reliability read: no numbers yet, so ReliabilityHeadline
   // (runs/detail/ReliabilityHeadline.jsx) renders nothing. Unstubbed, it 404s for
@@ -198,12 +207,26 @@ async function stubEpochApi(page: Page, executionId: string, fixId: string) {
   await page.route(endsWith(`/simulate/v3/test-executions/${executionId}/reliability/`), (route) =>
     route.fulfill({ json: { pass_hat_1: null, rows: [] } }),
   );
+  // GET /simulate/test-executions/<id>/kpis/ (RunTestKPIsView kpi_data): the run
+  // page reads Debug failures' failing count from here. Unstubbed, it 404s for a
+  // run the stack does not hold, and its "Test execution not found." toast can
+  // cover the form's button. The same calls as above: six of them failing.
+  await page.route(endsWith(`/simulate/test-executions/${executionId}/kpis/`), (route) =>
+    route.fulfill({
+      json: {
+        agent_type: 'voice', total_calls: 15, completed_calls: 15, calls_attempted: 15,
+        connected_calls: seen.connectedCalls, debug_failures_connected_calls: seen.connectedCalls,
+        failing_calls: 6, calls_connected_percentage: (seen.connectedCalls / 15) * 100,
+        scenario_graphs: {},
+      },
+    }),
+  );
   await page.route(endsWith(`/simulate/test-executions/${executionId}/debug-analysis/`), (route) => {
     if (route.request().method() === 'POST') {
       seen.diagnosisPosts += 1;
       return route.fulfill({ json: DIAGNOSIS });
     }
-    return route.fulfill({ json: DIAGNOSIS_ON_OPEN });
+    return route.fulfill({ json: seen.diagnosed ? DIAGNOSIS_ON_OPEN : NOT_DIAGNOSED });
   });
   await page.route(endsWith('/simulate/api/agent-fix-runs/launch-options/'), (route) => {
     const sourceRunId = new URL(route.request().url()).searchParams.get('source_run_id') ?? '';
@@ -228,20 +251,23 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
   annotation: flowAnnotation({
     id: 'SIM-E2E-007', area: 'simulate',
     userGoal: 'A developer whose run has fewer failing cases than an epoch needs starts one that first writes variations of them, and the epoch page shows that step',
-    steps: ['open a finished run of the environment', 'open Debug failures', 'press Run Epoch',
+    steps: ['open a finished run of the environment with 14 connected calls and point at Debug failures',
+            'open it again with 15 connected calls', 'open Debug failures', 'press Run Epoch',
             'read the Scenarios row of the launch form', 'press Run Epoch in the form', 'read the epoch page'],
     browserChecks: [
-      'the Scenarios row reads "6 failing, and up to 18 variations of them · 6 protected", with the note that an epoch needs 12 failing cases and first writes 3 variations of each',
+      'at 14 connected calls Debug failures is disabled, and its tooltip reads exactly "You need at least 15 connected calls to debug failures."',
+      'the Scenarios row reads "6 failing, and up to 18 variations of them · 6 must-pass", with the note that an epoch needs 12 failing cases and first writes 3 variations of each',
       'the launch POST body is exactly the run id, the 6 failing cases, the 6 passing cases, Instructions only, no locked files, 1,500 credits, 150 minutes, 25% reply-time and cost margins and no cost limit',
       'the browser lands on the environment\'s improvements/<id> URL of the epoch the POST returned',
-      'the epoch page\'s steps are Variations, Reproduce, Search, Verify and Ready for review, and Variations reads "Writes variations of the 6 failing cases, then keeps those the current version also fails"',
+      'the epoch page\'s stages are Writing variations, Reproducing, Diagnosing, Proposing and Checking, and Writing variations reads "Writes variations of the 6 failing cases, then keeps those the current version also fails"',
+      'the Also seen list shows the two same-name one-off issues as one "Omits the fare" row with a View',
       'the drawer reads the finished diagnosis and never queues another (no POST to debug-analysis)',
+      'if too few cases fail, the ending lists the variation the epoch kept with its original case and links to the check that ran it',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
-  // 7 browser waits, each its own UI_READY: 7 × 60s = 420s, plus 60s headroom
-  // so a slow run fails on the wait that ran out.
-  test.setTimeout(480_000);
+  // Leave room for each browser step to report its own timeout.
+  test.setTimeout(660_000);
   const executionId = randomUUID();
   const fixId = `e2e-sim7-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   await testInfo.attach('seeded', {
@@ -251,6 +277,19 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
   const seen = await stubEpochApi(page, executionId, fixId);
   const runPath = `/dashboard/simulate/environments/${ENV_ID}/runs/${RUN_TEST_ID}/${executionId}`;
 
+  await test.step('ui: check 0, at 14 connected calls Debug failures is held and says why', async () => {
+    await page.goto(runPath);
+    const button = page.getByRole('button', { name: 'Debug failures' });
+    await expect(button).toBeDisabled({ timeout: UI_READY });
+    // A disabled button takes no pointer events; its wrapper carries the tooltip.
+    await button.locator('..').hover();
+    await expect(page.getByRole('tooltip')).toHaveText(TOO_FEW_CALLS, { timeout: UI_READY });
+  }, { timeout: UI_READY });
+
+  seen.connectedCalls = 15;
+  seen.diagnosed = true;
+  // The run page reads the launch options on every load; check 1 counts this load's.
+  seen.launchSourceRunIds.length = 0;
   await test.step('ui: the finished run opens with Debug failures', async () => {
     await page.goto(runPath);
     await expect(page.getByRole('button', { name: 'Debug failures' })).toBeEnabled({ timeout: UI_READY });
@@ -259,6 +298,12 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
   await test.step('ui: the diagnosis offers Run Epoch', async () => {
     await page.getByRole('button', { name: 'Debug failures' }).click();
     await expect(page.getByRole('button', { name: 'Run Epoch', exact: true })).toBeVisible({ timeout: UI_READY });
+    // The two same-name one-offs read as one plain row counting their 3 calls, with a View.
+    const fare = page.getByText('Omits the fare', { exact: true });
+    await expect(fare).toHaveCount(1);
+    const fareRow = fare.locator('..');
+    await expect(fareRow.getByText('3', { exact: true })).toBeVisible({ timeout: UI_READY });
+    await expect(fareRow.getByRole('button', { name: 'View', exact: true })).toBeVisible({ timeout: UI_READY });
   }, { timeout: UI_READY });
 
   const dialog = page.getByRole('dialog').filter({ hasText: `Run Epoch on ${AGENT_NAME}` });
@@ -306,4 +351,22 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
   await test.step('ui: check 5, the finished diagnosis was never queued again', async () => {
     expect(seen.diagnosisPosts).toBe(0);
   });
+
+  await test.step('ui: check 6, the too-few ending keeps the variation and its check run visible', async () => {
+    const queued = queuedEpoch(fixId, executionId, seen.launchBodies[0]);
+    const variation = 'refund-over-200-v1';
+    const checkId = randomUUID();
+    await page.route(endsWith(`/simulate/api/agent-fix-runs/${fixId}/`), (route) => route.fulfill({ json: {
+      ...queued, state: 'too_few_cases', stage: 'Finished', finished_at: new Date().toISOString(),
+      request: { ...queued.request, variations_pending: false, target_scenario_keys: [...FAILING, variation],
+        variation_parents: { [variation]: FAILING[0] } },
+      scenario_names: { [variation]: 'Split refund', [FAILING[0]]: 'Large refund' },
+      check_runs: [{ label: 'variations', state: 'completed', run_id: RUN_TEST_ID, test_execution_id: checkId }],
+    } }));
+    const ending = page.getByTestId('epoch-ending');
+    await expect(ending.getByRole('listitem')).toHaveText('Split refund — variation of Large refund', { timeout: UI_READY });
+    await expect(ending.getByRole('link', { name: 'Open variations run' })).toHaveAttribute(
+      'href', `/dashboard/simulate/environments/${ENV_ID}/runs/${RUN_TEST_ID}/${checkId}`,
+    );
+  }, { timeout: UI_READY });
 });

@@ -12,6 +12,15 @@ export const POLL = {
   ASYNC_JOB: { timeout: 60_000, intervals: [2000, 5000] },
 };
 
+/** fetch's error when the server closed the socket under a request (undici's
+ *  SocketError "other side closed", or a reset), as opposed to a refused
+ *  connection, a DNS failure or an HTTP error status. */
+function closedSocket(err: unknown): boolean {
+  if (!(err instanceof TypeError)) return false;
+  const code = (err as { cause?: { code?: unknown } }).cause?.code;
+  return code === 'UND_ERR_SOCKET' || code === 'ECONNRESET';
+}
+
 export class StateProbe {
   private pool: pg.Pool;
 
@@ -38,8 +47,21 @@ export class StateProbe {
     url.searchParams.set('database', database);
     url.searchParams.set('default_format', 'JSONEachRow');
     for (const [k, v] of Object.entries(params)) url.searchParams.set(`param_${k}`, String(v));
-    const res = await fetch(url, { method: 'POST', body: query,
-      headers: { 'X-ClickHouse-User': 'default', 'X-ClickHouse-Key': this.cfg.chPassword } });
+    // `connection: close` gives every read its own connection. Otherwise fetch
+    // reuses a pooled keep-alive socket that ClickHouse may have closed while a
+    // poll waited, and the read fails with "fetch failed: other side closed".
+    const init = { method: 'POST', body: query,
+      headers: { 'X-ClickHouse-User': 'default', 'X-ClickHouse-Key': this.cfg.chPassword,
+        connection: 'close' } };
+    let res: Response;
+    try {
+      res = await fetch(url, init);
+    } catch (err) {
+      // These are reads (SELECT), so sending one again is safe. Retry once, and
+      // only when the socket closed under the request; anything else stands.
+      if (!closedSocket(err)) throw err;
+      res = await fetch(url, init);
+    }
     if (!res.ok) throw new Error(`CH ${res.status}: ${await res.text()}`);
     const text = (await res.text()).trim();
     return text ? text.split('\n').map(line => JSON.parse(line) as T) : [];

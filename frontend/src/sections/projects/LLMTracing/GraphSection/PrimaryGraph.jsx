@@ -25,6 +25,8 @@ import {
   Box,
   Button,
   ButtonBase,
+  FormControlLabel,
+  Switch,
   InputAdornment,
   MenuItem,
   Popover,
@@ -43,8 +45,10 @@ import {
   PROPERTY_CATALOG_REQUEST_TIMEOUT_MS,
   usePropertyCatalog,
 } from "src/hooks/useDashboards";
-import { format } from "date-fns";
+import { isValid, parseISO } from "date-fns";
 import _ from "lodash";
+import SkillVersionGraph, { skillVersionSeries } from "./SkillVersionGraph";
+import { hasSkillFilter, OBSERVE_SKILL_COPY } from "../skillFilters";
 import GraphSkeleton from "./GraphSkeleton";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
 import { observePresetDateFilter } from "../../timeWindowPresets";
@@ -118,6 +122,19 @@ const EXCLUDED = new Set([
 ]);
 
 const CHART_HEIGHT = 140;
+
+// Legacy graph routes return UTC buckets without an offset. Give parseISO a
+// zone before parsing, so neither calendar dates nor clock times become local.
+function parseBucketDate(timestamp) {
+  if (typeof timestamp !== "string") return new Date(timestamp);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(timestamp)) {
+    return parseISO(`${timestamp}T00:00:00Z`);
+  }
+  if (/[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(timestamp)) {
+    return parseISO(`${timestamp}Z`);
+  }
+  return parseISO(timestamp);
+}
 
 const graphMetricIdentity = (metric) =>
   metric?.propertyId || metric?.property_id || metric?.id || "";
@@ -353,6 +370,7 @@ const PrimaryGraph = ({
   onFilterToggle,
   // Optional: override the graph API endpoint (for sessions/users graphs)
   graphEndpoint,
+  allowSkillSplit = false,
   // Optional: override the default metric (e.g. "session_count" for sessions)
   defaultMetric,
   // Optional: static metric options (instead of fetching from dashboard API)
@@ -520,6 +538,12 @@ const PrimaryGraph = ({
     [filters, extraFilters, metricFilters, dateFilter, hasEvalFilter],
   );
 
+  const [splitRequested, setSplitRequested] = useState(false);
+  const splitAvailable = allowSkillSplit && hasSkillFilter(combinedFilters) &&
+    (!metricDef.apiType || metricDef.apiType === "SYSTEM_METRIC") &&
+    ["latency", "cost", "tokens", "total_tokens", "traffic", "error_rate"].includes(metricDef.id);
+  const splitEnabled = splitAvailable && splitRequested;
+
   // Fetch graph data
   const apiEndpoint = graphEndpoint || endpoints.project.getTraceGraphData();
   const forceRefreshRef = useRef(false);
@@ -626,6 +650,7 @@ const PrimaryGraph = ({
       graphTransportSource,
       observeType,
       excludeSimulationCalls,
+      ...(splitEnabled ? ["skill_version"] : []),
     ],
     queryFn: async ({ queryKey, signal }) => {
       const refresh = forceRefreshRef.current;
@@ -640,6 +665,7 @@ const PrimaryGraph = ({
               apiEndpoint,
               {
                 interval: selectedInterval,
+                ...(splitEnabled ? { split_by: "skill_version" } : {}),
                 filters: toBackendFilters(combinedFilters),
                 property: "average",
                 req_data_config: {
@@ -733,9 +759,11 @@ const PrimaryGraph = ({
         selectedInterval,
         combinedFilters,
         apiEndpoint,
+        splitEnabled,
       ]),
     [
       apiEndpoint,
+      splitEnabled,
       combinedFilters,
       effectiveObserveId,
       selectedInterval,
@@ -915,14 +943,16 @@ const PrimaryGraph = ({
 
     for (const item of items) {
       if (item.timestamp == null) continue;
-      const ts = item.timestamp.replace(/\+00:00$/, "");
+      const date = parseBucketDate(item.timestamp);
+      if (!isValid(date)) continue;
+      const ts = date.getTime();
       mData.push({
-        x: new Date(ts).getTime(),
+        x: ts,
         y: isIncompleteCost(item.cost_coverage) || item.value == null ? null : Number(item.value),
         cost_coverage: item.cost_coverage,
       });
       tData.push({
-        x: new Date(ts).getTime(),
+        x: ts,
         y: item.primary_traffic == null ? null : Number(item.primary_traffic),
       });
     }
@@ -977,11 +1007,13 @@ const PrimaryGraph = ({
   // Drag-to-zoom → apply as date filter
   const handleZoomed = useCallback(
     (_, { xaxis }) => {
-      if (!setDateFilter || !xaxis?.min || !xaxis?.max) return;
+      if (!setDateFilter || !Number.isFinite(xaxis?.min) || !Number.isFinite(xaxis?.max)) {
+        return;
+      }
       setDateFilter({
         dateFilter: [
-          format(new Date(xaxis.min), "yyyy-MM-dd HH:mm:ss"),
-          format(new Date(xaxis.max), "yyyy-MM-dd HH:mm:ss"),
+          new Date(xaxis.min).toISOString(),
+          new Date(xaxis.max).toISOString(),
         ],
         dateOption: "Custom",
       });
@@ -1094,7 +1126,7 @@ const PrimaryGraph = ({
         shared: true,
         intersect: false,
         theme: theme.palette.mode,
-        x: { format: "dd MMM yyyy" },
+        x: { format: "dd MMM yyyy HH:mm" },
         y: {
           formatter: (v, { seriesIndex, dataPointIndex }) => {
             const coverage = metricData[dataPointIndex]?.cost_coverage;
@@ -1147,6 +1179,8 @@ const PrimaryGraph = ({
             {graphLabel}
           </Typography>
 
+          {splitAvailable && <FormControlLabel label={OBSERVE_SKILL_COPY.splitBySkillVersion}
+            control={<Switch size="small" checked={splitEnabled} onChange={(event) => setSplitRequested(event.target.checked)} />} />}
           {/* Metric picker trigger */}
           <ButtonBase
             data-testid="graph-metric-picker-trigger"
@@ -1470,7 +1504,9 @@ const PrimaryGraph = ({
         >
           <GraphSkeleton />
         </Box>
-      ) : hasData ? (
+      ) : splitEnabled && skillVersionSeries(displayGraphData).length ? (
+        <SkillVersionGraph result={displayGraphData} />
+      ) : !splitEnabled && hasData ? (
         <Box sx={{ mx: -0.5 }}>
           <ReactApexChart
             options={chartOptions}
@@ -1508,6 +1544,7 @@ PrimaryGraph.propTypes = {
   lineColorOverride: PropTypes.string,
   barColorOverride: PropTypes.string,
   graphLabel: PropTypes.string,
+  allowSkillSplit: PropTypes.bool,
   showDateFilter: PropTypes.bool,
   observeIdOverride: PropTypes.string,
   hasActiveFilter: PropTypes.bool,

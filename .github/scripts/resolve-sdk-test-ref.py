@@ -23,6 +23,10 @@ REQUIRED_PATHS = (
     "typescript/futureagi/src/platform/__tests__/live.test.ts",
 )
 PACKAGE_JSON = "typescript/futureagi/package.json"
+# release-please uses this head in every repository, so the SDK has its own,
+# unrelated pending release branch of the same name.
+RELEASE_HEAD = re.compile(r"release-please--\S+")
+POINTER = re.compile(r"release/dev-[0-9a-f]{9}")
 Mode = Literal["named", "explicit", "pinned"]
 Probe = Callable[[str, Mode], tuple[str, list[str]] | None]
 
@@ -57,12 +61,27 @@ def validate_ref(ref: str) -> None:
         raise InvalidRefError("Invalid SDK ref spelling")
 
 
-def choose_ref(explicit: str, head: str, base: str, probe: Probe) -> tuple[str, str]:
+def automatic_candidates(head: str, base: str, pointer: str) -> list[tuple[str, Mode]]:
+    """A release-please branch name is never a candidate, as head or base: the SDK
+    has its own branch of that name. A release-please pull request into main pairs
+    only with the release pointer of main's tip, held to the explicit rules (it
+    must exist and carry the harness; no fallback)."""
+    if pointer and not POINTER.fullmatch(pointer):
+        raise ResolutionError("Invalid release pointer")
+    if RELEASE_HEAD.fullmatch(head or "") and base == "main":
+        if not pointer:
+            raise ResolutionError("A release-please pull request into main needs the release pointer of main's tip")
+        return [(pointer, "explicit")]
+    if pointer:
+        raise ResolutionError("A release pointer applies only to a release-please pull request into main")
+    named = [ref for ref in (head, base, "dev", "main") if ref and not RELEASE_HEAD.fullmatch(ref)]
+    return [(ref, "named") for ref in named] + [(BOOTSTRAP_REF, "pinned")]
+
+
+def choose_ref(explicit: str, head: str, base: str, probe: Probe, pointer: str = "") -> tuple[str, str]:
     """Explicit requests fail closed; automatic refs must contain the harness."""
     candidates: list[tuple[str, Mode]] = (
-        [(explicit, "explicit")] if explicit else
-        [(ref, "named") for ref in (head, base, "dev", "main") if ref]
-        + [(BOOTSTRAP_REF, "pinned")]
+        [(explicit, "explicit")] if explicit else automatic_candidates(head, base, pointer)
     )
     for candidate, mode in dict.fromkeys(candidates):
         try:
@@ -73,8 +92,8 @@ def choose_ref(explicit: str, head: str, base: str, probe: Probe) -> tuple[str, 
             raise
         result = probe(candidate, mode)  # Transport errors must not become a fallback.
         if result is None:
-            if explicit:
-                raise ResolutionError("Requested SDK ref does not exist")
+            if mode == "explicit":
+                raise ResolutionError(f"Requested SDK ref {candidate} does not exist")
             continue
         sha, missing = result
         if not re.fullmatch(r"[0-9a-f]{40}", sha):
@@ -82,7 +101,7 @@ def choose_ref(explicit: str, head: str, base: str, probe: Probe) -> tuple[str, 
         if mode == "pinned" and sha != candidate:
             raise ResolutionError("Pinned SDK harness identity mismatch")
         if missing:
-            if explicit:
+            if mode == "explicit":
                 raise ResolutionError("Requested SDK ref lacks required live-test files or script")
             print(f"SDK ref {candidate} lacks the live-test harness; checking next candidate")
             continue
@@ -173,6 +192,7 @@ def main() -> int:
                 head,
                 base,
                 GitProbe(Path(directory)),
+                os.environ.get("RELEASE_POINTER", ""),
             )
         output = os.environ.get("GITHUB_OUTPUT")
         if not output:
