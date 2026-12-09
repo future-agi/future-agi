@@ -101196,11 +101196,16 @@ export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
  */
 
 export const simulateApiRlV1RunsCreateBodyTrialsDefault = 1;
+export const simulateApiRlV1RunsCreateBodyTrialsMax = 20;
 
 export const SimulateApiRlV1RunsCreateBody = zod.object({
   env_name: zod.string().optional(),
   task_specs: zod.array(zod.string().min(1)).optional(),
-  trials: zod.number().default(simulateApiRlV1RunsCreateBodyTrialsDefault),
+  trials: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlV1RunsCreateBodyTrialsMax)
+    .default(simulateApiRlV1RunsCreateBodyTrialsDefault),
   policy: zod.object({
     base_url: zod.string().min(1),
     api_key: zod.string().min(1),
