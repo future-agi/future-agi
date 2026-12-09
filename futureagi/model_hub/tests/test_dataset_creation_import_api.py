@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.validators import FileExtensionValidator
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -254,6 +255,54 @@ def test_create_dataset_from_local_file_sets_workspace_and_progress_scope(
     )
     assert progress_response.status_code == status.HTTP_200_OK
     assert progress_response.json()["result"]["processing_status"] == "queued"
+
+
+@pytest.mark.django_db
+def test_local_file_django_validation_error_returns_bad_request(
+    auth_client, workspace, monkeypatch
+):
+    validate_extension = FileExtensionValidator(["csv"], message="Upload a CSV file.")
+    monkeypatch.setattr(
+        "model_hub.validators.dataset_validators.validate_file_size", validate_extension
+    )
+    usage_calls = _patch_usage(monkeypatch, file_upload.__name__)
+
+    response = auth_client.post(
+        "/model-hub/develops/create-dataset-from-local-file/",
+        {"file": _csv_file(name="rows.txt"), "model_type": "GenerativeLLM"},
+        format="multipart",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["message"] == "Upload a CSV file."
+    assert usage_calls == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("fields", "error_field"),
+    [
+        ({"model_type": "unsupported"}, "model_type"),
+        ({}, "model_type"),
+        ({"model_type": "GenerativeLLM", "source": "unsupported"}, "source"),
+        ({"model_type": "GenerativeLLM", "new_dataset_name": "x" * 2001}, "name"),
+    ],
+    ids=["model-choice", "missing-model", "source-choice", "name-length"],
+)
+def test_local_file_invalid_dataset_fields_do_not_charge(
+    auth_client, workspace, monkeypatch, fields, error_field
+):
+    usage_calls = _patch_usage(monkeypatch, file_upload.__name__)
+
+    response = auth_client.post(
+        "/model-hub/develops/create-dataset-from-local-file/",
+        {"file": _csv_file(), **fields},
+        format="multipart",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["details"][error_field]
+    assert usage_calls == []
 
 
 @pytest.mark.django_db
