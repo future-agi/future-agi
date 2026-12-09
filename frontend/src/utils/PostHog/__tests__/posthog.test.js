@@ -254,3 +254,67 @@ describe("PostHog organization flags at sign-in", () => {
     expect(mocks.posthog.reset).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("PostHog shared-link token", () => {
+  const TOKEN = "synthetic-share-token-9f3c";
+  const beforeSend = async () => {
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    return mocks.posthog.init.mock.calls[0][1].before_send;
+  };
+
+  it("replaces the token in every value an event carries", async () => {
+    const send = await beforeSend();
+    const page = `https://app.example.test/shared/${TOKEN}?view=trace#span`;
+    const event = {
+      event: "$pageview",
+      properties: {
+        $current_url: page,
+        $pathname: `/shared/${TOKEN}`,
+        $referrer: page,
+        $elements_chain: `a:attr__href="/shared/${TOKEN}"`,
+        $set_once: { $initial_current_url: page },
+        nested: [{ link: `/SHARED/${TOKEN}/details` }],
+        count: 3,
+      },
+      $set: { $current_url: page },
+    };
+
+    const sent = send(event);
+
+    expect(JSON.stringify(sent)).not.toContain(TOKEN);
+    expect(sent.properties.$pathname).toBe("/shared/[shared-link]");
+    expect(sent.properties.$current_url).toBe(
+      "https://app.example.test/shared/[shared-link]?view=trace#span",
+    );
+    expect(sent.properties.count).toBe(3);
+    expect(sent.event).toBe("$pageview");
+  });
+
+  it("leaves events without a shared-link path as they were", async () => {
+    const send = await beforeSend();
+    const event = {
+      event: "$pageview",
+      properties: {
+        $current_url: "https://app.example.test/dashboard/develop",
+      },
+    };
+
+    expect(send(event)).toEqual(event);
+    expect(send(null)).toBeNull();
+  });
+
+  it("passes the event's timestamp on unchanged", async () => {
+    const send = await beforeSend();
+    const timestamp = new Date("2026-12-09T12:00:00Z");
+
+    const sent = send({
+      event: "$pageview",
+      timestamp,
+      properties: { $pathname: `/shared/${TOKEN}` },
+    });
+
+    expect(sent.timestamp).toBe(timestamp);
+    expect(sent.properties.$pathname).toBe("/shared/[shared-link]");
+  });
+});

@@ -27,6 +27,48 @@ const recordingEnabledByConfig = () => CURRENT_ENVIRONMENT !== "local";
 let initialized = false;
 let replayBlocked = false;
 
+// A shared-link page's path names its share token (/shared/:token). Events
+// keep the path but never the token: every text value an event carries (page
+// and referrer URLs, person properties, the autocapture element chain) has the
+// segment after /shared/ replaced before it is sent.
+const SHARED_TOKEN_SEGMENT = /(\/shared\/)[^/?#\s"'&]+/gi;
+const SHARED_TOKEN_PLACEHOLDER = "$1[shared-link]";
+// Deep enough for $set and $set_once inside properties, and for lists of them.
+const MAX_REDACTION_DEPTH = 6;
+
+const redactSharedTokens = (value, depth = 0) => {
+  if (typeof value === "string") {
+    return value.replace(SHARED_TOKEN_SEGMENT, SHARED_TOKEN_PLACEHOLDER);
+  }
+  if (
+    depth >= MAX_REDACTION_DEPTH ||
+    value === null ||
+    typeof value !== "object"
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSharedTokens(item, depth + 1));
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    // A Date (the event's timestamp) or another class instance holds no
+    // page path and is passed on as it is.
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      redactSharedTokens(item, depth + 1),
+    ]),
+  );
+};
+
+export const withoutSharedTokens = (event) => {
+  if (!event || typeof event !== "object") return event;
+  return redactSharedTokens(event);
+};
+
 export const syncPostHogReplay = (pathname) => {
   // Once a one-time link page was shown, stay off until the next page load.
   // The path is noted here too (repeat calls are harmless), before any early
@@ -105,6 +147,8 @@ export const initPostHog = () => {
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
       respect_dnt: CURRENT_ENVIRONMENT === "production",
+      // Every event leaves with any share token in its values replaced.
+      before_send: withoutSharedTokens,
     });
     initialized = true;
     logger.debug("PostHog initialized successfully");
