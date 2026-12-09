@@ -100,6 +100,22 @@ KEY_PATH_BATCH_ROWS: int = 1000
 # A per-query memory limit the evidence statement over a large trace exceeds.
 TRIP_MEMORY_BYTES: int = 1024 * 1024
 QUERY_MEMORY_PHRASE = "Memory limit (for query) exceeded"
+# Fixed wordings ClickHouse versions use for a memory limit; each is recorded as
+# found or not, never the message.
+Q2_CANDIDATE_PHRASES = {
+    "for_query": "(for query)",
+    "query_memory_limit": "Query memory limit exceeded",
+    "query_memory_limit_lower": "query memory limit exceeded",
+    "memory_limit_total": "(total)",
+    "total_memory_limit": "total memory limit exceeded",
+    "max_memory_usage": "max_memory_usage",
+    "memory_limit_exceeded_code": "MEMORY_LIMIT_EXCEEDED",
+    "memory_limit_word": "Memory limit",
+    "memory_limit_word_lower": "memory limit",
+    "overcommit": "OvercommitTracker",
+    "for_user": "(for user)",
+    "would_use": "would use",
+}
 LINK_KEY = SIMULATOR_CALL_EXECUTION_KEYS[0]
 STRICT_REASONS = (
     STRICT_OVER_BOUND,
@@ -1252,6 +1268,7 @@ def test_a_statement_over_its_own_memory_limit_is_recorded_with_its_code(
     )
     m.driver.sent.clear()
     tripped = code = phrase = overrun = 0
+    candidates = {name: 0 for name in Q2_CANDIDATE_PHRASES}
     try:
         simulation_recordings.evidence_execute(
             evidence_statement(simulation_recordings.EVIDENCE_CAP),
@@ -1262,11 +1279,17 @@ def test_a_statement_over_its_own_memory_limit_is_recorded_with_its_code(
     except ServerException as exc:
         tripped = 1
         code = int(exc.code)
-        phrase = int(QUERY_MEMORY_PHRASE in str(exc))
+        text = str(exc)
+        phrase = int(QUERY_MEMORY_PHRASE in text)
         overrun = int(is_cap_overrun(exc))
+        for name, fixed in Q2_CANDIDATE_PHRASES.items():
+            candidates[name] = int(fixed in text)
     m.record("q2_memory_limit::tripped", tripped)
     m.record("q2_memory_limit::error_code", code)
     m.record("q2_memory_limit::query_limit_phrase", phrase)
     m.record("q2_memory_limit::is_cap_overrun", overrun)
+    for name, found in candidates.items():
+        # Whether a fixed wording appears; never the message itself.
+        m.record(f"q2_memory_limit::phrase::{name}", found)
     m.record_statements("q2_memory_limit")
     assert m.unlogged == 0, "a statement has no query log row"
