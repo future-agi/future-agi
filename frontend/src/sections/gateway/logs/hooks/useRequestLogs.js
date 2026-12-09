@@ -23,6 +23,7 @@ const FILTER_KEY_MAP = {
   userId: "user_id",
   sessionId: "session_id",
   apiKeyId: "api_key_id",
+  accountPoolId: "account_pool_id",
   fallbackUsed: "fallback_used",
   isStream: "is_stream",
   requestId: "request_id",

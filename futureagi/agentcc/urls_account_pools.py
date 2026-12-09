@@ -8,6 +8,7 @@ without Django `APPEND_SLASH` failures.
 
 from django.urls import re_path
 
+from agentcc.views.account_pool_analytics import AccountPoolsAnalyticsView
 from agentcc.views.account_pools import (
     AccountPoolsCollectionView,
     AccountPoolsDetailView,
@@ -27,6 +28,11 @@ urlpatterns = [
         r"^account-pools/?$",
         AccountPoolsCollectionView.as_view(),
         name="agentcc-account-pools-list",
+    ),
+    re_path(
+        r"^account-pools/analytics/?$",
+        AccountPoolsAnalyticsView.as_view(),
+        name="agentcc-account-pools-analytics",
     ),
     re_path(
         r"^account-pools/models/?$",

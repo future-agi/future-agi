@@ -98,6 +98,7 @@ const LABELS = {
   userId: "User",
   sessionId: "Session",
   apiKeyId: "API key",
+  accountPoolId: "Connected account",
   requestId: "Request",
   gatewayId: "Gateway",
   billingMode: BILLING_MODE_LABEL,
@@ -135,6 +136,7 @@ const VALUE_LABELS = {
 // single id sits behind the chip's Copy reference action.
 const ID_NOUNS = {
   apiKeyId: ["this key", "keys", "key"],
+  accountPoolId: ["this account", "accounts", "account"],
   requestId: ["this request", "requests", "request"],
   gatewayId: ["this gateway", "gateways", "gateway"],
   runId: ["this run", "runs", "run"],

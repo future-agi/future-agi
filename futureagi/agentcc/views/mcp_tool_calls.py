@@ -68,7 +68,9 @@ class _MCPToolCallView(APIView):
             "run_id": "agent_run_id",
             "agent_id": "agent_id",
             "api_key_id": "api_key_id",
+            "user_id": "user_id",
             "server_id": "server_id",
+            "connector_id": "server_id",
             "tool": "tool",
             "outcome": "outcome",
         }

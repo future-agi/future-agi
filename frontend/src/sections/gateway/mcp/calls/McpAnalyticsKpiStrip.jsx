@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
-import { formatCompactNumber, formatCurrencyUsd } from "./mcpAnalyticsData";
+import { formatCompactNumber } from "./mcpAnalyticsData";
 
 function KpiTile({ label, value, detail, testId }) {
   return (
@@ -11,13 +11,13 @@ function KpiTile({ label, value, detail, testId }) {
       data-testid={testId}
       sx={{
         p: 2,
-        borderRadius: 1.5,
+        borderRadius: 1,
         border: "1px solid",
         borderColor: "divider",
         bgcolor: "background.paper",
         display: "flex",
         flexDirection: "column",
-        gap: 0.65,
+        gap: 0.5,
         minWidth: 0,
       }}
     >
@@ -27,7 +27,7 @@ function KpiTile({ label, value, detail, testId }) {
       <Typography
         variant="h5"
         color="text.primary"
-        fontWeight={700}
+        fontWeight={600}
         sx={{ fontVariantNumeric: "tabular-nums", lineHeight: 1.2 }}
       >
         {value}
@@ -53,13 +53,13 @@ KpiTile.propTypes = {
 export default function McpAnalyticsKpiStrip({ summary }) {
   const totalCalls = summary?.total_calls ?? 0;
   const successRate = summary?.success_rate ?? 0;
-  const errorCount = summary?.error_count ?? 0;
+  const errorCount = summary?.errors ?? summary?.error_count ?? 0;
   const guardrailBlocks = summary?.guardrail_blocks ?? 0;
   const p50 = summary?.p50_latency_ms ?? 0;
   const p95 = summary?.p95_latency_ms ?? 0;
-  const estimatedSpend = summary?.estimated_spend_usd ?? 0;
-  const byoCalls = summary?.byo_calls ?? 0;
-  const managedCalls = summary?.managed_oauth_calls ?? 0;
+  const uniqueUsers = summary?.unique_users ?? 0;
+  const uniqueKeys = summary?.unique_api_keys ?? 0;
+  const activeConnectors = summary?.active_connectors ?? 0;
 
   return (
     <Box
@@ -69,7 +69,7 @@ export default function McpAnalyticsKpiStrip({ summary }) {
         gridTemplateColumns: {
           xs: "1fr",
           sm: "repeat(2, minmax(0, 1fr))",
-          lg: "repeat(4, minmax(0, 1fr))",
+          lg: "repeat(5, minmax(0, 1fr))",
         },
         gap: 1.5,
         minWidth: 0,
@@ -77,27 +77,33 @@ export default function McpAnalyticsKpiStrip({ summary }) {
     >
       <KpiTile
         testId="mcp-kpi-total-calls"
-        label="Total Tool Calls"
+        label="Total Calls"
         value={formatCompactNumber(totalCalls)}
-        detail={`${formatCompactNumber(byoCalls)} BYO · ${formatCompactNumber(managedCalls)} Managed OAuth`}
+        detail={`${activeConnectors.toLocaleString()} active ${activeConnectors === 1 ? "connector" : "connectors"}`}
       />
       <KpiTile
         testId="mcp-kpi-success-rate"
         label="Success Rate"
         value={`${Number(successRate).toFixed(1)}%`}
-        detail={`${errorCount.toLocaleString()} errors · ${guardrailBlocks.toLocaleString()} guardrail blocks`}
+        detail={`${errorCount.toLocaleString()} errors`}
       />
       <KpiTile
         testId="mcp-kpi-latency"
-        label="p50 / p95 Latency"
-        value={`${p50} ms / ${p95} ms`}
-        detail="Zero-LLM dynamic router · < 4 ms overhead"
+        label="p50 Latency"
+        value={`${Math.round(Number(p50))} ms`}
+        detail={p95 > 0 ? `p95: ${Math.round(Number(p95))} ms` : "Median tool execution latency"}
       />
       <KpiTile
-        testId="mcp-kpi-spend"
-        label="Estimated MCP Spend"
-        value={formatCurrencyUsd(estimatedSpend)}
-        detail="$0.24/1K BYO · $1.50/1K Managed OAuth · 100K free"
+        testId="mcp-kpi-guardrails"
+        label="Guardrail Blocks"
+        value={guardrailBlocks.toLocaleString()}
+        detail="Blocked by policy or approval gate"
+      />
+      <KpiTile
+        testId="mcp-kpi-actors"
+        label="Unique Users & API Keys"
+        value={`${uniqueUsers.toLocaleString()} users · ${uniqueKeys.toLocaleString()} keys`}
+        detail="Attributed callers in window"
       />
     </Box>
   );
@@ -108,11 +114,12 @@ McpAnalyticsKpiStrip.propTypes = {
     total_calls: PropTypes.number,
     success_rate: PropTypes.number,
     error_count: PropTypes.number,
+    errors: PropTypes.number,
     guardrail_blocks: PropTypes.number,
     p50_latency_ms: PropTypes.number,
     p95_latency_ms: PropTypes.number,
-    estimated_spend_usd: PropTypes.number,
-    byo_calls: PropTypes.number,
-    managed_oauth_calls: PropTypes.number,
+    unique_users: PropTypes.number,
+    unique_api_keys: PropTypes.number,
+    active_connectors: PropTypes.number,
   }),
 };

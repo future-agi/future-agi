@@ -261,7 +261,11 @@ ClientConnectDialog.propTypes = {
   models: PropTypes.array,
 };
 
-export default function AccountPoolsPanel({ canEdit = true, hideHeader = false }) {
+export default function AccountPoolsPanel({
+  canEdit = true,
+  hideHeader = false,
+  onViewUsage,
+}) {
   const theme = useTheme();
   const mobile = useMediaQuery("(max-width:639.95px)");
   const [connectionTab, setConnectionTab] = useState("all");
@@ -879,6 +883,7 @@ export default function AccountPoolsPanel({ canEdit = true, hideHeader = false }
                 onTogglePause={handleTogglePause}
                 onRemove={handleRemove}
                 onTest={handleTestAccount}
+                onViewUsage={onViewUsage}
                 onRefreshOAuth={handleRefreshOAuth}
                 onReconnect={handleReconnect}
               />
@@ -913,6 +918,7 @@ export default function AccountPoolsPanel({ canEdit = true, hideHeader = false }
                     onTogglePause={handleTogglePause}
                     onRemove={handleRemove}
                     onTest={handleTestAccount}
+                    onViewUsage={onViewUsage}
                     onRefreshOAuth={handleRefreshOAuth}
                     onReconnect={handleReconnect}
                   />
@@ -961,4 +967,5 @@ export default function AccountPoolsPanel({ canEdit = true, hideHeader = false }
 AccountPoolsPanel.propTypes = {
   canEdit: PropTypes.bool,
   hideHeader: PropTypes.bool,
+  onViewUsage: PropTypes.func,
 };

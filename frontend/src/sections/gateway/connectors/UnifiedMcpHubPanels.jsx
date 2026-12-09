@@ -196,6 +196,7 @@ export default function UnifiedMcpHubPanels({
   hub,
   sub,
   onSubChange,
+  onViewCallLogs,
   gatewayId,
   mcpOff = false,
   pendingApprovals = 0,
@@ -337,7 +338,10 @@ export default function UnifiedMcpHubPanels({
           </Button>
         </Box>
         {activeSub === "analytics" ? (
-          <McpAnalyticsDashboard gatewayId={gatewayId} />
+          <McpAnalyticsDashboard
+            gatewayId={gatewayId}
+            onViewCallLogs={onViewCallLogs}
+          />
         ) : (
           <>
             <Typography variant="body2" color="text.secondary">
@@ -358,6 +362,7 @@ UnifiedMcpHubPanels.propTypes = {
   hub: PropTypes.string.isRequired,
   sub: PropTypes.string,
   onSubChange: PropTypes.func.isRequired,
+  onViewCallLogs: PropTypes.func,
   gatewayId: PropTypes.string,
   mcpOff: PropTypes.bool,
   pendingApprovals: PropTypes.number,

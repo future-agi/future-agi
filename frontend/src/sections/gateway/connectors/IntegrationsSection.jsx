@@ -620,6 +620,51 @@ export default function IntegrationsSection() {
     },
     [navigate, searchParams, location.pathname, location.hash, location.state],
   );
+
+  const openConnectorUsage = useCallback(
+    (app) => {
+      const connectorId = app?.id ? String(app.id) : "";
+      setHubState({ hub: "calls", sub: "analytics" });
+      const params = new URLSearchParams(searchParams);
+      params.delete("tab");
+      params.delete(APP_PARAM);
+      params.set("hub", "calls");
+      params.set("sub", "analytics");
+      if (connectorId) params.set("connector_id", connectorId);
+      else params.delete("connector_id");
+      params.delete("user_id");
+      params.delete("api_key_id");
+      navigate(
+        { pathname: location.pathname, search: params.toString(), hash: location.hash },
+        { replace: false, state: location.state },
+      );
+    },
+    [navigate, searchParams, location.pathname, location.hash, location.state],
+  );
+
+  const openConnectorCallLogs = useCallback(
+    ({ connectorId, userId, apiKeyId, callId } = {}) => {
+      setHubState({ hub: "calls", sub: "log" });
+      const params = new URLSearchParams(searchParams);
+      params.delete("tab");
+      params.delete(APP_PARAM);
+      params.set("hub", "calls");
+      params.set("sub", "log");
+      if (connectorId) params.set("connector_id", String(connectorId));
+      else params.delete("connector_id");
+      if (userId) params.set("user_id", String(userId));
+      else params.delete("user_id");
+      if (apiKeyId) params.set("api_key_id", String(apiKeyId));
+      else params.delete("api_key_id");
+      if (callId) params.set("call", String(callId));
+      else params.delete("call");
+      navigate(
+        { pathname: location.pathname, search: params.toString(), hash: location.hash },
+        { replace: false, state: location.state },
+      );
+    },
+    [navigate, searchParams, location.pathname, location.hash, location.state],
+  );
   const { pathname, hash, state, search, key: entryKey } = location;
   const canonical =
     pathname.replace(/\/$/, "") === paths.dashboard.gateway.integrations;
@@ -1621,6 +1666,7 @@ export default function IntegrationsSection() {
         layout={layout}
         readyLabel={hasNativeCatalog}
         onOpen={open}
+        onOpenUsage={openConnectorUsage}
       />
     );
   }
@@ -1731,6 +1777,7 @@ export default function IntegrationsSection() {
             hub={activeHub}
             sub={activeSub}
             onSubChange={(nextSub) => selectHub(activeHub, nextSub)}
+            onViewCallLogs={openConnectorCallLogs}
             gatewayId={gatewayId}
             mcpOff={mcpOff}
             pendingApprovals={pendingApprovals}
@@ -1961,6 +2008,7 @@ export default function IntegrationsSection() {
           onCategory={showCategory}
           apps={apps}
           onOpenApp={(app) => requestNavigation(() => switchApp(app))}
+          onOpenUsage={(app) => requestNavigation(() => openConnectorUsage(app))}
         />
       )}
       <DiscardConnectorDraft

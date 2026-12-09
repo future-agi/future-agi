@@ -1,7 +1,8 @@
 """MCP tool-call ingestion and explorer routes, under /agentcc/mcp/."""
 
-from django.urls import path
+from django.urls import path, re_path
 
+from agentcc.views.mcp_analytics import MCPAnalyticsView
 from agentcc.views.mcp_run_guard import (
     MCPRunGuardView,
     MCPRunResumeView,
@@ -14,6 +15,16 @@ from agentcc.views.mcp_tool_calls import (
 )
 
 urlpatterns = [
+    re_path(
+        r"^mcp/analytics/?$",
+        MCPAnalyticsView.as_view(),
+        name="agentcc-mcp-analytics",
+    ),
+    re_path(
+        r"^gateways/(?P<gateway_id>[^/]+)/mcp-analytics/?$",
+        MCPAnalyticsView.as_view(),
+        name="agentcc-gateway-mcp-analytics",
+    ),
     path(
         "mcp/runs/<path:run_id>/guard/",
         MCPRunGuardView.as_view(),

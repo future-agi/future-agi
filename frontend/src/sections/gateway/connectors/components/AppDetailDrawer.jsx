@@ -122,6 +122,8 @@ import ConnectorSnippetPanel from "./ConnectorSnippetPanel";
 import SignInAccounts from "./SignInAccounts";
 import TryTool from "./TryTool";
 import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
+import Iconify from "src/components/iconify";
 import DisconnectLosses from "./DisconnectLosses";
 import RemovalHoldNotice from "./RemovalHoldNotice";
 import {
@@ -774,6 +776,7 @@ export default function AppDetailDrawer({
   onRequestSetupExit,
   apps = [],
   onOpenApp,
+  onOpenUsage,
   catalogRead,
   ownRead,
   signInReturn,
@@ -1942,10 +1945,28 @@ export default function AppDetailDrawer({
               )}
               {(overviewStatus === APP_STATUS.CONNECTED ||
                 isAppConnected(app)) && (
-                <ConnectionScopeBadge
-                  scope={resolveConnectionScope(app)}
-                  ownerLabel={resolveOwnerLabel(app)}
-                />
+                <>
+                  <ConnectionScopeBadge
+                    scope={resolveConnectionScope(app)}
+                    ownerLabel={resolveOwnerLabel(app)}
+                  />
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    component={RouterLink}
+                    href={`${paths.dashboard.gateway.connectors}?hub=calls&sub=analytics&connector_id=${encodeURIComponent(app.id)}`}
+                    startIcon={<Iconify icon="solar:chart-2-linear" width={14} />}
+                    data-testid={`drawer-connector-usage-btn-${app.id}`}
+                    onClick={(event) => {
+                      if (onOpenUsage) {
+                        event.preventDefault();
+                        onOpenUsage(app);
+                      }
+                    }}
+                  >
+                    Usage &amp; Logs
+                  </Button>
+                </>
               )}
               {facets.map((id) => {
                 const label = categoryLabel(id);
@@ -2692,6 +2713,7 @@ AppDetailDrawer.propTypes = {
   }),
   apps: PropTypes.arrayOf(PropTypes.object),
   onOpenApp: PropTypes.func,
+  onOpenUsage: PropTypes.func,
   app: PropTypes.object,
   gatewayId: PropTypes.string,
   canConnect: PropTypes.bool,

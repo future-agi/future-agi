@@ -10,6 +10,8 @@ import TableRow from "@mui/material/TableRow";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { alpha, useTheme } from "@mui/material/styles";
+import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
 
 import {
   providerBrandAccent,
@@ -215,6 +217,7 @@ export default function AccountPoolRow({
   onTogglePause,
   onRemove,
   onTest,
+  onViewUsage,
   onRefreshOAuth,
   onReconnect,
 }) {
@@ -250,8 +253,21 @@ export default function AccountPoolRow({
     </Tooltip>
   );
 
+  const usageHref = `${paths.dashboard.gateway.accounts}?tab=usage&account_pool_id=${encodeURIComponent(account.id)}`;
+
   const actionButtons = (
     <Stack direction="row" spacing={0.75} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
+      <Button
+        size="small"
+        variant="outlined"
+        startIcon={<Iconify icon="solar:chart-2-linear" width={15} />}
+        {...(onViewUsage
+          ? { onClick: () => onViewUsage(account) }
+          : { component: "a", href: usageHref })}
+        data-testid={`pool-usage-btn-${account.id}`}
+      >
+        Usage &amp; Logs
+      </Button>
       {isOAuth && onRefreshOAuth && (
         <Button
           size="small"
@@ -388,6 +404,7 @@ AccountPoolRow.propTypes = {
   onTogglePause: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
   onTest: PropTypes.func,
+  onViewUsage: PropTypes.func,
   onRefreshOAuth: PropTypes.func,
   onReconnect: PropTypes.func,
 };

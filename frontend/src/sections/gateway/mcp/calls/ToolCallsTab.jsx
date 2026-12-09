@@ -198,7 +198,30 @@ function EnabledToolCallsTab({ gatewayId, download }) {
     ...EMPTY_FILTERS,
     serverId: searchParams.get("server") || "",
     runId: searchParams.get("run") || "",
+    connectorId: searchParams.get("connector_id") || "",
+    userId: searchParams.get("user_id") || "",
+    apiKeyId: searchParams.get("api_key_id") || "",
   }));
+  const urlConnectorId = searchParams.get("connector_id") || "";
+  const urlUserId = searchParams.get("user_id") || "";
+  const urlApiKeyId = searchParams.get("api_key_id") || "";
+  useEffect(() => {
+    setFilters((prev) => {
+      if (
+        prev.connectorId === urlConnectorId &&
+        prev.userId === urlUserId &&
+        prev.apiKeyId === urlApiKeyId
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        connectorId: urlConnectorId,
+        userId: urlUserId,
+        apiKeyId: urlApiKeyId,
+      };
+    });
+  }, [urlConnectorId, urlUserId, urlApiKeyId]);
   // One anchor for the displayed query and its export; pagination keeps it.
   const [timeAnchor, setTimeAnchor] = useState(() => new Date());
   // A link may open one stored call (?call=<id>, from an approval card).
@@ -430,6 +453,8 @@ function EnabledToolCallsTab({ gatewayId, download }) {
     "runId",
     "agentId",
     "apiKeyId",
+    "userId",
+    "connectorId",
     "billingMode",
     "minLatency",
   ].filter((key) => filters[key]).length;
@@ -578,6 +603,8 @@ function EnabledToolCallsTab({ gatewayId, download }) {
                 ["runId", "Run ID"],
                 ["agentId", "Agent ID"],
                 ["apiKeyId", "Key ID"],
+                ["userId", "User ID"],
+                ["connectorId", "Connector ID"],
               ].map(([key, label]) => (
                 <TextField
                   key={key}

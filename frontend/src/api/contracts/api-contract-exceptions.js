@@ -115,6 +115,8 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/runs/": RUNS,
   "/agentcc/runs/{run_id}/": RUNS,
   "/agentcc/gateways/{gateway_id}/mcp-analytics/": MCP_ANALYTICS,
+  "/agentcc/mcp/analytics/": MCP_ANALYTICS,
+  "/agentcc/account-pools/analytics": MCP_ANALYTICS,
   "/agentcc/connectors/apps/{app_id}/connection/": CONNECTOR_CONNECTION_SCOPE,
   "/model-hub/experiments/v2/{experiment_id}/runs/{run_id}/results/": {
     ...DSX_PROTOTYPE,

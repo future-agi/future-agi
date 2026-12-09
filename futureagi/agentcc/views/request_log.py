@@ -1,8 +1,10 @@
 from collections import defaultdict
 from datetime import UTC
+from typing import cast
 
 import structlog
 from django.contrib.postgres.aggregates import ArrayAgg
+from django.db import connection
 from django.db.models import (
     Avg,
     Count,
@@ -17,7 +19,7 @@ from django.db.models import (
     Value,
 )
 from django.db.models.functions import Coalesce
-from django.http import StreamingHttpResponse
+from django.http import QueryDict, StreamingHttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.decorators import action
@@ -45,6 +47,7 @@ from agentcc.serializers.request_log import (
     AgentccRequestVolumeSerializer,
     AgentccSessionSerializer,
 )
+from agentcc.serializers.request_queries import GatewayRequestLogStatusQuerySerializer
 from agentcc.services.analytics import (
     ChartWindowTooLarge,
     get_request_volume,
@@ -247,6 +250,17 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             tag_values[key].append(value)
         for key, values in tag_values.items():
             queryset = queryset.filter(_metadata_matches_any(key, values))
+
+        account_pool_ids = _parse_csv(params.get("account_pool_id"))
+        if account_pool_ids:
+            if connection.vendor == "postgresql":
+                queryset = queryset.filter(
+                    _metadata_matches_any("account_pool_id", account_pool_ids)
+                )
+            else:
+                queryset = queryset.filter(
+                    metadata__account_pool_id__in=account_pool_ids
+                )
 
         if self._status_codes is not None:
             queryset = queryset.filter(status_code__in=self._status_codes)

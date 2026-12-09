@@ -111,6 +111,8 @@ export const EMPTY_FILTERS = Object.freeze({
   runId: "",
   agentId: "",
   apiKeyId: "",
+  userId: "",
+  connectorId: "",
   billingMode: "",
   serverId: "",
   tool: "",
@@ -119,12 +121,14 @@ export const EMPTY_FILTERS = Object.freeze({
   range: "all",
 });
 
-/** How many of the eight filters (and the time range) are set. */
+/** How many of the filters (and the time range) are set. */
 export function activeFilterCount(filters) {
   return [
     filters.runId,
     filters.agentId,
     filters.apiKeyId,
+    filters.userId,
+    filters.connectorId,
     filters.billingMode,
     filters.serverId,
     filters.tool,
@@ -139,6 +143,8 @@ export function hasFilters(filters) {
     filters.runId ||
       filters.agentId ||
       filters.apiKeyId ||
+      filters.userId ||
+      filters.connectorId ||
       filters.billingMode ||
       filters.serverId ||
       filters.tool ||
@@ -155,6 +161,8 @@ export function toolCallParams(filters, now = new Date()) {
   if (filters.runId) params.run_id = filters.runId;
   if (filters.agentId) params.agent_id = filters.agentId;
   if (filters.apiKeyId) params.api_key_id = filters.apiKeyId;
+  if (filters.userId) params.user_id = filters.userId;
+  if (filters.connectorId) params.connector_id = filters.connectorId;
   if (filters.billingMode) params.billing_mode = filters.billingMode;
   if (filters.serverId) params.server_id = filters.serverId;
   if (filters.tool) params.tool = filters.tool;

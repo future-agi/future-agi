@@ -362,6 +362,10 @@ class AgentccRequestLogQuerySerializer(GatewayRequestLogQuerySerializer):
             "matches, and every key must match."
         ),
     )
+    account_pool_id = serializers.CharField(
+        required=False,
+        help_text="Comma-separated connected account pool ids.",
+    )
 
 
 class AgentccRequestLogExportQuerySerializer(AgentccRequestLogQuerySerializer):

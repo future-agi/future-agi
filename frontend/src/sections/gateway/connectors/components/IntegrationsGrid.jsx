@@ -16,6 +16,7 @@ import useMediaQuery from "@mui/material/useMediaQuery";
 import { alpha, useTheme } from "@mui/material/styles";
 
 import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
 
 import { GatewayGrid, GatewayStatusChip } from "../../components/frame";
 import { GatewayIcon } from "../../shell/gateway-icons";
@@ -402,7 +403,14 @@ MetaPill.propTypes = {
   dataCol: PropTypes.string,
 };
 
-function ConnectorCard({ data, action, canCustomServer, onOpen, readyLabel }) {
+function ConnectorCard({
+  data,
+  action,
+  canCustomServer,
+  onOpen,
+  onOpenUsage,
+  readyLabel,
+}) {
   const category = categoryText(data.ee_category);
   const auth = isHeld(data) ? null : authText(data);
   const toolCount = appToolCount(data);
@@ -593,41 +601,71 @@ function ConnectorCard({ data, action, canCustomServer, onOpen, readyLabel }) {
         >
           <RowStatus data={data} readyLabel={readyLabel} />
         </Box>
-        <Button
-          size="small"
-          variant={action.text === "Connect" ? "outlined" : "text"}
-          color="primary"
-          aria-label={action.label}
-          data-app-action
-          onClick={(event) => {
-            event.stopPropagation();
-            onOpen(data);
-          }}
-          endIcon={
-            action.text !== "Connect" ? (
-              <GatewayIcon name="arrowRight" size={14} aria-hidden />
-            ) : undefined
-          }
+        <Box
           sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
             flexShrink: 0,
-            whiteSpace: "nowrap",
-            "&.MuiButton-outlined": { borderColor: "border.control" },
-            // Flush with the card's content right edge and divider end.
-            "&.MuiButton-text": {
-              px: 0,
-              minWidth: 0,
-              mr: 0,
-              "& .MuiButton-endIcon": { ml: 0.5, mr: 0 },
-            },
-            "&:focus-visible, &.Mui-focusVisible": {
-              outline: "2px solid",
-              outlineColor: "border.focus",
-              outlineOffset: 2,
-            },
           }}
         >
-          {action.text}
-        </Button>
+          {(connected || isAppConnected(data)) && (
+            <Button
+              size="small"
+              variant="text"
+              color="inherit"
+              component={RouterLink}
+              href={`${paths.dashboard.gateway.connectors}?hub=calls&sub=analytics&connector_id=${encodeURIComponent(data.id)}`}
+              data-testid={`connector-usage-btn-${data.id}`}
+              aria-label={`View usage and logs for ${data.name}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (onOpenUsage) {
+                  event.preventDefault();
+                  onOpenUsage(data);
+                }
+              }}
+              sx={{ flexShrink: 0, whiteSpace: "nowrap", px: 0.5, minWidth: 0 }}
+            >
+              Usage &amp; Logs
+            </Button>
+          )}
+          <Button
+            size="small"
+            variant={action.text === "Connect" ? "outlined" : "text"}
+            color="primary"
+            aria-label={action.label}
+            data-app-action
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(data);
+            }}
+            endIcon={
+              action.text !== "Connect" ? (
+                <GatewayIcon name="arrowRight" size={14} aria-hidden />
+              ) : undefined
+            }
+            sx={{
+              flexShrink: 0,
+              whiteSpace: "nowrap",
+              "&.MuiButton-outlined": { borderColor: "border.control" },
+              // Flush with the card's content right edge and divider end.
+              "&.MuiButton-text": {
+                px: 0,
+                minWidth: 0,
+                mr: 0,
+                "& .MuiButton-endIcon": { ml: 0.5, mr: 0 },
+              },
+              "&:focus-visible, &.Mui-focusVisible": {
+                outline: "2px solid",
+                outlineColor: "border.focus",
+                outlineOffset: 2,
+              },
+            }}
+          >
+            {action.text}
+          </Button>
+        </Box>
       </Box>
     </Box>
   );
@@ -638,6 +676,7 @@ ConnectorCard.propTypes = {
   action: PropTypes.object.isRequired,
   canCustomServer: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
+  onOpenUsage: PropTypes.func,
   readyLabel: PropTypes.bool,
 };
 
@@ -1167,6 +1206,7 @@ export default function IntegrationsGrid({
   navigationRef,
   drawerOpen = false,
   onOpen,
+  onOpenUsage,
   readinessByApp,
   tierShared = false,
   layout = "list",
@@ -1365,6 +1405,7 @@ export default function IntegrationsGrid({
             action={rowAction(data, actions)}
             canCustomServer={canCustomServer}
             onOpen={openApp}
+            onOpenUsage={onOpenUsage}
             readyLabel={readyLabel}
           />
         ))}
@@ -1557,6 +1598,7 @@ IntegrationsGrid.propTypes = {
   navigationRef: PropTypes.object,
   drawerOpen: PropTypes.bool,
   onOpen: PropTypes.func.isRequired,
+  onOpenUsage: PropTypes.func,
   layout: PropTypes.oneOf(["grid", "list"]),
   readyLabel: PropTypes.bool,
 };
