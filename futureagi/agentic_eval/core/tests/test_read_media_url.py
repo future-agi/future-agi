@@ -244,11 +244,17 @@ def test_an_llm_audio_input_in_our_bucket_is_read_by_key_for_its_org(storage):
     recording is not read."""
     from agentic_eval.core.llm.llm import LLM
 
-    body = LLM._process_audio_input(SimpleNamespace(org_id=ORG), MINIO_RECORDING)
+    # The silence padding needs audio tools; the stand-in marks its output.
+    with patch(
+        "tfc.utils.storage._ensure_min_duration",
+        side_effect=lambda data, seconds: b"padded:" + data,
+    ) as pad:
+        body = LLM._process_audio_input(SimpleNamespace(org_id=ORG), MINIO_RECORDING)
+        with pytest.raises(OwnStorageAudioRefused):
+            LLM._process_audio_input(SimpleNamespace(org_id=OTHER_ORG), MINIO_RECORDING)
 
-    assert body == AUDIO
+    # Padded to the minimum length like a downloaded recording.
+    assert body == b"padded:" + AUDIO
+    pad.assert_called_once_with(AUDIO, 1.0)
     storage.client.get_object.assert_called_once_with(BUCKET, RECORDING_KEY)
-    with pytest.raises(OwnStorageAudioRefused):
-        LLM._process_audio_input(SimpleNamespace(org_id=OTHER_ORG), MINIO_RECORDING)
-    storage.client.get_object.assert_called_once()
     storage.open_pool.assert_not_called()

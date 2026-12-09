@@ -363,6 +363,35 @@ def test_the_usage_helper_reads_an_object_of_its_own_org_by_key(network):
     network.open_pool.assert_not_called()
 
 
+def test_a_dataset_audio_conversion_reads_only_its_datasets_org(network):
+    """Converting a dataset cell to audio reads a URL into our own bucket by
+    key only when the key belongs to the dataset's organization."""
+    from model_hub.views.develop_dataset import DatatypeConverter
+
+    converter = DatatypeConverter("audio", dataset_id=UPLOAD)
+    key: str = f"tempcust/{ORG}/{UPLOAD}.wav"
+
+    def cell(object_key: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            value=f"https://files.example.test/{BUCKET}/{object_key}",
+            column_metadata={},
+            dataset=SimpleNamespace(organization_id=ORG),
+        )
+
+    network.client.get_object.return_value.read.side_effect = [AUDIO, b""]
+    with (
+        patch("model_hub.views.develop_dataset.validate_file_url"),
+        patch("tfc.utils.storage.get_audio_duration", return_value=2.5),
+    ):
+        own = cell(key)
+        assert converter._convert_cell_to_audio(own) == (own.value, {})
+        with pytest.raises(ValueError, match="Failed to upload audio"):
+            converter._convert_cell_to_audio(cell(OTHER_KEY))
+    network.client.get_object.assert_called_once_with(BUCKET, key)
+    network.open_pool.assert_not_called()
+    network.client.put_object.assert_not_called()
+
+
 def test_the_usage_helper_refuses_an_upper_case_url_on_the_storage_address(network):
     """A caller value in an upper-case scheme misses process_audio's URL check
     and comes back from the upload unchanged: it is downloaded without the

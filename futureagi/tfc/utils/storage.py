@@ -1812,6 +1812,26 @@ def read_own_storage_media(url: str, organization_id: object) -> bytes:
     return _read_own_storage_object(url, UPLOAD_BUCKET_NAME)
 
 
+def read_own_storage_audio(
+    url: str,
+    organization_id: object,
+    *,
+    min_duration_seconds: float | None = 1.0,
+    pad_silence: bool = True,
+) -> bytes:
+    """Audio at a URL into the platform's own bucket as MP3 bytes, read by key
+    for ``organization_id`` (``read_own_storage_media``) and shaped the way
+    ``download_audio_from_url`` shapes a download: converted to MP3 unless the
+    key names an MP3 file, then padded with silence to
+    ``min_duration_seconds``."""
+    audio_bytes: bytes = read_own_storage_media(url, organization_id)
+    if not urlparse(url).path.lower().endswith(".mp3"):
+        audio_bytes, _ = convert_to_mp3(audio_bytes)
+    if min_duration_seconds and pad_silence:
+        audio_bytes = _ensure_min_duration(audio_bytes, float(min_duration_seconds))
+    return audio_bytes
+
+
 def _audio_bytes_from_url(
     audio_url: str,
     *,

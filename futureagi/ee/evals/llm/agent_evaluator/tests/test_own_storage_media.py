@@ -57,23 +57,45 @@ def storage(monkeypatch):
         ),
         patch("tfc.utils.storage._organization_of_call", side_effect={}.get),
         patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
+        # Stand-ins for the FFmpeg conversion and the silence padding, which
+        # need audio tools: each marks the bytes it returns.
+        patch(
+            "tfc.utils.storage.convert_to_mp3",
+            side_effect=lambda data: (b"mp3:" + data, "mp3"),
+        ) as to_mp3,
+        patch(
+            "tfc.utils.storage._ensure_min_duration",
+            side_effect=lambda data, seconds: b"padded:" + data,
+        ) as pad,
     ):
-        yield MagicMock(client=client, open_pool=open_pool)
+        yield MagicMock(client=client, open_pool=open_pool, to_mp3=to_mp3, pad=pad)
+
+
+def _protect_audio(url, organization):
+    from ee.protect.helper import ProtectHelper
+
+    messages = ProtectHelper.build_messages(
+        "toxicity", [url], ["audio"], is_flash=False, organization_id=organization
+    )
+    (audio,) = [
+        block for block in messages[0]["content"] if block["type"] == "input_audio"
+    ]
+    return audio["input_audio"]
 
 
 def test_protect_reads_the_callers_own_minio_recording_by_key(storage):
     """Protect's audio input in the platform's own bucket is read by key for
-    the caller's organization; another organization's recording is not."""
+    the caller's organization and padded like a download; another
+    organization's recording is not read."""
     from ee.protect.helper import ProtectHelper
 
-    messages = ProtectHelper.build_messages(
-        "toxicity", [RECORDING], ["audio"], is_flash=False, organization_id=ORG
-    )
+    audio = _protect_audio(RECORDING, ORG)
 
-    (audio,) = [
-        block for block in messages[0]["content"] if block["type"] == "input_audio"
-    ]
-    assert base64.b64decode(audio["input_audio"]["data"]) == AUDIO
+    # An MP3 key is not converted again; it is padded to the minimum length.
+    assert base64.b64decode(audio["data"]) == b"padded:" + AUDIO
+    assert audio["format"] == "mp3"
+    storage.to_mp3.assert_not_called()
+    storage.pad.assert_called_once_with(AUDIO, 1.0)
     storage.client.get_object.assert_called_once_with(BUCKET, RECORDING_KEY)
     with pytest.raises(OwnStorageAudioRefused):
         ProtectHelper.build_messages(
@@ -84,6 +106,19 @@ def test_protect_reads_the_callers_own_minio_recording_by_key(storage):
             organization_id=ORG,
         )
     storage.client.get_object.assert_called_once()
+    storage.open_pool.assert_not_called()
+
+
+def test_protect_converts_an_own_wav_recording_to_mp3(storage):
+    """A WAV recording read by key is converted to MP3 before it is labelled
+    as MP3, as a downloaded one is."""
+    wav = f"http://minio:9000/{BUCKET}/call-recordings/{PROJECT}/{CALL}.wav"
+
+    audio = _protect_audio(wav, ORG)
+
+    assert base64.b64decode(audio["data"]) == b"padded:mp3:" + AUDIO
+    assert audio["format"] == "mp3"
+    storage.to_mp3.assert_called_once_with(AUDIO)
     storage.open_pool.assert_not_called()
 
 

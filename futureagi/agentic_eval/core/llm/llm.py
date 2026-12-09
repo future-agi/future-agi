@@ -79,7 +79,7 @@ from tfc.telemetry import wrap_for_thread
 from tfc.utils.storage import (
     download_audio_from_url,
     names_own_storage,
-    read_own_storage_media,
+    read_own_storage_audio,
     upload_audio_to_s3,
     upload_image_to_s3,
 )
@@ -2252,7 +2252,7 @@ class LLM:
                 # Audio in the platform's own bucket is read by key for this
                 # organization; any other URL is downloaded with checks.
                 if names_own_storage(audio_input):
-                    return read_own_storage_media(audio_input, self.org_id)
+                    return read_own_storage_audio(audio_input, self.org_id)
                 audio_bytes_from_url = download_audio_from_url(audio_input)
                 return (
                     audio_bytes_from_url
