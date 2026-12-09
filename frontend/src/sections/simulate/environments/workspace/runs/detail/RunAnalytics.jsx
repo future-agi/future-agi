@@ -787,6 +787,8 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
             bgcolor: "background.paper",
             borderRadius: "8px",
             overflow: "hidden",
+            // The outer tiles' lines slide under the grid's own border instead of doubling it.
+            "& > *": { mr: "-1px", mb: "-1px" },
           }}
         >
           {headlines.map((card) => (

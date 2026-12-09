@@ -19,6 +19,8 @@ migrations read and nothing the receivers read. It is a public artifact.
 
 import argparse
 import ast
+import builtins
+import functools
 import hashlib
 import importlib.util
 import json
@@ -116,22 +118,456 @@ def key_input(path, stack):
     )
 
 
-def inputs_key(root, stack):
-    """The name a stack's saved dump is published under: its committed migrate inputs."""
+def _key_entries(root, stack, rev):
+    """A commit's migrate inputs for a stack: path -> its ls-tree entry, in order."""
     if stack not in STACKS:
         raise db_dump.DumpError(f"no E2E stack is called {stack!r}")
-    digest = hashlib.sha256(f"{VERSION}\0{stack}\0".encode())
     listing = subprocess.run(
-        ["git", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", "HEAD"],
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", rev],
         check=True,
         stdout=subprocess.PIPE,
         timeout=120,
     ).stdout
+    entries = {}
     for entry in listing.split(b"\0"):
         path = entry.partition(b"\t")[2].decode("utf-8", "surrogateescape")
         if key_input(path, stack):
-            digest.update(entry + b"\0")
+            entries[path] = entry
+    return entries
+
+
+def _entries_key(stack, entries):
+    digest = hashlib.sha256(f"{VERSION}\0{stack}\0".encode())
+    for entry in entries.values():
+        digest.update(entry + b"\0")
     return f"e2e-migrated-db-v{VERSION}-{stack}-{digest.hexdigest()[:40]}"
+
+
+def inputs_key(root, stack, rev="HEAD"):
+    """The name a stack's saved dump is published under: its committed migrate inputs."""
+    return _entries_key(stack, _key_entries(root, stack, rev))
+
+
+# On a miss, a stack's legs may restore an ancestor's saved dump and let the
+# boot's migrate apply the rest, when this commit's migrate inputs are the
+# ancestor's plus added files under migrations/, and changed settings modules
+# that build the same schema settings (SCHEMA_SETTINGS): a fresh migrate then
+# applies the same files, the dump's first. Shard 3 compares the two.
+# First-parent commits read, and distinct keys handed to the fetch, at most
+# (the backend's fetch_migrated_db.py reads as many).
+ANCESTOR_REVS = 20
+ANCESTOR_KEYS = 3
+# Both stacks' migrate imports tfc.settings.settings first: as itself, or from
+# tfc.settings.e2e (e2e/stack/backend/settings_e2e.py, a key file of its own).
+# The other settings modules it reads come from its imports. The package's
+# test, openapi and xdist_isolation modules are pytest's and the API schema's.
+SETTINGS = "futureagi/tfc/settings/"
+# What Django's migrate reads from settings: the apps and migration modules it
+# applies, the database, router and tablespaces it writes them to, and the
+# swappable user model, key type and time zone the migrations resolve.
+SCHEMA_SETTINGS = frozenset(
+    {
+        "INSTALLED_APPS",
+        "MIGRATION_MODULES",
+        "DATABASES",
+        "DATABASE_ROUTERS",
+        "DEFAULT_TABLESPACE",
+        "DEFAULT_INDEX_TABLESPACE",
+        "AUTH_USER_MODEL",
+        "DEFAULT_AUTO_FIELD",
+        "USE_TZ",
+        "TIME_ZONE",
+    }
+)
+# Methods that change a list, dict or set in place: INSTALLED_APPS.append(...).
+MUTATORS = frozenset(
+    {"append", "extend", "insert", "update", "setdefault", "pop", "popitem"}
+    | {"remove", "clear", "add", "discard", "sort", "reverse"}
+)
+# Calls that can bind any module name: globals().update(...) and the like.
+DYNAMIC = frozenset(
+    {"globals", "locals", "vars", "exec", "eval", "setattr", "__import__"}
+)
+# Handing int or str to a call changes neither.
+BUILTINS = frozenset(dir(builtins))
+# Every name of a module: a star import, a dynamic write, or a whole module.
+ALL = "*"
+SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def _path(path):
+    """A path fit for a log line; a pull request names its own files."""
+    return (
+        path
+        if re.fullmatch(r"[\w./@+-]{1,200}", path)
+        else "a path with other characters"
+    )
+
+
+def _blob(root, entry):
+    sha = entry.partition(b"\t")[0].split()[2].decode()
+    return subprocess.run(
+        ["git", "-C", str(root), "cat-file", "blob", sha],
+        check=True,
+        stdout=subprocess.PIPE,
+        timeout=60,
+    ).stdout
+
+
+def _base_name(node):
+    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Starred)):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _in_scope(node):
+    """What runs when the node runs: a def's or lambda's body only when called.
+
+    A class body runs where it stands; a def's decorators and defaults too.
+    """
+    nodes = [node]
+    for current in nodes:
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            args = current.args
+            nodes.extend([*args.defaults, *filter(None, args.kw_defaults)])
+            nodes.extend(getattr(current, "decorator_list", ()))
+        else:
+            nodes.extend(ast.iter_child_nodes(current))
+    return nodes
+
+
+def _writes(nodes):
+    """The names these nodes bind or change in place; ALL when any name can be."""
+    names = set()
+    for node in nodes:
+        if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript, ast.Starred)):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                names.add(_base_name(node))
+            if isinstance(node, ast.Attribute) and (
+                node.attr == "__dict__"
+                or (node.attr == "modules" and _base_name(node) == "sys")
+            ):
+                # sys.modules[__name__].X = ..., or a __dict__: any name.
+                names.add(ALL)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                name = alias.asname or alias.name.split(".")[0]
+                names.add(ALL if name == "*" else name)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            names.update(node.names)
+        elif isinstance(node, SCOPES[:3]):
+            names.add(node.name)
+        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping):
+            names.add(node.rest)
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in DYNAMIC:
+                names.add(ALL)
+            elif isinstance(func, ast.Attribute) and func.attr in MUTATORS:
+                names.add(_base_name(func.value))
+            # The callee may change what it is handed: validate(settings),
+            # tune(DATABASES["default"]). Not a module's attribute: os.environ.
+            for value in [*node.args, *(k.value for k in node.keywords)]:
+                while isinstance(value, (ast.Subscript, ast.Starred)):
+                    value = value.value
+                if isinstance(value, ast.Name) and value.id not in BUILTINS:
+                    names.add(value.id)
+    names.discard(None)
+    return names
+
+
+def _reads(nodes):
+    return {
+        node.id
+        for node in nodes
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+    }
+
+
+def _binds(node):
+    """Whether the node binds a name of the scope it is in (not changes one)."""
+    if isinstance(node, (ast.Name, ast.Starred)):
+        return isinstance(node.ctx, (ast.Store, ast.Del))
+    return not isinstance(node, (ast.Attribute, ast.Subscript, ast.Call))
+
+
+def _held(nodes):
+    """{name bound: names whose objects its value may be}, for each assignment.
+
+    Not a call's arguments or result, nor a module's attribute: os.environ.
+    """
+    held = {}
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            value = list(ast.walk(node.value))
+            inside = {
+                id(n)
+                for v in value
+                if isinstance(v, (ast.Call, ast.Attribute))
+                for n in ast.walk(v)
+            }
+            names = _reads(n for n in value if id(n) not in inside)
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                for name in _writes(ast.walk(target)) - {ALL}:
+                    held.setdefault(name, set()).update(names)
+    return held
+
+
+def _function(node):
+    """(module names a def, lambda or class changes when run, module names it reads).
+
+    Each scope's own arguments and bindings are its own; a class counts as if
+    each of its methods ran. A local bound to a module object changes that
+    object: x = INSTALLED_APPS; x.append(...).
+    """
+    scope = list(ast.iter_child_nodes(node))
+    for current in scope:
+        if not isinstance(current, SCOPES):
+            scope.extend(ast.iter_child_nodes(current))
+    declared = {name for n in scope if isinstance(n, ast.Global) for name in n.names}
+    own = {n.arg for n in scope if isinstance(n, ast.arg)}
+    own |= _writes(n for n in scope if _binds(n)) - {ALL}
+    own -= declared
+    writes, reads = _writes(scope) | declared, _reads(scope)
+    for nested in scope:
+        if isinstance(nested, SCOPES):
+            inner = _function(nested)
+            writes |= inner[0]
+            reads |= inner[1]
+    changed = _writes(n for n in scope if not _binds(n))
+    for name, names in _held(scope).items():
+        if name in changed & own:
+            writes |= names
+    return writes - own, reads - own
+
+
+def _settings_imports(node):
+    """(settings module, None for all of it, or (its name, the name bound)).
+
+    The module is None for an import by a name computed at run time.
+    """
+    prefix = "tfc.settings"
+    if isinstance(node, ast.Call):
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+        if name in ("import_module", "__import__"):
+            yield None, None
+        return
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            if alias.name.startswith(prefix + "."):
+                yield alias.name[len(prefix) + 1 :].split(".")[0], None
+        return
+    if not isinstance(node, ast.ImportFrom):
+        return
+    # Relative to tfc.settings (level 1) or to tfc (level 2).
+    module = {0: "", 1: prefix + ".", 2: "tfc."}.get(node.level, "-")
+    module += node.module or ""
+    if module.startswith(prefix + "."):
+        inner = module[len(prefix) + 1 :].split(".")[0]
+    elif module.rstrip(".") == prefix:
+        # `from tfc.settings import settings`: each name is a module.
+        for alias in node.names:
+            yield alias.name, None
+        return
+    else:
+        return
+    for alias in node.names:
+        bound = alias.asname or alias.name
+        yield inner, (ALL if alias.name == "*" else (alias.name, bound))
+
+
+def settings_slice(source, wanted):
+    """The part of a settings module that builds the `wanted` names (or ALL).
+
+    Returns (each top-level statement of that part, in order, as ast.dump
+    text; what it imports from other settings modules: {module: the names,
+    or ALL}). A statement is in when it binds or changes in place a wanted
+    name, an alias of one, or a name the part reads, or can bind any name (a
+    star import, globals().update(...)). A statement that reads a wanted name
+    or an alias makes an alias of each name it binds: _d = DATABASES["default"].
+    Naming a def, lambda or class changes what running it changes. Raises
+    SyntaxError, ValueError or RecursionError when the file does not parse.
+    """
+    body = ast.parse(source).body
+    runs = {}
+    for statement in body:
+        for node in _in_scope(statement):
+            if isinstance(node, SCOPES[:3]):
+                found = [(node.name, node)]
+            elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Lambda):
+                # _add = lambda: INSTALLED_APPS.append("x")
+                found = [
+                    (t.id, node.value) for t in node.targets if isinstance(t, ast.Name)
+                ]
+            else:
+                continue
+            for name, scope in found:
+                writes, reads = _function(scope)
+                old = runs.get(name, (set(), set()))
+                runs[name] = (writes | old[0], reads | old[1])
+    grew = True
+    while grew:
+        grew = False
+        for writes, reads in runs.values():
+            for name in reads & runs.keys():
+                if not runs[name][0] <= writes:
+                    writes |= runs[name][0]
+                    grew = True
+    facts = []
+    for statement in body:
+        nodes = _in_scope(statement)
+        writes, reads = _writes(nodes), _reads(nodes)
+        for node in nodes:
+            if isinstance(node, SCOPES):
+                reads |= _function(node)[1]
+        for name in reads & runs.keys():
+            writes |= runs[name][0]
+        held = set().union(*_held(nodes).values())
+        facts.append((statement, writes - {ALL}, reads, ALL in writes, held))
+    everything = wanted == ALL
+    names = set() if everything else set(wanted)
+    # Names whose objects a wanted name may be: changing one changes it.
+    aliases = set(names)
+    kept = set(range(len(facts))) if everything else set()
+    grew = True
+    while grew:
+        grew = False
+        for index, (_statement, writes, reads, any_name, held) in enumerate(facts):
+            if not (index in kept or any_name or writes & names or reads & aliases):
+                continue
+            more = set(writes) if reads & aliases else set()
+            if writes & aliases:
+                more |= held
+            if index not in kept or not (reads | more) <= names or not more <= aliases:
+                kept.add(index)
+                names |= reads | more
+                aliases |= more
+                grew = True
+    imports = {}
+    for index in sorted(kept):
+        for node in ast.walk(facts[index][0]):
+            for module, name in _settings_imports(node):
+                if name is None or name == ALL:
+                    imports[module] = ALL
+                elif imports.get(module) != ALL and (everything or name[1] in names):
+                    imports.setdefault(module, set()).add(name[0])
+    return [ast.dump(facts[index][0]) for index in sorted(kept)], imports
+
+
+@functools.lru_cache(maxsize=256)
+def _module_slice(root, entry, wanted):
+    """settings_slice of one blob; the ancestor walk meets the same ones again."""
+    return settings_slice(_blob(root, entry), wanted)
+
+
+def _settings_change(root, base, head):
+    """Why HEAD's settings modules may make another schema than base's, or None.
+
+    Follows SCHEMA_SETTINGS from tfc/settings/settings.py through the imports
+    between the settings modules, and compares the part of each module that
+    builds what is followed. The package's __init__.py counts whole.
+    """
+    wanted = {"settings": set(SCHEMA_SETTINGS), "__init__": ALL}
+    slices = {}
+    queue = list(wanted)
+    while queue:
+        name = queue.pop()
+        path = f"{SETTINGS}{name}.py"
+        if path not in base and path not in head and name == "__init__":
+            continue
+        for side, entries in (("base", base), ("head", head)):
+            if path not in entries:
+                return f"{_path(path)}, read by the settings, is not in both commits"
+            want = wanted[name]
+            try:
+                part, imports = _module_slice(
+                    str(root), entries[path], want if want == ALL else frozenset(want)
+                )
+            except (SyntaxError, ValueError, RecursionError):
+                return f"{_path(path)} does not parse"
+            slices[(name, side)] = part
+            if None in imports:
+                return f"{_path(path)} imports a module named at run time"
+            for module, names in imports.items():
+                before = wanted.get(module, set())
+                after = ALL if ALL in (before, names) else before | names
+                if module not in wanted or after != before:
+                    wanted[module] = after
+                    queue.append(module)
+    for name, want in wanted.items():
+        path = f"{SETTINGS}{name}.py"
+        if base.get(path) == head.get(path):
+            continue
+        if want == ALL or slices[(name, "base")] != slices[(name, "head")]:
+            return f"{_path(path)} changes what builds the settings migrate reads"
+    return None
+
+
+def _forward_only(root, base, head):
+    """Why HEAD's inputs are not base's plus added migrations, or None.
+
+    A changed settings module is fine when the settings the migrate reads are
+    built the same way (_settings_change).
+    """
+    settings = False
+    for path, entry in base.items():
+        if head.get(path) == entry:
+            continue
+        if path.startswith(SETTINGS) and path.endswith(".py") and path in head:
+            settings = True
+            continue
+        return f"{_path(path)} is changed or deleted"
+    for path in sorted(head.keys() - base.keys()):
+        inner = path[len(BACKEND) :].split("/")[:-1]
+        if not path.startswith(BACKEND) or "migrations" not in inner:
+            return f"{_path(path)} is added outside a migrations folder"
+        # A migration that must run before one the dump holds cannot be
+        # applied after it: Django refuses that history, and the boot fails.
+        if b"run_before" in _blob(root, head[path]):
+            return f"{_path(path)} sets run_before"
+    return _settings_change(root, base, head) if settings else None
+
+
+def ancestor_keys(root, stack, start):
+    """The keys of `start` and its first parents HEAD migrates forward from.
+
+    That is, HEAD only adds migrations to their inputs, or changes settings
+    modules but not the settings the migrate reads (_forward_only). Newest
+    first; stops at the first commit whose inputs HEAD changes in any other
+    way, and raises with that reason when no key is found. Never HEAD's
+    own key: that one already missed.
+    """
+    head = _key_entries(root, stack, "HEAD")
+    seen = {_entries_key(stack, head)}
+    revs = subprocess.run(
+        ["git", "-C", str(root), "rev-list", "--first-parent"]
+        + [f"--max-count={ANCESTOR_REVS}", start, "--"],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=60,
+    ).stdout.split()
+    keys = []
+    why = f"{len(revs)} commits read, all with this commit's own key"
+    for rev in revs:
+        entries = _key_entries(root, stack, rev)
+        changed = _forward_only(root, entries, head)
+        if changed:
+            why = f"against commit {rev[:12]}, {changed}"
+            break
+        key = _entries_key(stack, entries)
+        if key not in seen:
+            seen.add(key)
+            keys.append(key)
+            if len(keys) == ANCESTOR_KEYS:
+                break
+    if not keys:
+        raise db_dump.DumpError(f"no ancestor to migrate forward from: {why}")
+    return keys
 
 
 def recipe(key, server_version_num):
@@ -260,13 +696,13 @@ def post_migrate_receivers(root):
 
 
 def read_switch(value):
-    """(the stacks the switch names, the other names in it), each once, in order."""
+    """(the stacks and consumers the switch names, the other names), each once, in order."""
     named, unknown = [], []
     for name in (value or "").split(","):
         name = name.strip()
         if not name:
             continue
-        target = named if name in STACKS else unknown
+        target = named if name in STACKS or name in CONSUMERS else unknown
         if name not in target:
             target.append(name)
     return named, unknown
@@ -283,6 +719,15 @@ def _shown(name):
 # until the stack's start-up registers them; the product change that does it
 # deletes the bridge and this entry.
 BRIDGES = {"distributed": "temporal operator search-attribute"}
+# In this commit's restore step when its legs can restore a dump saved under
+# another key than their own, and let the boot's migrate apply the rest.
+FORWARD = "DUMP_KEY"
+# Stacks with no dump of their own that restore another stack's, and let the
+# boot's migrate apply what they add. Error Feed runs the Distributed
+# topology, image and settings; its licence adds ee.falcon_ai to
+# INSTALLED_APPS (tfc/ee_loader.py). Every leg restores; its db control job
+# compares that with a fresh migrate.
+CONSUMERS = {"error-feed": "distributed"}
 SEARCH_ATTRIBUTES = "tfc/temporal/eval_tasks/search_attributes.py"
 
 
@@ -321,15 +766,18 @@ def search_attributes(path):
     return found
 
 
-def plan(switch, totals, db, bridged=None):
+def plan(switch, totals, db, bridged=None, forward=False):
     """What each stack's legs do with the saved dump in this run.
 
-    `totals` gives each stack's leg count, `db` each stack's key and whether
-    a saved dump was found, `bridged` the stacks whose bridge (BRIDGES) is in
-    this commit's restore step. Returns (lines to print, {stack: {key, found,
-    restore}}). A stack restores only when the switch names it, a dump was
-    found, it has a zero leg and a control leg, and any bridge it needs is
-    there.
+    `totals` gives each stack's leg count, `db` each stack's key, whether a
+    saved dump was found and, for an ancestor's dump, the key it was saved
+    under (`dump`). `bridged` names the stacks whose bridge (BRIDGES) is in
+    this commit's restore step, `forward` whether that step can restore a
+    dump saved under another key (FORWARD). Returns (lines to print,
+    {name: {key, found, restore[, dump]}}), one entry per stack and per
+    consumer (CONSUMERS). A stack restores only when the switch names it, a
+    dump was found, it has a zero leg and a control leg, and any bridge it
+    needs is there; a consumer, when its source stack's dump was found.
     """
     bridged = set(bridged or ())
     named, unknown = read_switch(switch)
@@ -342,27 +790,41 @@ def plan(switch, totals, db, bridged=None):
     for name in unknown:
         lines.append(
             f"::warning title=E2E database reuse::{SWITCH} names {_shown(name)}, "
-            f"which is no E2E stack ({', '.join(STACKS)}). It is ignored."
+            f"which is no E2E stack ({', '.join([*STACKS, *CONSUMERS])}). It is ignored."
         )
     result = {}
+    cannot_forward = (
+        "migrates from zero: this commit's restore step cannot restore a dump "
+        "saved under another key"
+    )
+    no_bridge = (
+        "migrates from zero: this commit's restore step cannot add "
+        "Temporal's eval-task search attributes (migration tracer 0093)"
+    )
     for stack, total in totals.items():
         entry = db.get(stack) or {}
         found = entry.get("found") is True
+        ancestor = found and entry.get("dump", entry.get("key")) != entry.get("key")
         if stack not in named:
             restore, why = False, f"migrates from zero: {SWITCH} does not name it"
         elif not found:
             restore, why = False, "migrates from zero: no saved dump for this commit"
+        elif ancestor and not forward:
+            restore, why = False, cannot_forward
         elif stack in BRIDGES and stack not in bridged:
-            restore, why = (
-                False,
-                "migrates from zero: this commit's restore step cannot add "
-                "Temporal's eval-task search attributes (migration tracer 0093)",
-            )
+            restore, why = False, no_bridge
         elif total < CONTROL_SHARD:
             restore, why = (
                 False,
                 f"migrates from zero: {total} legs, and restoring needs a zero leg "
                 f"and a control leg (shards {ZERO_SHARD} and {CONTROL_SHARD})",
+            )
+        elif ancestor:
+            restore, why = (
+                True,
+                f"restores an ancestor's saved dump on every leg but shard "
+                f"{ZERO_SHARD} (boots from zero), and each boot migrates it "
+                f"forward; shard {CONTROL_SHARD} compares that with a fresh migrate",
             )
         else:
             restore, why = (
@@ -376,6 +838,34 @@ def plan(switch, totals, db, bridged=None):
             "found": found,
             "restore": restore,
         }
+        if ancestor:
+            result[stack]["dump"] = entry["dump"]
+    for consumer, source in CONSUMERS.items():
+        entry = result.get(source) or {}
+        found = entry.get("found") is True
+        if consumer not in named:
+            restore, why = False, f"migrates from zero: {SWITCH} does not name it"
+        elif not found:
+            restore, why = False, f"migrates from zero: no saved {source} dump"
+        elif not forward:
+            restore, why = False, cannot_forward
+        elif source in BRIDGES and source not in bridged:
+            restore, why = False, no_bridge
+        else:
+            restore, why = (
+                True,
+                f"restores the saved {source} dump on every leg, and each boot "
+                f"migrates it forward; its db control job compares that with a "
+                f"fresh migrate",
+            )
+        lines.append(f"{consumer}: {why}.")
+        result[consumer] = {
+            "key": entry.get("key", ""),
+            "found": found,
+            "restore": restore,
+        }
+        if "dump" in entry:
+            result[consumer]["dump"] = entry["dump"]
     return lines, result
 
 
@@ -504,6 +994,10 @@ def main(argv=None):
         "--restore-script",
         help="the restore step the legs run: which stacks' bridges it holds",
     )
+    sub = commands.add_parser("ancestor-keys")
+    sub.add_argument("stack")
+    sub.add_argument("start", help="the commit whose first parents are read")
+    sub.add_argument("--root", default=str(db_dump.ROOT))
     sub = commands.add_parser("search-attributes")
     sub.add_argument("file")
     args = parser.parse_args(argv)
@@ -520,7 +1014,28 @@ def main(argv=None):
         elif args.command == "summary":
             _say(summary(args.directory, args.stack, args.total))
         elif args.command == "named":
-            _say(" ".join(read_switch(args.switch)[0]))
+            # The stacks whose dumps this run fetches: a consumer's source too.
+            names = [CONSUMERS.get(name, name) for name in read_switch(args.switch)[0]]
+            _say(" ".join(dict.fromkeys(names)))
+        elif args.command == "ancestor-keys":
+            try:
+                keys = ancestor_keys(args.root, args.stack, args.start)
+            except (
+                db_dump.DumpError,
+                subprocess.CalledProcessError,
+                subprocess.TimeoutExpired,
+                OSError,
+            ) as exc:
+                # A miss, not an error: the legs migrate from zero.
+                why = (
+                    str(exc)
+                    if isinstance(exc, db_dump.DumpError)
+                    else f"could not read the history ({type(exc).__name__})"
+                )
+                _say(f"dump-fallback: {args.stack}: {why}; migrating from zero")
+                return 1
+            for key in keys:
+                _say(key)
         elif args.command == "search-attributes":
             _say(" ".join(name for name, _type in search_attributes(args.file)))
         elif args.command == "plan":
@@ -529,7 +1044,11 @@ def main(argv=None):
             )
             bridged = {s for s, text in BRIDGES.items() if text in script}
             lines, result = plan(
-                args.switch, json.loads(args.totals), json.loads(args.db), bridged
+                args.switch,
+                json.loads(args.totals),
+                json.loads(args.db),
+                bridged,
+                FORWARD in script,
             )
             for line in lines:
                 _say(line)

@@ -51,6 +51,10 @@ export const CONSOLE_COPY = {
   working: "Working on your last message…",
   idle: "Ask, correct, or steer what it builds",
   empty: "Answer the questions below to kick things off.",
+  // A locked composer has nothing to answer, so its empty chat says when it opens.
+  emptyFrozen: "You can ask the builder for changes once the chat opens.",
+  emptyBuilding:
+    "The build is running. Once the environment is built, you can ask the builder for changes here.",
   placeholder: "Reply to the builder…",
   attach: "Attach a dataset, CSV or file",
   attachAccept: BUILD_FILES_ACCEPT,
