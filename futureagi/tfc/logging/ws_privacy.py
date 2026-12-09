@@ -184,18 +184,18 @@ class _Rendered(str):
 
 
 class _Omitted(str):
-    """Names the entries a snapshot left out; ``count`` says how many.
+    """Names the entries a snapshot left out; ``left_out`` says how many.
 
     A later check of the snapshot keeps the marker and its count, so checking a
     record again returns the same snapshot.
     """
 
-    count = 0
+    left_out = 0
 
 
 def _omitted(text: str, count: int) -> _Omitted:
     marker = _Omitted(text)
-    marker.count = count
+    marker.left_out = count
     return marker
 
 
@@ -492,7 +492,7 @@ class _Snapshot:
         # Only a dict can be an earlier snapshot, which ends with the marker of
         # the entries it left out. Other mappings need not be reversible.
         last = next(reversed(item), None) if isinstance(item, dict) else None
-        earlier = last.count if isinstance(last, _Omitted) else 0
+        earlier = last.left_out if isinstance(last, _Omitted) else 0
         size = len(item) - (1 if isinstance(last, _Omitted) else 0)
         kept = min(size, self.items)
         self.items -= kept
@@ -509,7 +509,7 @@ class _Snapshot:
 
     def sequence(self, item: list | tuple, depth: int) -> list | tuple:
         last = item[-1] if item else None
-        earlier = last.count if isinstance(last, _Omitted) else 0
+        earlier = last.left_out if isinstance(last, _Omitted) else 0
         size = len(item) - (1 if isinstance(last, _Omitted) else 0)
         kept = min(size, self.items)
         self.items -= kept
@@ -919,4 +919,4 @@ def install_websocket_redaction() -> None:
         if not getattr(logging.Logger.handle, _INSTALLED, False):
             # Set on the class, so loggers that already exist use it too.
             wrap = _checked_dispatch(logging.Logger.handle)
-            logging.Logger.handle = wrap  # type: ignore[method-assign]  # class-wide
+            logging.Logger.handle = wrap  # type: ignore[method-assign,assignment]  # class-wide
