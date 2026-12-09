@@ -71,10 +71,13 @@ flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed 
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
+flows/gateway/key-guardrail-policy-builtins.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/key-guardrail-policy-builtins.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewed first-hop expression
+flows/gateway/key-guardrail-policy-builtins.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/key-guardrail-policy.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/key-guardrail-policy.spec.ts	factory gateway=request	1	gateway → mock-LLM
-flows/gateway/key-guardrail-policy.spec.ts	send gateway.get '/-/orgs/configs'	4	reviewed first-hop expression
+flows/gateway/key-guardrail-policy.spec.ts	send gateway.get '/-/orgs/configs'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/chat/completions'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/responses'	1	reviewed first-hop expression
 flows/gateway/org-fail-open.spec.ts	factory accounts=request	1	ApiClient
