@@ -2939,12 +2939,13 @@ export interface GatewayHealthErrorResponseApi {
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
 
 export interface GatewayMCPStatusResultApi {
+  /** The organization MCP configuration flag, not connection health. */
   enabled: boolean;
   sessions: number;
   tools: number;
   resources: number;
   prompts: number;
-  /** Gateway MCP server statuses are adapter-specific objects; the Django fallback normalizes configured servers to objects with id and status. */
+  /** Organization server configurations, each with an id and status. A configured server has not been connected by saving it. */
   servers: GatewayMCPStatusResultApiServersItem[];
 }
 
@@ -3246,6 +3247,34 @@ export interface GatewayMCPServerUpdateRequestApi {
   config: GatewayMCPServerUpdateRequestApiConfig;
 }
 
+export type GatewayMCPServerUpdateResultApiConnectionState =
+  (typeof GatewayMCPServerUpdateResultApiConnectionState)[keyof typeof GatewayMCPServerUpdateResultApiConnectionState];
+
+export const GatewayMCPServerUpdateResultApiConnectionState = {
+  not_attempted: "not_attempted",
+} as const;
+
+export interface GatewayMCPServerUpdateResultApi {
+  status?: boolean;
+  version?: number;
+  /** Configuration sync only; this does not confirm an MCP connection. */
+  gateway_synced: boolean;
+  gateway_warning?: string;
+  action?: string;
+  provider?: string;
+  guardrail?: string;
+  budget?: string;
+  server?: string;
+  enabled?: boolean;
+  config_saved: boolean;
+  connection_state: GatewayMCPServerUpdateResultApiConnectionState;
+}
+
+export interface GatewayMCPServerUpdateResponseApi {
+  status: boolean;
+  result: GatewayMCPServerUpdateResultApi;
+}
+
 export type GatewayProviderUpdateRequestApiConfig = {
   [key: string]: { [key: string]: unknown };
 };
@@ -3545,6 +3574,8 @@ export interface AgentccProviderCredentialApi {
 }
 
 export interface AgentccRequestLogMetadataValuesApi {
+  provider: string[];
+  model: string[];
   application: string[];
   service: string[];
   /** key:value pairs, for keys declared as custom properties. */
@@ -4088,9 +4119,17 @@ export const DeploymentInfoResultApiMode = {
   cloud: "cloud",
 } as const;
 
+export interface SdkUrlsApi {
+  /** @minLength 1 */
+  api_url: string;
+  /** @minLength 1 */
+  traces_url: string;
+}
+
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
   host_update_status: boolean;
+  sdk_urls: SdkUrlsApi | null;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -12473,6 +12512,56 @@ export interface GroundTruthUploadResponseApi {
   result: GroundTruthUploadResponseResultApi;
 }
 
+export interface JudgeAgreementSkippedApi {
+  no_cell: number;
+  errored_cell: number;
+  unparseable: number;
+  post: number;
+}
+
+export interface JudgeAgreementOverallApi {
+  n: number;
+  accuracy: number;
+  cohens_kappa: number;
+  categories: string[];
+  confusion: number[][];
+}
+
+export interface JudgeAgreementSliceApi {
+  /** @minLength 1 */
+  key: string;
+  n: number;
+  accuracy: number;
+  cohens_kappa: number;
+}
+
+export interface JudgeAgreementSlicesApi {
+  by_metric: JudgeAgreementSliceApi[];
+  by_source: JudgeAgreementSliceApi[];
+  by_timing: JudgeAgreementSliceApi[];
+}
+
+export interface JudgeAgreementResultApi {
+  /** @minLength 1 */
+  template_id: string;
+  /** @minLength 1 */
+  output_type: string;
+  comparable: boolean;
+  /** @minLength 1 */
+  reason_if_not: string;
+  n_feedback: number;
+  n_pairs: number;
+  n_skipped: JudgeAgreementSkippedApi;
+  truncated: boolean;
+  overall: JudgeAgreementOverallApi;
+  slices: JudgeAgreementSlicesApi;
+}
+
+export interface JudgeAgreementResponseApi {
+  status: boolean;
+  result: JudgeAgreementResultApi;
+}
+
 export type EvalTemplateUpdateV2RequestApiJevMapping = {
   [key: string]: unknown;
 };
@@ -15206,20 +15295,13 @@ export interface PromptFolderApi {
    * @maxLength 255
    */
   name: string;
-  readonly organization?: string;
-  readonly workspace?: string;
+  readonly organization?: string | null;
+  readonly workspace?: string | null;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly is_sample?: boolean;
-  parent_folder?: string;
-  /**
-     *
-  Return the name of the user who created this folder.
-  Returns None if created_by is None.
-
-     * @minLength 1
-     */
-  readonly created_by?: string;
+  parent_folder?: string | null;
+  readonly created_by?: string | null;
 }
 
 export interface PromptFolderListResponseApi {
@@ -24361,6 +24443,25 @@ export interface SDKEvaluationFailedResponseApi {
   failed_index?: number;
 }
 
+export type SDKEvaluationServerErrorResponseApiErrors = {
+  [key: string]: string[];
+};
+
+export type SDKEvaluationServerErrorResponseApiCompletedResultsItem = {
+  [key: string]: unknown;
+};
+
+export interface SDKEvaluationServerErrorResponseApi {
+  status: boolean;
+  result?: string;
+  message?: string;
+  errors?: SDKEvaluationServerErrorResponseApiErrors;
+  code?: string;
+  completed_results?: SDKEvaluationServerErrorResponseApiCompletedResultsItem[];
+  /** @minimum 0 */
+  failed_index?: number;
+}
+
 export type SDKSimulationAnalyticsResultApiEvalResultsItem = {
   [key: string]: unknown;
 };
@@ -25335,6 +25436,8 @@ export type AgentBuildPreflightCheckApiStatus =
 export const AgentBuildPreflightCheckApiStatus = {
   ok: "ok",
   warning: "warning",
+  pending: "pending",
+  in_progress: "in_progress",
   blocked: "blocked",
 } as const;
 
@@ -41875,6 +41978,8 @@ export interface LiveKitPhoneResolutionResponseApi {
   provider_call_data: LiveKitPhoneResolutionResponseApiProviderCallData;
   /** @minLength 1 */
   status: string;
+  /** @minLength 1 */
+  call_token?: string;
 }
 
 export interface LiveKitTemporalSignalRequestApi {
@@ -42488,6 +42593,94 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
+export type RlEvaluationRequestApiMode =
+  (typeof RlEvaluationRequestApiMode)[keyof typeof RlEvaluationRequestApiMode];
+
+export const RlEvaluationRequestApiMode = {
+  policy_only: "policy_only",
+  hosted_agent: "hosted_agent",
+} as const;
+
+export interface RlEvaluationPolicyApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  base_url: string;
+  /** @minLength 1 */
+  api_key: string;
+  /** @maxLength 200 */
+  model?: string;
+}
+
+export interface RlEvaluationRequestApi {
+  env_name?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  checkpoint_id: string;
+  mode: RlEvaluationRequestApiMode;
+  policy: RlEvaluationPolicyApi;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  trials?: number;
+  /** @maxLength 8000 */
+  agent_prompt?: string;
+}
+
+export type RlEvaluationApiUngradedBy = { [key: string]: number };
+
+export interface RlReleaseRefApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  digest: string;
+}
+
+export interface RlEvaluationProvenanceApi {
+  environment: RlReleaseRefApi;
+  suite: RlReleaseRefApi;
+}
+
+export interface RlEvaluationApi {
+  evaluation_id: string;
+  /** @minLength 1 */
+  env_name: string;
+  /** @minLength 1 */
+  checkpoint_id: string;
+  /** @minLength 1 */
+  mode: string;
+  /** @minLength 1 */
+  split: string;
+  /** @minLength 1 */
+  state: string;
+  /** @minLength 1 */
+  stop_reason: string;
+  trials_per_task: number;
+  test_tasks: number;
+  total: number;
+  graded: number;
+  passed: number;
+  failed: number;
+  ungraded: number;
+  running: number;
+  waiting: number;
+  ungraded_by: RlEvaluationApiUngradedBy;
+  pass_rate: number;
+  pass_rate_wilson_95: number[];
+  coverage_too_low: boolean;
+  limited_validation: boolean;
+  test_exposures: number;
+  /** @minLength 1 */
+  reward_definition: string;
+  provenance: RlEvaluationProvenanceApi;
+  created_at: string;
+  ended_at: string;
+}
+
 export interface RlPolicyApi {
   /** @minLength 1 */
   base_url: string;
@@ -42519,13 +42712,6 @@ export interface RlRunApi {
   policy: RlPolicyViewApi;
   /** @minLength 1 */
   state: string;
-}
-
-export interface RlReleaseRefApi {
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  digest: string;
 }
 
 export interface RlProvenanceApi {
@@ -60310,6 +60496,86 @@ export interface OTLPHealthResponseApi {
   service: string;
 }
 
+export type WhyChangePointsRequestApiBaseline =
+  (typeof WhyChangePointsRequestApiBaseline)[keyof typeof WhyChangePointsRequestApiBaseline];
+
+export const WhyChangePointsRequestApiBaseline = {
+  same_weekday_4w: "same_weekday_4w",
+} as const;
+
+export interface WhyPointApi {
+  t: string;
+  /**
+   * @minimum -1000000000000
+   * @maximum 1000000000000
+   */
+  value: number;
+  /** @minimum 0 */
+  n: number;
+}
+
+export interface WhyChangePointsRequestApi {
+  points: WhyPointApi[];
+  /** @minimum 0 */
+  min_effect?: number;
+  /**
+   * @minimum 1
+   * @maximum 3
+   */
+  max_breaks?: number;
+  baseline?: WhyChangePointsRequestApiBaseline;
+}
+
+export type WhyOnsetApiDirection =
+  (typeof WhyOnsetApiDirection)[keyof typeof WhyOnsetApiDirection];
+
+export const WhyOnsetApiDirection = {
+  up: "up",
+  down: "down",
+} as const;
+
+export interface WhyOnsetApi {
+  t: string;
+  direction: WhyOnsetApiDirection;
+  delta: number;
+  p: number;
+}
+
+export interface WhySegmentApi {
+  start: string;
+  end: string;
+  mean: number;
+  ci_lo: number;
+  ci_hi: number;
+}
+
+export type WhyBandApiMethod =
+  (typeof WhyBandApiMethod)[keyof typeof WhyBandApiMethod];
+
+export const WhyBandApiMethod = {
+  same_weekday_4w: "same_weekday_4w",
+  before_change: "before_change",
+  none: "none",
+} as const;
+
+export interface WhyBandApi {
+  lo: number;
+  hi: number;
+  method: WhyBandApiMethod;
+}
+
+export interface WhyChangePointsResultApi {
+  onset: WhyOnsetApi;
+  segments: WhySegmentApi[];
+  normal_band: WhyBandApi;
+  is_noise: boolean;
+}
+
+export interface WhyChangePointsResponseApi {
+  status?: boolean;
+  result: WhyChangePointsResultApi;
+}
+
 export type WhySourceApiSource =
   (typeof WhySourceApiSource)[keyof typeof WhySourceApiSource];
 
@@ -60382,6 +60648,50 @@ export interface WhyEventsResultApi {
 export interface WhyEventsResponseApi {
   status?: boolean;
   result: WhyEventsResultApi;
+}
+
+export type WhySeriesRequestApiBucket =
+  (typeof WhySeriesRequestApiBucket)[keyof typeof WhySeriesRequestApiBucket];
+
+export const WhySeriesRequestApiBucket = {
+  hour: "hour",
+  day: "day",
+} as const;
+
+export type WhyMetricApiType =
+  (typeof WhyMetricApiType)[keyof typeof WhyMetricApiType];
+
+export const WhyMetricApiType = {
+  system_metric: "system_metric",
+  eval_metric: "eval_metric",
+} as const;
+
+export interface WhyMetricApi {
+  type: WhyMetricApiType;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  id: string;
+}
+
+export interface WhySeriesRequestApi {
+  project_id: string;
+  metric: WhyMetricApi;
+  start: string;
+  end: string;
+  bucket?: WhySeriesRequestApiBucket;
+}
+
+export interface WhySeriesResultApi {
+  points: WhyPointApi[];
+  /** @minLength 1 */
+  unit: string;
+}
+
+export interface WhySeriesResponseApi {
+  status?: boolean;
+  result: WhySeriesResultApi;
 }
 
 export type AdminCustomPlanResponseApiResult = { [key: string]: string };
@@ -63197,6 +63507,25 @@ export type ModelHubEvalGroupsList200 = {
 export type ModelHubEvalGroupsReadParams = {
   name?: string;
 };
+
+export type ModelHubEvalTemplatesJudgeAgreementListParams = {
+  user_eval_metric_id?: string;
+  source?: ModelHubEvalTemplatesJudgeAgreementListSource;
+  include_post?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+};
+
+export type ModelHubEvalTemplatesJudgeAgreementListSource =
+  (typeof ModelHubEvalTemplatesJudgeAgreementListSource)[keyof typeof ModelHubEvalTemplatesJudgeAgreementListSource];
+
+export const ModelHubEvalTemplatesJudgeAgreementListSource = {
+  dataset: "dataset",
+  experiment: "experiment",
+} as const;
 
 export type ModelHubEvalTemplatesUsageListParams = {
   /**

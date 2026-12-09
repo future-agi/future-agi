@@ -52,8 +52,9 @@ on:
     inputs:
       backend_setup:
         type: choice
+        # Every other event uses tuned; baseline is the rollback and the control.
         description: Frozen shard dependency/service setup for a paired timing run
-        default: baseline
+        default: tuned
         options: [baseline, overlap, tuned]
 
 permissions:
@@ -70,7 +71,13 @@ concurrency:
   # a head_ref group with internal dev runs and cancel them.
   # Manual profiles can be dispatched together without replacing a pending trial.
   group: backend-ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name == 'push' && (github.ref == 'refs/heads/dev' && 'dev-push' || github.sha) || github.ref }}-${{ github.workflow == 'Retarget proof' && github.run_id || 'candidate' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A pull request that re-enters the merge queue on the same base keeps its
+  # queue ref (gh-readonly-queue/<branch>/pr-<n>-<base sha>) but gets a new
+  # commit: its first run supersedes the stale commit's run instead of waiting
+  # behind it. A manual re-run (attempt 2+) never cancels, but it joins the same
+  # group and can displace a run still pending there, so never re-run a
+  # merge-group run by hand.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'merge_group' && github.run_attempt == '1') }}
 
 env:
   # Shard counts. "pytest shard N" runs everything but the Metrics suite on
@@ -187,6 +194,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read # the ci:full label, read when the run starts
+      actions: read # the previous head's receipt, for a push that only merges dev
     outputs:
       queue_target: ${{ steps.queue.outputs.target }}
       backend: ${{ steps.filter.outputs.backend }}
@@ -245,6 +253,15 @@ jobs:
           # "on" runs the full backend suite on every pull request again.
           BACKEND_FULL_ON_PULL_REQUESTS: ${{ vars.BACKEND_FULL_ON_PULL_REQUESTS }}
           STANDALONE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-standalone') }}
+          # A push that only merges dev into the pull request keeps the
+          # previous head's green backend verdict when its own patch is
+          # byte-identical (ci_scope.carry_candidate). "off" runs the suite.
+          BACKEND_CARRY: ${{ vars.BACKEND_CARRY }}
+          # Only a synchronize payload (a push) names the previous head.
+          BEFORE_SHA: ${{ github.event.before }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         # Bootstrap is workflow policy; never execute a candidate loader.
         run: |
           set -euo pipefail
@@ -431,16 +448,19 @@ jobs:
       contents: read
       actions: read # read the dev timing and database dump artifacts
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-    # Room for the bounded Temporal (180 s) and lock wheel (4 min step cap)
-    # fetches on a cold cache when GitHub is failing (12 minutes before),
+    # Room for the bounded Temporal (180 s) and lock wheel (11 min step cap,
+    # with the hdbscan build) fetches on a cold cache when GitHub is failing
+    # (19 minutes before),
     # plus the two steps (30 minutes, capped) that migrate this run's own
-    # dump when no saved one matched.
-    timeout-minutes: 45
+    # dump when no saved one matched, and 3 for an ancestor's dump.
+    timeout-minutes: 55
     outputs:
       db_artifact: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
       db_recipe: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
       # 'true' only when the dump handed out is one an earlier run saved.
       db_reused: ${{ steps.saved-db.outputs.artifact != '' }}
+      # 'true' only when the plan migrated an ancestor's dump forward.
+      db_forward: ${{ steps.seeded-db.outputs.forward == 'true' }}
     env: &backend_database_env
       LITELLM_MODE: PRODUCTION
       CH25_DATABASE: test_tfc
@@ -525,18 +545,21 @@ jobs:
       # of once per job: every `uv sync` that selects one skips it with
       # --no-install-package and installs this copy offline (lock-wheels action).
       # The sha256 uv.lock records at this commit is the only trust anchor.
+      # --build: also one wheel of each sdist-only package (hdbscan), built
+      # here from the sdist uv.lock pins instead of in every shard.
       - name: Key the lock wheels by their uv.lock hashes
         id: lock-wheels
-        run: python3 -I futureagi/.ci/lock_wheels.py key futureagi/uv.lock >> "$GITHUB_OUTPUT"
+        run: python3 -I futureagi/.ci/lock_wheels.py key --build futureagi/uv.lock >> "$GITHUB_OUTPUT"
       - name: Restore lock wheels (verified against uv.lock before use)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/lock-wheels-cache
           key: ${{ steps.lock-wheels.outputs.key }}
       - name: Prefetch and verify lock wheels once per run
-        # The script stops retrying after 180 s; this caps a stalled transfer.
-        timeout-minutes: 4
-        run: python3 -I futureagi/.ci/lock_wheels.py fetch futureagi/uv.lock "$RUNNER_TEMP/lock-wheels-cache" "$RUNNER_TEMP/lock-wheels"
+        # The script stops each fetch's retries after 180 s and the build
+        # after 240 s (10 minutes in all); this caps a stalled transfer.
+        timeout-minutes: 11
+        run: python3 -I futureagi/.ci/lock_wheels.py fetch --build futureagi/uv.lock "$RUNNER_TEMP/lock-wheels-cache" "$RUNNER_TEMP/lock-wheels"
       - name: Distribute verified lock wheels to backend jobs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -562,6 +585,33 @@ jobs:
               echo '::warning title=Database dump::The saved dump is not a complete record; shards migrate from zero'
             fi
           fi
+      # No exact dump, but this checkout may only add migration files to an
+      # ancestor's migrate inputs (a migration landed on dev or in this
+      # change): then seed.sh restores that ancestor's saved dump and migrates
+      # it forward instead of migrating from zero. The control job compares
+      # the result with a fresh migrate and fails the run on a difference.
+      # First attempts only, so "Re-run all jobs" after such a failure
+      # migrates from zero. A queue entry is a new first attempt each time:
+      # the repository variable BACKEND_DB_FORWARD=off turns this step off.
+      # Any failure here logs `dump-fallback:` and leaves the from-zero
+      # migrate below as it was.
+      - name: Fetch an ancestor's saved dump to migrate forward
+        id: base-db
+        if: steps.saved-db.outputs.artifact == '' && github.run_attempt == '1' && vars.BACKEND_DB_FORWARD != 'off'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The checkout is one commit deep; its object still names its parents.
+          parent=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+          if [[ -z $parent ]] || ! git fetch --no-tags --quiet --depth=20 --filter=blob:none origin "$parent"; then
+            echo "dump-fallback: could not read this checkout's history; migrating from zero"
+            exit 0
+          fi
+          if python3 -I futureagi/.ci/fetch_migrated_db.py --ancestor-of "$parent" "$RUNNER_TEMP/base-db"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
       # No saved dump matched (a new migration, or none saved yet): migrate
       # once here, without the private package, and hand that dump to every
       # leg instead of each leg migrating from zero. Either step failing or
@@ -573,7 +623,11 @@ jobs:
         timeout-minutes: 10
         uses: ./.github/actions/backend-test-packages/environment
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
+          # Migrate needs no object store. MinIO is the one image from GHCR,
+          # whose rate limit failed this step four times in one queue burst
+          # (8 Dec), and every shard then migrated from zero.
+          services: test-db test-redis test-clickhouse
           # Off the hosted pool, the caches stay apart as the shards' do.
           uv-cache: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'false' || 'true' }}
           apt-cache-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
@@ -583,6 +637,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 20
         working-directory: futureagi
+        env:
+          ANCESTOR: ${{ steps.base-db.outputs.found == 'true' && 'base-db' || '' }}
         run: bash ../.github/actions/backend-test-packages/database/seed.sh
       - name: Hand the saved dump to this run's jobs
         if: steps.saved-db.outputs.artifact != '' || steps.seeded-db.outputs.artifact != ''
@@ -784,7 +840,7 @@ jobs:
 
       - uses: ./.github/actions/backend-test-packages/environment
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
           # The same setup steps on either pool. Off the hosted pool (the guard
           # above ran) the uv cache is off, neither restored nor saved, and the
           # apt packages cache under an mq-bs- key that no hosted, dev, main,
@@ -1040,9 +1096,11 @@ jobs:
           cache-key-prefix: ${{ needs.queue-pool.outputs.pool == 'blacksmith' && 'mq-bs-' || '' }}
 
       - name: Install dependencies
-        run: uv sync --frozen --all-extras --no-install-package en-core-web-sm
+        run: uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan
 
       - uses: ./.github/actions/backend-test-packages/lock-wheels
+        with:
+          built: "true"
 
       - name: Start test services
         # Only the pull retries; a failed `up` is a real service failure.
@@ -1122,9 +1180,10 @@ jobs:
 
       - uses: ./.github/actions/backend-test-packages/database
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
           artifact: ${{ needs.plan.outputs.db_artifact }}
           recipe: ${{ needs.plan.outputs.db_recipe }}
+          forward: ${{ needs.plan.outputs.db_forward }}
           save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') }}
       - name: Upload the files the fresh migrate touched (observation only)
         if: ${{ !cancelled() }}
@@ -1227,7 +1286,7 @@ jobs:
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:
-          profile: ${{ inputs.backend_setup || 'baseline' }}
+          profile: ${{ inputs.backend_setup || 'tuned' }}
       # The shared frozen --all-extras install includes audio. Do not resync
       # here: lock-wheels has already installed the verified model artifact.
       - name: Verify the audio extra in the shard environment
@@ -1924,18 +1983,26 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          # For a later push that only merges dev (ci_scope.carry_source):
+          # the pull request's own patch, and whether the Metrics legs ran.
+          PLAN: ${{ needs.changes.outputs.scope }}
+          METRICS: ${{ needs.changes.outputs.metrics }}
         run: |
           set -euo pipefail
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA")
           # GITHUB_SHA is the merge of the head onto the base tip this run used.
           jq -e --arg head "$HEAD_SHA" '(.parents | length) == 2 and .parents[1].sha == $head' <<<"$commit" > /dev/null
           mkdir -p "$RUNNER_TEMP/ci-candidate"
+          # An unreadable plan records null, which no later push can match.
+          own_diff=$(jq -c '.own_diff_sha256 | strings // null' <<<"$PLAN" 2> /dev/null || true)
           jq -n --arg kind "$KIND" --argjson pr "$PR" --arg head "$HEAD_SHA" --arg base_ref "$BASE_REF" \
             --arg base_sha "$(jq -r '.parents[0].sha' <<<"$commit")" --arg merge_sha "$GITHUB_SHA" \
             --arg merge_tree "$(jq -r '.commit.tree.sha' <<<"$commit")" \
             --argjson run_id "$GITHUB_RUN_ID" --argjson run_attempt "$GITHUB_RUN_ATTEMPT" --arg scope "$SCOPE" \
+            --argjson own_diff "${own_diff:-null}" --argjson metrics "$([[ $METRICS == true ]] && echo true || echo false)" \
             '{schema: 1, kind: $kind, scope: $scope, pr: $pr, head_sha: $head, base_ref: $base_ref, base_sha: $base_sha,
-              merge_sha: $merge_sha, merge_tree: $merge_tree, run_id: $run_id, run_attempt: $run_attempt}' \
+              merge_sha: $merge_sha, merge_tree: $merge_tree, run_id: $run_id, run_attempt: $run_attempt,
+              own_diff_sha256: $own_diff, metrics: $metrics}' \
             | tee "$RUNNER_TEMP/ci-candidate/receipt.json"
       - uses: actions/upload-artifact@v4
         with:
@@ -1986,6 +2053,8 @@ jobs:
           {
             if jq -e '.backend_left_to_queue == true' <<<"$SCOPE" > /dev/null 2>&1; then
               echo "Backend suite skipped on this pull request: no app ran. Every changed path is frontend, docs, e2e or Markdown that no backend test reads. The merge queue runs the full suite. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends (on a fork pull request, re-run all jobs by hand)."
+            elif run=$(jq -e '.backend_carried_from | numbers' <<<"$SCOPE" 2> /dev/null); then
+              echo "Backend suite carried: this push only merged dev, and the pull request's own patch is byte-identical to the previous head's, which passed the full suite in run $run. The merge queue tests the new base. To run it here, add the ci:full label: the Backend CI full label workflow re-runs this run once it ends."
             elif [[ $BACKEND == true ]]; then
               echo "Backend suite: full. Every app ran."
             else
