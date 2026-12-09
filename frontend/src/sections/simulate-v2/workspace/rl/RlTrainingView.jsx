@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
+  Portal,
   Box,
   Button,
   IconButton,
@@ -30,7 +31,6 @@ import RlCompareView from "./RlCompareView";
 import RlGradingDrawer from "./RlGradingDrawer";
 import RlTroubleDrawer from "./RlTroubleDrawer";
 import RlEarlierLocksDrawer from "./RlEarlierLocksDrawer";
-import RlExamDialog from "./RlExamDialog";
 import RlLockDialog from "./RlLockDialog";
 import RlRunView from "./RlRunView";
 import RlRunsTable from "./RlRunsTable";
@@ -91,7 +91,6 @@ export default function RlTrainingView({
   const [help, setHelp] = useState(null);
   const [confirm, setConfirm] = useState(null);
   /* A model checkpoint being scored on test. */
-  const [exam, setExam] = useState(null);
   /* Attempts sent with no run name: a first row of their own. */
   const hasRuns = runs.length > 0;
   const untagged = useMemo(
@@ -174,9 +173,6 @@ export default function RlTrainingView({
           run={find(runId)}
           runs={runs}
           onBack={back}
-          onCompare={(x, y) =>
-            setQuery({ rlCompare: `${x},${y}`, rlRun: null })
-          }
         />
       </Box>
     );
@@ -202,21 +198,6 @@ export default function RlTrainingView({
   return (
     <Box ref={rootRef} sx={{ p: 2 }}>
       <Stack spacing={2}>
-        {/* One line on what these are, so they never read as Epochs (those
-            improve your agent). */}
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <Typography
-            noWrap
-            sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
-          >
-            Your trainer improving a model on this environment · each run scored
-            on the test split
-          </Typography>
-          <TextLink onClick={() => setHelp("grading")} sx={{ flexShrink: 0 }}>
-            How grading works
-          </TextLink>
-        </Stack>
-
         {edited && patch && (
           <Stack
             direction="row"
@@ -258,45 +239,40 @@ export default function RlTrainingView({
         )}
 
         {runs.length > 1 && (
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1}
-            sx={{ minHeight: 32 }}
-          >
-            <Typography
-              sx={{
-                typography: "s2",
-                color: "text.secondary",
-                flex: 1,
-                minWidth: 0,
-              }}
+          /* Like dev: the hint and Compare, Compare off until the pick is
+             one it can compare. Shown on the sub-tab row's right. */
+          <Portal container={() => document.getElementById("rl-tab-actions")}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="flex-end"
+              spacing={1}
+              sx={{ minHeight: 32 }}
             >
-              Select two or more runs to compare
-            </Typography>
-            {selected.length > 0 && (
-              <>
-                <Typography
-                  sx={{ typography: "s2", color: "text.secondary", mr: 0.5 }}
-                >
-                  {`${selected.length} selected`}
-                </Typography>
-                {(() => {
-                  const ways = new Set(
-                    selected.map((id) => find(id)?.way).filter(Boolean),
-                  );
-                  const why =
-                    selected.length < 2
-                      ? "Pick one more run"
-                      : ways.size > 1
-                        ? "Pick runs of the same way in"
-                        : "";
-                  return (
-                    <Tooltip arrow title={why}>
+              {(() => {
+                const ways = new Set(
+                  selected.map((id) => find(id)?.way).filter(Boolean),
+                );
+                const why =
+                  selected.length < 2
+                    ? "Pick two or more runs"
+                    : ways.size > 1
+                      ? "Pick runs of the same way in"
+                      : "";
+                return (
+                  <>
+                    <Typography
+                      sx={{ typography: "s2", color: "text.secondary" }}
+                    >
+                      {selected.length
+                        ? `${selected.length} selected`
+                        : "Select 2 or more finished runs to compare"}
+                    </Typography>
+                    <Tooltip arrow title={selected.length ? why : ""}>
                       <span>
                         <Button
-                          variant="contained"
-                          color="primary"
+                          variant="outlined"
+                          color="inherit"
                           size="small"
                           disabled={!!why}
                           onClick={() => {
@@ -307,31 +283,31 @@ export default function RlTrainingView({
                             });
                             setSelected([]);
                           }}
-                          startIcon={
-                            <Iconify
-                              icon="solar:transfer-horizontal-linear"
-                              width={16}
-                            />
-                          }
+                          sx={{ borderColor: "divider" }}
                         >
                           Compare
                         </Button>
                       </span>
                     </Tooltip>
-                  );
-                })()}
-                <Tooltip arrow title="Clear selection">
-                  <IconButton size="small" onClick={() => setSelected([])}>
-                    <Iconify
-                      icon="solar:close-linear"
-                      width={16}
-                      sx={{ color: "text.tertiary" }}
-                    />
-                  </IconButton>
-                </Tooltip>
-              </>
-            )}
-          </Stack>
+                    {selected.length > 0 && (
+                      <Tooltip arrow title="Clear selection">
+                        <IconButton
+                          size="small"
+                          onClick={() => setSelected([])}
+                        >
+                          <Iconify
+                            icon="solar:close-linear"
+                            width={16}
+                            sx={{ color: "text.tertiary" }}
+                          />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                  </>
+                );
+              })()}
+            </Stack>
+          </Portal>
         )}
 
         {runs.length ? (
@@ -351,11 +327,6 @@ export default function RlTrainingView({
             onScore={
               patch
                 ? (run) => {
-                    /* A model checkpoint is scored through its address. */
-                    if (run.way === "model") {
-                      setExam(run);
-                      return;
-                    }
                     const at = Date.now();
                     patch(testRunPatch(env, envState, run, at));
                     setNow(at);
@@ -432,8 +403,11 @@ export default function RlTrainingView({
       </Stack>
 
       <RlGradingDrawer
-        open={help === "grading"}
-        onClose={() => setHelp(null)}
+        open={help === "grading" || params.get("rlHelp") === "grading"}
+        onClose={() => {
+          setHelp(null);
+          if (params.get("rlHelp")) setQuery({ rlHelp: null });
+        }}
         env={env}
         envState={envState}
       />
@@ -447,17 +421,6 @@ export default function RlTrainingView({
         open={help === "trouble"}
         onClose={() => setHelp(null)}
       />
-      {exam && (
-        <RlExamDialog
-          run={exam}
-          onClose={() => setExam(null)}
-          onScore={(address) => {
-            const at = Date.now();
-            patch?.(testRunPatch(env, envState, exam, at, { address }));
-            setNow(at);
-          }}
-        />
-      )}
       {confirm === "lock" && (
         <RlLockDialog
           env={env}

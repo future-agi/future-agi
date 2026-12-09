@@ -8,7 +8,6 @@ import {
   rlRunningCountOf,
   rlRunsOf,
   testResultsOf,
-  triesOf,
 } from "./rlRuns";
 
 /** The score of the best run on the test split (0–1), or null. */
@@ -23,8 +22,7 @@ export const bestTestOf = (env, envState, now = Date.now()) => {
 
 /** What to do next on this environment, in two or three words. */
 export const nextRlStepOf = (env, envState, now = Date.now()) => {
-  if (!envState?.lockedRelease)
-    return triesOf(envState).length ? "Lock" : "Try a task";
+  if (!envState?.lockedRelease) return "Lock";
   const key = activeKeyOf(envState);
   if (!key || key.revokedAt) return "Create key";
   if (!rlRunCountOf(envState, now)) return "Run the command";
@@ -32,7 +30,7 @@ export const nextRlStepOf = (env, envState, now = Date.now()) => {
   const waiting = testResultsOf(env, envState, runs, now).some(
     (t) => t.verdict === "pending",
   );
-  return waiting ? "Score on test" : "Review runs";
+  return waiting ? "Add model address" : "Review runs";
 };
 
 /** The row: { lock, version, hasKey, runs, running, best, next }. */

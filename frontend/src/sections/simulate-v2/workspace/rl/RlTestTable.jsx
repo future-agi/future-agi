@@ -12,7 +12,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { STARTING_POINT } from "../../_mock/rlRuns";
-import { TextLink } from "./RlParts";
+import { NoModelAddress, TextLink } from "./RlParts";
 import {
   CELL_SX,
   NUM_SX,
@@ -157,6 +157,8 @@ export default function RlTestTable({
                 <TableCell sx={CELL_SX}>
                   {verdict === "testing" ? (
                     <Testing endsAt={endsAt} now={now || Date.now()} />
+                  ) : verdict === "pending" && run.way === "model" ? (
+                    <NoModelAddress />
                   ) : verdict === "pending" ? (
                     onScore && (
                       <Button
@@ -165,9 +167,7 @@ export default function RlTestTable({
                         onClick={() => onScore(run)}
                         sx={{ color: "text.primary", borderColor: "divider" }}
                       >
-                        {run.way === "model"
-                          ? "Score on test"
-                          : "Run test split"}
+                        Run held-out test
                       </Button>
                     )
                   ) : (

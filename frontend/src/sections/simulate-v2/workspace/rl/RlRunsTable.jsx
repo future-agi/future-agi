@@ -21,7 +21,7 @@ import { neutralCheckboxSx } from "../../components/primitives";
 import { alpha } from "@mui/material/styles";
 import { textTone } from "../../components/textTone";
 import { RL_WAYS, STARTING_POINT } from "../../_mock/rlRuns";
-import { Sparkline } from "./RlParts";
+import { NoModelAddress, Sparkline } from "./RlParts";
 import {
   CELL_SX,
   NUM_SX,
@@ -82,6 +82,7 @@ function TestCell({ test, now, onScore }) {
   const { run, result, prev, prevResult, delta, verdict, endsAt, shortcut } =
     test;
   if (verdict === "testing") return <Testing endsAt={endsAt} now={now} />;
+  if (verdict === "pending" && run.way === "model") return <NoModelAddress />;
   if (verdict === "pending")
     return onScore ? (
       <Button
@@ -93,7 +94,7 @@ function TestCell({ test, now, onScore }) {
         }}
         sx={{ color: "text.primary", borderColor: "divider", py: 0 }}
       >
-        Score on test
+        Run held-out test
       </Button>
     ) : (
       <Box component="span" sx={{ color: "text.tertiary" }}>
@@ -131,7 +132,7 @@ function TestCell({ test, now, onScore }) {
           }}
         >
           {verdict === "first"
-            ? "first"
+            ? "first score"
             : verdict === "same"
               ? "no change"
               : verdict === "close"
@@ -244,26 +245,43 @@ export default function RlRunsTable({
 }) {
   /* Checkboxes pick runs to compare, like the simulation runs list. */
   const picking = !!onToggle;
-  const pickCell = (r) =>
-    picking && (
-      <TableCell
-        padding="checkbox"
-        onClick={(e) => {
-          e.stopPropagation();
-          if (r) onToggle(r.id);
-        }}
-        sx={{ width: 36 }}
+  /* Compare takes one kind: once a run is picked, the other kind's rows
+     can't be ticked (models with models, agents with agents). */
+  const pickedWay = runs.find((x) => (selected || []).includes(x.id))?.way;
+  const pickCell = (r) => {
+    if (!picking) return null;
+    const off = !!r && !!pickedWay && r.way !== pickedWay;
+    return (
+      <Tooltip
+        arrow
+        title={off ? "Compare models with models, agents with agents" : ""}
       >
-        {r && (
-          <Checkbox
-            size="small"
-            checked={(selected || []).includes(r.id)}
-            inputProps={{ "aria-label": `Select ${r.name}` }}
-            sx={{ p: 0.5, pointerEvents: "none", ...neutralCheckboxSx }}
-          />
-        )}
-      </TableCell>
+        <TableCell
+          padding="checkbox"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (r && !off) onToggle(r.id);
+          }}
+          sx={{ width: 36, cursor: off ? "not-allowed" : undefined }}
+        >
+          {r && (
+            <Checkbox
+              size="small"
+              disabled={off}
+              checked={(selected || []).includes(r.id)}
+              inputProps={{ "aria-label": `Select ${r.name}` }}
+              sx={{
+                p: 0.5,
+                pointerEvents: "none",
+                ...neutralCheckboxSx,
+                opacity: off ? 0.35 : 1,
+              }}
+            />
+          )}
+        </TableCell>
+      </Tooltip>
     );
+  };
   const testOf = (id) => (tests || []).find((t) => t.run.id === id) || null;
   /* Ten runs a page, newest first: the page never grows as runs keep coming.
      Untagged attempts sit on the first page; the starting point on the last. */
@@ -294,21 +312,20 @@ export default function RlRunsTable({
             <TableCell>Run</TableCell>
             <TableCell>Started</TableCell>
             <TableCell sx={{ textAlign: "right" }}>Attempts</TableCell>
-            <TableCell sx={{ textAlign: "right" }}>Pass rate</TableCell>
+            <Tooltip arrow title="On scenarios the trainer practises on. Can rise from memorising.">
+              <TableCell sx={{ textAlign: "right" }}>Training score</TableCell>
+            </Tooltip>
+            {tests && (
+              <Tooltip arrow title="On scenarios the trainer never sees. The real measure of progress.">
+                <TableCell>Held-out score</TableCell>
+              </Tooltip>
+            )}
             <TableCell>Trend</TableCell>
             <Tooltip arrow title="Attempts with no grade">
               <TableCell sx={{ textAlign: "right" }}>Unscored</TableCell>
             </Tooltip>
             <TableCell sx={{ textAlign: "right" }}>Credits</TableCell>
             <TableCell>Status</TableCell>
-            {tests && (
-              <Tooltip
-                arrow
-                title="A normal run of the test split. Use a version only if it beats the last one."
-              >
-                <TableCell>Test</TableCell>
-              </Tooltip>
-            )}
           </TableRow>
         </TableHead>
         <TableBody>
@@ -344,6 +361,9 @@ export default function RlRunsTable({
                   {`${untagged.passed}/${untagged.scored}`}
                 </Typography>
               </TableCell>
+              {tests && (
+                <TableCell sx={{ color: "text.tertiary" }}>—</TableCell>
+              )}
               <TableCell sx={{ color: "text.tertiary" }}>—</TableCell>
               <TableCell sx={{ ...NUM_SX, color: "text.secondary" }}>
                 {untagged.notScored}
@@ -354,9 +374,6 @@ export default function RlRunsTable({
               <TableCell>
                 <StatusBadge status="Done" label="Done" />
               </TableCell>
-              {tests && (
-                <TableCell sx={{ color: "text.tertiary" }}>—</TableCell>
-              )}
             </TableRow>
           )}
           {shown.map((r) => (
@@ -395,6 +412,17 @@ export default function RlRunsTable({
                   {`${r.passed}/${r.scored}`}
                 </Typography>
               </TableCell>
+              {tests && (
+                <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
+                  {testOf(r.id) && (
+                    <TestCell
+                      test={testOf(r.id)}
+                      now={now || Date.now()}
+                      onScore={onScore}
+                    />
+                  )}
+                </TableCell>
+              )}
               <TableCell>
                 <Sparkline series={r.series} />
               </TableCell>
@@ -407,17 +435,6 @@ export default function RlRunsTable({
               <TableCell>
                 <StatusBadge status={r.status} label={r.status} />
               </TableCell>
-              {tests && (
-                <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
-                  {testOf(r.id) && (
-                    <TestCell
-                      test={testOf(r.id)}
-                      now={now || Date.now()}
-                      onScore={onScore}
-                    />
-                  )}
-                </TableCell>
-              )}
             </TableRow>
           ))}
           {tests && baseline && last && (
@@ -429,7 +446,7 @@ export default function RlRunsTable({
               <TableCell sx={{ ...CELL_SX, whiteSpace: "nowrap" }}>
                 {dateText(baseline.at)}
               </TableCell>
-              {[0, 1, 2, 3, 4, 5].map((i) => (
+              {[0, 1].map((i) => (
                 <TableCell key={i} sx={{ color: "text.tertiary" }}>
                   —
                 </TableCell>
@@ -442,6 +459,11 @@ export default function RlRunsTable({
                   {`${baseline.passed}/${baseline.total}`}
                 </Box>
               </TableCell>
+              {[2, 3, 4, 5].map((i) => (
+                <TableCell key={i} sx={{ color: "text.tertiary" }}>
+                  —
+                </TableCell>
+              ))}
             </TableRow>
           )}
         </TableBody>

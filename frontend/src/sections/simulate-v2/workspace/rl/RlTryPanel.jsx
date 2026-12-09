@@ -15,7 +15,6 @@ import {
   isHttpsAddress,
   replayOf,
   tryAttemptOf,
-  tryCostOf,
   triersOf,
   triesOf,
   tryPatch,
@@ -213,9 +212,6 @@ export default function RlTryPanel({ env, envState, patch }) {
                 {running ? "Running…" : "Run this task"}
               </Button>
             </Gate>
-            <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-              {`${tryCostOf(who)} · graded like any attempt`}
-            </Typography>
           </Stack>
 
           {shown && (

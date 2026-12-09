@@ -1,32 +1,24 @@
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
 import {
   Box,
   IconButton,
   Stack,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import { rlRunCountOf } from "../../_mock/rlRuns";
+import { benchGraderOf } from "../../_mock/rlBenchmark";
 import RlTrainingGuide from "./RlTrainingGuide";
-import RlTryPanel from "./RlTryPanel";
 import { TextLink } from "./RlParts";
 
 /*
   The RL training drawer, opened from the header's RL training button (next
   to Run simulation), the release card's RL row and the empty Training runs
-  list. Two views, switched like Run from code's: Connect your trainer (plain
-  instructions) and Try a task (play one task before spending credits on a
-  run). The runs themselves live in Runs › Training runs; the footer goes
+  list. One view: Connect your trainer (plain instructions). Try a task was
+  removed 9 Dec. The runs themselves live in Runs › Training runs; the footer goes
   there.
 */
-const VIEWS = [
-  { id: "connect", label: "Connect your trainer" },
-  { id: "try", label: "Try a task" },
-];
 export default function RlTrainingDrawer({
   open,
   onClose,
@@ -37,10 +29,7 @@ export default function RlTrainingDrawer({
   onSeeRuns,
 }) {
   const count = rlRunCountOf(envState) || 0;
-  const [view, setView] = useState("connect");
-  useEffect(() => {
-    if (open) setView("connect");
-  }, [open]);
+  const bench = benchGraderOf(env);
   return (
     <SideDrawer open={open} onClose={onClose} width={{ xs: "100%", md: 640 }}>
       <Stack sx={{ height: "100%" }}>
@@ -59,7 +48,9 @@ export default function RlTrainingDrawer({
             <Typography
               sx={{ fontSize: 13, lineHeight: "20px", color: "text.tertiary" }}
             >
-              Train a model on this environment with your own trainer.
+              {bench
+                ? `Train a model with your own trainer. ${bench.name}'s grader scores each attempt.`
+                : "Train a model with your own trainer. Each attempt scores 1 if it passes, 0 if not."}
             </Typography>
           </Box>
           <IconButton size="small" onClick={onClose} aria-label="Close">
@@ -68,21 +59,7 @@ export default function RlTrainingDrawer({
         </Stack>
 
         <Box sx={{ px: 2.5, py: 2, flex: 1, minHeight: 0, overflowY: "auto" }}>
-          <ToggleButtonGroup
-            exclusive
-            size="small"
-            value={view}
-            onChange={(_, v) => v && setView(v)}
-            aria-label="RL training view"
-            sx={{ mb: 2.5 }}
-          >
-            {VIEWS.map((v) => (
-              <ToggleButton key={v.id} value={v.id}>
-                {v.label}
-              </ToggleButton>
-            ))}
-          </ToggleButtonGroup>
-          {open && view === "connect" && (
+          {open && (
             <RlTrainingGuide
               key={env.id}
               env={env}
@@ -92,14 +69,6 @@ export default function RlTrainingDrawer({
                 onClose();
                 onGo(tab);
               }}
-            />
-          )}
-          {open && view === "try" && (
-            <RlTryPanel
-              key={env.id}
-              env={env}
-              envState={envState}
-              patch={patch}
             />
           )}
         </Box>

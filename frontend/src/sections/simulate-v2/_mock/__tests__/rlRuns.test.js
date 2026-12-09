@@ -299,27 +299,36 @@ describe("compare runs", () => {
 });
 
 describe("test split and cost", () => {
-  it("scores only what a test run recorded, always against the same way", () => {
+  it("tests agent runs and checkpoints with an address by themselves", () => {
     const runs = runsOf(env, state, LATER);
-    const rows = testResultsOf(env, state, runs);
+    const rows = testResultsOf(env, state, runs, LATER);
     const row = (name) => rows.find((r) => r.run.name === name);
-    /* the earlier finished agent run is seeded; the newer one is not scored yet */
+    /* agent runs score themselves, compared within the same way */
     expect(row("support-agent@a41f").verdict).toBe("first");
     expect(row("support-agent@a41f").result.total).toBe(
       locked.splits.test.length,
     );
-    expect(row("support-agent@b72c").verdict).toBe("pending");
-    expect(row("support-agent@b72c").result).toBeNull();
-    /* a model checkpoint is scored through its address: until then it waits */
-    ["qwen-ckpt-10", "qwen-ckpt-11"].forEach((n) => {
-      expect(row(n).verdict).toBe("pending");
-      expect(row(n).result).toBeNull();
-    });
-    expect(row("qwen-ckpt-12").verdict).toBe("pending");
-    const live = testResultsOf(env, state, runsOf(env, state, NOW)).find(
+    expect(row("support-agent@b72c").result).not.toBeNull();
+    expect(row("support-agent@b72c").prev.name).toBe("support-agent@a41f");
+    /* checkpoints that sent model_address score themselves too */
+    ["qwen-ckpt-11", "qwen-ckpt-12"].forEach((n) =>
+      expect(row(n).result).not.toBeNull(),
+    );
+    /* one that sent no address waits for the button */
+    expect(row("qwen-ckpt-10").verdict).toBe("pending");
+    expect(row("qwen-ckpt-10").result).toBeNull();
+    /* still training: no test yet; just finished: testing for a while */
+    const live = testResultsOf(env, state, runsOf(env, state, NOW), NOW).find(
       (r) => r.run.name === "qwen-ckpt-12",
     );
     expect(live.verdict).toBe("training");
+    const ended = runs.find((r) => r.name === "qwen-ckpt-12");
+    const justAfter = Date.parse(ended.endedAt) + 1000;
+    expect(
+      testResultsOf(env, state, runs, justAfter).find(
+        (r) => r.run.name === "qwen-ckpt-12",
+      ).verdict,
+    ).toBe("testing");
   });
 
   it("records a test run for a finished agent run and compares it", () => {
@@ -350,8 +359,13 @@ describe("test split and cost", () => {
 
   it("shows a started test run as testing until it ends, then scores it", () => {
     const runs = runsOf(env, state, LATER);
-    const newest = runs.find((r) => r.name === "support-agent@b72c");
-    const next = { ...state, ...testRunPatch(env, state, newest, LATER) };
+    const newest = runs.find((r) => r.name === "qwen-ckpt-10");
+    const next = {
+      ...state,
+      ...testRunPatch(env, state, newest, LATER, {
+        address: "https://models.example.com/v1",
+      }),
+    };
     expect(testingOf(next, LATER + 1000)[newest.id]).toBe(LATER + TEST_RUN_MS);
     const during = testResultsOf(env, next, runs, LATER + 1000).find(
       (r) => r.run.id === newest.id,
@@ -362,7 +376,7 @@ describe("test split and cost", () => {
     const after = testResultsOf(env, next, runs, LATER + TEST_RUN_MS + 1).find(
       (r) => r.run.id === newest.id,
     );
-    expect(["better", "worse", "same"]).toContain(after.verdict);
+    expect(after.result).not.toBeNull();
     expect(after.endsAt).toBeNull();
   });
 
@@ -380,7 +394,7 @@ describe("test split and cost", () => {
 
   it("ignores a test run recorded before the lock", () => {
     const runs = runsOf(env, state, LATER);
-    const newest = runs.find((r) => r.name === "support-agent@b72c");
+    const newest = runs.find((r) => r.name === "qwen-ckpt-10");
     const stale = {
       ...state,
       rlTestRuns: [
@@ -393,7 +407,7 @@ describe("test split and cost", () => {
       ],
     };
     expect(
-      testResultsOf(env, stale, runs).find((r) => r.run.id === newest.id)
+      testResultsOf(env, stale, runs, LATER).find((r) => r.run.id === newest.id)
         .verdict,
     ).toBe("pending");
   });

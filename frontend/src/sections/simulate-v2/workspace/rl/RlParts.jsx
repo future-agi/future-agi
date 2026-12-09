@@ -339,6 +339,38 @@ CopyButton.propTypes = {
   label: PropTypes.string,
 };
 
+const ADDRESS_LINE = 'model_address="https://…"';
+
+/* A checkpoint whose trainer sent no model address: nothing to test it
+   through. The fix lives in the trainer code, so the hover gives the line. */
+export function NoModelAddress() {
+  return (
+    <Tooltip
+      arrow
+      title={
+        <Stack spacing={0.75} sx={{ py: 0.25 }}>
+          <Typography sx={{ typography: "s3" }}>
+            Send this with the checkpoint to test it.
+          </Typography>
+          <Stack direction="row" alignItems="center" spacing={0.5}>
+            <Box component="code" sx={{ typography: "s3", fontFamily: "monospace" }}>
+              {ADDRESS_LINE}
+            </Box>
+            <CopyButton value={ADDRESS_LINE} />
+          </Stack>
+        </Stack>
+      }
+    >
+      <Box
+        component="span"
+        sx={{ color: "text.tertiary", cursor: "help", whiteSpace: "nowrap" }}
+      >
+        No model address
+      </Box>
+    </Tooltip>
+  );
+}
+
 /* Whether the pass-rate chart is folded: one choice for every run and
    comparison, kept in this browser. */
 const CHART_FOLD_KEY = "fagi.rl.chartFolded";

@@ -363,6 +363,14 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
   /* The environment version people see — rows are read against each other
      only on the same one. */
   const versionOf = (r) => identityOf(r).env;
+  /* The run name keeps the environment half; the agent half has its own
+     Agent version column ("v2 · main @ 5fa416d"). A run of an agent the
+     environment has since swapped out keeps that agent's name there. */
+  const envNameOf = (r) => identityOf(r).envName;
+  const agentVersionOf = (r) => {
+    const v = identityOf(r).agent || "—";
+    return r.agentName ? `${r.agentName} ${v}` : v;
+  };
 
   /*
     The improvement's projection, held against what happened.
@@ -542,11 +550,11 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
     const columns = [...nums, ...evals.map(() => score)];
     /* The run column fits a whole name — "Run 1 · agent v1 × environment v1". */
     return {
-      template: `26px minmax(288px, 380px) ${STATUS_COL}px ${columns.map((c) => `minmax(${c}px, 1fr)`).join(" ")}`,
+      template: `26px minmax(288px, 380px) ${AGENT_COL}px ${STATUS_COL}px ${columns.map((c) => `minmax(${c}px, 1fr)`).join(" ")}`,
       /* Below this the table scrolls rather than crushing the run names: the
          row's left padding, every column's floor, and the slice of the fade
          that overhangs the last grader's own right padding. */
-      min: 20 + 26 + 288 + STATUS_COL + columns.reduce((a, c) => a + c, 0) + 8,
+      min: 20 + 26 + 288 + AGENT_COL + STATUS_COL + columns.reduce((a, c) => a + c, 0) + 8,
       deltaWidth: 56,
       /* Where the system numbers end and the graders begin. */
       firstEval: 12,
@@ -696,14 +704,27 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
                   environment versions show no change.
                 </>
               ) : (
-                "Changes: each run vs the run before it · select two or more to compare"
+                "Changes: each run vs the run before it"
               )}
             </Typography>
           </Box>
           {/* The page's own actions — on the runs bar while nothing is
               selected; a selection swaps in its own actions. */}
           {selected.length === 0 && (
-            <Stack direction="row" spacing={1} flexShrink={0}>
+            <Stack direction="row" alignItems="center" spacing={1} flexShrink={0}>
+              {/* Like dev: the compare hint and an off Compare button. */}
+              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+                Select 2 or more finished runs to compare
+              </Typography>
+              <Button
+                variant="outlined"
+                color="inherit"
+                size="small"
+                disabled
+                sx={{ borderColor: "divider" }}
+              >
+                Compare
+              </Button>
               {/* Only where the page has no Run simulation button of its own
                   (Improvements) — the env workspace header already starts runs. */}
               {onStart && (
@@ -894,6 +915,7 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
             >
               <Box />
               <Head>Run</Head>
+              <Head title="The agent version the run tested">Agent version</Head>
               <Head>Status</Head>
               <Head
                 right
@@ -1071,11 +1093,12 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
                             {r.kind === "trial"
                               ? `Run ${r.trialN}${r.selfImprovementName ? ` · ${r.selfImprovementName}` : ""}`
                               : `Run ${r.ordinal}`}{" "}
-                            · {identityOf(r).label}
+                            {envNameOf(r) ? `· ${envNameOf(r)}` : null}
                           </Typography>
                           <RunDetail text="waiting to start" />
                         </Stack>
                       </Stack>
+                      <AgentVersionCell text={agentVersionOf(r)} />
                       <StatusCell status="Queued" />
                       {Array.from({ length: 12 }).map((_, k) => (
                         <MetricCell
@@ -1205,7 +1228,7 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
                               flexShrink: 0,
                             }}
                           >
-                            {`Run ${r.trialN}`} · {identityOf(r).label}
+                            {`Run ${r.trialN}`}{envNameOf(r) ? ` · ${envNameOf(r)}` : ""}
                           </Typography>
                           <RunDetail
                             improvement={identityOf(r).improvement}
@@ -1249,6 +1272,7 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
                         </Stack>
                       </Stack>
 
+                      <AgentVersionCell text={agentVersionOf(r)} />
                       <StatusCell
                         status={runStatus(r)}
                         improvements={improvementsByRun.get(r.id)}
@@ -1492,7 +1516,7 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
                                 </Box>
                               </Tooltip>
                             )}{" "}
-                            · {identityOf(r).label}
+                            {envNameOf(r) ? `· ${envNameOf(r)}` : null}
                           </Typography>
                           <RunDetail
                             improvement={identityOf(r).improvement}
@@ -1651,6 +1675,7 @@ export default function RunsSummary({ env, envState, onGo, onStart }) {
                       />
                     </Stack>
 
+                    <AgentVersionCell text={agentVersionOf(r)} />
                     <StatusCell
                       status={runStatus(r)}
                       improvements={improvementsByRun.get(r.id)}
@@ -1977,6 +2002,22 @@ RunsSummary.propTypes = {
    (BaseStatusCellRenderer + shared statusStyles), so status reads the same
    everywhere in the product. */
 const STATUS_COL = 140;
+/* Fits "v12 + change"; a longer one truncates with a tooltip. */
+const AGENT_COL = 128;
+
+function AgentVersionCell({ text }) {
+  return (
+    <Tooltip arrow title={text} disableHoverListener={text.length < 22}>
+      <Typography
+        noWrap
+        sx={{ typography: "s2", color: "text.secondary", pr: 1.5, minWidth: 0, alignSelf: "center" }}
+      >
+        {text}
+      </Typography>
+    </Tooltip>
+  );
+}
+AgentVersionCell.propTypes = { text: PropTypes.string };
 
 const QUEUED_ID = "demo-queued";
 

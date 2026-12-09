@@ -13,7 +13,6 @@ import {
   TableHead,
   TableRow,
   TableSortLabel,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -29,7 +28,6 @@ import {
   RL_WAYS,
   deltaPts,
   logInputsOf,
-  comparableRunsOf,
   notScoredHotspotOf,
   passRulesOf,
   previousRunOf,
@@ -359,7 +357,6 @@ export default function RlRunView({
   run,
   runs,
   onBack,
-  onCompare,
 }) {
   const [tab, setTab] = useState("scenarios");
   const bench = benchGraderOf(env);
@@ -382,10 +379,6 @@ export default function RlRunView({
     setRule(r);
     setTab("attempts");
   };
-  /* Compare with the earlier run of the same way in, else any other run of it. */
-  const other = run.untagged
-    ? null
-    : prev || comparableRunsOf(runs, run)[0] || null;
   const delta = deltaPts(run.passRate, prev?.passRate);
   const version = envLabelOf(env, envState, envState.lockedRelease.version);
   return (
@@ -424,29 +417,6 @@ export default function RlRunView({
             <StatusBadge status={run.status} label={run.status} />
           </Stack>
         </Box>
-        {/* Only a run of the same way in is a fair comparison. */}
-        <Tooltip
-          arrow
-          title={
-            other
-              ? ""
-              : run.untagged
-                ? "Add a run name to compare"
-                : "No other run from the same way in"
-          }
-        >
-          <span>
-            <Button
-              size="small"
-              variant="outlined"
-              disabled={!other}
-              onClick={() => onCompare(run.id, other.id)}
-              sx={{ color: "text.primary", borderColor: "divider" }}
-            >
-              Compare
-            </Button>
-          </span>
-        </Tooltip>
       </Stack>
 
       {shortcut && (
@@ -598,5 +568,4 @@ RlRunView.propTypes = {
   run: PropTypes.object.isRequired,
   runs: PropTypes.array.isRequired,
   onBack: PropTypes.func.isRequired,
-  onCompare: PropTypes.func.isRequired,
 };

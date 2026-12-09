@@ -171,6 +171,8 @@ const RUN_SPECS = [
     key: "ckpt-11",
     name: "qwen-ckpt-11",
     way: "model",
+    /* Sent model_address with its attempts: scored on test automatically. */
+    address: "https://models.your-lab.com/qwen-ckpt-11/v1",
     base: 0.3,
     end: 0.5,
     at: 8,
@@ -189,6 +191,7 @@ const RUN_SPECS = [
     key: "ckpt-12",
     name: "qwen-ckpt-12",
     way: "model",
+    address: "https://models.your-lab.com/qwen-ckpt-12/v1",
     base: 0.4,
     end: 0.66,
     at: 14,
@@ -408,6 +411,13 @@ const buildRun = (env, envState, spec, anchor, now, rulesOf) => {
     way: spec.way,
     status,
     startedAt: new Date(start).toISOString(),
+    /* When it finished: a live run after RL_RUN_HOURS, the rest at once. */
+    endedAt:
+      status === "Done"
+        ? new Date(spec.live ? start + RUN_MS : start).toISOString()
+        : null,
+    /* The address the checkpoint answers on, if the trainer sent one. */
+    address: spec.address || null,
     attempts,
     attemptCount: attempts.length,
     passed,
@@ -775,6 +785,19 @@ const mockTestScore = (env, envState, run) => {
 export const canScoreOnTest = (run) =>
   !!run && !run.untagged && run.status === "Done" && !!run.way;
 
+/** Scored on the test split by itself when it finishes, no button: an
+    agent run (we know how to reach the agent) or a checkpoint whose trainer
+    sent model_address with its attempts. */
+export const autoScoresOnTest = (run) =>
+  canScoreOnTest(run) &&
+  (run.way === "agent" || isHttpsAddress(run.address));
+
+/* When a run's automatic test run ends (ms), or null. */
+const autoTestEndsOf = (run) =>
+  autoScoresOnTest(run) && run.endedAt
+    ? Date.parse(run.endedAt) + TEST_RUN_MS
+    : null;
+
 /** How long a test-split run takes in the sample data: long enough to see
     it running in its row, short enough to wait for. */
 export const TEST_RUN_MS = 25000;
@@ -845,21 +868,26 @@ export const testingOf = (envState, now = Date.now()) => {
 };
 
 /**
- * The test runs there are, by run id: what was recorded since the lock, and
- * the seeded history — every finished agent run but the newest already has
- * its score. { [runId]: { passed, total, rate, at } }
+ * The test runs there are, by run id: the automatic ones (agent runs, and
+ * checkpoints that sent model_address) and what was started by hand since
+ * the lock. { [runId]: { passed, total, rate, at } }
  */
 export const testRunsOf = (env, envState, runs, now = Date.now()) => {
   const lockedAt = Date.parse(envState?.lockedRelease?.at) || 0;
   const testing = testingOf(envState, now);
   const out = {};
-  const agents = runs
-    .filter((r) => canScoreOnTest(r) && r.way === "agent")
-    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
-  agents.slice(0, -1).forEach((run) => {
+  /* Automatic: every run that scores itself, once its test run has ended. */
+  runs.forEach((run) => {
+    const ends = autoTestEndsOf(run);
+    if (ends == null || ends > now) return;
     const { passed, total } = mockTestScore(env, envState, run);
     if (total)
-      out[run.id] = { passed, total, rate: passed / total, at: run.startedAt };
+      out[run.id] = {
+        passed,
+        total,
+        rate: passed / total,
+        at: new Date(ends).toISOString(),
+      };
   });
   (envState?.rlTestRuns || []).forEach((t) => {
     if (
@@ -1008,6 +1036,12 @@ export const tooCloseToCall = (delta, total) =>
 export const testResultsOf = (env, envState, runs, now = Date.now()) => {
   const tests = testRunsOf(env, envState, runs, now);
   const testing = testingOf(envState, now);
+  /* A run that scores itself is Testing from when it finishes until its
+     test run ends. */
+  runs.forEach((run) => {
+    const ends = autoTestEndsOf(run);
+    if (ends != null && ends > now && !tests[run.id]) testing[run.id] = ends;
+  });
   const base = baselineOf(envState);
   return runs.map((run) => {
     const result = tests[run.id] || null;

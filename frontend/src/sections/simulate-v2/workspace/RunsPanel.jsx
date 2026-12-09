@@ -12,7 +12,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { runPlanHref } from "../_mock/runPlanLink";
-import { agentVersionsWithRuns, currentAgentVersion } from "../_mock/versions";
+import { currentAgentVersion } from "../_mock/versions";
 import { runReadiness } from "../_mock/setupGaps";
 import { runScopeOf } from "../_mock/runScope";
 import { EmptyState } from "../components/primitives";
@@ -44,7 +44,6 @@ export default function RunsPanel({ env, envState, onGo }) {
     envState,
     patch,
   );
-  const [scope, setScope] = useState("all");
   /* Optional: one environment version, one scenario-set version. */
   const [envScope, setEnvScope] = useState("all");
   /* Other environments testing this agent that the first run also starts in. */
@@ -123,7 +122,6 @@ export default function RunsPanel({ env, envState, onGo }) {
     }
     const inScope = base.filter(
       (r) =>
-        (scope === "all" || r.agentVersion === scope) &&
         (viewAs ||
           envScope === "all" ||
           snapshotLabelOf(r, env, envState) === envScope),
@@ -135,14 +133,12 @@ export default function RunsPanel({ env, envState, onGo }) {
           envState={envState}
           runs={base}
           shown={inScope.length}
-          agent={scope}
-          onAgent={setScope}
           envVersion={viewAs ? null : envScope}
           onEnvVersion={viewAs ? null : setEnvScope}
         />
         {inScope.length ? (
           <RunsSummary
-            key={`${scope}|${envScope}`}
+            key={envScope}
             env={env}
             envState={{ ...envState, runs: inScope }}
             onGo={onGo}
@@ -151,8 +147,8 @@ export default function RunsPanel({ env, envState, onGo }) {
           <Box sx={{ p: 2 }}>
             <EmptyState
               icon="solar:play-circle-linear"
-              title={`No runs of agent ${scope} on this selection`}
-              body="No runs with that agent and environment version together. Widen the scope, or run the suite."
+              title="No runs on this environment version"
+              body="Pick another environment version, or run the suite."
             />
           </Box>
         )}
@@ -235,8 +231,8 @@ export function PassBar({ passed, total }) {
 PassBar.propTypes = { passed: PropTypes.number, total: PropTypes.number };
 
 /*
-  The scope the Runs tab reads at (AC-14.1): an agent version, and
-  optionally an environment version and a scenario-set version. Compact,
+  The scope the Runs tab reads at: optionally an environment version (the
+  agent version is a column in the runs table, 9 Dec). Compact,
   one line — the selectors only appear when there is more than one value to
   pick between.
 */
@@ -245,12 +241,9 @@ function RunsScopeBar({
   envState,
   runs,
   shown,
-  agent,
-  onAgent,
   envVersion,
   onEnvVersion,
 }) {
-  const agents = agentVersionsWithRuns(envState).filter((v) => v.runs > 0);
   /* Environment versions (snapshots), newest first. */
   const envs = [
     ...new Set(
@@ -261,16 +254,9 @@ function RunsScopeBar({
     minWidth: 132,
     "& .MuiInputBase-input": { typography: "s2", py: 0.5 },
   };
-  /* Newest version first, like the runs table. */
-  const chips = [
-    { label: "all", text: "All", count: runs.length },
-    ...[...agents].reverse().map((v) => ({
-      label: v.label,
-      text: v.label,
-      count: v.runs,
-      note: v.current ? "current" : "",
-    })),
-  ];
+  /* Agent versions are a column in the runs table now, not a filter: only
+     the environment-version picker is left, and only when there is a choice. */
+  if (!onEnvVersion || envs.length < 2) return null;
   return (
     <Stack
       direction="row"
@@ -280,59 +266,6 @@ function RunsScopeBar({
       rowGap={1}
       sx={{ px: 2, pt: 2, pb: 0.5 }}
     >
-      <Typography sx={{ typography: "s2", color: "text.tertiary", mr: 0.25 }}>
-        Agent version
-      </Typography>
-      {/* One click per version — every number below reads that version's runs alone. */}
-      {chips.map((c) => {
-        const on = agent === c.label;
-        return (
-          <Tooltip
-            key={c.label}
-            arrow
-            title={c.note || ""}
-            disableHoverListener={!c.note}
-          >
-            <Box
-              role="button"
-              tabIndex={0}
-              aria-pressed={on}
-              onClick={() => onAgent(c.label)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") onAgent(c.label);
-              }}
-              sx={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 0.625,
-                height: 28,
-                px: 1.25,
-                borderRadius: "4px",
-                cursor: "pointer",
-                border: "1px solid",
-                borderColor: on ? "text.primary" : "divider",
-                bgcolor: on ? "action.selected" : "transparent",
-                "&:hover": {
-                  borderColor: on ? "text.primary" : "text.disabled",
-                },
-              }}
-            >
-              <Typography sx={{ typography: "s2", fontWeight: on ? 600 : 500 }}>
-                {c.text}
-              </Typography>
-              <Typography
-                sx={{
-                  typography: "s3",
-                  color: "text.tertiary",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {c.count}
-              </Typography>
-            </Box>
-          </Tooltip>
-        );
-      })}
       {onEnvVersion && envs.length > 1 && (
         <TextField
           select
@@ -353,7 +286,7 @@ function RunsScopeBar({
           ))}
         </TextField>
       )}
-      {(agent !== "all" || (envVersion && envVersion !== "all")) && (
+      {envVersion && envVersion !== "all" && (
         <Typography
           sx={{ typography: "s3", color: "text.tertiary" }}
         >{`${shown} of ${runs.length} runs`}</Typography>
@@ -367,8 +300,6 @@ RunsScopeBar.propTypes = {
   envState: PropTypes.object,
   runs: PropTypes.array,
   shown: PropTypes.number,
-  agent: PropTypes.string,
-  onAgent: PropTypes.func,
   envVersion: PropTypes.string,
   onEnvVersion: PropTypes.func,
 };

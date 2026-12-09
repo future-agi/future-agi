@@ -96,9 +96,9 @@ describe("how grading works sample", () => {
 });
 
 describe("rl overview row", () => {
-  it("walks the next step from try to lock to key", () => {
+  it("walks the next step from lock to key", () => {
     const scenarios = [sc("a", "x", ["Do it"]), sc("b", "x", ["Do it"])];
-    expect(rlOverviewRowOf(env, { scenarios }).next).toBe("Try a task");
+    expect(rlOverviewRowOf(env, { scenarios }).next).toBe("Lock");
     const locked = {
       scenarios,
       lockedRelease: {
@@ -131,6 +131,6 @@ describe("rl overview row", () => {
       Date.parse("2026-12-01T14:00:00.000Z"),
     );
     expect(later.runs).toBeGreaterThan(0);
-    expect(later.next).toBe("Score on test");
+    expect(later.next).toBe("Add model address");
   });
 });

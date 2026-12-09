@@ -315,13 +315,13 @@ export default function RlConnect({
                 v: (
                   <Tooltip
                     arrow
-                    title="Draws the learning curve · HTTP: X-Training-Run / X-Training-Step"
+                    title="Draws the learning curve and tests each checkpoint when it finishes · HTTP: X-Training-Run / X-Training-Step / X-Model-Address"
                   >
                     <Box
                       component="span"
                       sx={{ fontFamily: "monospace", cursor: "help" }}
                     >
-                      {`run="<name>", step=<round>`}
+                      {`run="<name>", step=<round>, model_address="https://…"`}
                     </Box>
                   </Tooltip>
                 ),

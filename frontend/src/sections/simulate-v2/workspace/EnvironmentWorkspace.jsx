@@ -203,6 +203,7 @@ import DesignReview from "../environments/DesignReview";
 import { checksStateOf, isRlEnv, runChecksPatch } from "../_mock/release";
 import { rlRunCountOf, rlRunningCountOf } from "../_mock/rlRuns";
 import RlTrainingView from "./rl/RlTrainingView";
+import { TextLink } from "./rl/RlParts";
 import RlTrainingDrawer from "./rl/RlTrainingDrawer";
 import useReleaseAutoSave from "./useReleaseAutoSave";
 import { useRebuildForAgent } from "./useRebuildForAgent";
@@ -5075,7 +5076,12 @@ export default function EnvironmentWorkspace() {
 
           {/* The group's views, when it has more than one. */}
           {!designPage && activeGroup && activeGroup.kids.length > 1 && (
-            <Box sx={{ flexShrink: 0, px: 2.5, pt: 1.5 }}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={2}
+              sx={{ flexShrink: 0, px: 2.5, pt: 1.5, minWidth: 0 }}
+            >
               <SegmentedTabs
                 value={activeTab}
                 onChange={(_, v) => {
@@ -5101,7 +5107,32 @@ export default function EnvironmentWorkspace() {
                   />
                 ))}
               </SegmentedTabs>
-            </Box>
+              {/* What the two training scores mean, beside the switch. */}
+              {activeTab === "rl-training" && (
+                <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0 }}>
+                  <Typography
+                    noWrap
+                    sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
+                  >
+                    {`Held-out score uses ${(lockedRelease?.splits?.test || []).length || "the"} scenarios your trainer never sees.`}
+                  </Typography>
+                  <TextLink
+                    onClick={() => {
+                      const next = new URLSearchParams(searchParams);
+                      next.set("rlHelp", "grading");
+                      setSearchParams(next, { replace: true });
+                    }}
+                    sx={{ flexShrink: 0 }}
+                  >
+                    How grading works
+                  </TextLink>
+                </Stack>
+              )}
+              {/* Training runs puts its Compare here, on the same row. */}
+              {activeTab === "rl-training" && (
+                <Box id="rl-tab-actions" sx={{ ml: "auto !important", flexShrink: 0 }} />
+              )}
+            </Stack>
           )}
 
           {/*

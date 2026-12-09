@@ -47,7 +47,6 @@ import { RlScaleFacts } from "../RlScaleFacts";
 import { RlRefusal } from "../RlAccessParts";
 import RlGuideDrawer from "../RlGuideDrawer";
 import { RlStepSheet } from "./RlBrowserParts";
-import RlExamDialog from "./RlExamDialog";
 import RlLockDialog from "./RlLockDialog";
 import RlUnlockDialog from "./RlUnlockDialog";
 import { CopyButton, Gate, KvRows, TextLink } from "./RlParts";
@@ -95,7 +94,6 @@ export default function RlAfterLock({
   const [checked, setChecked] = useState(null);
   const [confirm, setConfirm] = useState(null);
   /* A model checkpoint is scored on test through its address. */
-  const [exam, setExam] = useState(null);
   /* The long example stays folded: the one command above is enough to start. */
   const [fullOpen, setFullOpen] = useState(false);
   const key = activeKeyOf(envState);
@@ -476,10 +474,7 @@ export default function RlAfterLock({
           onOpenRun={(run) => onOpenRun(run.id)}
           onScore={
             patch
-              ? (run) =>
-                  run.way === "model"
-                    ? setExam(run)
-                    : patch(testRunPatch(env, envState, run))
+              ? (run) => patch(testRunPatch(env, envState, run))
               : null
           }
         />
@@ -554,15 +549,6 @@ export default function RlAfterLock({
         envState={envState}
       />
 
-      {exam && (
-        <RlExamDialog
-          run={exam}
-          onClose={() => setExam(null)}
-          onScore={(address) =>
-            patch?.(testRunPatch(env, envState, exam, Date.now(), { address }))
-          }
-        />
-      )}
       {confirm === "lock" && (
         <RlLockDialog
           env={env}

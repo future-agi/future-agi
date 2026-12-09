@@ -12,7 +12,6 @@ import {
   rlKeyPatch,
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
-import { benchGraderOf } from "../../_mock/rlBenchmark";
 import { rlEndpointOf, rlCommandOf, nextRunNameOf } from "../../_mock/rlRuns";
 import { rlAgentNameOf } from "../../_mock/rlBrowser";
 import { useRoleGates } from "../../_mock/previewRole";
@@ -48,7 +47,6 @@ export default function RlTrainingGuide({ env, envState, patch, onGo }) {
   const canLock = !!patch && st.ready && !unsaved && canLockSplit(envState);
   const key = activeKeyOf(envState);
   const keyLive = !!key && !key.revokedAt;
-  const bench = benchGraderOf(env);
   const slugRun = nextRunNameOf(runs, "agent", rlAgentNameOf(env, envState));
   const trainCmd = rlCommandOf("agent", env, slugRun).split("\n").at(-1);
   const keyCmd =
@@ -117,19 +115,13 @@ export default function RlTrainingGuide({ env, envState, patch, onGo }) {
     },
     {
       title: "Name runs and rounds",
-      body: "Send both with every attempt, so each run gets its own row and curve.",
-      cmd: 'run="<name>", step=<round>',
+      body: "Send with every attempt. With model_address, each checkpoint is tested when it finishes.",
+      cmd: 'run="<name>", step=<round>, model_address="https://…"',
     },
   ];
 
   return (
     <Stack spacing={2.5}>
-      <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        {bench
-          ? `Your trainer calls this environment and ${bench.name}'s own grader grades every attempt.`
-          : "Your trainer calls this environment and we grade every attempt: 1 if the scenario passes, 0 if it fails."}
-      </Typography>
-
       {/* The release it trains on — the one thing to have first. */}
       <Stack
         direction="row"
