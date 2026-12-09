@@ -22,6 +22,7 @@ from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
+from agent_playground.services.node_crud import _replace_output_ports
 from agent_playground.utils.version_content import create_node
 
 # ── helpers ────────────────────────────────────────────────────────────
@@ -145,6 +146,37 @@ def _port_writer(client, route, version, **node_fields):
         return client.post(_node_create_url(graph, version), body, format="json")
 
     return post
+
+
+def _parent_pointing_at(version, ref_version):
+    """A SUBGRAPH node on ``version`` whose stored ``ref_graph_version`` is
+    ``ref_version``. The reference is written straight to the row with a
+    queryset update."""
+    parent = Node(graph_version=version, type=NodeType.SUBGRAPH, name="Parent Node")
+    parent.save(skip_validation=True)
+    Node.no_workspace_objects.filter(pk=parent.pk).update(
+        ref_graph_version_id=ref_version.id
+    )
+    parent = Node.no_workspace_objects.get(pk=parent.pk)
+    assert parent.type == NodeType.SUBGRAPH
+    assert parent.ref_graph_version_id == ref_version.id
+    return parent
+
+
+def _assert_ports_step_refuses_like_missing(parent, ref_port, organization, workspace):
+    """The node PATCH ports step answers ``ref_port`` exactly like a random id
+    and stores no port that points at it."""
+    missing_id = uuid.uuid4()
+    with pytest.raises(ValidationError, match="not found") as ref_error:
+        _replace_output_ports(parent, [_fe_port(ref_port.id)], organization, workspace)
+    with pytest.raises(ValidationError, match="not found") as missing_error:
+        _replace_output_ports(parent, [_fe_port(missing_id)], organization, workspace)
+
+    assert ref_error.value.messages == [
+        message.replace(str(missing_id), str(ref_port.id))
+        for message in missing_error.value.messages
+    ]
+    assert not Port.all_objects.filter(ref_port=ref_port).exists()
 
 
 # ── fixtures ───────────────────────────────────────────────────────────
@@ -483,6 +515,62 @@ class TestNodePortReferenceScope:
             response, missing_response, swap=(str(ref_port.id), str(missing_id))
         )
         assert not Port.all_objects.filter(ref_port=ref_port).exists()
+
+
+# =====================================================================
+# Node PATCH ports step: parent reference outside the caller's scope
+# =====================================================================
+
+
+@pytest.mark.unit
+class TestNodePatchPortsStepScope:
+    """The ports step of a node PATCH (``_replace_output_ports``, called by
+    ``update_node``) resolves a ``ref_port_id`` only inside a version the
+    caller's organization and workspace may reference, whichever version the
+    parent node row names."""
+
+    def test_other_org_draft_parent_ref_port_reads_like_missing(
+        self,
+        graph_version,
+        organization,
+        workspace,
+        other_org,
+    ):
+        parent = _parent_pointing_at(graph_version, other_org["draft"])
+
+        _assert_ports_step_refuses_like_missing(
+            parent, other_org["port"], organization, workspace
+        )
+
+    def test_sibling_workspace_draft_parent_ref_port_reads_like_missing(
+        self,
+        graph_version,
+        organization,
+        workspace,
+        user,
+        make_ref_port,
+    ):
+        sibling_workspace = Workspace.objects.create(
+            name="Sibling Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        sibling_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=sibling_workspace,
+            name="Sibling Workspace Graph",
+            created_by=user,
+        )
+        sibling_draft = GraphVersion.no_workspace_objects.create(
+            graph=sibling_graph, version_number=1, status=GraphVersionStatus.DRAFT
+        )
+        parent = _parent_pointing_at(graph_version, sibling_draft)
+
+        _assert_ports_step_refuses_like_missing(
+            parent, make_ref_port(sibling_draft), organization, workspace
+        )
 
 
 # =====================================================================
