@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { useState } from "react";
 import {
   Box,
+  Button,
   ButtonBase,
   IconButton,
   Popover,
@@ -390,6 +391,26 @@ export function TextToken({
                   {s}
                 </ButtonBase>
               ))}
+            </Stack>
+          )}
+          {String(value ?? "").trim() !== "" && type !== "number" && (
+            <Stack direction="row" justifyContent="flex-end" sx={{ mt: 1 }}>
+              <Button
+                size="small"
+                startIcon={
+                  <Iconify
+                    icon="solar:trash-bin-minimalistic-linear"
+                    width={14}
+                  />
+                }
+                onClick={() => {
+                  onChange("");
+                  setAnchor(null);
+                }}
+                sx={{ color: "text.secondary" }}
+              >
+                Clear
+              </Button>
             </Stack>
           )}
         </Box>
