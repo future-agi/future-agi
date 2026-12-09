@@ -933,6 +933,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="usage_apicalllog",
         ),
     },
+    "simulate.services.harness_releases": {
+        "_world_tables": filed(
+            NO_SPAN_TABLE,
+            why="lists the tables of a release's own SQLite world file",
+            table="world.sqlite",
+        ),
+    },
     "simulate.services.preview_pagination": {
         "_read_revision_state": filed(
             NO_SPAN_TABLE,
@@ -1814,6 +1821,25 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "project of each end user row"
             ),
             row="tracer.EndUser",
+        ),
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_compare": {
+        "_eval_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of an eval metric: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects; the eval config was checked to belong "
+                "to that project and only picks the eval rows"
+            ),
+        ),
+        "_span_traces": filed(
+            PROJECT_SET,
+            why=(
+                "change comparison of the error rate: reads the spans of the one "
+                "project the view took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
         ),
     },
     "tracer.services.clickhouse.v2.query_builders.observe_usage": {
