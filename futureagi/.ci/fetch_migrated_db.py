@@ -38,10 +38,12 @@ the run instead of guessed.
 
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -67,6 +69,7 @@ ANY_BRANCH_EVENTS = {WORKFLOW: frozenset({"push", "pull_request"})}
 # Pages of 100 jobs read per run: a run of either workflow has well under 100.
 JOB_PAGES = 2
 TOOL = Path(__file__).with_name("db_dump.py")
+ROOT_DIR = Path(__file__).resolve().parents[2]
 
 # The miss report repeats no API text: a fork controls its branch name and the
 # summary and annotations are public. Known values pass, anything else is
@@ -505,12 +508,131 @@ def main(destination, workflow=WORKFLOW, name=None):
     return 0
 
 
+# On a miss, the plan job may restore an ancestor's dump and migrate it
+# forward (database/seed.sh) instead of migrating from zero. Only when this
+# checkout's migrate inputs equal the ancestor's plus added migration files:
+# then a forward migrate applies the same files a fresh one does, after the
+# ones the dump already holds. The control job compares the result with a
+# fresh migrate. First-parent commits read, and distinct keys fetched, at most:
+# a queue entry's first parents start with entries ahead of it, whose keys
+# no run saved, before they reach dev's.
+ANCESTOR_REVS = 20
+ANCESTOR_KEYS = 5
+
+
+def _key_tool():
+    spec = importlib.util.spec_from_file_location("db_dump", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def key_entries(root, rev, tool):
+    """A commit's migrate inputs: path -> its ls-tree entry, in ls-tree order.
+
+    The same entries, in the same order, db_dump.inputs_key hashes at HEAD.
+    """
+    listing = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", rev]
+        + ["--", tool.BACKEND],
+        capture_output=True,
+        check=True,
+        timeout=120,
+    ).stdout
+    entries = {}
+    for entry in listing.split(b"\0"):
+        path = entry.partition(b"\t")[2].decode("utf-8", "surrogateescape")
+        if path.startswith(tool.BACKEND) and tool.key_input(path[len(tool.BACKEND) :]):
+            entries[path] = entry
+    return entries
+
+
+def entries_name(entries, tool):
+    """The name a dump of these migrate inputs is saved under."""
+    digest = hashlib.sha256(f"{tool.VERSION}\0".encode())
+    for entry in entries.values():
+        digest.update(entry + b"\0")
+    return f"migrated-db-v{tool.VERSION}-{digest.hexdigest()[:40]}"
+
+
+def forward_only(base, head, tool):
+    """Whether head's migrate inputs are base's, unchanged, plus migration files."""
+    if any(head.get(path) != entry for path, entry in base.items()):
+        return False
+    return all(
+        "migrations" in path[len(tool.BACKEND) :].split("/")[:-1]
+        for path in head
+        if path not in base
+    )
+
+
+def ancestor_names(root, base, tool):
+    """(commit, name) for each ancestor key head only adds migrations to.
+
+    Newest first along base's first parents; stops at the first commit head
+    changes in any other way. Skips head's own name: that one already missed.
+    """
+    head = key_entries(root, "HEAD", tool)
+    seen = {entries_name(head, tool)}
+    revs = subprocess.run(
+        ["git", "-C", str(root), "rev-list", "--first-parent"]
+        + [f"--max-count={ANCESTOR_REVS}", base],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=60,
+    ).stdout.split()
+    for rev in revs:
+        entries = key_entries(root, rev, tool)
+        if not forward_only(entries, head, tool):
+            return
+        name = entries_name(entries, tool)
+        if name not in seen:
+            seen.add(name)
+            yield rev, name
+
+
+def fetch_ancestor(destination, base, root=None):
+    """The newest saved dump of an ancestor head migrates forward from."""
+    tool = _key_tool()
+    tried = 0
+    for rev, name in ancestor_names(root or ROOT_DIR, base, tool):
+        if tried == ANCESTOR_KEYS:
+            break
+        tried += 1
+        try:
+            recipe, source = fetch(destination, name=name)
+        except FetchError:
+            shutil.rmtree(destination, ignore_errors=True)
+            continue
+        return recipe, f"commit `{rev[:12]}`, {source}"
+    raise FetchError(f"no saved dump of an ancestor among {tried} keys")
+
+
+def main_ancestor(destination, base):
+    try:
+        recipe, source = fetch_ancestor(Path(destination), base)
+    except Exception as exc:  # noqa: BLE001 - a miss migrates from zero
+        reason = str(exc) if isinstance(exc, FetchError) else type(exc).__name__
+        sys.stdout.write(f"dump-fallback: {reason}; migrating from zero\n")
+        return 1
+    sys.stdout.write(f"Ancestor database dump from {source}: {recipe}\n")
+    return 0
+
+
 def cli(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("destination")
     parser.add_argument("--workflow", default=WORKFLOW)
     parser.add_argument("--name")
+    parser.add_argument(
+        "--ancestor-of",
+        metavar="COMMIT",
+        help="fetch an ancestor's dump this checkout can migrate forward",
+    )
     args = parser.parse_args(argv)
+    if args.ancestor_of:
+        return main_ancestor(args.destination, args.ancestor_of)
     return main(args.destination, args.workflow, args.name)
 
 

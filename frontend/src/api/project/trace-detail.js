@@ -8,6 +8,9 @@ import axios, { endpoints } from "src/utils/axios";
  * The same trace id can exist in several projects (replays, re-imports), so
  * pass the project the trace was opened from whenever the caller knows it;
  * without it the backend serves the newest copy in the caller's scope.
+ *
+ * @param {string | null | undefined} traceId - nothing is fetched without one
+ * @param {{ projectId?: string | null, testExecutionId?: string | null }} [options]
  */
 export const useGetTraceDetail = (
   traceId,
