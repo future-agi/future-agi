@@ -76,4 +76,42 @@ describe("generated eval summary contract", () => {
       expect(result.ok).toBe(true);
     },
   );
+
+  // A template whose bindings have nothing graded reports no total, and a
+  // binding with nothing graded reports no average.
+  const TOTALS = ["total_pass_rate", "total_avg", "total_choices_avg"] as const;
+
+  const withNothingGraded = (data: unknown): unknown => {
+    const copy = structuredClone(data) as { result: unknown };
+    const templates = Array.isArray(copy.result)
+      ? copy.result
+      : Object.values(copy.result as Record<string, unknown[]>).flat();
+    for (const template of templates as Record<string, unknown>[]) {
+      for (const total of TOTALS) {
+        if (total in template) template[total] = null;
+      }
+      for (const binding of template.result as Record<string, unknown>[]) {
+        if ("avg_score" in binding) binding.avg_score = null;
+      }
+    }
+    return copy;
+  };
+
+  it.each(Object.keys(ENDPOINTS) as Endpoint[])(
+    "accepts a %s payload with nothing graded",
+    (endpoint) => {
+      const { schema, url } = ENDPOINTS[endpoint];
+      const data = withNothingGraded(payloadFor(endpoint));
+
+      expect(schema.parse(data)).toEqual(data);
+
+      const result = validateContractedResponse({
+        status: 200,
+        data,
+        config: { method: "get", url },
+      });
+      expect(result).not.toHaveProperty("skipped", true);
+      expect(result.ok).toBe(true);
+    },
+  );
 });

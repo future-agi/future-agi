@@ -956,7 +956,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "eval_keys": filed(
             NO_SPAN_TABLE,
             why="lists the eval keys of a run's call execution rows",
-            table="the simulate call execution and eval config tables",
+            table="CallExecution and SimulateEvalConfig",
         ),
     },
     "simulate.services.run_results_v3_queries": {
