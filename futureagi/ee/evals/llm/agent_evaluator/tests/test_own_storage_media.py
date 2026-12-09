@@ -132,3 +132,63 @@ def test_another_or_no_org_gets_the_input_reported_as_not_accessible(
 
     storage.client.get_object.assert_not_called()
     storage.open_pool.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_an_org_template_keeps_its_workspace_unless_the_request_names_one():
+    """Built for its own organization with no workspace in the request, an
+    organization's template keeps its workspace, so tool lookups stay in it;
+    a workspace the request names is used instead."""
+    from accounts.models.organization import Organization
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
+    from evaluations.engine.instance import create_eval_instance
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+    from tfc.constants.roles import OrganizationRoles
+
+    tag = uuid.uuid4().hex[:8]
+    org = Organization.objects.create(id=ORG, name=f"tools-org-{tag}")
+    user = User.objects.create_user(
+        email=f"tools-{tag}@example.invalid",
+        password="testpassword123",
+        name="Tools tester",
+        organization=org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    workspace, other = (
+        Workspace.objects.create(
+            name=f"tools-ws-{name}-{tag}",
+            organization=org,
+            is_default=name == "home",
+            is_active=True,
+            created_by=user,
+        )
+        for name in ("home", "other")
+    )
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"tools-template-{tag}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="agent",
+        config={
+            "eval_type_id": "AgentEvaluator",
+            "output": "choices",
+            "required_keys": ["input"],
+            "rule_prompt": "Is the answer polite? {{input}}",
+        },
+        criteria="Is the answer polite? {{input}}",
+        choices=["Yes", "No"],
+        choice_scores={"Yes": 1.0, "No": 0.0},
+        model="turing_large",
+    )
+
+    built, _ = create_eval_instance(_CapturedEvaluator, template, organization_id=ORG)
+    assert built.kwargs["organization_id"] == ORG
+    assert built.kwargs["workspace_id"] == str(workspace.id)
+
+    built, _ = create_eval_instance(
+        _CapturedEvaluator, template, organization_id=ORG, workspace_id=str(other.id)
+    )
+    assert built.kwargs["workspace_id"] == str(other.id)

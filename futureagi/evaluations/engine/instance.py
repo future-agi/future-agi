@@ -385,11 +385,11 @@ def prepare_eval_config(
         # template's. A system template has neither.
         template_org = eval_template.organization
         template_ws = getattr(eval_template, "workspace", None)
-        if organization_id is not None or workspace_id is not None:
-            org_scope = organization_id or (template_org.id if template_org else None)
-            ws_scope = workspace_id
-        else:
-            org_scope = template_org.id if template_org else None
+        template_org_id = template_org.id if template_org else None
+        org_scope = organization_id or template_org_id
+        ws_scope = workspace_id
+        if ws_scope is None and str(org_scope) == str(template_org_id):
+            # The template's own organization: keep its workspace.
             ws_scope = template_ws.id if template_ws else None
         config["organization_id"] = str(org_scope) if org_scope else None
         config["workspace_id"] = str(ws_scope) if ws_scope else None
