@@ -2,6 +2,7 @@ package anthropic_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,6 +28,38 @@ func TestRequestToCanonical_PreservesToolPolicy(t *testing.T) {
 	}
 	if len(drops) != 0 {
 		t.Fatalf("policy was reported as dropped: %v", drops)
+	}
+}
+
+func TestRequestToCanonical_PreservesToolStrict(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		field string // strict field as written in the tool, "" for none
+		want  string // canonical Strict, "nil" when unset
+	}{
+		{name: "true", field: `,"strict":true`, want: "true"},
+		{name: "false", field: `,"strict":false`, want: "false"},
+		{name: "omitted", field: "", want: "nil"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(`{"model":"claude-sonnet-4-20250514","max_tokens":64,` +
+				`"messages":[{"role":"user","content":"hi"}],` +
+				`"tools":[{"name":"search","input_schema":{"type":"object"}` + tc.field + `}]}`)
+			req, _, err := tr.RequestToCanonical(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(req.Tools) != 1 {
+				t.Fatalf("tools = %+v, want one", req.Tools)
+			}
+			got := "nil"
+			if s := req.Tools[0].Function.Strict; s != nil {
+				got = strconv.FormatBool(*s)
+			}
+			if got != tc.want {
+				t.Errorf("Strict = %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
 

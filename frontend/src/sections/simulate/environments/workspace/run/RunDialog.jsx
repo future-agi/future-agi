@@ -37,7 +37,11 @@ import RunCostSection from "./RunCostSection";
 import { validateRunMaxCredits } from "./runCostValidation";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
-import { runsProblem, useMaxRuns } from "../scenarios/trialsLimits";
+import {
+  TRIALS_COPY,
+  runsProblem,
+  useMaxRuns,
+} from "../scenarios/trialsLimits";
 import useRunPick, { KEYS_SETTLE_MS, MAX_LEFT_OUT } from "./useRunPick";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
@@ -57,9 +61,13 @@ const PICKABLE = VERSION_PIECES;
 const ROW_ORDER = ["agent", "environment", "suite"];
 const LIVE_SX = { transition: "opacity 150ms", "&:empty": { display: "none" } };
 const DIMMED_SX = { ...LIVE_SX, opacity: 0.5 };
+// An older release-backed environment or scenario version, which no run plays, is marked
+// unpickable by the server and isn't offered.
 const offered = (piece, version) =>
   version.isDefault ||
-  (piece === "agent" ? version.pickable : version.status === "active");
+  (piece === "agent"
+    ? version.pickable
+    : version.status === "active" && version.pickable !== false);
 
 const STOP_SX = { typography: "s3", color: "error.main" };
 
@@ -103,11 +111,14 @@ export default function RunDialog({
   const versions = useEnvironmentVersions(env?.id, { enabled: open });
   const { data } = versions;
   const versioned = Boolean(env?.versioning?.enabled);
+  // Sealed release compositions have their own run plan; authored readiness
+  // requires draft/default pointers that these environments intentionally lack.
+  const authored = versioned && !env?.composition;
   const lookupFailed = versioned && versions.isError;
   const versionsReady =
     !versions.isLoading && (!versioned || (Boolean(data) && !lookupFailed));
   const { data: drafts } = useDrafts(env?.id, {
-    enabled: open && Boolean(env?.versioning?.enabled),
+    enabled: open && authored,
   });
   const maxRuns = useMaxRuns();
   const [overrides, setOverrides] = useState(() =>
@@ -251,8 +262,15 @@ export default function RunDialog({
   // A split is asked about once its own scenarios are known; a failed read of them says why on its own.
   const splitSettled = !runSplit || Boolean(splitKeys);
 
+  // No keys reads as the whole suite on the server, so an empty selection asks for no plan.
+  const planWanted = runAll || runIds?.length > 0 || leftOut !== undefined;
   const plan = useRunPlan(env?.id, picks, {
-    enabled: open && versionsReady && splitSettled && !scenarioPick.refused,
+    enabled:
+      open &&
+      versionsReady &&
+      planWanted &&
+      splitSettled &&
+      !scenarioPick.refused,
     scenarioKeys: askKeys,
     excludeKeys: askLeftOut,
     split: runSplit,
@@ -296,7 +314,7 @@ export default function RunDialog({
     trials: effectiveTrials,
     enabled:
       open &&
-      versioned &&
+      authored &&
       versionsReady &&
       selectionSettled &&
       !scenarioPick.refused,
@@ -365,7 +383,8 @@ export default function RunDialog({
       setSplit(null);
       setAgentFellBack(false);
       setRerun("fellBack");
-    } else if (plan.data || plan.isError) {
+    } else if (plan.data || plan.isError || !planWanted) {
+      // A plan that failed on the server keeps the re-run's versions.
       setRerun(agentFellBack ? "fellBack" : "done");
     }
   }, [
@@ -378,6 +397,7 @@ export default function RunDialog({
     refusedPlan,
     plan.data,
     plan.isError,
+    planWanted,
   ]);
 
   let blocked = null;
@@ -401,10 +421,22 @@ export default function RunDialog({
       effectiveTrials,
       maxRuns,
     );
-  // Tools that reach production are blocked in this controlled test.
+  // The server counts the calls (scenarios × trials) and names the cap.
+  const {
+    calls,
+    max_executions: maxCalls,
+    trials: planTrials,
+  } = plan.data ?? {};
+  if (!blocked && calls != null && maxCalls != null && calls > maxCalls)
+    blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
+  // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
-  if (!blocked && plan.data && !plan.data.runnable)
-    blocked = COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+  if (!blocked && plan.data && !plan.data.runnable) {
+    blocked =
+      plan.data.blocked_code === "all_cases_blocked"
+        ? COPY.allHeld
+        : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+  }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
   if (
     !blocked &&
@@ -476,7 +508,13 @@ export default function RunDialog({
     (!needsMembers || suiteTotal !== 0);
 
   // With readiness, the button says how many run; held ones are never sent, so nothing reads "anyway".
-  let runLabel = warnings.length ? COPY.runAnyway : COPY.run;
+  // Never offer "Run anyway" when blocked (e.g. 0 scenarios selected) or running 0 scenarios.
+  const hasRunnableWarnings =
+    warnings.length > 0 &&
+    !blocked &&
+    pickedCount !== 0 &&
+    selection?.running !== 0;
+  let runLabel = hasRunnableWarnings ? COPY.runAnyway : COPY.run;
   if (selection?.running > 0) runLabel = COPY.runCount(selection.running);
   // Run waits on a read or a check in flight; it says so instead of greying out unexplained.
   const waiting =
@@ -579,7 +617,7 @@ export default function RunDialog({
       : !runAll && runIds
         ? runIds.length
         : runSplit && (splitKeys?.length ?? lockedVersion?.[runSplit])
-          ? (splitKeys?.length ?? lockedVersion[runSplit])
+          ? splitKeys?.length ?? lockedVersion[runSplit]
           : listed?.length || null;
   const totalCalls =
     effectiveScenarioCount != null && effectiveScenarioCount > 0
@@ -690,7 +728,10 @@ export default function RunDialog({
     return (
       <>
         <Box>
-          {ROW_ORDER.map((piece) => (
+          {ROW_ORDER.filter(
+            (piece) =>
+              piece !== "agent" || !env?.composition || options.agent.length,
+          ).map((piece) => (
             <VersionPickerRow
               key={piece}
               piece={piece}
@@ -717,7 +758,7 @@ export default function RunDialog({
               }}
             />
           )}
-          {versioned && (
+          {authored && (
             <ReadyToRunSection
               envId={env?.id}
               picks={picks}
@@ -800,7 +841,13 @@ export default function RunDialog({
                   ? Math.min(selection.running, pickedCount ?? Infinity)
                   : pickedCount
             }
-            asked={pickedCount || suiteTotal}
+            asked={
+              runSplit
+                ? pickedCount ?? listedTotal
+                : suiteTotal > 0
+                  ? suiteTotal
+                  : pickedCount
+            }
             allState={
               (runAll && "all") ||
               (current.keys.size || current.all ? "some" : "none")
@@ -1065,6 +1112,7 @@ RunDialog.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    composition: PropTypes.object,
     agentType: PropTypes.string,
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
     // The agent the environment tests, named beside its version picker.

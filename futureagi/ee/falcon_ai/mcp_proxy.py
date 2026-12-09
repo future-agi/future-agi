@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from agentcc.services.credential_manager import decrypt_token
 from ee.falcon_ai import outbound
+from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged
 
 logger = structlog.get_logger(__name__)
 
@@ -46,7 +47,14 @@ class MCPConnectorProxy:
 
         This handles servers that expose /mcp for streamable HTTP
         but may be configured with /sse in the connector URL.
+
+        A connector holding any credential is called at its configured URL
+        only: credentials are bound to that exact URL and are never sent to
+        another path. The other paths are tried only without credentials.
         """
+        if self._holds_credentials(connector):
+            return [connector.server_url]
+
         url = connector.server_url.rstrip("/")
         parsed = urlparse(url)
         base = f"{parsed.scheme}://{parsed.netloc}"
@@ -172,6 +180,19 @@ class MCPConnectorProxy:
             await client.post(url, json=notif_payload, headers=notif_headers)
 
             return session_id
+
+    @staticmethod
+    def _holds_credentials(connector) -> bool:
+        """Whether the connector stores any credential: a header value or an
+        OAuth access or refresh token."""
+        return any(
+            getattr(connector, field, "")
+            for field in (
+                "auth_header_value",
+                "oauth_access_token",
+                "oauth_refresh_token",
+            )
+        )
 
     @staticmethod
     def _credential_fingerprint(connector):
@@ -351,8 +372,11 @@ class MCPConnectorProxy:
         """Discover available tools from an external MCP server.
 
         Sends a JSON-RPC tools/list request and caches the result.
-        Tries streamable HTTP first, falls back to SSE endpoint.
+        Tries streamable HTTP first, falls back to SSE endpoint. If the
+        connector is pointed at another server meanwhile, nothing is saved
+        and the result is a failure.
         """
+        loaded_target = (connector.server_url, connector.transport)
         try:
             headers = self._build_headers(connector)
             payload = {
@@ -371,19 +395,30 @@ class MCPConnectorProxy:
             # Update connector with discovered tools
             from channels.db import database_sync_to_async
 
-            await database_sync_to_async(self._save_discovery)(connector, tools)
+            saved = await database_sync_to_async(self._save_discovery)(
+                connector, tools, loaded_target
+            )
+            if not saved:
+                return {"success": False, "error": CONNECTOR_CHANGED}
 
             return {"success": True, "tools": tools, "count": len(tools)}
+        except ConnectorChanged:
+            # A token refresh lost to another change: nothing was sent and
+            # nothing is saved, the stored state included.
+            return {"success": False, "error": CONNECTOR_CHANGED}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             from channels.db import database_sync_to_async
 
             message = outbound.failure_message(e)
-            await database_sync_to_async(self._save_error)(connector, message)
+            await database_sync_to_async(self._save_error)(
+                connector, message, loaded_target
+            )
             return {"success": False, "error": message}
 
     def discover_tools_sync(self, connector):
         """Synchronous version for REST API views."""
+        loaded_target = (connector.server_url, connector.transport)
         try:
             headers = self._build_headers(connector)
             payload = {
@@ -396,12 +431,17 @@ class MCPConnectorProxy:
             url, data = self._post_with_fallback(connector, payload, headers)
 
             tools = data.get("result", {}).get("tools", [])
-            self._save_discovery(connector, tools)
+            if not self._save_discovery(connector, tools, loaded_target):
+                return {"success": False, "error": CONNECTOR_CHANGED}
             return {"success": True, "tools": tools, "count": len(tools)}
+        except ConnectorChanged:
+            # A token refresh lost to another change: nothing was sent and
+            # nothing is saved, the stored state included.
+            return {"success": False, "error": CONNECTOR_CHANGED}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             message = outbound.failure_message(e)
-            self._save_error(connector, message)
+            self._save_error(connector, message, loaded_target)
             return {"success": False, "error": message}
 
     async def execute_tool(self, connector, tool_name, params):
@@ -456,6 +496,8 @@ class MCPConnectorProxy:
                         error=str(e),
                     )
                     await asyncio.sleep(1)
+        except ConnectorChanged:
+            return self._connector_changed_tool_result(connector, tool_name)
         except Exception as e:
             logger.error(
                 "mcp_tool_call_error",
@@ -516,6 +558,8 @@ class MCPConnectorProxy:
                         error=str(e),
                     )
                     time.sleep(1)
+        except ConnectorChanged:
+            return self._connector_changed_tool_result(connector, tool_name)
         except Exception as e:
             logger.error(
                 "mcp_tool_call_error",
@@ -546,14 +590,37 @@ class MCPConnectorProxy:
                 connector, payload, headers, timeout=10.0
             )
             return {"success": True, "status_code": 200}
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
         except Exception as e:
             logger.info(
                 "mcp_test_connection_failed", connector=connector.name, error=str(e)
             )
             return {"success": False, "error": outbound.failure_message(e)}
 
+    @staticmethod
+    def _connector_changed_tool_result(connector, tool_name):
+        """The answer to a tool call whose token refresh lost to another
+        change: nothing was sent to the server."""
+        logger.warning(
+            "mcp_tool_call_connector_changed",
+            connector=connector.name,
+            tool=tool_name,
+        )
+        return {
+            "content": (
+                f"Error calling {connector.name}.{tool_name}: {CONNECTOR_CHANGED}"
+            ),
+            "is_error": True,
+        }
+
     def _build_headers(self, connector):
-        """Build auth headers for the MCP server."""
+        """Build auth headers for the MCP server.
+
+        Raises ``ConnectorChanged`` if refreshing the OAuth token lost to
+        another change; callers answer with ``CONNECTOR_CHANGED`` and save
+        nothing.
+        """
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -575,6 +642,10 @@ class MCPConnectorProxy:
             try:
                 access_token = get_valid_access_token(connector)
                 headers["Authorization"] = f"Bearer {access_token}"
+            except ConnectorChanged:
+                # The refresh lost to another change: no request is sent at
+                # all, rather than one without the header.
+                raise
             except RuntimeError as e:
                 logger.error(
                     "oauth_header_error",
@@ -583,26 +654,33 @@ class MCPConnectorProxy:
                 )
         return headers
 
-    def _save_discovery(self, connector, tools):
-        """Save discovered tools to the connector model."""
+    def _save_discovery(self, connector, tools, loaded_target):
+        """Save discovered tools to the connector model.
+
+        Saves only while the connector still points at ``loaded_target``, the
+        server the tools came from; returns whether it saved.
+        """
         connector.discovered_tools = tools
         connector.enabled_tool_names = [t.get("name", "") for t in tools]
         connector.is_verified = True
         connector.last_discovery_at = timezone.now()
         connector.last_error = ""
-        connector.save(
-            update_fields=[
+        return connector.save_if_target_unchanged(
+            loaded_target,
+            [
                 "discovered_tools",
                 "enabled_tool_names",
                 "is_verified",
                 "last_discovery_at",
                 "last_error",
-                "updated_at",
-            ]
+            ],
         )
 
-    def _save_error(self, connector, error):
-        """Save error to the connector model."""
+    def _save_error(self, connector, error, loaded_target):
+        """Save error to the connector model, while it still points at
+        ``loaded_target``; returns whether it saved."""
         connector.last_error = error[:500]
         connector.is_verified = False
-        connector.save(update_fields=["last_error", "is_verified", "updated_at"])
+        return connector.save_if_target_unchanged(
+            loaded_target, ["last_error", "is_verified"]
+        )

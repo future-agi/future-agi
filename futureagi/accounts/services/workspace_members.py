@@ -1,8 +1,10 @@
 import structlog
-from django.db import models
 
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.organization_membership import (
+    OrganizationMembership,
+    org_admin_q,
+)
 from accounts.models.workspace import WorkspaceMembership
 from accounts.utils import build_invite_links
 from tfc.constants.levels import Level
@@ -146,10 +148,7 @@ def _auto_access_admins(organization, explicit_user_ids):
         OrganizationMembership.objects.filter(
             organization=organization, is_active=True, user__is_active=True
         )
-        .filter(
-            models.Q(level__gte=Level.ADMIN)
-            | models.Q(level__isnull=True, role__in=["Admin", "Owner"])
-        )
+        .filter(org_admin_q())
         .select_related("user")
     )
     rows = []

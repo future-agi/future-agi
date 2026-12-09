@@ -1,10 +1,12 @@
 import PropTypes from "prop-types";
 import { useEffect, useId, useState } from "react";
 import { Alert, Box, IconButton, Stack, Tab, Typography } from "@mui/material";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import { CustomTabs, SegmentedTabs } from "src/components/tabs/tabs";
+import { resolveContainerImageWorldsEnabled } from "src/config-global";
 import { paths } from "src/routes/paths";
+import { BUILD_PARAM } from "../buildDrawer/buildDraft";
 import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
 import { useEnvironmentFixRuns } from "src/api/simulate-environments/fixRuns";
 import OverviewPanel from "./overview/OverviewPanel";
@@ -21,6 +23,12 @@ import WorkspaceTabLabel from "./WorkspaceTabLabel";
 import CompositionPanel from "./composition/CompositionPanel";
 import SideDrawer from "../components/SideDrawer";
 import { BUILD_STATUS } from "../myEnvironments.constants";
+import BlockedHandoffAlert from "../evidence/BlockedHandoffAlert";
+import {
+  ADD_PARAM,
+  HANDOFF_PARAMS,
+  readHandoff,
+} from "../evidence/sourcePanel";
 import TabWaiting from "./TabWaiting";
 import {
   TAB_UNAVAILABLE_COPY,
@@ -44,6 +52,16 @@ import {
 // `counts={null}` then. A deep-linked
 // run detail is a full page (the workspace early-returns the Outlet), so the
 // panels never host the run detail themselves.
+function toWorldSlug(value) {
+  const slug = String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^[^a-z]+/, "")
+    .replace(/_+/g, "_")
+    .replace(/_+$/, "");
+  return /^[a-z][a-z0-9_]*$/.test(slug) ? slug : undefined;
+}
+
 export default function WorkspacePanels({
   env,
   // The client store as the workspace holds it — what every panel reads.
@@ -80,6 +98,9 @@ export default function WorkspacePanels({
   tabWaits = {},
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [blockedHandoff, setBlockedHandoff] = useState(null);
   const {
     runs = [],
     count: runCount,
@@ -143,9 +164,7 @@ export default function WorkspacePanels({
   // The rail's groups, each with the views it can show right now.
   const groups = WORKSPACE_TAB_GROUPS.map((g) => ({
     ...g,
-    kids: g.children
-      .map((id) => tabs.find((t) => t.id === id))
-      .filter(Boolean),
+    kids: g.children.map((id) => tabs.find((t) => t.id === id)).filter(Boolean),
   })).filter((g) => g.kids.length);
   const activeGroup =
     groups.find((g) => g.kids.some((t) => t.id === current.id)) || null;
@@ -197,16 +216,75 @@ export default function WorkspacePanels({
         ? WORKSPACE_COPY.buildLock.stopped
         : null;
 
+  const waitingForScenariosHandoff =
+    current.id === "scenarios" &&
+    Boolean(tabWaits[current.id]) &&
+    searchParams.has(ADD_PARAM);
+  useEffect(() => {
+    if (!waitingForScenariosHandoff || !env?.id) return;
+    const handoff = readHandoff(searchParams, location.state);
+    if (handoff) setBlockedHandoff({ envId: env.id, handoff });
+    const next = new URLSearchParams(searchParams);
+    HANDOFF_PARAMS.forEach((key) => next.delete(key));
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingForScenariosHandoff, env?.id]);
+  const activeBlockedHandoff =
+    blockedHandoff && env?.id && blockedHandoff.envId === env.id
+      ? blockedHandoff.handoff
+      : null;
+
+  const handleReinspectImage = resolveContainerImageWorldsEnabled()
+    ? (containerImage, currentEnv) => {
+        const rawName =
+          currentEnv?.composition?.environment?.at?.(-1)?.name ||
+          currentEnv?.name ||
+          "";
+        const worldName = toWorldSlug(rawName);
+        navigate(
+          `${paths.dashboard.simulate.environments.root}?${BUILD_PARAM}=container-image`,
+          {
+            state: {
+              initialContainerImage: {
+                ...(worldName ? { worldName } : {}),
+                ...(containerImage?.runtime
+                  ? { runtime: containerImage.runtime }
+                  : {}),
+              },
+            },
+          },
+        );
+      }
+    : undefined;
+
   const renderBody = () => {
     const wait = tabWaits[current.id];
     if (wait)
       return (
         // The same name the second row shows, e.g. Tools & data, not World & tools.
-        <TabWaiting
-          tabId={current.id}
-          tabLabel={WORKSPACE_SUB_TAB_LABEL[current.id] || current.label}
-          wait={wait}
-        />
+        <>
+          {current.id === "scenarios" && activeBlockedHandoff ? (
+            <Box sx={{ p: 2, pb: 0 }}>
+              <BlockedHandoffAlert
+                handoff={activeBlockedHandoff}
+                buildStatus={env?.buildStatus}
+                lockReason={buildLock}
+                onOpenOverview={() => {
+                  setBlockedHandoff(null);
+                  go("overview");
+                }}
+                onDismiss={() => setBlockedHandoff(null)}
+              />
+            </Box>
+          ) : null}
+          <TabWaiting
+            tabId={current.id}
+            tabLabel={WORKSPACE_SUB_TAB_LABEL[current.id] || current.label}
+            wait={wait}
+          />
+        </>
       );
     switch (current.id) {
       case "world":
@@ -254,6 +332,7 @@ export default function WorkspacePanels({
             onRunPlanKeysChange={onRunPlanKeysChange}
             canRun={canRun}
             runBlockedReason={runBlockedReason}
+            onOpenOverview={() => go("overview")}
           />
         );
       case "evals":
@@ -300,6 +379,7 @@ export default function WorkspacePanels({
             env={env}
             envState={serverEnvState}
             onGo={go}
+            onReinspectImage={handleReinspectImage}
             agentConnected={!!envState?.agent}
             locked={locked}
             counts={overviewCounts}
