@@ -14,7 +14,6 @@ import os
 import re
 import shutil
 import subprocess
-import tarfile
 import threading
 import time
 import urllib.error
@@ -33,20 +32,34 @@ from simulate.models import (
     HostedHarnessAttempt,
     HostedHarnessJob,
     HostedHarnessSecret,
+    RunTest,
 )
 from simulate.models.harness_versioning import HashKind
 from simulate.services import rl_runs
+from simulate.services.harness_environment import environment_name
+from simulate.services.harness_versioning import archives
+from simulate.services.harness_versioning.backfill import backfill_environment
 from simulate.services.harness_versioning.locked_versions import lock_version
-from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+from simulate.services.hosted_harness_gateway import (
+    HostedHarnessGateway,
+    authoring_content_digest,
+    store_source_archive,
+)
+from simulate.tests.test_harness_amend_archive import _run_environment
+from simulate.tests.test_harness_versioning_backfill import (
+    _agent_version,
+    _definition,
+    _with_metadata,
+)
+from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.tests.test_rl_front_door import (
     BASE,
-    ENV,
     _Client,
-    _environment,
     _key,
     _scenarios,
     _suite,
 )
+from tfc.utils.storage_client import get_storage_client
 
 pytestmark = [
     pytest.mark.skipif(
@@ -327,14 +340,10 @@ def _wait_for_tunnel_url(
     raise RuntimeError(f"Tunnel did not emit HTTPS URL: {''.join(lines[-20:])}")
 
 
-def _build_source_archive_bytes() -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        data = _AGENT_PY.encode()
-        info = tarfile.TarInfo("agent.py")
-        info.size = len(data)
-        tar.addfile(info, io.BytesIO(data))
-    return buf.getvalue()
+@pytest.fixture
+def storage():
+    """Use the real configured object storage client instead of conftest's in-memory fake."""
+    return get_storage_client()
 
 
 def _stored_policy_secrets():
@@ -392,9 +401,27 @@ def path_b_runner(monkeypatch):
     return cancel_events, threads
 
 
-def _create_source_chat_lock(user, workspace, storage) -> HarnessLockedVersion:
-    environment = _environment(user, workspace, storage, key="path-b-live")
-    _suite(environment, _scenarios(1))
+def _create_source_chat_lock(user, workspace) -> HarnessLockedVersion:
+    environment = _run_environment(user, workspace, "path-b-live")
+    environment.refresh_from_db()
+    body = _authoring()
+    authoring_key = environment.payload["metadata"]["authoring_object_key"]
+    archives.put_archive(authoring_key, body)
+    _with_metadata(environment, authoring_revision=authoring_content_digest(body))
+    definition = _definition(user, workspace)
+    _agent_version(definition)
+    RunTest.objects.filter(id=environment.run_test_id).update(
+        agent_definition=definition, agent_version=None
+    )
+    environment.refresh_from_db()
+    backfill_environment(environment.id)
+    environment.refresh_from_db()
+
+    suite = _suite(environment, _scenarios(20))
+    archives.put_archive(
+        suite.archive_object_key,
+        _authoring(names=[f"s{i}" for i in range(20)]),
+    )
     lock_version(
         environment,
         environment_version_id=environment.environment_version_id,
@@ -406,13 +433,14 @@ def _create_source_chat_lock(user, workspace, storage) -> HarnessLockedVersion:
         version.hash_kind = HashKind.TREE_V1
         version.save(update_fields=["hash_kind"])
 
-    archive_bytes = _build_source_archive_bytes()
-    object_key = f"live-path-b-{uuid.uuid4().hex}.tar.gz"
-    storage.put_object(
-        "simulate", object_key, io.BytesIO(archive_bytes), len(archive_bytes)
+    stored = store_source_archive(
+        workspace.organization,
+        [io.BytesIO(_AGENT_PY.encode())],
+        ["agent.py"],
+        "path-b-live",
     )
     payload = dict(environment.payload)
-    payload["source"] = {"kind": "archive", "object_key": object_key}
+    payload["source"] = {"kind": "archive", "archive_artifact_id": stored["source_id"]}
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     environment.payload = payload
     environment.stage_outputs = [
@@ -453,7 +481,8 @@ def test_path_b_live_e2b_roundtrip_and_cancel(
     settings.HARNESS_VERSIONING_ENABLED = True
     settings.ALK_PROCESS_ISOLATION = "required"
 
-    _create_source_chat_lock(user, workspace, storage)
+    lock = _create_source_chat_lock(user, workspace)
+    env_name = environment_name(lock.environment)
     key = _key(workspace.organization, workspace, user, "rl_trainer")
     client = _Client()
     client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
@@ -483,7 +512,7 @@ def test_path_b_live_e2b_roundtrip_and_cancel(
                 f"{BASE}/runs",
                 json.dumps(
                     {
-                        "env_name": ENV,
+                        "env_name": env_name,
                         "policy": {
                             "base_url": f"{trainer_url}/v1",
                             "api_key": _TRAINER_KEY,
@@ -543,7 +572,7 @@ def test_path_b_live_e2b_roundtrip_and_cancel(
                 f"{BASE}/runs",
                 json.dumps(
                     {
-                        "env_name": ENV,
+                        "env_name": env_name,
                         "policy": {
                             "base_url": f"{slow_trainer_url}/v1",
                             "api_key": _TRAINER_KEY,
