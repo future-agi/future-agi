@@ -3,6 +3,7 @@ from django.db.models import Q
 from django.utils.text import slugify
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -122,6 +123,10 @@ class SkillListView(APIView):
 
         data = serializer.validated_data
         slug = slugify(data["name"])
+        if not slug:
+            raise ValidationError(
+                {"name": ["Add an ASCII letter or digit to form a slash command."]}
+            )
 
         skill = _create_custom_skill(organization, workspace, slug, data, request.user)
         if skill is None:
