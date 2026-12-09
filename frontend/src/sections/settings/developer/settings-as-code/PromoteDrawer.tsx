@@ -192,19 +192,40 @@ export default function PromoteDrawer({
             onChange={(e) => handleSelectSource(e.target.value)}
             disabled={createPromote.isPending || applyMutation.isPending}
             helperText="Copies the source workspace's last applied file-managed settings."
+            InputLabelProps={{ shrink: true }}
+            SelectProps={{
+              displayEmpty: true,
+              renderValue: (selected) => {
+                const id = String(selected ?? "");
+                if (!id) {
+                  return (
+                    <Box component="span" sx={{ color: "text.disabled" }}>
+                      {sourceOptions.length === 0
+                        ? "No other workspaces available"
+                        : "Select source workspace"}
+                    </Box>
+                  );
+                }
+                return sourceOptions.find((w) => w.id === id)?.name ?? id;
+              },
+            }}
             sx={{ maxWidth: 340 }}
           >
-            {sourceOptions.length === 0 ? (
+            {sourceOptions.length === 0 && (
               <MenuItem value="" disabled>
                 No other workspaces available
               </MenuItem>
-            ) : (
-              sourceOptions.map((ws) => (
-                <MenuItem key={ws.id} value={ws.id}>
-                  {ws.name}
-                </MenuItem>
-              ))
             )}
+            {sourceOptions.length > 0 && (
+              <MenuItem value="" disabled>
+                Select source workspace
+              </MenuItem>
+            )}
+            {sourceOptions.map((ws) => (
+              <MenuItem key={ws.id} value={ws.id}>
+                {ws.name}
+              </MenuItem>
+            ))}
           </TextField>
 
           {createPromote.isPending && (

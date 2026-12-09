@@ -3,9 +3,16 @@ import json
 import os
 from io import StringIO
 from typing import Any
+from zipfile import is_zipfile
 
 import pandas as pd
 import structlog
+
+from model_hub.utils.spreadsheet_reader import (
+    SpreadsheetError,
+    bounded_rows,
+    open_upload_workbook,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -70,6 +77,8 @@ class FileProcessor:
 
             return data, None
 
+        except SpreadsheetError as exc:
+            return None, exc.public_message
         except FileProcessingError as e:
             logger.warning(f"File processing error: {str(e)}")
             return None, str(e)
@@ -85,7 +94,7 @@ class FileProcessor:
         if file_extension == ".csv":
             return FileProcessor._read_csv_file(file_obj)
         elif file_extension in (".xls", ".xlsx"):
-            return FileProcessor._read_excel_file(file_obj)
+            return FileProcessor._read_excel_file(file_obj, file_extension)
         elif file_extension == ".json":
             return FileProcessor._read_json_file(file_obj)
         elif file_extension == ".jsonl":
@@ -253,15 +262,19 @@ class FileProcessor:
         )
 
     @staticmethod
-    def _read_excel_file(file_obj: Any) -> pd.DataFrame:
-        """Read Excel file"""
-        try:
-            return pd.read_excel(file_obj)
-        except Exception as e:
-            logger.exception(f"Error reading Excel file: {str(e)}")
-            if "Excel file format cannot be determined" in str(e):
-                raise FileProcessingError("Invalid Excel file format") from e
-            raise FileProcessingError(f"Error reading Excel file: {str(e)}") from e
+    def _read_excel_file(file_obj: Any, extension: str) -> pd.DataFrame:
+        if extension == ".xls" and not is_zipfile(file_obj):
+            try:
+                file_obj.seek(0)
+                return pd.read_excel(file_obj, engine="xlrd")
+            except Exception as exc:
+                raise SpreadsheetError("Invalid Excel file format") from exc
+
+        with open_upload_workbook(file_obj) as workbook:
+            # Validate the sheet before pandas pads rows and infers column types.
+            for _ in bounded_rows(workbook.worksheets[0]):
+                pass
+            return pd.read_excel(workbook, engine="openpyxl")
 
     @staticmethod
     def _read_json_file(file_obj: Any, lines: bool = False) -> pd.DataFrame:
