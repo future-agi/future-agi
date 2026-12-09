@@ -1428,19 +1428,25 @@ def test_an_organization_bound_sign_in_reads_a_deleted_seat_as_no_seat(
     organization, user
 ):
     """An organization-bound sign-in whose only seat is in a deleted
-    workspace resolves no workspace and is marked."""
+    workspace resolves no workspace: a data route answers no_workspace_access
+    and an allowlisted read binds the mark."""
     member, seated_in = _seat_in_a_workspace_to_delete(organization, user)
     seated_in.delete()
     clear_workspace_context()
-    request = Request(APIRequestFactory().get("/tracer/project/"))
-    request.auth_scope = SimpleNamespace(org_id=organization.id)
 
     try:
-        APIKeyAuthentication()._set_workspace_context(request, member)
+        data = Request(APIRequestFactory().get("/tracer/project/"))
+        data.auth_scope = SimpleNamespace(org_id=organization.id)
+        with pytest.raises(PermissionDenied) as refused:
+            APIKeyAuthentication()._set_workspace_context(data, member)
+        assert refused.value.get_codes() == NO_WORKSPACE_ACCESS_CODE
 
-        assert request.organization == organization
-        assert request.workspace is None
-        assert getattr(request, NO_WORKSPACE_ACCESS, False) is True
+        listed = Request(APIRequestFactory().get("/accounts/workspace/list/"))
+        listed.auth_scope = SimpleNamespace(org_id=organization.id)
+        APIKeyAuthentication()._set_workspace_context(listed, member)
+        assert listed.organization == organization
+        assert listed.workspace is None
+        assert getattr(listed, NO_WORKSPACE_ACCESS, False) is True
     finally:
         clear_workspace_context()
 
@@ -1520,11 +1526,11 @@ def test_an_organization_bound_sign_in_reads_in_the_live_seat(organization, user
         clear_workspace_context()
 
 
-def test_an_organization_bound_request_for_a_deleted_workspace_reads_in_the_live_seat(
+def test_an_organization_bound_request_for_a_deleted_workspace_is_refused(
     organization, user, team
 ):
     """An organization-bound sign-in that asks for its deleted workspace by
-    X-Workspace-Id reads in its live seat instead."""
+    X-Workspace-Id is refused as a selection outside the session."""
     member, seated_in = _seats_in_a_deleted_and_a_live_workspace(
         organization, user, team
     )
@@ -1533,7 +1539,26 @@ def test_an_organization_bound_request_for_a_deleted_workspace_reads_in_the_live
     )
 
     try:
-        APIKeyAuthentication()._set_workspace_context(request, member)
+        with pytest.raises(PermissionDenied) as refused:
+            APIKeyAuthentication()._set_workspace_context(request, member)
+        assert refused.value.get_codes() == "saml_scope_conflict"
+    finally:
+        clear_workspace_context()
+
+
+def test_a_request_for_a_deleted_workspace_reads_in_the_live_seat(
+    organization, user, team
+):
+    """A sign-in seated in a deleted workspace and in a live one that asks
+    for the deleted one by X-Workspace-Id reads in the live one."""
+    member, seated_in = _seats_in_a_deleted_and_a_live_workspace(
+        organization, user, team
+    )
+
+    try:
+        request = _authenticate(
+            member, organization, path="/tracer/project/", workspace=seated_in
+        )
 
         assert request.workspace == team
         assert getattr(request, NO_WORKSPACE_ACCESS, False) is False
