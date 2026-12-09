@@ -3,14 +3,15 @@
 #
 # .env is read the way Docker Compose reads it, as bin/lib/env.sh describes
 # (the same rules and the same limits): an optional `export ` and blanks
-# around the key, only Compose's isSpace (tab, VT, FF, CR, space, U+0085,
-# U+00A0) skipped after `export` and before a value, ` #` comments on
-# unquoted values, whitespace at the end of an unquoted value trimmed
-# (Unicode spaces included), a backslash-escaped quote not ending a quoted
-# value, single quotes otherwise literal, Compose's escapes (\0 octal ones
-# too) decoded in double quotes, the last line wins. Get-EnvValue never
-# expands `$`; Get-ComposeEnvInterpolated resolves `$$` and refuses the rest.
-# ReadAllLines drops a UTF-8 BOM and the CR of CRLF line ends.
+# around the key, the key ending at the first `=` or `:`, only Compose's
+# isSpace (tab, VT, FF, CR, space, U+0085, U+00A0) skipped after `export` and
+# before a value, ` #` comments on unquoted values, whitespace at the end of
+# an unquoted value trimmed (Unicode spaces included), a backslash-escaped
+# quote not ending a quoted value, single quotes otherwise literal, Compose's
+# escapes (\0 octal ones too) decoded in double quotes, the lines a quoted
+# value continues on assigning nothing, the last line wins. Get-EnvValue
+# never expands `$`; Get-ComposeEnvInterpolated resolves `$$` and refuses the
+# rest. ReadAllLines drops a UTF-8 BOM and the CR of CRLF line ends.
 
 # Read/write .env as UTF-8 no BOM. PS 5.1's default Set-Content writes a
 # UTF-8 BOM that some env-file readers choke on. The path is anchored to the
@@ -45,17 +46,108 @@ function Get-EnvIsSpaceChars {
   return , [char[]]$codes
 }
 
-# The key a .env line assigns and the text after its `=` (Key, Rest), or
-# $null for blank lines, comments and other lines that assign nothing.
+# The key a .env line assigns and the text after the first `=` or `:`, where
+# Compose ends the key (Key, Rest), or $null for blank lines, comments and
+# other lines that assign nothing.
 function Split-EnvLine {
   param([string]$Line)
   $spaces = Get-EnvSpaceChars
   $isSpace = Get-EnvIsSpaceChars
   $text = $Line.TrimStart($spaces)
   if ($text -cmatch '^export[ \t\f\r]') { $text = $text.Substring(6).TrimStart($isSpace) }
-  $eq = $text.IndexOf([char]'=')
+  $eq = $text.IndexOfAny([char[]]@([char]'=', [char]':'))
   if ($text.StartsWith('#', [StringComparison]::Ordinal) -or $eq -lt 0) { return $null }
   [pscustomobject]@{ Key = $text.Substring(0, $eq).TrimEnd($spaces); Rest = $text.Substring($eq + 1) }
+}
+
+# Whether Text, inside a quoted value, holds the Quote that ends it, as
+# ConvertFrom-EnvRawValue and Compose find it: a backslash takes the
+# character after it, so neither a quote nor a backslash right after one
+# ends it.
+function Test-EnvQuoteCloses {
+  param([char]$Quote, [string]$Text)
+  $stops = [char[]]@($Quote, [char]'\')
+  $at = $Text.IndexOfAny($stops)
+  while ($at -ge 0) {
+    if ($Text[$at] -ceq $Quote) { return $true }
+    if ($at + 2 -ge $Text.Length) { return $false }
+    $at = $Text.IndexOfAny($stops, $at + 2)
+  }
+  return $false
+}
+
+# The quote Rest, the text after `=`, starts when its line does not close it
+# (Compose reads that value on from the next line), else $null.
+function Get-EnvOpenQuote {
+  param([string]$Rest)
+  $isSpace = Get-EnvIsSpaceChars
+  $value = $Rest.TrimStart($isSpace)
+  if ($value.Length -eq 0) { return $null }
+  $quote = $value[0]
+  if ($quote -cne [char]"'" -and $quote -cne [char]'"') { return $null }
+  if (Test-EnvQuoteCloses $quote $value.Substring(1)) { return $null }
+  return $quote
+}
+
+# The lines of .env (Lines) that assign a variable as Compose reads them:
+# Assignments, each with Index (its line), Key, Rest and Spans (its quoted
+# value continues on a later line). Lines inside a quoted value that
+# continues from an earlier line assign nothing. Unclosed is the number of
+# the line (from 1) where a quoted value that is never closed starts
+# (Compose refuses such a file); the lines after it are then read on their
+# own. With Var, only lines that mention Var or a quote are read.
+function Get-EnvAssignments {
+  param([string[]]$Lines, [string]$Var = '')
+  if ($null -eq $Lines) { $Lines = @() }
+  $found = [System.Collections.Generic.List[object]]::new()
+  $held = [System.Collections.Generic.List[object]]::new()
+  $quotes = [char[]]@([char]"'", [char]'"')
+  $quote = $null
+  $opener = $null
+  for ($i = 0; $i -lt $Lines.Count; $i++) {
+    $line = $Lines[$i]
+    $wanted = (-not $Var) -or $line.IndexOf($Var, [StringComparison]::Ordinal) -ge 0
+    if ($null -ne $quote) {
+      if (Test-EnvQuoteCloses $quote $line) {
+        $quote = $null
+        $held.Clear()
+        continue
+      }
+      if ($wanted) {
+        $assignment = Split-EnvLine $line
+        if ($null -ne $assignment) {
+          $held.Add([pscustomobject]@{ Index = $i; Key = $assignment.Key; Rest = $assignment.Rest; Spans = $false })
+        }
+      }
+      continue
+    }
+    if (-not $wanted -and $line.IndexOfAny($quotes) -lt 0) { continue }
+    $assignment = Split-EnvLine $line
+    if ($null -eq $assignment) { continue }
+    $entry = [pscustomobject]@{ Index = $i; Key = $assignment.Key; Rest = $assignment.Rest; Spans = $false }
+    $found.Add($entry)
+    $open = Get-EnvOpenQuote $assignment.Rest
+    if ($null -ne $open) {
+      $quote = $open
+      $opener = $entry
+      $entry.Spans = $true
+    }
+  }
+  $unclosed = $null
+  if ($null -ne $quote) {
+    $unclosed = $opener.Index + 1
+    $opener.Spans = $false
+    $found.AddRange($held)
+  }
+  [pscustomobject]@{ Assignments = $found.ToArray(); Unclosed = $unclosed }
+}
+
+# Says that the quoted value starting on line Line of .env is never closed.
+# The line's number, not the text before its `=` or `:`, which on a
+# malformed line can be part of a value.
+function Get-EnvUnclosedQuoteMessage {
+  param([int]$Line)
+  "The quoted value that starts on line $Line of .env is never closed, so Docker Compose cannot read .env; close it by hand (.env unchanged)"
 }
 
 # Text inside double quotes with Compose's escapes decoded. \$ gives Dollar,
@@ -162,10 +254,8 @@ function ConvertFrom-EnvRawValue {
 function Get-EnvRawValue {
   param([string]$Var)
   $raw = $null
-  foreach ($line in @(Read-EnvLines)) {
-    if ($line.IndexOf($Var, [StringComparison]::Ordinal) -lt 0) { continue }
-    $assignment = Split-EnvLine $line
-    if ($null -ne $assignment -and $assignment.Key -ceq $Var) { $raw = $assignment.Rest }
+  foreach ($assignment in (Get-EnvAssignments @(Read-EnvLines) $Var).Assignments) {
+    if ($assignment.Key -ceq $Var) { $raw = $assignment.Rest }
   }
   return $raw
 }
@@ -233,19 +323,30 @@ function Format-EnvValue {
 
 # Set Var=Val in .env: one `Var=` line replaces every line Compose would read
 # Var from (an indented or `export Var=` line further down would otherwise
-# win), or is appended.
+# win), or is appended. Lines inside a quoted value that continues across
+# lines are kept as they are. Throws, with .env unchanged and never naming a
+# value, when a quoted value is never closed (naming the line it starts on),
+# else when Var's quoted value continues on another line (naming Var), the
+# order set_env_var in bin/lib/env.sh checks them in.
 function Set-EnvValue {
   param([string]$Var, [string]$Val)
   $entry = $Var + '=' + (Format-EnvValue $Val)
+  $lines = @(Read-EnvLines)
+  $parsed = Get-EnvAssignments $lines $Var
+  if ($null -ne $parsed.Unclosed) { throw (Get-EnvUnclosedQuoteMessage $parsed.Unclosed) }
+  $targets = @{}
+  foreach ($assignment in $parsed.Assignments) {
+    if ($assignment.Key -cne $Var) { continue }
+    if ($assignment.Spans) { throw "$Var in .env spans more than one line; edit it by hand (.env unchanged)" }
+    $targets[[int]$assignment.Index] = $true
+  }
   $found = $false
   $out = @()
-  foreach ($line in @(Read-EnvLines)) {
-    $assignment = $null
-    if ($line.IndexOf($Var, [StringComparison]::Ordinal) -ge 0) { $assignment = Split-EnvLine $line }
-    if ($null -ne $assignment -and $assignment.Key -ceq $Var) {
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($targets.ContainsKey($i)) {
       if (-not $found) { $out += $entry; $found = $true }
     } else {
-      $out += $line
+      $out += $lines[$i]
     }
   }
   if (-not $found) { $out += $entry }

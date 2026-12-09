@@ -101,7 +101,7 @@ Useful flags:
 | `--new-instance`       | Next to an existing install, start an isolated copy (`futureagi-2`, ...) instead.                                                                                                                                                                                                                  |
 | `-y`                   | Non-interactive. Reads `FAGI_ADMIN_EMAIL`, `FAGI_ADMIN_NAME` and `FAGI_ADMIN_PASSWORD` for the first account.                                                                                                                                                                                      |
 | `--auto-update MODE`   | After the stack is ready, opt in once to automatic updates: `apply`, `download` or `notify` (Standalone with published images only; refused with `--no-up`, `--from-source` and `--distributed`). Runs `./bin/update setup --mode MODE --yes`. See [Automatic updates](#automatic-updates-opt-in). |
-| `--no-telemetry`       | Turn deployment telemetry off: writes `FUTURE_AGI_TELEMETRY_DISABLED=true` to `.env` before anything starts. See [Telemetry](#telemetry-and-outbound-connections).                                                                                                                                 |
+| `--no-telemetry`       | Writes the opt-out, `FUTURE_AGI_TELEMETRY_DISABLED=true`, to `.env` before anything starts. Containers that read it send nothing; running containers keep their settings until they are recreated. The installer warns when the configuration Docker Compose will use does not turn telemetry off. See [Telemetry](#telemetry-and-outbound-connections). |
 
 On Windows, `.\bin\install.ps1` takes the same options as `-Distributed`,
 `-FromSource`, `-Force`, `-SkipUserCreation`, `-NoUp`, `-WipeVolumes`,
@@ -854,7 +854,11 @@ administrator accounts, and then sends usage counts on a schedule. It never
 sends traces, prompts, completions, datasets or any other content. To opt
 out, install with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or
 set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` and run
-`docker compose up -d` (Helm: `config.telemetry=false`). Opting out still
+`docker compose up -d` (Helm: `config.telemetry=false`). Containers that read
+the setting send nothing; running containers keep their settings until they
+are recreated with the same files and environment, and a value set in your
+shell or a compose override can still turn it back on, which the installer
+reports. Opting out still
 sends one registration, without email addresses; block `api.futureagi.com` to
 send nothing. The installer shows what telemetry sends before it asks for the
 first account's email.
