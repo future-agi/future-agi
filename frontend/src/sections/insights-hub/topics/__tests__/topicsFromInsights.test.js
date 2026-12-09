@@ -5,6 +5,7 @@ import { formatDay } from "src/sections/projects/Insights/insightsFormat";
 import {
   TOPIC_LENSES,
   asOfDay,
+  categoryResolution,
   finishedRun,
   lensTopicCount,
   pickSources,
@@ -24,6 +25,22 @@ const runAt = (id, status, finished = null) => ({
   finished_at: finished,
 });
 const report = (id, unit, lens, latest_run, runs) => ({ id, unit, lens, latest_run, runs });
+
+describe("categoryResolution", () => {
+  it("is the category's resolved share of its sessions", () => {
+    const category = run.result.categories.find((c) => c.id === "a55e9078defc");
+    // 16 of 30 resolved.
+    expect(categoryResolution(category)).toBeCloseTo(16 / 30);
+  });
+
+  it("is null without outcomes or sessions", () => {
+    expect(categoryResolution({ stats: { count: 5 } })).toBeNull();
+    expect(
+      categoryResolution({ stats: { count: 0, outcomes: { resolved: 0 } } }),
+    ).toBeNull();
+    expect(categoryResolution(undefined)).toBeNull();
+  });
+});
 
 describe("pickSources", () => {
   it("maps session reports to their Topics lens", () => {

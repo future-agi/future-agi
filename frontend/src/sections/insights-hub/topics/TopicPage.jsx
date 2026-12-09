@@ -35,6 +35,8 @@ import {
 } from "src/sections/projects/Insights/reportContext";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { HUB_TABS, hubPath } from "../insightsHubLinks";
+import { useTopicsCloseLoopEnabled } from "./closeLoopFlag";
+import CloseLoop, { CLOSE_LOOP_ID } from "./topic/CloseLoop";
 import { NoSampleLabel, SampleLabel } from "./TopicsOverview";
 import { useTopicHandoffs } from "./topicHandoffs";
 import { useTopicsOverview } from "./topicsApi";
@@ -139,6 +141,7 @@ export default function TopicPage() {
   // Instant eval is Enterprise: without it, Check every session is marked
   // and lands on its upgrade page.
   const askDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
+  const closeLoop = useTopicsCloseLoopEnabled();
   // The hub frame has already loaded the project, so this reads its cache
   // and leaves revalidation to the frame.
   const { data: project } = useGetProjectDetails(observeId, false);
@@ -257,6 +260,11 @@ export default function TopicPage() {
   const { busy } = handoffs;
   const noSessions = !topic.stats?.count;
   const sample = sampleOf(config, run);
+  const openFixPlan = () => {
+    const card = document.getElementById(CLOSE_LOOP_ID);
+    card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    card?.focus?.({ preventScroll: true });
+  };
 
   return (
     <ReportProvider value={context}>
@@ -278,6 +286,11 @@ export default function TopicPage() {
         }
       >
         <SampleLabel projectId={observeId} sample={sample} />
+        {closeLoop && (
+          <Button size="small" variant="outlined" onClick={openFixPlan}>
+            Fix plan
+          </Button>
+        )}
         <Button
           size="small"
           variant="outlined"
@@ -314,6 +327,18 @@ export default function TopicPage() {
         <Alert severity="error" onClose={handoffs.reset} sx={{ mx: 2, mt: 1 }}>
           {handoffs.error}
         </Alert>
+      )}
+      {closeLoop && (
+        <CloseLoop
+          key={`close-loop-${topicId}`}
+          projectId={observeId}
+          lensId={lens.id}
+          topic={topic}
+          config={config}
+          run={run}
+          sample={sample}
+          askDenied={askDenied}
+        />
       )}
       <CategoryExplorer
         key={topicId}
