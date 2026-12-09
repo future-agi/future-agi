@@ -909,6 +909,160 @@ def touch_session(session: RlSession) -> RlSession:
     raise _refuse(f"session_{session.state}", f"the session is {session.state}", 410)
 
 
+def wait_for_boot(
+    session: RlSession, *, timeout: float = 90.0, poll_interval: float = 1.0
+) -> RlSession | None:
+    """Poll until ``session`` is READY (or terminal, which raises), or return None on timeout."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        fresh = RlSession.no_workspace_objects.get(id=session.id)
+        if fresh.state == RlSession.State.READY:
+            return fresh
+        if fresh.state in _TERMINAL:
+            touch_session(fresh)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(poll_interval, remaining))
+
+
+_TOOL_FORMATS = ("ors", "openai", "anthropic", "mcp")
+_TERMINAL_TOOL_NAME = "end_conversation"
+_TERMINAL_TOOL_DESCRIPTION = "End the episode. Freezes it, grades the trial and returns the reward with finished=true."
+
+
+def _tool_input_schema(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize a stored tool definition's arguments into an ORS JSON schema."""
+    schema = raw.get("input_schema") or raw.get("parameters")
+    if isinstance(schema, Mapping) and "properties" in schema:
+        out: dict[str, Any] = {
+            "type": "object",
+            "properties": dict(schema.get("properties") or {}),
+        }
+        if schema.get("required"):
+            out["required"] = list(schema["required"])
+        return out
+    args = raw.get("arguments") or []
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    if isinstance(args, list):
+        for item in args:
+            if isinstance(item, Mapping) and item.get("name"):
+                name = str(item["name"])
+                properties[name] = {
+                    k: v
+                    for k, v in item.items()
+                    if k in ("type", "description", "enum", "items", "properties")
+                } or {"type": "string"}
+                if item.get("required"):
+                    required.append(name)
+            elif isinstance(item, str) and item:
+                properties[item] = {"type": "string"}
+    out = {"type": "object", "properties": properties}
+    if required:
+        out["required"] = required
+    return out
+
+
+def _terminal_tool_name(names: set[str]) -> str:
+    candidate = _TERMINAL_TOOL_NAME
+    while candidate in names:
+        candidate += "_"
+    return candidate
+
+
+def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
+    """ORS ``ListToolsOutput`` for ``playable`` without booting a sandbox."""
+    normalized_fmt = (fmt or "ors").strip().lower()
+    if normalized_fmt not in _TOOL_FORMATS:
+        raise _refuse(
+            "unknown_tool_format",
+            f"unknown tool format {fmt!r}; supported formats: {', '.join(_TOOL_FORMATS)}",
+            400,
+        )
+
+    raw_tools: list[Any] = []
+    if playable.environment_release is not None:
+        raw_tools = list(getattr(playable.environment_release, "tools", None) or [])
+    elif playable.lock is not None:
+        docs = getattr(playable.lock.environment_version, "documents", None) or {}
+        if isinstance(docs, Mapping):
+            raw_tools = list(docs.get("tools") or [])
+
+    ors_tools = [
+        {
+            "name": str(tool["name"]),
+            "description": str(tool.get("description") or ""),
+            "input_schema": _tool_input_schema(tool),
+        }
+        for tool in raw_tools
+        if isinstance(tool, Mapping) and tool.get("name")
+    ]
+    terminal = {
+        "name": _terminal_tool_name({t["name"] for t in ors_tools}),
+        "arg": None,
+        "description": _TERMINAL_TOOL_DESCRIPTION,
+    }
+    if normalized_fmt == "ors":
+        return {"tools": ors_tools, "terminal_tool": terminal}
+    if normalized_fmt == "mcp":
+        shaped = [
+            {
+                "name": t["name"],
+                "description": t["description"],
+                "inputSchema": dict(t["input_schema"]),
+            }
+            for t in ors_tools
+        ]
+        shaped.append(
+            {
+                "name": terminal["name"],
+                "description": terminal["description"],
+                "inputSchema": {"type": "object", "properties": {}},
+            }
+        )
+        return {"format": "mcp", "tools": shaped, "terminal_tool": terminal}
+    if normalized_fmt == "openai":
+        shaped = [
+            {
+                "type": "function",
+                "function": {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "parameters": dict(t["input_schema"]),
+                },
+            }
+            for t in ors_tools
+        ]
+        shaped.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": terminal["name"],
+                    "description": terminal["description"],
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        )
+        return {"format": "openai", "tools": shaped, "terminal_tool": terminal}
+    shaped = [
+        {
+            "name": t["name"],
+            "description": t["description"],
+            "input_schema": dict(t["input_schema"]),
+        }
+        for t in ors_tools
+    ]
+    shaped.append(
+        {
+            "name": terminal["name"],
+            "description": terminal["description"],
+            "input_schema": {"type": "object", "properties": {}},
+        }
+    )
+    return {"format": "anthropic", "tools": shaped, "terminal_tool": terminal}
+
+
 def starting_response() -> HttpResponse:
     """The stock client's signal to keep retrying while a backend comes up."""
     response = HttpResponse(
