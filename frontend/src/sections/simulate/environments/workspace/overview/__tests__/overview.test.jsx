@@ -130,7 +130,7 @@ describe("OverviewPanel", () => {
     expect(screen.getByText("The prompt says 30 days")).toBeInTheDocument();
   });
 
-  it("lists six use cases and keeps the rest behind a more link", async () => {
+  it("lists six use cases and opens the rest in place on +N more", async () => {
     const useCases = Array.from({ length: 8 }, (_, i) => `Use case ${i + 1}`);
     renderPanel({
       env: { ...MOCK_WORLD, useCases },
@@ -141,9 +141,11 @@ describe("OverviewPanel", () => {
       .slice(0, 6)
       .forEach((u) => expect(screen.getByText(u)).toBeInTheDocument());
     expect(screen.queryByText("Use case 7")).toBeNull();
-    await userEvent.hover(screen.getByText("+2 more"));
-    expect(await screen.findByText("Use case 7")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "+2 more" }));
+    expect(screen.getByText("Use case 7")).toBeInTheDocument();
     expect(screen.getByText("Use case 8")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show fewer" }));
+    await waitFor(() => expect(screen.queryByText("Use case 7")).toBeNull());
   });
 
   it("badges a hard rule only with the origin ALK reported for it", () => {
@@ -196,6 +198,22 @@ describe("OverviewPanel", () => {
     expect(screen.getByText("retell")).toBeInTheDocument();
     expect(screen.getByText("used by response_engine")).toBeInTheDocument();
     expect(screen.getAllByText(/^used by/)).toHaveLength(1);
+  });
+
+  it("opens a dependency's other users in place on +N more", async () => {
+    const users = Array.from({ length: 8 }, (_, i) => `tool_${i + 1}`);
+    renderPanel({
+      backedWorld: {
+        ...BACKED_WORLD,
+        runtimeDependencies: [
+          { name: "openai", kind: "inference", what: "LLM", used_by: users },
+        ],
+      },
+    });
+
+    expect(screen.queryByText(/tool_7/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "+2 more" }));
+    expect(screen.getByText(", tool_7, tool_8")).toBeInTheDocument();
   });
 
   it("leaves What it depends on out when both lists are empty", () => {

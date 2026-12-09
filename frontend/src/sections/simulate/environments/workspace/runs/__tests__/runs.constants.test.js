@@ -48,4 +48,31 @@ describe("runStateFor", () => {
     expect(runStateFor("cancelled", null)).toBe("cancelled");
     expect(runStateFor("running", { status: "requested" })).toBe("running");
   });
+
+  it("maps an all-errored completed run with zero connected calls to error", () => {
+    expect(
+      runStateFor("completed", null, {
+        errored: 2,
+        passed: 0,
+        failed: 0,
+        connectedCalls: 0,
+      }),
+    ).toBe("error");
+    expect(
+      runStateFor("completed", null, {
+        errored: 2,
+        passed: 0,
+        failed: 0,
+        connectedCalls: 1,
+      }),
+    ).toBe("finished");
+    expect(
+      runStateFor("completed", null, {
+        errored: 1,
+        passed: 1,
+        failed: 0,
+        connectedCalls: 0,
+      }),
+    ).toBe("finished");
+  });
 });

@@ -16,7 +16,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
-from typing import Literal, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import structlog
@@ -37,6 +37,7 @@ from simulate.pydantic_schemas.evidence_import import (
 from simulate.selectors.dataset_evidence import dataset_evidence, text_evidence
 from simulate.utils.transcript_parse import ParsedTranscript
 from tracer.models.project import Project
+from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import (
     Label,
     SourceEvidence,
@@ -281,10 +282,22 @@ def is_dataset(evidence_import: EvidenceImport) -> bool:
     return evidence_import.source_kind == EvidenceImport.SourceKind.DATASET
 
 
+def is_error_feed(evidence_import: EvidenceImport) -> bool:
+    return evidence_import.source_kind == EvidenceImport.SourceKind.ERROR_FEED
+
+
+def is_failing_case(evidence_import: EvidenceImport) -> bool:
+    return evidence_import.source_kind == EvidenceImport.SourceKind.FAILING_CASE
+
+
 def source_noun(source_kind: str) -> str:
     """What one source of ``source_kind`` is called to the builder."""
     if source_kind == EvidenceImport.SourceKind.DATASET:
         return "dataset row"
+    if source_kind == EvidenceImport.SourceKind.ERROR_FEED:
+        return "Error Feed trace"
+    if source_kind == EvidenceImport.SourceKind.FAILING_CASE:
+        return "failing case"
     return source_kind
 
 
@@ -300,6 +313,8 @@ def is_simulated(evidence_import: EvidenceImport) -> bool:
     alone does not say so: a voice provider's project (Vapi, Retell) carries it
     and holds the agent's real calls. Transcripts and dataset rows have no
     project."""
+    if is_failing_case(evidence_import):
+        return True
     project = evidence_import.project
     return project is not None and project.simulation_agent_id is not None
 
@@ -308,6 +323,8 @@ def is_production(evidence_import: EvidenceImport) -> bool:
     """Whether the import is production evidence: an Observe project's that is
     not a simulation agent's, or transcripts or dataset rows the person said
     come from production."""
+    if is_failing_case(evidence_import):
+        return False
     if is_declared(evidence_import):
         return evidence_import.declared_production
     return not is_simulated(evidence_import)
@@ -419,7 +436,11 @@ def open_evidence_imports(
             source_kind=one.source_kind,
             source_name=source.name
             if (source := one.project or one.dataset)
-            else one.transcript_name or None,
+            else (
+                "Failing cases"
+                if one.source_kind == EvidenceImport.SourceKind.FAILING_CASE
+                else one.transcript_name or None
+            ),
             source_available=source is None or not source.deleted,
             case_count=one.case_count,
             added_count=one.added_count,
@@ -509,6 +530,134 @@ def evidence_origins(environment: HostedHarnessJob, scenario_keys) -> list[FixEv
     return list(origins.values())
 
 
+def scenario_provenance(
+    environment: HostedHarnessJob, scenario_keys
+) -> dict[str, dict[str, object]]:
+    """Batched provenance badge data per scenario key for the Scenarios table
+    and suite members list."""
+    from simulate.selectors.agent_fix_issue import live_issue
+
+    keys = [str(k) for k in scenario_keys if k]
+    if not keys:
+        return {}
+    added = Q(
+        status=EvidenceImportCase.Status.ADDED,
+        scenario_key__in=keys,
+    )
+    repeated = Q(
+        status=EvidenceImportCase.Status.DUPLICATE,
+        duplicate_of__status=EvidenceImportCase.Status.ADDED,
+        duplicate_of__scenario_key__in=keys,
+    )
+    merged = Q(
+        status=EvidenceImportCase.Status.MERGED,
+        merged_into__status=EvidenceImportCase.Status.ADDED,
+        merged_into__scenario_key__in=keys,
+    )
+    cases = list(
+        EvidenceImportCase.no_workspace_objects.filter(
+            added | repeated | merged,
+            evidence_import__environment=environment,
+            evidence_import__deleted=False,
+        )
+        .select_related(
+            "evidence_import",
+            "evidence_import__source_issue",
+            "duplicate_of",
+            "merged_into",
+        )
+        .order_by("evidence_import__created_at", "position", "variant")
+    )
+    case_issue_ids = {c.source_issue_id for c in cases if c.source_issue_id}
+    case_issues: dict[UUID, TraceErrorGroup] = (
+        TraceErrorGroup.all_objects.select_related("project").in_bulk(case_issue_ids)
+        if case_issue_ids
+        else {}
+    )
+    live_issues: dict[UUID, Any] = {}
+    run_ids = {c.source_run_id for c in cases if c.source_run_id}
+    run_numbers: dict[UUID, int] = {}
+    if run_ids:
+        from simulate.models import TestExecution
+        from simulate.selectors.runs import user_executions
+
+        run_numbers = dict(
+            TestExecution.no_workspace_objects.filter(id__in=run_ids)
+            .annotate(
+                run_number=Subquery(
+                    user_executions()
+                    .filter(
+                        run_test=OuterRef("run_test"),
+                        created_at__lte=OuterRef("created_at"),
+                    )
+                    .values("run_test")
+                    .annotate(total=Count("id"))
+                    .values("total")
+                )
+            )
+            .values_list("id", "run_number")
+        )
+
+    provenance: dict[str, dict[str, object]] = {}
+    for case in cases:
+        original = (
+            case.merged_into
+            if case.status == EvidenceImportCase.Status.MERGED
+            else case.duplicate_of
+        )
+        key = (
+            original.scenario_key
+            if case.status != EvidenceImportCase.Status.ADDED and original
+            else case.scenario_key
+        )
+        if not key:
+            continue
+        entry = provenance.get(key)
+        if entry is None:
+            raw_issue = (
+                case_issues.get(case.source_issue_id) if case.source_issue_id else None
+            ) or case.evidence_import.source_issue
+            resolved_issue = None
+            if raw_issue is not None:
+                if raw_issue.id not in live_issues:
+                    live_issues[raw_issue.id] = live_issue(raw_issue)
+                resolved_issue = live_issues[raw_issue.id]
+            source_kind = case.evidence_import.source_kind
+            if resolved_issue is not None and source_kind in (
+                EvidenceImport.SourceKind.SESSION,
+                EvidenceImport.SourceKind.CALL,
+                EvidenceImport.SourceKind.TRACE,
+            ):
+                source_kind = EvidenceImport.SourceKind.ERROR_FEED
+            entry = {
+                "source_kind": source_kind,
+                "import_id": str(case.evidence_import_id),
+                "issue_cluster_id": getattr(resolved_issue, "cluster_id", None),
+                "issue_project_id": (
+                    str(resolved_issue.project_id)
+                    if resolved_issue is not None
+                    and getattr(resolved_issue, "project_id", None)
+                    else (
+                        str(case.evidence_import.project_id)
+                        if case.evidence_import.project_id
+                        else None
+                    )
+                ),
+                "issue_title": getattr(resolved_issue, "title", None),
+                "run_id": str(case.source_run_id) if case.source_run_id else None,
+                "run_number": (
+                    run_numbers.get(case.source_run_id) if case.source_run_id else None
+                ),
+                "parent_scenario_key": case.source_scenario_key or None,
+                "source_ids": [],
+            }
+            provenance[key] = entry
+        source_ids = cast(list[str], entry["source_ids"])
+        if case.source_id and case.source_id not in source_ids:
+            source_ids.append(case.source_id)
+    return provenance
+
+
 def import_evidence(
     project: Project,
     source_kind: SourceKind,
@@ -586,7 +735,10 @@ def share_ways(evidence_import: EvidenceImport) -> int:
     """How many ways the import's budget is split for each source, whenever it
     is read: among its sources, at most one batch of them. Fixed for the
     import, so a source read again keeps the share its fingerprint was taken at."""
-    sources = sum(1 for case in evidence_import.cases.all() if case.variant == 0)
+    if is_failing_case(evidence_import):
+        sources = len({case.source_id for case in evidence_import.cases.all()})
+    else:
+        sources = sum(1 for case in evidence_import.cases.all() if case.variant == 0)
     return max(1, min(sources, DRAFT_BATCH))
 
 
@@ -594,13 +746,17 @@ def current_evidence(
     evidence_import: EvidenceImport, cases: list[EvidenceImportCase]
 ) -> dict[str, SourceEvidence]:
     """What each case's source holds now: Observe or the dataset read again,
-    or a transcript's stored text."""
+    failing-run transcripts, or a transcript's stored text."""
     if is_transcript(evidence_import):
         return {
             case.source_id: found
             for case in cases
             if (found := _stored_evidence(case)) is not None
         }
+    if is_failing_case(evidence_import):
+        from simulate.selectors.failing_case_evidence import failing_case_evidence
+
+        return _shared(failing_case_evidence(cases), share_ways(evidence_import))
     source_ids = list(dict.fromkeys(case.source_id for case in cases))
     shared_by = share_ways(evidence_import)
     if is_dataset(evidence_import):
@@ -612,6 +768,26 @@ def current_evidence(
         )
     if evidence_import.project is None:
         return {}
+    if is_error_feed(evidence_import):
+        grouped_ids: dict[SourceKind, list[str]] = {}
+        for case in cases:
+            unit = cast(
+                SourceKind,
+                case.source_unit
+                if case.source_unit in ("session", "call", "trace")
+                else "trace",
+            )
+            grouped_ids.setdefault(unit, [])
+            if case.source_id not in grouped_ids[unit]:
+                grouped_ids[unit].append(case.source_id)
+        merged: dict[str, SourceEvidence] = {}
+        for unit, unit_ids in grouped_ids.items():
+            merged.update(
+                import_evidence(
+                    evidence_import.project, unit, unit_ids, shared_by=shared_by
+                )
+            )
+        return merged
     return import_evidence(
         evidence_import.project,
         _observe_kind(evidence_import),
@@ -909,6 +1085,8 @@ _TIE_FIELDS = (
     "evidence_import__source_kind",
     "evidence_import__project_id",
     "evidence_import__dataset_id",
+    "source_run_id",
+    "source_unit",
 )
 
 
@@ -973,31 +1151,70 @@ def tied_case_ids(
     return frozenset(tied)
 
 
+def _observe_unit(kind: str, source_unit: str) -> str:
+    """Effective Observe unit for a case: ERROR_FEED imports store per-case
+    ``source_unit`` (session/call/trace) so they tie identically to direct imports."""
+    if kind == EvidenceImport.SourceKind.ERROR_FEED:
+        if source_unit in (EvidenceImport.SourceKind.SESSION, *_TRACE_KINDS):
+            return source_unit
+        return EvidenceImport.SourceKind.TRACE
+    return kind
+
+
 def _same_evidence(environment_id, found: list[tuple], traces: SessionTraces) -> Q:
     """The environment's cases with the source or the conversation of a case in
     ``found`` (rows of _TIE_FIELDS), or one of its traces (``traces``); empty when
     none of them names any. A transcript has no source to name, and a blank digest
     says nothing."""
     by_scope: dict[tuple[str, str, UUID], set[str]] = defaultdict(set)
+    observe_by_scope: dict[tuple[str, UUID], set[str]] = defaultdict(set)
     digests: set[str] = set()
     for row in found:
-        source_id, digest, kind, project_id, dataset_id = row[3:]
+        (
+            source_id,
+            digest,
+            kind,
+            project_id,
+            dataset_id,
+            source_run_id,
+            source_unit,
+        ) = row[3:]
         if digest:
             digests.add(digest)
         if kind == EvidenceImport.SourceKind.TRANSCRIPT:
             continue
         if kind == EvidenceImport.SourceKind.DATASET:
-            field, scope = "evidence_import__dataset_id", dataset_id
-        else:
-            field, scope = "evidence_import__project_id", project_id
-        if scope is not None:
-            by_scope[(kind, field, scope)].add(source_id)
+            if dataset_id is not None:
+                by_scope[(kind, "evidence_import__dataset_id", dataset_id)].add(
+                    source_id
+                )
+        elif kind == EvidenceImport.SourceKind.FAILING_CASE:
+            if source_run_id is not None:
+                by_scope[(kind, "source_run_id", source_run_id)].add(source_id)
+        elif project_id is not None:
+            observe_by_scope[(_observe_unit(kind, source_unit or ""), project_id)].add(
+                source_id
+            )
     same = Q(content_digest__in=digests) if digests else Q()
     for (kind, field, scope), source_ids in by_scope.items():
         same |= Q(
             evidence_import__source_kind=kind,
             source_id__in=source_ids,
             **{field: scope},
+        )
+    for (unit, project_id), source_ids in observe_by_scope.items():
+        unit_match = Q(evidence_import__source_kind=unit) | Q(
+            evidence_import__source_kind=EvidenceImport.SourceKind.ERROR_FEED,
+            source_unit=unit,
+        )
+        if unit == EvidenceImport.SourceKind.TRACE:
+            unit_match |= Q(
+                evidence_import__source_kind=EvidenceImport.SourceKind.ERROR_FEED,
+                source_unit="",
+            )
+        same |= (
+            Q(evidence_import__project_id=project_id, source_id__in=source_ids)
+            & unit_match
         )
     same |= traces.tied(found)
     if not same:
@@ -1029,12 +1246,13 @@ class SessionTraces:
         sessions: dict[UUID, set[str]] = defaultdict(set)
         traces: dict[UUID, set[str]] = defaultdict(set)
         for row in found:
-            source_id, kind, project_id = row[3], row[5], row[6]
+            source_id, kind, project_id, source_unit = row[3], row[5], row[6], row[9]
             if project_id is None:
                 continue
-            if kind == EvidenceImport.SourceKind.SESSION:
+            unit = _observe_unit(kind, source_unit or "")
+            if unit == EvidenceImport.SourceKind.SESSION:
                 sessions[project_id].add(source_id)
-            elif kind in _TRACE_KINDS:
+            elif unit in _TRACE_KINDS:
                 traces[project_id].add(source_id)
         same = Q()
         for project_id in sessions.keys() | traces.keys():
@@ -1047,15 +1265,25 @@ class SessionTraces:
             }
             if in_sessions:
                 same |= Q(
-                    evidence_import__source_kind__in=_TRACE_KINDS,
                     evidence_import__project_id=project_id,
                     source_id__in=in_sessions,
+                ) & (
+                    Q(evidence_import__source_kind__in=_TRACE_KINDS)
+                    | Q(
+                        evidence_import__source_kind=EvidenceImport.SourceKind.ERROR_FEED,
+                        source_unit__in=(*_TRACE_KINDS, ""),
+                    )
                 )
             if of_traces:
                 same |= Q(
-                    evidence_import__source_kind=EvidenceImport.SourceKind.SESSION,
                     evidence_import__project_id=project_id,
                     source_id__in=of_traces,
+                ) & (
+                    Q(evidence_import__source_kind=EvidenceImport.SourceKind.SESSION)
+                    | Q(
+                        evidence_import__source_kind=EvidenceImport.SourceKind.ERROR_FEED,
+                        source_unit=EvidenceImport.SourceKind.SESSION,
+                    )
                 )
         return same
 
@@ -1072,16 +1300,20 @@ class SessionTraces:
                 evidence_import__source_kind__in=(
                     EvidenceImport.SourceKind.SESSION,
                     *_TRACE_KINDS,
+                    EvidenceImport.SourceKind.ERROR_FEED,
                 ),
             )
             .order_by()
-            .values_list("evidence_import__source_kind", "source_id")
+            .values_list("evidence_import__source_kind", "source_unit", "source_id")
             .distinct()
         )
         sessions: set[str] = set()
         traces: set[str] = set()
-        for kind, source_id in held:
-            if kind == EvidenceImport.SourceKind.SESSION:
+        for kind, source_unit, source_id in held:
+            if (
+                _observe_unit(kind, source_unit or "")
+                == EvidenceImport.SourceKind.SESSION
+            ):
                 sessions.add(source_id)
             else:
                 traces.add(source_id)
@@ -1729,6 +1961,26 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
             "# Labels named Account, Persona or Record are the row's starting "
             "facts: seed them as the scenario's records and caller, as written.",
         ]
+    if is_failing_case(evidence_import):
+        return [
+            f"# Evidence import {evidence_import.id}: failing simulation cases "
+            "from an earlier run of this environment.",
+            "# These are simulated failures, not production recordings. Write "
+            "variations that preserve the parent scenario's checks and test the "
+            "same failure mode under different personas, wording, and data values.",
+            redaction,
+        ]
+    if is_error_feed(evidence_import):
+        return [
+            f"# Evidence import {evidence_import.id}: production failure traces "
+            f"from Error Feed issues in Observe project {evidence_import.project_id}.",
+            "# These are production failures: each case becomes a regression scenario "
+            "that reproduces the failure mode cleanly.",
+            redaction,
+            "# Observe never records the starting state: anything you assume about "
+            "it is synthetic and must be labelled so.",
+            "# Labels are what annotators said: input evidence, not the expected answer.",
+        ]
     kind = evidence_import.source_kind
     return [
         f"# Evidence import {evidence_import.id}: {kind}s "
@@ -1749,6 +2001,21 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
 def _document_case(
     evidence_import: EvidenceImport, case: EvidenceImportCase, source: SourceEvidence
 ) -> str:
+    if is_failing_case(evidence_import):
+        return (
+            f"== case {case.id} (failing case {case.source_scenario_key}, "
+            f"variation {case.variant or 1}, run {case.source_run_id})"
+        )
+    if is_error_feed(evidence_import):
+        issue_tag = f", issue {case.source_ref}" if case.source_ref else ""
+        unit = case.source_unit or "trace"
+        if source.started_at is None or source.ended_at is None:
+            return f"== case {case.id} ({unit} {case.source_id}{issue_tag})"
+        return (
+            f"== case {case.id} ({unit} {case.source_id}{issue_tag}, "
+            f"traces {', '.join(source.trace_ids)}, "
+            f"{source.started_at.isoformat()} to {source.ended_at.isoformat()})"
+        )
     if source.started_at is None or source.ended_at is None:
         noun = source_noun(evidence_import.source_kind)
         return f"== case {case.id} ({noun} {case.source_id})"

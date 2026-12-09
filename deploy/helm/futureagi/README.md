@@ -115,6 +115,8 @@ Kept on purpose, delete them when you mean it:
 - Secrets created by `externalSecrets` (their ExternalSecrets are hooks with
   `creationPolicy: Orphan`).
 - The bundled datastores' PersistentVolumeClaims (`data-futureagi-postgres-0`, ...).
+- With `fiCollector.persistence`, the collector's dead-letter claim
+  (`futureagi-fi-collector-data`).
 
 ```sh
 kubectl -n futureagi delete secret futureagi-secrets
@@ -1247,6 +1249,15 @@ For bundled datastores, use a tested PersistentVolumeClaim backup/restore
 process such as Velero or storage snapshots. Snapshot creation alone does not
 prove application-consistent recovery.
 
+With `fiCollector.persistence`, each collector pod keeps its dead-letter file at
+`<pod name>/dead_letter.jsonl` on the claim, and every rollout leaves the
+previous pod's directory behind. The collector image has no shell: mount the
+claim in a short-lived pod (with a ReadWriteOnce claim, while the collector is
+scaled to 0), replay each file as the
+[collector README](../../../fi-collector/README.md#replaying-the-dead-letter-file)
+describes, then delete that pod's directory. A full volume makes new dead-letter
+writes fail, which `/metrics` counts.
+
 ## Observability
 
 - **Logs.** `config.envType: production` (the default) writes JSON logs;
@@ -1335,9 +1346,11 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   reach it from, and never publish the bundled bucket beyond an evaluation.
 - reCAPTCHA (`config.recaptcha`) is off by default. On, it guards sign-up,
   login and token refresh for every host but localhost, and needs
-  `secrets.extra.RECAPTCHA_SECRET_KEY` plus a frontend image built with
-  `VITE_GOOGLE_SITE_KEY` (a build-time setting the published image lacks):
-  without both, every login is refused.
+  `secrets.extra.RECAPTCHA_SECRET_KEY` plus a frontend site key,
+  `VITE_GOOGLE_SITE_KEY`, either built into the image or set in the frontend
+  container's environment, which writes it to the runtime config at start
+  (the published image has none built in): without both, every login is
+  refused.
 - No pod mounts a service account token, unless
   `serviceAccount.automountServiceAccountToken` is on (for a sidecar that
   needs one): then the backend, worker, UI, collector, gateway and serving
@@ -1457,7 +1470,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin plus `extraCsrfOrigins` once the UI has a public URL (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`), else every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
 | `config.telemetry` | `true` | Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains). |
-| `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail). |
+| `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
 | `config.cdcMode` | `"outbox"` | [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data). |
@@ -1769,6 +1782,11 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.containerSecurityContext` | `{}` | Merged over the chart's container security context (read-only root filesystem). |
 | `fiCollector.extraVolumes` | `[]` | Extra volumes, e.g. the CA of `postgres.external.sslMode=verify-full`. |
 | `fiCollector.extraVolumeMounts` | `[]` | Extra volume mounts. |
+| `fiCollector.persistence.enabled` | `false` | Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod. |
+| `fiCollector.persistence.accessMode` | `"ReadWriteOnce"` | `ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume. |
+| `fiCollector.persistence.size` | `"1Gi"` | Size of the volume. |
+| `fiCollector.persistence.storageClass` | `""` | StorageClass of the volume. Empty: `global.storageClass`, else the cluster default. |
+| `fiCollector.persistence.existingClaim` | `""` | An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it. |
 | `fiCollector.nodeSelector` | `{}` | Node selector. Empty: the top-level `nodeSelector`. |
 | `fiCollector.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `fiCollector.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
