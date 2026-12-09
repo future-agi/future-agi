@@ -129385,6 +129385,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
+        },
       },
       "x-nullable": true,
     },
