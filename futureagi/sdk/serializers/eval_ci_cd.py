@@ -1,9 +1,12 @@
+import math
+
 from django.db.models import Q
 from rest_framework import serializers
 
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
+from sdk.utils.cicd_verdict import METRIC_BY_THRESHOLD_FIELD
 from tracer.models.eval_ci_cd import EvaluationRun
 from tracer.models.project import Project
 
@@ -115,12 +118,58 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
         return data
 
 
+# Output types the run summary reports as one number on a 0-100 scale, mapped
+# to the threshold field that gates them.
+GATE_METRIC_BY_OUTPUT_TYPE = {
+    "Pass/Fail": "min_pass_rate",
+    "score": "min_average_score",
+}
+
+
+class CICDThresholdSerializer(serializers.Serializer):
+    """A pass condition for one eval, on the 0-100 scale of results_summary."""
+
+    eval_template = serializers.CharField(required=True, allow_blank=False)
+    min_pass_rate = serializers.FloatField(required=False, min_value=0, max_value=100)
+    min_average_score = serializers.FloatField(required=False, min_value=0)
+    max_regression = serializers.FloatField(required=False, min_value=0)
+
+    def to_internal_value(self, data):
+        # A misspelt metric would otherwise be dropped and weaken the gate.
+        if isinstance(data, dict):
+            unknown = sorted(set(data) - set(self.fields))
+            if unknown:
+                raise serializers.ValidationError(
+                    {key: ["Unknown field."] for key in unknown}
+                )
+        return super().to_internal_value(data)
+
+    def validate(self, data):
+        for key in ("min_pass_rate", "min_average_score", "max_regression"):
+            if key in data and not math.isfinite(data[key]):
+                raise serializers.ValidationError({key: "Must be a finite number."})
+        if not any(
+            key in data
+            for key in ("min_pass_rate", "min_average_score", "max_regression")
+        ):
+            raise serializers.ValidationError(
+                "Set min_pass_rate, min_average_score or max_regression."
+            )
+        if "min_pass_rate" in data and "min_average_score" in data:
+            raise serializers.ValidationError(
+                "Set either min_pass_rate or min_average_score, not both."
+            )
+        return data
+
+
 class CICDJobSerializer(serializers.Serializer):
     project_name = serializers.CharField(required=True)
     version = serializers.CharField(required=True)
     eval_data = CICDEvaluationItemSerializer(
         many=True, required=True, allow_empty=False
     )
+    thresholds = CICDThresholdSerializer(many=True, required=False, allow_empty=False)
+    baseline_version = serializers.CharField(required=False, allow_blank=False)
 
     def _validate_project(self, project_name, organization):
         """Validates that the project exists and belongs to the user's organization."""
@@ -142,6 +191,67 @@ class CICDJobSerializer(serializers.Serializer):
                 }
             )
 
+    def _validate_baseline(self, version, baseline_version):
+        """The baseline must differ from the run's own version.
+
+        Whether the baseline run exists is checked by the view, which answers
+        404 for a version that is missing or belongs to another organization.
+        """
+        if baseline_version == version:
+            raise serializers.ValidationError(
+                {"baseline_version": "The baseline must differ from version."}
+            )
+
+    def _validate_thresholds(self, thresholds, eval_data, organization, baseline):
+        """Each threshold names one submitted eval with a metric it reports."""
+        submitted = {item["eval_template"] for item in eval_data}
+        seen = set()
+        for threshold in thresholds:
+            name = threshold["eval_template"]
+            if name not in submitted:
+                raise serializers.ValidationError(
+                    {"thresholds": f"'{name}' is not one of the evals in eval_data."}
+                )
+            if name in seen:
+                raise serializers.ValidationError(
+                    {"thresholds": f"'{name}' has more than one threshold."}
+                )
+            seen.add(name)
+            if "max_regression" in threshold and not baseline:
+                raise serializers.ValidationError(
+                    {"thresholds": "max_regression needs a baseline_version."}
+                )
+
+            template = EvalTemplate.no_workspace_objects.filter(
+                Q(name=name)
+                & (Q(organization=organization) | Q(organization__isnull=True))
+            ).first()
+            output_type = ((template.config if template else None) or {}).get(
+                "output", "score"
+            )
+            metric = GATE_METRIC_BY_OUTPUT_TYPE.get(output_type)
+            if metric is None:
+                raise serializers.ValidationError(
+                    {
+                        "thresholds": (
+                            f"'{name}' reports '{output_type}' results, which "
+                            "cannot be gated. Thresholds support Pass/Fail "
+                            "and score evals."
+                        )
+                    }
+                )
+            for other in GATE_METRIC_BY_OUTPUT_TYPE.values():
+                if other != metric and other in threshold:
+                    raise serializers.ValidationError(
+                        {
+                            "thresholds": (
+                                f"'{name}' is a {output_type} eval; "
+                                f"use {metric} instead of {other}."
+                            )
+                        }
+                    )
+            threshold["metric"] = METRIC_BY_THRESHOLD_FIELD[metric]
+
     def validate(self, data):
         project_name = data.get("project_name")
         version = data.get("version")
@@ -150,6 +260,15 @@ class CICDJobSerializer(serializers.Serializer):
 
         project = self._validate_project(project_name, organization)
         self._validate_version(project, version)
+
+        baseline_version = data.get("baseline_version")
+        if baseline_version is not None:
+            self._validate_baseline(version, baseline_version)
+        thresholds = data.get("thresholds")
+        if thresholds:
+            self._validate_thresholds(
+                thresholds, data["eval_data"], organization, baseline_version
+            )
 
         data["project"] = project
         return data
@@ -170,36 +289,8 @@ class CICDEvaluationRunsQuerySerializer(serializers.Serializer):
             )
         return versions
 
-    def _validate_evaluation_runs_exist(self, project_name, versions, organization):
-        """Validate that evaluation runs exist for all requested versions."""
-        evaluation_runs = EvaluationRun.objects.filter(
-            project__name=project_name, version__in=versions, organization=organization
-        ).select_related("project")
-
-        # Check if all requested versions exist
-        found_versions = set(evaluation_runs.values_list("version", flat=True))
-        missing_versions = set(versions) - found_versions
-        if missing_versions:
-            raise serializers.ValidationError(
-                {
-                    "versions": f"Evaluation runs not found for versions: {', '.join(missing_versions)}"
-                }
-            )
-
-        return evaluation_runs
-
     def validate(self, data):
-        project_name = data.get("project_name")
-        versions_param = data.get("versions")
-        request = self.context.get("request")
-        organization = request.user.organization
-
-        versions = self._parse_versions(versions_param)
-
-        evaluation_runs = self._validate_evaluation_runs_exist(
-            project_name, versions, organization
-        )
-
-        data["parsed_versions"] = versions
-        data["evaluation_runs"] = evaluation_runs
+        # The view looks the runs up, so a version that is missing or belongs
+        # to another organization answers 404 rather than a validation error.
+        data["parsed_versions"] = self._parse_versions(data.get("versions"))
         return data
