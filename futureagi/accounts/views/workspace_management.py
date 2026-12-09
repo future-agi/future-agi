@@ -19,7 +19,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Greatest, Lower
+from django.db.models.functions import Coalesce, Greatest
 from django.shortcuts import get_object_or_404
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -83,6 +83,7 @@ from accounts.utils import (
     refresh_pending_invite_expiration,
     resolve_org,
     resolve_org_role,
+    workspace_invite_has_deactivated_account,
 )
 from analytics.utils import (
     MixpanelEvents,
@@ -492,21 +493,8 @@ class WorkspaceInviteAPIView(APIView):
                 # Role is already a workspace-level role
                 workspace_role = role
 
-            # A deactivated account gets no membership here: it comes back
-            # only through Reactivate. The whole request is refused before any
-            # write, with the answer InviteCreateAPIView gives.
-            lowered = [email.lower() for email in emails]
-            accounts = User.objects.annotate(email_lower=Lower("email"))
-            candidates = accounts.filter(email_lower__in=lowered, is_active=False)
-            for inactive_account in candidates:
-                if inactive_account.is_deactivated:
-                    logger.info(
-                        "workspace_invite_refused_deactivated_account",
-                        user_id=str(inactive_account.id),
-                    )
-                    return self._gm.bad_request(
-                        get_error_message("CANNOT_INVITE_ADDRESS")
-                    )
+            if workspace_invite_has_deactivated_account(emails):
+                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
             results = []
             errors = []
