@@ -88,6 +88,8 @@ export const toVersion = (v) => ({
         missing: v.check_failure.missing ?? [],
         invalid: v.check_failure.invalid ?? [],
         files: v.check_failure.files ?? [],
+        calls: v.check_failure.calls ?? null,
+        limit: v.check_failure.limit ?? null,
       }
     : null,
   environmentsCount: v.environments_count ?? 0,

@@ -319,16 +319,16 @@ def read(version_id: Any, *, check_id: str | None = None) -> StepOutcome:
         return StepOutcome("done")
     if outcome.status == "skipped":
         return StepOutcome("skipped", code=outcome.code)
-    _note(
-        version_id,
-        reading={
-            "status": "failed",
-            "code": outcome.code,
-            "message": outcome.message,
-            "retryable": outcome.retryable,
-            "spend": outcome.spend,
-        },
-    )
+    reading_note: dict[str, Any] = {
+        "status": "failed",
+        "code": outcome.code,
+        "message": outcome.message,
+        "retryable": outcome.retryable,
+        "spend": outcome.spend,
+    }
+    if outcome.details:
+        reading_note["details"] = dict(outcome.details)
+    _note(version_id, reading=reading_note)
     return StepOutcome(
         "failed",
         code=outcome.code,
@@ -566,6 +566,51 @@ def preflight_failure_message(
     return f"{label} check failed." if label else "Agent check failed."
 
 
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
+def reading_call_counts(reading: Mapping[str, Any] | None) -> dict[str, int]:
+    """Safe positive integer ``calls`` / ``limit`` from a reading record's
+    failure ``details`` or ``spend`` summary."""
+    if not isinstance(reading, Mapping):
+        return {}
+    details = reading.get("details")
+    calls = _positive_int(details.get("calls")) if isinstance(details, Mapping) else None
+    limit = _positive_int(details.get("limit")) if isinstance(details, Mapping) else None
+    if calls is None or limit is None:
+        spend = reading.get("spend")
+        stages = spend.get("stages") if isinstance(spend, Mapping) else None
+        if isinstance(stages, list):
+            if calls is None:
+                stage_calls = sum(
+                    val
+                    for stage in stages
+                    if isinstance(stage, Mapping)
+                    and (val := _positive_int(stage.get("calls"))) is not None
+                )
+                if stage_calls > 0:
+                    calls = stage_calls
+            if limit is None:
+                limit = next(
+                    (
+                        val
+                        for stage in stages
+                        if isinstance(stage, Mapping)
+                        and (val := _positive_int(stage.get("call_limit"))) is not None
+                    ),
+                    None,
+                )
+    counts: dict[str, int] = {}
+    if calls is not None:
+        counts["calls"] = calls
+    if limit is not None:
+        counts["limit"] = limit
+    return counts
+
+
 def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] | None:
     """Why a version's check failed, for the page: its reading's failure when it
     has one, else the check's own error code and human-readable failure message."""
@@ -589,6 +634,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "code": str(reading["code"]),
             "message": str(reading.get("message") or ""),
             "retryable": bool(reading.get("retryable")),
+            **reading_call_counts(reading),
         }
     if report.get("error"):
         error_code = str(report["error"])
