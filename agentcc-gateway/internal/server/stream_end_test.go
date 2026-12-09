@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
@@ -934,6 +936,98 @@ func TestStreamCutShortIsPricedFromItsOutput(t *testing.T) {
 				}
 				if capture.estimated.Load() != tc.estimated {
 					t.Errorf("usage_estimated = %v, want %v", capture.estimated.Load(), tc.estimated)
+				}
+			})
+		}
+	}
+}
+
+type chargeCapture struct {
+	capturePlugin
+	charge atomic.Value
+}
+
+func (p *chargeCapture) PostPriority() int { return 501 } // after cost
+func (p *chargeCapture) ProcessResponse(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	p.charge.Store(rc.Metadata["cost"])
+	return p.capturePlugin.ProcessResponse(ctx, rc)
+}
+
+func TestAnthropicStreamCacheAccounting(t *testing.T) {
+	const model = "claude-sonnet-5-5"
+	claude := func(r streamRoute) streamRoute {
+		r.path = strings.ReplaceAll(r.path, "gpt-4o", model)
+		r.body = strings.ReplaceAll(r.body, "gpt-4o", model)
+		return r
+	}
+	chat := claude(chatRoute)
+	both := []streamRoute{nativeRoute, chat}
+	db := modeldb.New(map[string]*modeldb.ModelInfo{model: modeldb.BundledModels["claude-sonnet-4-20250514"]}, nil)
+	const start = `{"input_tokens":10,"cache_read_input_tokens":900,"output_tokens":1}`
+	hiPrompt := chatPromptTokens(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}})
+	for _, tc := range []struct {
+		name                          string
+		routes                        []streamRoute
+		start, text                   string
+		deltas                        []string // usage objects, deliberately independent of stop_reason
+		prompt, output, reads, writes int
+		estimated                     bool
+		charge                        string
+	}{
+		{"late counts", both, `{"input_tokens":10,"cache_read_input_tokens":0}`, strings.Repeat("x", 17<<10), []string{`{"output_tokens":5,"cache_read_input_tokens":900,"cache_creation_input_tokens":100}`}, 1010, 5, 900, 100, false, ""},
+		{"final zero retains reads", both, start, "hi", []string{`{"input_tokens":0,"output_tokens":87,"cache_creation_input_tokens":100}`}, 1000, 87, 900, 100, false, ""},
+		{"cache revision after output", both, `{"input_tokens":10}`, "hi", []string{`{"output_tokens":5}`, `{"cache_read_input_tokens":900}`}, 910, 5, 900, 0, false, ""},
+		{"cut after start", both, start, "", nil, 910, 0, 900, 0, true, ""},
+		{"cut after text", []streamRoute{chat}, start, "hello there", nil, 910, 3, 900, 0, true, ""},
+		{"deferred prompt cut", []streamRoute{chat}, `{"input_tokens":0,"output_tokens":1}`, "hello there", nil, hiPrompt, 3, 0, 0, true, ""},
+		{"confirmed zero", []streamRoute{chat}, `{"input_tokens":10}`, "hi", []string{`{"input_tokens":0,"output_tokens":0}`}, 0, 0, 0, 0, false, ""},
+		{"input-only revision cut", []streamRoute{claude(completionsRoute), claude(genaiTranslatedRoute)}, start, "hello there", []string{`{"cache_creation_input_tokens":100}`}, 1010, 3, 900, 100, true, ""},
+		{"lifetime-only revision cut", []streamRoute{chat}, `{"input_tokens":10,"cache_creation_input_tokens":100}`, "hello there", []string{`{"cache_creation":{"ephemeral_1h_input_tokens":100}}`}, 110, 3, 0, 100, true, "0.000675"},
+	} {
+		for _, route := range tc.routes {
+			t.Run(tc.name+"/"+route.name, func(t *testing.T) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if !strings.HasSuffix(r.URL.Path, "/messages") {
+						io.WriteString(w, `{"data":[]}`)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "event: message_start\ndata: "+`{"type":"message_start","message":{"id":"msg_1","model":%q,"usage":%s}}`+"\n\n", model, tc.start)
+					if tc.text != "" {
+						fmt.Fprintf(w, "event: content_block_delta\ndata: "+`{"type":"content_block_delta","delta":{"type":"text_delta","text":%q}}`+"\n\n", tc.text)
+					}
+					for _, delta := range tc.deltas {
+						fmt.Fprintf(w, "event: message_delta\ndata: "+`{"type":"message_delta","usage":%s}`+"\n\n", delta)
+					}
+					if !tc.estimated {
+						io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+					}
+				}))
+				defer upstream.Close()
+				capture := &chargeCapture{}
+				price := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+				_, body := postStream(t, streamingGateway(t, upstream.URL, price, capture), route, nil)
+				if route == chat && !tc.estimated {
+					var final *models.Usage
+					for _, frame := range sseFrames(body) {
+						var c models.StreamChunk
+						if json.Unmarshal([]byte(frame.data), &c) == nil && c.Usage != nil {
+							if len(c.Choices) != 0 {
+								t.Fatal("usage-only message_delta produced a choice")
+							}
+							final = c.Usage
+						}
+					}
+					if final == nil || final.PromptTokens != tc.prompt || final.CachedTokens() != tc.reads || final.CacheCreationInputTokens != tc.writes || final.CompletionTokens != tc.output {
+						t.Fatalf("final chat chunk usage=%+v", final)
+					}
+				}
+				u := capture.usage.Load()
+				if u == nil || u.PromptTokens != tc.prompt || u.CompletionTokens != tc.output || u.TotalTokens != tc.prompt+tc.output || u.CachedTokens() != tc.reads || u.CacheCreationInputTokens != tc.writes || capture.estimated.Load() != tc.estimated {
+					t.Fatalf("accounted usage=%+v estimated=%t", u, capture.estimated.Load())
+				}
+				if tc.charge != "" && capture.charge.Load() != tc.charge {
+					t.Errorf("cost=%v, want %s", capture.charge.Load(), tc.charge)
 				}
 			})
 		}

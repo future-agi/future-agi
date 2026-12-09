@@ -1006,10 +1006,14 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             project_version = "AND project_version_id = %(project_version_id)s"
         # Exact identities are immutable full-hour coordinates. Do not reuse
         # an exact timestamp or a request +/- day filter before replacement.
+        # The span metadata is read as JSON text only for the simulation call
+        # link it may hold (``tracer.services.simulation_recordings``); it is
+        # not served on the list.
         content_columns_sql = (
             "project_id, trace_id, id, start_time, observation_type, "
             "service_name, _version, input, output, attributes_extra, "
-            "attrs_string, attrs_number, attrs_bool"
+            "attrs_string, attrs_number, attrs_bool, "
+            "toJSONString(metadata) AS metadata"
         )
         if include_trajectory:
             from tracer.services.clickhouse.v2.trajectory_hydration import (

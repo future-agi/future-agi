@@ -14,7 +14,8 @@ whenever the OSS repo is checked out standalone.
 from types import SimpleNamespace
 
 import pytest
-from model_hub.models.develop_dataset import Column, Dataset, Row
+from accounts.models.organization import Organization
+from model_hub.models.develop_dataset import Column, Dataset, KnowledgeBaseFile, Row
 from rest_framework import status
 
 
@@ -112,3 +113,69 @@ def test_create_synthetic_dataset_sets_workspace_and_does_not_charge_invalid_req
     )
     assert len(usage_calls) == 2
     assert queued_tasks
+
+
+def _post_with_kb(auth_client, monkeypatch, name, kb_id):
+    _allow_synthetic_entitlement(monkeypatch)
+    usage_calls = _patch_usage(
+        monkeypatch,
+        "model_hub.views.datasets.create.synthetic",
+    )
+    queued_tasks = []
+    monkeypatch.setattr(
+        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.delay",
+        lambda *args, **kwargs: queued_tasks.append((args, kwargs)),
+    )
+    payload = _synthetic_create_payload(name)
+    payload["kb_id"] = str(kb_id)
+    response = auth_client.post(
+        "/model-hub/develops/create-synthetic-dataset/",
+        payload,
+        format="json",
+    )
+    return response, usage_calls, queued_tasks
+
+
+@pytest.mark.django_db
+def test_create_synthetic_dataset_refuses_kb_from_another_organization(
+    auth_client, monkeypatch
+):
+    other_organization = Organization.objects.create(name="Other KB Organization")
+    other_kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name="Other Organization KB",
+        organization=other_organization,
+        created_by="Other User",
+    )
+
+    response, usage_calls, queued_tasks = _post_with_kb(
+        auth_client, monkeypatch, "Other KB Synthetic Dataset", other_kb.pk
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert usage_calls == []
+    assert queued_tasks == []
+    assert not Dataset.no_workspace_objects.filter(
+        name="Other KB Synthetic Dataset"
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_create_synthetic_dataset_keeps_workspace_kb(
+    auth_client, organization, workspace, monkeypatch
+):
+    kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name="Workspace KB",
+        organization=organization,
+        workspace=workspace,
+        created_by="Test User",
+    )
+
+    response, _, queued_tasks = _post_with_kb(
+        auth_client, monkeypatch, "Workspace KB Synthetic Dataset", kb.pk
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    dataset_id = response.json()["result"]["data"]["id"]
+    dataset = Dataset.no_workspace_objects.get(id=dataset_id)
+    assert dataset.synthetic_dataset_config["kb_id"] == str(kb.pk)
+    assert str(queued_tasks[0][1]["validated_data"]["kb_id"]) == str(kb.pk)
