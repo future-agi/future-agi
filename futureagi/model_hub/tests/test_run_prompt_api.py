@@ -43,7 +43,6 @@ from tfc.middleware.workspace_context import (
 
 
 API_KEYS_URL = "/model-hub/api-keys/"
-PROVIDER_STATUS_URL = "/model-hub/develops/provider-status/"
 
 
 def api_key_detail_url(api_key_id):
@@ -4717,12 +4716,7 @@ class TestProviderKeySaveScope:
     def test_org_level_save_updates_the_org_key_only(
         self, organization, workspace, org_admin_client
     ):
-        # No workspace on the request and none in context: an org-level save.
-        clear_workspace_context()
-        org_key_id = self._save(org_admin_client, PROVIDER_ORG_KEY)
-        org_key = ApiKey.no_workspace_objects.get(id=org_key_id)
-        assert org_key.workspace_id is None
-
+        org_key = self._org_key(organization)
         # Newer than the org key, so a provider-only match would pick it.
         workspace_key = ApiKey.no_workspace_objects.create(
             provider="openai",

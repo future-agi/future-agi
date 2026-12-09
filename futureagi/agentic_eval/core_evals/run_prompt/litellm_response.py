@@ -3287,7 +3287,11 @@ class RunPrompt:
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except (MissingProviderKeyError, UnavailableModelError, ProviderKeyRejectedError):
+        except (
+            MissingProviderKeyError,
+            UnavailableModelError,
+            ProviderKeyRejectedError,
+        ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
@@ -3399,7 +3403,11 @@ class RunPrompt:
             # Convert to legacy format (response, value_info)
             return handler_response.to_value_info()
 
-        except (MissingProviderKeyError, UnavailableModelError, ProviderKeyRejectedError):
+        except (
+            MissingProviderKeyError,
+            UnavailableModelError,
+            ProviderKeyRejectedError,
+        ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
             raise
