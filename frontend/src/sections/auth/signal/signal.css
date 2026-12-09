@@ -452,6 +452,10 @@
 .sg-help.err .sg-link {
   font-size: 11px;
 }
+/* A field message with a next-step line under it. */
+.sg-help .sg-help-line {
+  display: block;
+}
 
 /* select (data region, member role) */
 .sg-select {
@@ -794,6 +798,17 @@
 }
 .sg-alert b {
   font-weight: 600;
+}
+/* A message with next-step lines (refusal text, then links or a retry). */
+.sg-alert .sg-alert-line {
+  display: block;
+}
+.sg-alert .sg-alert-line + .sg-alert-line {
+  margin-top: 4px;
+}
+.sg-alert .sg-link {
+  color: inherit;
+  text-decoration: underline;
 }
 .sg-alert.ok {
   border-color: var(--ds-status-success-border);

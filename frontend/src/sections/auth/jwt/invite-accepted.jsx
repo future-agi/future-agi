@@ -22,6 +22,8 @@ import {
   Tile,
   Wait,
 } from "src/sections/auth/signal/parts";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
+import { redirectToLoginWithNotice } from "./password-success-notice";
 
 export default function InviteAcceptedPage() {
   const [errorMsg, setErrorMsg] = useState("");
@@ -83,6 +85,9 @@ export default function InviteAcceptedPage() {
     resolver: zodResolver(ResetPasswordSchema),
   });
 
+  // The submit stays busy while the page leaves, so a used link cannot be
+  // submitted a second time.
+  const [leaving, setLeaving] = useState(false);
   const { mutate: setNewPassword, isPending } = useMutation({
     mutationFn: (body) =>
       axiosInstance.post(endpoints.invite.accept_invitation(uuid, token), {
@@ -90,19 +95,17 @@ export default function InviteAcceptedPage() {
         repeat_password: body.repeatPassword,
       }),
     onSuccess: async (response) => {
+      setLeaving(true);
       try {
         markAuthMethodPending("email");
         await login(response);
-        if (response?.data?.is_first_login) {
-          navigate(paths.auth.jwt.setup_org);
-        } else {
-          navigate(paths.dashboard.root);
-        }
+        window.location.replace(
+          response?.data?.is_first_login
+            ? paths.auth.jwt.setup_org
+            : paths.dashboard.root,
+        );
       } catch {
-        enqueueSnackbar("Password set successfully. Please log in.", {
-          variant: "success",
-        });
-        navigate(paths.auth.jwt.login);
+        redirectToLoginWithNotice("invite", enqueueSnackbar, navigate);
       }
     },
     meta: { errorHandled: true },
@@ -166,7 +169,11 @@ export default function InviteAcceptedPage() {
         eye
       />
       {!!errorMsg && <Alert>{errorMsg}</Alert>}
-      <Button type="submit" busy={isPending} busyLabel="Setting password">
+      <Button
+        type="submit"
+        busy={isPending || leaving}
+        busyLabel="Setting password"
+      >
         Set password &amp; continue
       </Button>
     </form>
@@ -223,8 +230,11 @@ export default function InviteAcceptedPage() {
   };
 
   return (
-    <AuthSignalLayout mode="signup" stepKey={tokenStatus}>
-      {renderPageContent()}
-    </AuthSignalLayout>
+    // Session replay masks text and input values inside this root.
+    <div className={AUTH_REPLAY_MASK_CLASS} style={{ display: "contents" }}>
+      <AuthSignalLayout mode="signup" stepKey={tokenStatus}>
+        {renderPageContent()}
+      </AuthSignalLayout>
+    </div>
   );
 }

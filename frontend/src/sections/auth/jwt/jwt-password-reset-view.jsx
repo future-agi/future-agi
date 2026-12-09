@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import { paths } from "src/routes/paths";
+import { useSnackbar } from "src/components/snackbar";
+import { redirectToLoginWithNotice } from "./password-success-notice";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ResetPasswordSchema } from "./validation";
 import { useMutation } from "@tanstack/react-query";
@@ -25,6 +27,7 @@ export default function ResetPasswordView() {
   const [linkInvalid, setLinkInvalid] = useState(false);
   const { uuid, token } = useParams();
   const navigate = useNavigate();
+  const { enqueueSnackbar } = useSnackbar();
   // Known when the reset page was opened straight from Forgot password.
   const resetEmail = useLocation().state?.email;
 
@@ -33,7 +36,7 @@ export default function ResetPasswordView() {
     repeatPassword: "",
   };
 
-  const { handleSubmit, control, reset, watch, trigger } = useForm({
+  const { handleSubmit, control, watch, trigger } = useForm({
     mode: "onChange",
     defaultValues,
     resolver: zodResolver(ResetPasswordSchema),
@@ -68,6 +71,8 @@ export default function ResetPasswordView() {
     }
   }, [newPassword, repeatPassword]);
 
+  // The submit stays busy while the page leaves for login.
+  const [leaving, setLeaving] = useState(false);
   const { mutate: setNewPassword, isPending } = useMutation({
     mutationFn: (body) =>
       axios.post(endpoints.auth.passwordReset(uuid, token), body),
@@ -80,9 +85,10 @@ export default function ResetPasswordView() {
           updateClicked: true,
         },
       });
-      reset();
-      // The log-in card says the new password is set.
-      navigate(paths.auth.jwt.login, { state: { passwordReset: true } });
+      // A full page load to log in, so the used link leaves history and the
+      // login page shows the notice.
+      setLeaving(true);
+      redirectToLoginWithNotice("reset", enqueueSnackbar, navigate);
     },
     meta: { errorHandled: true },
     onError: (error) => {
@@ -144,7 +150,11 @@ export default function ResetPasswordView() {
           onChange={handleRepeatPasswordChange}
         />
         {!!errorMsg && <Alert>{errorMsg}</Alert>}
-        <Button type="submit" busy={isPending} busyLabel="Updating password">
+        <Button
+          type="submit"
+          busy={isPending || leaving}
+          busyLabel="Updating password"
+        >
           Update password
         </Button>
         <div className="sg-row">
