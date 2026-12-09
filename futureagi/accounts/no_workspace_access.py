@@ -2,12 +2,14 @@
 
 Authentication marks a request by a member below organization Admin who has
 no seat in a workspace of the organization (``no_workspace_access``, see
-tfc.utils.base_viewset). A marked request reaches only the routes named in
-``NO_WORKSPACE_ALLOWED_URL_NAMES``, matched by resolved URL name; every other
-route answers 403 with the code ``no_workspace_access`` before its view runs.
-A socket of such a member is checked against the same list by the name
-``SOCKET_ROUTE_NAMES`` gives its path. Requests and sockets without the mark
-are never checked.
+tfc.utils.base_viewset). A marked request reads (GET, HEAD, OPTIONS) only the
+routes named in ``NO_WORKSPACE_ALLOWED_URL_NAMES`` and writes (any other
+method) only the routes named in ``NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES``,
+matched by exact resolved URL name; every other marked request answers 403
+with the code ``no_workspace_access`` before its view runs. For a marked
+request this is the whole write check. A socket of such a member is checked
+against the first list by the name ``SOCKET_ROUTE_NAMES`` gives its path.
+Requests and sockets without the mark are never checked here.
 """
 
 from django.urls import Resolver404, resolve
@@ -19,7 +21,7 @@ NO_WORKSPACE_ACCESS_CODE = "no_workspace_access"
 
 NO_WORKSPACE_ACCESS_MESSAGE = "Ask an admin to add you to a workspace."
 
-#: Every route a marked request may reach, by resolved URL name (namespace
+#: Every route a marked request may read, by resolved URL name (namespace
 #: included). Only exact names match: no prefix and no pattern.
 NO_WORKSPACE_ALLOWED_URL_NAMES = frozenset(
     {
@@ -40,13 +42,15 @@ NO_WORKSPACE_ALLOWED_URL_NAMES = frozenset(
         "get-user-profile-details",
         "update-user-full-name",
         # The caller's own second factor: its status, the authenticator app
-        # setup, confirm and turn-off, the sign-in code check, and new
-        # recovery codes. Each acts on the caller's own account only.
+        # setup, confirm and turn-off, the sign-in code check, the count of
+        # unused recovery codes, and new recovery codes. Each acts on the
+        # caller's own account only.
         "2fa_status",
         "2fa_totp_setup",
         "2fa_totp_confirm",
         "2fa_totp_disable",
         "2fa_verify_totp",
+        "2fa_recovery_codes",
         "2fa_recovery_regenerate",
         # Signing out.
         "user-logout",
@@ -58,6 +62,36 @@ NO_WORKSPACE_ALLOWED_URL_NAMES = frozenset(
         "capabilities",
     }
 )
+
+#: The routes of ``NO_WORKSPACE_ALLOWED_URL_NAMES`` a marked request may also
+#: write to: the caller's own account records and the ways into an
+#: organization. Only exact names match: no prefix and no pattern. A marked
+#: write to any other route answers the ``no_workspace_access`` 403.
+NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES = frozenset(
+    {
+        # The organization switch, and selecting an organization, which
+        # stores only the caller's own selected organization.
+        "switch_organization",
+        "organization_selection",
+        # Accepting an invite.
+        "accept_invitation_email",
+        # The caller's own first-sign-in profile step and name.
+        "user-onboarding",
+        "update-user-full-name",
+        # The caller's own second factor: the authenticator app setup,
+        # confirm and turn-off, the sign-in code check, and new recovery codes.
+        "2fa_totp_setup",
+        "2fa_totp_confirm",
+        "2fa_totp_disable",
+        "2fa_verify_totp",
+        "2fa_recovery_regenerate",
+        # Signing out.
+        "user-logout",
+    }
+)
+
+#: The methods that only read. A request with any other method writes.
+_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 #: Socket routes (sockets/routing.py) carry no Django URL name, so each socket
 #: path is named here and checked against the same allowlist. None of these
@@ -92,8 +126,14 @@ def request_url_name(request):
 
 def refuse_without_workspace(request):
     """Raise the ``no_workspace_access`` 403 unless the route of ``request`` is
-    on ``NO_WORKSPACE_ALLOWED_URL_NAMES``. Called for marked requests only."""
-    if request_url_name(request) not in NO_WORKSPACE_ALLOWED_URL_NAMES:
+    on ``NO_WORKSPACE_ALLOWED_URL_NAMES`` and, for a write, also on
+    ``NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES``. Called for marked requests only,
+    for which it is the whole write check."""
+    name = request_url_name(request)
+    writes = (getattr(request, "method", "") or "").upper() not in _READ_METHODS
+    if name not in NO_WORKSPACE_ALLOWED_URL_NAMES or (
+        writes and name not in NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES
+    ):
         raise PermissionDenied(
             NO_WORKSPACE_ACCESS_MESSAGE, code=NO_WORKSPACE_ACCESS_CODE
         )

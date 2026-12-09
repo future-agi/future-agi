@@ -381,6 +381,22 @@ def _ids(queryset):
     return {str(row_id) for row_id in queryset.values_list("id", flat=True)}
 
 
+def _shared_projects(rows):
+    """The seeded projects in the default workspace and in no workspace."""
+    default, unassigned = (
+        Project.no_workspace_objects.get(name=name) for name in rows.shared.projects
+    )
+    return default, unassigned
+
+
+def _default_member_request(rows):
+    """A request by a member seated only in the default workspace, there."""
+    member = _org_user(
+        rows.org, Level.MEMBER, OrganizationRoles.MEMBER, (rows.default,)
+    )
+    return _signed_in_request(member, rows.org, rows.default)
+
+
 # --- user-info ------------------------------------------------------------
 
 
@@ -647,11 +663,17 @@ PROJECT_SCOPES = {
 }
 
 
-@pytest.mark.parametrize(
-    "scope_of", list(PROJECT_SCOPES.values()), ids=list(PROJECT_SCOPES)
-)
-def test_project_scopes_follow_the_mark(rows, scope_of):
+#: Project scopes that read only the request's own workspace, without the
+#: organization's projects in no workspace.
+OWN_WORKSPACE_ONLY_SCOPES = {"error_feed"}
+
+
+@pytest.mark.parametrize("scope_name", list(PROJECT_SCOPES))
+def test_project_scopes_follow_the_mark(rows, scope_name):
+    scope_of = PROJECT_SCOPES[scope_name]
     projects = {str(rows.a.project.id), str(rows.b.project.id)}
+    default_project, unassigned_project = _shared_projects(rows)
+    shared = {str(default_project.id), str(unassigned_project.id)}
 
     for level, role in SEATLESS_LEVELS:
         seatless = _org_user(rows.org, level, role)
@@ -660,13 +682,32 @@ def test_project_scopes_follow_the_mark(rows, scope_of):
     seated = _signed_in_request(rows.seated, rows.org, rows.a.workspace)
     assert _ids(scope_of(seated)) & projects == {str(rows.a.project.id)}
 
+    # A member seated in the default workspace reads its projects and, through
+    # every scope but those above, the organization's projects in no workspace.
+    in_default = _ids(scope_of(_default_member_request(rows)))
+    assert str(default_project.id) in in_default
+    if scope_name not in OWN_WORKSPACE_ONLY_SCOPES:
+        assert str(unassigned_project.id) in in_default
+    assert not in_default & projects
+
+    # Admins and Owners with no workspace read every project, those in no
+    # workspace included.
     for reader in READERS:
         request = _no_workspace_request(getattr(rows, reader), rows.org)
-        assert projects <= _ids(scope_of(request))
+        assert projects | shared <= _ids(scope_of(request))
 
 
 def test_session_scopes_follow_the_mark(rows):
     sessions = {str(rows.a.session.id), str(rows.b.session.id)}
+    clear_workspace_context()
+    # One session in each seeded project of the default workspace and of no
+    # workspace.
+    shared = set()
+    for project in _shared_projects(rows):
+        session = TraceSession.objects.create(
+            project=project, name=_marker("session shared"), bookmarked=False
+        )
+        shared.add(str(session.id))
     scopes = (
         session_views._trace_session_queryset_for_request,
         trace_views._trace_session_queryset_for_request,
@@ -677,14 +718,21 @@ def test_session_scopes_follow_the_mark(rows):
         for scope_of in scopes:
             assert not _ids(scope_of(marked)) & sessions
 
+    in_default = _default_member_request(rows)
+    for scope_of in scopes:
+        reached = _ids(scope_of(in_default))
+        assert shared <= reached
+        assert not reached & sessions
+
     for reader in READERS:
         request = _no_workspace_request(getattr(rows, reader), rows.org)
         for scope_of in scopes:
-            assert sessions <= _ids(scope_of(request))
+            assert sessions | shared <= _ids(scope_of(request))
 
 
 def test_span_attribute_project_batches_follow_the_mark(rows):
     projects = {str(rows.a.project.id), str(rows.b.project.id)}
+    shared = {str(project.id) for project in _shared_projects(rows)}
 
     for level, role in SEATLESS_LEVELS:
         marked = _signed_in_request(_org_user(rows.org, level, role), rows.org)
@@ -694,14 +742,34 @@ def test_span_attribute_project_batches_follow_the_mark(rows):
             marked, str(rows.a.project.id)
         )
 
+    batch, _more = attribute_views._workspace_project_batch(
+        _default_member_request(rows)
+    )
+    assert shared <= set(batch)
+    assert not set(batch) & projects
+
     for reader in READERS:
         request = _no_workspace_request(getattr(rows, reader), rows.org)
         batch, _more = attribute_views._workspace_project_batch(request)
-        assert projects <= set(batch)
+        assert projects | shared <= set(batch)
 
 
 def test_eval_tasks_by_id_follow_the_mark(rows):
     tasks = {str(rows.a.eval_task.id), str(rows.b.eval_task.id)}
+    clear_workspace_context()
+    # One task in each seeded project of the default workspace and of no
+    # workspace.
+    shared = set()
+    for project in _shared_projects(rows):
+        task = EvalTask.no_workspace_objects.create(
+            project=project,
+            name=_marker("eval task shared"),
+            filters={},
+            sampling_rate=100,
+            run_type=RunType.HISTORICAL,
+            status=EvalTaskStatus.PENDING,
+        )
+        shared.add(str(task.id))
 
     for level, role in SEATLESS_LEVELS:
         marked = _signed_in_request(_org_user(rows.org, level, role), rows.org)
@@ -713,16 +781,23 @@ def test_eval_tasks_by_id_follow_the_mark(rows):
         assert not _ids(scoped) & tasks
         assert not _ids(selected) & tasks
 
+    in_default = _eval_task_view(_default_member_request(rows))
+    reached = _ids(
+        in_default._scope_eval_task_queryset(EvalTask.no_workspace_objects.all())
+    )
+    assert shared <= reached
+    assert not reached & tasks
+
     for reader in READERS:
         request = _no_workspace_request(getattr(rows, reader), rows.org)
         scoped = _eval_task_view(request)._scope_eval_task_queryset(
             EvalTask.objects.all()
         )
-        assert tasks <= _ids(scoped)
+        assert tasks | shared <= _ids(scoped)
         selected = eval_tasks_in_scope(
             EvalTask.objects.all(), organization=rows.org, workspace=None
         )
-        assert tasks <= _ids(selected)
+        assert tasks | shared <= _ids(selected)
 
 
 def test_observe_dataset_project_lookup_follows_the_mark(rows):
@@ -857,7 +932,7 @@ def test_admin_and_owner_without_a_workspace_read_every_dataset(rows, reader):
 
     assert _shows(listed, *names)
     assert _shows(named, *names)
-    assert table.status_code != status.HTTP_404_NOT_FOUND, table.data
+    assert table.status_code == status.HTTP_200_OK, table.data
     assert _shows(columns, rows.b.column.name)
     assert _shows(knowledge, rows.a.knowledge_base.name, rows.b.knowledge_base.name)
 
@@ -890,6 +965,19 @@ def _prompt_paths(row):
     }
 
 
+def _empty_prompt_metrics(monkeypatch):
+    """Replace the two prompt metrics reads with ones that find no spans, as
+    model_hub's prompt metrics contract tests do; the template lookup that
+    scopes them still runs."""
+    for name in (
+        "fetch_prompt_metrics_query_sql_cte",
+        "fetch_prompt_metrics_span_query",
+    ):
+        monkeypatch.setattr(
+            f"model_hub.services.prompt_metrics.{name}", lambda *a, **k: ([], 0)
+        )
+
+
 @pytest.mark.parametrize("level, role", SEATLESS)
 def test_seatless_caller_is_refused_prompts(rows, level, role):
     client = _seatless_client(rows, level, role)
@@ -904,7 +992,8 @@ def test_seatless_caller_is_refused_prompts(rows, level, role):
         assert _refused(response, *content), (name, response.content)
 
 
-def test_a_seated_member_reads_their_workspaces_prompt(rows):
+def test_a_seated_member_reads_their_workspaces_prompt(rows, monkeypatch):
+    _empty_prompt_metrics(monkeypatch)
     client = _signed_in_client(rows.seated, rows.org, rows.a.workspace)
     paths = _prompt_paths(rows.a)
 
@@ -918,12 +1007,16 @@ def test_a_seated_member_reads_their_workspaces_prompt(rows):
     assert labels.status_code == status.HTTP_200_OK, labels.content
     assert _shows(labels, rows.a.version.template_version)
     assert run_status.status_code == status.HTTP_200_OK, run_status.content
-    # Found: whatever the metrics read answers, it is not the not-found one.
-    assert metrics.status_code != status.HTTP_404_NOT_FOUND, metrics.content
+    # Found: the metrics of the workspace's own template, with no spans.
+    assert metrics.status_code == status.HTTP_200_OK, metrics.content
+    assert metrics.json()["result"]["prompt_template_id"] == str(rows.a.template.id)
 
 
 @pytest.mark.parametrize("reader", READERS)
-def test_admin_and_owner_without_a_workspace_read_every_prompt(rows, reader):
+def test_admin_and_owner_without_a_workspace_read_every_prompt(
+    rows, reader, monkeypatch
+):
+    _empty_prompt_metrics(monkeypatch)
     user = getattr(rows, reader)
 
     for row in (rows.a, rows.b):
@@ -974,8 +1067,9 @@ def test_admin_and_owner_without_a_workspace_read_every_prompt(rows, reader):
         assert _shows(by_name, row.config_marker)
         assert labels.status_code == status.HTTP_200_OK, labels.data
         assert run_status.status_code == status.HTTP_200_OK, run_status.data
-        assert metrics.status_code != status.HTTP_404_NOT_FOUND, metrics.data
-        assert span_metrics.status_code != status.HTTP_404_NOT_FOUND, span_metrics.data
+        assert metrics.status_code == status.HTTP_200_OK, metrics.data
+        assert metrics.data["result"]["prompt_template_id"] == str(row.template.id)
+        assert span_metrics.status_code == status.HTTP_200_OK, span_metrics.data
 
 
 # --- simulation -------------------------------------------------------------

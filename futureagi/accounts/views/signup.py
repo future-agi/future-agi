@@ -1054,25 +1054,6 @@ def reset_password_confirm(request, uidb64, token):
         return _gm.internal_server_error_response("An unexpected error occurred.")
 
 
-def _activate_memberships(user):
-    """Activate org & workspace memberships for *user* (fallback when invite is
-    missing or expired)."""
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import WorkspaceMembership
-
-    OrganizationMembership.all_objects.filter(
-        user=user,
-        organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
-
-    WorkspaceMembership.no_workspace_objects.filter(
-        user=user,
-        workspace__organization=user.organization,
-        is_active=False,
-    ).update(is_active=True)
-
-
 @swagger_auto_schema(
     method="get",
     responses={
@@ -1194,30 +1175,31 @@ def accept_invitation_mail(request, uidb64, token):
             if user.is_deactivated or not link_still_valid:
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
+            # Only a pending invite inside its validity window is accepted. An
+            # expired, used or otherwise invalid one activates and creates no
+            # membership and issues no tokens: it gets the invalid link answer.
+            invite = OrganizationInvite.objects.filter(
+                target_email__iexact=user.email,
+                organization=org,
+                status=InviteStatus.PENDING,
+            ).first()
+            if invite is None or invite.is_expired:
+                return _gm.bad_request("Invitation link is invalid or has expired.")
+
             user.password = make_password(new_password)
             user.is_active = True
             user.save()  # this consumes the token
 
             # Accept the invite — activates OrganizationMembership and
             # WorkspaceMembership records created during dual-write.
-            invite = OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=org,
-                status=InviteStatus.PENDING,
-            ).first()
-            if invite:
-                try:
-                    invite.accept(user)
-                except ValueError:
-                    # accept() re-reads the invite under its lock. Only one
-                    # still pending has expired; a cancel or another accept
-                    # committed meanwhile keeps its status and grants nothing.
-                    if invite.status == InviteStatus.PENDING:
-                        invite.status = InviteStatus.EXPIRED
-                        invite.save(update_fields=["status"])
-                        _activate_memberships(user)
-            else:
-                _activate_memberships(user)
+            try:
+                invite.accept(user)
+            except ValueError:
+                # accept() re-reads the invite under its lock. One that expired
+                # or left Pending since the read above grants nothing, and the
+                # password and activation written above are rolled back.
+                transaction.set_rollback(True)
+                return _gm.bad_request("Invitation link is invalid or has expired.")
 
         # Set selected org so the auth layer picks it up on first request.
         user.update_config(

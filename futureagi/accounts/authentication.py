@@ -568,14 +568,15 @@ class APIKeyAuthentication(BaseAuthentication):
         if workspace and not self._user_has_workspace_access(user, workspace):
             raise PermissionDenied("Access denied to this workspace")
 
-        # A marked request reaches only the routes on the allowlist in
-        # accounts.no_workspace_access, by any method; on any other route it
-        # answers 403 with the code ``no_workspace_access`` here, before its
-        # view runs. Writes on an allowlisted route take the write check below.
+        # A marked request reads only the routes on NO_WORKSPACE_ALLOWED_URL_NAMES
+        # and writes only the routes on NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES
+        # (accounts.no_workspace_access), by exact resolved URL name; any other
+        # marked request answers 403 with the code ``no_workspace_access`` here,
+        # before its view runs. That is the whole write check for a marked
+        # request. A request without the mark takes the write check below.
         if no_workspace_access:
             refuse_without_workspace(request)
-
-        if _is_workspace_write(request):
+        elif _is_workspace_write(request):
             if workspace is None:
                 can_write = org_level >= Level.ADMIN
             else:

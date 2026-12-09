@@ -305,9 +305,9 @@ class SwitchOrganizationView(APIView):
         each only when the user can access it. When the organization has no
         default workspace, an organization Admin or Owner gets one, with a
         seat, by the bootstrap rule authentication applies. Otherwise the
-        user's own seat in the organization: the active workspace created
-        first, then lowest id. None only when the user has no seat in the
-        organization, and then nothing is created.
+        user's own active seat in the organization: the active, undeleted
+        workspace created first, then lowest id. None only when the user has
+        no such seat in the organization, and then nothing is created.
         """
         from accounts.authentication import APIKeyAuthentication
 
@@ -342,13 +342,15 @@ class SwitchOrganizationView(APIView):
             if bootstrapped is not None:
                 return bootstrapped
 
-        # 4. The user's own seat in the org, in a fixed order: the workspace
-        # created first, then the lowest id. No seat means no workspace.
+        # 4. The user's own active seat in an active, undeleted workspace of
+        # the org, in a fixed order: the workspace created first, then the
+        # lowest id. No such seat means no workspace.
         seat = (
             WorkspaceMembership.no_workspace_objects.filter(
                 user=user,
                 workspace__organization=organization,
                 workspace__is_active=True,
+                workspace__deleted=False,
                 is_active=True,
             )
             .select_related("workspace")

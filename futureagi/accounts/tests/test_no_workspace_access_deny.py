@@ -1,12 +1,13 @@
 """A marked request reaches only the allowlisted routes.
 
 Authentication marks a request by a member below organization Admin who has
-no seat in a workspace of the organization. On every route whose resolved URL
-name is not in ``NO_WORKSPACE_ALLOWED_URL_NAMES`` that request answers 403
-with the code ``no_workspace_access`` before its view runs, whatever its
-method; the allowlisted routes answer as before. Admins, Owners and seated
-members are never marked, and code without a request, as in tasks, never
-authenticates. All data here is synthetic.
+no seat in a workspace of the organization. That request reads only the routes
+whose resolved URL name is in ``NO_WORKSPACE_ALLOWED_URL_NAMES`` and writes
+only those in ``NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES``; every other one
+answers 403 with the code ``no_workspace_access`` before its view runs, and
+the allowed ones reach their views. Admins, Owners and seated members are
+never marked, and code without a request, as in tasks, never authenticates.
+All data here is synthetic.
 """
 
 import base64
@@ -14,6 +15,7 @@ import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 
+import pyotp
 import pytest
 from django.urls import (
     NoReverseMatch,
@@ -31,15 +33,29 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory
 
-from accounts.authentication import APIKeyAuthentication
+from accounts.authentication import WORKSPACE_WRITE_DENIED, APIKeyAuthentication
+from accounts.invite_tokens import invite_token_generator
 from accounts.models import OrgApiKey
+from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
+from accounts.models.organization_invite import InviteStatus
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.recovery_code import RecoveryCode
+from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.no_workspace_access import (
     NO_WORKSPACE_ACCESS_CODE,
     NO_WORKSPACE_ALLOWED_URL_NAMES,
+    NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES,
+)
+from accounts.services.recovery_service import generate_recovery_codes
+from accounts.services.totp_service import create_totp_device
+from accounts.tests.test_e2e_resend_reactivate import (
+    ACCEPT_BODY,
+    _accept_url,
+    _invite_token,
+    _pending_invite,
 )
 from accounts.views.organization_selection import SwitchOrganizationView
 from agent_playground.models.graph import Graph
@@ -77,6 +93,9 @@ SEATLESS = [
 
 #: The methods tried on a route whose view does not list its own.
 EVERY_METHOD = ("get", "post", "put", "patch", "delete", "head", "options")
+
+#: The methods that only read; a request with any other method writes.
+READ_METHODS = ("get", "head", "options")
 
 
 def _named_routes():
@@ -355,24 +374,54 @@ def test_every_allowlisted_name_names_exactly_one_route():
         assert len(ROUTES.get(name, [])) == 1, name
 
 
+def test_the_write_allowlist_is_part_of_the_allowlist():
+    assert NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES <= NO_WORKSPACE_ALLOWED_URL_NAMES
+
+
 @pytest.mark.parametrize("view_name", sorted(ROUTES))
 def test_a_marked_request_reaches_only_allowlisted_routes(
     organization, seatless, view_name
 ):
     path = _route_path(view_name)
-    allowed = view_name in NO_WORKSPACE_ALLOWED_URL_NAMES
 
     for match in ROUTES[view_name]:
         for method in _route_methods(match):
+            allowed = view_name in (
+                NO_WORKSPACE_ALLOWED_URL_NAMES
+                if method in READ_METHODS
+                else NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES
+            )
             code = _refusal_code(seatless, organization, match, path, method)
             if allowed:
-                # Reached as before; a write still takes the write check.
-                assert code != NO_WORKSPACE_ACCESS_CODE, method
+                # Reached: an allowlisted write skips the write check.
+                assert code is None, method
             else:
                 assert code == NO_WORKSPACE_ACCESS_CODE, method
                 # Refused before the scope is bound: nothing marks the
                 # context either.
                 assert not no_workspace_access_bound(), method
+
+
+def test_marked_writes_pass_only_by_exact_route_name(organization, seatless):
+    """A write to a route that shares a path prefix with a write-allowlisted
+    route, sits under a path the unmarked write check exempts, or is only
+    read-allowlisted, is refused to a marked request."""
+    for path in (
+        "/accounts/organizations/create/",
+        "/accounts/organizations/new/",
+        "/accounts/organizations/update/",
+        "/accounts/organizations/switch/extra/",
+        "/accounts/onboarding/extra/",
+        "/accounts/2fa/recovery-codes/",
+        "/accounts/2fa/verify/recovery/",
+        "/accounts/passkeys/",
+        "/accounts/workspace/switch/",
+        "/accounts/workspace/list/",
+        "/accounts/user-info/",
+    ):
+        for method in ("post", "put", "patch", "delete"):
+            code = _refusal_code(seatless, organization, None, path, method)
+            assert code == NO_WORKSPACE_ACCESS_CODE, (method, path)
 
 
 def test_an_allowlisted_read_binds_the_mark(organization, seatless):
@@ -487,16 +536,19 @@ def test_breaker_routes_are_refused_to_a_signed_in_seatless_caller(
 def test_a_seated_member_still_reaches_the_breaker_routes(organization, team):
     seated = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER, (team,))
     client = _signed_in_client(seated, organization, team)
-    # Whatever each view answers, it is its own answer, not the refusal.
-    client.raise_request_exception = False
 
-    for path in (
-        "/agent-playground/graphs/",
-        "/model-hub/annotation-tasks/",
-        f"/model-hub/eval-templates/{uuid.uuid4()}/usage/",
+    # Each view gives its own answer: the two lists, and the usage of a
+    # template that does not exist.
+    for path, expected in (
+        ("/agent-playground/graphs/", status.HTTP_200_OK),
+        ("/model-hub/annotation-tasks/", status.HTTP_200_OK),
+        (
+            f"/model-hub/eval-templates/{uuid.uuid4()}/usage/",
+            status.HTTP_404_NOT_FOUND,
+        ),
     ):
         response = _get(client, path)
-        assert not _refused(response), (path, response.content)
+        assert response.status_code == expected, (path, response.content)
 
 
 def test_a_seatless_members_api_key_is_refused_data_routes(organization, seatless):
@@ -543,6 +595,40 @@ def test_writes_off_the_allowlist_are_refused_at_the_mark(organization, seatless
         assert _refused(response), (method, response.content)
 
 
+def test_a_marked_organization_create_is_refused_at_the_mark(organization, seatless):
+    client = _signed_in_client(seatless, organization)
+    organizations = Organization.objects.count()
+
+    for path in ("/accounts/organizations/create/", "/accounts/organizations/new/"):
+        response = _call(client, "post", path, {"name": _marker("organization")})
+        assert _refused(response), (path, response.content)
+
+    assert Organization.objects.count() == organizations
+
+
+def test_a_seated_viewers_organization_writes_meet_the_write_check(
+    organization, team
+):
+    """Unmarked callers keep the existing write check: a Viewer seated in a
+    workspace is refused organization writes there, as before."""
+    viewer = _org_user(
+        organization, Level.VIEWER, OrganizationRoles.MEMBER_VIEW_ONLY, (team,)
+    )
+    seat = WorkspaceMembership.no_workspace_objects.filter(user=viewer, workspace=team)
+    seat.update(role=OrganizationRoles.WORKSPACE_VIEWER, level=Level.WORKSPACE_VIEWER)
+
+    for path in (
+        "/accounts/organizations/create/",
+        "/accounts/organizations/new/",
+        "/accounts/organizations/update/",
+    ):
+        with pytest.raises(PermissionDenied) as refused:
+            _authenticate(
+                viewer, organization, path=path, workspace=team, method="post"
+            )
+        assert str(refused.value.detail) == WORKSPACE_WRITE_DENIED, path
+
+
 # --- the allowlisted routes answer as before --------------------------------
 
 
@@ -550,7 +636,6 @@ def test_writes_off_the_allowlist_are_refused_at_the_mark(organization, seatless
 def test_allowlisted_routes_answer_a_seatless_caller(organization, level, role):
     seatless = _org_user(organization, level, role)
     client = _signed_in_client(seatless, organization)
-    client.raise_request_exception = False
 
     workspaces = _get(client, "/accounts/workspace/list/")
     user_info = _get(client, "/accounts/user-info/")
@@ -569,7 +654,8 @@ def test_allowlisted_routes_answer_a_seatless_caller(organization, level, role):
     assert profile.json()["email"] == seatless.email
     assert onboarding.status_code == status.HTTP_200_OK, onboarding.content
     assert health.status_code == status.HTTP_200_OK, health.content
-    assert not _refused(capabilities), capabilities.content
+    assert capabilities.status_code == status.HTTP_200_OK, capabilities.content
+    assert set(capabilities.json()) == CAPABILITY_FLAG_KEYS
 
 
 def test_the_own_profile_update_answers_a_seatless_caller(organization, seatless):
@@ -596,11 +682,17 @@ def test_invite_accept_reaches_its_view_for_a_seatless_caller(organization, seat
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
 
 
-def test_a_seatless_caller_manages_their_own_second_factor(organization, seatless):
+def test_a_seatless_caller_manages_their_own_second_factor(
+    organization, user, seatless
+):
+    # The Owner has ten unused recovery codes and the caller three.
+    generate_recovery_codes(user)
+    generate_recovery_codes(seatless, count=3)
     client = _signed_in_client(seatless, organization)
     client.raise_request_exception = False
 
     second_factor = _get(client, "/accounts/2fa/status/")
+    remaining = _get(client, "/accounts/2fa/recovery-codes/")
     setup = _call(client, "post", "/accounts/2fa/totp/setup/")
     confirmed = _call(client, "post", "/accounts/2fa/totp/confirm/", {"code": "000000"})
     regenerated = _call(client, "post", "/accounts/2fa/recovery-codes/regenerate/")
@@ -608,6 +700,9 @@ def test_a_seatless_caller_manages_their_own_second_factor(organization, seatles
 
     assert second_factor.status_code == status.HTTP_200_OK, second_factor.content
     assert second_factor.json()["two_factor_enabled"] is False
+    # Only the caller's own count: three, not the Owner's ten or both.
+    assert remaining.status_code == status.HTTP_200_OK, remaining.content
+    assert remaining.json()["remaining"] == 3
     assert setup.status_code == status.HTTP_200_OK, setup.content
     assert setup.json()["secret"]
     # Each view gives its own answer for a code that does not match, or for
@@ -615,6 +710,55 @@ def test_a_seatless_caller_manages_their_own_second_factor(organization, seatles
     for response in (confirmed, regenerated, disabled):
         assert not _refused(response), response.content
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+
+
+def _second_factor_rows(account):
+    """The account's authenticator app rows and recovery code rows."""
+    return (
+        list(
+            UserTOTPDevice.all_objects.filter(user=account).values_list(
+                "id", "secret_encrypted", "confirmed", "last_used_at", "deleted"
+            )
+        ),
+        sorted(
+            RecoveryCode.all_objects.filter(user=account).values_list(
+                "id", "code_hash", "is_used", "deleted"
+            )
+        ),
+    )
+
+
+def test_a_marked_callers_second_factor_calls_leave_another_account_untouched(
+    organization, user, seatless
+):
+    # The Owner has a confirmed authenticator app and recovery codes.
+    _device, _uri, owner_secret = create_totp_device(user)
+    UserTOTPDevice.objects.filter(user=user).update(confirmed=True)
+    owner_codes = generate_recovery_codes(user)
+    owner_before = _second_factor_rows(user)
+    client = _signed_in_client(seatless, organization)
+    owner_code = pyotp.TOTP(owner_secret).now()
+
+    second_factor = _get(client, "/accounts/2fa/status/")
+    setup = _call(client, "post", "/accounts/2fa/totp/setup/")
+    confirmed = _call(
+        client, "post", "/accounts/2fa/totp/confirm/", {"code": owner_code}
+    )
+    regenerated = _call(
+        client, "post", "/accounts/2fa/recovery-codes/regenerate/", {"code": owner_code}
+    )
+    disabled = _call(client, "delete", "/accounts/2fa/totp/", {"code": owner_codes[0]})
+
+    # The caller reads and sets up only their own second factor.
+    assert second_factor.status_code == status.HTTP_200_OK, second_factor.content
+    assert second_factor.json()["two_factor_enabled"] is False
+    assert second_factor.json()["recovery_codes_remaining"] is None
+    assert setup.status_code == status.HTTP_200_OK, setup.content
+    assert setup.json()["secret"] != owner_secret
+    # The Owner's codes count for nothing on the caller's account.
+    for response in (confirmed, regenerated, disabled):
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert _second_factor_rows(user) == owner_before
 
 
 #: The keys of the capabilities answer that carry deployment and feature flags,
@@ -712,6 +856,158 @@ def test_onboarding_save_by_a_seatless_caller_writes_only_their_own_record(
     assert saved.config.get("onboarding_completed_at")
     assert User.objects.values("role", "goals").get(pk=user.pk) == owner_before
     assert _account_rows() == before
+
+
+def _other_rows(caller):
+    """Every other account's name, role, goals and settings, and every
+    organization's names."""
+    accounts = User.objects.exclude(pk=caller.pk).order_by("pk")
+    organizations = Organization.objects.order_by("pk")
+    return (
+        list(accounts.values_list("pk", "name", "role", "goals", "config")),
+        list(organizations.values_list("pk", "name", "display_name")),
+    )
+
+
+def test_own_account_writes_by_a_marked_caller_change_only_their_own_rows(
+    organization, user, seatless
+):
+    client = _signed_in_client(seatless, organization)
+    before = (_other_rows(seatless), _account_rows())
+
+    writes = {
+        "switch": _switch(client, organization),
+        "select": _call(
+            client,
+            "post",
+            "/accounts/organizations/",
+            {"organization_id": str(organization.id)},
+        ),
+        "name": _call(
+            client,
+            "post",
+            "/accounts/update-user-full-name/",
+            {"name": "Synthetic Renamed"},
+        ),
+        "onboarding": _call(
+            client,
+            "post",
+            "/accounts/onboarding/",
+            {"role": "Data Scientist", "goals": ["Evaluations"]},
+        ),
+    }
+
+    for name, response in writes.items():
+        assert response.status_code == status.HTTP_200_OK, (name, response.content)
+    assert (_other_rows(seatless), _account_rows()) == before
+    saved = User.objects.get(pk=seatless.pk)
+    assert saved.name == "Synthetic Renamed"
+    assert saved.role == "Data Scientist"
+    assert saved.config["currentOrganizationId"] == str(organization.id)
+
+
+# --- invite accept by the invite's own account ------------------------------
+
+
+def _invite_state(account, organization):
+    """The account's activity, password and tokens, and each of its membership
+    rows in the organization with its active and deleted flags."""
+    return (
+        User.objects.values_list("is_active", "password").get(pk=account.pk),
+        AuthToken.objects.filter(user=account).count(),
+        sorted(
+            OrganizationMembership._base_manager.filter(
+                user=account, organization=organization
+            ).values_list("id", "is_active", "deleted")
+        ),
+        sorted(
+            WorkspaceMembership._base_manager.filter(
+                user=account, workspace__organization=organization
+            ).values_list("id", "is_active", "deleted")
+        ),
+    )
+
+
+def test_a_marked_caller_accepts_their_own_invite_and_is_seated(
+    organization, user, workspace, seatless
+):
+    client = _signed_in_client(seatless, organization)
+    # Made after sign-in, which itself accepts a pending invite.
+    invite = _pending_invite(organization, user, workspace, seatless.email)
+    url = _accept_url(seatless, _invite_token(User.objects.get(pk=seatless.pk)))
+
+    response = _call(client, "post", url, ACCEPT_BODY)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["access"]
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.ACCEPTED
+    assert invite.accepted_by_id == seatless.id
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=seatless, workspace=workspace, is_active=True
+    ).exists()
+
+
+@pytest.mark.parametrize("caller", ["seated", "marked", "signed_out"])
+def test_an_expired_invite_activates_nothing_and_issues_no_tokens(
+    organization, user, workspace, team, caller
+):
+    """An expired invite is refused with the invalid link answer for a seated
+    signed-in caller, a marked one and a signed-out one alike: inactive
+    memberships stay inactive, none is created and no tokens are issued."""
+    if caller == "signed_out":
+        # Invited and never active: both membership rows wait, turned off.
+        account = User.objects.create_user(
+            email=f"deny-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password=PASSWORD,
+            name="Synthetic Invitee",
+            is_active=False,
+            organization=organization,
+            invited_by=user,
+        )
+        membership = OrganizationMembership.no_workspace_objects.create(
+            user=account,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=account,
+            workspace=workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=membership,
+            is_active=False,
+        )
+        client = APIClient()
+    else:
+        # A turned-off seat in the default workspace; the seated caller also
+        # has an active seat in ``team``.
+        seats = (team, workspace) if caller == "seated" else (workspace,)
+        account = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER, seats)
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=account, workspace=workspace
+        ).update(is_active=False)
+        client = _signed_in_client(
+            account, organization, team if caller == "seated" else None
+        )
+    expired = timezone.now() - timedelta(days=30)
+    _pending_invite(organization, user, workspace, account.email, created_at=expired)
+    stored = User.objects.get(pk=account.pk)
+    token = _invite_token(stored)
+    # The link itself is valid: only the invite has expired.
+    assert invite_token_generator.check_token(stored, token)
+    before = (_invite_state(account, organization), _account_rows())
+
+    response = _call(client, "post", _accept_url(account, token), ACCEPT_BODY)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    body = response.json()
+    assert body["message"] == "Invitation link is invalid or has expired."
+    assert "access" not in body
+    assert "refresh" not in body
+    assert (_invite_state(account, organization), _account_rows()) == before
 
 
 # --- the organization switch --------------------------------------------------
@@ -819,6 +1115,118 @@ def test_a_switch_picks_the_seat_created_first_then_the_lowest_id(
     lowest = min((first, second), key=lambda candidate: candidate.id)
 
     assert resolve_workspace(member, organization) == lowest
+
+
+def test_a_switch_after_losing_the_last_used_seat_lands_in_the_remaining_one(
+    organization, user, workspace
+):
+    """A member with seats in A (created first) and B, whose last-used
+    workspace is B, is removed from B: the switch names A, never B, stores A
+    as the selection and creates nothing."""
+    first, second = (
+        Workspace.no_workspace_objects.create(
+            name=f"Synthetic seat {label} {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        for label in ("A", "B")
+    )
+    clear_workspace_context()
+    now = timezone.now()
+    Workspace.no_workspace_objects.filter(pk=first.pk).update(
+        created_at=now - timedelta(hours=1)
+    )
+    Workspace.no_workspace_objects.filter(pk=second.pk).update(created_at=now)
+    member = _org_user(
+        organization, Level.MEMBER, OrganizationRoles.MEMBER, (first, second)
+    )
+    member.update_config(orgWorkspaceMap={str(organization.id): str(second.id)})
+    client = _signed_in_client(member, organization, first)
+
+    # The positive control: while the seat in B is there, the switch names B.
+    seated = _switch(client, organization)
+    assert seated.status_code == status.HTTP_200_OK, seated.content
+    assert _result(seated)["workspace"]["id"] == str(second.id)
+
+    # Removed from B as the workspace member removal does it.
+    WorkspaceMembership.no_workspace_objects.get(
+        user=member, workspace=second, is_active=True
+    ).delete()
+    before = _account_rows()
+
+    switched = _switch(client, organization)
+
+    assert switched.status_code == status.HTTP_200_OK, switched.content
+    result = _result(switched)
+    assert result["workspace"]["id"] == str(first.id)
+    assert result["workspace_role"] is not None
+    assert str(second.id) not in switched.content.decode()
+    assert _workspace_selection(member) == (
+        str(first.id),
+        {str(organization.id): str(first.id)},
+    )
+    assert _account_rows() == before
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=second
+    ).exists()
+
+
+@pytest.mark.parametrize(
+    "seat", ["inactive", "other_organization", "deleted_workspace"]
+)
+def test_a_switch_never_names_a_seat_the_member_cannot_use(
+    organization, user, workspace, seat
+):
+    """A member whose only seat is inactive, in another organization, or in a
+    deleted workspace, though their last-used workspace names it, switches
+    into no workspace, and nothing is created."""
+    home = organization
+    if seat == "other_organization":
+        home = Organization.objects.create(name=_marker("organization"))
+    seated_in = Workspace.no_workspace_objects.create(
+        name=f"Synthetic seat {uuid.uuid4().hex[:8]}",
+        organization=home,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    clear_workspace_context()
+    member = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=home,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=member,
+        workspace=seated_in,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=membership,
+        is_active=seat != "inactive",
+    )
+    if seat == "deleted_workspace":
+        seated_in.delete()
+    member.update_config(orgWorkspaceMap={str(organization.id): str(seated_in.id)})
+    client = _signed_in_client(member, organization)
+    before = _account_rows()
+    selection = _workspace_selection(member)
+
+    switched = _switch(client, organization)
+
+    assert switched.status_code == status.HTTP_200_OK, switched.content
+    result = _result(switched)
+    assert "workspace" not in result
+    assert result["workspace_role"] is None
+    assert str(seated_in.id) not in switched.content.decode()
+    assert _account_rows() == before
+    assert _workspace_selection(member) == selection
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
