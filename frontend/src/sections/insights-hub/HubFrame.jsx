@@ -506,6 +506,7 @@ export default function HubFrame({
   children,
 }) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const fitButtonRef = useRef(null);
   const topicsOn = useTopicsTabEnabled();
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
@@ -539,16 +540,28 @@ export default function HubFrame({
 
   const handleTab = useCallback(
     (key) => {
-      // Re-clicking the open tab would reset its URL (report, run, question).
-      if (key === activeTab) return;
-      trackEvent(Events.insightsHubTabChanged, {
-        project_id: projectId ?? null,
-        from_tab: activeTab,
-        to_tab: key,
-      });
-      navigate(hubPath(projectId, key));
+      // Re-clicking the open tab would reset its URL (report, run, question);
+      // from a page under the tab (a topic) it goes back to the tab, on the
+      // topic's lens.
+      const tabPath = hubPath(projectId, key);
+      if (pathname === tabPath) return;
+      const lens =
+        key === HUB_TABS.TOPICS && pathname.startsWith(`${tabPath}/`)
+          ? pathname.slice(tabPath.length + 1).split("/")[0]
+          : null;
+      const to = lens
+        ? `${tabPath}?${new URLSearchParams({ lens })}`
+        : tabPath;
+      if (key !== activeTab) {
+        trackEvent(Events.insightsHubTabChanged, {
+          project_id: projectId ?? null,
+          from_tab: activeTab,
+          to_tab: key,
+        });
+      }
+      navigate(to);
     },
-    [navigate, projectId, activeTab],
+    [navigate, pathname, projectId, activeTab],
   );
 
   const context = useMemo(

@@ -14,6 +14,8 @@ import { recordRequests, seedProject } from './hub-seed';
 // frontend/src/routes/paths.js insightsHub; sections/insights-hub/HubFrame.jsx.
 const HUB = '/dashboard/insights';
 const TAB_ROW = 'Insights tabs';
+// FixedTab names a denied tab "<label>, Enterprise feature".
+const TOPICS_TAB = 'Topics, Enterprise feature';
 // PickProject.jsx, and the Insights upgrade page on a stack with no licence
 // (oss-upgrade-gate/constants.js, as INSIGHTSHUB-E2E-001 reads it).
 const PICK_TITLE = 'Pick a project';
@@ -72,6 +74,50 @@ test('INSIGHTSHUB-E2E-003: the hub shows a Topics tab first, behind the Insights
   await test.step('UI: a project link with no tab opens Topics', async () => {
     await page.goto(`${HUB}/${project}`, { waitUntil: 'domcontentloaded' });
     await ui(page).toHaveURL(new RegExp(`${HUB}/${project}/topics$`));
+    await ui(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toBeVisible();
+  });
+
+  await test.step('browser check: nothing read Insights reports', async () => {
+    expect(insightsRequests).toEqual([]);
+  });
+});
+
+// The topic page and its hand-offs (Check every session, New report) need an
+// Insights licence, so on this stack the flow covers the route, gate and tab row of a
+// topic page link; Vitest covers the page and both hand-offs.
+test('INSIGHTSHUB-E2E-004: a topic page link opens under the Topics tab, behind the Insights gate', {
+  tag: ['@flow'],
+  annotation: flowAnnotation({
+    id: 'INSIGHTSHUB-E2E-004', area: 'insights-hub',
+    userGoal: 'Follow a link to one topic of a project (a shared topic page) and land on it under the hub\'s Topics tab, behind the Insights gate, then go back to that lens\'s topics through the Topics tab',
+    steps: ['create an Observe project through the API', 'open a topic page of the project by URL',
+      'click the Topics tab'],
+    backendChecks: ['the project row exists in PG tracer_project under the actor org'],
+    browserChecks: [
+      'the topic page stays on its URL, keeping the query string, with the Insights upgrade page and the tab row Topics, Ask, Reports',
+      'the Topics tab goes back to the project\'s topics on the same lens',
+      'the browser never requests an Insights endpoint, since the gate denies Insights',
+    ],
+  }),
+}, async ({ page, actor, probe }, testInfo) => {
+  test.setTimeout(180_000); // Two UI_READY browser stages share 120 s; API/PG and headroom 60 s.
+  page.setDefaultTimeout(UI_READY);
+  const insightsRequests = recordRequests(page, INSIGHTS_API);
+
+  const project = await test.step('seed: an Observe project in the actor org',
+    async () => (await seedProject(actor, probe, testInfo, 'topic')).id);
+
+  await test.step('UI: a topic page opens under the Topics tab, behind the gate', async () => {
+    await page.goto(`${HUB}/${project}/topics/short/t1?example=u1`, { waitUntil: 'domcontentloaded' });
+    await ui(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${HUB}/${project}/topics/short/t1\\?example=u1$`));
+    await expectTabs(page, ['Topics', 'Ask', 'Reports']);
+  });
+
+  await test.step('UI: the Topics tab goes back to the topics of that lens', async () => {
+    await page.getByRole('navigation', { name: TAB_ROW })
+      .getByRole('button', { name: TOPICS_TAB, exact: true }).click();
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${project}/topics\\?lens=short$`));
     await ui(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toBeVisible();
   });
 
