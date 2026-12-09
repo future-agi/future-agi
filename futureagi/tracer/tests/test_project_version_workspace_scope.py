@@ -524,8 +524,11 @@ class TestProjectVersionWorkspaceScopeAPI:
         run.refresh_from_db()
         assert (run.cancelled_at is not None) is allowed
         assert run.answers_version == int(allowed)
-        assert InstantEvalRow.objects.filter(pk=row.pk).exists() is not allowed
-        assert InstantEvalAnswer.objects.filter(row=row).exists() is not allowed
+        assert (task.status == EvalTaskStatus.DELETED) is allowed
+        # Soft delete only: the retired task's rows and answers stay; reads
+        # resolve the task (deleted=False) first.
+        assert InstantEvalRow.objects.filter(pk=row.pk).exists()
+        assert InstantEvalAnswer.objects.filter(row=row).exists()
 
     @pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
     def test_delete_empty_version_preserves_populated_version(
