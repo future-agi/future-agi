@@ -525,7 +525,7 @@ def _built_playable(request, env_name: str) -> Playable | None:
 
 
 def normalize_lock_id(raw: str | None) -> str | None:
-    """Normalize an ``X-Lock-Id`` header to lowercase canonical UUID, or refuse 400 ``invalid_lock_id``."""
+    """Normalize a lock id to lowercase canonical UUID, or refuse 400 ``invalid_lock_id``."""
     value = (raw or "").strip()
     if not value:
         return None
@@ -534,7 +534,7 @@ def normalize_lock_id(raw: str | None) -> str | None:
     except ValueError as exc:
         raise _refuse(
             "invalid_lock_id",
-            f"Invalid X-Lock-Id header {value!r}.",
+            f"Invalid lock id {value!r}.",
             400,
         ) from exc
 

@@ -1436,7 +1436,7 @@ def test_runs_pinning_accepts_matching_lock_and_digest(trainer, chat_agent, star
         == 201
     )
     assert _start(trainer, {"lock_id": None, "release_digest": None}).status_code == 201
-    assert _start(trainer, {"release_digest": ""}).status_code == 201
+    assert _start(trainer, {"lock_id": "", "release_digest": ""}).status_code == 201
     for digest in (env_digest, suite_digest, f"{env_digest}:{suite_digest}"):
         assert _start(trainer, {"release_digest": digest}).status_code == 201
     assert _start(trainer, HTTP_X_RELEASE_DIGEST=env_digest).status_code == 201
@@ -1457,10 +1457,12 @@ def test_runs_pinning_refuses_malformed_and_mismatched_pins(
     bad_header = _start(trainer, HTTP_X_LOCK_ID="not-a-uuid")
     assert bad_header.status_code == 400
     assert bad_header.json()["error"] == "invalid_lock_id"
+    assert "Invalid lock id" in bad_header.json()["message"]
 
     bad_body = _start(trainer, {"lock_id": "not-a-uuid"})
     assert bad_body.status_code == 400
-    assert bad_body.json()["error"] == "lock_id_invalid"
+    assert bad_body.json()["error"] == "invalid_lock_id"
+    assert "Invalid lock id" in bad_body.json()["message"]
 
     other_id = str(uuid.uuid4())
     cases = [

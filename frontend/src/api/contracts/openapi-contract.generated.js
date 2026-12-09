@@ -107577,7 +107577,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         lock_id: {
           title: "Lock id",
           type: "string",
-          format: "uuid",
           "x-nullable": true,
         },
         release_digest: {

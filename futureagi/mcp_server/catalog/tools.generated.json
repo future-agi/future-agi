@@ -18599,8 +18599,7 @@
             "anyOf": [
               {
                 "title": "Lock id",
-                "type": "string",
-                "format": "uuid"
+                "type": "string"
               },
               {
                 "type": "null"

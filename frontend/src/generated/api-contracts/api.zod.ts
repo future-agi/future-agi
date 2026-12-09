@@ -101206,7 +101206,7 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
     .min(1)
     .max(simulateApiRlV1RunsCreateBodyTrialsMax)
     .default(simulateApiRlV1RunsCreateBodyTrialsDefault),
-  lock_id: zod.string().uuid().optional(),
+  lock_id: zod.string().optional(),
   release_digest: zod
     .string()
     .max(simulateApiRlV1RunsCreateBodyReleaseDigestMax)

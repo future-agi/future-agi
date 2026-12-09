@@ -140,7 +140,9 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
     )
 
 
-def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
+def _authored_lock(
+    request, env_name: str | None, *, verify_pin: bool = True
+) -> HarnessLockedVersion:
     """The latest active lock of the caller's environment named ``env_name``. Path B runs the
     environment itself, from its source, so its lock needs no sealed release."""
     not_found = _refuse(
@@ -175,7 +177,8 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
     if len({lock.environment_id for lock in named}) > 1:
         raise rl_sessions.environment_ambiguous(env_name)
     lock = named[0]
-    rl_sessions.verify_lock_pin(request, lock)
+    if verify_pin:
+        rl_sessions.verify_lock_pin(request, lock)
     return lock
 
 
@@ -247,7 +250,9 @@ def start_run(
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key = _policy(body["policy"])
     lock = _authored_lock(
-        request, body.get("env_name") or request.headers.get("X-Deployment")
+        request,
+        body.get("env_name") or request.headers.get("X-Deployment"),
+        verify_pin=False,
     )
     _verify_run_pin(request, body, lock)
     roster = locked_version_splits(lock.id).splits
