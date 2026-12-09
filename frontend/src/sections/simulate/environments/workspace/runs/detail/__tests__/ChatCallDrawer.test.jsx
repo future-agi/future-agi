@@ -99,6 +99,25 @@ describe("ChatCallDrawer outcome reason", () => {
     );
     expect(screen.queryByText(reason)).not.toBeInTheDocument();
   });
+
+  it("renders check_broken grading copy from the backend with no simulator copy", () => {
+    const reason =
+      "This scenario can't be graded: missing column. Fix the scenario's sub-goals.";
+    render(
+      <ChatCallDrawer
+        task={{
+          id: "call-broken",
+          status: "error",
+          failureDomain: "grading",
+          failureCode: "check_broken",
+          outcomeReason: reason,
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/simulator/i)).not.toBeInTheDocument();
+  });
 });
 
 describe("ChatCallDrawer tabs", () => {

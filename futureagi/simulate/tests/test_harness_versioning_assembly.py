@@ -454,6 +454,70 @@ class TestRunCreate:
         assert error.value.message.startswith(f"{_key(NAMES[0])} grades no sub-goal")
         assert _run(environment, [_key(NAMES[1])], key="r2").assembled_bundle_id
 
+    def test_a_worker_only_scenario_is_refused_and_task_plus_worker_is_accepted(
+        self, user, workspace, storage
+    ):
+        body = _graded_authoring(
+            {
+                NAMES[0]: [{"name": "w_check", "subject": "worker:refund"}],
+                NAMES[1]: [
+                    {"name": "refunded", "subject": "task"},
+                    {"name": "w_check", "subject": "worker:refund"},
+                ],
+            }
+        )
+        environment = _environment(
+            user, workspace, "asm-worker-only", storage, body=body
+        )
+
+        with pytest.raises(HostedHarnessError) as error:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=[_key(NAMES[0])],
+                trials=1,
+                idempotency_key="r-worker-only",
+            )
+
+        assert (error.value.code, error.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        assert _key(NAMES[0]) in error.value.message
+        assert "worker sub-goals" in error.value.message
+        assert _run(environment, [_key(NAMES[1])], key="r-mixed").assembled_bundle_id
+
+    def test_a_worker_only_environment_refuses_worker_only_scenario(
+        self, user, workspace, storage
+    ):
+        from simulate.models import HarnessEnvironmentVersion
+
+        body = _graded_authoring(
+            {NAMES[0]: [{"name": "w_check", "subject": "worker:refund"}]}
+        )
+        environment = _environment(
+            user, workspace, "asm-worker-env", storage, body=body
+        )
+        HarnessEnvironmentVersion._base_manager.filter(
+            id=environment.environment_version_id
+        ).update(
+            documents={"sub_goals": [{"name": "w_check", "subject": "worker:refund"}]}
+        )
+
+        with pytest.raises(HostedHarnessError) as error:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=[_key(NAMES[0])],
+                trials=1,
+                idempotency_key="r-worker-env",
+            )
+
+        assert (error.value.code, error.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        assert _key(NAMES[0]) in error.value.message
+        assert "worker sub-goals" in error.value.message
+
     def test_a_scenario_without_sub_goals_is_not_refused(
         self, user, workspace, storage
     ):

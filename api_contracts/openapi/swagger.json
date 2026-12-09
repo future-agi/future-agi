@@ -189789,6 +189789,14 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
                 }
             },
             "x-nullable": true

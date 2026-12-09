@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import tempfile
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO, cast
 from uuid import UUID
@@ -125,6 +126,30 @@ _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
     "target_agent_stalled": "The agent stopped responding during the trial.",
 }
+
+
+def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None:
+    """User-facing grading error when a scenario's sub-goal check itself is broken."""
+    if not isinstance(failure, Mapping) or failure.get("code") != "check_broken":
+        return None
+    detail = str(failure.get("message") or "").strip()
+    if detail:
+        return f"This scenario can't be graded: {detail}. Fix the scenario's sub-goals."
+    return "This scenario can't be graded. Fix the scenario's sub-goals."
+
+
+def _normalized_receipt_for_storage(body: dict[str, Any]) -> dict[str, Any]:
+    """Normalize known failure domains at ingest so stored receipts never blame the simulator for broken checks."""
+    failure = body.get("failure")
+    if (
+        isinstance(failure, dict)
+        and failure.get("code") == "check_broken"
+        and failure.get("domain") != "grading"
+    ):
+        return {**body, "failure": {**failure, "domain": "grading"}}
+    return body
+
+
 _ARTIFACT_KINDS = {
     "recording_combined",
     "recording_stereo",
@@ -1057,7 +1082,7 @@ def _merge_recovered_call_artifacts(artifacts, recovered):
 
 def _sanitize_receipt_for_storage(body: dict[str, Any]) -> Any:
     """Return a JSON-safe receipt copy with held-out benchmark ground truth scrubbed."""
-    ready = _json_ready(body)
+    ready = _json_ready(_normalized_receipt_for_storage(body))
     if not isinstance(ready, dict):
         return ready
     needs_copy = isinstance(ready.get("benchmark_verdict"), dict) or any(
@@ -1155,7 +1180,11 @@ def _apply_receipt_to_call(
     metadata["harness_outcome_status"] = receipt_outcome_status(graded)
     coverage = _receipt_evaluation_coverage(graded)
     metadata["harness_eval_coverage"] = coverage
-    if coverage["complete"]:
+    check_broken_message = format_check_broken_message(body.get("failure"))
+    if check_broken_message is not None:
+        metadata["harness_grading_status"] = "failed"
+        metadata["harness_grading_error"] = check_broken_message
+    elif coverage["complete"]:
         metadata["harness_grading_status"] = "completed"
         metadata.pop("harness_grading_error", None)
     else:
