@@ -241,6 +241,7 @@ class QueueRunnerTest(unittest.TestCase):
     HOSTED = (
         "!cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && "
         "needs.changes.outputs.backend == 'true' && "
+        "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && "
         "(needs.gce.result == 'skipped' || needs.gce.result == 'success' && needs.gce.outputs.leg == 'hosted')"
     )
 
@@ -614,6 +615,14 @@ class QueueRunnerTest(unittest.TestCase):
                 # The backend shards' off-pool guard also runs on any
                 # self-hosted runner: a check of where it runs, not a request.
                 text = text.replace("runner.environment == 'self-hosted'", "")
+                # A YAML comment requests nothing. devflow-train.yml documents its
+                # runner variable in comments; that variable never applies to a
+                # pull request (test_devflow_train.py RunnerChoice pins the guard).
+                text = "\n".join(
+                    line
+                    for line in text.splitlines()
+                    if not line.lstrip().startswith("#")
+                )
                 # A runner label, not prose (release notes mention self-hosted installs).
                 self.assertNotRegex(
                     text,
@@ -726,7 +735,8 @@ class ExtendedOverlayTest(unittest.TestCase):
     def test_internal_backend_runs_select_the_whole_directory(self):
         self.assertIn(
             "    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success'"
-            " && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true' }}\n",
+            " && needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true'"
+            " && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}\n",
             self.job,
         )
         self.assertNotIn("        extended-overlay,\n", self.gate.split("    if:")[0])

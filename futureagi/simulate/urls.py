@@ -48,6 +48,8 @@ from simulate.views.rl_front_door import (
     PingView,
     ReadyRlAccessView,
     RlAccessView,
+    RlEvaluationsView,
+    RlEvaluationView,
     RunEpisodesView,
     RunsView,
     SessionsView,
@@ -162,6 +164,7 @@ from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
 from .views.harness_benchmark import HarnessBenchmarkViewSet
 from .views.harness_environment import HarnessEnvironmentViewSet
 from .views.harness_github_webhook import HarnessGitHubWebhookView
+from .views.harness_image_world import HarnessImageWorldViewSet
 from .views.harness_job import HarnessJobViewSet
 from .views.harness_release import (
     HarnessAdaptationViewSet,
@@ -269,6 +272,11 @@ router.register(
     r"harness-source-reviews",
     HarnessSourceReviewViewSet,
     basename="harness-source-review",
+)
+router.register(
+    r"harness-image-worlds",
+    HarnessImageWorldViewSet,
+    basename="harness-image-world",
 )
 router.register(
     r"harness/attempts",
@@ -406,6 +414,14 @@ urlpatterns = [
     re_path(_RL + r"ping/?$", PingView.as_view(), name="rl-ping"),
     re_path(_RL + r"check_key/?$", CheckKeyView.as_view(), name="rl-check-key"),
     re_path(_RL + r"runs/?$", RunsView.as_view(), name="rl-runs"),
+    re_path(
+        _RL + r"evaluations/?$", RlEvaluationsView.as_view(), name="rl-evaluations"
+    ),
+    re_path(
+        _RL + r"evaluations/(?P<evaluation_id>[^/]+)/?$",
+        RlEvaluationView.as_view(),
+        name="rl-evaluation",
+    ),
     re_path(
         _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",
         RunEpisodesView.as_view(),

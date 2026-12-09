@@ -1174,6 +1174,14 @@ _VERSION_FIELDS_NOT_COMPARED: dict[str, str] = {
     "updated_at": "Update timestamp; does not affect grading.",
     "deleted": "Soft-delete flag; get_default returns only non-deleted versions.",
     "deleted_at": "Soft-delete timestamp; get_default returns only non-deleted versions.",
+    "created_source": (
+        "Marks a version an automated pass saved; does not affect grading. The pass "
+        "only adds a version after an existing one, never version 1."
+    ),
+    "previous_default_version_id": (
+        "The default an automated pass replaced; does not affect grading. The pass "
+        "only adds a version after an existing one, never version 1."
+    ),
 }
 
 

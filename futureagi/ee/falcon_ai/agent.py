@@ -3,6 +3,8 @@ import json
 import re
 import traceback
 import uuid
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 import structlog
 from channels.db import database_sync_to_async
@@ -54,9 +56,21 @@ class AgentLoop:
     # Token budget per turn — warn model when approaching this
     MAX_TURN_TOKENS = 500000
 
-    def __init__(self, tool_context: ToolContext, conversation):
+    def __init__(
+        self,
+        tool_context: ToolContext,
+        conversation,
+        workspace_check: Callable[[], Coroutine[Any, Any, bool]] | None = None,
+    ):
         self.tool_context = tool_context
         self.conversation = conversation
+        # Chat sockets pass their workspace gate. It runs before every tool
+        # call, so a turn admitted before its workspace was deleted, or before
+        # access ended, cannot start a tool there afterwards.
+        self.workspace_check = workspace_check
+        # Set once the check refuses a tool call: the reply ends there, with no
+        # further model call.
+        self.workspace_ended = False
         self.llm_client = FalconLLMClient()
         self.prompt_builder = PromptBuilder()
         self.context_manager = ContextManager()
@@ -169,10 +183,15 @@ class AgentLoop:
         system_prompt_override=None,
         tools_override=None,
         raise_on_stream_error: bool = False,
+        one_time_callback=None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
         Args:
+            one_time_callback: If provided, receives a tool's ``one_time_display``
+                as a ``tool_call_result`` event for the live client only. That
+                text is never added to model input, ``send_callback`` events or
+                the returned tool call log. Without it the text is dropped.
             system_prompt_override: If provided, replaces the default PromptBuilder
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
             raise_on_stream_error: Evaluation callers propagate failures instead of
@@ -206,8 +225,11 @@ class AgentLoop:
                 context_info=context_info,
                 user_message=user_message,
                 send_callback=send_callback,
+                workspace_check=self.workspace_check,
             )
             if rca_result is not None:
+                if rca_result.get("workspace_unavailable") is True:
+                    self.workspace_ended = True
                 return rca_result
 
         # 1. Detect mode and load tools
@@ -267,7 +289,7 @@ class AgentLoop:
             workspace_name = (
                 self.tool_context.workspace.name
                 if self.tool_context.workspace
-                else "No workspace"
+                else None
             )
             user_email = self.tool_context.user.email
 
@@ -586,6 +608,10 @@ class AgentLoop:
             # Execute all tool calls in parallel
             async def _run_tool(exec_info):
                 if exec_info["tool"]:
+                    refusal = await self._workspace_refusal()
+                    if refusal is not None:
+                        self.workspace_ended = True
+                        return refusal.content, True
                     try:
                         tool = exec_info["tool"]
                         # MCP tools: use async path directly (no thread pool blocking)
@@ -613,6 +639,9 @@ class AgentLoop:
                             f"Tool '{exec_info['tool_name']}' timed out after 30s",
                             True,
                         )
+                    exec_info["one_time_display"] = getattr(
+                        result, "one_time_display", None
+                    )
                     return (
                         result.content if result else "No result",
                         result.is_error if result else True,
@@ -669,6 +698,33 @@ class AgentLoop:
                     }
                 )
 
+                # One-time text (e.g. a new credential) replaces the result
+                # shown for this call on the live client only. It never joins
+                # the model messages, the replayable events or the saved log.
+                # Not sent once the workspace check refused a call in this
+                # batch: access had ended before the batch's results went out.
+                one_time_display = exec_info.get("one_time_display")
+                if (
+                    one_time_display
+                    and not is_error
+                    and one_time_callback
+                    and not self.workspace_ended
+                ):
+                    await one_time_callback(
+                        {
+                            "type": "tool_call_result",
+                            "data": {
+                                "message_id": assistant_message_id,
+                                "call_id": exec_info["call_id"],
+                                "tool_name": exec_info["tool_name"],
+                                "status": "completed",
+                                "result_summary": result_summary,
+                                "result_full": one_time_display,
+                                "step": exec_info["step"],
+                            },
+                        }
+                    )
+
                 all_tool_calls_log.append(
                     {
                         "call_id": exec_info["call_id"],
@@ -719,6 +775,16 @@ class AgentLoop:
                     completion_card = self._build_completion_card(
                         exec_info["tool_name"], result_text
                     )
+
+            # A refused tool call means the workspace can no longer be used:
+            # the reply ends with the refusal, before any further model call.
+            if self.workspace_ended:
+                logger.info(
+                    "falcon_reply_ended_workspace_unavailable",
+                    conversation_id=str(self.conversation.id),
+                    iteration=iteration + 1,
+                )
+                break
 
             # Self-correction: track consecutive errors
             if iteration_errors == len(tool_executions):
@@ -798,10 +864,13 @@ class AgentLoop:
                 }
             )
 
-        # Auto-generate title for new conversations
-        title = await self._maybe_generate_title(
-            user_message, full_content, send_callback
-        )
+        # Auto-generate title for new conversations. A title is a model call,
+        # so none once the workspace check has ended the reply.
+        title = None
+        if not self.workspace_ended:
+            title = await self._maybe_generate_title(
+                user_message, full_content, send_callback
+            )
 
         # Return data for saving
         return {
@@ -930,6 +999,30 @@ class AgentLoop:
                 return line[:147] + "..."
 
         return text[:150] if text else "Done"
+
+    async def _workspace_refusal(self) -> ToolResult | None:
+        """The refusal for a tool call when the workspace can no longer be used.
+
+        A failed lookup refuses the tool without exposing the lookup error.
+        """
+        if self.workspace_check is None:
+            return None
+        workspace_id = (
+            str(self.tool_context.workspace.id) if self.tool_context.workspace else None
+        )
+        try:
+            allowed = await self.workspace_check()
+        except Exception:
+            logger.exception("falcon_workspace_check_failed", workspace_id=workspace_id)
+            allowed = False
+        if allowed:
+            return None
+        logger.info(
+            "falcon_tool_refused_workspace_unavailable", workspace_id=workspace_id
+        )
+        return ToolResult.error(
+            "Access denied to this workspace", error_code="PERMISSION_DENIED"
+        )
 
     @database_sync_to_async
     def _execute_tool(self, tool, params):
