@@ -446,8 +446,8 @@ class TestWorkspaceCreateAPI:
             workspace_id=result["workspace"]["id"],
             user=invitee,
         )
-        assert seat.level_or_legacy == Level.OWNER
-        assert seat.level == Level.OWNER
+        # An organization Owner holds a workspace admin seat.
+        assert (seat.role, seat.level) == ("workspace_admin", Level.WORKSPACE_ADMIN)
         send_invite.assert_called_once()
 
     @pytest.mark.parametrize(

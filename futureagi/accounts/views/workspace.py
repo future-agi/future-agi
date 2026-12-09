@@ -52,6 +52,9 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -161,11 +164,13 @@ class WorkspaceManagementView(APIView):
             )
 
         # Hold the creator's authority stable until all seats have been granted.
-        user = (
-            User.objects.select_for_update(no_key=True)
-            .filter(pk=request.user.pk, is_active=True)
-            .first()
-        )
+        # Take the revision writer first, matching User.save's lock order.
+        with cooperative_pg_response_writer():
+            user = (
+                User.objects.select_for_update(no_key=True)
+                .filter(pk=request.user.pk, is_active=True)
+                .first()
+            )
         if user is None:
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
         memberships = OrganizationMembership.no_workspace_objects.filter(
