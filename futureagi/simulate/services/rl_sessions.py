@@ -1203,6 +1203,9 @@ def discover_tools(
                     return 503, resp.content, "application/json"
 
         try:
+            hit = _cached_or_negative(playable, normalized)
+            if hit is not None:
+                return hit
             session = open_session(request, playable)
             try:
                 if not ensure_booting(session):

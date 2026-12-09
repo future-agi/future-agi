@@ -562,7 +562,7 @@ def test_discovery_timeout_returns_503_with_headers_and_negative_caches(
     assert r2.status_code == 503
     assert r2["X-Backend-State"] == "starting"
     assert 1 <= int(r2["Retry-After"]) <= rl_sessions._TOOLS_NEGATIVE_SECONDS
-    assert "timed out" in r2.json()["message"]
+    assert r2.json()["retry_after"] == int(r2["Retry-After"])
     assert len(provider.servers) == before_servers
 
 
@@ -639,6 +639,80 @@ def test_flight_key_ttl_covers_leader_boot_and_fetches(
         rl_sessions._TOOL_FORMATS
     ) * sum(rl_sessions._TOOLS_FETCH_TIMEOUT)
     assert recorded_ttls and recorded_ttls[0] >= worst_case_leader
+
+
+def test_leader_flight_key_vanishes_without_cache_write_waiter_acquires_and_boots(
+    ors_lock, provider, monkeypatch
+):
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
+    playable = rl_sessions.Playable.of(ors_lock)
+    flight_key = (
+        f"{rl_sessions._TOOLS_FLIGHT_CACHE}{rl_sessions._tools_cache_base(playable)}"
+    )
+    rl_sessions._cache_set(flight_key, "1", 60)
+    monkeypatch.setattr(rl_sessions, "_ready_session_for", lambda _r, _p: None)
+
+    def vanish_on_sleep(_sec):
+        rl_sessions._cache_delete(flight_key)
+
+    monkeypatch.setattr(rl_sessions.time, "sleep", vanish_on_sleep)
+
+    boots: list[str] = []
+    real_open = rl_sessions.open_session
+
+    def spy_open(req, p):
+        assert rl_sessions._cache_get(flight_key) == "1"
+        boots.append("boot")
+        return real_open(req, p)
+
+    monkeypatch.setattr(rl_sessions, "open_session", spy_open)
+
+    status, body, _ct = rl_sessions.discover_tools(None, playable, "ors")
+    assert status == 200
+    assert json.loads(body)["tools"]
+    assert len(boots) == 1
+    assert rl_sessions._cache_get(flight_key) is None
+
+
+def test_waiter_returns_cache_when_leader_populates_between_reads(
+    ors_lock, monkeypatch
+):
+    playable = rl_sessions.Playable.of(ors_lock)
+    flight_key = (
+        f"{rl_sessions._TOOLS_FLIGHT_CACHE}{rl_sessions._tools_cache_base(playable)}"
+    )
+    cache_key = rl_sessions._tools_cache_key(playable, "ors")
+    rl_sessions._cache_set(flight_key, "1", 60)
+    monkeypatch.setattr(rl_sessions, "_ready_session_for", lambda _r, _p: None)
+    monkeypatch.setattr(
+        rl_sessions,
+        "open_session",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("must not boot when cache became warm before open_session")
+        ),
+    )
+
+    real_add = rl_sessions._cache_add
+
+    def add_and_warm(key, value, timeout):
+        acquired = real_add(key, value, timeout)
+        if acquired:
+            rl_sessions._cache_set(
+                cache_key,
+                b'{"tools": [{"name": "say"}], "terminal_tool": {"name": "end_conversation", "arg": null}}',
+                60,
+            )
+        return acquired
+
+    monkeypatch.setattr(
+        rl_sessions.time, "sleep", lambda _s: rl_sessions._cache_delete(flight_key)
+    )
+    monkeypatch.setattr(rl_sessions, "_cache_add", add_and_warm)
+
+    status, body, _ct = rl_sessions.discover_tools(None, playable, "ors")
+    assert status == 200
+    assert json.loads(body)["tools"][0]["name"] == "say"
+    assert rl_sessions._cache_get(flight_key) is None
 
 
 def test_concurrent_cold_tools_discovery_boots_single_sandbox(
