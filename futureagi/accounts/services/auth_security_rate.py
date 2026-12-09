@@ -40,6 +40,7 @@ import time
 from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
+from typing import cast
 from urllib.parse import parse_qs
 from uuid import uuid4
 
@@ -129,7 +130,8 @@ def _flag(name, default):
 
 def _digest(*parts):
     message = json.dumps(parts, separators=(",", ":")).encode()
-    secret = settings.SECRET_KEY
+    # SECRET_KEY may be str or bytes; mypy reads the setting as str.
+    secret = cast("str | bytes", settings.SECRET_KEY)
     key = secret if isinstance(secret, bytes) else secret.encode()
     return hmac.digest(key, message, hashlib.sha256).hex()
 
@@ -269,7 +271,8 @@ def _bounded_connection(pool):
 def _backend():
     store = caches["default"]
     if isinstance(store, RedisCache):
-        connection = store._cache.get_client(write=True)
+        # _cache is the client of Django's own RedisCache; its stubs omit it.
+        connection = store._cache.get_client(write=True)  # type: ignore[attr-defined]
     elif hasattr(store, "client"):
         connection = store.client.get_client(write=True)
     elif isinstance(store, LocMemCache) and (
@@ -286,7 +289,7 @@ def _backend():
 class Reservation:
     keys: tuple
     member: str
-    backend: object
+    backend: redis.Redis | None
     window: int
 
     def release(self):
@@ -341,7 +344,7 @@ def _store_key(key):
 def _reserve(request, route):
     prefix = _peer_prefix(get_auth_peer(request))
     # One peer key per route group; the pair key names the route and identity.
-    keys = (
+    keys: tuple[str, ...] = (
         f"{prefix}:{_GROUPS[route]}",
         _pair_key(prefix, route, _identity(request, route)),
     )
@@ -350,7 +353,10 @@ def _reserve(request, route):
     pair = max(1, int(_option("AUTH_SECURITY_PAIR_LIMIT", default)))
     if route == "signin":
         pair = min(pair, max(1, settings.MAX_LOGIN_ATTEMPTS))
-    limits = (max(1, int(_option("AUTH_SECURITY_IP_LIMIT", default))), pair)
+    limits: tuple[int, ...] = (
+        max(1, int(_option("AUTH_SECURITY_IP_LIMIT", default))),
+        pair,
+    )
     if not _peer_budget_applies():
         # Keep only the peer and identity budget.
         keys, limits = keys[1:], limits[1:]
@@ -445,10 +451,12 @@ def admit(request, route, get_response):
         body = getattr(request, "_body", None)
         if body is None and length <= _BODY_LIMIT:
             body = request.read(_BODY_LIMIT + 1)
-        if length > _BODY_LIMIT or len(body) > _BODY_LIMIT:
+        # body is bytes here: it is None only past _BODY_LIMIT, which returns 413
+        # first, and request.read returns bytes.
+        if length > _BODY_LIMIT or len(cast(bytes, body)) > _BODY_LIMIT:
             return _error(413, "AUTH_REQUEST_TOO_LARGE", "Request is too large.", 1)
         request._body = body
-        request._stream = BytesIO(body)
+        request._stream = BytesIO(cast(bytes, body))
         reservation, wait = _reserve(request, route)
     except Exception as exc:  # noqa: BLE001 - store boundary; fails closed
         logger.warning(
