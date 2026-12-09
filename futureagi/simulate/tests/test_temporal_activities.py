@@ -21,10 +21,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from asgiref.sync import async_to_sync, sync_to_async
 from django.utils import timezone
-
-# Environment variables for sensitive test data
-VAPI_PHONE_NUMBER_ID = os.environ.get("VAPI_PHONE_NUMBER_ID", "phone-test-id-12345")
-VAPI_API_KEY = os.environ.get("VAPI_API_KEY", "test-api-key-for-testing")
+from requests import HTTPError, ReadTimeout, Response
+from temporalio import workflow
 
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
@@ -34,7 +32,13 @@ from simulate.models.run_test import CreateCallExecution, RunTest
 from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.semantics import CallType
+from simulate.temporal.retry_policies import PROVIDER_RETRY_POLICY
+from simulate.temporal.types.activities import FetchAndPersistCallResultInput
 from tracer.models.observability_provider import ProviderChoices
+
+# Environment variables for sensitive test data
+VAPI_PHONE_NUMBER_ID = os.environ.get("VAPI_PHONE_NUMBER_ID", "phone-test-id-12345")
+VAPI_API_KEY = os.environ.get("VAPI_API_KEY", "test-api-key-for-testing")
 
 # ============================================================================
 # Fixtures
@@ -731,8 +735,9 @@ class TestFinalizeTestExecutionActivity:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    async def test_finalize_test_execution_triggers_eval_summary(self, test_execution):
-        """Test that finalize triggers eval summary task on completion."""
+    async def test_finalize_test_execution_queues_no_eval_summary(self, test_execution):
+        """Finalize completes the run and queues no summary: the summary is
+        made only when a person asks for it."""
         from simulate.temporal.activities.test_execution import finalize_test_execution
         from simulate.temporal.types.activities import FinalizeInput
 
@@ -753,7 +758,8 @@ class TestFinalizeTestExecutionActivity:
                 )
             )
 
-            mock_task.apply_async.assert_called_once()
+            mock_task.apply_async.assert_not_called()
+            mock_task.assert_not_called()
 
 
 # ============================================================================
@@ -932,6 +938,24 @@ class TestCreateCallExecutionIntegration:
 # ============================================================================
 # Activity Integration Tests - fetch_and_persist_call_result
 # ============================================================================
+
+
+def _http_error(status_code: int) -> HTTPError:
+    response = Response()
+    response.status_code = status_code
+    return HTTPError("Provider response", response=response)
+
+
+@workflow.defn
+class VapiCallReadWorkflow:
+    @workflow.run
+    async def run(self, arg: FetchAndPersistCallResultInput) -> None:
+        await workflow.execute_activity(
+            "fetch_and_persist_call_result",
+            arg,
+            start_to_close_timeout=timedelta(minutes=5),
+            retry_policy=PROVIDER_RETRY_POLICY,
+        )
 
 
 @pytest.mark.integration
@@ -1159,6 +1183,98 @@ class TestFetchAndPersistCallResultActivity:
             "tts": {"characters": 100, "cost": 0.05}
         }
         assert call_execution.customer_cost_cents == call_execution.tts_cost_cents == 5
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("read_result", "attempts"),
+        [
+            (401, 1),
+            (403, 1),
+            (404, 1),
+            (408, 3),
+            (500, 3),
+            pytest.param(_http_error(403), 1, id="http-403"),
+            pytest.param(_http_error(429), 3, id="http-429"),
+            pytest.param(ReadTimeout(), 3, id="read-timeout"),
+            pytest.param(OSError("TLS CA bundle not found"), 3, id="tls-ca"),
+            pytest.param(b"{", 1, id="malformed-json"),
+            pytest.param(b"[]", 1, id="malformed-shape"),
+            pytest.param(
+                b'{"artifact":{"messages":[{"role":"user","message":{"text":"hi"}}]}}',
+                1,
+                id="non-string-message",
+            ),
+            pytest.param(KeyError("call"), 1, id="malformed-missing-key"),
+            pytest.param(TypeError("bad type"), 1, id="malformed-wrong-type"),
+            pytest.param(AttributeError("no attr"), 1, id="malformed-no-attr"),
+        ],
+    )
+    async def test_failed_vapi_read_raises_before_storing_artifacts(
+        self, call_execution, read_result, attempts, temporal_test_server_options
+    ):
+        from temporalio.client import WorkflowFailureError
+        from temporalio.exceptions import ActivityError, ApplicationError
+        from temporalio.testing import WorkflowEnvironment
+        from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+
+        activity = _ee_voice_large().fetch_and_persist_call_result
+        from ee.voice.services.vapi_service import VapiService
+
+        response = Response()
+        response.status_code = read_result if isinstance(read_result, int) else 200
+        response._content = (
+            read_result if isinstance(read_result, bytes) else b"Provider response"
+        )
+        error = read_result if isinstance(read_result, Exception) else None
+        original_status = call_execution.status
+        queue = f"vapi-read-{uuid.uuid4()}"
+        async with await WorkflowEnvironment.start_time_skipping(
+            **temporal_test_server_options
+        ) as env:
+            async with Worker(
+                env.client,
+                task_queue=queue,
+                workflows=[VapiCallReadWorkflow],
+                activities=[activity],
+                workflow_runner=UnsandboxedWorkflowRunner(),
+            ):
+                with (
+                    patch.dict(os.environ, {"VAPI_API_KEY": "test-key"}),
+                    patch.object(
+                        VapiService,
+                        "_make_api_request_with_retry",
+                        return_value=response,
+                        side_effect=error,
+                    ) as read,
+                    pytest.raises(WorkflowFailureError) as failed,
+                ):
+                    await env.client.execute_workflow(
+                        VapiCallReadWorkflow.run,
+                        FetchAndPersistCallResultInput(
+                            call_id=str(call_execution.pk),
+                            provider_call_id="vapi-call",
+                            provider="vapi",
+                            call_type=CallType.INBOUND,
+                            status=CallExecution.CallStatus.ANALYZING,
+                            duration_seconds=120,
+                        ),
+                        id=queue,
+                        task_queue=queue,
+                    )
+
+        assert read.call_count == attempts
+        assert isinstance(failed.value.cause, ActivityError)
+        cause = failed.value.cause.cause
+        assert isinstance(cause, ApplicationError)
+        assert cause.type == "VapiCallDataFetchError"
+        assert cause.non_retryable is (attempts == 1)
+        assert cause.message == "VAPI call data unavailable."
+        assert cause.cause is None
+        await call_execution.arefresh_from_db()
+        assert call_execution.status == original_status
+        assert call_execution.duration_seconds == 120
+        assert not await call_execution.transcripts.aexists()
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -1889,6 +2005,99 @@ class TestCallExecutionWorkflowIntegration:
                 activity_name == name or activity_name in name
                 for name in activity_names
             ), f"Activity {activity_name} should be registered"
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize(
+        "non_retryable",
+        [None, False, True],
+        ids=["result", "retry-limit", "permanent"],
+    )
+    async def test_failed_fetch_stops_evaluations(self, non_retryable, call_execution):
+        from temporalio.exceptions import ActivityError, ApplicationError
+        from temporalio.testing import ActivityEnvironment
+
+        from simulate.temporal.activities.small import update_call_status
+
+        mod = _ee_call_execution_workflow()
+        status = CallExecution.CallStatus
+        linked = await CreateCallExecution.objects.acreate(
+            phone_number_id="phone-id",
+            to_number="+15555550100",
+            system_prompt="",
+            metadata={},
+            voice_settings={},
+            call_execution=call_execution,
+            status=CreateCallExecution.CallStatus.ONGOING,
+        )
+        responses = {
+            "check_call_balance": mod.CheckBalanceOutput(sufficient=True),
+            "prepare_call": mod.PrepareCallOutput(is_outbound=False, provider="vapi"),
+            "initiate_call": {"success": True, "provider_call_id": "vapi-call"},
+            "monitor_call_until_complete": mod.MonitorCallOutput(
+                success=True, status=status.ANALYZING, duration_seconds=120
+            ),
+        }
+        statuses = []
+        fetches = []
+
+        async def execute(name, arg, **kwargs):
+            if name == "update_call_status":
+                statuses.append(arg.status)
+                return await ActivityEnvironment().run(update_call_status, arg)
+            if name == "fetch_and_persist_call_result":
+                fetches.append(arg)
+                assert kwargs["retry_policy"] == PROVIDER_RETRY_POLICY
+                if non_retryable is not None:
+                    cause = ApplicationError(
+                        "Unavailable",
+                        type="VapiCallDataFetchError",
+                        non_retryable=non_retryable,
+                    )
+                    raise ActivityError(
+                        "Fetch failed",
+                        scheduled_event_id=1,
+                        started_event_id=2,
+                        identity="worker",
+                        activity_type=name,
+                        activity_id="fetch",
+                        retry_state=None,
+                    ) from cause
+                return mod.FetchAndPersistCallResultOutput(success=False)
+            return responses.get(name)
+
+        with patch.object(mod, "workflow") as runtime:
+            runtime.patched.return_value = True
+            runtime.info.return_value.workflow_id = "workflow"
+            runtime.execute_activity = AsyncMock(side_effect=execute)
+            runtime.wait_condition = AsyncMock()
+            runtime.start_activity = AsyncMock()
+            result = await mod.CallExecutionWorkflow().run(
+                mod.CallExecutionInput(
+                    call_id=str(call_execution.pk),
+                    org_id="org",
+                    workspace_id="workspace",
+                    test_workflow_id="parent",
+                    test_execution_id=str(call_execution.test_execution_id),
+                )
+            )
+
+        assert len(fetches) == 1
+        assert fetches[0].duration_seconds == 120
+        assert result.status == statuses[-1] == status.FAILED
+        assert status.COMPLETED not in statuses
+        runtime.start_activity.assert_not_called()
+        calls = runtime.execute_activity.await_args_list
+        assert sum(call.args[0] == "deduct_call_cost" for call in calls) == 1
+        assert calls[-1].args[0] == "signal_call_completed"
+        assert calls[-1].args[1].failed
+        await call_execution.arefresh_from_db()
+        await linked.arefresh_from_db()
+        assert call_execution.status == status.FAILED
+        assert call_execution.ended_reason == result.error
+        assert result.error == "Could not fetch or store the call result."
+        assert linked.status == CreateCallExecution.CallStatus.FAILED
 
     def test_workflow_input_types_are_valid(self):
         """Test that CallExecutionInput dataclass has all required fields."""

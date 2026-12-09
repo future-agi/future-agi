@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -132,7 +133,7 @@ func safeInspectionError(err *models.APIError) *models.APIError {
 				safe.Message = "Provider circuit is open"
 			}
 		}
-	case "input_guardrail_unsupported", "output_guardrail_unsupported", "stream_guardrail_unsupported", "content_blocked", "guardrail_unavailable":
+	case "input_guardrail_unsupported", "output_guardrail_unsupported", "stream_guardrail_unsupported", "content_blocked", "guardrail_unavailable", "guardrail_misconfigured":
 		safe.Code = err.Code
 		safe.Type = models.ErrTypeGuardrail
 		safe.Message = err.Code + ": request refused by guardrail policy"
@@ -144,10 +145,34 @@ func safeInspectionError(err *models.APIError) *models.APIError {
 		// Preserve the legacy native-completion capability error, but not its
 		// message (which can contain the caller's model or upstream content).
 		safe.Code, safe.Message = err.Code, "Streaming is not supported for this operation"
-	case "missing_model", "missing_prompt", "missing_input", "missing_voice", "missing_messages", "invalid_json", "invalid_input", "invalid_request", "read_error", "request_too_large":
+	case "missing_model", "missing_prompt", "missing_input", "missing_voice", "missing_messages", "invalid_json", "invalid_input", "invalid_request", "read_error", "request_too_large", "invalid_tool_choice", "unsupported_tool_policy", "invalid_tool_policy", "unsupported_tool":
 		// Known gateway validation codes are protocol metadata; retain them,
 		// but never the parser message that may quote caller content.
 		safe.Code, safe.Type, safe.Message = err.Code, models.ErrTypeInvalidRequest, "Invalid request"
+	case "unsupported_over_responses":
+		// The same code can also describe an unmarked content error. Only
+		// disclose it when the adapter specifically refused tool settings.
+		if err.Status == http.StatusBadRequest && err.IsToolRefusal() {
+			safe.Code, safe.Type, safe.Message = err.Code, models.ErrTypeInvalidRequest, "Invalid request"
+		}
+	case "repeated_json_key", "malformed_json", "trailing_json_data", "json_too_deep":
+		// A body refusal the gateway raised before reading the body for anything
+		// else; the same code from anywhere else is not trusted. Only the
+		// repeated-key message is kept as raised, because it names a path of
+		// keys and never a value; the others get their fixed text here.
+		if err.Status == http.StatusBadRequest && err.IsJSONBodyRefusal() {
+			safe.Code, safe.Type = err.Code, models.ErrTypeInvalidRequest
+			switch err.Code {
+			case "repeated_json_key":
+				safe.Message = err.Message
+			case "malformed_json":
+				safe.Message = genaifmt.ErrInvalidJSON.Error()
+			case "trailing_json_data":
+				safe.Message = genaifmt.ErrTrailingData.Error()
+			default:
+				safe.Message = genaifmt.ErrNestedTooDeep.Error()
+			}
+		}
 	}
 	return safe
 }

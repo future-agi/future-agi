@@ -100,78 +100,86 @@ export default function WorldPanel({
     );
   }
 
+  // A connect-only agent with no tools has nothing for the strip to say.
+  const hasStrip = toolStatus.length > 0 || !noWorld || Boolean(origin);
+
   return (
     <Box sx={{ p: 2 }}>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={1.5}
-        sx={{ mb: 2, px: 0.5, minHeight: 24, flexWrap: "wrap", rowGap: 0.75 }}
-      >
-        {toolStatus.length > 0 && (
-          <Typography
-            sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
-          >
-            {WORLD_STRIP_COPY.summary(
-              agentLabel(env?.testSubject),
-              toolStatus.length,
-              answered,
-            )}
-          </Typography>
-        )}
-        <Box flex={1} />
-        {!noWorld && (
-          <Tooltip arrow title={WORLD_STRIP_COPY.kindTip}>
-            <Stack
-              direction="row"
-              spacing={0.5}
-              alignItems="center"
-              sx={{ cursor: "default", flexShrink: 0 }}
+      {hasStrip && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          sx={{ mb: 2, px: 0.5, minHeight: 24, flexWrap: "wrap", rowGap: 0.75 }}
+        >
+          {toolStatus.length > 0 && (
+            <Typography
+              sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
             >
-              <Iconify
-                icon="solar:lock-keyhole-minimalistic-linear"
-                width={14}
-                sx={{ color: "text.tertiary", flexShrink: 0 }}
-              />
-              <Typography
-                sx={{
-                  typography: "s3",
-                  fontWeight: 600,
-                  color: "text.secondary",
-                }}
+              {WORLD_STRIP_COPY.summary(
+                agentLabel(env?.testSubject),
+                toolStatus.length,
+                answered,
+              )}
+            </Typography>
+          )}
+          <Box flex={1} />
+          {!noWorld && (
+            <Tooltip arrow title={WORLD_STRIP_COPY.kindTip}>
+              <Stack
+                direction="row"
+                spacing={0.5}
+                alignItems="center"
+                sx={{ cursor: "default", flexShrink: 0 }}
               >
-                {WORLD_STRIP_COPY.kind}
-              </Typography>
-            </Stack>
-          </Tooltip>
-        )}
-        {origin && (
-          <Tooltip arrow title={WORLD_COPY.originTip(origin.repo, origin.ref)}>
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={0.5}
-              sx={{ minWidth: 0, cursor: "default" }}
+                <Iconify
+                  icon="solar:lock-keyhole-minimalistic-linear"
+                  width={14}
+                  sx={{ color: "text.tertiary", flexShrink: 0 }}
+                />
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    fontWeight: 600,
+                    color: "text.secondary",
+                  }}
+                >
+                  {WORLD_STRIP_COPY.kind}
+                </Typography>
+              </Stack>
+            </Tooltip>
+          )}
+          {origin && (
+            <Tooltip
+              arrow
+              title={WORLD_COPY.originTip(origin.repo, origin.ref)}
             >
-              <Iconify
-                icon="solar:folder-with-files-linear"
-                width={14}
-                sx={{ color: "text.tertiary", flexShrink: 0 }}
-              />
-              <Typography
-                noWrap
-                sx={{
-                  typography: "s3",
-                  color: "text.tertiary",
-                  fontFamily: MONO,
-                }}
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={0.5}
+                sx={{ minWidth: 0, cursor: "default" }}
               >
-                {origin.label}
-              </Typography>
-            </Stack>
-          </Tooltip>
-        )}
-      </Stack>
+                <Iconify
+                  icon="solar:folder-with-files-linear"
+                  width={14}
+                  sx={{ color: "text.tertiary", flexShrink: 0 }}
+                />
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s3",
+                    color: "text.tertiary",
+                    fontFamily: MONO,
+                  }}
+                >
+                  {origin.label}
+                </Typography>
+              </Stack>
+            </Tooltip>
+          )}
+        </Stack>
+      )}
 
       {noWorld && <ConnectOnlyWorld env={env} sx={{ mb: 2 }} />}
 
