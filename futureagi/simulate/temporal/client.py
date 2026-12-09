@@ -10,6 +10,7 @@ import structlog
 from asgiref.sync import async_to_sync
 
 from simulate.temporal.constants import (
+    QUEUE_DEFAULT,
     QUEUE_L,
     QUEUE_RUNNER,
     RERUN_COORDINATOR_WORKFLOW_ID_PREFIX,
@@ -690,6 +691,17 @@ async def _cancel_hosted_harness_gateway_workflow_async(job_id: str) -> None:
     await handle.signal("cancel")
 
 
+def _deferred_hosted_harness_cancel_task_queue() -> str:
+    from tfc.temporal import embedded
+
+    if not embedded.enabled():
+        return QUEUE_RUNNER
+    excluded = embedded.excluded_queues()
+    if QUEUE_RUNNER in excluded and QUEUE_DEFAULT not in excluded:
+        return QUEUE_DEFAULT
+    return QUEUE_RUNNER
+
+
 def start_deferred_hosted_harness_cancel_workflow(
     job_id: str, *, reason: str = "user_canceled"
 ) -> str:
@@ -717,7 +729,7 @@ async def _start_deferred_hosted_harness_cancel_workflow_async(
         DeferredHostedHarnessCancelWorkflow.run,
         DeferredHostedHarnessCancelInput(job_id=job_id, reason=reason),
         id=workflow_id,
-        task_queue=QUEUE_RUNNER,
+        task_queue=_deferred_hosted_harness_cancel_task_queue(),
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )

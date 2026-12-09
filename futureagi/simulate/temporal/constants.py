@@ -10,6 +10,9 @@ import os
 # Task Queues
 # =============================================================================
 
+# Default queue: polled by every generic worker, including the standalone embedded worker
+QUEUE_DEFAULT = "default"
+
 # Small queue: Lightweight, quick operations
 # - Dispatch signals, slot management
 # - Phone number acquire/release

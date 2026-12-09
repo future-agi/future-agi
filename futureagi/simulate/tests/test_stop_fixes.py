@@ -68,6 +68,7 @@ from simulate.temporal.activities import hosted_harness_gateway as gateway_activ
 from simulate.temporal.constants import (
     HOSTED_HARNESS_CLEANUP_RETRY_WINDOW_MINUTES,
     HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS,
+    QUEUE_DEFAULT,
     QUEUE_RUNNER,
 )
 from simulate.temporal.types.hosted_harness_gateway import (
@@ -2878,3 +2879,217 @@ def test_cleanup_exhaustion_settles_job_and_test_execution_out_of_cancelling(
     assert attempt.state == HostedHarnessAttempt.State.CANCELED
     assert execution.status == TestExecution.ExecutionStatus.CANCELLED
     assert derive_canceled_live_run_status(job) == LiveRunStatus.CLEANUP_FAILED
+
+
+def test_deferred_cancel_task_queue_routes_to_default_in_standalone(monkeypatch):
+    """Standalone embedded worker excludes simulation_runner, so deferred cancel uses default."""
+    from simulate.temporal.client import _deferred_hosted_harness_cancel_task_queue
+    from tfc.temporal import embedded
+
+    monkeypatch.delenv("FI_EMBEDDED_TEMPORAL_WORKER", raising=False)
+    monkeypatch.delenv("TEMPORAL_EXCLUDED_QUEUES", raising=False)
+    assert _deferred_hosted_harness_cancel_task_queue() == QUEUE_RUNNER
+
+    monkeypatch.setenv("FI_EMBEDDED_TEMPORAL_WORKER", "true")
+    assert _deferred_hosted_harness_cancel_task_queue() == QUEUE_DEFAULT
+
+    plans = embedded._worker_plans()
+    default_plan = next(plan for plan in plans if plan.queue == QUEUE_DEFAULT)
+    assert DeferredHostedHarnessCancelWorkflow in default_plan.workflows
+    assert (
+        gateway_activities.deferred_cancel_hosted_harness_attempt
+        in default_plan.activities
+    )
+
+    monkeypatch.setenv("TEMPORAL_EXCLUDED_QUEUES", "")
+    assert _deferred_hosted_harness_cancel_task_queue() == QUEUE_RUNNER
+
+    monkeypatch.setenv("TEMPORAL_EXCLUDED_QUEUES", "simulation_runner,default")
+    assert _deferred_hosted_harness_cancel_task_queue() == QUEUE_RUNNER
+
+
+@pytest.mark.django_db(transaction=True)
+def test_deferred_cancel_workflow_on_default_queue_settles_standalone_stops(
+    organization, workspace, monkeypatch
+):
+    """DeferredHostedHarnessCancelWorkflow settles remote, sandboxed, and ongoing/skipped stops on default queue."""
+    from simulate.models import (
+        CallExecution,
+        HostedHarnessReceipt,
+        HostedHarnessScenario,
+        Scenarios,
+    )
+
+    monkeypatch.setattr(
+        "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
+        lambda _job_id: (_ for _ in ()).throw(RuntimeError("workflow not found")),
+    )
+
+    run = RunTest.objects.create(
+        name="Standalone deferred cancel run",
+        organization=organization,
+        workspace=workspace,
+    )
+    ongoing_scenario = Scenarios.objects.create(
+        name="Standalone ongoing scenario",
+        description="ongoing",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+    )
+    skipped_scenario = Scenarios.objects.create(
+        name="Standalone skipped scenario",
+        description="skipped",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    def _seed_running_job(payload, *, with_skipped=False):
+        execution = TestExecution.objects.create(
+            run_test=run,
+            status=TestExecution.ExecutionStatus.RUNNING,
+            total_scenarios=2 if with_skipped else 1,
+            total_calls=2 if with_skipped else 1,
+        )
+        job, _ = create_hosted_job(
+            organization,
+            payload,
+            idempotency_key=f"standalone-cancel-{uuid.uuid4().hex[:10]}",
+            workspace=workspace,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            test_execution=execution,
+            state=HostedHarnessJob.State.RUNNING,
+            current_stage="running",
+            current_attempt_number=1,
+        )
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            token_hash=uuid.uuid4().hex,
+            fence_hash=uuid.uuid4().hex,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.RUNNING,
+        )
+        ongoing_call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=ongoing_scenario,
+            status=CallExecution.CallStatus.ONGOING,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            started_at=datetime.now(UTC),
+        )
+        skipped_call = None
+        if with_skipped:
+            skipped_call = CallExecution.objects.create(
+                test_execution=execution,
+                scenario=skipped_scenario,
+                status=CallExecution.CallStatus.CANCELLED,
+                simulation_call_type=CallExecution.SimulationCallType.TEXT,
+                completed_at=datetime.now(UTC),
+                call_metadata={"harness_outcome_status": "skipped"},
+            )
+            registration = HostedHarnessScenario.no_workspace_objects.create(
+                job=job,
+                scenario_key=f"skipped-{uuid.uuid4().hex[:8]}",
+                scenario=skipped_scenario,
+                call_execution=skipped_call,
+            )
+            HostedHarnessReceipt.no_workspace_objects.create(
+                job=job,
+                attempt=attempt,
+                scenario=registration,
+                attempt_number=1,
+                digest="sha256:" + "0" * 64,
+                status="skipped",
+                body={"scenario_key": registration.scenario_key, "status": "skipped"},
+            )
+        job.refresh_from_db()
+        request_cancellation(job, "user_canceled")
+        return execution, job, ongoing_call, skipped_call
+
+    remote_exec, remote_job, remote_call, _ = _seed_running_job(
+        {
+            **hosted_job_payload(),
+            "source": {"kind": "remote"},
+            "agent": {"connector": "http", "config": {}},
+        }
+    )
+    sandboxed_payload = {
+        **hosted_job_payload(),
+        "source": {"kind": "archive"},
+        "agent": {"connector": "http", "config": {}},
+    }
+    sandbox_exec, sandbox_job, sandbox_call, _ = _seed_running_job(sandboxed_payload)
+    mixed_exec, mixed_job, mixed_ongoing, mixed_skipped = _seed_running_job(
+        sandboxed_payload, with_skipped=True
+    )
+
+    async def _run_all_on_default_queue():
+        async with await WorkflowEnvironment.start_time_skipping() as env:
+            async with Worker(
+                env.client,
+                task_queue=QUEUE_DEFAULT,
+                workflows=[DeferredHostedHarnessCancelWorkflow],
+                activities=[gateway_activities.deferred_cancel_hosted_harness_attempt],
+                workflow_runner=UnsandboxedWorkflowRunner(),
+            ):
+                results = []
+                for job in (remote_job, sandbox_job, mixed_job):
+                    res = await env.client.execute_workflow(
+                        DeferredHostedHarnessCancelWorkflow.run,
+                        DeferredHostedHarnessCancelInput(
+                            job_id=str(job.id), reason="user_canceled"
+                        ),
+                        id=f"hosted-harness-cancel-deferred-{job.id}",
+                        task_queue=QUEUE_DEFAULT,
+                    )
+                    results.append(res)
+                return results
+
+    outcomes = asyncio.run(_run_all_on_default_queue())
+    assert [outcome.state for outcome in outcomes] == [
+        HostedHarnessJob.State.CANCELED,
+        HostedHarnessJob.State.CANCELED,
+        HostedHarnessJob.State.CANCELED,
+    ]
+
+    remote_job.refresh_from_db()
+    remote_exec.refresh_from_db()
+    remote_call.refresh_from_db()
+    remote_stop = stop_summary(remote_job)
+    assert remote_job.state == HostedHarnessJob.State.CANCELED
+    assert remote_exec.status == TestExecution.ExecutionStatus.CANCELLED
+    assert remote_call.status == CallExecution.CallStatus.CANCELLED
+    assert remote_stop is not None
+    assert (
+        remote_stop["status"],
+        remote_stop["kind"],
+        remote_stop["confirmed_by"],
+    ) == (RunStopRecord.Status.REQUESTED, "endpoint", None)
+
+    sandbox_job.refresh_from_db()
+    sandbox_exec.refresh_from_db()
+    sandbox_call.refresh_from_db()
+    sandbox_stop = stop_summary(sandbox_job)
+    assert sandbox_job.state == HostedHarnessJob.State.CANCELED
+    assert sandbox_exec.status == TestExecution.ExecutionStatus.CANCELLED
+    assert sandbox_call.status == CallExecution.CallStatus.CANCELLED
+    assert sandbox_stop is not None
+    assert (
+        sandbox_stop["status"],
+        sandbox_stop["kind"],
+        sandbox_stop["confirmed_by"],
+    ) == (RunStopRecord.Status.CONFIRMED, "sandbox", Confirmation.SANDBOX_ABSENT)
+
+    mixed_job.refresh_from_db()
+    mixed_exec.refresh_from_db()
+    mixed_ongoing.refresh_from_db()
+    assert mixed_skipped is not None
+    mixed_skipped.refresh_from_db()
+    assert mixed_job.state == HostedHarnessJob.State.CANCELED
+    assert mixed_exec.status == TestExecution.ExecutionStatus.CANCELLED
+    assert mixed_ongoing.status == CallExecution.CallStatus.CANCELLED
+    assert mixed_skipped.call_metadata.get("harness_outcome_status") == "skipped"

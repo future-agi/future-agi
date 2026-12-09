@@ -389,7 +389,7 @@ class DeferredHostedHarnessCancelWorkflow:
                 outcome = await workflow.execute_activity(
                     "deferred_cancel_hosted_harness_attempt",
                     input,
-                    task_queue=QUEUE_RUNNER,
+                    task_queue=workflow.info().task_queue,
                     start_to_close_timeout=timedelta(minutes=4),
                     retry_policy=RetryPolicy(maximum_attempts=3),
                     result_type=HostedHarnessPollOutput,

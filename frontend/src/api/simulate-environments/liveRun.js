@@ -1825,6 +1825,13 @@ export function useLiveRun(executionId, { enabled = true } = {}) {
       } catch (error) {
         if (!controller.signal.aborted && !isAbortError(error)) {
           logger.warn("Live run event catch-up failed", error);
+          if (activeStreamRef.current && baselineEstablishedRef.current) {
+            // Apply contiguous WS frames buffered during the failed catch-up; gaps stay buffered.
+            const drainedBuffer = drainBufferedSocketEvents();
+            if (drainedBuffer.forceResync) {
+              catchUpQueuedRef.current.force = true;
+            }
+          }
         }
       } finally {
         const isStaleCatchUp =

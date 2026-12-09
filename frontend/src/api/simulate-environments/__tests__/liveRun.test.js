@@ -3977,4 +3977,256 @@ describe("useLiveRun and useLiveTrialEvidence hooks", () => {
     });
     unmount();
   });
+
+  it("drains contiguous WS frames buffered during a failed resync catch-up so subsequent grading frames apply without HTTP", async () => {
+    const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initialSnapshot.cursor = "8";
+    const targetTrialKey = "address-change__t1";
+    const initialTarget = initialSnapshot.trials.find(
+      (trial) => trial.scenario_key === targetTrialKey,
+    );
+    expect(initialTarget.state).toBe(LIVE_TRIAL_STATE.QUEUED);
+
+    let snapshotCalls = 0;
+    let eventsCalls = 0;
+    let rejectResyncSnapshot = null;
+    let rejectResyncEvents = null;
+
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        snapshotCalls += 1;
+        if (snapshotCalls === 1) {
+          return Promise.resolve({ data: initialSnapshot });
+        }
+        return new Promise((_, reject) => {
+          rejectResyncSnapshot = () =>
+            reject(Object.assign(new Error("Network Error"), { code: "ERR_NETWORK" }));
+        });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        eventsCalls += 1;
+        if (eventsCalls === 1) {
+          return Promise.resolve({
+            data: {
+              events: [
+                {
+                  seq: 9,
+                  type: LIVE_VIEW_EVENT_TYPE.HEARTBEAT,
+                  at: "2026-12-04T10:15:30.000Z",
+                  scenario_key: null,
+                  payload: {},
+                },
+              ],
+              cursor: "9",
+              has_more: false,
+            },
+          });
+        }
+        return new Promise((_, reject) => {
+          rejectResyncEvents = () =>
+            reject(Object.assign(new Error("Network Error"), { code: "ERR_NETWORK" }));
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const { result, unmount } = renderHook(() => useLiveRun(executionId), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await waitFor(() => {
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.emitOpen();
+    });
+    await waitFor(() => {
+      expect(eventsCalls).toBe(1);
+    });
+
+    // Advance lastSeq cleanly to 10 via WS before resync arrives.
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 10,
+        event: {
+          seq: 10,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_GRADING,
+          at: "2026-12-04T10:15:32.000Z",
+          scenario_key: "cancel-subscription__t1",
+          payload: { scenario_key: "cancel-subscription__t1" },
+        },
+      });
+    });
+
+    // Trial 0 receipt triggers a resync frame; HTTP is blocked while WS remains healthy.
+    act(() => {
+      socket.emitMessage({ type: LIVE_WS_FRAME_TYPE.RESYNC });
+    });
+    await waitFor(() => {
+      expect(snapshotCalls).toBe(2);
+    });
+
+    // Contiguous seq=11 arrives on WS while the resync catch-up is in flight.
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 11,
+        event: {
+          seq: 11,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_STARTED,
+          at: "2026-12-04T10:15:33.000Z",
+          scenario_key: targetTrialKey,
+          payload: {
+            scenario_key: targetTrialKey,
+            world_index: 1,
+            scenario_attempt: 1,
+          },
+        },
+      });
+    });
+
+    // Fail the blocked /live/ and /live/events/ catch-up requests.
+    await act(async () => {
+      rejectResyncSnapshot();
+    });
+    await waitFor(() => {
+      expect(eventsCalls).toBe(2);
+    });
+    await act(async () => {
+      rejectResyncEvents();
+    });
+
+    // Contiguous seq=11 must be drained immediately so target trial moves to running.
+    await waitFor(() => {
+      const target = result.current.trials.find(
+        (trial) => trial.scenario_key === targetTrialKey,
+      );
+      expect(target.state).toBe(LIVE_TRIAL_STATE.RUNNING);
+    });
+
+    const eventsCallsAfterResyncFail = eventsCalls;
+
+    // Subsequent contiguous frames (turn + grading) must apply purely from WS with zero HTTP catch-up.
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 12,
+        event: {
+          seq: 12,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_TURN,
+          at: "2026-12-04T10:15:34.000Z",
+          scenario_key: targetTrialKey,
+          payload: {
+            scenario_key: targetTrialKey,
+            turn: 0,
+            role: "agent",
+            text: "How can I help?",
+          },
+        },
+      });
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 13,
+        event: {
+          seq: 13,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_GRADING,
+          at: "2026-12-04T10:15:35.000Z",
+          scenario_key: targetTrialKey,
+          payload: { scenario_key: targetTrialKey },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      const target = result.current.trials.find(
+        (trial) => trial.scenario_key === targetTrialKey,
+      );
+      expect(target.state).toBe(LIVE_TRIAL_STATE.GRADING);
+    });
+    expect(eventsCalls).toBe(eventsCallsAfterResyncFail);
+    assertCountInvariants(result.current.snapshot);
+    unmount();
+  });
+
+  it("keeps true sequence gaps buffered when catch-up fails instead of applying out of order", async () => {
+    const initialSnapshot = clone(LIVE_VIEW_FIXTURES.snapshotRunning);
+    initialSnapshot.cursor = "8";
+    const targetTrialKey = "address-change__t1";
+
+    let eventsCalls = 0;
+    axios.get.mockImplementation((url) => {
+      if (url === liveRunSnapshotPath(executionId)) {
+        return Promise.resolve({ data: initialSnapshot });
+      }
+      if (url === liveRunEventsPath(executionId)) {
+        eventsCalls += 1;
+        if (eventsCalls === 1) {
+          return Promise.resolve({
+            data: {
+              events: [
+                {
+                  seq: 9,
+                  type: LIVE_VIEW_EVENT_TYPE.HEARTBEAT,
+                  at: "2026-12-04T10:15:30.000Z",
+                  scenario_key: null,
+                  payload: {},
+                },
+              ],
+              cursor: "9",
+              has_more: false,
+            },
+          });
+        }
+        return Promise.reject(
+          Object.assign(new Error("Network Error"), { code: "ERR_NETWORK" }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    const queryClient = createQueryClient();
+    const { result, unmount } = renderHook(() => useLiveRun(executionId), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await waitFor(() => {
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.emitOpen();
+    });
+    await waitFor(() => {
+      expect(eventsCalls).toBe(1);
+    });
+
+    // Deliver seq=11 with seq=10 missing; catch-up fails, so seq=11 must stay buffered.
+    act(() => {
+      socket.emitMessage({
+        type: LIVE_WS_FRAME_TYPE.EVENT,
+        seq: 11,
+        event: {
+          seq: 11,
+          type: LIVE_VIEW_EVENT_TYPE.SCENARIO_GRADING,
+          at: "2026-12-04T10:15:35.000Z",
+          scenario_key: targetTrialKey,
+          payload: { scenario_key: targetTrialKey },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(eventsCalls).toBe(2);
+    });
+    const target = result.current.trials.find(
+      (trial) => trial.scenario_key === targetTrialKey,
+    );
+    expect(target.state).toBe(LIVE_TRIAL_STATE.QUEUED);
+    unmount();
+  });
 });
