@@ -17,6 +17,7 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
+from simulate.utils import recording_visibility
 from tracer.serializers.observation_span import (
     ObservationSpanDetailResponseSerializer,
     SpanReferenceQuerySerializer,
@@ -254,6 +255,16 @@ def public_get(monkeypatch, query, reader, *, allowed=True):
     monkeypatch.setattr(views.Project, "no_workspace_objects", manager)
     service = MagicMock(return_value=reader)
     monkeypatch.setattr(views, "V2AnalyticsQueryService", service)
+    # The other spans of the span's trace, read for their simulation call
+    # links: none here.
+    monkeypatch.setattr(views, "trace_spans_for_run", lambda *_args, **_kwargs: [])
+    # A voice span's provider call id is looked up in Postgres for the
+    # simulation calls it names: none here, as no ORM row exists.
+    monkeypatch.setattr(
+        recording_visibility,
+        "resolve_provider_call_ids",
+        lambda *_args, **_kwargs: {},
+    )
     monkeypatch.setattr(
         views.CustomEvalConfig.no_workspace_objects,
         "filter",

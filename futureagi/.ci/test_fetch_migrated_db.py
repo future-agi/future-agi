@@ -1,11 +1,13 @@
-"""Shards may restore only a dump whose dev push job checked and saved it."""
+"""Shards may restore only a dump whose trusted run's job checked and saved it."""
 
+import ast
 import contextlib
 import hashlib
 import io
 import itertools
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -119,7 +121,7 @@ def artifact(artifact_id, run_id, raw, day, **overrides):
 
 
 class EligibleRunTest(unittest.TestCase):
-    def test_a_dev_push_of_this_repository_whose_dump_job_succeeded(self):
+    def test_a_push_or_pull_request_of_this_repository_whose_dump_job_succeeded(self):
         good = {
             "jobs": [job(1, "changes"), job(1)],
             "producer": BACKEND,
@@ -127,16 +129,22 @@ class EligibleRunTest(unittest.TestCase):
         }
         self.assertTrue(fetcher.eligible(run_row(1), "owner/repo", **good))
         # The run's own outcome is not read: still going, or red elsewhere.
+        # A pull request whose head is this repository, on any branch, too.
         for change in (
             {"status": "in_progress", "conclusion": None},
             {"status": "completed", "conclusion": "failure"},
+            {"event": "pull_request", "head_branch": "feature"},
+            {"head_branch": "main"},
         ):
             run = run_row(1, **change)
             self.assertTrue(fetcher.eligible(run, "owner/repo", **good), change)
+        # A merge group can hold a fork's pull request yet names this
+        # repository as its head: never trusted, whatever its workflow.
         for change in (
-            {"event": "pull_request"},
+            {"event": "merge_group"},
+            {"event": "merge_group", "path": ".github/workflows/backend-queue-ci.yml"},
             {"event": "workflow_dispatch"},
-            {"head_branch": "main"},
+            {"event": "pull_request", "head_repository": {"full_name": "fork/repo"}},
             {"path": ".github/workflows/other.yml"},
             {"head_repository": {"full_name": "fork/repo"}},
             {"head_repository": None},
@@ -153,31 +161,42 @@ class EligibleRunTest(unittest.TestCase):
         good = {"jobs": [job(1)], "producer": BACKEND, "artifact": SAVED}
         self.assertEqual(fetcher.rejected(run_row(1), "owner/repo", **good), [])
         fork = "fork or other repository"
+        event = "not a push or pull request"
         for change, reasons in (
-            ({"event": "pull_request"}, ["not a push"]),
-            ({"event": "workflow_dispatch"}, ["not a push"]),
-            ({"head_branch": "main"}, ["not dev"]),
+            ({"event": "merge_group"}, [event]),
+            ({"event": "workflow_dispatch"}, [event]),
             ({"path": ".github/workflows/other.yml"}, ["other workflow"]),
             ({"head_repository": {"full_name": "fork/repo"}}, [fork]),
             ({"head_repository": None}, [fork]),
             ({"repository": {"full_name": "other/repo"}}, ["other repository"]),
             (
-                {"event": "pull_request", "head_branch": "main", "conclusion": None},
-                ["not a push", "not dev"],
+                {"event": "merge_group", "head_repository": None, "conclusion": None},
+                [event, fork],
             ),
         ):
             run = run_row(1, **change)
             with self.subTest(change=change):
                 self.assertEqual(fetcher.rejected(run, "owner/repo", **good), reasons)
                 self.assertFalse(fetcher.eligible(run, "owner/repo", **good))
-        # Another workflow's dumps: the same rule, with its own path and job.
+        # Another workflow's dumps: its own path and job, and dev pushes only.
         good = {"jobs": [job(1, E2E_JOB)], "producer": STANDALONE, "artifact": SAVED}
         run = run_row(1, path=E2E)
         self.assertEqual(fetcher.rejected(run, "owner/repo", E2E, **good), [])
-        self.assertEqual(
-            fetcher.rejected(run_row(1), "owner/repo", E2E, **good),
-            ["other workflow"],
-        )
+        for change, reasons in (
+            ({"path": fetcher.WORKFLOW}, ["other workflow"]),
+            ({"event": "pull_request"}, ["not a push"]),
+            ({"head_branch": "main"}, ["not dev"]),
+            (
+                {"event": "pull_request", "head_branch": "main", "conclusion": None},
+                ["not a push", "not dev"],
+            ),
+        ):
+            run = run_row(1, **{"path": E2E, **change})
+            with self.subTest(workflow=E2E, change=change):
+                self.assertEqual(
+                    fetcher.rejected(run, "owner/repo", E2E, **good), reasons
+                )
+                self.assertFalse(fetcher.eligible(run, "owner/repo", E2E, **good))
 
     def test_each_refusal_by_the_dump_job_is_a_fixed_token(self):
         unreadable = "producer jobs unreadable"
@@ -251,12 +270,12 @@ class EligibleRunTest(unittest.TestCase):
         # eligible() accepts exactly the runs rejected() has no reason for, so
         # the two cannot drift.
         for workflow, producer, name, accepted in (
-            (fetcher.WORKFLOW, BACKEND, DUMP_JOB, 12),
+            (fetcher.WORKFLOW, BACKEND, DUMP_JOB, 48),
             (E2E, STANDALONE, E2E_JOB, 12),
             (E2E, None, E2E_JOB, 0),
         ):
             variants = {
-                "event": ["push", "pull_request", None],
+                "event": ["push", "pull_request", "merge_group", None],
                 "head_branch": ["dev", "main"],
                 "status": ["completed", "in_progress"],
                 "conclusion": ["success", "failure", None],
@@ -300,9 +319,11 @@ class EligibleRunTest(unittest.TestCase):
                         ok,
                         fetcher.rejected(run, "owner/repo", workflow, **kw) == [],
                     )
-            # Not a vacuous match: a dev push of this repository and workflow,
-            # any run status or conclusion, either list with one good dump job,
-            # and only the dump saved while that job ran.
+            # Not a vacuous match: a trusted run of this repository and
+            # workflow (the backend's pushes and pull requests on either
+            # branch, E2E's dev pushes), any run status or conclusion, either
+            # list with one good dump job, and only the dump saved while that
+            # job ran.
             self.assertEqual(count, accepted, workflow)
 
 
@@ -470,7 +491,7 @@ class AnotherWorkflowTest(unittest.TestCase):
         )
         recipe, source = fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
         self.assertEqual(recipe, E2E_NAME + "-pg160004")
-        self.assertIn("dev run `301`", source)
+        self.assertIn("run `301`", source)
 
     def test_a_stack_whose_shard_3_failed_or_never_expanded_is_refused(self):
         failed = job(301, E2E_JOB, "completed", "failure")
@@ -492,6 +513,31 @@ class AnotherWorkflowTest(unittest.TestCase):
                     caught.exception.summary,
                 )
                 self.assertFalse(self.target.exists())
+
+    def test_another_branch_is_dropped_before_any_lookup(self):
+        # E2E trusts dev pushes only: a branch's dump costs no run lookup.
+        raw = record()
+        branch = {
+            "id": 301,
+            "head_branch": "feature",
+            "repository_id": 7,
+            "head_repository_id": 7,
+        }
+        listing = f"{API}/artifacts?name={E2E_NAME}&per_page=100"
+        calls = []
+
+        def api(endpoint):
+            calls.append(endpoint)
+            found = {**artifact(31, 301, raw, 3, workflow_run=branch), "name": E2E_NAME}
+            return json.dumps({"artifacts": [found]}).encode()
+
+        self.enterContext(mock.patch.object(fetcher, "api", api))
+        with self.assertRaises(fetcher.MissError) as caught:
+            fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
+        self.assertEqual(calls, [listing])
+        self.assertIn(
+            "| 31 | 301 | - | other | - | - | not dev |", caught.exception.summary
+        )
 
     def test_a_run_of_any_other_workflow_is_not_eligible(self):
         good = {"jobs": [job(1, E2E_JOB)], "producer": STANDALONE, "artifact": SAVED}
@@ -564,7 +610,7 @@ class FetchTest(unittest.TestCase):
         self.enterContext(mock.patch.object(fetcher, "api", api))
         return calls
 
-    def test_the_newest_eligible_dev_push_wins_over_newer_forks_and_failures(self):
+    def test_the_newest_eligible_run_wins_over_newer_merge_groups_and_failures(self):
         good, newer = record(), record(**{"dump.sql.gz": b"newer"})
         calls = self.serve(
             {
@@ -576,7 +622,11 @@ class FetchTest(unittest.TestCase):
                         artifact(11, 101, newer, 2),
                     ]
                 },
-                f"{API}/runs/102": run_row(102, event="pull_request"),
+                f"{API}/runs/102": run_row(
+                    102,
+                    event="merge_group",
+                    path=".github/workflows/backend-queue-ci.yml",
+                ),
                 f"{API}/runs/101": run_row(101, conclusion="failure"),
                 jobs_at(101): jobs_reply(job(101, conclusion="failure")),
                 f"{API}/runs/100": run_row(100),
@@ -586,26 +636,21 @@ class FetchTest(unittest.TestCase):
         )
         recipe, source = fetcher.fetch(self.target)
         self.assertEqual(recipe, RECIPE)
-        self.assertIn("dev run `100`", source)
+        self.assertIn("run `100`", source)
         self.assertEqual((self.target / "dump.sql.gz").read_bytes(), b"dump")
         self.assertNotIn(f"{API}/runs/103", calls)
         self.assertNotIn(f"{API}/artifacts/12/zip", calls)
-        # A pull request's jobs are never read.
+        # A merge group's jobs are never read.
         self.assertNotIn(jobs_at(102), calls)
 
-    def test_other_names_forks_and_other_branches_are_dropped_before_any_lookup(self):
+    def test_other_names_and_forks_are_dropped_before_any_lookup(self):
         good = record()
+        # A fork's branch can be called dev: only the repository ids count.
         fork = {
             "id": 109,
             "head_branch": "dev",
             "repository_id": 7,
             "head_repository_id": 8,
-        }
-        branch = {
-            "id": 108,
-            "head_branch": "feature",
-            "repository_id": 7,
-            "head_repository_id": 7,
         }
         crowd = [
             artifact(20 + i, 200 + i, good, 10 + i, workflow_run=fork)
@@ -616,7 +661,6 @@ class FetchTest(unittest.TestCase):
                 LISTING: {
                     "artifacts": [
                         *crowd,
-                        artifact(19, 108, good, 9, workflow_run=branch),
                         artifact(18, 107, good, 8, name=NAME + "0"),
                         artifact(10, 100, good, 1),
                     ]
@@ -635,6 +679,40 @@ class FetchTest(unittest.TestCase):
                 f"{API}/runs/100/jobs?filter=latest&per_page=100&page=1",
                 f"{API}/artifacts/10/zip",
             ],
+        )
+
+    def test_a_pull_request_of_this_repository_saves_a_dump_any_later_run_uses(self):
+        # A pull request's dump, on its own branch, is newer than the last
+        # dev push's: it is used, and no older one is looked up.
+        good, older = record(), record(**{"dump.sql.gz": b"older"})
+        branch = {
+            "id": 108,
+            "head_branch": "feature",
+            "repository_id": 7,
+            "head_repository_id": 7,
+        }
+        calls = self.serve(
+            {
+                LISTING: {
+                    "artifacts": [
+                        artifact(19, 108, good, 9, workflow_run=branch),
+                        artifact(10, 100, older, 1),
+                    ]
+                },
+                f"{API}/runs/108": run_row(
+                    108, event="pull_request", head_branch="feature"
+                ),
+                jobs_at(108): done(108),
+                f"{API}/artifacts/19/zip": good,
+            }
+        )
+        recipe, source = fetcher.fetch(self.target)
+        self.assertEqual(recipe, RECIPE)
+        self.assertIn("run `108`", source)
+        self.assertEqual((self.target / "dump.sql.gz").read_bytes(), b"dump")
+        self.assertEqual(
+            calls,
+            [LISTING, f"{API}/runs/108", jobs_at(108), f"{API}/artifacts/19/zip"],
         )
 
     def test_only_the_newest_candidates_are_looked_up_and_size_is_capped(self):
@@ -693,7 +771,7 @@ class FetchTest(unittest.TestCase):
         )
         recipe, source = fetcher.fetch(self.target)
         self.assertEqual(recipe, RECIPE)
-        self.assertIn("dev run `100`", source)
+        self.assertIn("run `100`", source)
         self.assertEqual(
             calls,
             [LISTING, f"{API}/runs/100", jobs_at(100), f"{API}/artifacts/10/zip"],
@@ -798,7 +876,7 @@ class FetchTest(unittest.TestCase):
         )
         recipe, source = fetcher.fetch(self.target)
         self.assertEqual(recipe, RECIPE)
-        self.assertIn("dev run `100`", source)
+        self.assertIn("run `100`", source)
         self.assertNotIn(f"{API}/artifacts/11/zip", calls)
 
     def test_a_rerun_dump_job_does_not_vouch_for_an_earlier_attempts_dump(self):
@@ -902,7 +980,9 @@ class FetchTest(unittest.TestCase):
         self.serve(
             {
                 LISTING: {"artifacts": [artifact(12, 102, record(), 3)]},
-                f"{API}/runs/102": run_row(102, head_branch="feature"),
+                f"{API}/runs/102": run_row(
+                    102, head_repository={"full_name": "fork/repo"}
+                ),
             }
         )
         out = io.StringIO()
@@ -930,7 +1010,8 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(
             summary.read_text(),
             f"### Database dump: no artifact for `{NAME}`\n\n"
-            "No `.github/workflows/backend-ci.yml` dev push has saved a dump under"
+            "No `.github/workflows/backend-ci.yml` push or pull request has saved a"
+            " dump under"
             " these migrate inputs, or it was deleted. Shards migrate from zero.\n\n",
         )
         self.assertFalse(self.target.exists())
@@ -1000,7 +1081,8 @@ class FetchTest(unittest.TestCase):
             f"### Database dump: none eligible for `{NAME}`\n"
             "\n"
             "5 candidate artifacts under these migrate inputs; none from a"
-            " `.github/workflows/backend-ci.yml` dev push of this repository whose"
+            " `.github/workflows/backend-ci.yml` push or pull request of this"
+            " repository whose"
             " dump job succeeded. Shards migrate from zero.\n"
             "2 more under this key were not listed: only the first page is read.\n"
             "\n"
@@ -1011,7 +1093,7 @@ class FetchTest(unittest.TestCase):
             "| 11 | 101 | push | dev | completed | failure"
             " | producer job not successful |\n"
             "| 10 | 100 | workflow_dispatch | dev | completed | success"
-            " | not a push, other repository |\n"
+            " | not a push or pull request, other repository |\n"
             "| 9 | 99 | - | dev | - | - | fork or other repository |\n"
             "| 8 | 98 | - | dev | - | - | expired |\n"
             "\n",
@@ -1052,11 +1134,11 @@ class FetchTest(unittest.TestCase):
             self.assertNotIn("<b>", text)
         self.assertEqual(out.count("\n"), 1)
         self.assertIn(
-            "| 10 | 100 | other | other | other | other | not a push, not dev |",
+            "| 10 | 100 | other | other | other | other | not a push or pull request |",
             report,
         )
         self.assertIn(
-            "| 9 | 99 | - | other | - | - | not dev, fork or other repository |",
+            "| 9 | 99 | - | other | - | - | fork or other repository |",
             report,
         )
 
@@ -1116,7 +1198,8 @@ class FetchTest(unittest.TestCase):
             f"### Database dump: none eligible for `{NAME}`\n"
             "\n"
             "4 candidate artifacts under these migrate inputs; none from a"
-            " `.github/workflows/backend-ci.yml` dev push of this repository whose"
+            " `.github/workflows/backend-ci.yml` push or pull request of this"
+            " repository whose"
             " dump job succeeded. Shards migrate from zero.\n"
             "\n"
             "| artifact | run | event | branch | status | conclusion"
@@ -1166,12 +1249,14 @@ class FetchTest(unittest.TestCase):
             summary.read_text(),
             "earlier\n"
             f"### Database dump: no artifact for `{NAME}`\n\n"
-            "No `.github/workflows/backend-ci.yml` dev push has saved a dump under"
+            "No `.github/workflows/backend-ci.yml` push or pull request has saved a"
+            " dump under"
             " these migrate inputs, or it was deleted. Shards migrate from zero.\n\n"
             f"### Database dump: none eligible for `{NAME}`\n"
             "\n"
             "1 candidate artifact under these migrate inputs; none from a"
-            " `.github/workflows/backend-ci.yml` dev push of this repository whose"
+            " `.github/workflows/backend-ci.yml` push or pull request of this"
+            " repository whose"
             " dump job succeeded. Shards migrate from zero.\n"
             "\n"
             "| artifact | run | event | branch | status | conclusion"
@@ -1215,7 +1300,7 @@ class FetchTest(unittest.TestCase):
         summary = self.summary_file()
         code, out = self.main()
         self.assertEqual(code, 0, out)
-        self.assertIn("Saved database dump from dev run `100`", out)
+        self.assertIn("Saved database dump from run `100`", out)
         self.assertFalse(summary.exists())
 
         def api(endpoint):
@@ -1235,6 +1320,381 @@ class FetchTest(unittest.TestCase):
             self.assertEqual(fetcher.main(self.target), 1)
         self.assertIn("CalledProcessError", out.getvalue())
         self.assertNotIn("secret", out.getvalue())
+
+
+class AncestorTest(unittest.TestCase):
+    """A miss may migrate forward only from an ancestor it only adds migrations to."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.tool = fetcher._key_tool()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "ci@example.invalid")
+        self.git("config", "user.name", "ci")
+
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def commit(self, files, delete=()):
+        for path, text in files.items():
+            target = self.repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        for path in delete:
+            (self.repo / path).unlink()
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+        return self.git("rev-parse", "HEAD")
+
+    def walk(self, base):
+        return fetcher.ancestor_names(self.repo, base, self.tool)
+
+    def names(self, base):
+        return self.walk(base)[0]
+
+    def name_at(self, rev):
+        return fetcher.entries_name(
+            fetcher.key_entries(self.repo, rev, self.tool), self.tool
+        )
+
+    def test_the_name_is_the_one_the_dump_tool_saves_under(self):
+        tool = self.tool
+        self.assertEqual(
+            fetcher.entries_name(fetcher.key_entries(ROOT, "HEAD", tool), tool),
+            tool.inputs_key(ROOT),
+        )
+
+    def test_only_added_migrations_qualify_and_the_walk_stops_at_any_other_change(self):
+        one = self.commit(
+            {
+                "futureagi/app/migrations/0001_a.py": "1",
+                "futureagi/uv.lock": "lock",
+                "futureagi/app/views.py": "v",
+            }
+        )
+        two = self.commit({"futureagi/app/migrations/0002_b.py": "2"})
+        # Not a migrate input: same key, so not a second candidate.
+        three = self.commit({"futureagi/app/views.py": "v2"})
+        self.commit({"futureagi/app/migrations/0003_c.py": "3"})
+        # HEAD adds 0003 to two's (and three's) inputs, 0002 and 0003 to one's.
+        self.assertEqual(
+            self.names(three), [(three, self.name_at(three)), (one, self.name_at(one))]
+        )
+        self.assertEqual(self.name_at(two), self.name_at(three))
+        # A changed lock, an edited or a deleted migration: none qualifies,
+        # and nothing older is looked at.
+        for change in (
+            {"files": {"futureagi/uv.lock": "lock2"}},
+            {"files": {"futureagi/app/migrations/0002_b.py": "2 edited"}},
+            {"delete": ["futureagi/app/migrations/0001_a.py"]},
+        ):
+            with self.subTest(change=change):
+                base = self.git("rev-parse", "HEAD")
+                self.commit(change.get("files", {}), change.get("delete", ()))
+                self.assertEqual(self.names(base), [])
+                self.git("reset", "-q", "--hard", base)
+        # A new settings file is not a migration either.
+        base = self.git("rev-parse", "HEAD")
+        self.commit({"futureagi/tfc/settings/extra.py": "x"})
+        self.assertEqual(
+            self.walk(base),
+            (
+                [],
+                f"stopped at commit {base[:12]}: futureagi/tfc/settings/extra.py"
+                " is added outside a migrations folder",
+            ),
+        )
+
+    # A small settings package shaped like the real one: tfc.settings.test
+    # sets the environment, star-imports the settings and builds its own
+    # database; the settings publish the runtime table with globals().update.
+    PACKAGE = {
+        "futureagi/tfc/settings/__init__.py": "# Settings\n",
+        "futureagi/tfc/settings/runtime_setting_specs.py": (
+            'SPECS = {"PG_CONNECT_TIMEOUT_SECONDS": 5}\n'
+        ),
+        "futureagi/tfc/settings/settings.py": (
+            "import os\n"
+            "\n"
+            "from tfc.settings.runtime_setting_specs import SPECS as _specs\n"
+            "\n"
+            "_runtime = dict(_specs)\n"
+            "globals().update(_runtime)\n"
+            "DEBUG = False\n"
+            'INSTALLED_APPS = ["accounts"]\n'
+            "MIGRATION_MODULES = {}\n"
+            'DATABASES = {"default": {"HOST": os.getenv("PG_HOST", "pg"), "NAME": "tfc"}}\n'
+            "CACHE_TIMEOUT = 30\n"
+            'EXTRA_APPS = ["extra"]\n'
+        ),
+        "futureagi/tfc/settings/xdist_isolation.py": (
+            "import os\n"
+            "\n"
+            "\n"
+            "def isolate_xdist_worker():\n"
+            '    os.environ.setdefault("PG_DB", "test")\n'
+            "\n"
+            "\n"
+            "def other():\n"
+            "    return 1\n"
+        ),
+        "futureagi/tfc/settings/test.py": (
+            "import os\n"
+            "\n"
+            'os.environ.setdefault("EE_LICENSE_KEY", "test")\n'
+            "from .xdist_isolation import isolate_xdist_worker\n"
+            "\n"
+            "isolate_xdist_worker()\n"
+            "from .settings import *  # noqa: F403\n"
+            "from .settings import INSTALLED_APPS\n"
+            "\n"
+            'DATABASES = {"default": {"NAME": os.environ.get("PG_DB", "test")}}\n'
+            # EXTRA_APPS is handed to a call: read through the star import,
+            # not an alias of the apps.
+            'INSTALLED_APPS = [app for app in INSTALLED_APPS if "debug" not in app]\n'
+            "INSTALLED_APPS += list(EXTRA_APPS)\n"
+        ),
+        "futureagi/accounts/migrations/0001_initial.py": "1",
+        "futureagi/uv.lock": "lock",
+        "futureagi/conftest.py": "conftest",
+        "futureagi/pytest.ini": "[pytest]\nDJANGO_SETTINGS_MODULE = tfc.settings.test\n",
+    }
+
+    def change(self, path, old, new):
+        text = (self.repo / path).read_text()
+        self.assertIn(old, text)
+        return {path: text.replace(old, new, 1)}
+
+    def test_a_settings_change_that_builds_no_schema_setting_finds_an_ancestor(self):
+        settings = "futureagi/tfc/settings/settings.py"
+        changes = {
+            "another setting": (settings, "CACHE_TIMEOUT = 30", "CACHE_TIMEOUT = 60"),
+            "a new setting": (settings, "DEBUG = False", "DEBUG = False\nNEW = 1"),
+            "a comment": (settings, "DEBUG = False", "# Debug.\nDEBUG = False"),
+            "a def the test settings never call": (
+                "futureagi/tfc/settings/xdist_isolation.py",
+                "return 1",
+                "return 2",
+            ),
+        }
+        start = self.commit(self.PACKAGE)
+        for what, (path, old, new) in changes.items():
+            with self.subTest(what):
+                files = self.change(path, old, new)
+                # With a migration too: the forward migrate applies it.
+                files["futureagi/accounts/migrations/0002_a.py"] = "2"
+                self.commit(files)
+                self.assertEqual(self.names(start), [(start, self.name_at(start))])
+                self.git("reset", "-q", "--hard", start)
+
+    def test_a_change_that_may_build_another_schema_still_migrates_from_zero(self):
+        settings = "futureagi/tfc/settings/settings.py"
+        specs = "futureagi/tfc/settings/runtime_setting_specs.py"
+        test = "futureagi/tfc/settings/test.py"
+        builds = "changes what builds the settings migrate reads"
+        changes = {
+            "an installed app": (
+                settings,
+                '["accounts"]',
+                '["accounts", "x"]',
+                f"settings.py {builds}",
+            ),
+            "the migration modules": (
+                settings,
+                "MIGRATION_MODULES = {}",
+                'MIGRATION_MODULES = {"accounts": None}',
+                f"settings.py {builds}",
+            ),
+            "the database": (
+                settings,
+                '"NAME": "tfc"',
+                '"NAME": "other"',
+                f"settings.py {builds}",
+            ),
+            # Read by the test settings only through the star import.
+            "a name the test settings read from the settings": (
+                settings,
+                'EXTRA_APPS = ["extra"]',
+                'EXTRA_APPS = ["extra", "x"]',
+                f"settings.py {builds}",
+            ),
+            "what the test settings run before the settings": (
+                "futureagi/tfc/settings/xdist_isolation.py",
+                '"PG_DB", "test"',
+                '"PG_DB", "other"',
+                f"xdist_isolation.py {builds}",
+            ),
+            "the package's __init__.py": (
+                "futureagi/tfc/settings/__init__.py",
+                "# Settings\n",
+                "X = 1\n",
+                f"__init__.py {builds}",
+            ),
+            # globals().update can bind any name, a schema setting included,
+            # so all that builds the runtime table is read; no static bound
+            # on its keys is attempted.
+            "a connect timeout in the runtime table": (
+                specs,
+                '"PG_CONNECT_TIMEOUT_SECONDS": 5',
+                '"PG_CONNECT_TIMEOUT_SECONDS": 10',
+                f"runtime_setting_specs.py {builds}",
+            ),
+            # The migrate's own settings module counts whole: a comment too.
+            "the test settings": (test, "import os\n", "import os  # env\n", "test.py"),
+            "a value the test settings set in the environment": (
+                test,
+                '"EE_LICENSE_KEY", "test"',
+                '"EE_LICENSE_KEY", ""',
+                "test.py",
+            ),
+            "the lock": ("futureagi/uv.lock", "lock", "lock2", "uv.lock is changed"),
+            "conftest.py": (
+                "futureagi/conftest.py",
+                "conftest",
+                "conftest2",
+                "conftest.py is changed",
+            ),
+            "pytest.ini": (
+                "futureagi/pytest.ini",
+                "tfc.settings.test",
+                "tfc.settings.settings",
+                "pytest.ini is changed",
+            ),
+        }
+        start = self.commit(self.PACKAGE)
+        for what, (path, old, new, why) in changes.items():
+            with self.subTest(what):
+                self.commit(self.change(path, old, new))
+                found, said = self.walk(start)
+                self.assertEqual(found, [])
+                self.assertIn(why, said)
+                self.git("reset", "-q", "--hard", start)
+
+    def test_the_real_test_settings_keep_most_settings_changes_out(self):
+        # tfc.settings.test star-imports the settings: read as all of it,
+        # every settings change would migrate from zero again. Read from the
+        # committed files.
+        settings = fetcher._load("schema_settings")
+        package = ROOT / "futureagi/tfc/settings"
+        part, imports, reads = settings.settings_slice(
+            (package / "test.py").read_bytes(),
+            settings.SCHEMA_SETTINGS,
+            whole=True,
+        )
+        self.assertNotIn(settings.ALL, imports.values())
+        # What test.py only reads from the settings: its bindings count.
+        self.assertLessEqual({"CLICKHOUSE", "os"}, reads["settings"])
+        source = (package / "settings.py").read_bytes()
+        part, imports, _reads = settings.settings_slice(
+            source, frozenset(imports["settings"]), read=frozenset(reads["settings"])
+        )
+        dumps = "\n".join(part)
+        for name in ("INSTALLED_APPS", "DATABASES", "AUTH_USER_MODEL"):
+            self.assertIn(f"id='{name}'", dumps)
+        self.assertLess(len(part), len(ast.parse(source).body) / 5)
+        # globals().update(...) keeps the whole runtime table in the part.
+        self.assertIn("RUNTIME_NUMERIC_SETTING_SPECS", imports["runtime_setting_specs"])
+
+    def test_the_backend_migrate_runs_under_the_test_settings(self):
+        ini = (ROOT / "futureagi/pytest.ini").read_text()
+        self.assertIn(
+            f"DJANGO_SETTINGS_MODULE = tfc.settings.{fetcher.MIGRATE_SETTINGS}\n", ini
+        )
+        self.assertIn(fetcher.MIGRATE_SETTINGS, fetcher.WHOLE_SETTINGS)
+        workflow = (ROOT / fetcher.WORKFLOW).read_text()
+        # Neither the workflow's own env nor the plan job's names another one.
+        self.assertNotIn("DJANGO_SETTINGS_MODULE", workflow.split("\njobs:\n", 1)[0])
+        plan = workflow.split("\n  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
+        self.assertNotIn("DJANGO_SETTINGS_MODULE", plan)
+        actions = ROOT / ".github/actions/backend-test-packages"
+        seed = (actions / "database/seed.sh").read_text()
+        self.assertIn("uv run pytest .ci/migrated_db.py", seed)
+        for path in actions.rglob("*"):
+            if path.is_file():
+                with self.subTest(path.name):
+                    self.assertNotIn("DJANGO_SETTINGS_MODULE", path.read_text())
+
+    def test_no_more_keys_than_the_fetch_tries(self):
+        start = self.commit({"futureagi/accounts/migrations/0001_initial.py": "1"})
+        for number in range(2, fetcher.ANCESTOR_KEYS + 3):
+            start = self.commit(
+                {f"futureagi/accounts/migrations/{number:04}_a.py": "a"}
+            )
+        self.commit({"futureagi/accounts/migrations/0099_a.py": "a"})
+        found, why = self.walk(start)
+        self.assertEqual(len(found), fetcher.ANCESTOR_KEYS)
+        self.assertEqual(why, f"the newest {fetcher.ANCESTOR_KEYS} only")
+
+    def test_a_commit_it_cannot_read_ends_the_walk_and_keeps_the_newer_keys(self):
+        first = self.commit({"futureagi/accounts/migrations/0001_initial.py": "1"})
+        second = self.commit({"futureagi/accounts/migrations/0002_a.py": "2"})
+        self.commit({"futureagi/accounts/migrations/0003_a.py": "3"})
+        read = fetcher.key_entries
+
+        def key_entries(root, rev, tool):
+            if rev == first:
+                raise subprocess.TimeoutExpired("git", 120)
+            return read(root, rev, tool)
+
+        with mock.patch.object(fetcher, "key_entries", side_effect=key_entries):
+            found, why = self.walk(second)
+        self.assertEqual(found, [(second, self.name_at(second))])
+        self.assertEqual(why, f"could not read commit {first[:12]} (TimeoutExpired)")
+
+    def test_the_newest_saved_ancestor_is_fetched_and_misses_are_skipped(self):
+        names = [("c3", "name-3"), ("c2", "name-2"), ("c1", "name-1"), ("c0", "name-0")]
+        tried = []
+
+        def fetch(destination, name):
+            tried.append(name)
+            if name == "name-3":
+                raise fetcher.MissError("no dump", "")
+            destination.mkdir()
+            return name + "-runtime", "run `1`"
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(fetcher, "ancestor_names", return_value=(names, "x")),
+            mock.patch.object(fetcher, "fetch", side_effect=fetch),
+        ):
+            recipe, source = fetcher.fetch_ancestor(Path(tmp) / "base", "c3", self.repo)
+        self.assertEqual(recipe, "name-2-runtime")
+        self.assertIn("commit `c2`", source)
+        self.assertEqual(tried, ["name-3", "name-2"])
+
+    def test_every_key_missed_migrates_from_zero_and_says_why_the_walk_stopped(self):
+        names = [(f"c{i}", f"name-{i}") for i in range(2)]
+        why = "stopped at commit c9: futureagi/uv.lock is changed or deleted"
+        with (
+            mock.patch.object(fetcher, "ancestor_names", return_value=(names, why)),
+            mock.patch.object(
+                fetcher, "fetch", side_effect=fetcher.MissError("no dump", "")
+            ) as fetch,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = fetcher.main_ancestor(Path(tmp) / "base", "c9")
+        self.assertEqual(code, 1)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(
+            out.getvalue(),
+            f"dump-fallback: no saved dump of an ancestor among 2 keys ({why});"
+            " migrating from zero\n",
+        )
+        # Any other error is a fallback too, never a failed plan.
+        with mock.patch.object(fetcher, "fetch_ancestor", side_effect=OSError("x")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(fetcher.cli(["dest", "--ancestor-of", "c9"]), 1)
+        self.assertIn("dump-fallback: OSError; migrating from zero", out.getvalue())
 
 
 if __name__ == "__main__":

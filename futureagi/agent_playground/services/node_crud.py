@@ -31,6 +31,7 @@ from agent_playground.models.prompt_template_node import PromptTemplateNode
 from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
+from agent_playground.utils.reference_locks import reference_versions
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.routers import primary_required
 
@@ -445,20 +446,10 @@ def _resolve_ref_graph_version(
 ) -> GraphVersion:
     organization_id = getattr(organization, "id", None)
     workspace_id = getattr(workspace, "id", None)
-
-    queryset = GraphVersion.no_workspace_objects.select_related("graph").filter(
-        id=ref_graph_version_id
-    )
-    accessible_graphs = Q(graph__is_template=True)
-    if organization_id:
-        accessible_graphs |= Q(graph__organization_id=organization_id)
-    queryset = queryset.filter(accessible_graphs)
-    if workspace_id:
-        queryset = queryset.filter(
-            Q(graph__is_template=True) | Q(graph__workspace_id=workspace_id)
-        )
-
-    ref_version = queryset.get()
+    accessible = reference_versions(organization_id, workspace_id)
+    if not accessible.filter(pk=owner_version.pk, graph__is_template=False).exists():
+        raise GraphVersion.DoesNotExist
+    ref_version = accessible.select_related("graph").get(pk=ref_graph_version_id)
     ref_graph = ref_version.graph
 
     if ref_version.status not in (

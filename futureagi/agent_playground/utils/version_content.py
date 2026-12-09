@@ -29,6 +29,7 @@ from agent_playground.services.node_crud import (
     _resolve_or_create_pt_ptv,
     lock_prompt_templates,
 )
+from agent_playground.utils.reference_locks import reference_versions
 from tfc.routers import primary_required
 
 logger = structlog.get_logger(__name__)
@@ -347,12 +348,16 @@ def _resolve_node_template(node_template_id: str | None) -> NodeTemplate | None:
         raise ValidationError(f"Node template '{node_template_id}' not found")
 
 
-def _resolve_ref_graph_version(ref_graph_version_id: str | None) -> GraphVersion | None:
+def _resolve_ref_graph_version(
+    owner, ref_graph_version_id: str | None
+) -> GraphVersion | None:
     """Fetch a GraphVersion by ID, raising ValidationError if not found."""
     if not ref_graph_version_id:
         return None
     try:
-        return GraphVersion.no_workspace_objects.get(id=ref_graph_version_id)
+        return reference_versions(owner.organization_id, owner.workspace_id).get(
+            pk=ref_graph_version_id
+        )
     except GraphVersion.DoesNotExist:
         raise ValidationError(
             f"Referenced graph version '{ref_graph_version_id}' not found"
@@ -385,7 +390,7 @@ def create_node(
 def _build_node(version: GraphVersion, node_data: dict[str, Any]) -> Node:
     node_template = _resolve_node_template(node_data.get("node_template_id"))
     ref_graph_version = _resolve_ref_graph_version(
-        node_data.get("ref_graph_version_id")
+        version.graph, node_data.get("ref_graph_version_id")
     )
 
     return Node(
@@ -400,12 +405,16 @@ def _build_node(version: GraphVersion, node_data: dict[str, Any]) -> Node:
     )
 
 
-def _resolve_ref_port(ref_port_id: str | None) -> Port | None:
+def _resolve_ref_port(node: Node, ref_port_id: str | None) -> Port | None:
     """Fetch a Port by ID for ref_port, raising ValidationError if not found."""
     if not ref_port_id:
         return None
     try:
-        return Port.no_workspace_objects.get(id=ref_port_id)
+        return Port.no_workspace_objects.using("default").get(
+            pk=ref_port_id,
+            node__graph_version_id=node.ref_graph_version_id,
+            node__deleted=False,
+        )
     except Port.DoesNotExist:
         raise ValidationError(f"Referenced port '{ref_port_id}' not found")
 
@@ -426,7 +435,7 @@ def create_port(
     Returns:
         The created Port instance.
     """
-    ref_port = _resolve_ref_port(port_data.get("ref_port_id"))
+    ref_port = _resolve_ref_port(node, port_data.get("ref_port_id"))
 
     port = Port(
         node=node,

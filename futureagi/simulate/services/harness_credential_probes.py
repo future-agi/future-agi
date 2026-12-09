@@ -29,7 +29,13 @@ from agentcc.services.url_safety import (
     private_provider_urls_allowed,
 )
 from tfc.utils.lazy_extras import load_extra
-from tfc.utils.ssrf_guard import SsrfBlocked, assert_url_host_public, safe_fetch
+from tfc.utils.ssrf_guard import (
+    BodyTooLarge,
+    HostNotResolved,
+    SsrfBlocked,
+    assert_url_host_public,
+    safe_fetch,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -89,6 +95,9 @@ class ProviderProbe:
     # probe (e.g. a restricted key can get 403 on GET /models while chat completions still works,
     # whereas 403 on the fallback chat call itself refuses the key).
     fallback_rejected_statuses: frozenset[int] | None = None
+    # The URL is on the agent's own server (its host checked as the URL is built):
+    # the request goes to the address checked as it connects, with no proxy.
+    own_server: bool = False
 
     def applies(self, values: Mapping[str, str]) -> bool:
         return all(str(values.get(alias) or "").strip() for alias in self.aliases)
@@ -108,6 +117,8 @@ class ProbeResult:
     rejected: bool = False
     # Not passed because the provider could not tell this key from a bad one, not because it refused it.
     unverified: bool = False
+    # Secret-safe closed-set reason code for failed checks (never carries raw values).
+    reason_code: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         result = {
@@ -125,6 +136,8 @@ class ProbeResult:
             result["rejected"] = True
         if self.unverified:
             result["unverified"] = True
+        if self.reason_code:
+            result["reason_code"] = self.reason_code
         return result
 
 
@@ -255,32 +268,46 @@ def _livekit_call(
     remaining = deadline - time.perf_counter()
     if remaining <= 0:
         raise requests.Timeout("the LiveKit check ran out of time")
-    response = requests.post(
-        f"{base}/twirp/livekit.{service}/{method}",
-        headers=dict(headers),
-        json=dict(body),
-        timeout=min(PROBE_TIMEOUT_SECONDS, remaining),
-        allow_redirects=False,
-        stream=True,
-    )
     try:
-        if 300 <= response.status_code < 400:
-            raise requests.HTTPError(
-                f"LiveKit redirected (HTTP {response.status_code})", response=response
-            )
-        response.raise_for_status()
-        content = (
-            response.raw.read(LIVEKIT_MAX_RESPONSE_BYTES + 1, decode_content=True)
-            or b""
+        # The connection goes to the address checked as it is made, with no proxy
+        # from the environment; a redirect comes back as it is, never followed,
+        # and only a 2xx body is read. The lookup, the connection and every read
+        # of the answer end by the deadline.
+        response = safe_fetch(
+            f"{base}/twirp/livekit.{service}/{method}",
+            method="POST",
+            timeout=min(PROBE_TIMEOUT_SECONDS, remaining),
+            total_timeout=remaining,
+            max_bytes=LIVEKIT_MAX_RESPONSE_BYTES,
+            headers=dict(headers),
+            body=json.dumps(dict(body)).encode(),
+            follow_redirects=False,
         )
-        if len(content) > LIVEKIT_MAX_RESPONSE_BYTES:
-            raise LiveKitUnreadable("the response is larger than 1 MiB")
-        listing = json.loads(content) if content else {}
-        if not isinstance(listing, dict):
-            raise LiveKitUnreadable("the response is not a JSON object")
-        return listing
-    finally:
-        response.close()
+    except BodyTooLarge:
+        raise LiveKitUnreadable("the response is larger than 1 MiB") from None
+    except TimeoutError:
+        raise requests.Timeout("the LiveKit check ran out of time") from None
+    except HostNotResolved as exc:
+        raise requests.ConnectionError(str(exc)) from None
+    except SsrfBlocked:
+        raise
+    except ValueError as exc:
+        # The connection or a read of the answer failed (``safe_fetch`` reports
+        # it so).
+        raise requests.ConnectionError(str(exc)) from None
+    if response.status_code >= 300:
+        # Callers read the status from the error, as from requests' own.
+        answered = requests.Response()
+        answered.status_code = response.status_code
+        what = "redirected" if response.status_code < 400 else "returned an error"
+        raise requests.HTTPError(
+            f"LiveKit {what} (HTTP {response.status_code})", response=answered
+        )
+    content = response.content
+    listing = json.loads(content) if content else {}
+    if not isinstance(listing, dict):
+        raise LiveKitUnreadable("the response is not a JSON object")
+    return listing
 
 
 def _livekit_token(livekit_api: Any, values: Mapping[str, str]) -> Any:
@@ -309,7 +336,10 @@ def _livekit(values: Mapping[str, str]) -> ProbeRequest:
 # model/speech vendors an agent commonly needs at runtime.
 PROVIDER_PROBES: dict[str, ProviderProbe] = {
     "livekit": ProviderProbe(
-        "LiveKit", ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"), _livekit
+        "LiveKit",
+        ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+        _livekit,
+        own_server=True,
     ),
     "vapi": ProviderProbe(
         "Vapi",
@@ -426,13 +456,20 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
 
 
 def _request(
-    method: str, url: str, *, base_name: str, timeout: float, **kwargs: Any
+    method: str,
+    url: str,
+    *,
+    base_name: str,
+    timeout: float,
+    own_server: bool = False,
+    **kwargs: Any,
 ) -> Any:
-    """Send one probe. A URL under a base the agent set (``base_name``) is resolved
-    again on the same rules and the connection goes to that checked address, the
-    host kept for TLS and ``Host``, never redirected. Without a base, the provider's
-    own URL is sent as is."""
-    if not base_name:
+    """Send one probe. A URL under a base the agent set (``base_name``), or on the
+    agent's own server (``own_server``), is resolved again on the same rules and the
+    connection goes to that checked address with no proxy, the host kept for TLS
+    and ``Host``, never redirected. Otherwise the provider's own URL is sent as is.
+    An own-server address refused here raises ``SsrfBlocked``."""
+    if not base_name and not own_server:
         return requests.request(method, url, timeout=timeout, **kwargs)
     try:
         headers = dict(kwargs.get("headers") or {})
@@ -451,10 +488,15 @@ def _request(
             timeout=timeout,
             headers=headers,
             follow_redirects=False,
-            allow_private=private_provider_urls_allowed(),
+            # The opt-in covers configured provider bases, not the agent's server.
+            allow_private=bool(base_name) and private_provider_urls_allowed(),
             body=body,
         )
+    except HostNotResolved as exc:
+        raise requests.ConnectionError(str(exc)) from None
     except SsrfBlocked:
+        if not base_name:
+            raise
         raise BaseUrlRefused(
             f"{base_name} does not resolve to an address this check may call"
         ) from None
@@ -570,6 +612,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             request.method,
             request.url,
             base_name=base_name,
+            own_server=spec.own_server,
             headers=dict(request.headers),
             json={} if request.method == "POST" else None,
             timeout=PROBE_TIMEOUT_SECONDS,
@@ -609,6 +652,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
                 else f"Couldn't reach {spec.label} ({type(exc).__name__}); try again"
             ),
             retryable=True,
+            reason_code="unreachable",
         )
     # A malformed URL/secret must not 500 preflight.
     except Exception as exc:  # noqa: BLE001
@@ -623,6 +667,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             spec.aliases,
             False,
             f"{spec.label} check could not run ({type(exc).__name__}); check {named}",
+            reason_code="provider_error",
         )
     compatible_checked = False
     fallback_failed: str | None = None
@@ -654,6 +699,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             False,
             f"{spec.label}{at} redirected the check (HTTP {response.status_code});"
             f" check {base_name or named}",
+            reason_code="provider_error",
         )
     if _key_refused(spec, response, fallback=compatible_checked):
         logger.warning(
@@ -668,6 +714,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             False,
             f"{spec.label}{at} rejected {named} (HTTP {response.status_code})",
             rejected=True,
+            reason_code="auth_rejected",
         )
     if _is_transient_status(response.status_code):
         logger.warning(
@@ -682,6 +729,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             False,
             f"{spec.label}{at} returned HTTP {response.status_code}; try again",
             retryable=True,
+            reason_code="provider_error",
         )
     if compatible_checked and response.status_code < 400:
         return ProbeResult(
@@ -707,6 +755,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             f"{spec.label}{at} returned HTTP {first_status} for its model list, and the chat-call check of"
             f" {named} could not run ({fallback_failed}); check {base_name}",
             retryable=True,
+            reason_code="unreachable",
         )
     if response.status_code >= 400:
         logger.warning(
@@ -720,6 +769,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             base_fault,
             False,
             f"{spec.label}{at} returned HTTP {response.status_code} for {named}",
+            reason_code="provider_error",
         )
     return ProbeResult(
         provider, spec.label, spec.aliases, True, f"{spec.label}{at} accepted {named}"
@@ -731,20 +781,16 @@ def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
     base_name, _ = configured_base(values, spec.base_aliases)
     at = f" at {base_name}" if base_name else ""
     base_fault = (base_name,) if base_name else spec.aliases
-    logger.warning(
-        "credential_probe_unreachable",
-        provider=provider,
-        error="Timeout",
-    )
+    logger.warning("credential_probe_timed_out", provider=provider)
     return ProbeResult(
         provider,
         spec.label,
         base_fault,
         False,
         (
-            f"{spec.label} is unreachable{at} (Timeout); check {base_name}"
+            f"{spec.label}{at} did not answer in time; check {base_name}"
             if base_name
-            else f"Couldn't reach {spec.label} (Timeout); try again"
+            else f"{spec.label} did not answer in time; try again"
         ),
         retryable=True,
     )
@@ -910,40 +956,62 @@ def probe_livekit_agent(
     except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else 0
         if status in {401, 403}:
-            return result(
+            return ProbeResult(
+                "livekit_target",
+                "LiveKit agent",
+                LIVEKIT_ALIASES,
                 False,
                 f"LiveKit rejected LIVEKIT_API_KEY + LIVEKIT_API_SECRET (HTTP {status})",
                 rejected=True,
+                reason_code="auth_rejected",
             )
         logger.warning("livekit_agent_probe_http_error", status=status, exc_info=True)
-        return result(
+        return ProbeResult(
+            "livekit_target",
+            "LiveKit agent",
+            LIVEKIT_ALIASES,
             False,
             f"LiveKit returned HTTP {status} while checking agent '{agent_name}'",
-            _is_transient_status(status),
+            retryable=_is_transient_status(status),
+            reason_code="provider_error",
         )
+    except SsrfBlocked as exc:
+        return result(False, f"LiveKit URL refused: {exc}")
     except (ValueError, json_format.ParseError) as exc:
         logger.warning("livekit_agent_probe_bad_response", exc_info=True)
-        return result(
+        return ProbeResult(
+            "livekit_target",
+            "LiveKit agent",
+            LIVEKIT_ALIASES,
             False,
             f"LiveKit returned an unreadable response ({type(exc).__name__}); "
             "retry Preflight",
-            True,
+            retryable=True,
+            reason_code="provider_error",
         )
     except requests.RequestException as exc:
         logger.warning("livekit_agent_probe_unreachable", exc_info=True)
-        return result(
+        return ProbeResult(
+            "livekit_target",
+            "LiveKit agent",
+            LIVEKIT_ALIASES,
             False,
             f"Couldn't reach LiveKit ({type(exc).__name__}); try again",
-            True,
+            retryable=True,
+            reason_code="unreachable",
         )
     logger.warning("livekit_agent_probe_no_join", agent_name=agent_name)
-    return result(
+    return ProbeResult(
+        "livekit_target",
+        "LiveKit agent",
+        LIVEKIT_ALIASES,
         False,
         f"No agent named '{agent_name}' joined a test room within "
         f"{LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS}s; check the agent name and that "
         "the agent is running on this LiveKit project, or try again if it just "
         "started",
-        True,
+        retryable=True,
+        reason_code="worker_not_joined",
     )
 
 
@@ -1165,6 +1233,8 @@ def probe_livekit_phone_routing(
             f"LiveKit returned HTTP {status} while checking {phone_number}",
             _is_transient_status(status),
         )
+    except SsrfBlocked as exc:
+        return result(False, f"LiveKit URL refused: {exc}")
     except (ValueError, json_format.ParseError) as exc:
         logger.warning("livekit_routing_probe_bad_response", exc_info=True)
         return result(
@@ -1239,6 +1309,7 @@ def probe_provider_target(
             False,
             f"{label} lookup is unreachable ({type(exc).__name__}); retry Preflight",
             retryable=True,
+            reason_code="unreachable",
         )
 
     if response.status_code == 404:
@@ -1248,6 +1319,7 @@ def probe_provider_target(
             aliases,
             False,
             f"{label} ID was not found or is not accessible with {alias}",
+            reason_code="not_found",
         )
     if response.status_code in {401, 403}:
         return ProbeResult(
@@ -1257,6 +1329,7 @@ def probe_provider_target(
             False,
             f"{label} lookup rejected {alias} (HTTP {response.status_code})",
             rejected=True,
+            reason_code="auth_rejected",
         )
     if response.status_code >= 400:
         return ProbeResult(
@@ -1265,6 +1338,7 @@ def probe_provider_target(
             aliases,
             False,
             f"{label} ID could not be validated (HTTP {response.status_code})",
+            reason_code="provider_error",
         )
     try:
         body = response.json()

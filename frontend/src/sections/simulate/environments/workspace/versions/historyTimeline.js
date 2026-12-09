@@ -48,13 +48,26 @@ export function timelineEntries(data) {
             : best,
         null,
       );
+    // Validate builds a candidate from the draft: one pending change, shown on the draft's row.
+    const hasDraft = list.some((one) => one.status === "draft");
+    const validating = list.some(
+      (one) =>
+        one.status === "candidate" && one.candidateState === "validating",
+    );
+    const pending = (version) =>
+      version.status === "draft" ||
+      (!hasDraft && version.status === "candidate");
     return list.map((version) => ({
       key: `${piece}:${version.id}`,
       piece,
       version,
-      badges: badgesOf(piece, version, newestActive?.id),
+      badges: [
+        ...badgesOf(piece, version, newestActive?.id),
+        ...(validating && pending(version) ? ["validating"] : []),
+      ],
       // Kept in the list so a row shown while it was a draft can slide shut.
-      hidden: isDiscarded(version),
+      hidden:
+        isDiscarded(version) || (hasDraft && version.status === "candidate"),
       originLine: originLineOf(version),
     }));
   });

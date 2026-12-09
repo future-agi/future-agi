@@ -1,9 +1,19 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Box, Stack, Typography, Button, TextField } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Stack,
+  Switch,
+  Tooltip,
+  Typography,
+  Button,
+  TextField,
+} from "@mui/material";
 import { harnessEnvironmentQuery } from "src/api/simulate-environments/environment";
 import { useRenameEnvironment } from "src/api/simulate-environments/environments";
+import { useUpdateWorkspaceProductionScenarios } from "src/api/simulate-environments/evidenceSources";
 import SectionCard from "../../components/SectionCard";
 import CopyField from "../../components/CopyField";
 import { validateEnvName, MAX_ENV_NAME } from "../renameEnvironment";
@@ -45,7 +55,12 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
   // the input follows the detail until then (§6 may resolve after first render).
   const currentName = detail?.overview?.name ?? env?.name ?? "";
   const rename = useRenameEnvironment();
-  const { canEdit } = useSimulationAccess();
+  const updateProdScenarios = useUpdateWorkspaceProductionScenarios(env.id);
+  const { canEdit, canUnlockVersion: isAdmin } = useSimulationAccess();
+  const workspaceId = detail?.settings?.workspace_id ?? null;
+  const allowProductionScenarios =
+    detail?.settings?.allow_production_scenarios ?? true;
+  const [prodError, setProdError] = useState(null);
   const [nameDraft, setNameDraft] = useState(null);
   const [nameError, setNameError] = useState(null);
   const displayName = nameDraft ?? currentName;
@@ -174,6 +189,72 @@ export default function SettingsPanel({ env, backed = false, locked = false }) {
                 </Typography>
                 <CopyField value={env.id} />
               </Box>
+            </Stack>
+          </SectionCard>
+
+          <SectionCard
+            title="Scenarios from production"
+            subtitle="Workspace policy for turning production traffic and Error Feed issues into scenarios"
+          >
+            <Stack spacing={1} sx={{ p: 1.5 }}>
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="space-between"
+                spacing={2}
+              >
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+                    Allow scenarios from production
+                  </Typography>
+                  <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+                    When turned off, teams cannot create scenarios from Observe
+                    traffic, Error Feed issues, or production-flagged uploads in
+                    this workspace. Scenarios already added stay in the suite.
+                    Failing cases, datasets, and synthetic transcripts stay
+                    available.
+                  </Typography>
+                </Box>
+                <Tooltip
+                  title={
+                    !isAdmin
+                      ? "Only workspace admins can change this setting."
+                      : ""
+                  }
+                >
+                  <span>
+                    <Switch
+                      checked={allowProductionScenarios}
+                      disabled={
+                        !isAdmin ||
+                        !workspaceId ||
+                        updateProdScenarios.isPending
+                      }
+                      inputProps={{
+                        "aria-label": "Allow scenarios from production",
+                      }}
+                      onChange={(_, checked) => {
+                        if (!workspaceId) return;
+                        setProdError(null);
+                        updateProdScenarios.mutate(
+                          {
+                            workspaceId,
+                            allowProductionScenarios: checked,
+                          },
+                          {
+                            onError: (err) =>
+                              setProdError(
+                                err?.message ||
+                                  "Couldn't update workspace setting.",
+                              ),
+                          },
+                        );
+                      }}
+                    />
+                  </span>
+                </Tooltip>
+              </Stack>
+              {prodError ? <Alert severity="error">{prodError}</Alert> : null}
             </Stack>
           </SectionCard>
 

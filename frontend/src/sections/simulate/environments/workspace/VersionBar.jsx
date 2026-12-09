@@ -282,7 +282,9 @@ export default function VersionBar({
         <Typography
           sx={{ typography: "s3", color: "text.subtitle", cursor: "default" }}
         >
-          {versionBar.scenariosShared(scenarioCount)}
+          {building && !fromSuite && scenarioCount > 0
+            ? `Building ${scenarioCount} scenario${scenarioCount === 1 ? "" : "s"}`
+            : versionBar.scenariosShared(scenarioCount)}
         </Typography>
       </Tooltip>
       <Box flex={1} />
