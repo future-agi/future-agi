@@ -47,6 +47,8 @@ export function itemFromConfig(config) {
     labels: meta.labels || [],
     definitions: meta.definitions || {},
     reads: meta.reads,
+    // The answer you want less of, when the question names one.
+    ...(meta.problem_answer ? { problemAnswer: meta.problem_answer } : {}),
     // Questions saved before sessions and users had Instant eval were all
     // asked about traces.
     unit: meta.unit || "traces",

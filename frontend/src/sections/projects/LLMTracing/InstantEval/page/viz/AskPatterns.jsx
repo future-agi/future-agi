@@ -11,7 +11,14 @@ import {
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import { formatCount, formatShare, isYesNo } from "./askAnswers";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import {
+  formatCount,
+  formatShare,
+  isYesNo,
+  problemAnswer,
+  questionLabels,
+} from "./askAnswers";
 import { chartQuestions, runTally } from "./askSummary";
 import {
   MIN_CONSISTENT_SESSIONS,
@@ -19,6 +26,7 @@ import {
   Q_MAX,
   findConsistency,
   findPatterns,
+  marginOfError,
 } from "./askStats";
 import {
   Swatch,
@@ -58,7 +66,8 @@ const DIMENSION_ICON = {
 const qText = (q) =>
   q < 0.001 ? "q < 0.001" : `q = ${q.toFixed(q < 0.01 ? 3 : 2)}`;
 
-// The group's share against the rest, on one 0–100% track.
+// The group's share against the rest (in the hub, the whole run), on one
+// 0–100% track.
 function ShareTrack({ rate, restRate, color }) {
   const theme = useTheme();
   return (
@@ -104,8 +113,79 @@ ShareTrack.propTypes = {
   color: PropTypes.string,
 };
 
+/**
+ * Whether a group's gap is good or bad news: "worse" when the answer you want
+ * less of is more common, "better" when it is less common, and "flat" when
+ * the question names no such answer. Another answer's gap mirrors the
+ * problem's only when the question has two answers (`labels`); with more,
+ * it can rise beside the problem, so it stays "flat".
+ */
+export function deltaTone(label, delta, problem, labels = []) {
+  if (!problem || !delta) return "flat";
+  const rises = delta > 0;
+  if (label === problem) return rises ? "worse" : "better";
+  if (labels.length !== 2 || !labels.includes(label)) return "flat";
+  return rises ? "better" : "worse";
+}
+
+const TONE = {
+  worse: { color: "status.danger.fg", bgcolor: "status.danger.bg" },
+  better: { color: "status.success.fg", bgcolor: "status.success.bg" },
+  flat: { color: "text.secondary", bgcolor: "action.hover" },
+};
+
+// The group's share against the whole run's, in points: "+12", "−8".
+function DeltaChip({ pattern, problem, labels }) {
+  const delta = pattern.rate - pattern.overallRate;
+  const points = Math.round(Math.abs(delta) * 100);
+  const text = points ? `${delta > 0 ? "+" : "−"}${points}` : "0";
+  const tone = deltaTone(pattern.label, points ? delta : 0, problem, labels);
+  return (
+    <Tooltip
+      arrow
+      describeChild
+      title={`${text} points vs ${formatShare(pattern.overallRate)} overall${tone === "flat" ? "" : ` (${tone})`}`}
+    >
+      <Typography
+        component="span"
+        variant="s1"
+        data-delta={tone}
+        sx={{
+          ...TONE[tone],
+          flexShrink: 0,
+          minWidth: 36,
+          px: 0.5,
+          borderRadius: "4px",
+          textAlign: "center",
+          fontWeight: 500,
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        {text}
+      </Typography>
+    </Tooltip>
+  );
+}
+
+DeltaChip.propTypes = {
+  pattern: PropTypes.object.isRequired,
+  problem: PropTypes.string,
+  labels: PropTypes.arrayOf(PropTypes.string),
+};
+
+// "Margin of error ±7 points (12 of 40)": how far a group this size could
+// move from the run's share by chance alone.
+const marginText = (pattern) => {
+  const margin = marginOfError(pattern.n, pattern.overallRate);
+  return margin === null
+    ? ""
+    : `Margin of error ±${Math.round(margin * 100)} points (${formatCount(pattern.k)} of ${formatCount(pattern.n)})`;
+};
+
 // One callout: the group's answer in counts against the rest, its share on a
-// track, and "Show" for its rows. `dense` rows sit under "Show all".
+// track, and "Show" for its rows. `dense` rows sit under "Show all". In the
+// hub (`hub`) it also has a delta chip, its tooltip gives the margin of
+// error, and Show then calls `onShowRows`.
 function PatternRow({
   pattern,
   color,
@@ -114,6 +194,10 @@ function PatternRow({
   counted,
   onSelect,
   dense,
+  hub,
+  problem,
+  labels,
+  onShowRows,
 }) {
   const head = `${quoted(pattern.label)} ${pattern.where}`;
   const fontSize = dense ? 12 : 13;
@@ -141,10 +225,16 @@ function PatternRow({
         arrow
         placement="top-start"
         describeChild
-        title={`Holds after correcting for ${formatCount(counted)} comparisons (${qText(pattern.q)}). Groups need at least ${MIN_ROWS} answered rows and a gap of 10 points (5 where the share doubles or halves).`}
+        title={
+          hub
+            ? marginText(pattern)
+            : `Holds after correcting for ${formatCount(counted)} comparisons (${qText(pattern.q)}). Groups need at least ${MIN_ROWS} answered rows and a gap of 10 points (5 where the share doubles or halves).`
+        }
       >
         <Typography
           variant="body2"
+          // Focusable in the hub, so the margin of error opens by keyboard.
+          tabIndex={hub ? 0 : undefined}
           sx={{
             flex: 1,
             minWidth: 0,
@@ -182,14 +272,18 @@ function PatternRow({
       </Tooltip>
       <ShareTrack
         rate={pattern.rate}
-        restRate={pattern.restRate}
+        restRate={hub ? pattern.overallRate : pattern.restRate}
         color={color}
       />
+      {hub && <DeltaChip pattern={pattern} problem={problem} labels={labels} />}
       <Button
         size="small"
         variant="outlined"
         color="inherit"
-        onClick={() => onSelect?.(pattern.select.filter, pattern.select.label)}
+        onClick={() => {
+          onSelect?.(pattern.select.filter, pattern.select.label);
+          if (hub) onShowRows?.();
+        }}
         sx={{
           flexShrink: 0,
 
@@ -212,11 +306,15 @@ PatternRow.propTypes = {
   counted: PropTypes.number,
   onSelect: PropTypes.func,
   dense: PropTypes.bool,
+  hub: PropTypes.bool,
+  problem: PropTypes.string,
+  labels: PropTypes.arrayOf(PropTypes.string),
+  onShowRows: PropTypes.func,
 };
 
 // A user question's users who kept getting an answer: how many had it in
 // every session read (and in all but one), against what chance would give.
-function ConsistencyRow({ line, color, showSwatch, onSelect }) {
+function ConsistencyRow({ line, color, showSwatch, onSelect, onShowRows }) {
   return (
     <Stack
       component="li"
@@ -273,7 +371,10 @@ function ConsistencyRow({ line, color, showSwatch, onSelect }) {
         size="small"
         variant="outlined"
         color="inherit"
-        onClick={() => onSelect?.(line.select.filter, line.select.label)}
+        onClick={() => {
+          onSelect?.(line.select.filter, line.select.label);
+          onShowRows?.();
+        }}
         sx={{
           flexShrink: 0,
 
@@ -293,6 +394,7 @@ ConsistencyRow.propTypes = {
   color: PropTypes.string,
   showSwatch: PropTypes.bool,
   onSelect: PropTypes.func,
+  onShowRows: PropTypes.func,
 };
 
 /**
@@ -319,8 +421,10 @@ export default function AskPatterns({
   running,
   window,
   unit: unitProp,
+  onShowRows,
 }) {
   const colorOf = useAnswerColor();
+  const { inHub } = useInsightsHub();
   const { summary, questions, sample, unit } = useRunData({
     summary: given,
     records,
@@ -377,6 +481,8 @@ export default function AskPatterns({
   const everyLabel = !answer;
   const tooFew = result.answered < MIN_ANSWERED;
   const inSample = sample.isSample ? " in the sample" : "";
+  const problem = inHub ? problemAnswer(question) : null;
+  const labels = questionLabels(question);
   const rowProps = (pattern) => ({
     pattern,
     color: colorOf(question, pattern.label),
@@ -384,6 +490,7 @@ export default function AskPatterns({
     inSample,
     counted: result.counted,
     onSelect,
+    ...(inHub ? { hub: true, problem, labels, onShowRows } : {}),
   });
 
   // The caption says what the callouts below show; with none to show, it
@@ -423,6 +530,31 @@ export default function AskPatterns({
     </>
   );
 
+  // In the hub a quiet result is one line, with its reason in a tooltip:
+  // groups that differ but could be chance, or no group that differs.
+  const groupsText = (count) =>
+    `${formatCount(count)} group${count === 1 ? "" : "s"}`;
+  const quietLine = (text, tip) => (
+    <Tooltip arrow placement="top-start" describeChild title={tip}>
+      <Typography
+        variant="s1"
+        component="p"
+        color="text.secondary"
+        data-quiet
+        sx={{ m: 0, mt: patterns.length ? 0.75 : 0 }}
+      >
+        {text}
+      </Typography>
+    </Tooltip>
+  );
+  const unclearLine =
+    inHub && !tooFew && result.unclear > 0
+      ? quietLine(
+          `+${groupsText(result.unclear)}: too few to tell`,
+          "These differ, but the gap could be chance. A larger run would tell.",
+        )
+      : null;
+
   let body;
   if (tooFew)
     body = (
@@ -432,6 +564,15 @@ export default function AskPatterns({
           : `Too few answers to compare groups (${formatCount(result.answered)}).`}
       </Typography>
     );
+  else if (!patterns.length && inHub)
+    body =
+      unclearLine ||
+      quietLine(
+        result.groupsChecked
+          ? `${groupsText(result.groupsChecked)}: no big difference${running ? " yet" : ""}`
+          : "No groups to compare",
+        `No day, time, user, model, turn count, error or other answer has a clearly different share of ${everyLabel ? "any answer" : quoted(answer)}.`,
+      );
   else if (!patterns.length)
     body = (
       <Typography variant="body1" color="text.secondary">
@@ -509,6 +650,7 @@ export default function AskPatterns({
             </Stack>
           </Box>
         )}
+        {unclearLine}
       </>
     );
 
@@ -600,6 +742,7 @@ export default function AskPatterns({
               color={colorOf(question, line.label)}
               showSwatch={everyLabel}
               onSelect={onSelect}
+              onShowRows={inHub ? onShowRows : undefined}
             />
           ))}
         </Box>
@@ -639,4 +782,6 @@ AskPatterns.propTypes = {
   running: PropTypes.bool,
   unit: PropTypes.oneOf(["traces", "spans", "sessions", "users"]),
   window: PropTypes.array,
+  // In the hub, after Show selects a group's rows: bring the table into view.
+  onShowRows: PropTypes.func,
 };
