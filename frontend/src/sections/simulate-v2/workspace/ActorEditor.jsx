@@ -140,62 +140,6 @@ const fallbackOf = (noAnswer) =>
       ? "reject"
       : "silent";
 
-/* Starter actors for a new one: each fills the sentences, which you then adjust. */
-const STARTERS = [
-  {
-    id: "approver",
-    label: "Approver",
-    note: "Signs off when the agent asks",
-    apply: (f, actions) => ({
-      ...f,
-      side: "world",
-      kind: "",
-      actorKind: "approver",
-      role: f.role || "Approver",
-      style: "brisk, decides quickly",
-      entry: "contacted",
-      actions: actions.some((a) => a.name === "approvals.change")
-        ? [...new Set([...f.actions, "approvals.change"])]
-        : f.actions,
-      timeoutSec: "180",
-      noAnswer: "silent",
-    }),
-  },
-  {
-    id: "rival",
-    label: "Competing third party",
-    note: "Wants something else to happen",
-    apply: (f) => ({
-      ...f,
-      actorKind: "person",
-      role: f.role || "Third party",
-      style: "persistent",
-      entry: f.side === "world" ? "joins" : f.entry,
-      triggerKind: "words",
-      triggerValue: "refund, cancel",
-      goal: "Get their own outcome before the user's",
-    }),
-  },
-  {
-    id: "system",
-    label: "Another company's system",
-    note: "Answers when contacted",
-    apply: (f) => ({
-      ...f,
-      side: "world",
-      kind: "",
-      actorKind: "external-agent",
-      role: f.role || "External system",
-      style: "strict about formats",
-      entry: "contacted",
-      actions: f.actions.filter((a) => !isApprovalAction(a)),
-      answers: "2",
-      timeoutSec: "10",
-      noAnswer: "silent",
-    }),
-  },
-];
-
 /*
   The form as the actor has it now. The drawer asks for dev's fields: Name is
   who they speak as, Role their main label. In the mock's records the role
@@ -368,7 +312,6 @@ function ActorForm({
   const [more, setMore] = useState(
     Boolean(start.goal || start.agreesTo || start.keepsPrivate),
   );
-  const [starter, setStarter] = useState("");
   /* Until they edit the id by hand, it follows the name. */
   const [idTouched, setIdTouched] = useState(false);
   const [idOpen, setIdOpen] = useState(false);
@@ -785,58 +728,6 @@ function ActorForm({
             })}
           </Stack>
         </Box>
-
-        {!existing && (
-          <Box>
-            <Typography
-              sx={{ typography: "s3", color: "text.tertiary", mb: 0.5 }}
-            >
-              Start from a common actor, or write the sentences below
-            </Typography>
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                gap: 1,
-              }}
-            >
-              {STARTERS.map((s) => {
-                const on = starter === s.id;
-                return (
-                  <ButtonBase
-                    key={s.id}
-                    aria-pressed={on}
-                    onClick={() => {
-                      setStarter(s.id);
-                      setForm((f) => s.apply(f, worldActions));
-                    }}
-                    sx={{
-                      flexDirection: "column",
-                      alignItems: "flex-start",
-                      textAlign: "left",
-                      gap: 0.25,
-                      px: 1.25,
-                      py: 1,
-                      borderRadius: 0.75,
-                      border: "1px solid",
-                      borderColor: on ? "text.secondary" : "divider",
-                      "&:hover": { bgcolor: "action.hover" },
-                    }}
-                  >
-                    <Typography sx={{ typography: "s2", fontWeight: 500 }}>
-                      {s.label}
-                    </Typography>
-                    <Typography
-                      sx={{ typography: "s3", color: "text.tertiary" }}
-                    >
-                      {s.note}
-                    </Typography>
-                  </ButtonBase>
-                );
-              })}
-            </Box>
-          </Box>
-        )}
       </Stack>
 
       <Stack
