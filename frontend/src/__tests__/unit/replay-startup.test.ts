@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replayIntegration } from "@sentry-internal/replay";
-import { createSentryReplay } from "src/utils/sentry-replay";
+import {
+  createSentryReplay,
+  filterReplayRecordingEvent,
+} from "src/utils/sentry-replay";
 import { scrubSamlRecordingEvent } from "src/utils/saml-telemetry-urls";
 
 vi.mock("@sentry-internal/replay", () => ({
@@ -155,7 +158,10 @@ describe("Replay after the committed frame", () => {
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
       maskAllText: true,
       blockAllMedia: true,
-      beforeAddRecordingEvent: scrubSamlRecordingEvent,
+      // Elements marked for no replay (the webhook settings page and its
+      // portalled dialog) are recorded only as empty placeholders.
+      block: [".ph-no-capture", "[data-sentry-block]"],
+      beforeAddRecordingEvent: filterReplayRecordingEvent,
     });
     const options = vi.mocked(replayIntegration).mock.calls[0][0]!;
     // The hook is typed for Sentry custom (type 5) frames; the rrweb Meta
@@ -212,6 +218,40 @@ describe("Replay after the committed frame", () => {
         height: 100,
       },
     });
+  });
+
+  it("drops recording events on the webhook settings route and resumes after leaving it", () => {
+    const breadcrumb = {
+      type: 5,
+      timestamp: 0,
+      data: {
+        tag: "breadcrumb",
+        payload: { timestamp: 0, type: "default", category: "ui.click" },
+      },
+    };
+    const snapshot = { type: 2, timestamp: 0, data: { node: {} } };
+    try {
+      window.history.pushState(null, "", "/dashboard/skills");
+      expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
+      // SPA navigation into the page, with and without a trailing slash.
+      for (const path of [
+        "/dashboard/skills/webhooks",
+        "/dashboard/skills/webhooks/",
+      ]) {
+        window.history.pushState(null, "", path);
+        expect(filterReplayRecordingEvent(breadcrumb)).toBeNull();
+        expect(filterReplayRecordingEvent(snapshot)).toBeNull();
+      }
+      // Leaving the page resumes recording.
+      window.history.pushState(null, "", "/dashboard/skills");
+      expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
+      expect(filterReplayRecordingEvent(snapshot)).toEqual(snapshot);
+      // A performance-only PostHog pause is not a Sentry privacy rule.
+      window.history.pushState(null, "", "/dashboard/observe");
+      expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("retains startup error/tracing monitoring and Replay sample rates", () => {

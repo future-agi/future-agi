@@ -120,6 +120,9 @@ const OrgSettings = lazyWithRetry(
 const SkillsSpendPolicyPage = lazyWithRetry(
   () => import("src/pages/dashboard/skills/SkillsSpendPolicyPage"),
 );
+const SkillsWebhooksPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsWebhooksPage"),
+);
 const SkillsWorkspaceLayout = lazyWithRetry(
   () => import("src/sections/skills/components/SkillsWorkspaceLayout"),
 );
@@ -1451,6 +1454,7 @@ export const dashboardRoutes = (
         { path: "reviews", element: <SkillsReviewsPage /> },
         { path: "archived", element: <ArchivedSkillsPage /> },
         { path: "allowance", element: <SkillsSpendPolicyPage /> },
+        { path: "webhooks", element: <SkillsWebhooksPage /> },
         { path: ":skillId", element: <SkillDetailPage /> },
         { path: ":skillId/edit", element: <SkillEditorPage /> },
         { path: ":skillId/compare", element: <SkillComparePage /> },

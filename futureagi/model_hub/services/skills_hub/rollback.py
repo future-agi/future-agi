@@ -67,10 +67,17 @@ def _rollback_target(*, skill: HubSkill, label: str, event_id: UUID):
             "This move has no earlier version to roll back to.",
             status=409,
         )
-    latest = skill.label_events.filter(label=label).order_by("-created_at", "-id").first()
+    latest = (
+        skill.label_events.filter(label=label).order_by("-created_at", "-id").first()
+    )
     current = skill.labels.select_related("version").filter(name=label).first()
     current_number = current.version.number if current else None
-    if latest is None or latest.pk != event.pk or current_number != event.to_version:
+    if (
+        current is None
+        or latest is None
+        or latest.pk != event.pk
+        or current_number != event.to_version
+    ):
         raise SkillsHubError(
             "rollback_stale",
             "This label moved again. Reload it before rolling back.",
@@ -181,12 +188,22 @@ def _record_receipt(
     )
 
 
+def _receipt_request_id(receipt: HubSkillContextOperation) -> UUID:
+    if receipt.result_resource_id is None:
+        raise SkillsHubError(
+            "rollback_receipt_not_found",
+            "No rollback was recorded with this key.",
+            status=404,
+        )
+    return receipt.result_resource_id
+
+
 def _replay(principal: SkillPrincipal, receipt: HubSkillContextOperation) -> dict:
     """The stored result of an exact retry, even after the label moved on."""
     stored = dict(receipt.response)
     if stored.get("path") == "release_request":
         # The caller must still be able to open the request it created.
-        _request_packet(principal=principal, request_id=receipt.result_resource_id)
+        _request_packet(principal=principal, request_id=_receipt_request_id(receipt))
         return {"path": "release_request", "request": dict(stored["request"])}
     return {"path": "label_move", "event_id": UUID(str(stored["event_id"]))}
 
@@ -223,7 +240,7 @@ def rollback_receipt(
     }
     if stored["path"] == "release_request":
         request, _ = _request_packet(
-            principal=principal, request_id=receipt.result_resource_id
+            principal=principal, request_id=_receipt_request_id(receipt)
         )
         result["request"] = {
             "id": str(request.pk),
@@ -359,7 +376,7 @@ def _move_back(
         moved = HubSkillLabelEvent.objects.get(
             skill=result.skill, release_revision=result.skill.release_revision
         )
-        if lookup is not None:
+        if lookup is not None and digest is not None:
             _record_receipt(
                 lookup,
                 digest,
@@ -469,8 +486,7 @@ def _request_rollback(
         # A new review-shaped send is never downgraded to a direct move.
         raise SkillsHubError(
             "review_stale",
-            "This label is no longer protected. Reload the rollback before "
-            "sending it.",
+            "This label is no longer protected. Reload the rollback before sending it.",
             status=409,
         )
     event, _, target = _rollback_target(skill=current, label=label, event_id=event_id)

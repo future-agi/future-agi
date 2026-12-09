@@ -10,6 +10,7 @@ import ContentSkeleton from 'src/components/content-skeleton';
 import Iconify from 'src/components/iconify';
 import { paths } from 'src/routes/paths';
 import { spendPolicyReady } from 'src/api/skills/r3-spend';
+import { webhooksReady } from 'src/api/skills/webhooks';
 import { isContractedApiPath } from 'src/api/contracts/api-surface';
 import { useSkillV11Scope } from 'src/api/skills/testing';
 import { campaignsContractReady, useContextCampaignAvailability } from 'src/api/skills/context-campaigns';
@@ -89,6 +90,8 @@ function SkillsNavigation() {
     // Archived skills (A8): workspace admins only, and only once the archived-skills API is in
     // the generated contract. Until then nothing new renders; the direct route keeps its own states.
     [paths.dashboard.skills.archived]: access.enabled && isContractedApiPath('/model-hub/skills/archived/') && role.ready && role.canAdmin,
+    // Webhook settings: workspace admins only, once every webhook route is in the generated contract.
+    [paths.dashboard.skills.webhooks]: access.enabled && webhooksReady() && role.ready && role.canAdmin,
   };
   const tabs = [
     [paths.dashboard.skills.root, 'Skills'],
@@ -99,6 +102,7 @@ function SkillsNavigation() {
   const more = [
     [paths.dashboard.skills.allowance, 'Workspace allowance', 'solar:wallet-linear'],
     [paths.dashboard.skills.archived, 'Archived skills', 'solar:archive-linear'],
+    [paths.dashboard.skills.webhooks, 'Webhooks', 'solar:link-round-linear'],
   ].filter(([path]) => available[path]);
   const matches = (path) => pathname === path || pathname.startsWith(`${path}/`);
   // Match the deepest route, not just the Skills prefix. Hidden direct routes

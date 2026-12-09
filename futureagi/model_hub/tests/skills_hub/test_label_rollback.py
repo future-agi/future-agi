@@ -514,7 +514,9 @@ def test_an_ordinary_request_that_wins_the_lock_makes_the_rollback_a_conflict(
         real_lock(locked_principal)
 
     monkeypatch.setattr(rollback_service, "_workspace_lock", contended)
-    refused("idempotency_conflict", 409, send, principal, hub_actor, protected, **reviewed)
+    refused(
+        "idempotency_conflict", 409, send, principal, hub_actor, protected, **reviewed
+    )
     assert len(competing) == 1
     # The stand-in ran inside the refused transaction, so it rolled back with
     # it; no rollback receipt was ever written for the ordinary request.
@@ -538,7 +540,10 @@ def test_the_receipt_names_the_request_this_key_created(
     skill = protected[0]
     key = uuid4()
     result = send(
-        principal, hub_actor, protected, **reviewed_send(principal, protected, reviewer, key)
+        principal,
+        hub_actor,
+        protected,
+        **reviewed_send(principal, protected, reviewer, key),
     )
     found = receipt(principal, skill, key)
     assert found["path"] == "release_request"
@@ -552,9 +557,7 @@ def test_the_receipt_names_the_request_this_key_created(
     # Only the sender can read it, and only through its own skill and label.
     someone_else = SkillPrincipal(principal.scope, reviewer.pk, None, "human")
     refused("rollback_receipt_not_found", 404, receipt, someone_else, skill, key)
-    refused(
-        "rollback_receipt_not_found", 404, receipt, principal, skill, key, "canary"
-    )
+    refused("rollback_receipt_not_found", 404, receipt, principal, skill, key, "canary")
 
 
 def test_the_receipt_reports_the_request_status_now(
@@ -563,7 +566,10 @@ def test_the_receipt_reports_the_request_status_now(
     skill = protected[0]
     key = uuid4()
     result = send(
-        principal, hub_actor, protected, **reviewed_send(principal, protected, reviewer, key)
+        principal,
+        hub_actor,
+        protected,
+        **reviewed_send(principal, protected, reviewer, key),
     )
     HubSkillReleaseRequest.objects.filter(pk=result["request"]["id"]).update(
         status="approved"
@@ -802,9 +808,7 @@ def test_http_protected_rollback_requires_a_key_and_creates_a_request(
 ):
     skill = protected[0]
     client = make_client()
-    preview = client.get(url(skill), {"event_id": str(protected[3].pk)}).data[
-        "result"
-    ]
+    preview = client.get(url(skill), {"event_id": str(protected[3].pk)}).data["result"]
     assert preview["path"] == "release_request"
     reviewed = body(
         preview,
@@ -829,9 +833,7 @@ def test_http_status_read_returns_this_keys_request_only(
 ):
     skill = protected[0]
     client = make_client()
-    preview = client.get(url(skill), {"event_id": str(protected[3].pk)}).data[
-        "result"
-    ]
+    preview = client.get(url(skill), {"event_id": str(protected[3].pk)}).data["result"]
     reviewed = body(
         preview,
         packet=preview["release"]["packet"],
