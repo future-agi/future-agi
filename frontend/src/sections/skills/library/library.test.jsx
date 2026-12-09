@@ -732,6 +732,9 @@ describe("Skills library", () => {
       }));
       renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
       expect(picker()).toHaveValue("Reader");
+      // People type into the focused field. An Autocomplete that is not
+      // focused writes the chosen name back over any text it is given.
+      fireEvent.focus(picker());
       fireEvent.change(picker(), { target: { value: "Wri" } });
       await waitFor(() => expect(api.agents).toHaveBeenLastCalledWith("Wri", true));
       expect(picker()).toHaveValue("Wri");
