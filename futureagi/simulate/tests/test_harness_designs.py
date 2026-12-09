@@ -324,9 +324,9 @@ def finished_design(organization, monkeypatch):
         commands, downloaded = [], []
 
         class Files:
-            def download_file(self, path, timeout=None):
+            def download_file_stream(self, path, timeout=None):
                 downloaded.append(path)
-                return body
+                yield body
 
         def run(command, **kwargs):
             commands.append(command)
@@ -378,6 +378,21 @@ class TestFinishDesign:
     ):
         finished = finished_design(body())
 
+        assert finished.job.state == HostedHarnessJob.State.FAILED
+        assert finished.job.failure["code"] == "design_result_missing"
+        assert finished.job.terminal_at is not None
+        assert finished.attempt.terminal_stage == "failed"
+        assert finished.attempt.cleanup_verified_at is not None
+        assert finished.deleted == [finished.sandbox]
+        assert not list(scratch_root.iterdir())
+
+    def test_an_output_streaming_past_the_limit_fails_the_design_and_ends_it(
+        self, finished_design, limit, scratch_root
+    ):
+        # Larger than the size checked when it was packed: the read stops at the limit.
+        finished = finished_design(b"\0" * (limit + 1))
+
+        assert finished.downloaded == ["/tmp/design.tar.gz"]
         assert finished.job.state == HostedHarnessJob.State.FAILED
         assert finished.job.failure["code"] == "design_result_missing"
         assert finished.job.terminal_at is not None
