@@ -117,6 +117,9 @@ def _create_queue_item(
         status=queue_status,
         requires_review=requires_review,
     )
+    # Saving a new queue makes its creator a manager; drop that row so the
+    # creator starts with no queue role, as above.
+    AnnotationQueueAnnotator._base_manager.filter(queue=queue, user=creator).delete()
     AnnotationQueueLabel.objects.create(
         queue=queue, label=label, order=0, required=False
     )
