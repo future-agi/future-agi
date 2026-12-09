@@ -1278,6 +1278,61 @@ class TestFetchAndPersistCallResultActivity:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
+    @pytest.mark.requires_ee
+    @pytest.mark.parametrize(
+        "read_error", [ReadTimeout(), None], ids=["read-timeout", "rate-limit"]
+    )
+    async def test_vapi_result_read_makes_bounded_http_attempts(
+        self, call_execution: CallExecution, read_error: Exception | None
+    ) -> None:
+        from temporalio.testing import ActivityEnvironment
+
+        from ee.voice.exceptions import VapiCallDataFetchError
+        from ee.voice.services.voice_engine import CALL_RESULT_READ_ATTEMPTS
+        from simulate.temporal.types.activities import FetchAndPersistCallResultInput
+
+        activity = _ee_voice_large().fetch_and_persist_call_result
+        rate_limited = Response()
+        rate_limited.status_code = 429
+        rate_limited._content = b"Too many requests"
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "VAPI_API_KEY": "test-key",
+                    "VAPI_API_BASE_URL": "https://example.invalid",
+                },
+            ),
+            patch(
+                "requests.get", return_value=rate_limited, side_effect=read_error
+            ) as get,
+            patch("ee.voice.services.voice_engine.time.sleep") as sleep,
+            pytest.raises(VapiCallDataFetchError),
+        ):
+            await ActivityEnvironment().run(
+                activity,
+                FetchAndPersistCallResultInput(
+                    call_id=str(call_execution.pk),
+                    provider_call_id="vapi-call",
+                    provider="vapi",
+                    call_type=CallType.INBOUND,
+                    status=CallExecution.CallStatus.ANALYZING,
+                ),
+            )
+
+        assert get.call_count == CALL_RESULT_READ_ATTEMPTS == 3
+        for read in get.call_args_list:
+            assert read.args == ("https://example.invalid/call/vapi-call",)
+            assert read.kwargs["timeout"] == 30
+        waits = [wait.args for wait in sleep.call_args_list]
+        assert waits == [(5,)] * (CALL_RESULT_READ_ATTEMPTS - 1)
+        # Slowest case: every request runs to its timeout. The read itself must
+        # fit inside the 2-minute failure and cancel cleanup runs.
+        slowest = sum(read.kwargs["timeout"] for read in get.call_args_list)
+        assert slowest + sum(wait[0] for wait in waits) <= 100
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
     async def test_fetch_and_persist_call_result_handles_failed_call(
         self, call_execution
     ):
@@ -2010,12 +2065,35 @@ class TestCallExecutionWorkflowIntegration:
     @pytest.mark.asyncio
     @pytest.mark.requires_ee
     @pytest.mark.parametrize(
-        "non_retryable",
-        [None, False, True],
-        ids=["result", "retry-limit", "permanent"],
+        ("outcome", "provider", "client_provider", "route"),
+        [
+            ("result", "vapi", "vapi", "inbound"),
+            ("retry-limit", "vapi", "vapi", "inbound"),
+            ("permanent", "vapi", "vapi", "inbound"),
+            ("timeout", "vapi", "vapi", "inbound"),
+            ("timeout-without-marker", "vapi", "vapi", "inbound"),
+            ("timeout-cleanup", "livekit", "vapi", "inbound"),
+            ("timeout-cleanup", "livekit", "vapi", "web_vapi"),
+            ("timeout-cleanup", "vapi", "livekit", "sip-outbound"),
+            ("timeout", "livekit", "vapi", "sip-outbound"),
+        ],
     )
-    async def test_failed_fetch_stops_evaluations(self, non_retryable, call_execution):
-        from temporalio.exceptions import ActivityError, ApplicationError
+    async def test_failed_fetch_stops_evaluations(
+        self,
+        outcome: str,
+        provider: str,
+        client_provider: str,
+        route: str,
+        call_execution: CallExecution,
+    ) -> None:
+        from typing import Any
+
+        from temporalio.exceptions import (
+            ActivityError,
+            ApplicationError,
+            TimeoutError,
+            TimeoutType,
+        )
         from temporalio.testing import ActivityEnvironment
 
         from simulate.temporal.activities.small import update_call_status
@@ -2031,49 +2109,85 @@ class TestCallExecutionWorkflowIntegration:
             call_execution=call_execution,
             status=CreateCallExecution.CallStatus.ONGOING,
         )
+        provider_data = {"room_name": "room", "egress_id": "egress"}
+        if route == "web_vapi":
+            provider_data["bridge_type"] = route
         responses = {
             "check_call_balance": mod.CheckBalanceOutput(sufficient=True),
-            "prepare_call": mod.PrepareCallOutput(is_outbound=False, provider="vapi"),
-            "initiate_call": {"success": True, "provider_call_id": "vapi-call"},
+            "prepare_call": mod.PrepareCallOutput(
+                is_outbound=route != "inbound",
+                provider=provider,
+                client_provider=client_provider,
+                connection_type=provider_data.get("bridge_type"),
+            ),
+            "initiate_call": {
+                "success": True,
+                "provider_call_id": "call",
+                "provider_data": provider_data,
+            },
             "monitor_call_until_complete": mod.MonitorCallOutput(
                 success=True, status=status.ANALYZING, duration_seconds=120
             ),
         }
+        assert call_execution.duration_seconds is None
         statuses = []
         fetches = []
+        deduct_call_cost = _ee_voice_large().deduct_call_cost
+        has_marker = outcome != "timeout-without-marker"
 
-        async def execute(name, arg, **kwargs):
+        def patched(marker: str) -> bool:
+            return has_marker or marker != "account-for-fetch-timeout"
+
+        async def execute(name: str, arg: Any, **kwargs: Any) -> Any:
             if name == "update_call_status":
                 statuses.append(arg.status)
                 return await ActivityEnvironment().run(update_call_status, arg)
+            if name == "deduct_call_cost":
+                return await ActivityEnvironment().run(deduct_call_cost, arg)
             if name == "fetch_and_persist_call_result":
                 fetches.append(arg)
+                if arg.allow_missing_provider_data:
+                    return mod.FetchAndPersistCallResultOutput(success=False)
                 assert kwargs["retry_policy"] == PROVIDER_RETRY_POLICY
-                if non_retryable is not None:
-                    cause = ApplicationError(
+                if outcome == "result":
+                    return mod.FetchAndPersistCallResultOutput(success=False)
+                cause = (
+                    ApplicationError(
                         "Unavailable",
                         type="VapiCallDataFetchError",
-                        non_retryable=non_retryable,
+                        non_retryable=outcome == "permanent",
                     )
-                    raise ActivityError(
-                        "Fetch failed",
-                        scheduled_event_id=1,
-                        started_event_id=2,
-                        identity="worker",
-                        activity_type=name,
-                        activity_id="fetch",
-                        retry_state=None,
-                    ) from cause
-                return mod.FetchAndPersistCallResultOutput(success=False)
+                    if outcome in ("retry-limit", "permanent")
+                    else TimeoutError(
+                        "Read timed out",
+                        type=TimeoutType.START_TO_CLOSE,
+                        last_heartbeat_details=[],
+                    )
+                )
+                raise ActivityError(
+                    "Fetch failed",
+                    scheduled_event_id=1,
+                    started_event_id=2,
+                    identity="worker",
+                    activity_type=name,
+                    activity_id="fetch",
+                    retry_state=None,
+                ) from cause
             return responses.get(name)
 
-        with patch.object(mod, "workflow") as runtime:
-            runtime.patched.return_value = True
+        with (
+            patch.object(mod, "workflow") as runtime,
+            patch("ee.usage.services.emitter.emit") as emit,
+        ):
+            runtime.patched.side_effect = patched
             runtime.info.return_value.workflow_id = "workflow"
             runtime.execute_activity = AsyncMock(side_effect=execute)
             runtime.wait_condition = AsyncMock()
-            runtime.start_activity = AsyncMock()
-            result = await mod.CallExecutionWorkflow().run(
+            runtime.start_activity = MagicMock()
+            execution = mod.CallExecutionWorkflow()
+            if provider == "livekit":
+                await execution.call_ended(status.ANALYZING, duration_seconds=120)
+            result = await execution.run(
                 mod.CallExecutionInput(
                     call_id=str(call_execution.pk),
                     org_id="org",
@@ -2083,18 +2197,41 @@ class TestCallExecutionWorkflowIntegration:
                 )
             )
 
-        assert len(fetches) == 1
         assert fetches[0].duration_seconds == 120
         assert result.status == statuses[-1] == status.FAILED
         assert status.COMPLETED not in statuses
-        runtime.start_activity.assert_not_called()
         calls = runtime.execute_activity.await_args_list
-        assert sum(call.args[0] == "deduct_call_cost" for call in calls) == 1
         assert calls[-1].args[0] == "signal_call_completed"
         assert calls[-1].args[1].failed
         await call_execution.arefresh_from_db()
-        await linked.arefresh_from_db()
         assert call_execution.status == status.FAILED
+        if not has_marker or outcome == "timeout-cleanup":
+            assert [f.allow_missing_provider_data for f in fetches] == [False, True]
+            assert fetches[1].status == status.FAILED
+            assert fetches[1].provider == provider
+            assert fetches[1].client_provider == client_provider
+            assert fetches[1].provider_data == provider_data
+            assert not any(call.args[0] == "deduct_call_cost" for call in calls)
+            if has_marker:
+                assert call_execution.duration_seconds == 120
+            else:
+                assert call_execution.duration_seconds is None
+            emit.assert_not_called()
+            return
+
+        assert len(fetches) == 1
+        runtime.start_activity.assert_not_called()
+        if route == "sip-outbound" and outcome == "timeout":
+            assert not any(call.args[0] == "fetch_client_call_data" for call in calls)
+        assert sum(call.args[0] == "deduct_call_cost" for call in calls) == 1
+        emit.assert_called_once()
+        event = emit.call_args.args[0]
+        assert event.event_type == "voice_call"
+        assert event.amount == 2
+        assert event.properties["source_id"] == str(call_execution.pk)
+        assert call_execution.duration_seconds == 120
+        assert event.properties["duration_seconds"] == 120
+        await linked.arefresh_from_db()
         assert call_execution.ended_reason == result.error
         assert result.error == "Could not fetch or store the call result."
         assert linked.status == CreateCallExecution.CallStatus.FAILED

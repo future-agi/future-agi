@@ -16,6 +16,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import TimeoutError as ActivityTimeoutError
 from temporalio.workflow import ActivityCancellationType
 
 from ee.voice.temporal.types.phone_number_dispatcher import PhoneNumberGrantedSignal
@@ -636,12 +637,16 @@ class CallExecutionWorkflow:
 
             # Update call status to ANALYZING now that slot is released
             # This indicates call completed and we're processing results
+            bill_on_timeout = workflow.patched("account-for-fetch-timeout")
             await workflow.execute_activity(
                 "update_call_status",
                 UpdateCallStatusInput(
                     call_id=input.call_id,
                     status=CallExecutionModel.CallStatus.ANALYZING,
                     test_execution_id=input.test_execution_id,
+                    duration_seconds=(
+                        monitor_result.duration_seconds if bill_on_timeout else None
+                    ),
                 ),
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=DB_RETRY_POLICY,
@@ -700,12 +705,25 @@ class CallExecutionWorkflow:
                 task_queue=QUEUE_L,
                 result_type=FetchAndPersistCallResultOutput,
             )
+            # SIP outbound results belong to the client; bridge and inbound
+            # results belong to the system provider.
+            uses_client_account = self._is_outbound and not bridge_type
+            vapi_fetch_timed_out = False
             try:
                 fetch_persist_result = await fetch_activity
             except ActivityError as exc:
-                if not (
-                    isinstance(exc.cause, ApplicationError)
-                    and exc.cause.type == "VapiCallDataFetchError"
+                cause = exc.cause
+                result_provider = (
+                    self._client_provider if uses_client_account else self._provider
+                )
+                vapi_fetch_timed_out = (
+                    bill_on_timeout
+                    and result_provider == ProviderChoices.VAPI.value
+                    and isinstance(cause, ActivityTimeoutError)
+                )
+                if not vapi_fetch_timed_out and not (
+                    isinstance(cause, ApplicationError)
+                    and cause.type == "VapiCallDataFetchError"
                     and workflow.patched(_REQUIRE_CALL_DATA_PATCH)
                 ):
                     raise
@@ -763,31 +781,25 @@ class CallExecutionWorkflow:
             # bridge calls (to get provider-native system metrics like
             # endpointing, transcriber, model, voice latencies).
             if workflow.patched("fetch-client-data-for-web-bridge"):
-                _is_web_bridge = bool(self._initiate_provider_data.get("bridge_type"))
-                if (
+                fetch_client_data = (
                     self._is_outbound
-                    or _is_web_bridge
+                    or bool(bridge_type)
                     or (
                         prepare_result.enable_tool_evaluation
                         and prepare_result.client_uses_own_provider
                     )
-                ):
-                    parallel_tasks.append(
-                        self._fetch_and_persist_client_data(input, prepare_result)
-                    )
+                )
             elif workflow.patched("fetch-client-data-for-inbound-tool-eval"):
-                if self._is_outbound or (
+                fetch_client_data = self._is_outbound or (
                     prepare_result.enable_tool_evaluation
                     and prepare_result.client_uses_own_provider
-                ):
-                    parallel_tasks.append(
-                        self._fetch_and_persist_client_data(input, prepare_result)
-                    )
+                )
             else:
-                if self._is_outbound:
-                    parallel_tasks.append(
-                        self._fetch_and_persist_client_data(input, prepare_result)
-                    )
+                fetch_client_data = self._is_outbound
+            if fetch_client_data and not (uses_client_account and vapi_fetch_timed_out):
+                parallel_tasks.append(
+                    self._fetch_and_persist_client_data(input, prepare_result)
+                )
 
             # Wait for all fast parallel tasks to complete
             # Use return_exceptions=True so one failure doesn't cancel others

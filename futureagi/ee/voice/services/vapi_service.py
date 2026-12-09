@@ -47,7 +47,11 @@ from ee.voice.services.types.voice import (
     RecordingUrls,
     TranscriptMessage,
 )
-from ee.voice.services.voice_engine import VoiceServiceBlueprint
+from ee.voice.services.voice_engine import (
+    CALL_RESULT_READ_ATTEMPTS,
+    DEFAULT_REQUEST_ATTEMPTS,
+    VoiceServiceBlueprint,
+)
 from simulate.pydantic_schemas.chat import (
     ChatMessage,
     ChatRole,
@@ -652,7 +656,9 @@ class VapiService(VoiceServiceBlueprint):
             logger.error(f"Error creating call: {str(e)}")
             raise
 
-    def fetch_call(self, call_id: str) -> dict[str, Any]:
+    def fetch_call(
+        self, call_id: str, *, max_attempts: int = DEFAULT_REQUEST_ATTEMPTS
+    ) -> dict[str, Any]:
         """
         Fetch raw call data from Vapi API (unprocessed).
         """
@@ -662,6 +668,7 @@ class VapiService(VoiceServiceBlueprint):
                 f"{self.base_url}/call/{call_id}",
                 headers=self.headers,
                 timeout=30,
+                max_retries=max_attempts,
             )
 
             if response.status_code == 200:
@@ -1530,9 +1537,11 @@ class VapiService(VoiceServiceBlueprint):
 
     # -- Call lifecycle --------------------------------------------------------
 
-    def get_call(self, input: GetCallInput) -> FAGICallData:
+    def get_call(
+        self, input: GetCallInput, *, max_attempts: int = DEFAULT_REQUEST_ATTEMPTS
+    ) -> FAGICallData:
         """Fetch call from VAPI and return normalized FAGICallData."""
-        call_data = self.fetch_call(call_id=input.call_id)
+        call_data = self.fetch_call(call_id=input.call_id, max_attempts=max_attempts)
         return self._normalize_to_fagi_call_data(
             call_data=call_data, call_data_stored=input.call_data_stored
         )
@@ -2697,8 +2706,12 @@ class VapiService(VoiceServiceBlueprint):
         fagi_call_data = None
         if provider_call_id:
             try:
-                fagi_call_data = await self.get_call_async(
-                    GetCallInput(call_id=provider_call_id, call_data_stored=True)
+                # Bounded so the read fits the activity timeout, rate-limit
+                # waits included; Temporal retries the activity after that.
+                fagi_call_data = await asyncio.to_thread(
+                    self.get_call,
+                    GetCallInput(call_id=provider_call_id, call_data_stored=True),
+                    max_attempts=CALL_RESULT_READ_ATTEMPTS,
                 )
             except (
                 VapiApiError,

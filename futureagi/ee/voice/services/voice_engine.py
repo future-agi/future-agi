@@ -37,6 +37,14 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
+DEFAULT_REQUEST_ATTEMPTS = 30
+# Attempts for the stored call-result read. Each attempt can take the 30 s request
+# timeout plus a 5 s wait, so the read takes at most 3 x 30 s + 2 x 5 s = 100 s.
+# That keeps the read itself inside the 2-minute failure and cancel cleanup runs and
+# well inside the 5-minute result run. Temporal retries the activity after these
+# attempts.
+CALL_RESULT_READ_ATTEMPTS = 3
+
 
 class VoiceServiceBlueprint(ABC):
     """Abstract base for voice service engines.
@@ -167,7 +175,12 @@ class VoiceServiceBlueprint(ABC):
         return self._LANGUAGE_MAP.get(language.lower().strip(), "en-US")
 
     def _make_api_request_with_retry(
-        self, request_func, *args, max_retries=30, retry_delay=5, **kwargs
+        self,
+        request_func,
+        *args,
+        max_retries=DEFAULT_REQUEST_ATTEMPTS,
+        retry_delay=5,
+        **kwargs,
     ):
         """Make API requests with retry logic for rate-limited responses."""
         for attempt in range(max_retries):

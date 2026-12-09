@@ -67,6 +67,9 @@ async def update_call_status(input: UpdateCallStatusInput) -> None:
         call = await CallExecution.objects.aget(id=call_id)
         call.status = input.status
         update_fields = ["status"]
+        if input.duration_seconds is not None:
+            call.duration_seconds = input.duration_seconds
+            update_fields.append("duration_seconds")
         if (
             input.status == CallExecution.CallStatus.FAILED
             and input.result_storage_error

@@ -428,6 +428,7 @@ class UpdateCallStatusInput:
     status: str  # PENDING, REGISTERED, ONGOING, COMPLETED, FAILED, CANCELLED
     test_execution_id: str | None = None  # If provided, marks TestExecution as RUNNING
     result_storage_error: str | None = None
+    duration_seconds: int | None = None
 
 
 @dataclass
