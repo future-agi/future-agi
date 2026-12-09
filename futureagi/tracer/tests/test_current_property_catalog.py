@@ -1986,11 +1986,15 @@ def _kept_call(organization, workspace):
     return str(call.id)
 
 
-def _read_all(reader, scope, *, query=None, page_size=10):
-    """Every page of the scope's value index, read through its cursor."""
+def _read_all(reader, scope, *, query=None, page_size=10, new_reader=None):
+    """Every page of the scope's value index, read through its cursor. With
+    ``new_reader``, each page is read by a reader of its own, as each request
+    builds one: a reader's read budget is one request's."""
     pages = []
     cursor = None
     for _ in range(20):
+        if new_reader is not None:
+            reader = new_reader()
         page = reader.read_page(
             scope=scope,
             query=query or _URL_QUERY,
@@ -2292,9 +2296,12 @@ def test_catalog_returns_an_empty_page_with_a_cursor_after_a_full_cap_of_withhel
     _hold_urls(catalog_sources, project, urls[:2], link=withheld)
     _hold_urls(catalog_sources, project, urls[2:])
     catalog_sources.index(scope, dict.fromkeys(urls, (_AT, _AT)))
-    reader = catalog_sources.reader(organization)
 
-    first = reader.read_page(scope=scope, query=_URL_QUERY, page_size=10)
+    def reader():
+        # One reader, one read budget, for each request.
+        return catalog_sources.reader(organization)
+
+    first = reader().read_page(scope=scope, query=_URL_QUERY, page_size=10)
 
     assert first.values == () and first.has_more and first.complete
     order = decode_property_catalog_value_cursor(
@@ -2304,13 +2311,13 @@ def test_catalog_returns_an_empty_page_with_a_cursor_after_a_full_cap_of_withhel
     assert order == (1, _fingerprint(urls[1]), "~")
     cursor_text = json.dumps(_cursor_payload(first.next_cursor))
     assert all(url not in cursor_text for url in urls)
-    second = reader.read_page(
+    second = reader().read_page(
         scope=scope, query=_URL_QUERY, page_size=10, cursor_token=first.next_cursor
     )
     # The next read advances past the withheld values.
     assert [value.value for value in second.values] == urls[2:4]
     assert second.has_more
-    third = reader.read_page(
+    third = reader().read_page(
         scope=scope, query=_URL_QUERY, page_size=10, cursor_token=second.next_cursor
     )
     assert [value.value for value in third.values] == urls[4:]
@@ -2334,11 +2341,11 @@ def test_catalog_examines_withheld_values_again_and_never_serves_them(
     _hold_urls(catalog_sources, project, [kept_first, kept_last])
     _hold_urls(catalog_sources, project, [withheld_a, withheld_b], link=withheld)
     catalog_sources.index(scope, dict.fromkeys(urls, (_AT, _AT)))
-    reader = catalog_sources.reader(organization)
 
     def read(cursor):
         catalog_sources.sent.clear()
-        page = reader.read_page(
+        # One reader, one read budget, for each request.
+        page = catalog_sources.reader(organization).read_page(
             scope=scope, query=_URL_QUERY, page_size=10, cursor_token=cursor
         )
         examined = {
@@ -2383,8 +2390,11 @@ def test_catalog_reaches_the_end_past_more_withheld_values_than_the_cap(
     _hold_urls(catalog_sources, project, urls, link=withheld)
     catalog_sources.index(scope, dict.fromkeys(urls, (_AT, _AT)))
 
+    def new_reader():
+        return catalog_sources.reader(organization)
+
     # _read_all fails where the cursor never reaches the end of the index.
-    pages = _read_all(catalog_sources.reader(organization), scope)
+    pages = _read_all(new_reader(), scope, new_reader=new_reader)
 
     assert _served(pages) == []
     assert all(page.complete for page in pages)

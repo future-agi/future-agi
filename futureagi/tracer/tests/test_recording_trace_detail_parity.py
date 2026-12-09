@@ -42,7 +42,10 @@ from rest_framework import status
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from model_hub.tests.test_eval_playground_call_recording_gate import _Reader
+from model_hub.tests.test_eval_playground_call_recording_gate import (
+    _Reader,
+    evidence_execute_for,
+)
 from model_hub.views import separate_evals as playground
 from simulate.models.test_execution import CallExecution
 from simulate.tests.test_call_recording_read_paths import _own, _voice_run
@@ -64,9 +67,7 @@ from tracer.tests.test_recording_responses_tracer import (
 )
 from tracer.tests.test_simulation_call_recordings import (
     CHILD_ATTRIBUTES,
-    _trace_reader,
     _trace_row,
-    ch_span,
     linked_attributes,
     linked_call,
     span_row,
@@ -509,16 +510,20 @@ def _trace_comparison(context: _Context, fixtures: list[_Fixture]) -> dict[str, 
 
 def _span_detail(context: _Context, fixture: _Fixture) -> Any:
     """The span detail of the fixture's root span by its physical reference,
-    its trace read from the stand-in trace store, which holds the trace's
+    its trace decided by the evidence read, which answers from the trace's
     spans."""
     row = span_row(context.observe_project, fixture.attributes)
     row["metadata_json"] = json.dumps(fixture.metadata or {})
-    trace_id, project_id = row["trace_id"], row["project_id"]
-    spans = [ch_span(trace_id, project_id, fixture.attributes, row["metadata_json"])]
+    trace_id = row["trace_id"]
+    # The trace is decided by the evidence read of its rows, which answers from
+    # the fixture's spans.
+    spans: list[tuple[Any, ...]] = [(fixture.attributes, row["metadata_json"])]
     if fixture.child is not None:
-        spans.append(ch_span(trace_id, project_id, fixture.child, "{}"))
+        spans.append((fixture.child, "{}"))
     context.monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", _trace_reader(spans, spans, [])
+        simulation_recordings,
+        "evidence_execute",
+        evidence_execute_for({trace_id: spans}),
     )
     context.monkeypatch.setattr(
         span_views, "read_physical_span_detail", lambda **_kwargs: row
@@ -596,6 +601,20 @@ def _handed_span_context(context: _Context, judge: Mock, fixture: _Fixture) -> A
         "tracer.services.clickhouse.v2.get_reader",
         lambda: _Reader(span, trace_spans),
     )
+    # The span is read through the reader; its trace is decided by the evidence
+    # read of the trace's rows, which answers from the same spans.
+    context.monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        evidence_execute_for(
+            {
+                trace_id: [
+                    (item.span_attributes, item.metadata, item.resource_attributes)
+                    for item in trace_spans
+                ]
+            }
+        ),
+    )
     judge.reset_mock()
     response = context.client.post(
         "/model-hub/eval-playground/",
@@ -655,11 +674,17 @@ SURFACES: dict[str, Callable[[_Context, list[_Fixture]], dict[str, str]]] = {
 # Surfaces that take their organization elsewhere than from
 # ``request_organization``: the unknown state does not reach their gate.
 OWN_ORGANIZATION_SURFACES = ("span_detail_by_reference", "playground_span_context")
+# Surfaces that serve trace rows from the Postgres trace table: no span of a
+# trace is on their page, so in an organization with no call a link or mark
+# held by a span is never read there (the accepted read condition), and the
+# trace detail, which reads every span, may differ.
+HEADER_ROW_SURFACES = ("trace_row_list", "trace_comparison")
 CASES: list[Any] = [
     pytest.param(state, surface, id=f"{state}-{surface}")
     for state in STATES
     for surface in SURFACES
     if not (state == UNKNOWN_ORGANIZATION and surface in OWN_ORGANIZATION_SURFACES)
+    and not (state == WITHOUT_CALLS and surface in HEADER_ROW_SURFACES)
 ]
 
 

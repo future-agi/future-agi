@@ -2,7 +2,7 @@
 
 A trace of 1,500 spans is decided by the evidence read of every physical row of
 it, on every surface that serves a trace's rows: the span list and CSV, the
-explorer, the value suggestions and the smart filter, the trace row list and
+explorer, the value suggestions, the trace row list and
 the comparison header, the trace lists (by run and by session) and the trace
 CSV, the voice list and CSV, the span detail by reference, the playground span
 context, the session list and the property catalog.
@@ -465,52 +465,12 @@ class _ValueReader(_ValueDashboard):
         seeded = self.seeded(world)
         read = lists_tests._read_values(world.organization, seeded)
         values = [row.value for row in read.rows]
+        # The read is a sample (status ``sampled``) wherever it serves a typed
+        # value beside the overflow lane, so only a degraded read, where no
+        # verdict was reached, is unavailable.
         return _Read(
-            read.metadata.query_complete is False,
+            read.metadata.query_status == "degraded",
             {name: [v for v in values if v == seeded.urls[name]] for name in names},
-        )
-
-
-class _SmartFilter(_ValueDashboard):
-    name = "smart-filter"
-
-    def read(self, world, names):
-        from model_hub.views import ai_filter
-
-        seeded = self.seeded(world)
-        property_id = f"custom_attribute:{OTHER_KEY}"
-        fetched: list[str] = []
-
-        def agent(query, schema, fetch_values, *, deadline=None):
-            fetched.extend(fetch_values(property_id, search_query="recordings"))
-            return []
-
-        world.monkeypatch.setattr(ai_filter, "_run_smart_agent", agent)
-        response = world.client.post(
-            "/model-hub/ai-filter/",
-            {
-                "mode": "smart",
-                "query": "recordings",
-                "source": "traces",
-                "project_id": str(seeded.project.id),
-                "schema": [
-                    {
-                        "field": OTHER_KEY,
-                        "property_id": property_id,
-                        "label": OTHER_KEY,
-                        "type": "string",
-                        "category": "attribute",
-                    }
-                ],
-            },
-            format="json",
-        )
-        if response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
-            return _Read(True, {}, response.content.decode())
-        assert response.status_code == status.HTTP_200_OK, response.content
-        return _Read(
-            False,
-            {name: [v for v in fetched if v == seeded.urls[name]] for name in names},
         )
 
 
@@ -899,6 +859,9 @@ class _Catalog(_Surface):
         )
 
 
+# The smart filter is not listed: it refuses a sampled value read as too broad,
+# and a typed value read beside the overflow lane, or of a project holding a
+# trace this large, is always a sample, so it can serve no value to compare.
 SURFACES: dict[str, _Surface] = {
     surface.name: surface
     for surface in (
@@ -907,7 +870,6 @@ SURFACES: dict[str, _Surface] = {
         _Explorer(),
         _ValueDashboard(),
         _ValueReader(),
-        _SmartFilter(),
         _TraceRows(),
         _Comparison(),
         _RunTraceList(),

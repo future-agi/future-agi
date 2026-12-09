@@ -1252,6 +1252,12 @@ def test_base_fixture_verdicts_are_at_least_as_strict_as_the_base(
                 problems.append(f"{name}: {count} URLs, base served {literal_count}")
             problems.extend(_strict_problems(name, served[name]))
     assert not problems, problems
-    # The keep side and its withholding twin are both on the page.
+    # The keep side and its withholding twin are both on the page. Where the
+    # organization has no call, the trace row list and the trace comparison do
+    # not read the spans of their traces (see HEADER_SURFACES), so no fixture
+    # is withheld there, as on the base.
     assert kept > 0
-    assert withheld > 0
+    if state == WITHOUT_CALLS and surface in HEADER_SURFACES:
+        assert withheld == 0
+    else:
+        assert withheld > 0

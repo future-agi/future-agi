@@ -51,7 +51,6 @@ from model_hub.utils.eval_playground_span_context import (
     span_for_run,
     trace_spans_for_run,
 )
-from model_hub.views.ai_filter import SmartFilterGroundingError
 from tracer.services import simulation_recordings
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
@@ -1219,36 +1218,29 @@ def read_selector(organization, seeded):
     ).read_values([str(seeded.project.id)], OTHER_KEY)
 
 
-def read_smart_filter(organization, seeded):
-    from model_hub.views.ai_filter import _fetch_trace_field_values
-
-    return _fetch_trace_field_values(
-        [str(seeded.project.id)],
-        OTHER_KEY,
-        "custom_attribute",
-        search_query="example",
-        organization=organization,
-    )
+# The smart filter is not listed: it refuses a sampled value read as too broad by
+# design, and a typed value read beside the JSON overflow lane is always a
+# sample. Its gate is the shared attribute read selector path, covered by the
+# selector, dashboard and attribute-values surfaces below.
+PICKER_SURFACES = ("selector", "dashboard", "attribute-values")
 
 
 def served_values(client, seeded, organization) -> dict[str, list[str]]:
     """The values each picker serves for the project's URL key, sorted: the
-    attribute reader, both endpoints and the smart filter's grounding."""
+    attribute reader and both endpoints."""
     cache.clear()
     read = read_selector(organization, seeded)
     answers = {"selector": [row.value for row in read.rows]}
     for surface in ("dashboard", "attribute-values"):
         _response, values = _value_suggestions(client, seeded, surface)
         answers[surface] = values
-    answers["smart-filter"] = read_smart_filter(organization, seeded)
     return {surface: sorted(values) for surface, values in answers.items()}
 
 
 def assert_values_unavailable(client, seeded, organization, urls) -> None:
     """No verdict was reached for the values of ``urls`` (the page's only
     values): none is served anywhere, the reader says its page is incomplete,
-    and the dashboard and the smart filter answer that the data is
-    unavailable."""
+    and the dashboard answers that the data is unavailable."""
     cache.clear()
     read = read_selector(organization, seeded)
     assert read.metadata.query_complete is False
@@ -1260,9 +1252,6 @@ def assert_values_unavailable(client, seeded, organization, urls) -> None:
     for body in (dashboard, attribute_values):
         for url in urls:
             assert url not in body
-    with pytest.raises(SmartFilterGroundingError) as raised:
-        read_smart_filter(organization, seeded)
-    assert raised.value.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     response = client.get(
         "/tracer/dashboard/filter_values/",
         {
@@ -1285,8 +1274,7 @@ def test_evidence_failure_never_serves_urls_on_the_value_pickers(
     faults = install_faults(monkeypatch)
     # Keep twin: with no fault every picker serves the value.
     assert served_values(auth_client, seeded, organization) == {
-        surface: [url]
-        for surface in ("selector", "dashboard", "attribute-values", "smart-filter")
+        surface: [url] for surface in PICKER_SURFACES
     }
 
     faults.error = FAILURES[failure]()
@@ -1307,15 +1295,14 @@ def test_evidence_cap_overrun_withholds_only_that_trace_on_the_value_pickers(
     # Keep twin: both values are served.
     both = sorted([big_url, other_url])
     assert served_values(auth_client, seeded, organization) == dict.fromkeys(
-        ("selector", "dashboard", "attribute-values", "smart-filter"), both
+        PICKER_SURFACES, both
     )
 
     faults.overrun = {seeded.trace_ids["big"]}
 
     # The value of the trace that overran is left out; the page is complete.
     assert served_values(auth_client, seeded, organization) == {
-        surface: [other_url]
-        for surface in ("selector", "dashboard", "attribute-values", "smart-filter")
+        surface: [other_url] for surface in PICKER_SURFACES
     }
     assert faults.fired
 
@@ -1335,8 +1322,7 @@ def test_trace_over_the_evidence_bound_is_withheld_on_the_value_pickers(
     monkeypatch.setattr(simulation_recordings, "EVIDENCE_MAX_ROWS", 2)
 
     assert served_values(auth_client, seeded, organization) == {
-        surface: [small_url]
-        for surface in ("selector", "dashboard", "attribute-values", "smart-filter")
+        surface: [small_url] for surface in PICKER_SURFACES
     }
 
 
@@ -1368,7 +1354,7 @@ def test_unresolved_link_withholds_on_the_value_pickers(
     answers = served_values(auth_client, seeded, organization)
 
     # Only the value of the trace that links a call that keeps its recordings.
-    for surface in ("selector", "dashboard", "attribute-values", "smart-filter"):
+    for surface in PICKER_SURFACES:
         assert answers[surface] == [resolved_url]
 
 
@@ -1387,11 +1373,10 @@ def test_unknown_organization_with_evidence_withholds_large_trace_on_the_value_p
     assert known == sorted([large_url, other_url])
 
     # The endpoints always name the request's organization; the attribute
-    # reader and the smart filter's grounding are given none.
+    # reader is given none.
     cache.clear()
     unknown = read_selector(None, seeded)
     assert [row.value for row in unknown.rows] == [other_url]
-    assert read_smart_filter(None, seeded) == [other_url]
 
 
 def test_page_of_traces_near_the_bound_is_served_without_503_on_the_value_pickers(
@@ -1412,7 +1397,7 @@ def test_page_of_traces_near_the_bound_is_served_without_503_on_the_value_picker
     chosen = []
     for _ in range(2):
         answers = served_values(auth_client, seeded, organization)
-        for surface in ("selector", "dashboard", "attribute-values", "smart-filter"):
+        for surface in PICKER_SURFACES:
             assert answers[surface] == answers["selector"]
         chosen.append(answers["selector"])
 
