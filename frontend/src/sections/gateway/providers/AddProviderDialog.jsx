@@ -1216,16 +1216,16 @@ const AddProviderDialog = ({
       // carried to the new endpoint.
       config.api_key = "";
     }
-    // The pool size has no input, but update-provider resets it if omitted.
     // No display name is sent: update-provider keeps the saved one, where the
     // config read shows a blank name as the provider name.
-    if (provider?.config?.conn_pool_size != null) {
-      config.conn_pool_size = provider.config.conn_pool_size;
-    }
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
     if (isEditMode) {
+      // The pool size has no input, and update-provider resets one left out.
+      // An edit asks it to keep the pool size the provider stores when the
+      // save lands, not the one read when the dialog opened.
+      config.keep_conn_pool_size = true;
       if (replacementWeight === null) {
         config.keep_weight = true;
       } else {
