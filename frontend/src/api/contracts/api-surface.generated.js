@@ -1562,6 +1562,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
       "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": [
+        "get",
+      ],
       "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": [
         "get",
       ],
@@ -3379,6 +3382,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/": [
     "post",
