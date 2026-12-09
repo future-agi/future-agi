@@ -4,7 +4,7 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import RuntimeTab from './RuntimeTab';
 import { ERROR_TYPE_DETAIL, errorTypeName, failedLoadChip, viaName } from './runtimeCopy';
 import { setSkillTracesOverride } from './skillTracesFlag';
-import { MOVE, NOW, RUNTIME, SKILL, failure, pending, renderRuntime, success } from './__tests__/fixtures';
+import { MOVE, NOW, RUNTIME, SKILL, V4, failure, pending, renderRuntime, success } from './__tests__/fixtures';
 
 const hooks = vi.hoisted(() => ({ runtime: vi.fn(), comparison: vi.fn(), series: vi.fn(), agent: vi.fn() }));
 vi.mock('src/api/skills/runtime', async (importOriginal) => ({
@@ -153,6 +153,100 @@ describe('RuntimeTab', () => {
   it('renders in dark mode with theme tokens', () => {
     show({ mode: 'dark' });
     expect(within(screen.getByRole('table', { name: 'Loaded by' })).getByText('refund-agent')).toBeInTheDocument();
+  });
+
+  describe('Files read', () => {
+    // With a viewed version the tab makes two runtime reads: every version, and
+    // the files of the viewed version (groupBy 'file'). Each gets its own answer.
+    const answerReads = ({ files = success({ rows: [] }), versions = success(RUNTIME) } = {}) => {
+      hooks.runtime.mockImplementation((_skillId, options) => (options?.groupBy === 'file' ? files : versions));
+    };
+    const fileReads = () => hooks.runtime.mock.calls.filter(([, options]) => options?.groupBy === 'file');
+    const showViewed = (props = {}) => renderRuntime(<RuntimeTab skill={SKILL} productionVersion={3} viewingVersion={4} viewingVersionId={V4} {...props} />);
+    const filesSection = () => document.querySelector('[data-section="files-read"]');
+
+    beforeEach(() => { hooks.runtime.mockClear(); });
+
+    it('shows the files read of the viewed version under Loaded by', () => {
+      answerReads({
+        files: success({
+          rows: [{ versionId: V4, version: 4, traces: 9, loads: 11, file: { ordinal: 1, path: 'references/api.md' }, links: {} }],
+          summary: { filesRead: { loadsWithEvidence: 11, unmanagedReads: 2, droppedReads: 0, unmatchedEntries: 0, malformedLoads: 0 } },
+        }),
+      });
+      showViewed();
+      expect(fileReads().at(-1)).toEqual([SKILL.id, expect.objectContaining({ versionIds: [V4], window: '7d', projectIds: [] })]);
+      const files = screen.getByRole('table', { name: 'Files read' });
+      expect(within(files).getByText('references/api.md')).toBeInTheDocument();
+      expect(before(screen.getByRole('table', { name: 'Loaded by' }), files)).toBe(true);
+      expect(before(files, screen.getByRole('button', { name: 'About this data' }))).toBe(true);
+      // Production is v3 here, so the lead must name the version in view.
+      expect(screen.getByText('Files of v4 read by agents, by published file name.')).toBeInTheDocument();
+      expect(screen.getByText('2 reads of unmanaged files (outside the published version)')).toBeInTheDocument();
+    });
+
+    it('keeps Loaded by when only the files read fails, and offers a retry for it', () => {
+      answerReads({ files: failure('runtime_read_unavailable') });
+      showViewed();
+      expect(screen.getByRole('table', { name: 'Loaded by' })).toBeInTheDocument();
+      expect(screen.queryByRole('table', { name: 'Files read' })).toBeNull();
+      const files = within(filesSection());
+      expect(files.getByRole('heading', { name: 'Files read' })).toBeInTheDocument();
+      expect(files.getByRole('alert')).toHaveTextContent("Couldn't load the files read.");
+      expect(files.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    });
+
+    it("still lists the viewed version's files when the read of every version is too large", () => {
+      answerReads({
+        files: success({ rows: [{ versionId: V4, version: 4, file: { ordinal: 0, path: 'SKILL.md' }, loads: 3, traces: 2, links: {} }] }),
+        versions: failure('runtime_read_too_large'),
+      });
+      showViewed();
+      expect(fileReads()).not.toHaveLength(0);
+      const files = screen.getByRole('table', { name: 'Files read' });
+      expect(within(files).getAllByRole('row')).toHaveLength(2);
+      expect(within(files).getByText('SKILL.md')).toBeInTheDocument();
+      const allVersions = screen.getByText('Could not load runtime data. Your skill and versions are unchanged.');
+      expect(before(allVersions, files)).toBe(true);
+    });
+
+    it('makes no file read once the projects turn out to be unreadable', () => {
+      answerReads({ versions: failure('project_not_readable', 403) });
+      showViewed();
+      expect(fileReads()).toHaveLength(0);
+      expect(filesSection()).toBeNull();
+    });
+
+    it('leaves Files read out when the workspace has no tracing project', () => {
+      answerReads({ versions: success({ ...RUNTIME, rows: [], failedLoads: null, mismatch: null, diagnosis: { state: 'no_tracing_project' } }) });
+      showViewed();
+      expect(fileReads()).toHaveLength(0);
+      expect(filesSection()).toBeNull();
+    });
+
+    it('shows counts of unnamed reads when no load of a published file was recorded', () => {
+      answerReads({
+        files: success({ rows: [], summary: { filesRead: { unmanagedReads: 5 } } }),
+        versions: success({ ...RUNTIME, rows: [], diagnosis: { state: 'awaiting_loads' } }),
+      });
+      showViewed();
+      expect(screen.getByText('5 reads of unmanaged files (outside the published version)')).toBeInTheDocument();
+      expect(screen.queryByRole('table', { name: 'Loaded by' })).toBeNull();
+    });
+
+    it('reads the files for the window chosen on the tab', () => {
+      answerReads();
+      showViewed();
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Window' }));
+      fireEvent.click(screen.getByRole('option', { name: '24 hours' }));
+      expect(fileReads().at(-1)[1]).toEqual(expect.objectContaining({ window: '24h', versionIds: [V4] }));
+    });
+
+    it('shows no Files read section without a version to read', () => {
+      show();
+      expect(fileReads()).toHaveLength(0);
+      expect(filesSection()).toBeNull();
+    });
   });
 });
 

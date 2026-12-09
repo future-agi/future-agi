@@ -58,6 +58,9 @@ const ObserveToolbar = ({
   dateFilter,
   setDateFilter,
   // Filter
+  // `{from, to}` of the list the filter panel edits; its Skills pickers read
+  // values for that range.
+  skillPickerWindow: skillValueRange,
   hasActiveFilter,
   canSaveView,
   onSaveView,
@@ -307,6 +310,7 @@ const ObserveToolbar = ({
             }
             onClose={onFilterToggle}
             currentFilters={panelFilters}
+            skillPickerWindow={skillValueRange}
             filterFields={filterFields}
             tab={effectiveFilterTab}
             isSimulator={isSimulator}
@@ -444,6 +448,9 @@ const ObserveToolbar = ({
   return toolbarContent;
 };
 
+// One end of an ISO `{from, to}` range, as observeRange returns it.
+const isoInstant = PropTypes.string.isRequired;
+
 ObserveToolbar.propTypes = {
   mode: PropTypes.oneOf(["traces", "sessions", "users"]),
   projectId: PropTypes.string,
@@ -452,6 +459,7 @@ ObserveToolbar.propTypes = {
   dateLabel: PropTypes.string,
   dateFilter: PropTypes.object,
   setDateFilter: PropTypes.func,
+  skillPickerWindow: PropTypes.shape({ from: isoInstant, to: isoInstant }),
   hasActiveFilter: PropTypes.bool,
   canSaveView: PropTypes.bool,
   onSaveView: PropTypes.func,

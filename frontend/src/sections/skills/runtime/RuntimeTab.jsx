@@ -10,6 +10,7 @@ import TechnicalDetails from 'src/sections/skills/components/TechnicalDetails';
 import { AuthorizedProjectPicker } from 'src/sections/skills/governance/AdoptionPanel';
 import AgentPanel, { agentPanelInput } from './AgentPanel';
 import FailedLoadsLine, { ContentsWarningLine } from './FailedLoadsLine';
+import FilesReadTable from './FilesReadTable';
 import LoadedByTable from './LoadedByTable';
 import ProductionMoveCard, { formatMetric } from './ProductionMoveCard';
 import RuntimeDiagnosis, { RuntimeNotes } from './RuntimeDiagnosis';
@@ -66,9 +67,10 @@ export function AboutRuntimeData() {
  * between Linked contexts and Versions (URL value `runtime`) when
  * `skillTraces` is on. One window control (default 7 days) drives the lead,
  * the strip and the table; the move card owns its own window. There is no
- * Version filter: `viewingVersion` (the header's "Viewing vN") marks a row.
+ * Version filter: `viewingVersion` (the header's "Viewing vN") marks a row;
+ * `viewingVersionId` is that version's id, the one version Files read reads.
  */
-export default function RuntimeTab({ skill, versions = [], productionVersion, viewingVersion, onRollback, onCheckTracing }) {
+export default function RuntimeTab({ skill, versions = [], productionVersion, viewingVersion, viewingVersionId, onRollback, onCheckTracing }) {
   const controlId = useId();
   const [params] = useSearchParams();
   const [windowValue, setWindowValue] = useState(DEFAULT_WINDOW);
@@ -87,6 +89,10 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
   const incomplete = rows.filter((row) => !row.agent).reduce((max, row) => Math.max(max, row.incomplete || 0), 0);
   const loading = query.isPending && query.fetchStatus !== 'idle';
   const noProject = !query.isError && !projectIds.length && data?.diagnosis?.state === 'no_tracing_project';
+  // Files read makes its own read of the viewed version, so a failed or too
+  // large read of every version does not hide it. It stays out only when that
+  // read finds no project the caller can open, or no project to trace.
+  const showFilesRead = Boolean(viewingVersionId) && !noProject && errorKind !== 'denied';
 
   return (
     <Stack spacing={2.5} aria-label={RUNTIME_TAB} data-tab="runtime">
@@ -129,7 +135,11 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
               />
             </>
           )}
-
+        </>
+      )}
+      {showFilesRead && <FilesReadTable skillId={skill.id} versionId={viewingVersionId} version={viewingVersion} window={windowValue} projectIds={projectIds} />}
+      {data && (
+        <>
           <RuntimeNotes coverage={data.coverage} truncated={data.truncated} incomplete={incomplete} noEvals={noEvals} />
           <AboutRuntimeData />
         </>
@@ -145,6 +155,7 @@ RuntimeTab.propTypes = {
   versions: PropTypes.array,
   productionVersion: PropTypes.number,
   viewingVersion: PropTypes.number,
+  viewingVersionId: PropTypes.string,
   onRollback: PropTypes.func,
   onCheckTracing: PropTypes.func,
 };
