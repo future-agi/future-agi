@@ -11,6 +11,7 @@ reads are scoped to the same trace/span candidates and resolve versions with
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -26,7 +27,10 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_unknown_identifier,
     is_read_budget_error,
 )
-from tracer.services.simulation_recordings import recording_resource_path_sql
+from tracer.services.simulation_recordings import (
+    recording_resource_marks,
+    recording_resource_path_sql,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -581,8 +585,13 @@ def read_trace_detail(
         for row in rows:
             # The recording gate reads the resource; the span never serves it.
             resource = row.pop("recording_resource_json", None)
-            if resource and resource != "{}":
-                resource_json_by_span[str(row["id"])] = resource
+            if not resource or resource == "{}":
+                continue
+            marks = recording_resource_marks(resource)
+            if marks is not None:
+                resource_json_by_span[str(row["id"])] = json.dumps(
+                    marks, separators=(",", ":")
+                )
         content_rows.extend(rows)
 
     from tracer.services.clickhouse.v2.trajectory_hydration import hydrate_span_dicts

@@ -191,13 +191,18 @@ def _root_span_row(**overrides):
 
 @pytest.mark.unit
 def test_trace_detail_reads_selected_resources_beside_their_spans():
-    resource = '{"fi":{"simulation":{"origin":"simulation"}}}'
+    resource = '{"fi":{"simulation":{"origin":"simulation","label":"child"}}}'
     analytics = _FakeAnalytics(
         project_rows=[{"project_id": "P1"}],
         span_rows=[
             _root_span_row(id="root", recording_resource_json="{}"),
             _root_span_row(
                 id="child", parent_span_id="root", recording_resource_json=resource
+            ),
+            _root_span_row(
+                id="sibling",
+                parent_span_id="root",
+                recording_resource_json='{"fi.simulation.label":"sibling"}',
             ),
         ],
     )
@@ -214,7 +219,9 @@ def test_trace_detail_reads_selected_resources_beside_their_spans():
         "JSONAllPaths(resource_attrs)), toJSONString(resource_attrs), '{}'), _version)"
         in " ".join(content_query.split())
     )
-    assert detail.resource_json_by_span == {"child": resource}
+    assert detail.resource_json_by_span == {
+        "child": '{"fi":{"simulation":{"origin":"simulation"}}}'
+    }
     for row in detail.spans:
         assert "recording_resource_json" not in row
 

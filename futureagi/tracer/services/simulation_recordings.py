@@ -333,6 +333,25 @@ def _mark_and_runs(*sources: Any) -> tuple[bool, set[tuple[str, str]]]:
     return marked, refs
 
 
+def recording_resource_marks(source: Any) -> dict | None:
+    """Keep only the flat and nested resource fields that contribute a mark or run."""
+
+    def selected(values: dict, prefix: str) -> dict:
+        return {
+            prefix + name: value
+            for name in (_MARK_ORIGIN, *_RUN_REFERENCE_FIELDS)
+            if (value := values.get(prefix + name))
+        }
+
+    obj = _decoded_object(source)
+    marks = selected(obj, _MARK_PREFIX)
+    nested = _nested(obj, _MARK_PARENT)
+    if isinstance(nested, dict) and (inner := selected(nested, "")):
+        parent, group = _MARK_PARENT
+        marks[parent] = {group: inner}
+    return marks or None
+
+
 def _marked_runs(*sources: Any) -> set[tuple[str, str]] | None:
     """Run references on an origin-marked span, including typed JSON paths.
 

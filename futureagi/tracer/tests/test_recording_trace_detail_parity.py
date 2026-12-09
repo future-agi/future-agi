@@ -1,21 +1,22 @@
-"""Every surface serves a small trace the verdict the trace detail serves it.
+"""Compare each surface's recording verdict on a small trace with the trace detail's.
 
 The trace detail reads every span of a trace (at most its own content bound)
 and builds one ``PageRecordingGate`` from them, so for a trace of a few spans
-its verdict is the reference. For every gate fixture below, a trace of under
-1,000 spans, each surface's verdict (the fixture's URLs against those of a
-control that names no call, no mark and no provider call id, on the same
-surface) equals the trace detail's.
+its verdict is the reference. Except for the listed divergence below, each
+surface's verdict on a fixture (its URLs against those of a control that names
+no call, no mark and no provider call id, on the same surface) equals the
+trace detail's.
 
 The trace detail is read through the stand-in its own tests use: the spans of
 the fixture's trace are handed to the view as the trace read returns them, so
 the gate on the request thread is the one that runs.
 
-A fixture sits on a page row, or in an organization with a call, so the
-evidence read runs on every list; a link or mark held only by a span off the
-page of an organization with no call is not read there, and is not compared.
-Marks and run references held only in resource attributes are compared too.
-The trace detail reads those attributes beside the span, not as served content.
+A fixture sits on a page row or in an organization with a call. A link or
+mark held only by a span off the page of an organization with no call is not
+compared. The trace detail reads resource marks and run references beside
+each span, not as served content. They are compared too, except for the one
+listed resource-only fixture in an organization with no call: only the trace
+detail's strict-mode verdict is required there.
 
 Every withheld row is served in strict mode: no ``://`` anywhere in it, and no
 URL under any recording-named key.
@@ -89,6 +90,10 @@ CONTROL = "control"
 WITH_CALLS = "org-with-calls"
 WITHOUT_CALLS = "org-without-calls"
 UNKNOWN_ORGANIZATION = "org-unknown"
+# In an organization with no call, the lists' evidence trigger reads no span
+# resources, so a mark held only there does not start the read. This is tracked
+# separately; the trace detail's own verdict is still asserted.
+KNOWN_DIVERGENCES = {f"{WITHOUT_CALLS}.resource-run-without-recordings"}
 KEEP = "KEEP"
 WITHHOLD = "WITHHOLD"
 # The level of a run that keeps no recordings, and of one that keeps them.
@@ -118,13 +123,14 @@ JUDGE_RESULT: dict[str, Any] = {
 @dataclass(frozen=True)
 class _Fixture:
     """A trace with the given attributes, metadata and resources on its root,
-    and one child span holding ``child`` where given."""
+    and one child span holding ``child`` and ``child_resources`` where given."""
 
     name: str
     attributes: dict[str, Any]
     metadata: dict[str, Any] | None = None
     child: dict[str, Any] | None = None
     resources: dict[str, Any] | None = None
+    child_resources: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -229,6 +235,12 @@ def _with_calls(organization: Any, workspace: Any, user: Any) -> list[_Fixture]:
             resources=_marked({}, {SIMULATION_RUN_ID_KEY: unkept_execution.id}),
         ),
         _Fixture(
+            "resource-run-without-recordings-on-child",
+            _content(),
+            child=dict(CHILD_ATTRIBUTES),
+            child_resources=_marked({}, {SIMULATION_RUN_ID_KEY: unkept_execution.id}),
+        ),
+        _Fixture(
             "resource-run-with-recordings",
             _content(),
             resources=_marked({}, {RUN_TEST_ID_KEY: kept_run.id}),
@@ -295,6 +307,11 @@ def _without_calls(organization: Any, workspace: Any, user: Any) -> list[_Fixtur
     unkept_run, _ = _run(organization, workspace, NO_RECORDINGS, calls=0)
     return [
         _Fixture(CONTROL, _content()),
+        _Fixture(
+            "resource-run-without-recordings",
+            _content(),
+            resources=_marked({}, {RUN_TEST_ID_KEY: unkept_run.id}),
+        ),
         _Fixture("call-id-of-no-call", _linking(uuid.uuid4())),
         _Fixture(
             "provider-id-of-no-call",
@@ -367,6 +384,7 @@ def _seeded(
             children=() if fixture.child is None else (fixture.child,),
             metadata=fixture.metadata,
             resource_attributes=fixture.resources,
+            child_resource_attributes=fixture.child_resources,
         )
     return seeded
 
@@ -532,7 +550,7 @@ def _span_detail(context: _Context, fixture: _Fixture) -> Any:
         (fixture.attributes, row["metadata_json"], row["resource_attrs"])
     ]
     if fixture.child is not None:
-        spans.append((fixture.child, "{}"))
+        spans.append((fixture.child, "{}", json.dumps(fixture.child_resources or {})))
     context.monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -615,7 +633,16 @@ def _handed_span_context(context: _Context, judge: Mock, fixture: _Fixture) -> A
     )
     trace_spans = [span]
     if fixture.child is not None:
-        trace_spans.append(_reader_span(project, fixture.child, None, trace_id, "tts"))
+        trace_spans.append(
+            _reader_span(
+                project,
+                fixture.child,
+                None,
+                trace_id,
+                "tts",
+                resources=fixture.child_resources,
+            )
+        )
     context.monkeypatch.setattr(
         "tracer.services.clickhouse.v2.get_reader",
         lambda: _Reader(span, trace_spans),
@@ -699,11 +726,17 @@ OWN_ORGANIZATION_SURFACES = ("span_detail_by_reference", "playground_span_contex
 # trace detail, which reads every span, may differ.
 HEADER_ROW_SURFACES = ("trace_row_list", "trace_comparison")
 CASES: list[Any] = [
-    pytest.param(state, surface, id=f"{state}-{surface}")
+    pytest.param(
+        state,
+        surface,
+        resource_only_page,
+        id=f"{state}-{surface}" + ("-resource-only" if resource_only_page else ""),
+    )
     for state in STATES
     for surface in SURFACES
     if not (state == UNKNOWN_ORGANIZATION and surface in OWN_ORGANIZATION_SURFACES)
     and not (state == WITHOUT_CALLS and surface in HEADER_ROW_SURFACES)
+    for resource_only_page in ((False, True) if state == WITHOUT_CALLS else (False,))
 ]
 
 
@@ -739,16 +772,24 @@ def _trace_detail(context: _Context, fixtures: list[_Fixture]) -> dict[str, str]
         root = span_row(project, fixture.attributes, span_id="root", trace_id=trace_id)
         root["metadata_json"] = json.dumps(fixture.metadata or {})
         spans = [root]
+        resources = {}
+        if fixture.resources:
+            resources[root["id"]] = json.dumps(fixture.resources)
         if fixture.child is not None:
-            spans.append(
-                span_row(project, fixture.child, trace_id=trace_id, parent="root")
+            child = span_row(
+                project,
+                fixture.child,
+                span_id="child",
+                trace_id=trace_id,
+                parent="root",
             )
+            spans.append(child)
+            if fixture.child_resources:
+                resources[child["id"]] = json.dumps(fixture.child_resources)
         detail = TraceDetailRead(
             project_id=str(project.id),
             spans=tuple(spans),
-            resource_json_by_span=(
-                {root["id"]: json.dumps(fixture.resources)} if fixture.resources else {}
-            ),
+            resource_json_by_span=resources,
             eval_config_ids=(),
             evals=(),
             annotations=(),
@@ -839,10 +880,11 @@ def _context(
     return _Context(auth_client, observe_project, project, project_version, monkeypatch)
 
 
-@pytest.mark.parametrize(("state", "surface"), CASES)
+@pytest.mark.parametrize(("state", "surface", "resource_only_page"), CASES)
 def test_trace_verdicts_match_the_trace_detail(
     state: str,
     surface: str,
+    resource_only_page: bool,
     auth_client: Any,
     observe_project: Any,
     project: Any,
@@ -854,6 +896,15 @@ def test_trace_verdicts_match_the_trace_detail(
 ) -> None:
     fixtures = _fixtures_of(state, organization, workspace, user)
     control = f"{state}.{CONTROL}"
+    if state == WITHOUT_CALLS:
+        # A link or mark on another row starts the evidence read for the whole
+        # page. Seed the resource-only trace with just the unmarked control.
+        fixtures = [
+            fixture
+            for fixture in fixtures
+            if fixture.name == control
+            or (fixture.name in KNOWN_DIVERGENCES) == resource_only_page
+        ]
     context = _context(
         auth_client,
         observe_project,
@@ -867,9 +918,8 @@ def test_trace_verdicts_match_the_trace_detail(
     # The surface first, so the trace rows the detail reads are not on its page.
     served = SURFACES[surface](context, fixtures)
     surface_verdicts = _verdicts(served, fixtures, control, surface)
-    reference = _verdicts(
-        _trace_detail(context, fixtures), fixtures, control, "trace_detail"
-    )
+    detail = _trace_detail(context, fixtures)
+    reference = _verdicts(detail, fixtures, control, "trace_detail")
 
     # The comparison holds both ways: the control keeps, and a fixture the
     # detail withholds is withheld, so it cannot pass by keeping everything.
@@ -878,10 +928,13 @@ def test_trace_verdicts_match_the_trace_detail(
     differing = {
         name: (surface_verdicts[name], verdict)
         for name, verdict in reference.items()
-        if surface_verdicts[name] != verdict
+        if name not in KNOWN_DIVERGENCES and surface_verdicts[name] != verdict
     }
     assert not differing
     for name, verdict in surface_verdicts.items():
+        if name in KNOWN_DIVERGENCES:
+            assert reference[name] == WITHHOLD, name
+            _assert_strict(name, detail[name])
         if verdict == WITHHOLD:
             _assert_strict(name, served[name])
 
@@ -916,6 +969,10 @@ def test_the_trace_detail_reference_withholds_and_keeps_the_fixtures_it_should(
     reference = _verdicts(served, fixtures, f"{state}.{CONTROL}", "trace_detail")
     assert reference[f"{state}.{CONTROL}"] == KEEP
     assert reference[f"{state}.call-with-recordings"] == KEEP
-    for name in ("call-without-recordings", "call-id-of-no-call"):
+    for name in (
+        "call-without-recordings",
+        "call-id-of-no-call",
+        "resource-run-without-recordings-on-child",
+    ):
         assert reference[f"{state}.{name}"] == WITHHOLD
         _assert_strict(name, served[f"{state}.{name}"])
