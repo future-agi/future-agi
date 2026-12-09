@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 247
+expected_tool_count: 249
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -169,7 +169,7 @@ tools:
     access: write
   - name: update_eval_template
     group: evaluations
-    description: Update an existing evaluation template.
+    description: Update an existing single evaluation template. Composite evaluators are refused with 400; use the composite evaluator update endpoint instead.
     operation: {method: PUT, path: "/model-hub/eval-templates/{template_id}/update/"}
     access: write
   - name: list_eval_groups
@@ -551,7 +551,7 @@ tools:
     access: read
   - name: get_build_preflight
     group: simulation
-    description: Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning or blocked. ok is false when a check is blocked, and create_environment_build would then be refused. Writes nothing; call it before create_environment_build.
+    description: Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning, pending, in_progress or blocked. ok is false when a check is pending, in_progress or blocked, and create_environment_build would then be refused. Writes nothing; call it before create_environment_build.
     operation: {method: GET, path: "/simulate/agent-definitions/{agent_id}/build-preflight/"}
     access: read
   # simulation agents: connecting, fit with an environment, and a version's code
@@ -1051,6 +1051,24 @@ tools:
     operation: {method: POST, path: "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/"}
     access: write
     open_world: true
+  # rl runs: train-split RL runs calling the trainer's model
+  - name: create_rl_run
+    group: simulation
+    description: Start a train-split RL run whose agent calls your model at policy.base_url (must be a public HTTPS URL). Supply the target env_name and a unique idempotency_key; reuse the same idempotency_key to repeat the call safely without starting a duplicate run. Runs episodes in sandboxes and may incur usage charges.
+    operation: {method: POST, path: "/simulate/api/rl/v1/runs/"}
+    access: write
+    open_world: true
+    idempotent: true
+    idempotency_header: true
+    requires_api_key: true
+    required: [env_name]
+  - name: list_rl_run_episodes
+    group: simulation
+    description: Return an RL run's episodes and state; episode transcripts are omitted from the MCP response.
+    operation: {method: GET, path: "/simulate/api/rl/v1/runs/{run_id}/episodes/"}
+    access: read
+    requires_api_key: true
+    response: {unwrap: null, omit: [episodes.transcript]}
   # epoch: Debug failures, evidence imports and Epoch, the loop from a failing run
   # to a shipped change. `entitlement` hides a tool from organizations whose plan
   # lacks the feature its REST view checks.

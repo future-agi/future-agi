@@ -27,18 +27,18 @@ export const BENCHMARK_COPY = {
     "Extra evaluations score this run separately and never change its official benchmark score.",
   upstreamUpdateSummary:
     "Importing creates a new locked release; old scores stay.",
-  parityQueuedE2B: "Queued for E2B sandbox…",
-  parityProvisioningE2B: "Provisioning E2B sandbox…",
-  parityRunningE2B: "Running parity in E2B sandbox…",
-  parityFailedE2B: "Parity check in E2B sandbox failed.",
-  parityCanceledE2B: "Parity check in E2B sandbox was canceled.",
-  lockQueuedE2B: "Queued to seal locked release in E2B sandbox…",
-  lockProvisioningE2B: "Provisioning E2B sandbox to seal locked release…",
-  lockRunningE2B: "Sealing locked release in E2B sandbox…",
-  lockFailedE2B: "Sealing locked release in E2B sandbox failed.",
-  lockCanceledE2B: "Sealing locked release in E2B sandbox was canceled.",
+  parityQueuedE2B: "Waiting for a sandbox…",
+  parityProvisioningE2B: "Preparing a sandbox…",
+  parityRunningE2B: "Running the parity check…",
+  parityFailedE2B: "Parity check failed.",
+  parityCanceledE2B: "Parity check was canceled.",
+  lockQueuedE2B: "Waiting for a sandbox to seal the locked release…",
+  lockProvisioningE2B: "Preparing a sandbox to seal the locked release…",
+  lockRunningE2B: "Sealing the locked release…",
+  lockFailedE2B: "Sealing the locked release failed.",
+  lockCanceledE2B: "Sealing the locked release was canceled.",
   pollTimeout:
-    "Timed out waiting for E2B sandbox status. The job may still be running — click Retry to check again.",
+    "Timed out waiting for the sandbox to report back. The job may still be running — click Retry to check again.",
   selectedHiddenByFilter: "Selected · hidden by filter",
   emptyFilterNotice: "No benchmarks match your current filter.",
 };
@@ -184,13 +184,13 @@ const VERIFICATION_MODE_LABELS = {
 
 export const VERIFICATION_MODE_DESCRIPTIONS = {
   live_upstream_world_replay:
-    "Replays the pinned upstream benchmark world live in an isolated E2B sandbox and verifies exact score parity.",
+    "Replays the pinned upstream benchmark world live in an isolated sandbox and verifies exact score parity.",
   pinned_reference_replay:
-    "Replays pinned reference trajectories through the benchmark's own grader in an E2B sandbox to confirm score parity.",
+    "Replays pinned reference trajectories through the benchmark's own grader in an isolated sandbox to confirm score parity.",
   pinned_reference_trajectory_replay:
-    "Replays pinned reference trajectories through the benchmark's own grader in an E2B sandbox to confirm score parity.",
+    "Replays pinned reference trajectories through the benchmark's own grader in an isolated sandbox to confirm score parity.",
   bundled_reference_suite:
-    "Runs the benchmark's bundled reference tasks and grader inside an isolated E2B sandbox to confirm parity before locking.",
+    "Runs the benchmark's bundled reference tasks and grader inside an isolated sandbox to confirm parity before locking.",
 };
 
 const SOURCE_MODE_LABELS = {
