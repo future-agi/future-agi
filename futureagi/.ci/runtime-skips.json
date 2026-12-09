@@ -8,7 +8,7 @@
       "tracer/tests/test_ch25_trace_session_fields_reader.py": 7,
       "tracer/tests/test_dashboard_narrow_replay_ch25.py": 6,
       "tracer/tests/test_dashboard_replay_read_settings_ch25.py": 3,
-      "tracer/tests/test_derived_metric_changes_clickhouse.py": 24,
+      "tracer/tests/test_derived_metric_changes_clickhouse.py": 26,
       "tracer/tests/test_derived_metric_forward_history_clickhouse.py": 4,
       "tracer/tests/test_derived_metric_user_rules_clickhouse.py": 47,
       "tracer/tests/test_end_user_uuid_equality_ch25.py": 11,
@@ -23,7 +23,7 @@
       "tracer/tests/test_span_long_text_population_equality_ch25.py": 2
     },
     "reason": "^(?:Skipped:\\ explicit\\ isolated\\ native\\ engine\\ required|Skipped:\\ isolated\\ native\\ fixture\\ engine\\ required|Skipped:\\ live\\ ClickHouse\\ tests\\ are\\ opt\\-in:\\ set\\ FI_LIVE_CH_TESTS=1|Skipped:\\ optional\\ isolated\\ ClickHouse\\ engine|Skipped:\\ optional\\ isolated\\ ClickHouse\\ execution\\ engine|Skipped:\\ owned\\ ClickHouse\\ change\\-discovery\\ sidecar\\ not\\ requested|Skipped:\\ owned\\ ClickHouse\\ sidecar\\ not\\ requested|Skipped:\\ refusing\\ to\\ run\\ outside\\ the\\ ch_rehearsal\\ harness\\ \\(CH25_DATABASE='test_tfc'\\);\\ set\\ CH25_DATABASE=ch_rehearsal|Skipped:\\ requires\\ explicit\\ owned\\ B20\\ native\\ ClickHouse\\ runtime|Skipped:\\ requires\\ the\\ owned\\ isolated\\ session\\-annotation\\ ClickHouse\\ fixture)$",
-    "why": "Opt-in by design: live ClickHouse (owned, isolated or live, or the ch_rehearsal harness). No CI job provides one; TH-10617 runs these. 251 tests in 20 files on 22 Nov (Backend CI run 45072697969).",
+    "why": "Opt-in by design: live ClickHouse (owned, isolated or live, or the ch_rehearsal harness). No CI job provides one; TH-10617 runs these. 253 tests in 20 files: 251 on 22 Nov (Backend CI run 45072697969), plus 2 live change-discovery tests added since.",
     "issue": "TH-10617",
     "owner": "model_hub and tracer",
     "expires": "2027-01-06"

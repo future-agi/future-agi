@@ -402,6 +402,158 @@ class Paging(unittest.TestCase):
         self.assertEqual(len(api.get_all("/commits?sha=dev&per_page=100")), 5)
 
 
+GCE_FIXTURE = json.loads(
+    (pathlib.Path(__file__).parent / "fixtures/devflow_gce/queue.json").read_text()
+)
+
+
+class GceShardRuns(unittest.TestCase):
+    """Shards on the GCE pool run in a separate "Backend GCE shards" run under
+    the hosted names; their failures must count exactly like hosted ones."""
+
+    # The queue run's watchdog job for each way it can end. "gce" is the
+    # fixture's own; "hosted" also succeeds, with the marker step skipped.
+    WATCHDOGS = {
+        "hosted": lambda j: {**j, "steps": [
+            {**s, "conclusion": "skipped"} if s["name"] == t.GCE_MARKER_STEP else s for s in j["steps"]]},
+        "skipped": lambda j: {**j, "conclusion": "skipped", "steps": []},
+        "failed": lambda j: {**j, "conclusion": "failure", "steps": [
+            {**s, "conclusion": "failure" if s["name"].startswith("Decide") else
+             "skipped" if s["name"] == t.GCE_MARKER_STEP else s["conclusion"]} for s in j["steps"]]},
+        "no steps": lambda j: {k: v for k, v in j.items() if k != "steps"},
+        "twice": None,
+    }
+
+    def api(self, gce_runs=None, routed=True, watchdog="gce"):
+        f = GCE_FIXTURE
+        if not routed:
+            watchdog = "skipped"
+        queue_jobs = list(f["queue_jobs"])
+        if watchdog == "twice":
+            queue_jobs += [j for j in f["queue_jobs"] if j["name"] == t.GCE_WATCHDOG]
+        elif watchdog != "gce":
+            queue_jobs = [self.WATCHDOGS[watchdog](j) if j["name"] == t.GCE_WATCHDOG else j for j in queue_jobs]
+        lists = {
+            "/repos/o/r/actions/workflows/backend-queue-ci.yml/runs": ("workflow_runs", f["queue_runs"], None),
+            "/repos/o/r/actions/workflows/e2e-ci.yml/runs": ("workflow_runs", [], None),
+            "/repos/o/r/actions/workflows/backend-queue-gce.yml/runs": (
+                "workflow_runs", f["gce_runs"] if gce_runs is None else gce_runs, None),
+        }
+        lists.update({f"/repos/o/r/actions/runs/{r['id']}/jobs": ("jobs", [dict(j) for j in queue_jobs], None)
+                      for r in f["queue_runs"]})
+        lists.update({f"/repos/o/r/actions/runs/{r['id']}/jobs": ("jobs", f["gce_jobs"], None) for r in f["gce_runs"]})
+        return FakeApi(lists, size=100)
+
+    def test_without_the_fold_the_queue_run_shows_no_shard_failure(self):
+        # The miss this guards against: the queue run alone has no shard job.
+        f = GCE_FIXTURE
+        jobs = {r["id"]: list(f["queue_jobs"]) for r in f["queue_runs"]}
+        self.assertEqual([x for x in t.queue_failures(f["queue_runs"], jobs) if x["job"] == SHARD], [])
+
+    def test_a_gce_shard_failure_counts_under_the_hosted_name(self):
+        api = self.api()
+        runs, failures, by_run = t.collect_queue(api, NOW, breaker_only=True)
+        shard = [f for f in failures if f["job"] == SHARD]
+        self.assertEqual(sorted(f["pr"] for f in shard), [10, 11, 12])
+        self.assertEqual({f["workflow"] for f in shard}, {".github/workflows/backend-queue-ci.yml"})
+        self.assertIn({"job": SHARD, "prs": [10, 11, 12]},
+                      t.detect_breaker(t.independent(failures, runs, by_run), NOW))
+        # Each queue run reads its own attempt's GCE run: 201, 202, 204 (not 203).
+        read = {c.split("/actions/runs/")[1].split("/")[0] for c in api.calls if "/actions/runs/20" in c}
+        self.assertEqual(read, {"201", "202", "204"})
+        # Only shard jobs are folded in, never the GCE run's relay or pickup.
+        self.assertFalse(any(j["name"] in ("relay", "pickup") for jobs in by_run.values() for j in jobs))
+
+    def test_a_preempted_gce_shard_is_not_a_base_failure(self):
+        # The fixture's shard 2 lost its spot runner mid-shard in every group:
+        # three pull requests, so it would trip the breaker if it counted.
+        import gce_route
+
+        preempted = "backend / pytest shard 2"
+        lost = [j for j in GCE_FIXTURE["gce_jobs"] if j["name"] == preempted]
+        self.assertEqual(len(lost), 1)
+        self.assertTrue(gce_route.runner_lost(lost[0]))
+        self.assertEqual(gce_route.classify(lost), "preempted")
+        # Without the exclusion it would read as a failed job of each group.
+        self.assertEqual(len(t.queue_failures([{"id": 1, "path": "x", "created_at": "", "updated_at": ""}],
+                                              {1: list(lost)})), 1)
+        import contextlib
+        import io
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            runs, failures, by_run = t.collect_queue(self.api(), NOW, breaker_only=True)
+        # Counted on its own, as preempted (infra), once per routed queue run.
+        counted = [line for line in out.getvalue().splitlines() if "preempted (infra), not as failures" in line]
+        self.assertEqual(len(counted), 3)
+        self.assertTrue(all(": 1 GCE shard job(s) preempted" in line for line in counted))
+        self.assertFalse(any(f["job"] == preempted for f in failures))
+        self.assertFalse(any(j["name"] == preempted for jobs in by_run.values() for j in jobs))
+        tripped = t.detect_breaker(t.independent(failures, runs, by_run), NOW)
+        self.assertNotIn(preempted, [trip["job"] for trip in tripped])
+        # A real shard failure beside it still counts.
+        self.assertIn({"job": SHARD, "prs": [10, 11, 12]}, tripped)
+
+    def test_hosted_groups_read_no_gce_run(self):
+        api = self.api(routed=False)
+        t.collect_queue(api, NOW, breaker_only=True)
+        self.assertFalse(any("backend-queue-gce.yml" in c for c in api.calls))
+
+    def test_a_watchdog_that_chose_hosted_folds_nothing_and_warns_about_nothing(self):
+        # The watchdog succeeds when it chose hosted too (no GCE run within
+        # the discovery window, or a fallback). Its shards ran in the queue
+        # run itself: with or without a GCE run listed, nothing is folded,
+        # nothing is read, nothing is warned about. A failed, skipped,
+        # duplicated or step-less watchdog never reads as the pool leg either.
+        from unittest import mock
+
+        for watchdog in ("hosted", "skipped", "failed", "no steps", "twice"):
+            for gce_runs in (None, []):
+                api = self.api(gce_runs=gce_runs, watchdog=watchdog)
+                with self.subTest(watchdog=watchdog, gce_runs=gce_runs), mock.patch("builtins.print") as printed:
+                    _, failures, by_run = t.collect_queue(api, NOW, breaker_only=True)
+                    self.assertFalse(any(f["job"] == SHARD for f in failures))
+                    self.assertFalse(any("backend-queue-gce.yml" in c for c in api.calls))
+                    self.assertFalse(any("GCE shard run" in str(c.args[0]) for c in printed.call_args_list if c.args))
+                    self.assertFalse(any(j["name"] == SHARD for jobs in by_run.values() for j in jobs))
+
+    def test_routed_to_gce_is_the_watchdogs_marker_rule(self):
+        import gce_route
+
+        self.assertEqual(t.GCE_MARKER_STEP, gce_route.MARKER_STEP)
+        self.assertEqual(t.GCE_WATCHDOG, gce_route.WATCHDOG_JOB)
+        gce = next(j for j in GCE_FIXTURE["queue_jobs"] if j["name"] == t.GCE_WATCHDOG)
+        cases = [[gce]] + [[self.WATCHDOGS[w](gce)] for w in ("hosted", "skipped", "failed", "no steps")] + [
+            [gce, gce], [{**gce, "steps": gce["steps"] + gce["steps"][-2:-1]}], []]
+        for jobs in cases:
+            with self.subTest(jobs=jobs):
+                self.assertEqual(t.routed_to_gce(jobs), gce_route.watchdog_leg(jobs) == "gce")
+        self.assertTrue(t.routed_to_gce([gce]))
+
+    def test_failed_routing_jobs_are_not_base_signals(self):
+        # A GitHub API outage fails the watchdog or the result reader across
+        # many groups at once; that is not the base turning red. A GCE shard's
+        # own failure still counts, through its folded shard job.
+        for name in (t.GCE_WATCHDOG, t.GCE_RESULTS):
+            self.assertIn(name, t.NOT_BASE_SIGNALS)
+        runs = [{"id": n, "head_branch": f"gh-readonly-queue/dev/pr-{n}-{'d' * 40}", "path": "x",
+                 "created_at": "2026-11-26T11:00:00Z", "updated_at": "2026-11-26T11:50:00Z"} for n in (1, 2, 3)]
+        jobs = {n: [{"name": name, "status": "completed", "conclusion": "failure",
+                     "completed_at": "2026-11-26T11:40:00Z"} for name in (t.GCE_WATCHDOG, t.GCE_RESULTS)]
+                for n in (1, 2, 3)}
+        self.assertEqual(t.queue_failures(runs, jobs), [])
+        self.assertEqual(t.detect_breaker(t.queue_failures(runs, jobs), NOW), [])
+
+    def test_a_routed_group_without_its_gce_run_is_warned_about(self):
+        from unittest import mock
+
+        with mock.patch("builtins.print") as printed:
+            _, failures, _ = t.collect_queue(self.api(gce_runs=[]), NOW, breaker_only=True)
+        self.assertFalse(any(f["job"] == SHARD for f in failures))
+        warned = [c for c in printed.call_args_list if "GCE shard run was not found" in str(c.args[0])]
+        self.assertEqual(len(warned), 3)
+
+
 TRAIN_APP = "futureagi-devflow-train[bot]"
 
 
@@ -465,6 +617,76 @@ class RollupRuns(unittest.TestCase):
         # A member that the queue also tested alone is the same signal.
         alone = [fail(SHARD, 10), fail(SHARD, 3)]
         self.assertEqual(t.detect_breaker(alone + fails, NOW), [])
+
+    def test_the_inventory_job_red_with_its_shards_is_not_a_base_signal(self):
+        # The red jobs of rollups #7224, #7225 and #7240 (7 Dec 2026, issue #7250):
+        # each failed its own shards, and the inventory job failed with them.
+        def red(*shards):
+            return [{"name": name, "status": "completed", "conclusion": "failure",
+                     "completed_at": "2026-11-26T11:30:00Z"}
+                    for name in [f"pytest shard {n}" for n in shards]
+                    + [t.INVENTORY_JOB, "Backend Tests Pass"]]
+        issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
+        runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
+        jobs = {1: red(2), 2: red(7, 8, 11, 14, 17, 18), 3: red(10, 13)}
+        fails = t.rollup_failures(runs, jobs, t.rollup_members(issues, TRAIN_APP))
+        self.assertNotIn("backend / " + t.INVENTORY_JOB, {f["job"] for f in fails})
+        self.assertEqual(t.detect_breaker(fails, NOW), [])
+        # The same in merge-queue runs, where the jobs carry the reusable call's prefix.
+        queue = [group(n, 10 + n, f"{n:040x}") for n in (1, 2, 3)]
+        prefixed = {n: [{**j, "name": "backend / " + j["name"]} for j in js] for n, js in jobs.items()}
+        self.assertEqual(t.detect_breaker(t.queue_failures(queue, prefixed), NOW), [])
+
+    def test_the_inventory_job_red_with_a_hosted_rerun_is_not_a_base_signal(self):
+        # A preempted GCE shard is left out of the fold; its hosted rerun failing on the
+        # pull request's own bug is the shard failure (backend-ci.yml names it "... (hosted rerun)").
+        jobs = [{"name": name, "status": "completed", "conclusion": "failure",
+                 "completed_at": "2026-11-26T11:30:00Z"}
+                for name in ("pytest shard 4 (hosted rerun)", t.INVENTORY_JOB)]
+        issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
+        runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
+        fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
+        self.assertEqual({f["job"] for f in fails}, {"backend / pytest shard 4 (hosted rerun)"})
+
+    def test_the_collection_check_red_with_its_shards_is_not_a_base_signal(self):
+        # The non-green jobs of queue runs 47792691539 (#6602), 47733721267 (#6527) and
+        # 47792684836 (#6594): a shard failed (two runs also had one cancelled), and
+        # "Every shard collected the same tests" failed with it.
+        def jobs(*shards):
+            return [{"name": "backend / " + name, "status": "completed", "conclusion": conclusion,
+                     "completed_at": "2026-11-26T11:30:00Z"}
+                    for name, conclusion in [*shards, ("Backend terminal inventory qualification", "failure"),
+                                             ("Every shard collected the same tests", "failure"),
+                                             ("Backend Tests Pass", "failure")]]
+        queue = [group(n, pr, f"{n:040x}") for n, pr in ((1, 6602), (2, 6527), (3, 6594))]
+        by_run = {
+            1: jobs(("pytest shard 10", "failure"), ("pytest shard 11", "cancelled")),
+            2: jobs(("metrics shard 18", "failure")),
+            3: jobs(("pytest shard 4", "cancelled"), ("pytest shard 5", "failure"), ("pytest shard 10", "failure")),
+        }
+        named = {f["job"] for f in t.queue_failures(queue, by_run)}
+        self.assertNotIn("backend / Every shard collected the same tests", named)
+        self.assertEqual(t.detect_breaker(t.queue_failures(queue, by_run), NOW), [])
+        # A cancelled shard alone excuses nothing: it is not counted itself, so the
+        # checks still count (a base that only hangs shards stays loud).
+        cancelled = {n: [j for j in by_run[1] if not j["name"].endswith("shard 10")] for n in (1, 2, 3)}
+        self.assertEqual({f["job"] for f in t.queue_failures(queue, cancelled)},
+                         {"backend / Backend terminal inventory qualification",
+                          "backend / Every shard collected the same tests"})
+
+    def test_the_inventory_job_red_on_its_own_still_counts(self):
+        # No shard failed, so its failure is its own (shards disagree, a receipt is missing).
+        jobs = [{"name": name, "status": "completed", "conclusion": "failure",
+                 "completed_at": "2026-11-26T11:30:00Z"}
+                for name in (t.INVENTORY_JOB, "Every shard collected the same tests")] + [
+                {"name": "pytest shard 3", "status": "completed", "conclusion": "success",
+                 "completed_at": "2026-11-26T11:30:00Z"}]
+        issues = [rollup_issue(80, [1, 2]), rollup_issue(81, [3]), rollup_issue(82, [4, 5])]
+        runs = [rollup_run(1, 80), rollup_run(2, 81), rollup_run(3, 82)]
+        fails = t.rollup_failures(runs, {r["id"]: jobs for r in runs}, t.rollup_members(issues, TRAIN_APP))
+        self.assertEqual(t.detect_breaker(fails, NOW),
+                         [{"job": "backend / " + t.INVENTORY_JOB, "prs": [80, 81, 82]},
+                          {"job": "backend / Every shard collected the same tests", "prs": [80, 81, 82]}])
 
     def test_a_red_dev_push_run_and_one_rollup_red_trip(self):
         dev = Cascade().dev_failures()

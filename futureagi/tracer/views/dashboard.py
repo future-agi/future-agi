@@ -109,6 +109,7 @@ from tracer.services.clickhouse.query_builders.dataset_dashboard import (
 from tracer.services.clickhouse.query_builders.hourly_aggregate_states import (
     ERROR_RATE_MERGE_EXPRESSION,
     hourly_aggregate_state_source,
+    trace_count_state_source,
 )
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
     _STRING_DIMENSION_METRICS,
@@ -1834,13 +1835,14 @@ def _read_dashboard_rollup_fast_path(
                     "LIMIT %(result_limit)s"
                 )
             elif source == "trace_count_rollup":
+                # Same window split as the span states: whole hours from the
+                # rollup, partial edge hours from raw root spans, so both
+                # sources of one widget cover the same [start, end).
+                from_clause = trace_count_state_source("project_id IN %(project_ids)s")
                 query = (
                     f"SELECT {bucket_fn}(hour) AS time_bucket,\n"
                     f"       {select_values}\n"
-                    "FROM trace_count_rollup\n"
-                    "PREWHERE project_id IN %(project_ids)s\n"
-                    "WHERE hour >= %(start_date)s\n"
-                    "  AND hour < %(end_date)s\n"
+                    f"FROM {from_clause}\n"
                     "GROUP BY time_bucket\n"
                     "ORDER BY time_bucket\n"
                     "LIMIT %(result_limit)s"
@@ -2758,6 +2760,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Dashboard query could not be completed")
+
+    # This POST only reads chart data, so read-only roles may run it; every
+    # other dashboard write still requires workspace write access.
+    query._read_query_post = True  # type: ignore[attr-defined]  # set on the decorated action, read by the write check
 
     # ------------------------------------------------------------------
     # Unified metrics endpoint — all sources, no workflow selector
@@ -5978,7 +5984,8 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Return an exact finite value page for a simulation property."""
         try:
             if metric_type == "eval_metric":
-                from simulate.models import SimulateEvalConfig
+                from simulate.models import AgentDefinition, SimulateEvalConfig
+                from simulate.services.voice_binding import workspace_scope_q
 
                 property_kind = query_params.get("_property_kind")
 
@@ -5989,7 +5996,11 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         run_test__deleted=False,
                         run_test__agent_definition_id__isnull=False,
                         run_test__agent_definition__organization_id=request.workspace.organization_id,
-                        run_test__agent_definition__workspace=request.workspace,
+                        run_test__agent_definition_id__in=AgentDefinition.no_workspace_objects.filter(
+                            workspace_scope_q(
+                                request.workspace, request.workspace.organization_id
+                            )
+                        ).values("id"),
                         run_test__agent_definition__deleted=False,
                         eval_template__deleted=False,
                         deleted=False,
@@ -6143,15 +6154,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
     def simulation_agents(self, request):
         """Return simulation agents with their observability project links."""
         from simulate.models.agent_definition import AgentDefinition
+        from simulate.services.voice_binding import workspace_scope_q
 
         # Without a workspace the filter below would match rows with no
         # workspace in any organization, so return an empty list instead.
         if getattr(request, "workspace", None) is None:
             return self._gm.success_response({"agents": []})
 
-        agents = AgentDefinition.objects.filter(
+        agents = AgentDefinition.no_workspace_objects.filter(
+            workspace_scope_q(request.workspace, request.workspace.organization_id),
             organization=request.organization,
-            workspace=request.workspace,
             deleted=False,
         ).select_related(
             "observability_provider",
@@ -6463,8 +6475,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
         if trace_metrics:
             # Do not reuse the previous uncollapsed physical-window results.
             # The worker receives this same identity; no cache TTL is relaxed.
+            # v3: eval breakdown labels join on the eval row's recorded
+            # project and trace id, so v2 snapshots are not served.
             cache_identity["trace_snapshot_semantics"] = (
-                "physical-latest-complete-series-v2"
+                "physical-latest-complete-series-v3"
             )
 
         def _schedule_heavy_dashboard_read():
@@ -6929,6 +6943,10 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Dashboard query could not be completed")
+
+    # Running a saved widget's query only reads chart data, so read-only roles
+    # may run it; changing the widget still requires workspace write access.
+    execute_query._read_query_post = True
 
     @bounded_dashboard_action_request(resource="dashboard_widget_preview")
     @validated_request(

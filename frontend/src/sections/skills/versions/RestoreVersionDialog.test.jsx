@@ -84,6 +84,39 @@ describe("RestoreVersionDialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
+  it.each([
+    ["a 403 status", { statusCode: 403, code: "permission_denied", message: "Write access is required." }],
+    ["a raw Axios 403", { response: { status: 403, data: { code: "permission_denied" } } }],
+  ])("explains a permission refusal (%s) instead of asking to try again", async (_, failure) => {
+    mocks.restore.mockRejectedValueOnce(failure);
+    const onClose = vi.fn();
+    render(<RestoreVersionDialog skill={skill} number={1} onClose={onClose} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Restore as new version" }),
+    );
+    expect(
+      await screen.findByText("You don't have permission to restore versions of this skill. Ask a workspace admin for edit access. No labels have been moved."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["access_revoked", { statusCode: 403, code: "access_revoked" }],
+    ["principal_not_supported", { statusCode: 403, code: "principal_not_supported" }],
+    ["a 403 with no code", { response: { status: 403, data: {} } }],
+  ])("keeps the existing message for another 403 (%s)", async (_, failure) => {
+    mocks.restore.mockRejectedValueOnce(failure);
+    render(<RestoreVersionDialog skill={skill} number={1} onClose={vi.fn()} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Restore as new version" }),
+    );
+    expect(
+      await screen.findByText("Could not restore this version. Try again. No labels have been moved."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/You don't have permission/)).not.toBeInTheDocument();
+  });
+
   it("does not mutate when canceled and disables confirmation while pending", () => {
     const onClose = vi.fn();
     const { rerender } = render(
@@ -104,14 +137,14 @@ describe("UXF-09: the label rule in the restore dialog", () => {
   it("states who may move the protected labels afterwards, from the skill's rules", () => {
     render(<RestoreVersionDialog skill={{ ...skill, protectedLabelNames: ["production"], permissions: { canManageLabelProtection: false } }} number={1} onClose={vi.fn()} />);
     expect(screen.getByText(/Existing versions and labels will not change/)).toBeInTheDocument();
-    expect(screen.getByText("Production is a protected label: only workspace admins can move it, and automation can't.")).toBeInTheDocument();
+    expect(screen.getByText("Production is a protected label: only workspace or organization admins can move it, and automation can't.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Change rules" })).not.toBeInTheDocument();
     expect(document.body.textContent.replace(/protected labels?/gi, "").match(/protected/i)).toBeNull();
   });
 
   it("lets an admin open the rules without restoring", () => {
     render(<RestoreVersionDialog skill={{ ...skill, protectedLabelNames: ["production", "staging"], permissions: { canManageLabelProtection: true } }} number={1} onClose={vi.fn()} />);
-    expect(screen.getByText("Protected labels (only workspace admins can move them, and automation can't): production, staging.")).toBeInTheDocument();
+    expect(screen.getByText("Protected labels (only workspace or organization admins can move them, and automation can't): production, staging.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Change rules" }));
     expect(screen.getByRole("dialog", { name: "Manage label protection" })).toBeInTheDocument();
     expect(mocks.restore).not.toHaveBeenCalled();

@@ -1,11 +1,15 @@
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 from unittest.mock import patch
 
 import pytest
 from django.db import connections
+from django.db.models import QuerySet
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
 
 from mcp_server.api_executor import (
     APIExecutionError,
@@ -21,6 +25,7 @@ from mcp_server.models.tool_config import MCPToolGroupConfig
 from mcp_server.usage_helpers import (
     get_enabled_tools,
     get_or_create_connection,
+    get_or_create_session,
     update_session_counters,
 )
 from model_hub.models.develop_dataset import Dataset, Row
@@ -398,6 +403,128 @@ def test_oversized_write_response_retains_success_and_created_id(user, workspace
     assert saved.description == "x" * 70000
 
 
+@pytest.fixture
+def execute_write_response(user, workspace):
+    def execute(name, arguments, response):
+        with patch("mcp_server.api_executor.resolve") as resolve:
+            match = resolve.return_value
+            match.args, match.kwargs = (), {}
+            match.func.return_value = response
+            return executor.execute_sync(
+                registry.get(name),
+                arguments,
+                MCPRequestContext(user, workspace.organization, workspace),
+            )
+
+    return execute
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "outcomes,extra",
+    [
+        ([("refused", "scenario_unknown")], {}),
+        ([("refused", "not_saved")], {}),
+        ([("queued", "applied")], {}),
+        (
+            [("applied", "applied"), ("refused", "needs_rework")],
+            {"draft": {"id": "draft-1", "revision": 3}},
+        ),
+    ],
+)
+def test_oversized_amend_summarizes_receipts(execute_write_response, outcomes, extra):
+    rows = [
+        {
+            "scenario": f"scenario-{i}",
+            "outcome": outcome,
+            "code": code,
+            "why": "A detailed explanation for this scenario change.",
+            "field": None,
+            "problems": [],
+        }
+        for i, (outcome, code) in enumerate(outcomes * (600 // len(outcomes)))
+    ]
+    changes = [{"op": "drop", "scenario": row["scenario"]} for row in rows]
+    result = execute_write_response(
+        "amend_environment_scenarios",
+        {"id": "env", "changes": changes},
+        Response({"receipts": rows, **extra}),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert "succeeded" not in result["_mcp"]["message"]
+    count = len(rows) // len(outcomes)
+    assert result["receipt_counts"] == {
+        outcome: {"count": count, "codes": {code: count}} for outcome, code in outcomes
+    }
+    if "draft" in extra:
+        assert result["draft"] == extra["draft"]
+        assert result["_mcp"]["target"] == "draft"
+    elif "queued" in result["receipt_counts"]:
+        assert result["_mcp"]["target"] == "environment"
+
+
+@pytest.mark.django_db
+def test_oversized_default_move_preserves_validation(execute_write_response):
+    validation = {"state": "validating", "job_id": "job-1"}
+    result = execute_write_response(
+        "set_environment_default_version",
+        {"id": "env", "piece": "agent", "version_id": "v", "expected_default_id": None},
+        Response({"versions": ["x" * 70000], "validation": validation}, status=202),
+    )
+    assert result["_mcp"]["http_status"] == 202
+    assert "succeeded" not in result["_mcp"]["message"]
+    assert result["validation"] == validation
+    assert "versions" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_completed_default_move_returns_receipt(execute_write_response):
+    agents = [{"id": f"v{i}", "is_default": i == 0} for i in range(2500)]
+    result = execute_write_response(
+        "set_environment_default_version",
+        {
+            "id": "env",
+            "piece": "agent",
+            "version_id": "v0",
+            "expected_default_id": None,
+        },
+        Response(
+            {"agent": agents, "environment": [], "suite": [], "locked_versions": []}
+        ),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert result["_mcp"]["truncated"] is True
+    assert "list_environment_versions" not in result["_mcp"]["message"]
+    assert "agent" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_write_without_item_outcomes_preserves_status(execute_write_response):
+    result = execute_write_response(
+        "create_prompt_template",
+        {"name": "example"},
+        Response({"id": "template-1", "items": ["x" * 70000]}),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert "succeeded" not in result["_mcp"]["message"]
+    assert result["id"] == "template-1"
+    assert "items" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_unknown_write_names_verification_read(execute_write_response):
+    with pytest.raises(APIExecutionError, match="may or may not have applied") as error:
+        execute_write_response(
+            "create_prompt_template",
+            {"name": "example"},
+            Response({"id": "template-1", "receipts": [{"detail": "x" * 70000}]}),
+        )
+    assert error.value.status_code == 413
+    assert "list_prompt_templates before retrying" in str(error.value)
+    assert error.value.data["_mcp"]["http_status"] == 200
+    assert error.value.data["id"] == "template-1"
+
+
 @pytest.mark.django_db
 def test_oversized_read_post_remains_a_size_error(user, workspace):
     # List-eval-templates is a read even though its filters use a POST body.
@@ -432,6 +559,124 @@ def test_oversized_workbench_get_preserves_its_write_receipt(user, workspace):
         )
     assert result["id"] == str(template.id)
     assert result["_mcp"]["truncated"] is True
+
+
+@pytest.mark.django_db
+def test_http_reuse_extends_the_window_before_tool_completion(mcp_connection):
+    session = get_or_create_session(mcp_connection, transport="streamable_http")
+    for minutes in (29, 31):
+        admitted_at = session.started_at + timedelta(minutes=minutes)
+        with patch.object(timezone, "now", return_value=admitted_at):
+            reused = get_or_create_session(mcp_connection, transport="streamable_http")
+        assert reused.pk == session.pk
+
+
+@pytest.mark.django_db
+def test_http_reuse_closes_all_older_active_http_sessions(mcp_session):
+    connection = mcp_session.connection
+    now = timezone.now()
+    history = []
+    for minutes in (40, 10, 1):
+        started = now - timedelta(minutes=minutes)
+        with patch.object(timezone, "now", return_value=started):
+            history.append(
+                MCPSession.objects.create(
+                    connection=connection,
+                    user=connection.user,
+                    organization=connection.organization,
+                    workspace=connection.workspace,
+                    transport="streamable_http",
+                )
+            )
+
+    with patch.object(timezone, "now", return_value=now):
+        current = get_or_create_session(connection, transport="streamable_http")
+
+    assert current.pk == history[-1].pk
+    for older in history[:-1]:
+        older.refresh_from_db()
+        assert (older.status, older.ended_at) == ("disconnected", now)
+    mcp_session.refresh_from_db()
+    assert (mcp_session.status, mcp_session.ended_at) == ("active", None)
+
+
+@pytest.mark.django_db
+def test_http_id_cannot_reopen_a_replaced_session(mcp_connection):
+    old = get_or_create_session(mcp_connection, transport="streamable_http")
+    rollover = old.last_activity_at + timedelta(minutes=31)
+    with patch.object(timezone, "now", return_value=rollover):
+        current = get_or_create_session(mcp_connection, transport="streamable_http")
+    with patch.object(timezone, "now", return_value=rollover + timedelta(minutes=1)):
+        reused = get_or_create_session(
+            mcp_connection, old.pk, transport="streamable_http"
+        )
+
+    assert reused.pk == current.pk != old.pk
+    old.refresh_from_db()
+    assert (old.status, old.ended_at) == ("disconnected", rollover)
+
+
+@pytest.mark.django_db
+def test_http_id_reconnect_requires_matching_transport_and_clears_end(mcp_connection):
+    session = get_or_create_session(mcp_connection, transport="streamable_http")
+    ended = timezone.now()
+    MCPSession.objects.filter(pk=session.pk).update(
+        status="disconnected", ended_at=ended
+    )
+
+    other = get_or_create_session(mcp_connection, session.pk, transport="stdio")
+    assert other.pk != session.pk
+    assert other.transport == "stdio"
+    session.refresh_from_db()
+    assert (session.status, session.ended_at) == ("disconnected", ended)
+
+    reopened = get_or_create_session(
+        mcp_connection, session.pk, transport="streamable_http"
+    )
+    assert reopened.pk == session.pk
+    session.refresh_from_db()
+    assert (session.status, session.ended_at) == ("active", None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_overlapping_http_rollovers_share_one_replacement(mcp_connection, auth_client):
+    now = timezone.now()
+    with patch.object(timezone, "now", return_value=now - timedelta(minutes=31)):
+        old = get_or_create_session(mcp_connection, transport="streamable_http")
+
+    barrier = Barrier(2)
+    update = QuerySet.update
+
+    def overlap(qs, **fields):
+        # Let both callers reach rollover before either can close the idle session.
+        if qs.model is MCPSession and fields.get("status") == "disconnected":
+            barrier.wait(timeout=10)
+        return update(qs, **fields)
+
+    def admit():
+        try:
+            return get_or_create_session(mcp_connection, transport="streamable_http").pk
+        finally:
+            connections.close_all()
+
+    with (
+        patch.object(timezone, "now", return_value=now),
+        patch.object(QuerySet, "update", overlap),
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        futures = [pool.submit(admit) for _ in range(2)]
+        first, second = [future.result(timeout=30) for future in futures]
+
+    assert first == second != old.pk
+    old.refresh_from_db()
+    assert (old.status, old.ended_at) == ("disconnected", now)
+    summary = auth_client.get("/mcp/analytics/summary/")
+    assert summary.status_code == 200
+    assert summary.data["result"]["total_sessions"] == 2
+    assert summary.data["result"]["active_sessions"] == 1
+    listed = auth_client.get("/mcp/sessions/", {"status": "active"})
+    assert listed.status_code == 200
+    assert [row["id"] for row in listed.data["result"]] == [str(first)]
 
 
 @pytest.mark.django_db

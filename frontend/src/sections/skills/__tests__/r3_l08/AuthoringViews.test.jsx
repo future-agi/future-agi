@@ -104,7 +104,7 @@ describe("immutable detail and recovery", () => {
   });
   it("does not present restore on an unauthorized archive list error", () => {
     render(<ArchivedSkillsView scopeKey={scopeKey} query={{ scopeKey, error: { status: 403 } }} />);
-    expect(screen.getByText("Only workspace admins can see archived skills.")).toBeVisible();
+    expect(screen.getByText("Only workspace or organization admins can see archived skills.")).toBeVisible();
     expect(screen.queryByRole("button", { name: /^Restore/ })).not.toBeInTheDocument();
   });
 });

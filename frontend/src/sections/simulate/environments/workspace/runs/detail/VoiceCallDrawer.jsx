@@ -1,8 +1,7 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   Box,
-  CircularProgress,
   IconButton,
   Stack,
   Typography,
@@ -18,11 +17,16 @@ import {
 } from "src/api/simulate-environments/runDetail";
 import VoiceDetailDrawerV2 from "src/components/VoiceDetailDrawerV2";
 import useVoiceAudioStore from "src/components/VoiceDetailDrawerV2/voiceAudioStore";
+import { useTrialSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
+import { errorTurnsOf } from "src/sections/simulate/components/logs";
+import AgentLogsPane from "./AgentLogsPane";
 import CallTracesPanel from "./CallTracesPanel";
 import AttemptSelect from "./AttemptSelect";
 import CallWorkersPanel from "./CallWorkersPanel";
 import TrialPicker from "./TrialPicker";
+import CallHeadline from "./CallHeadline";
 import { OutcomeReason } from "./chatDrawerCells";
+import { LIVE_CALL_STATUSES } from "./trace/traceTable.constants";
 import {
   CALL_TRACES_COPY,
   CALL_WORKERS_COPY,
@@ -41,7 +45,7 @@ import { openingTab } from "./participants/stepLink";
 // menu items (Download still works from the payload alone).
 const HIDDEN_VOICE_ACTIONS = ["annotate", "queue", "dataset", "tags"];
 
-// A minimal centred pane for the pre-hydrate / error states. Carries its own
+// A minimal centred pane for the error state. Carries its own
 // close (the outer drawer's only other escape is a backdrop click).
 function StatePane({ children, onClose }) {
   return (
@@ -90,12 +94,15 @@ export default function VoiceCallDrawer({
   trials = null,
   onPickTrial,
   onOpenTrial,
+  openingId = null,
   wide = false,
 }) {
   const { data, isPending, isError } = useCallExecutionV3Detail(
     task.id,
     !!task.id,
   );
+  // A trial opened by id shows as loading until it replaces this call.
+  const switching = Boolean(openingId) && openingId !== task.id;
 
   const voiceData = useMemo(
     () =>
@@ -126,6 +133,7 @@ export default function VoiceCallDrawer({
   const [chosenTab, setChosenTab] = useState(openingTab);
   const seekTo = useVoiceAudioStore((state) => state.seekTo);
   const [openStep, setOpenStep] = useState(null);
+  const [logFocus, setLogFocus] = useState(null);
   // Forgotten on another call, so stepping to it and back does not reopen the trace.
   const [traceCallId, setTraceCallId] = useState(task.id);
   // An earlier attempt's id, or null for the call itself; forgotten on another call.
@@ -134,7 +142,34 @@ export default function VoiceCallDrawer({
     setTraceCallId(task.id);
     setOpenStep(null);
     setAttempt(null);
+    setLogFocus(null);
   }
+  const isTrialLive =
+    LIVE_CALL_STATUSES.has(task.executionStatus) ||
+    TRIAL_UNDER_WAY.has(task.status);
+  const trialFailed = task.status === "error" || task.status === "failed";
+  const isLogsTab = chosenTab === "logs";
+  const trialLogQuery = useTrialSandboxLogs(task?.id, {
+    enabled: Boolean(task?.id && (isLogsTab || trialFailed)),
+    live: Boolean(isTrialLive && isLogsTab),
+  });
+  const trialLog = trialLogQuery?.log ?? trialLogQuery?.data ?? null;
+  const trialLogLoading = Boolean(trialLogQuery?.isLoading);
+  const trialLogError = trialLogQuery?.error ?? null;
+  const downloadTrialLog = trialLogQuery?.download;
+  const loadMoreTrialLog = trialLogQuery?.hasMore
+    ? trialLogQuery.loadMore
+    : undefined;
+  const trialLogLoadingMore = Boolean(trialLogQuery?.loadingMore);
+  const errorTurns = useMemo(
+    () => (trialLog ? errorTurnsOf(trialLog) : {}),
+    [trialLog],
+  );
+  const showLogsTab = Boolean(task?.id);
+  const openLogLine = useCallback((lineId) => {
+    setLogFocus(lineId || null);
+    setChosenTab("logs");
+  }, []);
   // Only an attempt of the call shown: a choice made on the previous call is never read against this one's detail.
   const chosen =
     traceCallId === task.id
@@ -177,6 +212,27 @@ export default function VoiceCallDrawer({
           />
         ),
       },
+      ...(showLogsTab
+        ? [
+            {
+              label: "Agent logs",
+              value: "logs",
+              icon: "solar:document-text-linear",
+              content: (
+                <AgentLogsPane
+                  trialLog={trialLog}
+                  focusLineId={logFocus}
+                  padded={false}
+                  loading={trialLogLoading}
+                  error={trialLogError}
+                  onDownload={trialLog ? downloadTrialLog : undefined}
+                  onLoadMore={loadMoreTrialLog}
+                  loadingMore={trialLogLoadingMore}
+                />
+              ),
+            },
+          ]
+        : []),
       ...(showWorkers
         ? [
             {
@@ -252,6 +308,14 @@ export default function VoiceCallDrawer({
     executionId,
     onTracePanelMountedChange,
     openStep,
+    showLogsTab,
+    trialLog,
+    logFocus,
+    trialLogLoading,
+    trialLogError,
+    downloadTrialLog,
+    loadMoreTrialLog,
+    trialLogLoadingMore,
   ]);
 
   if (isError) {
@@ -265,14 +329,6 @@ export default function VoiceCallDrawer({
         <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
           Couldn&rsquo;t load this call.
         </Typography>
-      </StatePane>
-    );
-  }
-
-  if (!voiceData) {
-    return (
-      <StatePane onClose={onClose}>
-        <CircularProgress size={22} />
       </StatePane>
     );
   }
@@ -291,18 +347,22 @@ export default function VoiceCallDrawer({
       ) : null}
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
         <VoiceDetailDrawerV2
-          data={voiceData}
+          // Before the detail lands, the drawer draws its own skeleton under this call's header.
+          data={voiceData ?? { id: task.id }}
           onClose={onClose}
           wide={wide}
           headerLeading={
-            <TrialPicker
-              trials={trials}
-              currentId={task.id}
-              onPick={onPickTrial}
-            />
+            <>
+              <TrialPicker
+                trials={trials}
+                currentId={switching ? openingId : task.id}
+                onPick={onPickTrial}
+              />
+              <CallHeadline task={task} />
+            </>
           }
           scenarioId={data?.scenario_id}
-          isLoading={isPending}
+          isLoading={isPending || switching}
           hiddenActionIds={HIDDEN_VOICE_ACTIONS}
           // Checklist and Graph have no data behind them on an environment run yet.
           hidePathTabs
@@ -317,6 +377,8 @@ export default function VoiceCallDrawer({
             setOpenStep(null);
             setChosenTab(value);
           }}
+          errorTurns={errorTurns}
+          onOpenLogLine={openLogLine}
           // The product header defaults both arrows to enabled, so always pass
           // real values.
           onPrev={onPrev}
@@ -332,12 +394,14 @@ VoiceCallDrawer.propTypes = {
   // Trials of this call's scenario, for the picker in the header.
   trials: PropTypes.arrayOf(PropTypes.object),
   onPickTrial: PropTypes.func,
+  openingId: PropTypes.string,
   onOpenTrial: PropTypes.func,
   // A multi-agent call opens wider, with more room on the left.
   wide: PropTypes.bool,
   task: PropTypes.shape({
     id: PropTypes.string,
     status: PropTypes.string,
+    executionStatus: PropTypes.string,
     outcomeReason: PropTypes.string,
     persona: PropTypes.string,
     sourceScenarioKey: PropTypes.string,
