@@ -1,6 +1,7 @@
 from .base import (
     SandboxCommand,
     SandboxCommandLogs,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
@@ -30,6 +31,7 @@ __all__ = [
     "E2BSandboxRuntimeProvider",
     "SandboxCommand",
     "SandboxCommandLogs",
+    "SandboxCommandNotSentError",
     "SandboxCommandRequest",
     "SandboxCommandStep",
     "SandboxExecResult",

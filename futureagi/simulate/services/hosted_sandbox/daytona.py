@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
+from uuid import UUID
 
 from django.conf import settings
 
 from .base import (
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxConflictError,
     SandboxLaunchSpec,
@@ -62,23 +64,42 @@ class DaytonaToolboxProxy:
 
 
 class DaytonaProcessProxy(DaytonaToolboxProxy):
+    def recover_command_id(
+        self,
+        session_id: str,
+        _token: UUID,
+        *,
+        request_timeout: int,
+        legacy_others: Collection[str] | None = None,
+    ) -> str | None:
+        # Launch creates a dedicated session for its one entrypoint command, so a
+        # command submitted before recovery tokens existed is found the same way.
+        session = self.get_session(session_id, request_timeout=request_timeout)
+        return session.commands[0].id if session.commands else None
+
     def execute_session_command(
         self, session_id: str, request: SandboxCommandRequest
     ) -> Any:
-        from daytona import SessionExecuteRequest
+        try:
+            from daytona import SessionExecuteRequest
 
-        command = request.command
-        if request.env:
-            exports = " ".join(
-                f"{name}={shlex.quote(value)}"
-                for name, value in sorted(request.env.items())
+            command = request.command
+            if request.env:
+                exports = " ".join(
+                    f"{name}={shlex.quote(value)}"
+                    for name, value in sorted(request.env.items())
+                )
+                command = f"export {exports} && {command}"
+            daytona_request = SessionExecuteRequest(
+                command=command,
+                run_async=request.run_async,
+                suppress_input_echo=request.suppress_input_echo,
             )
-            command = f"export {exports} && {command}"
-        daytona_request = SessionExecuteRequest(
-            command=command,
-            run_async=request.run_async,
-            suppress_input_echo=request.suppress_input_echo,
-        )
+        except Exception as exc:
+            # Nothing was sent. The message is fixed: the command carries secrets.
+            raise SandboxCommandNotSentError(
+                "session command could not be built"
+            ) from exc
         return _call(
             self._toolbox.execute_session_command,
             session_id,

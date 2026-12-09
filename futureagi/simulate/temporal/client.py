@@ -611,6 +611,10 @@ def start_hosted_harness_gateway_workflow(
     max_backoff_seconds: float,
     allow_completed_replay: bool = True,
 ) -> str:
+    from simulate.models import HostedHarnessJob
+    from simulate.services.hosted_harness import launch_cycle
+
+    job = HostedHarnessJob.no_workspace_objects.only("payload").get(pk=job_id)
     return async_to_sync(_start_hosted_harness_gateway_workflow_async)(
         job_id,
         endpoint_base_url,
@@ -618,6 +622,7 @@ def start_hosted_harness_gateway_workflow(
         initial_backoff_seconds,
         max_backoff_seconds,
         allow_completed_replay,
+        launch_cycle(job),
     )
 
 
@@ -628,6 +633,7 @@ async def _start_hosted_harness_gateway_workflow_async(
     initial_backoff_seconds: float,
     max_backoff_seconds: float,
     allow_completed_replay: bool = True,
+    cycle_start: int | None = None,
 ) -> str:
     from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
 
@@ -649,6 +655,7 @@ async def _start_hosted_harness_gateway_workflow_async(
             max_infrastructure_attempts=max_infrastructure_attempts,
             initial_backoff_seconds=initial_backoff_seconds,
             max_backoff_seconds=max_backoff_seconds,
+            cycle_start=cycle_start,
         ),
         id=workflow_id,
         task_queue=QUEUE_RUNNER,

@@ -17,6 +17,7 @@ class HostedHarnessGatewayInput:
     max_infrastructure_attempts: int
     initial_backoff_seconds: float
     max_backoff_seconds: float
+    cycle_start: int | None = None  # Older workflow histories have no cycle fence.
     checkpoint: HostedHarnessGatewayCheckpoint | None = None
 
 
@@ -45,6 +46,7 @@ class HostedHarnessLaunchFailureInput:
     domain: str = ""
     # False for a refusal no retry changes, whose own words a person then reads.
     retryable: bool = True
+    cycle_start: int | None = None
 
 
 @dataclass(frozen=True)

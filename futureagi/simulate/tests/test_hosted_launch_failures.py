@@ -227,7 +227,9 @@ class RefusedSourceActivities:
         return HostedHarnessLaunchRecoveryOutput(state="failed")
 
 
-async def _run_gateway(activities_under_test, job_id, temporal_test_server_options):
+async def _run_gateway(
+    activities_under_test, job_id, temporal_test_server_options, *, cycle_start=None
+):
     async with await WorkflowEnvironment.start_time_skipping(
         **temporal_test_server_options
     ) as env:
@@ -246,6 +248,7 @@ async def _run_gateway(activities_under_test, job_id, temporal_test_server_optio
                     max_infrastructure_attempts=3,
                     initial_backoff_seconds=1,
                     max_backoff_seconds=2,
+                    cycle_start=cycle_start,
                 ),
                 id=f"hosted-refused-source-{uuid.uuid4()}",
                 task_queue=QUEUE_RUNNER,

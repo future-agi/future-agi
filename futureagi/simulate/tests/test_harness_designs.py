@@ -16,6 +16,7 @@ from simulate.models import HarnessDesignDocument, HostedHarnessJob
 from simulate.services import harness_designs
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_conversation import enqueue_message
+from simulate.services.hosted_harness_gateway import _ENTRYPOINT_COMMAND_ID_FILE
 from simulate.services.hosted_sandbox import SandboxNotFoundError
 from simulate.tests.test_hosted_harness_conversation import _payload
 
@@ -326,6 +327,8 @@ def finished_design(organization, monkeypatch):
         class Files:
             def download_file(self, path, timeout=None):
                 downloaded.append(path)
+                if path == _ENTRYPOINT_COMMAND_ID_FILE:
+                    return b"command-1"
                 return body
 
         def run(command, **kwargs):
@@ -361,7 +364,10 @@ class TestFinishDesign:
         # Its result names no attempt, so reading it is what failed the design.
         assert finished.job.state == HostedHarnessJob.State.FAILED
         assert finished.job.failure["code"] == "design_attempt_mismatch"
-        assert finished.downloaded == ["/tmp/design.tar.gz"]
+        assert finished.downloaded == [
+            "/tmp/design.tar.gz",
+            _ENTRYPOINT_COMMAND_ID_FILE,
+        ]
         # The size of the packed output is checked in the sandbox before it is read.
         checked = f"-le {harness_designs.DESIGN_OUTPUT_MAX_BYTES} "
         assert checked in finished.commands[0]
@@ -393,7 +399,7 @@ class TestFinishDesign:
 
         finished = finished_design(b"never read", exit_code=_ADAPTATION_TOO_LARGE_EXIT)
 
-        assert finished.downloaded == []
+        assert finished.downloaded == [_ENTRYPOINT_COMMAND_ID_FILE]
         assert finished.job.state == HostedHarnessJob.State.FAILED
         assert finished.job.failure["code"] == "design_result_missing"
         assert finished.attempt.cleanup_verified_at is not None

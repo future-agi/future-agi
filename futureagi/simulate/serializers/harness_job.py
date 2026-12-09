@@ -736,6 +736,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "agent_source_repository_id",
             "agent_source_seen",
             "attempt_cycle_start",
+            "launch_generation",
+            "dispatch_follow_up",
             "build_agent_version_id",
             "parallelism_clamped",
             "parallelism_warnings",

@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class SandboxCommandRequest:
     # The command's steps, when its customer processes should run as their own OS users where the
     # provider and its image can; a provider that cannot runs ``command``, the steps joined by &&.
     steps: tuple[SandboxCommandStep, ...] = ()
+    recovery_token: UUID | None = None
 
     def __post_init__(self) -> None:
         if self.steps and self.command != " && ".join(
@@ -91,6 +93,11 @@ class SandboxFileNotFoundError(SandboxProviderError):
 
 class SandboxConflictError(SandboxProviderError):
     pass
+
+
+class SandboxCommandNotSentError(SandboxProviderError):
+    """A session command failed before it was sent to the provider, so it never started.
+    Unlike a lost reply, this leaves no command that could still be running."""
 
 
 class SandboxProviderConfigurationError(SandboxProviderError):

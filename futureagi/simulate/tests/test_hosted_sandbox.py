@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import shlex
 import sys
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,7 @@ import structlog.testing
 from simulate.services.hosted_sandbox import (
     DaytonaSandboxRuntimeProvider,
     E2BSandboxRuntimeProvider,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxFileNotFoundError,
@@ -373,6 +375,157 @@ def test_e2b_process_preserves_exit_code_and_reconnectable_command(monkeypatch):
         "PROVIDER_TOKEN": secret,
         "ALK_HANDLER_ISOLATION": "namespace",
     }
+
+
+def test_e2b_recovers_finished_entrypoint_without_its_submission_reply(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    token = uuid.uuid4()
+    request = SandboxCommandRequest(
+        command="true", run_async=True, recovery_token=token
+    )
+    command = E2BProcess(raw, "svc-control").execute_session_command("entry", request)
+    path = f"/run/futureagi/provider-commands/{token.hex}.exit"
+    assert path in raw.commands.calls[-1][0]
+
+    # A different worker has only the persisted attempt id, not the pid.
+    process = E2BProcess(raw, "svc-control")
+    assert process.recover_command_id("entry", token, request_timeout=5) is None
+    raw.files.write(path, "4")
+    recovered = process.recover_command_id("entry", token, request_timeout=5)
+    assert process.get_session_command("entry", recovered).exit_code == 4
+    assert process.get_session_command("entry", command.cmd_id).exit_code == 4
+    assert len(raw.commands.calls) == 1
+
+
+def test_e2b_recovers_a_running_entrypoint_by_its_token(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    token = uuid.uuid4()
+    request = SandboxCommandRequest(
+        command="sleep 60", run_async=True, recovery_token=token
+    )
+    E2BProcess(raw, "svc-control").execute_session_command("entry", request)
+    submitted = raw.commands.calls[-1][0]
+    # The submission reply was lost while the wrapper still runs.
+    raw.commands.list = lambda **_kwargs: [
+        SimpleNamespace(pid=12, cmd="/bin/bash", args=["-l", "-c", "sleep 1"]),
+        SimpleNamespace(pid=73, cmd="/bin/bash", args=["-l", "-c", submitted]),
+    ]
+
+    process = E2BProcess(raw, "svc-control")
+    recovered = process.recover_command_id("entry", token, request_timeout=5)
+
+    assert recovered == f"73:{token.hex}"
+    assert process.get_session_command("entry", recovered).status == "running"
+    assert len(raw.commands.calls) == 1
+
+
+_COMMAND_DIR = "/run/futureagi/provider-commands"
+
+
+def _tokenless_wrapper(token: str) -> str:
+    """The background command as the adapter submitted it before commands carried a
+    recovery token: its log and exit file are named by a random token of its own."""
+    return (
+        f"mkdir -p {_COMMAND_DIR}; set +e; ( sleep 60 ) > {_COMMAND_DIR}/{token}.log "
+        "2>&1; _futureagi_code=$?; printf '%s' \"$_futureagi_code\" > "
+        f"{_COMMAND_DIR}/{token}.exit; "
+        'exit "$_futureagi_code"'
+    )
+
+
+def _listing(raw, names):
+    """Answer the adapter's listing of the command directory with ``names``."""
+    run = raw.commands.run
+
+    def answer(command, **kwargs):
+        if f"ls -1 {_COMMAND_DIR}" not in command:
+            return run(command, **kwargs)
+        marker = re.search(r"(__FUTUREAGI_EXIT_[0-9a-f]+__)", command)
+        assert marker is not None
+        listed = [*names, f"{marker.group(1)}0"]
+        return SimpleNamespace(stdout="\n".join(listed) + "\n", stderr="")
+
+    raw.commands.run = answer
+
+
+def test_e2b_recovers_a_running_entrypoint_submitted_without_a_token(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    legacy = uuid.uuid4().hex
+    chat = SimpleNamespace(
+        pid=12,
+        cmd="/bin/bash",
+        args=["-l", "-c", "python -m fi.alk.harness.hosted_chat_entrypoint"],
+    )
+    wrapper = SimpleNamespace(
+        pid=73, cmd="/bin/bash", args=["-l", "-c", _tokenless_wrapper(legacy)]
+    )
+    raw.commands.list = lambda **_kwargs: [chat, wrapper]
+    process = E2BProcess(raw, "svc-control")
+    attempt = uuid.uuid4()
+
+    # Looked for only by the attempt's token, the token-less command is not found.
+    assert process.recover_command_id("entry", attempt, request_timeout=5) is None
+    recovered = process.recover_command_id(
+        "entry", attempt, request_timeout=5, legacy_others=["hosted_chat_entrypoint"]
+    )
+
+    # The chat runtime's command is told apart; the one wrapper left is the entrypoint.
+    assert recovered == f"73:{legacy}"
+    assert process.get_session_command("entry", recovered).status == "running"
+    assert raw.commands.calls == []
+
+
+def test_e2b_recovers_a_finished_entrypoint_submitted_without_a_token(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    legacy, chat = uuid.uuid4().hex, uuid.uuid4().hex
+    raw.commands.list = lambda **_kwargs: []
+    raw.files.write(f"{_COMMAND_DIR}/{legacy}.exit", "3")
+    _listing(raw, [f"{chat}.exit", f"{chat}.log", f"{legacy}.exit", f"{legacy}.log"])
+    process = E2BProcess(raw, "svc-control")
+    attempt = uuid.uuid4()
+
+    recovered = process.recover_command_id(
+        "entry",
+        attempt,
+        request_timeout=5,
+        legacy_others=["hosted_chat_entrypoint", f"41:{chat}"],
+    )
+
+    assert recovered == f"0:{legacy}"
+    assert process.get_session_command("entry", recovered).exit_code == 3
+    # Two finished commands neither of which is known as the chat's: the entrypoint is
+    # not guessed.
+    assert (
+        process.recover_command_id(
+            "entry",
+            attempt,
+            request_timeout=5,
+            legacy_others=["hosted_chat_entrypoint"],
+        )
+        is None
+    )
+
+
+def test_e2b_isolation_probe_failure_is_not_a_sent_command(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+
+    class _ProbeTimesOut(_E2BCommands):
+        def run(self, command, **kwargs):
+            if "test -f /opt/alk/process-isolation" in command:
+                raise TimeoutError("probe timed out")
+            return super().run(command, **kwargs)
+
+    raw.commands = _ProbeTimesOut()
+
+    with pytest.raises(SandboxCommandNotSentError):
+        _session(E2BProcess(raw, "svc-control"), isolate=True)
+    # The entrypoint itself never ran.
+    assert raw.commands.calls == []
 
 
 class _E2BIsolationCommands(_E2BCommands):

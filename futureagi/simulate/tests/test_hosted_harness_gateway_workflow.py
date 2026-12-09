@@ -1,12 +1,14 @@
 import asyncio
 import uuid
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
 from temporalio.exceptions import ApplicationError
-from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.hosted_harness_gateway import (
@@ -80,6 +82,81 @@ async def test_poll_retry_exhaustion_does_not_kill_running_guest(
     # The first activity invocation exhausts its three configured retries.
     # The workflow then starts a fresh observation instead of failing.
     assert activities.poll_calls == 4
+
+
+@pytest.mark.asyncio
+async def test_launch_heartbeats_while_the_provider_call_is_blocked(monkeypatch):
+    from simulate.temporal.activities import hosted_harness_gateway as activities
+
+    env = ActivityEnvironment()
+    env.info = replace(env.info, heartbeat_timeout=timedelta(milliseconds=120))
+    pulses = []
+    pulsed = asyncio.Event()
+
+    def on_heartbeat(*details):
+        pulses.append(details)
+        if len(pulses) == 2:
+            pulsed.set()
+
+    async def blocked(_launch):
+        await asyncio.wait_for(pulsed.wait(), timeout=3)
+        return "claimed-attempt"
+
+    env.on_heartbeat = on_heartbeat
+    monkeypatch.setattr(activities, "_run_db", blocked)
+    result = await env.run(
+        activities.launch_hosted_harness_job,
+        HostedHarnessGatewayInput("job", "https://example.test", 2, 1, 2),
+    )
+    assert result.attempt_id == "claimed-attempt"
+    assert all(details == () for details in pulses)
+
+
+class DeadLaunchWorker:
+    @activity.defn(name="launch_hosted_harness_job")
+    async def launch(
+        self, _input: HostedHarnessGatewayInput
+    ) -> HostedHarnessLaunchOutput:
+        info = activity.info()
+        self.timeout = info.heartbeat_timeout
+        if info.attempt == 1:
+            # No response or further heartbeat after dispatch, just as on worker death.
+            activity.heartbeat()
+            activity.raise_complete_async()
+        self.attempt = info.attempt
+        self.retry_delay = info.current_attempt_scheduled_time - info.scheduled_time
+        return HostedHarnessLaunchOutput(attempt_id="claimed-attempt")
+
+    @activity.defn(name="poll_hosted_harness_attempt")
+    async def poll(self, input: HostedHarnessAttemptInput) -> HostedHarnessPollOutput:
+        assert input.attempt_id == "claimed-attempt"
+        return HostedHarnessPollOutput(done=True, state="completed")
+
+
+@pytest.mark.asyncio
+async def test_dead_launch_worker_retries_on_heartbeat(temporal_test_server_options):
+    activities = DeadLaunchWorker()
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[HostedHarnessGatewayWorkflow],
+            activities=[activities.launch, activities.poll],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            result = await env.client.execute_workflow(
+                HostedHarnessGatewayWorkflow.run,
+                HostedHarnessGatewayInput("job", "https://example.test", 2, 1, 2),
+                id=f"dead-launch-{uuid.uuid4()}",
+                task_queue=QUEUE_RUNNER,
+                execution_timeout=timedelta(minutes=3),
+            )
+    assert result.state == "completed"
+    assert activities.timeout == timedelta(seconds=30)
+    assert activities.attempt == 2
+    assert activities.retry_delay < timedelta(minutes=2)
 
 
 class FailedLaunchActivities:
@@ -182,6 +259,79 @@ async def test_lost_launch_response_resumes_existing_attempt_instead_of_abandoni
     assert result.state == "completed"
     assert activities.launch_calls == 2
     assert activities.recorded_job_id == "job-lost-launch-response"
+
+
+class SupersededLaunchActivities:
+    def __init__(self) -> None:
+        self.recovered: list[str] = []
+
+    @activity.defn(name="launch_hosted_harness_job")
+    async def launch(
+        self, _input: HostedHarnessGatewayInput
+    ) -> HostedHarnessLaunchOutput:
+        raise ApplicationError(
+            "A newer run owns this launch",
+            type="launch_cycle_superseded",
+            non_retryable=True,
+        )
+
+    @activity.defn(name="record_hosted_harness_launch_failure")
+    async def record(
+        self, input: HostedHarnessLaunchFailureInput
+    ) -> HostedHarnessLaunchRecoveryOutput:
+        self.recovered.append(input.job_id)
+        return HostedHarnessLaunchRecoveryOutput(state="superseded")
+
+
+async def _run_superseded(env, job_id):
+    handle = await env.client.start_workflow(
+        HostedHarnessGatewayWorkflow.run,
+        HostedHarnessGatewayInput(
+            job_id=job_id,
+            endpoint_base_url="https://example.test",
+            max_infrastructure_attempts=2,
+            initial_backoff_seconds=1,
+            max_backoff_seconds=2,
+            cycle_start=1,
+        ),
+        id=f"hosted-superseded-{uuid.uuid4()}",
+        task_queue=QUEUE_RUNNER,
+    )
+    return await handle.result(), await handle.fetch_history()
+
+
+@pytest.mark.asyncio
+async def test_a_superseded_launch_recorded_before_the_return_replays_its_recovery(
+    temporal_test_server_options, monkeypatch
+):
+    activities = SupersededLaunchActivities()
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with Worker(
+            env.client,
+            task_queue=QUEUE_RUNNER,
+            workflows=[HostedHarnessGatewayWorkflow],
+            activities=[activities.launch, activities.record],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            # A worker from before the superseded return: the launch's superseded error
+            # is followed by the recovery activity, and no marker is recorded.
+            with monkeypatch.context() as old_worker:
+                old_worker.setattr(gateway.workflow, "patched", lambda _patch_id: False)
+                old, old_history = await _run_superseded(env, "job-old-history")
+            new, new_history = await _run_superseded(env, "job-new-history")
+
+    assert old.state == new.state == "superseded"
+    # Only the old history ran the recovery; a new one returns without it.
+    assert activities.recovered == ["job-old-history"]
+    # The upgraded workflow replays both histories without a nondeterminism error.
+    replayer = Replayer(
+        workflows=[HostedHarnessGatewayWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    )
+    await replayer.replay_workflow(old_history)
+    await replayer.replay_workflow(new_history)
 
 
 class LongRunningActivities:
