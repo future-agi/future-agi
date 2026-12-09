@@ -4,7 +4,7 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import RuntimeTab from './RuntimeTab';
 import { ERROR_TYPE_DETAIL, errorTypeName, failedLoadChip, viaName } from './runtimeCopy';
 import { setSkillTracesOverride } from './skillTracesFlag';
-import { MOVE, NOW, RUNTIME, SKILL, V3, V4, failure, pending, renderRuntime, success } from './__tests__/fixtures';
+import { MOVE, NOW, RUNTIME, SKILL, failure, pending, renderRuntime, success } from './__tests__/fixtures';
 
 const hooks = vi.hoisted(() => ({ runtime: vi.fn(), comparison: vi.fn(), series: vi.fn(), agent: vi.fn() }));
 vi.mock('src/api/skills/runtime', async (importOriginal) => ({
@@ -153,68 +153,6 @@ describe('RuntimeTab', () => {
   it('renders in dark mode with theme tokens', () => {
     show({ mode: 'dark' });
     expect(within(screen.getByRole('table', { name: 'Loaded by' })).getByText('refund-agent')).toBeInTheDocument();
-  });
-
-  it('shows the files read of the viewed version under Loaded by', () => {
-    const files = {
-      ...RUNTIME,
-      rows: [{ versionId: V4, version: 4, traces: 9, loads: 11, file: { ordinal: 1, path: 'references/api.md' }, links: {} }],
-      summary: { ...RUNTIME.summary, filesRead: { loadsWithEvidence: 11, unmanagedReads: 2, droppedReads: 0, unmatchedEntries: 0, malformedLoads: 0 } },
-    };
-    const results = { file: success(files), version: success(RUNTIME) };
-    hooks.runtime.mockImplementation((_id, options) => (options.groupBy === 'file' ? results.file : results.version));
-    renderRuntime(<RuntimeTab skill={SKILL} versions={[{ id: V3, number: 3 }]} productionVersion={3} viewingVersion={4} viewingVersionId={V4} />);
-    expect(hooks.runtime).toHaveBeenCalledWith(SKILL.id, expect.objectContaining({ groupBy: 'file', versionIds: [V4], window: '7d', projectIds: [] }));
-    const table = screen.getByRole('table', { name: 'Files read' });
-    expect(within(table).getByText('references/api.md')).toBeInTheDocument();
-    expect(before(screen.getByRole('table', { name: 'Loaded by' }), table)).toBe(true);
-    // The viewed version names the section, not the production one.
-    expect(screen.getByText('Files of v4 read by agents, by published file name.')).toBeInTheDocument();
-    expect(screen.getByText('2 reads of unmanaged files (outside the published version)')).toBeInTheDocument();
-  });
-
-  it('keeps Loaded by when only the files read fails, and offers a retry for it', () => {
-    hooks.runtime.mockImplementation((_id, options) => (options.groupBy === 'file' ? failure('runtime_read_unavailable') : success(RUNTIME)));
-    renderRuntime(<RuntimeTab skill={SKILL} viewingVersion={4} viewingVersionId={V4} />);
-    expect(screen.getByRole('table', { name: 'Loaded by' })).toBeInTheDocument();
-    expect(screen.queryByRole('table', { name: 'Files read' })).not.toBeInTheDocument();
-    const section = within(document.querySelector('[data-section="files-read"]'));
-    expect(section.getByRole('heading', { name: 'Files read' })).toBeInTheDocument();
-    expect(section.getByRole('alert')).toHaveTextContent("Couldn't load the files read.");
-    expect(section.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-  });
-
-  it('shows files for the selected version when the all-version read is too large', () => {
-    hooks.runtime.mockImplementation((_id, options) => (options.groupBy === 'file'
-      ? success({ rows: [{ versionId: V4, file: { ordinal: 0, path: 'SKILL.md' }, loads: 1, traces: 1 }] })
-      : failure('runtime_read_too_large')));
-    renderRuntime(<RuntimeTab skill={SKILL} viewingVersion={4} viewingVersionId={V4} />);
-    expect(screen.getByText('Could not load runtime data. Your skill and versions are unchanged.')).toBeInTheDocument();
-    expect(hooks.runtime).toHaveBeenCalledWith(SKILL.id, expect.objectContaining({ groupBy: 'file', versionIds: [V4] }));
-    expect(within(screen.getByRole('table', { name: 'Files read' })).getByText('SKILL.md')).toBeInTheDocument();
-  });
-
-  it('does not query files for a denied project scope', () => {
-    hooks.runtime.mockClear().mockReturnValue(failure('project_not_readable', 403));
-    renderRuntime(<RuntimeTab skill={SKILL} viewingVersion={4} viewingVersionId={V4} />);
-    expect(hooks.runtime.mock.calls.every(([, options]) => options.groupBy !== 'file')).toBe(true);
-  });
-
-  it('shows unmanaged-only evidence even without a managed load', () => {
-    const empty = { ...RUNTIME, rows: [], diagnosis: { state: 'awaiting_loads' } };
-    hooks.runtime.mockImplementation((_id, options) => success(options.groupBy === 'file'
-      ? { rows: [], summary: { filesRead: { unmanagedReads: 5 } } }
-      : empty));
-    renderRuntime(<RuntimeTab skill={SKILL} viewingVersion={4} viewingVersionId={V4} />);
-    expect(screen.getByText('5 reads of unmanaged files (outside the published version)')).toBeInTheDocument();
-    expect(screen.queryByRole('table', { name: 'Loaded by' })).not.toBeInTheDocument();
-  });
-
-  it('shows no Files read section without a version to read', () => {
-    hooks.runtime.mockClear();
-    show();
-    expect(hooks.runtime.mock.calls.every(([, options]) => options.groupBy !== 'file')).toBe(true);
-    expect(screen.queryByRole('table', { name: 'Files read' })).not.toBeInTheDocument();
   });
 });
 

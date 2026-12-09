@@ -215,11 +215,9 @@ import useProjectFilterField from "../UsersView/useProjectFilterField";
 import FilterChips from "./FilterChips";
 import {
   OBSERVE_SKILL_COPY,
-  filterPanelDateFilter,
   filtersSignature,
   hasSkillFilter,
   hydrateFiltersWithSkills,
-  observeRange,
   parseLinkSort,
   parseSkillSource,
   reconcileSkillItems,
@@ -3612,24 +3610,20 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       ]),
     [primaryTraceValidatedFilters, hasEvalFilter, extraFilters, metricFilters],
   );
-  const skillCohortWindow = useMemo(
-    () => observeRange(primaryTraceDateFilter),
-    [primaryTraceDateFilter],
-  );
-  // The filter panel's Skills pickers (File read among them) list values for
-  // the range of the list the panel edits, not a fixed last seven days.
-  const filterPanelDates = filterPanelDateFilter({
-    tab: selectedTab,
-    target: filterTarget,
-    primaryTrace: primaryTraceDateFilter,
-    primarySpans: primarySpanDateFilter,
-    compareTrace: compareTraceDateFilter,
-    compareSpans: compareSpansDateFilter,
-  });
-  const skillPickerWindow = useMemo(
-    () => observeRange(filterPanelDates),
-    [filterPanelDates],
-  );
+  const skillCohortWindow = useMemo(() => {
+    const [start, end] = primaryTraceDateFilter?.dateFilter || [];
+    const from = start ? new Date(start) : null;
+    const to = end ? new Date(end) : null;
+    if (
+      !from ||
+      !to ||
+      Number.isNaN(from.getTime()) ||
+      Number.isNaN(to.getTime())
+    ) {
+      return null;
+    }
+    return { from: from.toISOString(), to: to.toISOString() };
+  }, [primaryTraceDateFilter]);
   const extraFiltersSignature = useMemo(
     () => filtersSignature(toBackendFilters(extraFilters)),
     [extraFilters],
@@ -4639,7 +4633,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           <>
             {/* Toolbar */}
             <ObserveToolbar
-              skillPickerWindow={skillPickerWindow}
               dateLabel={dateLabel}
               dateFilter={
                 selectedTab === "trace"

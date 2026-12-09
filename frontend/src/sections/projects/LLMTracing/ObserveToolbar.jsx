@@ -58,7 +58,6 @@ const ObserveToolbar = ({
   dateFilter,
   setDateFilter,
   // Filter
-  skillPickerWindow,
   hasActiveFilter,
   canSaveView,
   onSaveView,
@@ -308,7 +307,6 @@ const ObserveToolbar = ({
             }
             onClose={onFilterToggle}
             currentFilters={panelFilters}
-            skillPickerWindow={skillPickerWindow}
             filterFields={filterFields}
             tab={effectiveFilterTab}
             isSimulator={isSimulator}
@@ -453,10 +451,6 @@ ObserveToolbar.propTypes = {
   inline: PropTypes.bool,
   dateLabel: PropTypes.string,
   dateFilter: PropTypes.object,
-  skillPickerWindow: PropTypes.shape({
-    from: PropTypes.string.isRequired,
-    to: PropTypes.string.isRequired,
-  }),
   setDateFilter: PropTypes.func,
   hasActiveFilter: PropTypes.bool,
   canSaveView: PropTypes.bool,

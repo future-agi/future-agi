@@ -79,13 +79,7 @@ import {
   getQueryReadMessage,
 } from "src/utils/queryReadState";
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
-import {
-  OBSERVE_SKILL_COPY,
-  SKILL_COL_TYPE,
-  isSkillFileValue,
-  isUuid,
-  skillPickerBounds,
-} from "./skillFilters";
+import { OBSERVE_SKILL_COPY, SKILL_COL_TYPE } from "./skillFilters";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { useRuntimeFilterValues } from "src/api/skills/runtime";
 import {
@@ -338,12 +332,6 @@ export const getSkillFilterFields = (tab) => {
       ]),
     }),
     skillField("skill.digest", { operators: ["in"] }),
-    // Files read are listed for one skill: choose the Skill first.
-    skillField("skill.file", {
-      operators: ["in"],
-      runtimeValues: "skill.file",
-      allowCustomValue: false,
-    }),
     ...(tab === "spans"
       ? [
           skillField("skill.in_scope", {
@@ -384,18 +372,6 @@ export const skillValueOptions = (data, field) => {
           label: entry.skillName ? `${entry.skillName} ${label}` : label,
         };
       }
-      if (field === "skill.file") {
-        // The value names a version and an ordinal; the path is the label.
-        if (!isSkillFileValue(entry.value)) return null;
-        return {
-          value: entry.value,
-          label: OBSERVE_SKILL_COPY.fileOption(
-            entry.skillName,
-            entry.version,
-            entry.label ?? entry.value,
-          ),
-        };
-      }
       const value = entry.value ?? null;
       if (value === null || value === undefined) return null;
       return { value, label: entry.label ?? String(value) };
@@ -407,68 +383,22 @@ export const skillValueOptions = (data, field) => {
  * Renders nothing; reads endpoint 5 for one Skills field while its picker is
  * open, and reports picker options to `onChange`. Mounted only for `SKILL`
  * fields, so no other picker depends on the Skills API.
- *
- * `skillPickerWindow` is the `{from, to}` range of the list being filtered.
- * With it, values come from that range (as much of it as the read allows,
- * see skillPickerBounds), so a past range lists what was loaded then; the
- * bounds are fixed when the picker opens. Without it (panels outside
- * Observe), the read keeps its default window.
  */
-function SkillValueOptionsProbe({
-  projectId,
-  field,
-  search,
-  skillId,
-  skillPickerWindow,
-  onChange,
-}) {
-  // Files read are listed for one skill only; without one, list nothing.
-  const fileField = field === "skill.file";
-  const rangeFrom = skillPickerWindow?.from;
-  const rangeTo = skillPickerWindow?.to;
-  const bounds = useMemo(
-    () =>
-      rangeFrom && rangeTo
-        ? skillPickerBounds({ from: rangeFrom, to: rangeTo })
-        : undefined,
-    [rangeFrom, rangeTo],
-  );
+function SkillValueOptionsProbe({ projectId, field, search, onChange }) {
   const query = useRuntimeFilterValues({
     projectId,
     field,
     q: search || undefined,
-    ...(bounds ? { from: bounds.from, to: bounds.to } : {}),
-    ...(fileField ? { skillId: skillId || undefined } : {}),
-    // null bounds: nothing in the range has happened yet.
-    enabled: bounds !== null && (!fileField || Boolean(skillId)),
   });
   const failed = query.isError;
   const pending = query.isPending && query.fetchStatus !== "idle";
-  const clipped = Boolean(bounds?.clipped);
-  // Reported so the picker can say why it lists nothing. Undefined bounds (a
-  // panel with no range) is not this case.
-  const notStarted = bounds === null;
   const options = useMemo(
     () => (query.data ? skillValueOptions(query.data, field) : []),
     [query.data, field],
   );
-  // The picker's Retry re-reads this query, through a stable callback so the
-  // report below does not change on every render.
-  const refetchRef = useRef(query.refetch);
   useEffect(() => {
-    refetchRef.current = query.refetch;
-  });
-  const retry = useCallback(() => refetchRef.current?.(), []);
-  useEffect(() => {
-    onChange({
-      options,
-      loading: pending,
-      error: failed,
-      clipped,
-      notStarted,
-      retry,
-    });
-  }, [options, pending, failed, clipped, notStarted, retry, onChange]);
+    onChange({ options, loading: pending, error: failed });
+  }, [options, pending, failed, onChange]);
   useEffect(() => () => onChange(null), [onChange]);
   return null;
 }
@@ -477,27 +407,7 @@ SkillValueOptionsProbe.propTypes = {
   projectId: PropTypes.string,
   field: PropTypes.string.isRequired,
   search: PropTypes.string,
-  skillId: PropTypes.string,
-  skillPickerWindow: PropTypes.shape({
-    from: PropTypes.string.isRequired,
-    to: PropTypes.string.isRequired,
-  }),
   onChange: PropTypes.func.isRequired,
-};
-
-/**
- * The one skill the panel's Skill rows select, or null. The File read picker
- * lists the published files of that skill only.
- */
-export const selectedSkillId = (rows = []) => {
-  const ids = new Set();
-  (rows || []).forEach((row) => {
-    const positive = ["in", "equals"].includes(row?.operator);
-    if (row?.field !== "skill.id" || !positive) return;
-    const values = Array.isArray(row.value) ? row.value : [row.value];
-    values.filter(isUuid).forEach((value) => ids.add(value));
-  });
-  return ids.size === 1 ? [...ids][0] : null;
 };
 
 // Map a static trace field to a picker property. In spans view the root
@@ -3312,29 +3222,6 @@ const SESSION_FREE_TEXT_FIELDS = new Set(["first_message", "last_message"]);
 const FREE_TEXT_NO_OPTIONS_TEXT =
   "No retained values found — type to search, or add an exact value";
 
-// A search that matches none of the listed values, on a field with no
-// "+ Specify" row.
-const NO_MATCH_TEXT = "No values match this search.";
-
-// Skills pickers with allowCustomValue: false list only recorded values, so
-// none of their copy offers an exact value. Keyed by the runtime values field.
-const SKILL_PICKER_COPY = Object.freeze({
-  empty: Object.freeze({
-    "skill.name": "No skills were loaded in this time range.",
-    "skill.version_id": "No versions were loaded in this time range.",
-    "skill.file": "This skill read no files in this time range.",
-  }),
-  emptyFallback: "Nothing to list in this time range.",
-  noMatch: Object.freeze({
-    "skill.name": "No skills match this search.",
-    "skill.version_id": "No versions match this search.",
-    "skill.file": "No files match this search.",
-  }),
-  notStarted: "Nothing in this time range has happened yet.",
-  unavailable: "This list couldn't be loaded. Please retry.",
-  triggerUnavailable: "Couldn't load values",
-});
-
 // Retain one extra code unit so the picker can report a clear limit error
 // instead of silently truncating oversized pasted values. The stored state and
 // every outbound search remain bounded even for an arbitrarily large paste.
@@ -3377,8 +3264,6 @@ function ValuePicker({
   source = "traces",
   property,
   singleSelect = false,
-  skillId = null,
-  skillPickerWindow,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [search, setSearch] = useState("");
@@ -3573,17 +3458,8 @@ function ValuePicker({
           : dashError
             ? "error"
             : dashboardReadState;
-  // A closed Skills list (File read, Skill, Version, Ran after loading) takes
-  // no exact value, so its copy never offers one.
-  const closedSkillList = isSkillField && property?.allowCustomValue === false;
-  const readMessage =
-    closedSkillList && (readState === "error" || readState === "degraded")
-      ? SKILL_PICKER_COPY.unavailable
-      : getFilterValueReadMessage(readState);
-  // Skills fields read the runtime values, not the dashboard catalog.
-  const refetchOptions = isSkillField
-    ? skillValues?.retry
-    : retryDashboardOptions || refetchDashboardOptions;
+  const readMessage = getFilterValueReadMessage(readState);
+  const refetchOptions = retryDashboardOptions || refetchDashboardOptions;
 
   const filtered = useMemo(() => {
     if (customSearchValueTooLong) return [];
@@ -3682,52 +3558,6 @@ function ValuePicker({
       !searchMatchesExistingOption,
   );
 
-  // The closed trigger's text when nothing is selected. A closed Skills
-  // picker holds no options at rest (they are read while it is open).
-  const triggerPlaceholder = (() => {
-    if (isLoading) return "Loading...";
-    if (
-      closedSkillList &&
-      (readState === "error" || readState === "degraded")
-    ) {
-      return SKILL_PICKER_COPY.triggerUnavailable;
-    }
-    if (options.length === 0 && !closedSkillList) {
-      return readState === "error" || readState === "degraded"
-        ? "Enter an exact value or retry"
-        : "Search or enter an exact value";
-    }
-    return singleSelect ? "Select a value..." : "Select values...";
-  })();
-
-  // Why the list below the divider is empty. Choosing a skill and a range
-  // that has not started come first, whatever was typed.
-  const emptyListText = (() => {
-    if (runtimeValuesField === "skill.file" && !skillId) {
-      return OBSERVE_SKILL_COPY.chooseSkillForFiles;
-    }
-    if (isSkillField && skillValues?.notStarted) {
-      return SKILL_PICKER_COPY.notStarted;
-    }
-    if (search) {
-      if (closedSkillList) {
-        return SKILL_PICKER_COPY.noMatch[runtimeValuesField] || NO_MATCH_TEXT;
-      }
-      return hasMoreDashboardValues
-        ? "No matching values found yet. Continue searching."
-        : NO_MATCH_TEXT;
-    }
-    if (closedSkillList) {
-      return (
-        SKILL_PICKER_COPY.empty[runtimeValuesField] ||
-        SKILL_PICKER_COPY.emptyFallback
-      );
-    }
-    return hasMoreDashboardValues
-      ? "No values found yet. Continue searching or enter an exact value."
-      : FREE_TEXT_NO_OPTIONS_TEXT;
-  })();
-
   return (
     <>
       {runtimeValuesField && anchorEl && (
@@ -3735,8 +3565,6 @@ function ValuePicker({
           projectId={projectId}
           field={runtimeValuesField}
           search={backendValueSearch}
-          skillId={skillId || undefined}
-          skillPickerWindow={skillPickerWindow}
           onChange={setSkillValues}
         />
       )}
@@ -3767,7 +3595,15 @@ function ValuePicker({
       >
         {selectedValues.length === 0 ? (
           <Typography sx={{ fontSize: 12, color: "text.disabled", flex: 1 }}>
-            {triggerPlaceholder}
+            {isLoading
+              ? "Loading..."
+              : options.length === 0
+                ? readState === "error" || readState === "degraded"
+                  ? "Enter an exact value or retry"
+                  : "Search or enter an exact value"
+                : singleSelect
+                  ? "Select a value..."
+                  : "Select values..."}
           </Typography>
         ) : singleSelect ? (
           // Plain text instead of a chip — chips read as "removable token
@@ -3920,16 +3756,6 @@ function ValuePicker({
               ? "Select a single value"
               : "Select one or more values (multi-select)"}
           </Typography>
-          {isSkillField && skillValues?.clipped && (
-            <Typography
-              variant="s3"
-              color="text.secondary"
-              data-filter-value-range-note
-              sx={{ display: "block", mt: 0.5, px: 0.25 }}
-            >
-              {OBSERVE_SKILL_COPY.pickerRangeClipped}
-            </Typography>
-          )}
         </Box>
         <Divider />
         <Box
@@ -4002,8 +3828,7 @@ function ValuePicker({
           {!isLoading &&
             !isFetchingNextDashboardPage &&
             !readMessage &&
-            !customSearchValueTooLong &&
-            !showCustomValueRow &&
+            !search &&
             filtered.length === 0 && (
               <Typography
                 sx={{
@@ -4013,7 +3838,9 @@ function ValuePicker({
                   color: "text.disabled",
                 }}
               >
-                {emptyListText}
+                {hasMoreDashboardValues
+                  ? "No values found yet. Continue searching or enter an exact value."
+                  : FREE_TEXT_NO_OPTIONS_TEXT}
               </Typography>
             )}
           {/* Custom-value row is rendered below in the showCustomValueRow
@@ -4239,13 +4066,9 @@ function FilterRow({
   catalogQueryProvenance,
   attributeSource,
   propertyFilter,
-  skillScopeId = null,
-  skillPickerWindow,
 }) {
   const [pickerAnchor, setPickerAnchor] = useState(null);
   const selectedProp = findTraceFilterProperty(properties, filter);
-  const isSkillRow =
-    (selectedProp?.apiColType ?? filter.apiColType) === SKILL_COL_TYPE;
   const normalizedType = normalizeFieldType(filter.fieldType);
   const isNumber = normalizedType === "number";
   const isDate = normalizedType === "date";
@@ -4715,10 +4538,6 @@ function FilterRow({
           (SINGLE_VALUE_OPS.has(safeOperator) && !isArray) ||
           Boolean(selectedProp?.singleValue)
         }
-        // Every Skills picker reads values for the list's range; File read
-        // also needs the one skill the panel selects.
-        {...(isSkillRow ? { skillPickerWindow } : {})}
-        {...(filter.field === "skill.file" ? { skillId: skillScopeId } : {})}
         onChange={(newVal, newValueTypes = []) =>
           updateRow(
             { value: newVal, valueTypes: newValueTypes },
@@ -4887,7 +4706,6 @@ const TraceFilterPanel = ({
   // on. Panels whose filters are not sent to the list APIs (the trace
   // drawer's client-side span filter) pass false.
   skillFields = true,
-  skillPickerWindow,
   isSpansView = false,
   attributeSource: attributeSourceOverride,
   catalogError: externalCatalogError = false,
@@ -5939,8 +5757,6 @@ const TraceFilterPanel = ({
                   index={idx}
                   properties={properties}
                   projectId={observeId}
-                  skillScopeId={selectedSkillId(rows)}
-                  skillPickerWindow={skillPickerWindow}
                   allowWorkspaceScope={allowWorkspaceScope}
                   onChange={handleChange}
                   onRemove={handleRemove}
@@ -6206,10 +6022,6 @@ TraceFilterPanel.propTypes = {
   isSimulator: PropTypes.bool,
   freeSoloValues: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
   skillFields: PropTypes.bool,
-  skillPickerWindow: PropTypes.shape({
-    from: PropTypes.string.isRequired,
-    to: PropTypes.string.isRequired,
-  }),
   isSpansView: PropTypes.bool,
   attributeSource: PropTypes.oneOf(["traces", "spans"]),
   catalogError: PropTypes.bool,

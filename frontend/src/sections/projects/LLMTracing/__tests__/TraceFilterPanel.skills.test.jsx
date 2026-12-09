@@ -4,7 +4,6 @@ import { apiFilterToPanelRow } from "src/sections/projects/observeFilterConfig";
 import {
   getSkillFilterFields,
   mergeTraceFilterProperties,
-  selectedSkillId,
   skillValueOptions,
 } from "../TraceFilterPanel";
 import {
@@ -28,7 +27,6 @@ describe("Skills fields in the filter panel (SKILL-TRACES §7.1)", () => {
       "skill.evidence",
       "skill.load_result",
       "skill.digest",
-      "skill.file",
     ]);
     expect(getSkillFilterFields("spans").map((field) => field.value)).toContain("skill.in_scope");
     expect(getSkillFilterFields("users")).toEqual([]);
@@ -41,39 +39,7 @@ describe("Skills fields in the filter panel (SKILL-TRACES §7.1)", () => {
       "Evidence",
       "Load result",
       "Contents",
-      "File read",
     ]);
-  });
-
-  it("picks files read from published names only, never typed text", () => {
-    const field = getSkillFilterFields("trace").find((entry) => entry.value === "skill.file");
-    expect(field).toMatchObject({ operators: ["in"], runtimeValues: "skill.file", allowCustomValue: false });
-  });
-
-  it("round-trips a File read row into a valid SKILL item", () => {
-    const row = {
-      field: "skill.file",
-      fieldName: "File read",
-      fieldCategory: "skills",
-      fieldType: "string",
-      apiColType: "SKILL",
-      operator: "in",
-      value: [`${V3}:2`],
-    };
-    const [item] = reconcileSkillItems([], [buildApiFilterFromPanelRow(row)]);
-    expect(skillItemError(item)).toBeNull();
-    expect(item.filter_config).toEqual({ col_type: "SKILL", filter_type: "text", filter_op: "in", filter_value: [`${V3}:2`] });
-    const typed = { ...row, value: ["references/api.md"] };
-    expect(reconcileSkillItems([], [buildApiFilterFromPanelRow(typed)])).toEqual([]);
-  });
-
-  it("lists files for the one skill the panel selects", () => {
-    const skillRow = (value, operator = "in") => ({ field: "skill.id", operator, value });
-    expect(selectedSkillId([skillRow([SKILL]), { field: "skill.file", operator: "in", value: [] }])).toBe(SKILL);
-    expect(selectedSkillId([skillRow([SKILL, V3])])).toBeNull();
-    expect(selectedSkillId([skillRow([SKILL], "not_in")])).toBeNull();
-    expect(selectedSkillId([skillRow(["refund-policy"])])).toBeNull();
-    expect(selectedSkillId([])).toBeNull();
   });
 
   it("only narrows to operators the server accepts for each column", () => {
@@ -133,15 +99,6 @@ describe("skillValueOptions", () => {
   it("labels versions with the labels they hold today", () => {
     expect(skillValueOptions([{ value: V3, version: 3, labelsNow: ["production"] }], "skill.version_id")).toEqual([
       { value: V3, label: "v3 (production now)" },
-    ]);
-  });
-
-  it("labels files read with the skill, version and published path", () => {
-    expect(skillValueOptions({ values: [
-      { value: `${V3}:2`, label: "references/api.md", versionId: V3, version: 3, skillName: "refund-policy" },
-      { value: "references/api.md", label: "references/api.md" },
-    ] }, "skill.file")).toEqual([
-      { value: `${V3}:2`, label: "refund-policy v3 · references/api.md" },
     ]);
   });
 

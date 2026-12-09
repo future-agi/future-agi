@@ -123,20 +123,6 @@ describe('runtime hooks', () => {
     const { result } = renderHook(() => useSkillRuntime('skill-a'), { wrapper: wrapper() });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(axios.get.mock.calls[0][1].params).not.toHaveProperty('project_ids');
-    expect(axios.get.mock.calls[0][1].params).not.toHaveProperty('version_ids');
-  });
-
-  it('reads the file breakdown for the chosen versions only', async () => {
-    const { result } = renderHook(() => useSkillRuntime('skill-a', { groupBy: 'file', versionIds: ['v1', 'v2'] }), { wrapper: wrapper() });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(axios.get.mock.calls[0][1].params).toMatchObject({ resource_id: 'skill-a', group_by: 'file', version_ids: 'v1,v2' });
-  });
-
-  it('sends the skill to the file picker', async () => {
-    axios.get.mockResolvedValue({ data: { result: { values: [], next_cursor: null, truncated: false } } });
-    const { result } = renderHook(() => useRuntimeFilterValues({ projectId: 'p1', field: 'skill.file', skillId: 's1' }), { wrapper: wrapper() });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(axios.get.mock.calls[0][1].params).toMatchObject({ project_id: 'p1', field: 'skill.file', skill_id: 's1' });
   });
 
   it('fails with a typed code, and calls nothing, while the route is not served', async () => {
