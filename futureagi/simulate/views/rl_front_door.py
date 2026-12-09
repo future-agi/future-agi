@@ -13,6 +13,7 @@ import json
 from urllib.parse import urlencode
 
 from django.http import HttpResponse, JsonResponse
+from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -20,12 +21,16 @@ from rest_framework.views import APIView
 
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
+from simulate.serializers.rl_evaluations import (
+    RlEvaluationRequestSerializer,
+    RlEvaluationSerializer,
+)
 from simulate.serializers.rl_runs import (
     RlRunEpisodesSerializer,
     RlRunRequestSerializer,
     RlRunSerializer,
 )
-from simulate.services import rl_runs, rl_sessions
+from simulate.services import rl_evaluations, rl_runs, rl_sessions
 from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
@@ -99,7 +104,27 @@ class _TrainerView(APIView):
         limited = _usage_limit_response(exc)
         if limited is not None:
             return limited
-        return super().handle_exception(exc)
+        response = super().handle_exception(exc)
+        if isinstance(exc, (NotAuthenticated, AuthenticationFailed)):
+            # Same body as every other refusal here; status and WWW-Authenticate stay DRF's.
+            missing = isinstance(exc, NotAuthenticated)
+            expired = (
+                not missing
+                and getattr(exc, "get_codes", lambda: None)() == "api_key_expired"
+            )
+            body = HostedHarnessError(
+                "not_authenticated"
+                if missing
+                else ("api_key_expired" if expired else "authentication_failed"),
+                "Send your trainer key in the X-Api-Key and X-Secret-Key headers."
+                if missing
+                else str(exc.detail),
+                status_code=response.status_code,
+            ).as_dict()
+            if expired:
+                body["code"] = "api_key_expired"
+            response.data = body
+        return response
 
 
 class _OrsView(_TrainerView):
@@ -279,6 +304,78 @@ class RunEpisodesView(_TrainerView):
         return Response({**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)})
 
 
+# --- score a checkpoint on the test split, blind ------------------------------------------
+
+
+# Every way a request might pick what is scored: the test split is always scored whole.
+_TASK_FIELDS = ("task_specs", "tasks", "task_ids", "task", "split", "splits")
+
+
+def _evaluation_refused(errors: dict) -> Response:
+    """A request naming tasks or a split is refused as one: the whole test split is always
+    scored. Anything else its serializer refuses is answered as a runs request is."""
+    named = [
+        name
+        for name in _TASK_FIELDS
+        if name in errors and errors[name] == ["Unknown field."]
+    ]
+    if named:
+        refused = HostedHarnessError(
+            "evaluation_tasks_fixed",
+            f"An evaluation always scores the whole test split, so {named[0]!r} is not a"
+            " field: remove it.",
+        )
+        return Response(refused.as_dict(), status=refused.status_code)
+    return _run_refused(errors)
+
+
+class _EvaluationView(_TrainerView):
+    def handle_exception(self, exc):
+        response = super().handle_exception(exc)
+        if isinstance(exc, HostedHarnessError):
+            # A daily cap names when a place frees up; a target's lifetime cap never frees, so
+            # the default Retry-After _TrainerView puts on every 429 is taken off it.
+            for name, value in exc.headers().items():
+                response[name] = value
+            if exc.code == "evaluation_target_cap" and response.has_header(
+                "Retry-After"
+            ):
+                del response["Retry-After"]
+        return response
+
+
+class RlEvaluationsView(_EvaluationView):
+    """Start a blind evaluation of a checkpoint on the environment's whole test split."""
+
+    @validated_request(
+        RlEvaluationRequestSerializer,
+        responses={200: RlEvaluationSerializer, 202: RlEvaluationSerializer},
+        reject_unknown_fields=True,
+        validation_error_response=_evaluation_refused,
+    )
+    def post(self, request):
+        evaluation, created = rl_evaluations.start_evaluation(
+            request,
+            request.validated_data,
+            idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
+        )
+        return Response(
+            rl_evaluations.evaluation_view(evaluation), status=202 if created else 200
+        )
+
+
+class RlEvaluationView(_EvaluationView):
+    """An evaluation's counts and range; never a task."""
+
+    @validated_request(responses={200: RlEvaluationSerializer})
+    def get(self, request, evaluation_id):
+        return Response(
+            rl_evaluations.evaluation_view(
+                rl_evaluations.evaluation_of(request, evaluation_id)
+            )
+        )
+
+
 # --- the record of each session -------------------------------------------------------------
 
 
@@ -367,7 +464,9 @@ class ReadyRlAccessView(_RlAccessScreenView):
         sessions = rl_sessions.rl_scope(
             request,
             RlSession.no_workspace_objects.filter(
-                suite_release=suite, locked_version__isnull=True
+                suite_release=suite,
+                locked_version__isnull=True,
+                test_evaluation__isnull=True,
             ),
             "locked_version__environment_id",
         ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))

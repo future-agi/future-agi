@@ -27,6 +27,8 @@ from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.tests._ch_seed import (
+    _ensure_ch_eval_logger_table,
+    _get_ch_client,
     seed_ch_span,
     seed_ch_spans,
     seed_ch_trace_sessions,
@@ -147,6 +149,21 @@ def retained_metrics_source_policy(workspace, monkeypatch):
         defaults={"value_int": 900},
     )
     return policy
+
+
+@pytest.fixture(scope="module")
+def ch_eval_logger_table():
+    """Create the legacy CDC ``tracer_eval_logger`` table if it is absent.
+
+    The v2 schema apply does not create it, but ``CH25_EVAL_LOGGER_TABLE``
+    defaults to it. Request this fixture instead of relying on an earlier test
+    to have created it. Module scope re-checks after a test drops the table.
+    """
+    client = _get_ch_client()
+    try:
+        _ensure_ch_eval_logger_table(client)
+    finally:
+        client.close()
 
 
 @pytest.fixture
