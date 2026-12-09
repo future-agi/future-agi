@@ -423,6 +423,27 @@ class TestRejectIfExpired:
         key.refresh_from_db()
         assert key.enabled is False
 
+    @pytest.mark.parametrize("never_expires", [False, True])
+    def test_stale_expiry_check_leaves_renewed_key_enabled(
+        self, auth_instance, auth_user, org_primary, never_expires
+    ):
+        key = OrgApiKey.no_workspace_objects.create(
+            organization=org_primary,
+            type="user",
+            user=auth_user,
+            expires_at=timezone.now() - timedelta(days=1),
+        )
+        renewed = None if never_expires else timezone.now() + timedelta(days=1)
+        OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(expires_at=renewed)
+
+        with pytest.raises(AuthenticationFailed, match="API key has expired"):
+            auth_instance._reject_if_expired(key)
+
+        key.refresh_from_db()
+        assert key.enabled
+        assert key.expires_at == renewed
+        auth_instance._reject_if_expired(key)
+
     def test_already_disabled_expired_key_is_not_written_again(
         self, auth_instance, auth_user, org_primary
     ):
