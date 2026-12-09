@@ -41,7 +41,6 @@ from simulate.services.hosted_harness_gateway import (
     acquire_source_archive,
 )
 from simulate.services.url_gym import (
-    _registrable_domain,
     authoring_egress,
     dispatch_metadata,
     sync_provenance,
@@ -701,7 +700,7 @@ def test_provenance_serializer_rejects_invalid_payloads() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 8. P1-17: extra_origins ALWAYS run full SSRF validation + PSL registrable domain
+# 8. P1-17: extra_origins ALWAYS run full SSRF validation
 # ---------------------------------------------------------------------------
 
 
@@ -747,17 +746,6 @@ def test_extra_origins_same_registrable_domain_private_ip_is_rejected() -> None:
                 }
             )
         assert "extra_origins" in exc_info.value.detail
-
-
-def test_registrable_domain_uses_psl_and_returns_empty_for_ip_literals() -> None:
-    assert _registrable_domain("shop.example.com.pl") == "example.com.pl"
-    assert _registrable_domain("victim.github.io") == "victim.github.io"
-    # nip.io is an ICANN domain (not a PSL private suffix), which is why same-domain extra_origins still run SSRF checks.
-    assert _registrable_domain("x.nip.io") == "nip.io"
-    assert _registrable_domain("app.acme.co.uk") == "acme.co.uk"
-    assert _registrable_domain("co.uk") == ""
-    assert _registrable_domain("10.0.0.5") == ""
-    assert _registrable_domain("::1") == ""
 
 
 # ---------------------------------------------------------------------------

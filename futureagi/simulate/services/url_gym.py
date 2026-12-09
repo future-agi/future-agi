@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
-from functools import lru_cache
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import structlog
-from publicsuffixlist import PublicSuffixList
+from django.db import DatabaseError
 from rest_framework import serializers
 
-from simulate.constants.remote_browser import (
-    _PUBLIC_HOST_RE,
-    remote_browser_egress_domains,
-)
+from simulate.constants.remote_browser import remote_browser_egress_domains
 from simulate.constants.url_gym import (
     MAX_URL_GYM_EXTRA_ORIGINS,
     MAX_URL_GYM_MAX_STATES,
@@ -37,6 +33,7 @@ from simulate.services.harness_environment_evidence import (
     _secret_safe,
     _secret_safe_url,
 )
+from simulate.services.hosted_harness_diagnostics import _redact
 from tfc.utils.ssrf_guard import SsrfBlocked, assert_url_host_public
 from tfc.utils.ssrf_httpx import check_outbound_url, refuse_internal_name
 
@@ -47,46 +44,46 @@ _PROVENANCE_CANDIDATE_PATHS = (
     URL_GYM_PROVENANCE_FILENAME,
 )
 
+_MAX_TRACK_REASON_LENGTH = 128
 
-@lru_cache(maxsize=1)
-def _psl() -> PublicSuffixList:
-    """Return the cached Public Suffix List including private suffixes (e.g. github.io, nip.io)."""
-    return PublicSuffixList(only_icann=False)
-
-
-def _is_ip_literal(host: str) -> bool:
-    try:
-        ipaddress.ip_address(host.strip("[]"))
-    except ValueError:
-        return False
-    return True
-
-
-def _is_valid_public_hostname(host: str) -> bool:
-    return (
-        bool(host)
-        and len(host) <= 253
-        and not _is_ip_literal(host)
-        and _PUBLIC_HOST_RE.fullmatch(host) is not None
-    )
-
-
-def _registrable_domain(host: str) -> str:
-    """Return the PSL registrable domain (eTLD+1) for ``host``, or ``""`` for IP literals/invalid hosts."""
-    normalized = host.strip().lower().rstrip(".")
-    if (
-        not normalized
-        or _is_ip_literal(normalized)
-        or not _is_valid_public_hostname(normalized)
-    ):
-        return ""
-    return str(_psl().privatesuffix(normalized) or "")
-
-
-def _shares_registrable_domain(host_a: str, host_b: str) -> bool:
-    reg_a = _registrable_domain(host_a)
-    reg_b = _registrable_domain(host_b)
-    return bool(reg_a) and reg_a == reg_b
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+_SCHEME_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+_PATH_KEY_VALUE_SECRET_RE = re.compile(
+    r"(?i)^((?:access_|refresh_|id_|session_|auth_|reset_|csrf_|verify_|invite_)?token"
+    r"|(?:api|access|secret|private|client|signing)?[_-]?key"
+    r"|(?:client|api|app|webhook|signing)?[_-]?secret"
+    r"|password|passwd|credential|sig|signature|code|jwt|nonce|ticket|otp|session|auth)"
+    r"([:=])(.+)$"
+)
+_JWT_LIKE_SEGMENT_RE = re.compile(r"^eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)*$")
+_LONG_HEX_TOKEN_RE = re.compile(r"^[0-9a-fA-F]{24,}$")
+_OPAQUE_TOKEN_CHARS_RE = re.compile(r"^[A-Za-z0-9_~+/=-]+$")
+_SENSITIVE_PATH_PREFIXES = frozenset(
+    {
+        "token",
+        "tokens",
+        "reset",
+        "reset-password",
+        "password-reset",
+        "auth",
+        "oauth",
+        "callback",
+        "session",
+        "sessions",
+        "verify",
+        "confirm",
+        "invite",
+        "magic",
+        "magic-link",
+        "activate",
+        "secret",
+        "secrets",
+        "apikey",
+        "api-key",
+        "sso",
+        "ticket",
+    }
+)
 
 
 def _has_forbidden_url_chars(value: str) -> bool:
@@ -489,15 +486,113 @@ def build_website_authoring_message(job: Any) -> str | None:
     )
 
 
+def _is_opaque_token_segment(
+    decoded: str, *, after_sensitive_prefix: bool
+) -> bool:
+    if not _OPAQUE_TOKEN_CHARS_RE.fullmatch(decoded):
+        return False
+    has_lower = any(ch.islower() for ch in decoded)
+    has_upper = any(ch.isupper() for ch in decoded)
+    has_digit = any(ch.isdigit() for ch in decoded)
+    class_count = int(has_lower) + int(has_upper) + int(has_digit)
+    if after_sensitive_prefix:
+        if len(decoded) >= 12 and has_digit and (has_lower or has_upper):
+            return True
+        if len(decoded) >= 16 and has_lower and has_upper and "-" not in decoded:
+            return True
+    if len(decoded) >= 24 and "-" not in decoded and class_count >= 2:
+        return True
+    if (
+        len(decoded) >= 32
+        and has_digit
+        and (has_lower or has_upper)
+        and decoded.count("-") <= 1
+    ):
+        return True
+    return False
+
+
+def _sanitize_url_path_segment(segment: str, *, prev_segment: str = "") -> str:
+    """Redact credential-like or token-like path segments while preserving normal slugs."""
+    if not segment:
+        return segment
+    decoded = unquote(segment)
+    kv_match = _PATH_KEY_VALUE_SECRET_RE.match(decoded)
+    if kv_match is not None:
+        return f"{kv_match.group(1)}{kv_match.group(2)}[REDACTED]"
+    redacted_decoded = _redact(decoded, ())
+    if redacted_decoded != decoded:
+        return redacted_decoded
+    if _JWT_LIKE_SEGMENT_RE.match(decoded) or _LONG_HEX_TOKEN_RE.match(decoded):
+        return "[REDACTED]"
+    if _is_opaque_token_segment(
+        decoded,
+        after_sensitive_prefix=prev_segment.lower() in _SENSITIVE_PATH_PREFIXES,
+    ):
+        return "[REDACTED]"
+    return segment
+
+
+def _sanitize_provenance_url(value: str) -> str:
+    """Strip userinfo, query string, fragment, and sensitive path tokens from a URL."""
+    stripped = _secret_safe_url(value)
+    if stripped == "[redacted]":
+        return stripped
+    address = stripped.rstrip(".,;!?)")
+    suffix = stripped[len(address) :]
+    try:
+        parsed = urlsplit(address)
+    except ValueError:
+        return "[redacted]"
+    if not parsed.scheme or not parsed.netloc:
+        return str(_secret_safe(stripped))
+    raw_segments = parsed.path.split("/")
+    safe_segments: list[str] = []
+    prev = ""
+    for seg in raw_segments:
+        safe_seg = _sanitize_url_path_segment(seg, prev_segment=prev)
+        safe_segments.append(safe_seg)
+        if seg:
+            prev = seg
+    safe_path = "/".join(safe_segments)
+    netloc = parsed.netloc.rsplit("@", 1)[-1]
+    return urlunsplit((parsed.scheme, netloc, safe_path, "", "")) + suffix
+
+
+def _sanitize_provenance_text(text: str) -> str:
+    """Redact credentials, embedded URLs, and path tokens from a provenance string."""
+    if _SCHEME_URL_RE.match(text) and not any(ch.isspace() for ch in text):
+        return _sanitize_provenance_url(text)
+    with_safe_urls = _URL_IN_TEXT_RE.sub(
+        lambda match: _sanitize_provenance_url(match.group()),
+        text,
+    )
+    return str(_secret_safe(with_safe_urls))
+
+
+def _sanitize_provenance_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {str(k): _sanitize_provenance_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_provenance_value(item) for item in value]
+    if isinstance(value, str):
+        return _sanitize_provenance_text(value)
+    return value
+
+
 def _strip_origin_credentials(value: str) -> str:
     if "://" in value:
-        return _secret_safe_url(value)
-    return value.rsplit("@", 1)[-1].split("?", 1)[0].split("#", 1)[0]
+        return _sanitize_provenance_url(value)
+    cleaned = value.rsplit("@", 1)[-1].split("?", 1)[0].split("#", 1)[0]
+    return _sanitize_provenance_text(cleaned)
 
 
 def _sanitize_provenance_data(data: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a secret-safe copy of provenance data with query strings and userinfo stripped."""
+    """Return a secret-safe copy of provenance data with URLs, path tokens, and reasons sanitized."""
     safe = _secret_safe(dict(data))
+    if not isinstance(safe, dict):
+        return {}
+    safe = _sanitize_provenance_value(safe)
     if not isinstance(safe, dict):
         return {}
     raw_origins = safe.get("origins")
@@ -505,6 +600,13 @@ def _sanitize_provenance_data(data: Mapping[str, Any]) -> dict[str, Any]:
         safe["origins"] = [
             _strip_origin_credentials(item) if isinstance(item, str) else item
             for item in raw_origins
+        ]
+    raw_reasons = safe.get("reasons")
+    if isinstance(raw_reasons, list):
+        safe["reasons"] = [
+            str(item)[:_MAX_TRACK_REASON_LENGTH]
+            for item in raw_reasons
+            if item is not None
         ]
     return safe
 
@@ -541,24 +643,24 @@ def build_stage_output_block(
     if url_gym_provenance.get("kind") == "url_gym_provenance" and isinstance(
         url_gym_provenance.get("data"), Mapping
     ):
+        raw_title = str(url_gym_provenance.get("title") or "URL-to-Gym provenance")
+        raw_summary = str(url_gym_provenance.get("summary") or "")
         return {
-            "id": str(
-                url_gym_provenance.get("id") or URL_GYM_PROVENANCE_STAGE_OUTPUT_ID
-            ),
+            "id": URL_GYM_PROVENANCE_STAGE_OUTPUT_ID,
             "kind": "url_gym_provenance",
-            "title": str(
-                url_gym_provenance.get("title") or "URL-to-Gym provenance"
-            ),
-            "summary": str(url_gym_provenance.get("summary") or ""),
+            "title": _sanitize_provenance_text(raw_title),
+            "summary": _sanitize_provenance_text(raw_summary),
             "data": _sanitize_provenance_data(url_gym_provenance["data"]),
         }
     safe_data = _sanitize_provenance_data(url_gym_provenance)
     target_url = str(safe_data.get("target_url") or "")
     target_host = (urlsplit(target_url).hostname or "").lower().rstrip(".")
-    summary = _provenance_summary(
-        track=str(safe_data.get("track") or "unknown"),
-        target_host=target_host,
-        origins_count=_provenance_origins_count(safe_data),
+    summary = _sanitize_provenance_text(
+        _provenance_summary(
+            track=str(safe_data.get("track") or "unknown"),
+            target_host=target_host,
+            origins_count=_provenance_origins_count(safe_data),
+        )
     )
     return {
         "id": URL_GYM_PROVENANCE_STAGE_OUTPUT_ID,
@@ -612,29 +714,10 @@ def _resolved_structural_score(validated: Mapping[str, Any]) -> float | None:
     return None
 
 
-def sync_provenance(job: Any, reader: Any) -> dict[str, Any] | None:
-    """Read ``url-gym-provenance.json`` from authoring outputs and upsert ``HarnessUrlGymBuild``.
-
-    Returns ``None`` immediately for non-website jobs (no reads, no DB writes).
-    Malformed sandbox provenance logs a structured warning and returns ``None``
-    rather than breaking job polling. ``target_url``, ``target_host``, and
-    ``requested_mode`` are always sourced authoritatively from ``job.payload``.
-    """
-    if not is_website_job(job):
-        return None
-
-    try:
-        raw = _read_provenance_document(reader)
-    except (UnicodeDecodeError, ValueError) as exc:
-        logger.warning(
-            "url_gym_provenance_parse_failed",
-            job_id=str(getattr(job, "id", "")),
-            error=str(exc),
-        )
-        return None
-    if raw is None:
-        return None
-
+def _prepare_validated_provenance(
+    job: Any, raw: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any], str, str, str, dict[str, Any]] | None:
+    """Validate ``raw`` provenance, anchor to ``job.payload``, and return sanitized artifacts."""
     from simulate.serializers.harness_job import UrlGymProvenanceSerializer
 
     serializer = UrlGymProvenanceSerializer(data=raw)
@@ -653,9 +736,13 @@ def sync_provenance(job: Any, reader: Any) -> dict[str, Any] | None:
     website = _extract_website_source(job) or {}
     auth_target_url_raw = str(website.get("url") or "").strip()
     target_url = (
-        _secret_safe_url(auth_target_url_raw) if auth_target_url_raw else ""
+        _sanitize_provenance_url(auth_target_url_raw)[:URL_GYM_MAX_URL_LENGTH]
+        if auth_target_url_raw
+        else ""
     )
-    target_host = (urlsplit(auth_target_url_raw).hostname or "").lower().rstrip(".")
+    target_host = (urlsplit(auth_target_url_raw).hostname or "").lower().rstrip(".")[
+        :255
+    ]
     raw_requested_mode = website.get("mode") or UrlGymMode.AUTO
     requested_mode = (
         str(raw_requested_mode)
@@ -666,36 +753,117 @@ def sync_provenance(job: Any, reader: Any) -> dict[str, Any] | None:
     safe_provenance = _sanitize_provenance_data(validated)
     safe_provenance["target_url"] = target_url
     safe_provenance["requested_mode"] = requested_mode
+    if "mode" in safe_provenance:
+        safe_provenance["mode"] = requested_mode
 
-    structural_score = _resolved_structural_score(validated)
-
-    HarnessUrlGymBuild.objects.update_or_create(
-        job=job,
-        defaults={
-            "target_url": target_url,
-            "target_host": target_host,
-            "requested_mode": requested_mode,
-            "resolved_track": validated["track"],
-            "track_reasons": list(safe_provenance.get("reasons") or []),
-            "capture_epoch_ms": validated.get("capture_epoch_ms"),
-            "miss_rate": validated.get("miss_rate"),
-            "structural_score": structural_score,
-            "provenance": safe_provenance,
-        },
+    summary = _sanitize_provenance_text(
+        _provenance_summary(
+            track=str(validated["track"]),
+            target_host=target_host,
+            origins_count=_provenance_origins_count(safe_provenance),
+        )
     )
-
-    summary = _provenance_summary(
-        track=str(validated["track"]),
-        target_host=target_host,
-        origins_count=_provenance_origins_count(safe_provenance),
-    )
-    return {
+    stage_output = {
         "id": URL_GYM_PROVENANCE_STAGE_OUTPUT_ID,
         "kind": "url_gym_provenance",
-        "title": "URL-to-Gym provenance",
+        "title": _sanitize_provenance_text("URL-to-Gym provenance"),
         "summary": summary,
         "data": safe_provenance,
     }
+    return (
+        validated,
+        safe_provenance,
+        target_url,
+        target_host,
+        requested_mode,
+        stage_output,
+    )
+
+
+def build_stage_output_from_archive(
+    job: Any, raw_provenance: Any
+) -> dict[str, Any] | None:
+    """Validate, anchor to ``job.payload``, and sanitize archive provenance for a website job.
+
+    Returns ``None`` immediately for non-website jobs (including ``job=None``),
+    missing provenance, or schema-invalid payloads. Never writes to the database.
+    """
+    if not is_website_job(job):
+        return None
+    if not isinstance(raw_provenance, Mapping):
+        return None
+    prepared = _prepare_validated_provenance(job, raw_provenance)
+    if prepared is None:
+        return None
+    return prepared[5]
+
+
+def sync_provenance(job: Any, reader: Any) -> dict[str, Any] | None:
+    """Read ``url-gym-provenance.json`` from authoring outputs and upsert ``HarnessUrlGymBuild``.
+
+    Returns ``None`` immediately for non-website jobs (no reads, no DB writes).
+    Malformed sandbox provenance or DB write errors log a structured warning and
+    return ``None`` rather than breaking job polling. ``target_url``,
+    ``target_host``, and ``requested_mode`` are always sourced authoritatively
+    from ``job.payload``.
+    """
+    if not is_website_job(job):
+        return None
+
+    try:
+        raw = _read_provenance_document(reader)
+    except (UnicodeDecodeError, ValueError) as exc:
+        logger.warning(
+            "url_gym_provenance_parse_failed",
+            job_id=str(getattr(job, "id", "")),
+            error=str(exc),
+        )
+        return None
+    if raw is None:
+        return None
+
+    prepared = _prepare_validated_provenance(job, raw)
+    if prepared is None:
+        return None
+    (
+        validated,
+        safe_provenance,
+        target_url,
+        target_host,
+        requested_mode,
+        stage_output,
+    ) = prepared
+
+    structural_score = _resolved_structural_score(validated)
+    track_reasons = [
+        str(reason)[:_MAX_TRACK_REASON_LENGTH]
+        for reason in (safe_provenance.get("reasons") or [])
+    ]
+
+    try:
+        HarnessUrlGymBuild.objects.update_or_create(
+            job=job,
+            defaults={
+                "target_url": target_url,
+                "target_host": target_host,
+                "requested_mode": requested_mode,
+                "resolved_track": validated["track"],
+                "track_reasons": track_reasons,
+                "capture_epoch_ms": validated.get("capture_epoch_ms"),
+                "miss_rate": validated.get("miss_rate"),
+                "structural_score": structural_score,
+                "provenance": safe_provenance,
+            },
+        )
+    except DatabaseError as exc:
+        logger.warning(
+            "url_gym_provenance_db_write_failed",
+            job_id=str(getattr(job, "id", "")),
+            error=str(exc),
+        )
+        return None
+
+    return stage_output
 
 
 def sync_provenance_from_sandbox(
@@ -719,6 +887,7 @@ __all__ = [
     "authoring_egress",
     "authoring_egress_domains",
     "build_stage_output_block",
+    "build_stage_output_from_archive",
     "build_website_authoring_message",
     "dispatch_metadata",
     "is_website_job",

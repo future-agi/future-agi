@@ -206,7 +206,6 @@ dependencies = [
     "livekit>=1.0.0",
     "retell-sdk",
     "stripe",
-    "publicsuffixlist>=1.0.0",
 ]
 
 [project.optional-dependencies]

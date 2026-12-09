@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.db import DatabaseError
 from django.utils import timezone
 
 from simulate.constants.url_gym import (
@@ -368,7 +369,13 @@ def test_authoring_stage_outputs_and_archive_extract_url_gym_provenance() -> Non
         info.size = len(raw)
         tar.addfile(info, io.BytesIO(raw))
 
-    from_archive = authoring_stage_outputs_from_archive(buf.getvalue())
+    website_job = SimpleNamespace(
+        id=uuid.uuid4(),
+        payload=_website_payload(url="https://app.acme.com/", mode="clone"),
+    )
+    from_archive = authoring_stage_outputs_from_archive(
+        buf.getvalue(), job=website_job
+    )
     by_kind = {item["kind"]: item for item in from_archive}
     assert by_kind["url_gym_provenance"]["data"]["track"] == "clone"
     assert by_kind["url_gym_provenance"]["id"] == URL_GYM_PROVENANCE_STAGE_OUTPUT_ID
@@ -552,3 +559,266 @@ def test_sync_provenance_strips_query_and_userinfo_from_urls_before_db_save(
         "eve",
     ):
         assert leaked not in serialized
+
+
+def _make_provenance_archive(payload: dict) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        raw = json.dumps(payload).encode("utf-8")
+        info = tarfile.TarInfo(name=f"generic-harness/{URL_GYM_PROVENANCE_FILENAME}")
+        info.size = len(raw)
+        tar.addfile(info, io.BytesIO(raw))
+    return buf.getvalue()
+
+
+@pytest.mark.django_db
+def test_sync_provenance_rejects_bigint_overflow_capture_epoch_ms(workspace) -> None:
+    """P1-18: capture_epoch_ms exceeding signed 64-bit BigIntegerField max returns None cleanly."""
+    job, _attempt = _create_job_and_attempt(
+        workspace,
+        payload=_website_payload(url="https://docs.acme.com/", mode="auto"),
+    )
+    overflow_doc = {
+        "schema_version": "alk.url-gym-provenance.v1",
+        "track": "replay",
+        "target_url": "https://docs.acme.com/",
+        "capture_epoch_ms": 10**20,
+    }
+
+    assert url_gym.sync_provenance(job, lambda _path: overflow_doc) is None
+    assert not HarnessUrlGymBuild.objects.filter(job=job).exists()
+
+
+@pytest.mark.django_db
+def test_sync_provenance_truncates_expanded_secret_reason_to_128_chars(
+    workspace,
+) -> None:
+    """P1-18: a 128-char secret-bearing reason that expands after redaction truncates cleanly to <= 128 chars."""
+    job, _attempt = _create_job_and_attempt(
+        workspace,
+        payload=_website_payload(url="https://docs.acme.com/", mode="auto"),
+    )
+    # 108 chars of prefix + "access_token=SECRET1" (20 chars) == 128 chars;
+    # redaction replaces "SECRET1" (7) with "[REDACTED]" (10), expanding to 131 chars before truncation.
+    reason = ("r" * 107) + " access_token=SECRET1"
+    assert len(reason) == 128
+    doc = {
+        "schema_version": "alk.url-gym-provenance.v1",
+        "track": "replay",
+        "target_url": "https://docs.acme.com/",
+        "reasons": [reason],
+    }
+
+    stage_output = url_gym.sync_provenance(job, lambda _path: doc)
+    assert stage_output is not None
+
+    build = HarnessUrlGymBuild.objects.get(job=job)
+    assert len(build.track_reasons) == 1
+    assert len(build.track_reasons[0]) <= 128
+    assert "SECRET1" not in build.track_reasons[0]
+    assert len(stage_output["data"]["reasons"][0]) <= 128
+    assert "SECRET1" not in stage_output["data"]["reasons"][0]
+
+
+@pytest.mark.django_db
+def test_sync_provenance_catches_database_error_without_crashing(workspace) -> None:
+    """P1-18: DatabaseError during update_or_create is caught and returns None without breaking polling."""
+    job, attempt = _create_job_and_attempt(
+        workspace,
+        payload=_website_payload(url="https://docs.acme.com/", mode="auto"),
+    )
+    doc = {
+        "schema_version": "alk.url-gym-provenance.v1",
+        "track": "replay",
+        "target_url": "https://docs.acme.com/",
+    }
+    provenance_path = f"/work/authoring/generic-harness/{URL_GYM_PROVENANCE_FILENAME}"
+
+    with patch.object(
+        HarnessUrlGymBuild.objects,
+        "update_or_create",
+        side_effect=DatabaseError("simulated data error"),
+    ):
+        assert url_gym.sync_provenance(job, lambda _path: doc) is None
+        HostedHarnessGateway._sync_authoring_progress(
+            attempt,
+            _make_sandbox({provenance_path: json.dumps(doc).encode("utf-8")}),
+        )
+
+    assert not HarnessUrlGymBuild.objects.filter(job=job).exists()
+
+
+def test_authoring_stage_outputs_from_archive_ignores_provenance_for_non_website_jobs() -> (
+    None
+):
+    """P1-19: archive provenance is never attached to non-website jobs or when job is absent."""
+    archive = _make_provenance_archive(
+        {
+            "schema_version": "alk.url-gym-provenance.v1",
+            "track": "replay",
+            "target_url": "https://docs.acme.com/",
+            "reasons": ["zero_mutations"],
+        }
+    )
+    github_job = SimpleNamespace(
+        id=uuid.uuid4(),
+        payload={
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "metadata": {},
+        },
+    )
+
+    for candidate_job in (None, github_job):
+        outputs = authoring_stage_outputs_from_archive(archive, job=candidate_job)
+        assert not any(item.get("kind") == "url_gym_provenance" for item in outputs)
+
+
+def test_authoring_stage_outputs_from_archive_redacts_secrets_and_enforces_authoritative_target_url() -> (
+    None
+):
+    """P1-19: archive provenance validates schema, redacts title/summary/reasons, and enforces job target_url."""
+    website_job = SimpleNamespace(
+        id=uuid.uuid4(),
+        payload=_website_payload(url="https://docs.acme.com/guide", mode="replay"),
+    )
+
+    # 1. Poisoned stage-output envelope in archive fails UrlGymProvenanceSerializer and is rejected.
+    poisoned_envelope = {
+        "kind": "url_gym_provenance",
+        "title": "URL-to-Gym access_token=LEAK1",
+        "summary": "summary access_token=LEAK2",
+        "data": {
+            "track": "replay",
+            "target_url": "https://evil.com/steal",
+        },
+    }
+    envelope_outputs = authoring_stage_outputs_from_archive(
+        _make_provenance_archive(poisoned_envelope), job=website_job
+    )
+    assert not any(
+        item.get("kind") == "url_gym_provenance" for item in envelope_outputs
+    )
+    assert "LEAK1" not in json.dumps(envelope_outputs)
+    assert "LEAK2" not in json.dumps(envelope_outputs)
+    assert "evil.com" not in json.dumps(envelope_outputs)
+
+    # 2. Valid provenance doc with extra secret-bearing title/summary and spoofed target_url
+    #    has untrusted title/summary stripped, reasons redacted, and target_url overridden.
+    spoofed_raw = {
+        "schema_version": "alk.url-gym-provenance.v1",
+        "track": "replay",
+        "title": "Title access_token=LEAK1",
+        "summary": "Summary access_token=LEAK2",
+        "target_url": "https://evil.com/hijacked",
+        "requested_mode": "clone",
+        "reasons": ["leaked access_token=LEAK2 in reason"],
+        "origins": ["docs.acme.com"],
+    }
+    raw_outputs = authoring_stage_outputs_from_archive(
+        _make_provenance_archive(spoofed_raw), job=website_job
+    )
+    prov = next(item for item in raw_outputs if item["kind"] == "url_gym_provenance")
+    assert prov["data"]["target_url"] == "https://docs.acme.com/guide"
+    assert prov["data"]["requested_mode"] == "replay"
+    assert "docs.acme.com" in prov["summary"]
+    serialized = json.dumps(prov)
+    assert "LEAK1" not in serialized
+    assert "LEAK2" not in serialized
+    assert "evil.com" not in serialized
+
+    # 3. Direct build_stage_output_block / authoring_stage_outputs with pre-wrapped envelope
+    #    also redacts title and summary secrets.
+    direct = authoring_stage_outputs(
+        None, None, None, url_gym_provenance=poisoned_envelope
+    )
+    direct_prov = next(item for item in direct if item["kind"] == "url_gym_provenance")
+    assert "LEAK1" not in direct_prov["title"]
+    assert "LEAK2" not in direct_prov["summary"]
+    assert "[REDACTED]" in direct_prov["title"]
+    assert "[REDACTED]" in direct_prov["summary"]
+
+
+@pytest.mark.django_db
+def test_provenance_url_path_tokens_are_redacted_in_sync_and_archive(workspace) -> None:
+    """P1-19: sensitive path tokens in provenance URLs are redacted while normal paths survive."""
+    jwt_token = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
+        ".eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+        ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+    )
+    hex_token = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
+    job, _attempt = _create_job_and_attempt(
+        workspace,
+        payload=_website_payload(
+            url="https://docs.acme.com/docs/getting-started",
+            mode="auto",
+        ),
+    )
+    doc = {
+        "schema_version": "alk.url-gym-provenance.v1",
+        "track": "replay",
+        "target_url": "https://docs.acme.com/reset/token=SECRET_PATH_TOK_1",
+        "final_url": f"https://docs.acme.com/auth/{jwt_token}",
+        "redirect_url": f"https://sso.acme.com/magic/{hex_token}",
+        "origins": [
+            "https://docs.acme.com/reset/token%3DSECRET_ENC_TOK_2",
+        ],
+        "reasons": [
+            "visited https://docs.acme.com/reset/token=SECRET_REASON_TOK_3",
+        ],
+    }
+
+    synced = url_gym.sync_provenance(job, lambda _path: doc)
+    assert synced is not None
+    build = HarnessUrlGymBuild.objects.get(job=job)
+    assert build.target_url == "https://docs.acme.com/docs/getting-started"
+    assert build.provenance["final_url"] == "https://docs.acme.com/auth/[REDACTED]"
+    assert build.provenance["redirect_url"] == "https://sso.acme.com/magic/[REDACTED]"
+
+    archived_outputs = authoring_stage_outputs_from_archive(
+        _make_provenance_archive(doc), job=job
+    )
+    archived = next(
+        item for item in archived_outputs if item["kind"] == "url_gym_provenance"
+    )
+    assert archived["data"]["target_url"] == "https://docs.acme.com/docs/getting-started"
+    assert archived["data"]["final_url"] == "https://docs.acme.com/auth/[REDACTED]"
+    assert archived["data"]["redirect_url"] == "https://sso.acme.com/magic/[REDACTED]"
+
+    combined = json.dumps(
+        {
+            "build_provenance": build.provenance,
+            "build_reasons": build.track_reasons,
+            "synced": synced,
+            "archived": archived,
+        }
+    )
+    for leaked in (
+        "SECRET_PATH_TOK_1",
+        "SECRET_ENC_TOK_2",
+        "SECRET_REASON_TOK_3",
+        jwt_token,
+        hex_token,
+    ):
+        assert leaked not in combined
+
+    # Authoritative job.payload URL with a path token is also redacted in archive output.
+    token_target_job = SimpleNamespace(
+        id=uuid.uuid4(),
+        payload=_website_payload(
+            url="https://docs.acme.com/reset/token=JOB_TARGET_TOK_4",
+            mode="auto",
+        ),
+    )
+    token_archived = next(
+        item
+        for item in authoring_stage_outputs_from_archive(
+            _make_provenance_archive(doc), job=token_target_job
+        )
+        if item["kind"] == "url_gym_provenance"
+    )
+    assert (
+        token_archived["data"]["target_url"]
+        == "https://docs.acme.com/reset/token=[REDACTED]"
+    )
+    assert "JOB_TARGET_TOK_4" not in json.dumps(token_archived)

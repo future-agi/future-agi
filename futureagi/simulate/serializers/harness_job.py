@@ -220,7 +220,10 @@ class UrlGymProvenanceSerializer(serializers.Serializer):
         choices=UrlGymMode.choices, required=False, allow_null=True
     )
     capture_epoch_ms = serializers.IntegerField(
-        min_value=0, required=False, allow_null=True
+        min_value=0,
+        max_value=9_223_372_036_854_775_807,
+        required=False,
+        allow_null=True,
     )
     origins = serializers.ListField(
         child=serializers.CharField(max_length=255),

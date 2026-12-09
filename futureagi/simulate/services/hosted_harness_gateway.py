@@ -10016,7 +10016,7 @@ def _seeded_stores(build_output: Any) -> list[dict[str, Any]]:
 
 
 def authoring_stage_outputs_from_archive(
-    body: bytes, *, scenario_limit: int | None = None
+    body: bytes, *, scenario_limit: int | None = None, job: Any = None
 ) -> list[dict[str, Any]]:
     """Read only the bounded JSON snapshots from a sealed authoring archive."""
     from simulate.constants.url_gym import URL_GYM_PROVENANCE_FILENAME
@@ -10105,7 +10105,9 @@ def authoring_stage_outputs_from_archive(
         build_output=documents.get("build.json"),
         cua_certification=documents.get("cua-certification.json"),
         procedural_coverage=documents.get("procedural-coverage.json"),
-        url_gym_provenance=documents.get(URL_GYM_PROVENANCE_FILENAME),
+        url_gym_provenance=url_gym.build_stage_output_from_archive(
+            job, documents.get(URL_GYM_PROVENANCE_FILENAME)
+        ),
     )
 
 
@@ -10901,7 +10903,9 @@ def store_authoring_archive(
         content_type="application/gzip",
     )
     stage_outputs = (
-        authoring_stage_outputs_from_archive(body, scenario_limit=job.scenario_count)
+        authoring_stage_outputs_from_archive(
+            body, scenario_limit=job.scenario_count, job=job
+        )
         if advance_lifecycle
         else None
     )
