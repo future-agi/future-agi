@@ -2,6 +2,7 @@ import binascii
 import ipaddress
 import os
 from datetime import timedelta
+from functools import partial
 
 import requests
 import structlog
@@ -65,6 +66,7 @@ from accounts.serializers.contracts import (
 from accounts.serializers.user import UpdateUserSerializer
 from accounts.services.auth_security_rate import (
     account_attempt_keys,
+    clear_signin_pair,
     login_attempt_keys,
 )
 from accounts.services.token_service import issue_tokens
@@ -1037,6 +1039,13 @@ def reset_password_confirm(request, uidb64, token):
                 ).values_list("id", flat=True)
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+
+            # Once the reset commits, this peer signs in to the account again
+            # at once: its admission sign-in pair for the email is cleared.
+            # Other peers' pairs and every peer budget keep their counts.
+            transaction.on_commit(
+                partial(clear_signin_pair, user.email, get_auth_peer(request))
+            )
 
         for refresh_id in refresh_ids:
             cache.delete(f"refresh_token_{refresh_id}")

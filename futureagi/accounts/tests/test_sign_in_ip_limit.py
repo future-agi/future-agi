@@ -216,7 +216,7 @@ def test_local_cache_needs_explicit_single_worker_mode(settings):
 
 
 class _ScriptRedis:
-    """Emulates the two admission scripts in Python, with dicts as sorted sets."""
+    """Emulates the admission scripts in Python, with dicts as sorted sets."""
 
     def __init__(self):
         self.sets = {}
@@ -227,6 +227,10 @@ class _ScriptRedis:
     def eval(self, script, numkeys, *args):
         keys, argv = args[:numkeys], args[numkeys:]
         self.calls.append((script, numkeys, keys))
+        if script == admission._CLEAR:
+            for key in keys:
+                self.sets.pop(key, None)
+            return 1
         if script == admission._RELEASE:
             if self.release_error is not None:
                 raise self.release_error
@@ -252,7 +256,7 @@ class _ScriptRedis:
 
 @pytest.fixture
 def redis_store(monkeypatch):
-    """The Redis path of admission, on a store that emulates its two scripts.
+    """The Redis path of admission, on a store that emulates its scripts.
 
     The Lua itself runs against a real Redis in the [redis] cases of any_store
     and of test_parallel_requests_share_one_budget.
@@ -368,6 +372,24 @@ def test_successes_give_back_their_peer_and_pair_slots(
     succeeding = _middleware(status)
     for _ in range(3):
         assert succeeding(_post(path)).status_code == status
+
+
+def test_a_cleared_sign_in_pair_frees_only_that_peer_and_email(any_store, settings):
+    """The key clear_signin_pair builds is the one admit reserved, on every
+    store; the peer budget and the other peer's pair keep their counts."""
+    settings.AUTH_SECURITY_PAIR_LIMIT = 1
+    other = "203.0.113.41"
+    failed = _middleware(400)
+    for peer in (ADDRESS, other):
+        assert failed(_post(peer=peer)).status_code == 400
+        assert failed(_post(peer=peer)).status_code == 429
+    # Normalized as admit normalizes the email it reads.
+    admission.clear_signin_pair(" Example@Example.test ", ADDRESS)
+    assert failed(_post(peer=other)).status_code == 429
+    assert failed(_post(peer=ADDRESS)).status_code == 400
+    # The peer budget (three) still counts the reservation from before.
+    assert failed(_post(email="two@example.test")).status_code == 400
+    assert failed(_post(email="three@example.test")).status_code == 429
 
 
 @pytest.mark.parametrize(

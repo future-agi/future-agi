@@ -8,7 +8,9 @@ single-worker option only for tests or AUTH_SECURITY_ALLOW_LOCAL_FALLBACK.
 Rejected requests do not extend the window. Completed sign-ins, refreshes and
 marketplace verifications release their own reservation, in the peer and the
 pair window alike; successful signup and reset work stays counted. A failed
-release is logged and never changes the response.
+release is logged and never changes the response. A completed password reset
+clears the sign-in pair of its email from the peer that completed it, once the
+reset commits; every other key keeps its count.
 
 The peer budget (every identity from one peer) applies only while
 AUTH_TRUSTED_PROXY_CIDRS is set. Without it the peer is the connection address,
@@ -107,6 +109,7 @@ end
 return 0
 """
 _RELEASE = "for _, key in ipairs(KEYS) do redis.call('ZREM', key, ARGV[1]) end return 1"
+_CLEAR = "for _, key in ipairs(KEYS) do redis.call('DEL', key) end return 1"
 
 
 def _option(name, default):
@@ -282,13 +285,29 @@ def _peer_budget_applies():
     return False
 
 
+def _peer_prefix(peer):
+    """The prefix of each admission key of one peer (get_auth_peer's value)."""
+    digest = _digest("peer", peer)
+    return f"auth-admission:{{{digest}}}"
+
+
+def _pair_key(prefix, route, identity):
+    """The key of one route and identity from the peer of ``prefix``."""
+    return f"{prefix}:{_digest(route, identity)}"
+
+
+def _store_key(key):
+    """The key as the Redis scripts name it: with the prefix and version the
+    cache adds to its own keys."""
+    return str(cache.make_key(key))
+
+
 def _reserve(request, route):
-    peer = _digest("peer", get_auth_peer(request))
-    prefix = f"auth-admission:{{{peer}}}"
+    prefix = _peer_prefix(get_auth_peer(request))
     # One peer key per route group; the pair key names the route and identity.
     keys = (
         f"{prefix}:{_GROUPS[route]}",
-        f"{prefix}:{_digest(route, _identity(request, route))}",
+        _pair_key(prefix, route, _identity(request, route)),
     )
     window = max(1, int(_option("AUTH_SECURITY_WINDOW_SECONDS", 3600)))
     default = getattr(settings, "MAX_LOGIN_ATTEMPTS_PER_HOUR", 10)
@@ -302,7 +321,7 @@ def _reserve(request, route):
     backend = _backend()
     member = uuid4().hex
     if backend is not None:
-        keys = tuple(str(cache.make_key(key)) for key in keys)
+        keys = tuple(_store_key(key) for key in keys)
         wait = backend.eval(_RESERVE, len(keys), *keys, window, member, *limits)
     else:
         with _LOCAL_LOCK:
@@ -350,6 +369,27 @@ def _release(reservation, route):
         logger.warning(
             "auth_admission_release_failed",
             route=route,
+            error_type=type(exc).__name__,
+        )
+
+
+def clear_signin_pair(email, peer):
+    """Remove the sign-in pair of one email from one peer, as a completed
+    password reset does. ``peer`` is get_auth_peer of the request; the key is
+    built as admit builds it. The peer's own budget and the pairs of other
+    peers keep their counts. A failed removal is logged and raises nothing:
+    the pair still ends with its window."""
+    try:
+        key = _pair_key(_peer_prefix(peer), "signin", _email_identity(email))
+        backend = _backend()
+        if backend is not None:
+            backend.eval(_CLEAR, 1, _store_key(key))
+            return
+        with _LOCAL_LOCK:
+            cache.delete(key)
+    except Exception as exc:  # noqa: BLE001 - store boundary; the window ends it
+        logger.warning(
+            "auth_admission_clear_failed",
             error_type=type(exc).__name__,
         )
 

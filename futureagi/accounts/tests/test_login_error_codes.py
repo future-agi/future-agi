@@ -457,6 +457,131 @@ class TestAccountBlockedErrorCode:
         assert "blocked" in result["error"].lower()
 
 
+@pytest.mark.integration
+@pytest.mark.api
+class TestResetClearsAdmissionSignInPair:
+    """Once a reset commits, the admission sign-in pair of its email from the
+    peer that completed it is cleared, and no other admission key."""
+
+    PEER = "192.0.2.90"
+    OTHER_PEER = "192.0.2.91"
+    NEW_PASSWORD = "Fresh-Synthetic-Pass-4821!"
+
+    @pytest.fixture(autouse=True)
+    def _admission(self, settings):
+        """Admission in front of the views, as a hosted edition runs it (the
+        test settings leave it out), with a sign-in pair of one request."""
+        settings.MIDDLEWARE = [
+            *settings.MIDDLEWARE,
+            "accounts.authentication.AuthMonitoringMiddleware",
+        ]
+        settings.AUTH_TRUSTED_PROXY_CIDRS = PROXIES
+        settings.AUTH_SECURITY_RATE_LIMIT_ENABLED = True
+        settings.AUTH_SECURITY_IP_LIMIT = 10
+        settings.AUTH_SECURITY_PAIR_LIMIT = 1
+        with patch("accounts.authentication.is_oss", return_value=False):
+            yield
+
+    @staticmethod
+    def _sign_in(api_client, email, password, peer):
+        return api_client.post(
+            "/accounts/token/",
+            {"email": email, "password": password},
+            format="json",
+            REMOTE_ADDR=peer,
+        )
+
+    @staticmethod
+    def _assert_refused(response):
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        assert _result(response)["error_code"] == "AUTH_RATE_LIMITED"
+
+    def _fill_pair(self, api_client, email, peer):
+        """A failed sign-in fills the peer's pair: the next one is refused."""
+        failed = self._sign_in(api_client, email, "wrong-password", peer)
+        assert failed.status_code == status.HTTP_400_BAD_REQUEST, failed.content
+        self._assert_refused(self._sign_in(api_client, email, "wrong-password", peer))
+
+    @staticmethod
+    def _reset_link(api_client, user):
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        with (
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+        ):
+            started = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+        assert started.status_code == status.HTTP_200_OK, started.content
+        token = mail.call_args[0][2]["token"]
+        uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+        return f"/accounts/password-reset-confirm/{uidb64}/{token}/"
+
+    @staticmethod
+    def _confirm(api_client, link, password, peer):
+        return api_client.post(
+            link,
+            {"new_password": password, "repeat_password": password},
+            format="json",
+            REMOTE_ADDR=peer,
+        )
+
+    def test_a_peer_at_its_pair_limit_signs_in_after_its_reset(
+        self, api_client, user, django_capture_on_commit_callbacks
+    ):
+        self._fill_pair(api_client, user.email, self.PEER)
+        link = self._reset_link(api_client, user)
+        with django_capture_on_commit_callbacks(execute=True):
+            completed = self._confirm(api_client, link, self.NEW_PASSWORD, self.PEER)
+            assert completed.status_code == status.HTTP_200_OK, completed.content
+            # Until the reset commits, the pair keeps its count.
+            self._assert_refused(
+                self._sign_in(api_client, user.email, self.NEW_PASSWORD, self.PEER)
+            )
+        signed_in = self._sign_in(api_client, user.email, self.NEW_PASSWORD, self.PEER)
+        assert signed_in.status_code == status.HTTP_200_OK, signed_in.content
+
+    def test_a_reset_leaves_another_peers_pair_for_the_email(
+        self, api_client, user, django_capture_on_commit_callbacks
+    ):
+        self._fill_pair(api_client, user.email, self.PEER)
+        self._fill_pair(api_client, user.email, self.OTHER_PEER)
+        link = self._reset_link(api_client, user)
+        with django_capture_on_commit_callbacks(execute=True):
+            completed = self._confirm(api_client, link, self.NEW_PASSWORD, self.PEER)
+        assert completed.status_code == status.HTTP_200_OK, completed.content
+        self._assert_refused(
+            self._sign_in(api_client, user.email, self.NEW_PASSWORD, self.OTHER_PEER)
+        )
+        signed_in = self._sign_in(api_client, user.email, self.NEW_PASSWORD, self.PEER)
+        assert signed_in.status_code == status.HTTP_200_OK, signed_in.content
+
+    def test_a_reused_reset_link_clears_no_pair(
+        self, api_client, user, django_capture_on_commit_callbacks
+    ):
+        self._fill_pair(api_client, user.email, self.PEER)
+        link = self._reset_link(api_client, user)
+        with django_capture_on_commit_callbacks(execute=True):
+            completed = self._confirm(api_client, link, self.NEW_PASSWORD, self.PEER)
+        assert completed.status_code == status.HTTP_200_OK, completed.content
+        # The pair fills again; the second use of the link leaves it full.
+        self._fill_pair(api_client, user.email, self.PEER)
+        with django_capture_on_commit_callbacks(execute=True) as callbacks:
+            reused = self._confirm(
+                api_client, link, "Other-Synthetic-Pass-7395!", self.PEER
+            )
+        assert reused.status_code == status.HTTP_403_FORBIDDEN, reused.content
+        assert callbacks == []
+        self._assert_refused(
+            self._sign_in(api_client, user.email, self.NEW_PASSWORD, self.PEER)
+        )
+
+
 # ---------------------------------------------------------------------------
 # 5. View — LOGIN_TOO_MANY_ATTEMPTS (transition moment)
 # ---------------------------------------------------------------------------
