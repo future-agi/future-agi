@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("accounts", "0038_orgapikey_rl_trainer"),
+        ("accounts", "0039_workspace_allow_production_scenarios"),
     ]
 
     operations = [
