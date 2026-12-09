@@ -3,8 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
 
-// Error Feed groups the page's issues under one header per project, and the
-// toolbar's project select narrows the list. Only the transport is replaced.
+// Error Feed renders a flat list of issues in server order without project
+// group headers, while the toolbar project select still narrows the request.
 const { axiosGet, fetchAllObserveProjects } = vi.hoisted(() => ({
   axiosGet: vi.fn(),
   fetchAllObserveProjects: vi.fn(),
@@ -85,7 +85,7 @@ const renderPage = () =>
     </QueryClientProvider>,
   );
 
-describe("ErrorFeedView grouping by project", () => {
+describe("ErrorFeedView flat issue list", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useErrorFeedStore.setState({
@@ -103,81 +103,30 @@ describe("ErrorFeedView grouping by project", () => {
     ]);
   });
 
-  it("renders rows from two projects under two headers, newest project first", async () => {
+  it("renders rows from multiple projects as a flat list in server order without group headers", async () => {
     axiosGet.mockResolvedValue(page(ROWS));
 
     renderPage();
 
     await screen.findByText("Timeout in search");
-    const headers = screen.getAllByTestId("project-group-header");
-    expect(headers).toHaveLength(2);
-    expect(headers[0]).toHaveTextContent("Beta app · 1 issue");
-    expect(headers[1]).toHaveTextContent("Alpha app · 2 issues");
+    expect(
+      screen.queryByTestId("project-group-header"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Collapse|Expand/i }),
+    ).not.toBeInTheDocument();
 
-    const order = screen
+    const bodyRows = screen
       .getAllByRole("row")
-      .map((row) => row.textContent ?? "")
-      .filter((text) => /Beta app|Alpha app|Timeout|Bad tool|Empty/.test(text));
-    expect(order[0]).toContain("Beta app");
-    expect(order[1]).toContain("Bad tool args");
-    expect(order[2]).toContain("Alpha app");
-    expect(order[3]).toContain("Timeout in search");
-    expect(order[4]).toContain("Empty answer");
+      .slice(1)
+      .map((row) => row.textContent ?? "");
+    expect(bodyRows).toHaveLength(3);
+    expect(bodyRows[0]).toContain("Timeout in search");
+    expect(bodyRows[1]).toContain("Bad tool args");
+    expect(bodyRows[2]).toContain("Empty answer");
   });
 
-  it("folds one project to its header and unfolds it again", async () => {
-    axiosGet.mockResolvedValue(page(ROWS));
-    renderPage();
-    await screen.findByText("Timeout in search");
-
-    const toggle = screen.getByRole("button", { name: "Collapse Alpha app" });
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(toggle);
-
-    expect(screen.queryByText("Timeout in search")).not.toBeInTheDocument();
-    expect(screen.queryByText("Empty answer")).not.toBeInTheDocument();
-    // Beta app stays open, and the folded header stays.
-    expect(screen.getByText("Bad tool args")).toBeInTheDocument();
-    expect(screen.getAllByTestId("project-group-header")).toHaveLength(2);
-    const folded = screen.getByRole("button", { name: "Expand Alpha app" });
-    expect(folded).toHaveAttribute("aria-expanded", "false");
-
-    fireEvent.click(folded);
-
-    expect(screen.getByText("Timeout in search")).toBeInTheDocument();
-    expect(screen.getByText("Empty answer")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Collapse Alpha app" }),
-    ).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("folds from a click anywhere on the header row", async () => {
-    axiosGet.mockResolvedValue(page(ROWS));
-    renderPage();
-    await screen.findByText("Timeout in search");
-
-    fireEvent.click(screen.getAllByTestId("project-group-header")[1]);
-
-    expect(screen.queryByText("Timeout in search")).not.toBeInTheDocument();
-    expect(screen.getByText("Bad tool args")).toBeInTheDocument();
-  });
-
-  it("opens the project from its name without folding it", async () => {
-    axiosGet.mockResolvedValue(page(ROWS));
-    renderPage();
-    await screen.findByText("Timeout in search");
-
-    const name = screen.getByRole("link", { name: "Alpha app" });
-    expect(name).toHaveAttribute("href", "/dashboard/observe/p-a/llm-tracing");
-    fireEvent.click(name);
-
-    expect(screen.getByText("Timeout in search")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Collapse Alpha app" }),
-    ).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("narrows the request to one project and drops the headers", async () => {
+  it("narrows the request when a project is chosen from All Projects", async () => {
     axiosGet.mockResolvedValue(page(ROWS));
     renderPage();
     await screen.findByText("Timeout in search");
@@ -195,8 +144,10 @@ describe("ErrorFeedView grouping by project", () => {
         }),
       ),
     );
-    await screen.findByText("Empty answer");
-    expect(screen.queryByText("Bad tool args")).not.toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(screen.getByText("Empty answer")).toBeInTheDocument();
+      expect(screen.queryByText("Bad tool args")).not.toBeInTheDocument();
+    });
     expect(
       screen.queryByTestId("project-group-header"),
     ).not.toBeInTheDocument();

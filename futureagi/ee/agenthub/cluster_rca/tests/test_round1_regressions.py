@@ -268,6 +268,7 @@ class TestDeadAirBackstop:
         # run must STILL end on a deterministic LOW-confidence synthesis.
         agent = _bare_agent()
         agent.findings = []
+        agent._stop_event = None
         agent.model = "m"
         agent.temperature = 0.0
         agent.max_tokens = 256

@@ -102,7 +102,7 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 
 	return &Provider{
 		Provider: speechProvider,
-		baseURL:  strings.TrimRight(cfg.BaseURL, "/"),
+		baseURL:  speechProvider.BaseURL(),
 		apiKey:   cfg.APIKey,
 		httpClient: &http.Client{
 			Transport: transport,
