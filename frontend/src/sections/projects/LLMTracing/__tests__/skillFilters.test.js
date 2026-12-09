@@ -116,7 +116,8 @@ describe("normalizeSkillItem", () => {
       `${V3}:-2`,
       `${V3}:007`,
       `${V3}:1000000`,
-      `${V3.toUpperCase()}:3`,
+      // V3 has no letters, so the uppercase case needs an id that does.
+      "ABCDEF12-3456-4ABC-8DEF-0123456789AB:3",
       `${V3}:`,
       V3,
       42,
