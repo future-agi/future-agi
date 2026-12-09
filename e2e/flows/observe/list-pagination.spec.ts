@@ -27,6 +27,16 @@ function isTraceListResponse(
   const params = traceListParams(response.request());
   return Object.entries(expected).every(([key, value]) => params[key] === value);
 }
+
+// The same match without the ok() check: a step that waits on the request still
+// sees a non-2xx answer, and can report its status instead of timing out.
+function isTraceListRequest(
+  req: Request, expected: Record<string, string | number>,
+): boolean {
+  if (new URL(req.url()).pathname !== TRACE_LIST_PATH || req.method() !== 'POST') return false;
+  const params = traceListParams(req);
+  return Object.entries(expected).every(([key, value]) => params[key] === value);
+}
 const PAGE_SIZE = 10;
 // 4 full pages of PAGE_SIZE plus a 5-row remainder page, so the walk crosses
 // the point where the pager's window first opens a leading gap (page 4, by
@@ -858,12 +868,23 @@ test('OBS-E2E-035: changing the date filter resets pagination to page 1 and drop
   });
 
   await test.step('switch the date filter — pagination resets, no stale cursor on the wire', async () => {
-    const afterFilter = page.waitForResponse(
-      (r) => isTraceListResponse(r, { project_id: projectId }),
+    // Wait on the request, not an ok() response: a non-2xx answer then fails on
+    // the status assertion below with its code, not as an unexplained timeout.
+    const afterFilter = page.waitForRequest(
+      (r) => isTraceListRequest(r, { project_id: projectId }),
       { timeout: UI_READY });
     await page.getByRole('button', { name: 'Past 12M' }).click();
     await page.getByRole('menuitem', { name: 'Past 30D' }).click();
-    const response = await afterFilter;
+    const listRequest = await afterFilter;
+    const response = await listRequest.response();
+    await testInfo.attach('post-filter-list', {
+      body: JSON.stringify({
+        page_number: traceListParams(listRequest).page_number ?? null,
+        status: response?.status() ?? null,
+      }),
+      contentType: 'application/json',
+    });
+    expect(response?.status(), 'trace list status after the date-filter change').toBe(200);
 
     // The result set is unchanged (all 45 traces are recent), so the reset
     // page 1 has the exact same shape as any fresh page 1 in this file —
@@ -879,7 +900,7 @@ test('OBS-E2E-035: changing the date filter resets pagination to page 1 and drop
     // (pre-filter) page 4 would silently keep returning rows from the old
     // result set. A fresh filter's page-1 request never carries a `cursor` field
     // (listCursorPagination.js `requestParams`, the `pageNumber === 0` branch).
-    expect(traceListParams(response.request())).not.toHaveProperty('cursor');
+    expect(traceListParams(listRequest)).not.toHaveProperty('cursor');
   });
 
   await req.dispose();
