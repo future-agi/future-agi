@@ -79,14 +79,12 @@ pid_sdk=$!
   XDG_CACHE_HOME="$pnpm_tools/cache-traceai" XDG_STATE_HOME="$pnpm_tools/state-traceai" \
     pnpm --filter '@traceai/fi-core...' install --store-dir "$pnpm_tools/store-traceai" --frozen-lockfile --ignore-scripts
   pnpm --workspace-concurrency=1 --filter '@traceai/fi-core...' run build
-  pack_pids=()
+  # Pack sequentially in dependency order: each package's `prepare` script runs
+  # `pnpm run build` (`rimraf dist && tsc ...`), so packing both concurrently
+  # wipes `fi-semantic-conventions/dist` while `fi-core`'s `tsc` reads it.
   for pkg in fi-semantic-conventions fi-core; do
-    pnpm --dir "packages/$pkg" pack --pack-destination "$dist" &
-    pack_pids+=($!)
+    pnpm --dir "packages/$pkg" pack --pack-destination "$dist"
   done
-  pack_status=0
-  for pid in "${pack_pids[@]}"; do wait "$pid" || pack_status=$?; done
-  exit "$pack_status"
 ) &
 pid_trace=$!
 
