@@ -5,6 +5,7 @@ Provides async-to-sync wrappers for starting test execution workflows.
 """
 
 import asyncio
+from datetime import timedelta
 
 import structlog
 from asgiref.sync import async_to_sync
@@ -730,6 +731,33 @@ async def _start_deferred_hosted_harness_cancel_workflow_async(
         DeferredHostedHarnessCancelInput(job_id=job_id, reason=reason),
         id=workflow_id,
         task_queue=_deferred_hosted_harness_cancel_task_queue(),
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
+    return workflow_id
+
+
+def start_evidence_reproduce_workflow(evidence_import_id: str) -> str:
+    return async_to_sync(_start_evidence_reproduce_workflow_async)(evidence_import_id)
+
+
+async def _start_evidence_reproduce_workflow_async(evidence_import_id: str) -> str:
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from simulate.temporal.types.evidence_reproduce import EvidenceReproduceInput
+    from simulate.temporal.workflows.evidence_reproduce_workflow import (
+        EvidenceReproduceWorkflow,
+    )
+    from tfc.temporal.common.client import get_client
+
+    client = await get_client()
+    workflow_id = f"evidence-reproduce-{evidence_import_id}"
+    await client.start_workflow(
+        EvidenceReproduceWorkflow.run,
+        EvidenceReproduceInput(evidence_import_id=str(evidence_import_id)),
+        id=workflow_id,
+        task_queue=QUEUE_RUNNER,
+        execution_timeout=timedelta(minutes=120),
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
