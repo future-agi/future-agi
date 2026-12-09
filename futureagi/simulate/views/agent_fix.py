@@ -1,6 +1,7 @@
 """HTTP surface of "Fix my agent": the user's runs, and the engine's calls from its sandbox."""
 
 from typing import Any
+from uuid import UUID
 
 from django.conf import settings
 from django.db.models import Q
@@ -86,6 +87,10 @@ from simulate.serializers.agent_fix import (
     AgentFixVerifyOptionsQuerySerializer,
     AgentFixVerifyOptionsSerializer,
 )
+from simulate.serializers.sandbox_logs import (
+    SandboxLogQuerySerializer,
+    SandboxLogResponseSerializer,
+)
 from simulate.services import agent_fix_engine, agent_fix_models
 from simulate.services.agent_fix_github import open_pull_request
 from simulate.services.agent_fix_notify import toggle_notify_fix_run
@@ -111,9 +116,19 @@ from simulate.services.harness_provider import (
 )
 from simulate.services.harness_usage import usage_limit_error
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.sandbox_logs import build_epoch_sandbox_logs
+from simulate.views.sandbox_logs import (
+    filters_from_request,
+    refuse_coding_agent_logs,
+    sandbox_log_response,
+)
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_serializers import EmptyRequestSerializer
+from tfc.utils.api_serializers import (
+    ApiErrorResponseSerializer,
+    ApiErrorWithDetailsResponseSerializer,
+    EmptyRequestSerializer,
+)
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 
@@ -804,6 +819,37 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             f'attachment; filename="fix-{candidate.fix_run_id}-attempt-{candidate.attempt}.patch"'
         )
         return response
+
+    @validated_request(
+        query_serializer=SandboxLogQuerySerializer,
+        responses={
+            200: SandboxLogResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            403: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="logs")
+    def logs(self, request, pk=None):
+        """Normalized sandbox logs for one Epoch run."""
+        refused = refuse_coding_agent_logs(request)
+        if refused is not None:
+            return refused
+        try:
+            run_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return _not_found()
+        fix_run = self._fix_run(request, run_id)
+        if fix_run is None:
+            return _not_found()
+        filters, download = filters_from_request(request)
+        payload = build_epoch_sandbox_logs(fix_run, filters=filters)
+        return sandbox_log_response(
+            request,
+            payload,
+            download=download,
+            filename_stem=f"epoch-{fix_run.id}",
+        )
 
 
 class AgentFixEngineViewSet(viewsets.ViewSet):

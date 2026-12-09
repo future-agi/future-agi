@@ -141,10 +141,11 @@ def test_system_key_is_refused_not_moved_to_a_later_owner(
         authenticate(key)
 
 
+@pytest.mark.parametrize("key_type", ["coding_agent", "rl_trainer"])
 @pytest.mark.parametrize("active", [True, False])
-def test_coding_agent_key_acts_as_its_active_minter_only_when_asked(active):
+def test_a_minted_key_acts_as_its_active_minter_only_when_asked(active, key_type):
     minter = User(email="minter@example.invalid", is_active=active)
-    key = OrgApiKey(type="coding_agent", minted_by=minter)
+    key = OrgApiKey(type=key_type, minted_by=minter)
 
     assert api_key_user(key, minter_acts=True) is (minter if active else None)
     assert api_key_user(key) is None

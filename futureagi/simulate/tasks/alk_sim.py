@@ -21,6 +21,7 @@ import structlog
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 
+from evaluations.engine.refusals import input_too_large_refusal
 from simulate.constants.csat_score_prompt import CSAT_SCORE_PROMPT
 from simulate.models import CallExecution
 from simulate.services.harness_workers import (
@@ -35,6 +36,7 @@ from simulate.services.harness_workers import (
 from simulate.services.scoring_status import (
     CSAT_STAMP_KEY,
     REASON_CSAT_CALL_ERRORED,
+    REASON_CSAT_INPUT_TOO_LARGE,
     REASON_CSAT_NO_EVIDENCE,
     REASON_CSAT_NOT_CONNECTED,
     call_errored,
@@ -158,6 +160,15 @@ def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
         if csat_score is None:
             raise RuntimeError("CSAT scorer returned no result for available evidence")
     except Exception as exc:
+        if input_too_large_refusal(exc) is not None:
+            # Refused before any model call, and every retry would be refused
+            # the same way: an answer with its own reason, not a failure.
+            _set_csat_state(call, "skipped", REASON_CSAT_INPUT_TOO_LARGE)
+            logger.info(
+                "alk_csat_skipped_input_too_large", call_execution_id=str(call.id)
+            )
+            settle_run(call.test_execution_id)
+            return
         logger.exception("alk_csat_failed", call_execution_id=str(call.id))
         if not _is_last_attempt():
             # Temporal runs this again, seconds from now unless its queue is
@@ -253,10 +264,12 @@ def _run_agent_csat(output: str) -> float | None:
         )
         batch_result = evaluator.run(output=output, required_keys=["output"])
         return float(batch_result.eval_results[0]["data"]["result"])
-    except (ValueError, TypeError, IndexError, KeyError):
-        return None
-    except Exception:
-        logger.exception("alk_csat_agent_evaluator_failed")
+    except Exception as exc:
+        if input_too_large_refusal(exc) is not None:
+            # The caller records this refusal as its own reason.
+            raise
+        if not isinstance(exc, (ValueError, TypeError, IndexError, KeyError)):
+            logger.exception("alk_csat_agent_evaluator_failed")
         return None
 
 

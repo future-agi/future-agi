@@ -356,9 +356,22 @@ def test_a_build_preflight_reads_a_private_source_with_its_workspaces_connection
         [],
         1,
         [],
+        [],
     )
+    # GitHub connections are org-level, so any workspace (or org-level check)
+    # within the same organization can use the connected installation.
+    assert _preflight_source_connectors(organization, _payload()) == (
+        [],
+        [],
+        1,
+        [],
+        [],
+    )
+    from accounts.models.organization import Organization
+
+    other_organization = Organization.objects.create(name="Unconnected Organization")
     with pytest.raises(HostedHarnessError) as refused:
-        _preflight_source_connectors(organization, _payload())
+        _preflight_source_connectors(other_organization, _payload())
     assert refused.value.code == "github_installation_not_connected"
 
 

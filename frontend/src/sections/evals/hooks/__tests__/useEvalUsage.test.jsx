@@ -1,7 +1,15 @@
+/* global process */
 import React from "react";
 import PropTypes from "prop-types";
 import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
@@ -15,6 +23,7 @@ vi.mock("src/utils/axios", () => ({
 
 import { useEvalUsageChart, useEvalUsageLogs } from "../useEvalUsage";
 import { AGGREGATION_POLL_MAX_ATTEMPTS } from "src/utils/queryReadState";
+import DateTimeRangePicker from "src/sections/projects/DateTimeRangePicker";
 
 function createQueryWrapper() {
   const queryClient = new QueryClient({
@@ -43,6 +52,34 @@ const exactResult = (result = {}) => ({
   logs: {},
   ...result,
 });
+
+// The Usage tab's wiring: the picker sets the option and its range (a preset
+// clears the range), and the chart hook reads both. The option doubles as the
+// period, so each pick is its own request even when two send the same bounds.
+function PickerHarness() {
+  const [dateOption, setDateOption] = React.useState("30D");
+  const [dateFilter, setDateFilter] = React.useState(null);
+  useEvalUsageChart("t1", dateOption, dateOption, dateFilter);
+  return (
+    <DateTimeRangePicker
+      dateOption={dateOption}
+      setDateOption={(option) => {
+        setDateOption(option);
+        if (option !== "Custom") setDateFilter(null);
+      }}
+      setParentDateFilter={setDateFilter}
+      dateFilter={dateFilter}
+    />
+  );
+}
+
+// The params of the first request sent with this period.
+function sentFor(period) {
+  const call = mocks.get.mock.calls.find(
+    ([, options]) => options.params.period === period,
+  );
+  return call?.[1].params;
+}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -102,6 +139,75 @@ describe("useEvalUsage date params", () => {
     const { params } = mocks.get.mock.calls[0][1];
     expect(params.start_date).toBeTruthy();
     expect(params.end_date).toBeTruthy();
+  });
+
+  it("sends the picker's half-open Custom range unchanged", async () => {
+    // A one-day pick ends at the next midnight; that end is exclusive.
+    const wrapper = createQueryWrapper();
+    const dateFilter = ["2026-08-12T00:00:00.000Z", "2026-08-13T00:00:00.000Z"];
+    renderHook(() => useEvalUsageChart("t1", "1d", "Custom", dateFilter), {
+      wrapper,
+    });
+    renderHook(
+      () => useEvalUsageLogs("t1", { dateOption: "Custom", dateFilter }),
+      { wrapper },
+    );
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    for (const [, options] of mocks.get.mock.calls) {
+      expect(options.params).toMatchObject({
+        start_date: dateFilter[0],
+        end_date: dateFilter[1],
+      });
+    }
+  });
+
+  it("ends Yesterday at today's local midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 7, 13, 15, 30));
+    const wrapper = createQueryWrapper();
+    renderHook(() => useEvalUsageChart("t1", "1d", "Yesterday", null), {
+      wrapper,
+    });
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
+    expect(mocks.get.mock.calls[0][1].params).toMatchObject({
+      start_date: new Date(2026, 7, 12).toISOString(),
+      end_date: new Date(2026, 7, 13).toISOString(),
+    });
+  });
+
+  it("starts Yesterday at its midnight when today's midnight was skipped", async () => {
+    // Santiago's clocks jumped from 00:00 to 01:00 on 8 September 2024, so
+    // that day starts at 01:00 (-03:00) and 7 September at 00:00 (-04:00).
+    const previousZone = process.env.TZ;
+    process.env.TZ = "America/Santiago";
+    try {
+      // Without the zone the test passes whatever the code does.
+      expect(new Date(2024, 8, 8).getHours()).toBe(1);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2024-09-08T18:30:00.000Z"));
+      render(<PickerHarness />, { wrapper: createQueryWrapper() });
+
+      fireEvent.click(screen.getByRole("button", { name: "Yesterday" }));
+      await waitFor(() => expect(sentFor("Yesterday")).toBeDefined());
+      expect(sentFor("Yesterday")).toMatchObject({
+        start_date: "2024-09-07T04:00:00.000Z",
+        end_date: "2024-09-08T04:00:00.000Z",
+      });
+
+      // Reopening Custom and applying it unedited keeps the same day.
+      fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(sentFor("Custom")).toBeDefined());
+      const picked = sentFor("Yesterday");
+      expect(sentFor("Custom")).toMatchObject({
+        start_date: picked.start_date,
+        end_date: picked.end_date,
+      });
+    } finally {
+      // Assigning undefined would set the zone to the string "undefined".
+      if (previousZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousZone;
+    }
   });
 
   it("uses refresh=true only for an explicit chart refresh", async () => {

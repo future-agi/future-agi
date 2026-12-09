@@ -61,6 +61,9 @@ from simulate.services.hosted_harness import HostedHarnessError
 logger = logging.getLogger(__name__)
 
 DESIGN_OUTPUT = "/work/authoring/design-output"
+# A design's output is its sealed releases, as a copy's is: more is not its output.
+DESIGN_OUTPUT_MAX_BYTES = 64 * 1024 * 1024
+DESIGN_OUTPUT_MEMBERS_MAX = 10_000
 DOCUMENTS_ROOT = "/work/documents"
 DOCUMENTS_ARCHIVE = "/work/documents.tar.gz"
 PRIVATE_SNAPSHOT = "/run/futureagi/design-snapshot.json"
@@ -607,6 +610,15 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
     return payload
 
 
+def with_design_attempt(metadata, attempt_id):
+    """`metadata` naming the attempt its design control process runs for: agent-learning-kit's
+    `DesignJob` requires it, and the design's result and markers carry it back."""
+    return {
+        **metadata,
+        "design": {**metadata["design"], "attempt_id": str(attempt_id)},
+    }
+
+
 @dataclass(frozen=True)
 class DesignLaunch:
     """What the gateway puts in a design job's sandbox, and the process it runs there."""
@@ -618,10 +630,7 @@ class DesignLaunch:
     documents: tuple = ()
 
     def guest_metadata(self, metadata, attempt_id):
-        return {
-            **metadata,
-            "design": {**metadata["design"], "attempt_id": str(attempt_id)},
-        }
+        return with_design_attempt(metadata, attempt_id)
 
     def controller_job(self, shared):
         metadata = shared["metadata"]
@@ -682,7 +691,7 @@ def _documents_archive(job: HostedHarnessJob, listed: list[dict[str, Any]]) -> b
     return raw.getvalue()
 
 
-def _without_terminal_state(checkpoint: bytes) -> bytes:
+def restorable_design_checkpoint(checkpoint: bytes) -> bytes:
     """The checkpoint with the previous attempt's result and finished marker left out."""
     raw = io.BytesIO()
     with (
@@ -774,7 +783,9 @@ def design_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
                 "design_checkpoint_missing", "the design's checkpoint is gone", 409
             )
         # The gateway extracts /work/authoring.tar.gz into the workspace before anything runs.
-        uploads.append(("/work/authoring.tar.gz", _without_terminal_state(checkpoint)))
+        uploads.append(
+            ("/work/authoring.tar.gz", restorable_design_checkpoint(checkpoint))
+        )
     return DesignLaunch(
         uploads=tuple(uploads),
         prepare_command=" && ".join(prepare) or "true",
@@ -975,10 +986,26 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
 
 
 def unpack_output(body: bytes) -> tempfile.TemporaryDirectory[str]:
-    """The design-output archive in a fresh directory, refusing links and paths outside it."""
-    scratch = tempfile.TemporaryDirectory(prefix="design-output-")
+    """The design-output archive in a fresh directory. Links and paths outside it are
+    refused.
+
+    An archive that would unpack to more than `DESIGN_OUTPUT_MAX_BYTES`, or that holds
+    more than `DESIGN_OUTPUT_MEMBERS_MAX` entries, is refused with a `tarfile.TarError`
+    before anything is written. One that can't be read raises what reading it raised
+    (`tarfile.TarError`, `OSError`, `EOFError` or `zlib.error`) and leaves nothing
+    behind."""
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-        archive.extractall(scratch.name, filter="data")
+        total = 0
+        for count, member in enumerate(archive, start=1):
+            total += member.size
+            if total > DESIGN_OUTPUT_MAX_BYTES or count > DESIGN_OUTPUT_MEMBERS_MAX:
+                raise tarfile.TarError("the design output is larger than allowed")
+        scratch = tempfile.TemporaryDirectory(prefix="design-output-")
+        try:
+            archive.extractall(scratch.name, filter="data")
+        except BaseException:
+            scratch.cleanup()
+            raise
     return scratch
 
 

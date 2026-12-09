@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from django.conf import settings as django_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -94,10 +95,12 @@ from simulate.services.public_benchmark_runtime import (
 )
 from simulate.services.public_benchmarks import (
     assert_benchmark_rl_allowed,
+    assert_import_ready_to_lock,
     benchmark_upstream_update,
     compute_run_official_benchmark_score,
     get_benchmark_spec,
     grade_benchmark_trial,
+    lock_benchmark_import,
     register_org_private_benchmark_listing,
     superseded_latest_environment_ids,
 )
@@ -255,6 +258,7 @@ def _write_seal_result(
     *,
     benchmark_import: HarnessBenchmarkImport,
     tamper_env_file: bool = False,
+    scenario_origins: dict[str, str] | None = None,
 ) -> Path:
     spec = get_benchmark_spec(
         benchmark_import.benchmark_id,
@@ -347,6 +351,8 @@ def _write_seal_result(
     personas: list[dict[str, Any]] = []
     scenarios_manifest: list[dict[str, Any]] = []
     suite_files: dict[str, bytes] = {}
+    if scenario_origins is None:
+        scenario_origins = dict.fromkeys(selected_tasks, "base")
     for task_id in selected_tasks:
         slug = safe_task_slug(task_id)
         folder = f"scenarios/{slug}"
@@ -391,11 +397,12 @@ def _write_seal_result(
                 "name": task_id,
                 "path": folder,
                 "folder": folder,
-                "origin": "base",
                 "use_case": spec.domain,
                 "split": split_name,
             }
         )
+        if task_id in scenario_origins:
+            scenarios_manifest[-1]["origin"] = scenario_origins[task_id]
     suite_files["provision.json"] = canonical_json_bytes({"personas": personas})
     suite_files["proofs.json"] = canonical_json_bytes(
         {
@@ -455,6 +462,7 @@ def _import_and_lock_via_e2b(
     repeats: int | None = None,
     supersedes_environment_id: str | None = None,
     name: str | None = None,
+    scenario_origins: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "benchmark_id": benchmark_id,
@@ -502,7 +510,11 @@ def _import_and_lock_via_e2b(
     assert lock_data["status"] == BenchmarkImportStatus.LOCKING
     lock_job = HostedHarnessJob.no_workspace_objects.get(id=lock_data["lock_job_id"])
     imp.refresh_from_db()
-    out_seal = _write_seal_result(tmp_path / f"seal-{import_id}", benchmark_import=imp)
+    out_seal = _write_seal_result(
+        tmp_path / f"seal-{import_id}",
+        benchmark_import=imp,
+        scenario_origins=scenario_origins,
+    )
     complete_benchmark_job(lock_job, out_seal)
 
     fetched = auth_client.get(f"{IMPORTS_URL}{import_id}/")
@@ -649,6 +661,36 @@ class TestBenchmarkCatalogAndOrgScopedPrivateRepos:
 
 
 class TestE2BThinControlPlaneBenchmarkFlow:
+    def test_locked_suite_origins_in_environment_detail_and_gallery(
+        self, auth_client, dispatch_spy, tmp_path
+    ):
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="tau-bench-retail",
+            selected_task_ids=["retail-1", "retail-2"],
+            scenario_origins={"retail-2": "custom"},
+        )
+
+        detail = auth_client.get(f"{ENVIRONMENTS_URL}{locked['environment_id']}/")
+        assert detail.status_code == 200, detail.content
+        scenarios = detail.json()["composition"]["suite"]["scenarios"]
+        assert {entry["key"]: entry["origin"] for entry in scenarios} == {
+            "retail-1": "base",
+            "retail-2": "custom",
+        }
+
+        gallery = auth_client.get(RELEASES_URL)
+        assert gallery.status_code == 200, gallery.content
+        suite = next(
+            suite
+            for release in gallery.json()["results"]
+            for suite in release["suites"]
+            if suite["id"] == locked["locked_suite_release_id"]
+        )
+        assert suite["scenario_count"] == 2
+        assert suite["origins"] == {"base": 1, "specialized": 0, "custom": 1}
+
     def test_full_e2b_parity_fix_seal_and_selector_exclusion(
         self, auth_client, dispatch_spy, release_archives, tmp_path
     ):
@@ -853,6 +895,12 @@ class TestE2BThinControlPlaneBenchmarkFlow:
             idempotency_key=f"bench-run-{uuid.uuid4()}",
         )
         assert run_job.environment_id == env_job.id
+        # A locked benchmark run asks for parallel worlds; admission still clamps them.
+        assert env_job.payload["runtime"]["parallelism"] == 1
+        assert (
+            run_job.payload["runtime"]["parallelism"]
+            == django_settings.HARNESS_MAX_WORLD_SLOTS
+        )
 
         # Repeats override on locked release refused (400)
         with pytest.raises(HostedHarnessError) as exc_info:
@@ -863,6 +911,76 @@ class TestE2BThinControlPlaneBenchmarkFlow:
                 idempotency_key=f"bench-run-bad-{uuid.uuid4()}",
             )
         assert exc_info.value.code == "benchmark_repeats_locked"
+
+    def test_lock_refused_while_parity_job_is_queued_or_running(
+        self, auth_client, dispatch_spy
+    ):
+        created = auth_client.post(
+            IMPORTS_URL,
+            {"benchmark_id": "tau-bench-retail", "task_selection_mode": "all"},
+            format="json",
+        )
+        assert created.status_code == 201, created.content
+        import_id = created.json()["id"]
+
+        parity = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        )
+        assert parity.status_code == 202, parity.content
+        parity_body = parity.json()
+        assert parity_body["status"] == BenchmarkImportStatus.CHECKING_PARITY
+        assert parity_body["parity_job_status"] == HostedHarnessJob.State.QUEUED
+        parity_job_id = parity_body["parity_job_id"]
+        assert len(dispatch_spy) == 1
+
+        def assert_lock_refused_in_progress() -> None:
+            # API: POST /lock/ answers 409 parity_check_in_progress.
+            refused = auth_client.post(
+                f"{IMPORTS_URL}{import_id}/lock/", {}, format="json"
+            )
+            assert refused.status_code == 409, refused.content
+            assert refused.json()["error"] == "parity_check_in_progress"
+
+            # Service: a fresh read, so parity_job is not a cached instance.
+            imp = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+            with pytest.raises(HostedHarnessError) as guard_exc:
+                assert_import_ready_to_lock(imp)
+            assert (guard_exc.value.code, guard_exc.value.status_code) == (
+                "parity_check_in_progress",
+                409,
+            )
+            with pytest.raises(HostedHarnessError) as lock_exc:
+                lock_benchmark_import(
+                    imp, endpoint_base_url="https://platform.test.futureagi.com"
+                )
+            assert (lock_exc.value.code, lock_exc.value.status_code) == (
+                "parity_check_in_progress",
+                409,
+            )
+
+            # Nothing was dispatched and the import still waits on its parity job.
+            after = HarnessBenchmarkImport.no_workspace_objects.get(id=import_id)
+            assert after.status == BenchmarkImportStatus.CHECKING_PARITY
+            assert str(after.parity_job_id) == parity_job_id
+            assert after.lock_job_id is None
+            assert len(dispatch_spy) == 1
+
+        # Parity job freshly queued.
+        assert (
+            HostedHarnessJob.no_workspace_objects.get(id=parity_job_id).state
+            == HostedHarnessJob.State.QUEUED
+        )
+        assert_lock_refused_in_progress()
+
+        # Parity job picked up by a worker and running.
+        HostedHarnessJob.no_workspace_objects.filter(id=parity_job_id).update(
+            state=HostedHarnessJob.State.RUNNING, current_attempt_number=1
+        )
+        assert (
+            HostedHarnessJob.no_workspace_objects.get(id=parity_job_id).state
+            == HostedHarnessJob.State.RUNNING
+        )
+        assert_lock_refused_in_progress()
 
 
 # =============================================================================================
