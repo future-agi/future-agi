@@ -763,6 +763,169 @@ def test_session_metrics_require_a_session_in_scope(
 
 
 # ============================================================================
+# Session project without a workspace (organization-wide callers)
+# ============================================================================
+
+SCOPE_ERROR = "Session not found in organization scope"
+
+
+def _set_organization_role(user, organization, role, level):
+    membership = user.get_membership(organization)
+    membership.role = role
+    membership.level = level
+    membership.save(update_fields=["role", "level"])
+
+
+def _assert_out_of_scope(session_id, **scope):
+    with (
+        patch("tracer.services.clickhouse.v2.get_reader") as reader,
+        pytest.raises(ValueError, match=SCOPE_ERROR) as excinfo,
+    ):
+        resolve_session_project_id(session_id, **scope)
+    assert str(excinfo.value) == SCOPE_ERROR
+    reader.assert_not_called()
+
+
+def _compare_without_workspace(call_execution, session_id, organization, user):
+    """Call the comparison view with a request that names no workspace."""
+    request = APIRequestFactory().get(
+        f"/simulate/call-executions/{call_execution.pk}/session-comparison/"
+    )
+    request.organization = organization
+    force_authenticate(request, user=user)
+    with patch(
+        "simulate.views.session_comparison_chat_sim.resolve_session_project_id",
+        wraps=resolve_session_project_id,
+    ) as resolve:
+        response = SessionComparisonChatSimView.as_view()(
+            request, call_execution_id=call_execution.pk
+        )
+    resolve.assert_called_once_with(
+        session_id,
+        organization=organization,
+        workspace=None,
+        user=user,
+        scenario_id=call_execution.scenario_id,
+    )
+    return response
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("role", "level"),
+    [
+        pytest.param(OrganizationRoles.ADMIN, Level.ADMIN, id="admin"),
+        pytest.param(OrganizationRoles.OWNER, Level.OWNER, id="owner"),
+    ],
+)
+def test_session_project_without_workspace_for_organization_admins(
+    trace_session, tracer_project, scenario, organization, workspace, user, role, level
+):
+    _set_organization_role(user, organization, role, level)
+    assert user.can_access_organization(organization)
+    assert user.has_global_workspace_access(organization)
+
+    project_id = resolve_session_project_id(
+        str(trace_session.id),
+        organization=organization,
+        workspace=None,
+        user=user,
+        scenario_id=scenario.pk,
+    )
+
+    assert project_id == str(tracer_project.pk)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_session_project_without_workspace_refuses_organization_member(
+    trace_session, tracer_project, scenario, organization, workspace, user
+):
+    _set_organization_role(user, organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    assert user.can_access_organization(organization)
+    assert not user.has_global_workspace_access(organization)
+    session_id = str(trace_session.id)
+    scope = {"organization": organization, "user": user, "scenario_id": scenario.pk}
+
+    # The member reads the session through a workspace it belongs to.
+    project_id = resolve_session_project_id(session_id, workspace=workspace, **scope)
+    assert project_id == str(tracer_project.pk)
+
+    _assert_out_of_scope(session_id, workspace=None, **scope)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_comparison_without_workspace_reads_no_session_data_for_member(
+    completed_text_call_execution,
+    trace_session,
+    tracer_project,
+    organization,
+    workspace,
+    user,
+    session_reader,
+):
+    session_id = str(trace_session.id)
+    call_execution = completed_text_call_execution
+
+    _set_organization_role(user, organization, OrganizationRoles.OWNER, Level.OWNER)
+    response = _compare_without_workspace(
+        call_execution, session_id, organization, user
+    )
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data["status"] is True
+    session_reader.aggregate_by_session_ids.assert_called_once_with(
+        [session_id],
+        project_id=str(tracer_project.pk),
+    )
+
+    _set_organization_role(user, organization, OrganizationRoles.MEMBER, Level.MEMBER)
+    with (
+        patch("tracer.services.clickhouse.v2.get_reader") as get_reader,
+        patch(
+            "simulate.views.session_comparison_chat_sim.fetch_comparison_transcripts"
+        ) as transcripts,
+    ):
+        response = _compare_without_workspace(
+            call_execution, session_id, organization, user
+        )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.data["status"] is False
+    get_reader.assert_not_called()
+    transcripts.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        pytest.param("is_active", False, id="inactive_workspace"),
+        pytest.param("deleted", True, id="deleted_workspace"),
+    ],
+)
+def test_session_project_requires_an_active_workspace(
+    trace_session, tracer_project, scenario, organization, workspace, user, field, value
+):
+    _set_organization_role(user, organization, OrganizationRoles.OWNER, Level.OWNER)
+    session_id = str(trace_session.id)
+    scope = {"organization": organization, "user": user, "scenario_id": scenario.pk}
+    for named in (workspace, None):
+        project_id = resolve_session_project_id(session_id, workspace=named, **scope)
+        assert project_id == str(tracer_project.pk)
+
+    setattr(workspace, field, value)
+    workspace.save(update_fields=[field])
+
+    # The workspace itself is refused when named.
+    _assert_out_of_scope(session_id, workspace=workspace, **scope)
+    # Without a workspace, its projects are out of scope.
+    _assert_out_of_scope(session_id, workspace=None, **scope)
+
+
+# ============================================================================
 # View-level unit tests (mock dependencies, focus on branching)
 # ============================================================================
 
