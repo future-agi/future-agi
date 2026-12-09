@@ -4304,12 +4304,39 @@ export const AgentccApiKeysCreateBody = zod.object({
 });
 
 /**
- * Bulk endpoint for gateway startup key sync.
-Returns all active keys with their hashes so the gateway can restore
-its in-memory KeyStore on restart.
+ * Bulk endpoint for gateway key sync.
+Returns the active keys with their hashes so the gateway can restore
+its in-memory KeyStore on restart and keep it in step after.
+
+Every response carries ``"versioned": true`` and each key its
+``sync_version`` (1 or more): the gateway loads a key row only when its
+version is at or above the one it has for the key, unless it has the key
+disabled at or above that version. A gateway reads a walk as versioned
+only when every page says so.
+
+With ``page_size`` (and ``cursor`` after the first page) the keys come a
+page at a time in a fixed order, and ``next_cursor`` names the next page,
+null on the last. With neither, every key comes in one response, as
+gateways that predate paging read it. A key over the per-key size limit
+is left out of both. Both read the writer (see _walk_keys).
 
 Authenticated by admin token (not user JWT).
  */
+
+export const AgentccApiKeysBulkListQueryParams = zod.object({
+  page_size: zod
+    .number()
+    .min(1)
+    .optional()
+    .describe(
+      "Keys per page; a value over the endpoint's page limit reads as that limit. With neither page_size nor cursor, every key comes in one response.",
+    ),
+  cursor: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe("The next_cursor of the previous page; absent for the first."),
+});
 
 export const AgentccApiKeysBulkListResponse = zod.object({
   status: zod.boolean(),
@@ -4324,8 +4351,26 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       providers: zod.array(zod.string().min(1)),
       metadata: zod.record(zod.string(), zod.string()),
       expires_at: zod.string().datetime({ offset: true }).nullable(),
+      sync_version: zod
+        .number()
+        .min(1)
+        .describe(
+          "The key's version. It rises with every change to the key the gateway loads; the gateway loads this row only when it is at or above the version it has for the key, and not when it has the key disabled at or above it.",
+        ),
     }),
   ),
+  versioned: zod
+    .boolean()
+    .describe(
+      "Always true: every key carries its sync_version. A walk is read as versioned only when every page carries it.",
+    ),
+  next_cursor: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Sent when the request asked for a page: the cursor of the next page, or null on the last one.",
+    ),
 });
 
 export const agentccApiKeysSyncBodyNameMax = 255;
