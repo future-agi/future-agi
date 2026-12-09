@@ -227,6 +227,43 @@ CULPRIT_MARKER = re.compile(
     r"\s+confidence=(\w+)\s+actual=(\d+)\s*-->"
 )
 
+# Declarative inventory files on devflow_approval's human-approval floor that
+# execute no code and are validated by CI tests. Human write-access approval
+# stays mandatory (devflow_approval.py is untouched), while once approved by a
+# person they may ride batches under the boarder's file-overlap mutex.
+TRAIN_BATCHABLE_FLOOR_FILES = frozenset(
+    {
+        "e2e/scripts/fixtures/backend-request-sites.tsv",
+        "deploy/update/clickhouse-sources.json",
+    }
+)
+
+# Lane classification & risk-aware batch sizing (Commit 2 smart boarder).
+CACHE_BUSTER_FILES = frozenset(
+    {
+        "uv.lock",
+        "pyproject.toml",
+        "yarn.lock",
+        "package.json",
+        "pnpm-lock.yaml",
+        "docker-bake.hcl",
+    }
+)
+CACHE_BUSTER_PREFIXES = (
+    "e2e/stack/",
+    "deploy/helm/",
+    "deploy/standalone/",
+    "futureagi/.ci/",
+    ".github/workflows/",
+    ".github/actions/",
+    ".github/scripts/",
+)
+MIGRATION_PATH = re.compile(r"(^|/)migrations/\d+[^/]*\.py$")
+STALE_AGE_SECONDS = 24 * 3600
+LARGE_PR_LOC = 1000
+HEAVY_PR_FILES = 100
+RISKY_BATCH_CAP = 3
+
 ROLLUP_LABEL = devflow_approval.ROLLUP_LABEL
 RED_LABEL = "train:red"
 CONFLICT_LABEL = "train:conflict"
@@ -926,6 +963,10 @@ def member_view(node: dict, required: list, train_login: str | None = None) -> d
         # Both sides of a rename (GitHub.attach_rename_sources).
         "files": [f["path"] for f in files] + list(node.get("_previous_paths") or []),
         "files_complete": len(files) >= (node.get("changedFiles") or 0),
+        "additions": int(node.get("additions") or 0),
+        "deletions": int(node.get("deletions") or 0),
+        "changed_files": int(node.get("changedFiles") or len(files)),
+        "created_at": node.get("createdAt") or "",
         "migrations": migrations,
         "migration_apps": {app for app, _, _ in migrations},
         "red_sha": red_sha(node, node["number"], train_login),
@@ -1025,7 +1066,15 @@ def exclusion(
         return Alone("revert: goes alone")
     if not m["files_complete"]:
         return Alone("too many files to classify: goes alone")
-    hit = next((f for f in m["files"] if devflow_approval.floor_path(f)), None)
+    hit = next(
+        (
+            f
+            for f in m["files"]
+            if devflow_approval.floor_path(f)
+            and not (f in TRAIN_BATCHABLE_FLOOR_FILES and writer_approved(m))
+        ),
+        None,
+    )
     hit = hit or high_path(m["files"], cfg.high_globs)
     if hit:
         return Alone(f"high-risk path ({hit}): goes alone")
@@ -1193,42 +1242,198 @@ def slots_reason(cfg: Config, building: int, queued: int, cap: tuple) -> str:
     return f"no free slot, {binding} binds: {text}"
 
 
+def is_cache_buster(path: str) -> bool:
+    """True for paths that invalidate CI/DB/container caches (migrations,
+    lockfiles, Docker/compose/bake files, CI/stack/deploy manifests)."""
+    name = path.rsplit("/", 1)[-1]
+    return (
+        bool(MIGRATION_PATH.search(path))
+        or name in CACHE_BUSTER_FILES
+        or name.startswith(("Dockerfile", "docker-compose", "requirements"))
+        or path.startswith(CACHE_BUSTER_PREFIXES)
+    )
+
+
+def pr_lane(m: dict) -> str:
+    """Group pull requests by CI cost and cache profile: pure frontend PRs ride
+    together (fast FE-only CI), cache-busters ride together, and backend/mixed
+    PRs ride together."""
+    files = m.get("files") or ()
+    if any(is_cache_buster(p) for p in files):
+        return "cache_buster"
+    if files and all(p.startswith("frontend/") for p in files):
+        return "frontend"
+    return "backend"
+
+
+def is_risky_member(m: dict, now: float | None = None) -> bool:
+    """Stale (>24h old), large (>1000 LOC), or wide (>100 files) PRs have
+    elevated drop and split rates; cap any batch holding one at <=3 members."""
+    loc = (m.get("additions") or 0) + (m.get("deletions") or 0)
+    if loc > LARGE_PR_LOC or (m.get("changed_files") or 0) > HEAVY_PR_FILES:
+        return True
+    if now is not None:
+        created = iso_seconds(m.get("created_at") or "")
+        if created is not None and now - created > STALE_AGE_SECONDS:
+            return True
+    return False
+
+
+def _fill_batch(
+    pool: list,
+    max_batch: int,
+    min_batch: int,
+    risky_cap: int,
+    taken_apps: set,
+    taken_files: set,
+    now: float | None,
+) -> tuple[list, list]:
+    """Fill one batch from `pool`, preferring file-disjoint members first and
+    capping any batch containing a stale/large/wide PR at `risky_cap`.
+
+    Never overlaps `taken_apps` (migration apps) or `taken_files` (files
+    claimed by earlier batches opened in this tick). Only falls back to
+    intra-batch file overlap when needed to reach `min_batch`."""
+    batch: list = []
+    rest: list = []
+    batch_apps: set = set()
+    batch_files: set = set()
+    has_risky = False
+    for m in pool:
+        mine_apps = m.get("migration_apps") or set()
+        mine_files = set(m.get("files") or ())
+        m_risky = is_risky_member(m, now)
+        eff_cap = risky_cap if (has_risky or m_risky) else max_batch
+        if (
+            len(batch) < eff_cap
+            and not ((taken_apps | batch_apps) & mine_apps)
+            and not ((taken_files | batch_files) & mine_files)
+        ):
+            batch.append(m)
+            batch_apps |= mine_apps
+            batch_files |= mine_files
+            has_risky = has_risky or m_risky
+        else:
+            rest.append(m)
+    if len(batch) < min_batch and rest:
+        still: list = []
+        for m in rest:
+            mine_apps = m.get("migration_apps") or set()
+            mine_files = set(m.get("files") or ())
+            m_risky = is_risky_member(m, now)
+            eff_cap = risky_cap if (has_risky or m_risky) else max_batch
+            if (
+                len(batch) < min_batch
+                and len(batch) < eff_cap
+                and not ((taken_apps | batch_apps) & mine_apps)
+                and not (taken_files & mine_files)
+            ):
+                batch.append(m)
+                batch_apps |= mine_apps
+                batch_files |= mine_files
+                has_risky = has_risky or m_risky
+            else:
+                still.append(m)
+        rest = still
+    return batch, rest
+
+
 def plan_batches(
-    eligible: list, slots: int, max_batch: int, min_batch: int = 1, overdue: frozenset = frozenset()
+    eligible: list,
+    slots: int,
+    max_batch: int,
+    min_batch: int = 1,
+    overdue: frozenset = frozenset(),
+    now: float | None = None,
 ) -> list:
     """Fill each rollup in order up to `max_batch` before opening the next,
-    as many as the free slots allow: a rollup costs one full run whatever its
-    size, so 24 ready pull requests make 3 rollups of 8, never 8 of 3. The
-    last one opens if it keeps `min_batch` members. A member whose migration
-    app is already in this tick's batches waits for a later tick. A
-    remainder below `min_batch` waits for more, unless a member of it is in
-    `overdue` (it waited max_wait_min) and the rollup before it can give it
-    members and keep `min_batch`: then it opens as one more rollup, and
-    nobody goes to the queue alone."""
+    as many as the free slots allow, keeping homogeneous lanes (`frontend`,
+    `backend`, `cache_buster`) separate first, keeping concurrent batches
+    migration-app-disjoint and file-disjoint, and capping batches with stale
+    (>24h), large (>1000 LOC), or wide (>100 files) members at <=3.
+
+    To avoid starvation when a lane has fewer than `min_batch` members and at
+    least one is in `overdue`, cross-lane packing and donor stealing from a
+    larger batch in this tick remain available."""
     min_batch = max(1, min(min_batch, max_batch))
+    risky_cap = max(min_batch, min(max_batch, RISKY_BATCH_CAP))
     batches: list = []
-    taken: set = set()
-    waiting = list(eligible)
-    while waiting and len(batches) < slots:
-        batch, rest = [], []
-        for m in waiting:
-            mine = m.get("migration_apps") or set()
-            if len(batch) < max_batch and not (taken & mine):
-                batch.append(m)
-                taken |= mine
-            else:
-                rest.append(m)
+    taken_apps: set = set()
+    taken_files: set = set()
+
+    # Preserve eligible priority order while grouping by lane.
+    lane_order: list = []
+    by_lane: dict = {}
+    pos = {m["number"]: i for i, m in enumerate(eligible)}
+    for m in eligible:
+        lane = pr_lane(m)
+        if lane not in by_lane:
+            lane_order.append(lane)
+            by_lane[lane] = []
+        by_lane[lane].append(m)
+
+    leftovers: list = []
+    for lane in lane_order:
+        waiting = by_lane[lane]
+        while waiting and len(batches) < slots:
+            batch, rest = _fill_batch(
+                waiting, max_batch, min_batch, risky_cap, taken_apps, taken_files, now
+            )
+            if len(batch) < min_batch:
+                leftovers.extend(batch)
+                leftovers.extend(rest)
+                break
+            batches.append(batch)
+            taken_apps |= {app for m in batch for app in (m.get("migration_apps") or ())}
+            taken_files |= {p for m in batch for p in (m.get("files") or ())}
+            waiting = rest
+        else:
+            leftovers.extend(waiting)
+
+    # Overdue starvation fallback: mix leftover lanes or borrow from a donor.
+    leftovers.sort(key=lambda m: pos.get(m["number"], 0))
+    while leftovers and len(batches) < slots and any(m["number"] in overdue for m in leftovers):
+        batch, rest = _fill_batch(
+            leftovers, max_batch, min_batch, risky_cap, taken_apps, taken_files, now
+        )
         if len(batch) < min_batch:
             need = min_batch - len(batch)
             late = any(m["number"] in overdue for m in batch)
-            if not (batch and late and batches and len(batches[-1]) - need >= min_batch):
+            batch_lanes = {pr_lane(m) for m in batch}
+
+            def _can_donate(candidate_batch: list, needed: int = need) -> bool:
+                if len(candidate_batch) - needed < min_batch:
+                    return False
+                kept_part = candidate_batch[: len(candidate_batch) - needed]
+                moved_part = candidate_batch[len(candidate_batch) - needed :]
+                kept_files = {p for m in kept_part for p in (m.get("files") or ())}
+                moved_files = {p for m in moved_part for p in (m.get("files") or ())}
+                return not (kept_files & moved_files)
+
+            donor_idx = next(
+                (
+                    i
+                    for i in range(len(batches) - 1, -1, -1)
+                    if _can_donate(batches[i])
+                    and {pr_lane(m) for m in batches[i]} <= batch_lanes
+                ),
+                None,
+            )
+            if donor_idx is None:
+                donor_idx = next(
+                    (i for i in range(len(batches) - 1, -1, -1) if _can_donate(batches[i])),
+                    None,
+                )
+            if not (batch and late and donor_idx is not None):
                 break
-            # Moving members between this tick's batches keeps the one
-            # migration leaf per app: `taken` spans them all.
-            donor = batches[-1]
-            batches[-1], batch = donor[: len(donor) - need], donor[len(donor) - need:] + batch
+            donor = batches[donor_idx]
+            moved = donor[len(donor) - need :]
+            batches[donor_idx] = donor[: len(donor) - need]
+            batch = moved + batch
         batches.append(batch)
-        waiting = rest
+        taken_apps |= {app for m in batch for app in (m.get("migration_apps") or ())}
+        taken_files |= {p for m in batch for p in (m.get("files") or ())}
+        leftovers = rest
     return batches
 
 
@@ -2427,6 +2632,43 @@ def dev_claims(data: dict) -> dict:
     return claims
 
 
+def file_claims(data: dict, live: dict, kept_rollups: list) -> dict:
+    """path -> (where, owner_pr) for every file already touched by a kept open
+    rollup (including one splitting this tick) or an active merge-queue entry.
+    Excludes rollups closing/rebuilding this tick so their freed members can
+    re-batch immediately."""
+    claims: dict = {}
+    kept_numbers = {r["number"] for r in kept_rollups}
+    for rollup in kept_rollups:
+        label = f"rollup #{rollup['number']}"
+        for member in rollup["manifest"]["members"]:
+            m = live.get(member["pr"])
+            for path in (m or {}).get("files") or ():
+                claims.setdefault(path, (label, member["pr"]))
+    entries = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
+    for entry in entries:
+        pr = entry["pullRequest"]
+        num = pr["number"]
+        if num in kept_numbers:
+            continue
+        label = f"the queue (#{num})"
+        for item in (pr.get("files") or {}).get("nodes", []):
+            path = item.get("path")
+            if path:
+                claims.setdefault(path, (label, num))
+    return claims
+
+
+def file_clash(m: dict, claims: dict) -> tuple[str, str] | None:
+    """(where, path) if any file of `m` is already claimed by another in-flight
+    rollup or active merge-queue entry; else None."""
+    for path in sorted(m.get("files") or ()):
+        hit = claims.get(path)
+        if hit and hit[1] != m["number"]:
+            return hit[0], path
+    return None
+
+
 def migration_claims(data: dict, live: dict, rollups: list) -> dict:
     """(app, number) -> [(where, file, pull request or None)] of every
     migration already on dev, in an open rollup or in the merge queue."""
@@ -2595,6 +2837,11 @@ def plan(
     new_from_splits = sum(len(a["halves"]) for a in actions if a["action"] == "split")
     building = len(kept) - queued + new_from_splits
     claims = migration_claims(data, live, rollups)
+    in_flight_rollups = [
+        r for a, r in zip(actions, rollups)
+        if a["action"] in ("wait", "enqueue", "retry", "requeue", "hold", "split")
+    ]
+    claimed_files = file_claims(data, live, in_flight_rollups)
 
     labels, excluded, eligible, clashes = [], {}, [], []
     for m in admitted:
@@ -2656,6 +2903,13 @@ def plan(
         if reason is None and unit:
             reason = f"conflicts with {unit} (git merge-tree): waits until dev or its head moves"
         if reason is None:
+            since = iso_seconds(ready_since(m, cfg))
+            is_overdue = bool(since and now - since >= cfg.max_wait_min * 60)
+            if not is_overdue:
+                overlap = file_clash(m, claimed_files)
+                if overlap:
+                    reason = f"touches file already in flight in {overlap[0]} ({overlap[1]}): waits a tick"
+        if reason is None:
             eligible.append(m)
             continue
         excluded[m["number"]] = reason
@@ -2682,6 +2936,8 @@ def plan(
         if adopt_conflicted(data, number, m["head_sha"], dev_sha) or deferred_conflict(data, m, dev_sha):
             continue
         if exclusion(m, cfg, reserved, dev_sha, adopt=True) is None and not migration_clash(m, claims):
+            if file_clash(m, claimed_files):
+                continue
             adopted.append(m)
             positions[number] = position
     overdue = frozenset(
@@ -2689,7 +2945,11 @@ def plan(
         for m in ordered
         if (iso_seconds(ready_since(m, cfg)) or now) <= now - cfg.max_wait_min * 60
     )
-    batches = [] if stopped else plan_batches(ordered + adopted, slots, cfg.max_batch, cfg.min_batch, overdue)
+    batches = (
+        []
+        if stopped
+        else plan_batches(ordered + adopted, slots, cfg.max_batch, cfg.min_batch, overdue, now)
+    )
     batched = {m["number"] for b in batches for m in b}
     adopt = [
         {**solo_entry(m, "adopted"), "position": positions[m["number"]], "queue": len(queue)}
@@ -3101,6 +3361,7 @@ def check_conflicts(result: dict, repo: dict, cfg: Config, merger=None) -> dict 
 PR_FIELDS = """
   id number title body isDraft isCrossRepository baseRefName headRefName headRefOid
   author { __typename login } mergeable isInMergeQueue reviewDecision changedFiles
+  additions deletions createdAt
   autoMergeRequest { enabledAt }
   labels(first: 50) { nodes { name } }
   files(first: 100) { nodes { path changeType } }

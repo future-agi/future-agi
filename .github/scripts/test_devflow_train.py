@@ -76,10 +76,12 @@ def pr_node(
     author="author-a",
     head=None,
     labels=(),
-    files=("futureagi/x.py",),
+    files=None,
     **over,
 ):
     head = head or sha(number)
+    if files is None:
+        files = (f"futureagi/f{number}.py",)
     files = [f if isinstance(f, tuple) else (f, "MODIFIED") for f in files]
     node = {
         "id": f"PR_{number}",
@@ -6614,6 +6616,189 @@ class AntiChurnAndSafetyFixes(unittest.TestCase):
         )
         self.assertEqual(rebatched["batches"], [[1, 2, 7305]])
         self.assertEqual(rebatched["solo"], [])
+
+
+class SmartBoarder(unittest.TestCase):
+    """Commit 2: file-disjointness across concurrent rollups/queue entries,
+    homogeneous frontend/backend/cache_buster lanes, risk-aware batch caps,
+    and TRAIN_BATCHABLE_FLOOR_FILES."""
+
+    NOW = train.iso_seconds("2026-12-09T18:00:00Z")
+
+    def test_pr_fields_include_risk_scalars_and_member_view_defaults_safely(self):
+        for field in ("additions", "deletions", "createdAt"):
+            self.assertIn(field, train.PR_FIELDS)
+        bare = view(pr_node(1))
+        self.assertEqual((bare["additions"], bare["deletions"], bare["created_at"]), (0, 0, ""))
+        rich = view(pr_node(2, additions=700, deletions=450, createdAt="2026-12-08T10:00:00Z"))
+        self.assertEqual(
+            (rich["additions"], rich["deletions"], rich["created_at"]),
+            (700, 450, "2026-12-08T10:00:00Z"),
+        )
+        self.assertTrue(train.is_risky_member(rich, self.NOW))
+        self.assertFalse(train.is_risky_member(bare, self.NOW))
+
+    def test_cross_rollup_and_queue_file_mutex_defers_overlap_unless_overdue(self):
+        hot = "api_contracts/openapi/swagger.json"
+        # Open kept rollup #70 touches `hot`; candidate #3 also touches `hot`,
+        # while #4/#5/#6 touch disjoint files.
+        rollup = rollup_node(70, [(1, sha(1)), (2, sha(2))])
+        prs = [
+            pr_node(1, files=(hot,)),
+            pr_node(2, files=("futureagi/a.py",)),
+            pr_node(3, files=(hot,)),
+            pr_node(4, files=("futureagi/b.py",)),
+            pr_node(5, files=("futureagi/c.py",)),
+            pr_node(6, files=("futureagi/d.py",)),
+        ]
+        # Give #3 a fresh check completion time so it is not overdue.
+        fresh_done = "2026-12-09T17:50:00Z"
+        for p in prs:
+            p["_check_runs"] = [
+                run(r["context"], started=fresh_done) for r in REQUIRED
+            ]
+        out = train.plan(data(prs, [rollup], now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=5))
+        self.assertEqual(out["batches"], [[4, 5, 6]])
+        self.assertIn("rollup #70", out["excluded"][3])
+        self.assertIn(hot, out["excluded"][3])
+
+        # Active queue entry #99 also blocks overlapping candidate #3.
+        q_entry = {
+            "position": 1,
+            "state": "AWAITING_CHECKS",
+            "jump": False,
+            "solo": False,
+            "pullRequest": {"number": 99, "files": {"nodes": [{"path": hot, "changeType": "MODIFIED"}]}},
+        }
+        payload_q = data(prs[2:], [], now=self.NOW)
+        payload_q["repository"]["mergeQueue"]["entries"]["nodes"] = [q_entry]
+        out_q = train.plan(payload_q, REQUIRED, cfg(min_batch=3, max_batch=5))
+        self.assertEqual(out_q["batches"], [[4, 5, 6]])
+        self.assertIn("the queue (#99)", out_q["excluded"][3])
+
+        # Once #3 has waited past max_wait_min (overdue), it is not starved.
+        stale_done = "2026-12-09T15:00:00Z"
+        prs[2]["_check_runs"] = [run(r["context"], started=stale_done) for r in REQUIRED]
+        prs[2]["reviews"]["nodes"][1]["submittedAt"] = stale_done
+        out_overdue = train.plan(data(prs, [rollup], now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=5))
+        self.assertNotIn(3, out_overdue["excluded"])
+        self.assertIn(3, out_overdue["batches"][0])
+
+    def test_closing_rollup_does_not_block_its_freed_members_from_rebatching(self):
+        # Rollup #70 is rebuilding because #1 moved; freed #2 touches the same
+        # file as #70 did and must re-batch immediately alongside #3 and #4.
+        moved = without_person(pr_node(1, head=sha(111), files=("futureagi/shared.py",)))
+        moved["reviews"]["nodes"][0]["commit"]["oid"] = sha(1)
+        rollup = rollup_node(70, [(1, sha(1)), (2, sha(2))])
+        prs = [
+            moved,
+            pr_node(2, files=("futureagi/shared.py",)),
+            pr_node(3, files=("futureagi/other3.py",)),
+            pr_node(4, files=("futureagi/other4.py",)),
+        ]
+        out = train.plan(data(prs, [rollup], now=self.NOW), REQUIRED, cfg(min_batch=3, max_batch=5))
+        self.assertEqual(out["rollup_actions"][0]["action"], "rebuild")
+        self.assertEqual(out["batches"], [[2, 3, 4]])
+
+    def test_intra_tick_file_disjointness_and_same_batch_min_fallback(self):
+        # #1 and #2 both touch separate_evals.py; #3/#4/#5/#6/#7 are disjoint.
+        # Batch 1 takes [1, 3, 4], claiming separate_evals.py so Batch 2 does
+        # NOT put #2 in a competing concurrent rollup!
+        shared = "futureagi/model_hub/views/separate_evals.py"
+        members = [
+            view(pr_node(1, files=(shared,))),
+            view(pr_node(2, files=(shared,))),
+            view(pr_node(3, files=("futureagi/a.py",))),
+            view(pr_node(4, files=("futureagi/b.py",))),
+            view(pr_node(5, files=("futureagi/c.py",))),
+            view(pr_node(6, files=("futureagi/d.py",))),
+            view(pr_node(7, files=("futureagi/e.py",))),
+        ]
+        batches = train.plan_batches(members, slots=2, max_batch=3, min_batch=3)
+        self.assertEqual([[m["number"] for m in b] for b in batches], [[1, 3, 4], [5, 6, 7]])
+
+        # When ONLY 3 overlapping PRs exist (no disjoint partners), Pass 2 puts
+        # them in ONE batch so open_rollup tests their merge immediately in 1s.
+        only_shared = [view(pr_node(n, files=(shared,))) for n in (1, 2, 3)]
+        single = train.plan_batches(only_shared, slots=2, max_batch=3, min_batch=3)
+        self.assertEqual([[m["number"] for m in b] for b in single], [[1, 2, 3]])
+
+    def test_lane_separation_and_overdue_donor_fallback(self):
+        fe = [view(pr_node(n, files=(f"frontend/src/p{n}.tsx",))) for n in (1, 2, 3)]
+        be = [view(pr_node(n, files=(f"futureagi/b{n}.py",))) for n in (4, 5, 6, 7)]
+        cb = [
+            view(pr_node(8, files=("futureagi/tracer/migrations/0155_a.py",))),
+            view(pr_node(9, files=("e2e/stack/docker-compose.e2e.yml",))),
+            view(pr_node(10, files=("frontend/yarn.lock",))),
+        ]
+        # Interleaved input order -> 3 pure homogeneous batches!
+        mixed = [fe[0], be[0], cb[0], fe[1], be[1], cb[1], fe[2], be[2], cb[2], be[3]]
+        batches = train.plan_batches(mixed, slots=4, max_batch=5, min_batch=3)
+        self.assertEqual(
+            [[m["number"] for m in b] for b in batches],
+            [[1, 2, 3], [4, 5, 6, 7], [8, 9, 10]],
+        )
+
+        # Two fresh FE PRs wait for a 3rd FE PR instead of dragging into backend.
+        wait_fe = train.plan_batches(fe[:2] + be, slots=4, max_batch=5, min_batch=3)
+        self.assertEqual([[m["number"] for m in b] for b in wait_fe], [[4, 5, 6, 7]])
+
+        # Once one FE PR is overdue, donor stealing pulls 1 from the 4-PR backend
+        # batch so the overdue FE PR lands without starving.
+        overdue_fe = train.plan_batches(
+            fe[:2] + be, slots=4, max_batch=5, min_batch=3, overdue=frozenset({1})
+        )
+        self.assertEqual(
+            [[m["number"] for m in b] for b in overdue_fe],
+            [[4, 5, 6], [7, 1, 2]],
+        )
+
+    def test_risky_members_cap_batch_at_three_without_blaming_clean_batches(self):
+        fresh = "2026-12-09T12:00:00Z"
+        stale = "2026-12-07T10:00:00Z"
+        clean = [view(pr_node(n, additions=50, deletions=20, createdAt=fresh)) for n in (1, 2, 3, 4, 5)]
+        large = view(pr_node(6, additions=800, deletions=400, createdAt=fresh))
+        old = view(pr_node(7, additions=20, deletions=10, createdAt=stale))
+        wide = view(pr_node(8, additions=10, deletions=10, createdAt=fresh, changedFiles=120))
+
+        # Large PR first -> its batch caps at 3; remaining clean PRs stay separate.
+        b1 = train.plan_batches([large] + clean, slots=2, max_batch=5, min_batch=3, now=self.NOW)
+        self.assertEqual([[m["number"] for m in b] for b in b1], [[6, 1, 2], [3, 4, 5]])
+
+        # Clean PRs fill up to 5; stale PR does NOT get stuffed into a >3 clean batch.
+        b2 = train.plan_batches(clean[:4] + [old, clean[4]], slots=2, max_batch=5, min_batch=3, now=self.NOW)
+        self.assertEqual([[m["number"] for m in b] for b in b2], [[1, 2, 3, 4, 5]])
+
+        # Wide (>100 changedFiles) PR also triggers risky cap of 3.
+        b3 = train.plan_batches([wide] + clean[:4], slots=1, max_batch=5, min_batch=3, now=self.NOW)
+        self.assertEqual([[m["number"] for m in b] for b in b3], [[8, 1, 2]])
+
+    def test_batchable_floor_inventory_files_require_human_approval_and_ride_batches(self):
+        for path in sorted(train.TRAIN_BATCHABLE_FLOOR_FILES):
+            with self.subTest(path=path):
+                # Human write-access approved (default pr_node has bob with write):
+                # allowed into a batch!
+                human = pr_node(10, files=(path, "futureagi/feature.py"))
+                self.assertIsNone(train.exclusion(view(human), cfg(), {}))
+
+                # Bot-only approved (no human writer approval): STILL forced Alone!
+                bot_only = without_person(pr_node(11, files=(path,)))
+                bot_only["reviews"]["nodes"].append(
+                    {
+                        "state": "APPROVED",
+                        "commit": {"oid": sha(11)},
+                        "author": {"__typename": "Bot", "login": "futureagi-devflow-approver"},
+                    }
+                )
+                reason = train.exclusion(view(bot_only), cfg(approver="futureagi-devflow-approver"), {})
+                self.assertIsInstance(reason, train.Alone)
+                self.assertIn("high-risk path", reason)
+
+        # Real scripts under e2e/scripts/ remain forced Alone even with human approval.
+        script_pr = pr_node(12, files=("e2e/scripts/shard-report.mjs",))
+        reason = train.exclusion(view(script_pr), cfg(), {})
+        self.assertIsInstance(reason, train.Alone)
+        self.assertIn("high-risk path", reason)
 
 
 if __name__ == "__main__":
