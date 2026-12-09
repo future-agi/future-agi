@@ -2632,7 +2632,7 @@ def _fetch_audio_url(url: str) -> bytes:
     )
     if response.status_code != 200:
         raise ValueError(f"Audio URL answered HTTP {response.status_code}")
-    return response.content
+    return bytes(response.content)
 
 
 def process_audio(value):
