@@ -12,6 +12,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import {
   act,
   cleanup,
@@ -73,6 +74,9 @@ const pinnedWidget = {
   },
 };
 
+// Requests go through the real axios client, whose contract check would
+// otherwise load the contract on the first request and delay it.
+beforeAll(() => loadOpenApiContract());
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterAll(() => server.close());
 beforeEach(() => {

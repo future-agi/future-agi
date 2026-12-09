@@ -20,7 +20,6 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from slack_sdk import WebhookClient
 
-from accounts.disposable_domains import DISPOSABLE_EMAIL_DOMAINS
 from accounts.invite_tokens import invite_token_generator
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -35,7 +34,14 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from saml2_auth.models import SAMLMetadataModel
-from tfc.constants.email import FREE_EMAIL_DOMAINS
+from tfc.constants.email import (
+    EmailDomainKind,
+    classify_email_domain,
+    default_organization_name,
+    normalize_domain_separators,
+    normalize_email_domain,
+)
+from tfc.constants.email import is_disposable_email_domain as is_disposable_email_domain
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
@@ -310,102 +316,14 @@ class WorkEmailRequired(Exception):
         super().__init__(message)
 
 
-# Throwaway providers we have seen at signup but upstream has not picked up.
-# accounts/disposable_domains.py is regenerated wholesale every Thursday, so an
-# entry added there by hand disappears at the next refresh -- this set is the
-# durable place for them. Drop one once upstream ships it; keeping it is
-# harmless, just noise.
-EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
-    {
-        "insight-travel.my.id",
-        "uberip.com",
-        # Used only for bulk throwaway sign-ups, never by a customer.
-        "acme-corp.io",
-        "euploading.com",
-        "futureagi-probe.com",
-        "securitytest.net",
-        # Inboxes of email-testing services: receive-only test addresses.
-        "ethereal.email",
-        "inbox.mailtrap.io",
-        "mailosaur.net",
-        "testmail.app",
-    }
-)
-
-
-# Real mail providers the upstream list has wrongly marked as throwaway. These
-# win over both lists above, for the domain and its subdomains, so a weekly
-# refresh cannot start rejecting their users.
-NEVER_DISPOSABLE_EMAIL_DOMAINS = frozenset(
-    {
-        "agent.qq.com",  # Tencent Agent Mail
-    }
-)
-
-
-def is_disposable_email_domain(domain):
-    """True if the domain, or any parent of it, is a known throwaway provider.
-
-    Walks the suffixes so a single blocklist entry also covers a provider's
-    subdomains -- Mailinator hands out `anything.mailinator.com`, and an exact
-    match on `mailinator.com` would miss every one of them. The bare TLD is
-    never tested, so a stray entry there can't take out a whole namespace.
-    """
-    domain_parts = domain.split(".")
-    for i in range(len(domain_parts) - 1):
-        suffix = ".".join(domain_parts[i:])
-        if suffix in NEVER_DISPOSABLE_EMAIL_DOMAINS:
-            return False
-        if (
-            suffix in DISPOSABLE_EMAIL_DOMAINS
-            or suffix in EXTRA_DISPOSABLE_EMAIL_DOMAINS
-        ):
-            return True
-    return False
-
-
-def is_work_email(email):
-    """
-    Returns True if the email appears to be a work email,
-    i.e. its domain is not one of the common free providers.
-    """
-    # Normalize the email
+def is_work_email(email: str) -> bool:
+    """Check the address format, SAML requirement and company domain."""
     email = email.strip().lower()
 
-    # Basic email format validation
-    if not re.match(r"^[^@]+@[^@]+\.[^@]+$", email):
+    local, separator, domain = email.partition("@")
+    address = local + separator + normalize_domain_separators(domain)
+    if not re.fullmatch(r"[^@]+@[^@]+\.[^@]+", address):
         return False
-
-    # List of free email domains (modify as needed)
-    free_domains = {
-        "gmail.com",
-        "googlemail.com",
-        "outlook.com",
-        "hotmail.com",
-        "live.com",
-        "msn.com",
-        "yahoo.com",
-        "aol.com",
-        "icloud.com",
-        "me.com",
-        "protonmail.com",
-        "proton.me",
-        "zoho.com",
-        "yandex.com",
-        "mail.com",
-        "gmx.com",
-        "rediffmail.com",
-        "qq.com",
-        "foxmail.com",
-        "rocketmail.com",
-        "yandex.ru",
-        "mailinator.com",
-        "yopmail.com",
-        "web-library.net",
-        "example.com",
-        "noreply.github.com",  # GitHub's no-reply emails
-        "github.com",  # In case GitHub emails are used
-    }
 
     saml_org_ids = SAMLMetadataModel.objects.values_list("organization_id", flat=True)
     logger.info(f"ORG IDS: {saml_org_ids}")
@@ -418,19 +336,8 @@ def is_work_email(email):
             "SAML authentication is required for your organization. Please log in using SAML."
         )
 
-    # Extract the domain part from the email, in the form sign-up counts it
-    # under (accounts.views.signup._signup_email_domain): a full-width or
-    # other compatibility spelling of a free provider is that provider.
-    domain = email.split("@")[-1]
-    try:
-        domain = domain.encode("idna").decode("ascii")
-    except UnicodeError:
-        pass
-
-    if domain in free_domains:
-        return False
-
-    return not is_disposable_email_domain(domain)
+    domain = normalize_email_domain(domain)
+    return classify_email_domain(domain) is EmailDomainKind.COMPANY
 
 
 @transaction.atomic
@@ -449,15 +356,7 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
         generated_password = generate_password()
         data["password"] = generated_password
     data.pop("allow_email", False)  # Remove but don't store
-    # Extract domain from email
-    email_parts = data["email"].split("@")
-    domain = email_parts[1]
-
-    if domain in FREE_EMAIL_DOMAINS:
-        data["company_name"] = ""
-    else:
-        # For work emails, use domain as before
-        data["company_name"] = domain.split(".")[0]
+    data["company_name"] = default_organization_name(data["email"])
 
     # Only managed cloud requires a work address. A self-hosted install — EE
     # licensed or not — is run by people signing up on whatever address they

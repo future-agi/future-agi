@@ -151,6 +151,25 @@ class ShardRetryTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIsNone(flaky)
 
+    def test_pytest_workers_run_only_the_first_pass(self):
+        for workers, expected in (("", []), ("0", []), ("4", ["-n", "4"])):
+            with self.subTest(workers=workers):
+                result, calls, _flaky, summary = self.run_step(
+                    env={"WORKERS": workers}, first=1, failed=1, retry=0
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                first, retry = calls
+                at = first.index("-n") if "-n" in first else len(first)
+                self.assertEqual(first[at : at + 2], expected)
+                if expected:
+                    self.assertEqual(
+                        first[at + 2 : at + 5],
+                        ["--max-worker-restart=0", "--dist", "worksteal"],
+                    )
+                    self.assertIn("Pytest workers: 4\n", summary)
+                self.assertEqual(retry[retry.index("-n") + 1], "0")
+                self.assertEqual(retry.count("-n"), 1)
+
     def test_failed_tests_that_pass_on_retry_pass_the_shard_and_are_recorded(self):
         for failed in (1, 10):
             with self.subTest(failed=failed):

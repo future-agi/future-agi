@@ -209,6 +209,7 @@ jobs:
       scope: ${{ steps.filter.outputs.scope }}
       shards: ${{ steps.shards.outputs.matrix }}
       internal: ${{ steps.overlay.outputs.internal }}
+      pytest_workers: ${{ steps.workers.outputs.count }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -242,11 +243,39 @@ jobs:
           if live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.base.ref, .labels[].name'); then
             read -r base <<<"$live"
             if [[ $base != dev ]] || tail -n +2 <<<"$live" | grep -qxF ci:full; then full=true; else full=false; fi
+            if tail -n +2 <<<"$live" | grep -qxF ci:xdist; then xdist=true; else xdist=false; fi
           else
             echo "::warning title=Backend scope::Could not read the labels; the full backend suite runs."
-            full=true
+            full=true xdist=false
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "xdist=$xdist" >> "$GITHUB_OUTPUT"
+      - name: Pick the pytest workers per shard
+        id: workers
+        # pytest-xdist workers in each main and Metrics shard (-n). The
+        # BACKEND_PYTEST_WORKERS repository variable sets it for every run;
+        # unset, 0 or 1 runs today's single process. The ci:xdist label runs
+        # 4 for that pull request only. Anything but a number warns and runs
+        # one process. 14 is the conftest cap, MAX_XDIST_WORKERS (one Redis
+        # db per worker; test_backend_pytest_workers.py pins it).
+        env:
+          REQUESTED: ${{ vars.BACKEND_PYTEST_WORKERS }}
+          LABEL: ${{ steps.label.outputs.xdist }}
+        run: |
+          n=0
+          if [[ $LABEL == true ]]; then
+            n=4
+          elif [[ $REQUESTED =~ ^[0-9]{1,3}$ ]]; then
+            n=$((10#$REQUESTED))
+          elif [[ -n $REQUESTED ]]; then
+            echo "::warning title=Pytest workers::BACKEND_PYTEST_WORKERS is not a number; the shards run one process."
+          fi
+          if (( n > 14 )); then
+            echo "::warning title=Pytest workers::$n workers exceed the cap; the shards run 14."
+            n=14
+          fi
+          if (( n < 2 )); then n=0; fi
+          echo "count=$n" >> "$GITHUB_OUTPUT"
       - name: Plan from the event base and complete candidate diff
         id: filter
         env:
@@ -470,6 +499,8 @@ jobs:
       db_forward: ${{ steps.seeded-db.outputs.forward == 'true' }}
     env: &backend_database_env
       LITELLM_MODE: PRODUCTION
+      # Bundled price map: no fetch from raw.githubusercontent.com at import.
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       CH25_DATABASE: test_tfc
       CH_DATABASE: test_tfc
       OBSERVED_CATALOG_TEST_CH_HOST: 127.0.0.1
@@ -594,9 +625,12 @@ jobs:
           fi
       # No exact dump, but this checkout may only add migration files to an
       # ancestor's migrate inputs (a migration landed on dev or in this
-      # change): then seed.sh restores that ancestor's saved dump and migrates
-      # it forward instead of migrating from zero. The control job compares
-      # the result with a fresh migrate and fails the run on a difference.
+      # change), or change settings modules but not the part that builds the
+      # schema settings (futureagi/.ci/schema_settings.py, from
+      # tfc.settings.test): then seed.sh restores that ancestor's saved dump
+      # and migrates it forward instead of migrating from zero. The control
+      # job compares the result with a fresh migrate and fails the run on a
+      # difference.
       # First attempts only, so "Re-run all jobs" after such a failure
       # migrates from zero. A queue entry is a new first attempt each time:
       # the repository variable BACKEND_DB_FORWARD=off turns this step off.
@@ -904,6 +938,18 @@ jobs:
         if: steps.saved-db.outcome != 'success'
         run: uv run pytest .ci/migrated_db.py --create-db -q
 
+      - name: Copy the migrated database for each pytest worker
+        # pytest-django gives xdist worker gwN the database test_tfc_test_gwN.
+        # A copy of the migrated one is kept (--reuse-db), not migrated again.
+        # Nothing to copy for one process (0 workers).
+        env:
+          WORKERS: ${{ matrix.suite != 'agentic_eval' && needs.changes.outputs.pytest_workers || '0' }}
+        run: |
+          db=(docker compose -f docker-compose.test.yml -p futureagi-test exec -T test-db)
+          for ((i = 0; i < WORKERS; i++)); do
+            "${db[@]}" createdb -U test_user -T test_tfc_test "test_tfc_test_gw$i"
+          done
+
       - name: Apply pinned sharding plan
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -943,6 +989,8 @@ jobs:
       - name: Run shard
         id: run-shard
         env:
+          # Agentic eval stays one process: its serial tests need --dist loadgroup.
+          WORKERS: ${{ matrix.suite != 'agentic_eval' && needs.changes.outputs.pytest_workers || '0' }}
           SUITE: ${{ matrix.suite }}
           GROUP: ${{ matrix.group }}
           SHARDS: ${{ needs.changes.outputs.shards }}
@@ -972,11 +1020,19 @@ jobs:
             '$ARGS.named' > "$RUNNER_TEMP/shard-receipt/receipt.json"
           retry=$RUNNER_TEMP/shard-retry
           mkdir -p "$retry"
+          # A worker that dies (the hang watchdog) ends the session, as one process does.
+          # worksteal: an idle worker takes queued tests from a busy one
+          # (--dist load pre-assigns them and leaves workers idle at the end).
+          xdist=
+          if (( ${WORKERS:-0} > 1 )); then
+            xdist=$WORKERS
+            echo "Pytest workers: $WORKERS" >> "$GITHUB_STEP_SUMMARY"
+          fi
           # pytest.ini adds -v; -q restores compact module progress. Verbose
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
           status=0
-          uv run pytest -q -ra --ignore=tests/stress -p collected_ids \
+          uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0 --dist worksteal} \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
             --ci-failed-ids="$retry/failed-ids.txt" \

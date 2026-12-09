@@ -406,7 +406,9 @@ jobs:
         with:
           # Daemon-free historical-input regressions read tag deployment/chart
           # data through git archive; they never execute that historical code.
+          # Blobless: full history and tags, old file contents fetched on read.
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
