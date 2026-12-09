@@ -659,6 +659,7 @@ def create_selected_harness_run(
     generated: set[str] | None = None
     # The pins the unpaired browser check was made for before the lock, if it was.
     paired: ResolvedPins | None = None
+    paired_contracts: dict[uuid.UUID, dict[str, Any] | None] = {}
     if existing is None:
         early = resolve_run_pins(
             environment,
@@ -679,7 +680,12 @@ def create_selected_harness_run(
             # pairing is.
             values_gate(early.runtime, generated=generated)
             # Once, here, before the lock: it reads the agent's contract from storage.
-            refuse_unpaired_pins(environment, early, rerun_of=rerun_of)
+            refuse_unpaired_pins(
+                environment,
+                early,
+                rerun_of=rerun_of,
+                cached_contracts=paired_contracts,
+            )
             paired = early
             if planned is not None:
                 require_pair_runnable(environment, early)
@@ -766,7 +772,12 @@ def create_selected_harness_run(
             paired is None or not _same_pair(resolved, paired)
         ):
             # Checked before the lock unless the pins moved since, or were not resolved then.
-            refuse_unpaired_pins(environment, resolved, rerun_of=rerun_of)
+            refuse_unpaired_pins(
+                environment,
+                resolved,
+                rerun_of=rerun_of,
+                cached_contracts=paired_contracts,
+            )
         if resolved is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,
@@ -1641,6 +1652,7 @@ def refuse_unpaired_pins(
     pins: ResolvedPins | None,
     *,
     rerun_of: HostedHarnessJob | None = None,
+    cached_contracts: dict[uuid.UUID, dict[str, Any] | None] | None = None,
 ) -> None:
     """Refuse pins that pair an agent needing a browser with an environment version naming no
     sites: only a compatible pair runs.
@@ -1662,6 +1674,7 @@ def refuse_unpaired_pins(
         browser_sites_at_pin(effective_payload),
         desktop_enabled=detect_surface_kind(effective_payload, is_payload=True)
         == "desktop",
+        cached_contracts=cached_contracts,
     )
 
 

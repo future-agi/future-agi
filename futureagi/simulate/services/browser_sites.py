@@ -230,6 +230,7 @@ def refuse_unpaired_browser_agent(
     sites: Sequence[str],
     *,
     desktop_enabled: bool | None = None,
+    cached_contracts: dict[UUID, dict[str, Any] | None] | None = None,
 ) -> None:
     """Refuse pairing an agent version that needs a browser/desktop with an environment missing it.
 
@@ -244,7 +245,12 @@ def refuse_unpaired_browser_agent(
     from simulate.services.agent_contracts import stored_version_contract
     from simulate.services.hosted_harness import HostedHarnessError
 
-    contract = stored_version_contract(agent_version_id)
+    if cached_contracts is not None and agent_version_id in cached_contracts:
+        contract = cached_contracts[agent_version_id]
+    else:
+        contract = stored_version_contract(agent_version_id)
+        if cached_contracts is not None:
+            cached_contracts[agent_version_id] = contract
     if not desktop_enabled and needs_computer(contract):
         raise HostedHarnessError(
             "browser_environment_required",
