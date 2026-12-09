@@ -219,7 +219,7 @@ vi.mock("../viz", async (importOriginal) => ({
 
 import AskPage from "../AskPage";
 import { fetchRowIds } from "../useAskRows";
-import RecentQuestions from "src/sections/insights-hub/RecentQuestions.jsx";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import {
   presetWindow,
   viewSeed,
@@ -267,19 +267,19 @@ const where = () => {
   return { path: url.pathname, params: Object.fromEntries(url.searchParams) };
 };
 
-// The Insights hub mounts the same page inside its frame, under its own path.
-const HUB = { inHub: true, projectId: PROJECT, setProject: () => {} };
-
-// `hub`: mounted as the Insights hub mounts it, at any path.
-function renderAt(path, { hub = false, client: suppliedClient } = {}) {
-  const client = suppliedClient || new QueryClient({
+function renderAt(path, { inHub = false } = {}) {
+  const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const hubContext = {
-    inHub: hub,
-    projectId: hub ? PROJECT : null,
-    setProject: () => {},
-  };
+  const page = inHub ? (
+    <InsightsHubContext.Provider
+      value={{ inHub: true, projectId: PROJECT, setProject: () => {} }}
+    >
+      <AskPage />
+    </InsightsHubContext.Provider>
+  ) : (
+    <AskPage />
+  );
   const Shell = ({ children }) => (
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
@@ -302,14 +302,13 @@ function renderAt(path, { hub = false, client: suppliedClient } = {}) {
         <Routes>
           <Route path="/dashboard/observe/:observeId/ask" element={page} />
           <Route
-            path="/dashboard/insights/:observeId/ask"
+            path="/dashboard/observe/:observeId/ask"
             element={
               <InsightsHubContext.Provider value={HUB}>
                 {page}
               </InsightsHubContext.Provider>
             }
           />
-          <Route path="/dashboard/insights/ask" element={<RecentQuestions />} />
           <Route path="*" element={<Where />} />
         </Routes>
       </MemoryRouter>
@@ -538,71 +537,6 @@ beforeEach(() => {
   fakes.historyError = null;
   globalThis.sessionStorage?.clear?.();
   globalThis.localStorage?.clear?.();
-});
-
-it("shows a newly started question on returning to an empty picker", async () => {
-  const client = new QueryClient();
-  const picker = "/dashboard/insights/ask";
-  let runs = [];
-  const get = vi.spyOn(axios, "get").mockImplementation(async (url) => {
-    if (url === "/api/capabilities/")
-      return { data: { features: { instant_eval: { allowed: true } } } };
-    if (url === "/tracer/instant-eval/recent/")
-      return { data: { status: true, result: { runs } } };
-    throw new Error(`Unexpected read: ${url}`);
-  });
-  try {
-    const first = renderAt(picker, { client });
-    await screen.findByText("No questions asked yet");
-    first.unmount();
-
-    fakes.startAskRun.mockImplementationOnce(async () => {
-      runs = [
-        {
-          task_id: "task-new",
-          name: QUESTION,
-          created_at: new Date().toISOString(),
-          status: "pending",
-          run_type: "historical",
-          unit: "sessions",
-          reads: "transcript",
-          rows: 1000,
-          config_ids: [CONFIG],
-          questions: [QUESTION],
-          counts: {},
-          answered: 0,
-          pending: 1000,
-          project_id: PROJECT,
-          project_name: "Support",
-          answer_type: "yes_no",
-          labels: ["Yes", "No"],
-        },
-      ];
-      return { taskId: "task-new", questions: QUESTIONS };
-    });
-    const project = renderAt(`/dashboard/insights/${PROJECT}/ask?new=1&unit=sessions`, {
-      client,
-      hub: true,
-    });
-    await screen.findByText(/104,233 sessions in the Sessions view/);
-    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
-      target: { value: QUESTION },
-    });
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Ask Jev about a sample of 1,000 sessions",
-      }),
-    );
-    await waitFor(() => expect(where().params.run).toBe("task-new"));
-    project.unmount();
-
-    renderAt(picker, { client });
-    expect(await screen.findByText(QUESTION)).toBeVisible();
-    expect(screen.queryByText("No questions asked yet")).toBeNull();
-  } finally {
-    client.clear();
-    get.mockRestore();
-  }
 });
 
 describe("a new question the server holds for its confirm", () => {

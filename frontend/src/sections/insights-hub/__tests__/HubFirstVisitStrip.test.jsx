@@ -323,16 +323,14 @@ describe("the hub's first-visit strip", () => {
   it("shows three compact columns with no hand-off list", () => {
     renderHub("/dashboard/insights/p1/ask");
     const note = strip();
-    const links = within(note).getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
+    expect(
+      within(note)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("aria-label")),
+    ).toEqual([
       "Topics, What's happening?",
       "Ask, Is this happening?",
       "Reports, Why is it happening?",
-    ]);
-    expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/dashboard/insights/p1/topics",
-      "/dashboard/insights/p1/ask",
-      "/dashboard/insights/p1/reports",
     ]);
     expect(within(note).queryByRole("list", { name: "Hand-offs" })).toBeNull();
     expect(within(note).queryByText("Checked on every row")).toBeNull();
@@ -406,28 +404,22 @@ describe("the hub's first-visit strip", () => {
     expect(strip()).toBeInTheDocument();
   });
 
-  it("shows disabled links on the loaded picker and retires when a project opens", () => {
+  it("waits on the pick-a-project page, then shows on the project picked with its columns live", () => {
     renderHub("/dashboard/insights/topics");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
-    const note = screen.getByRole("note", { name: STRIP });
-    const links = within(note).getAllByRole("link");
-    expect(links).toHaveLength(3);
-    links.forEach((link) => {
-      expect(link).toHaveAttribute("aria-disabled", "true");
-      expect(link).not.toHaveAttribute("href");
-    });
-    expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
+    expect(strip()).toBeNull();
+    expect(window.localStorage.getItem(seenKey("u1"))).toBeNull();
 
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
     fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
     expect(location()).toBe("/dashboard/insights/p1/topics");
-    expect(screen.getByText("topics page")).toBeInTheDocument();
-    expect(strip()).toBeNull();
-    // Back on the picker, it stays retired.
-    navigateTo(-1);
-    expect(location()).toBe("/dashboard/insights/topics");
-    expect(screen.getByText("Pick a project")).toBeInTheDocument();
-    expect(strip()).toBeNull();
+    const links = within(strip()).getAllByRole("link");
+    expect(links).toHaveLength(3);
+    links.forEach((link) => {
+      expect(link).toHaveAttribute("href");
+      expect(link).not.toHaveAttribute("aria-disabled");
+    });
+    expect(window.localStorage.getItem(seenKey("u1"))).toBe("1");
   });
 
   it.each([

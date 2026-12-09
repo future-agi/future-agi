@@ -1,11 +1,10 @@
 import { useMemo } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   fetchRun,
   useInsightsConfig,
   useInsightsRun,
 } from "src/sections/projects/Insights/insightsApi";
-import { errorStatus } from "src/sections/projects/requestErrors";
 import { useTopicsExploreEnabled } from "../topicsExploreFlag";
 import { measureFor } from "./measures";
 import { outcomesFromCounts } from "./topicsFromUnits";
@@ -19,7 +18,7 @@ const time = (value) => Date.parse(value ?? "") || 0;
 // detail sends them.
 export const RUN_LIST_LIMIT = 50;
 
-// Maximum run details per history batch, including the starting run.
+// Run reads a walk back through older runs may take before it gives up.
 export const HISTORY_READS = 20;
 
 /**
@@ -53,41 +52,30 @@ function runBefore(detail) {
   return id;
 }
 
-// Resume at the next detail, or refresh the completed run already found.
-async function readHistoryBatch(run, signal, cached) {
-  let id = cached?.nextId ?? cached?.previous?.id ?? run.previous_run_id;
-  if (id === undefined) id = run.id;
-  let sourceId = cached?.sourceId ?? run.id;
-  for (let reads = 0; id && reads < HISTORY_READS; reads += 1) {
-    signal.throwIfAborted();
-    let detail;
-    try {
-      // eslint-disable-next-line no-await-in-loop
-      detail = await fetchRun(id, signal);
-    } catch (error) {
-      // On Retry, ask the run that supplied this link for its current one.
-      if (id !== run.id && errorStatus(error) === 404) {
-        return { nextId: sourceId };
-      }
-      throw error;
-    }
-    if (id !== run.id && detail?.status === "completed") {
-      return { previous: detail, sourceId };
-    }
-    sourceId = id;
-    id = runBefore(detail);
+/**
+ * The report's last completed run before `run`, walking back one run detail
+ * at a time. Null at the report's first run; after HISTORY_READS reads it
+ * fails rather than answer that there is none.
+ */
+export async function findPreviousCompleted(run, signal) {
+  let id =
+    run.previous_run_id === undefined
+      ? runBefore(await fetchRun(run.id, signal))
+      : run.previous_run_id;
+  for (let reads = 0; id; reads += 1) {
+    if (reads === HISTORY_READS) throw new Error(UNREADABLE);
+    // eslint-disable-next-line no-await-in-loop
+    const older = await fetchRun(id, signal);
+    if (older?.status === "completed") return older;
+    id = runBefore(older);
   }
-  return id ? { nextId: id, sourceId } : { previous: null };
+  return null;
 }
 
-const readUnavailable = (query) =>
-  query.isError || [401, 403, 404].includes(errorStatus(query.failureReason));
-
-export const previousCompletedKey = (runId, previousRunId) => [
+export const previousCompletedKey = (runId) => [
   "insights",
   "previous-completed",
   runId,
-  { previousRunId },
 ];
 
 /**
@@ -250,30 +238,21 @@ export function usePreviousReport(config, run, { enabled = true } = {}) {
   const fromList = on && !recordedId;
   const configId = config?.id ?? run?.config_id ?? null;
   const detail = useInsightsConfig(fromList ? configId : null);
-  const configUnavailable = fromList && readUnavailable(detail);
   const listed = useMemo(
     () =>
-      fromList && !configUnavailable && detail.data
-        ? previousCompletedRun(detail.data, run)
-        : null,
-    [fromList, configUnavailable, detail.data, run],
+      fromList && detail.data ? previousCompletedRun(detail.data, run) : null,
+    [fromList, detail.data, run],
   );
   const walking = fromList && listed === undefined;
-  const client = useQueryClient();
   const history = useQuery({
-    queryKey: walking
-      ? previousCompletedKey(run.id, run.previous_run_id)
-      : previousCompletedKey(null),
-    queryFn: ({ queryKey, signal }) =>
-      readHistoryBatch(run, signal, client.getQueryData(queryKey)),
+    queryKey: previousCompletedKey(run?.id ?? null),
+    queryFn: ({ signal }) => findPreviousCompleted(run, signal),
     enabled: walking,
-    retry: false,
-    // An unfinished batch waits for an explicit retry.
-    staleTime: (query) => (query.state.data?.nextId ? Infinity : 60_000),
+    staleTime: 60_000,
     meta: { errorHandled: true },
   });
   // The walk has read the run already.
-  const walked = (walking && history.data?.previous) || null;
+  const walked = (walking && history.data) || null;
   const previousId = (on && (recordedId ?? listed?.id ?? walked?.id)) || null;
   const previousQuery = useInsightsRun(walked ? null : previousId);
   const data = walked ?? previousQuery.data;
@@ -291,30 +270,23 @@ export function usePreviousReport(config, run, { enabled = true } = {}) {
   // A retry reads again only the step that failed or found nothing, never a
   // read that is held back.
   let retry = null;
-  if (fromList && configId && listed === null) {
+  if (fromList && configId && (detail.isError || listed === null)) {
     retry = detail;
   } else if (walking) {
     retry = history;
   } else if (previousId) {
     retry = previousQuery;
   }
-  const unfinished = walking && Boolean(history.data?.nextId);
-  const isError = Boolean(
-    configUnavailable ||
-      (walking && history.isError) ||
-      (unfinished && !history.isFetching) ||
-      (previousId && !walked && readUnavailable(previousQuery)),
-  );
   return {
-    previous: isError ? null : previous,
-    baseline: isError ? null : baseline,
+    previous,
+    baseline,
     isLoading:
+      on && (detail.isLoading || history.isLoading || previousQuery.isLoading),
+    isError:
       on &&
-      (detail.isLoading ||
-        history.isLoading ||
-        (unfinished && history.isFetching) ||
-        previousQuery.isLoading),
-    isError,
+      ((fromList && detail.isError) ||
+        (walking && history.isError) ||
+        (!walked && previousQuery.isError)),
     refetch: () => (retry ? retry.refetch() : Promise.resolve()),
   };
 }

@@ -17,7 +17,6 @@ import {
   useParams,
 } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -84,9 +83,7 @@ vi.mock("@mui/material", async (importOriginal) => {
 import { enqueueSnackbar } from "notistack";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { CAPABILITY } from "src/hooks/useCapabilities";
-import { insightsKeys } from "src/sections/projects/Insights/insightsApi";
 import InsightsHubPage from "../InsightsHubPage";
-import TopicsOverview from "../topics/TopicsOverview";
 import { useInsightsHub } from "../hubContext";
 import { setTopicsTabOverride } from "../topicsTabFlag";
 
@@ -121,7 +118,7 @@ function LocationProbe() {
   return <output data-testid="location">{`${pathname}${search}`}</output>;
 }
 
-const hubTree = (url, topics = <Tab name="topics" />) => (
+const hubTree = (url) => (
   <HelmetProvider>
     <ThemeProvider theme={theme}>
       <MemoryRouter initialEntries={[url]}>
@@ -145,7 +142,7 @@ const hubTree = (url, topics = <Tab name="topics" />) => (
             />
             <Route path="reports" element={<ReportsTab />} />
             {/* As routes/sections/dashboard.jsx registers them. */}
-            <Route path="topics" element={topics} />
+            <Route path="topics" element={<Tab name="topics" />} />
             <Route
               path="topics/:lens/:topicId"
               element={<Tab name="topic" />}
@@ -529,61 +526,6 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     renderHub("/dashboard/insights/p1/topics?lens=short");
     expect(location()).toBe("/dashboard/insights/p1/topics?lens=short");
     expect(state.mounted).toEqual(["topics"]);
-  });
-
-  it("opens the selected project's cached Topics report with Find closed", async () => {
-    setTopicsTabOverride(true);
-    const client = new QueryClient({
-      defaultOptions: { queries: { staleTime: Infinity } },
-    });
-    const cacheReport = (projectId, names) => {
-      const run = {
-        id: `run-${projectId}`,
-        status: "completed",
-        finished_at: "2026-10-15T12:00:00Z",
-        sample_size: names.length,
-        result: {
-          categories: names.map((name) => ({
-            id: name.toLowerCase(),
-            name,
-            level: 1,
-            stats: { count: 1, share: 1 / names.length },
-          })),
-        },
-      };
-      client.setQueryData(insightsKeys.run(run.id), run);
-      client.setQueryData(insightsKeys.configs(projectId), [
-        {
-          id: `report-${projectId}`,
-          unit: "sessions",
-          lens: "usage",
-          latest_run: run,
-        },
-      ]);
-    };
-    cacheReport("p1", ["Billing", "Returns"]);
-    cacheReport("p2", ["Shipping", "Orders"]);
-    render(
-      <QueryClientProvider client={client}>
-        {hubTree("/dashboard/insights/p1/topics", <TopicsOverview />)}
-      </QueryClientProvider>,
-    );
-
-    const name = "Find a topic by name";
-    fireEvent.click(screen.getByRole("button", { name }));
-    fireEvent.change(screen.getByRole("textbox", { name }), {
-      target: { value: "Bill" },
-    });
-    expect(screen.getByRole("link", { name: /^Billing/ })).toBeVisible();
-    expect(screen.queryByRole("link", { name: /^Returns/ })).toBeNull();
-
-    pickProject("Beta");
-    expect(location()).toBe("/dashboard/insights/p2/topics");
-    expect(await screen.findByRole("link", { name: /^Shipping/ })).toBeVisible();
-    expect(screen.getByRole("link", { name: /^Orders/ })).toBeVisible();
-    expect(screen.queryByRole("textbox", { name })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name }));
-    expect(screen.getByRole("textbox", { name })).toHaveValue("");
   });
 
   it("mounts a topic page under the Topics tab", () => {

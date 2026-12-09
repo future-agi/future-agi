@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
@@ -221,23 +221,13 @@ LensLabel.propTypes = {
   count: PropTypes.number,
 };
 
-function ProjectTopicsOverview({ observeId }) {
+export default function TopicsOverview() {
+  const { observeId } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [finding, setFinding] = useState(false);
-  const [localQuery, setQuery] = useState("");
-  const linkedQuery = searchParams.get("q");
-  const q = linkedQuery ?? localQuery;
-
-  // Older links supply the initial filter; subsequent edits stay on the page.
-  useEffect(() => {
-    if (linkedQuery === null) return;
-    setQuery(linkedQuery);
-    const next = new URLSearchParams(searchParams);
-    next.delete("q");
-    setSearchParams(next, { replace: true });
-  }, [linkedQuery, searchParams, setSearchParams]);
-
+  // The Find text; kept across lens switches.
+  const [q, setQuery] = useState("");
   const projects = useObserveProjectList();
   const preview = searchParams.get("state");
   const { sources } = useTopicSources(observeId);
@@ -526,11 +516,4 @@ function ProjectTopicsOverview({ observeId }) {
       {body}
     </Box>
   );
-}
-
-ProjectTopicsOverview.propTypes = { observeId: PropTypes.string.isRequired };
-
-export default function TopicsOverview() {
-  const { observeId } = useParams();
-  return <ProjectTopicsOverview key={observeId} observeId={observeId} />;
 }

@@ -18,8 +18,8 @@ import {
 // The Ask pick page's "Recent questions": each project's latest questions,
 // so the page is useful before a project is picked. A row opens its run.
 
-// A wide card fits the question, project, answer and age on one line.
-const WIDE_CARD = "@container (min-width: 640px)";
+// Question, project, answer, age. The last two are fixed so they line up
+// from row to row.
 const COLUMNS = "minmax(0, 1fr) auto 160px 96px";
 const NUMBER = { fontVariantNumeric: "tabular-nums" };
 
@@ -33,9 +33,7 @@ function RecentRow({ run }) {
       sx={{
         width: "100%",
         display: "grid",
-        gridTemplateColumns: "minmax(0, 1fr) auto auto",
-        py: 1,
-        [WIDE_CARD]: { gridTemplateColumns: COLUMNS, py: 0 },
+        gridTemplateColumns: COLUMNS,
         alignItems: "center",
         gap: 1.5,
         minHeight: 40,
@@ -57,12 +55,7 @@ function RecentRow({ run }) {
         component="span"
         noWrap
         title={question}
-        sx={{
-          display: "block",
-          fontWeight: 500,
-          gridColumn: "1 / -1",
-          [WIDE_CARD]: { gridColumn: "auto" },
-        }}
+        sx={{ display: "block", fontWeight: 500 }}
       >
         {question}
       </Typography>
@@ -71,11 +64,7 @@ function RecentRow({ run }) {
         variant="outlined"
         label={run.projectName}
         title={run.projectName}
-        sx={{
-          justifySelf: "start",
-          maxWidth: "100%",
-          [WIDE_CARD]: { maxWidth: 160 },
-        }}
+        sx={{ maxWidth: 160 }}
       />
       <Typography
         variant="s1"
@@ -222,7 +211,6 @@ export default function RecentQuestions() {
       aria-labelledby={titleId}
       sx={{
         mt: 3,
-        containerType: "inline-size",
         border: "1px solid",
         borderColor: "divider",
         borderRadius: 1,
