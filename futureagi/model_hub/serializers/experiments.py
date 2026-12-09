@@ -725,12 +725,13 @@ class ExperimentPromptConfigOutputSerializer(serializers.ModelSerializer):
 
             if not provider:
                 try:
-                    # Use context if available, otherwise fall back to FK chain
+                    # Use context if available, otherwise the experiment's own
+                    # organization (its dataset's), not its creator's legacy
+                    # User.organization FK, which can name another one.
                     organization_id = self.context.get("organization_id")
                     if not organization_id:
-                        organization_id = (
-                            instance.experiment_dataset.experiment.user.organization.id
-                        )
+                        experiment = instance.experiment_dataset.experiment
+                        organization_id = experiment.dataset.organization_id
 
                     model_manager = LiteLLMModelManager(
                         model_name=model_name,

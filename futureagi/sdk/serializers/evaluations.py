@@ -19,18 +19,22 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         model_name = data.get("model_name")
         inputs = data.get("inputs")
 
-        # Get user and workspace from context
+        # Get organization and workspace from context: the ones authentication
+        # resolved. Both callers (StandaloneEvalView_v2 and
+        # ConfigureEvaluationsView) authenticate only with APIKeyAuthentication,
+        # which sets request.organization on every request it lets through
+        # outside /accounts/. The legacy User.organization FK is not read: it
+        # can name an organization the user does not work in.
         request = self.context.get("request")
-        user = request.user if request else None
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            raise serializers.ValidationError("No organization for this request.")
         workspace = getattr(request, "workspace", None)
 
         # A caller that already resolved the template (new-eval) passes it in
         # the context so both use the same row and organization scope.
         eval_template = self.context.get("eval_template")
         if eval_template is None:
-            # Same organization order as the SDK views: the membership-checked
-            # request organization first, then the user's own.
-            organization = getattr(request, "organization", None) or user.organization
             try:
                 eval_template = EvalTemplate.no_workspace_objects.get(
                     Q(name=eval_templates)

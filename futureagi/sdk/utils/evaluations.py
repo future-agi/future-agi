@@ -88,6 +88,22 @@ def _mark_log_row_error(api_call_log_row, reason):
             logger.exception("Standalone Eval | Could not save ERROR status")
 
 
+def _evaluation_organization(user, organization=None):
+    """The organization an evaluation reads, runs and is billed in.
+
+    The one the caller passes (the Temporal activity passes the stored
+    evaluation's), else the one authentication resolved for this request:
+    the SDK views that call in here authenticate only with
+    APIKeyAuthentication, which sets it for every request it lets through
+    outside /accounts/. The legacy ``User.organization`` FK, which can name an
+    organization the user does not work in, is left only for a caller with
+    neither, which no production path is.
+    """
+    from tfc.middleware.workspace_context import get_current_organization
+
+    return organization or get_current_organization() or user.organization
+
+
 def _log_and_deduct_cost_for_standalone_eval(
     user,
     eval_template,
@@ -100,8 +116,6 @@ def _log_and_deduct_cost_for_standalone_eval(
     *,
     organization=None,
 ):
-    if organization is None:
-        organization = getattr(user, "organization", None)
     log_config = {
         "reference_id": str(user.id),
         "is_futureagi_eval": is_futureagi_eval,
@@ -123,6 +137,7 @@ def _log_and_deduct_cost_for_standalone_eval(
     except ImportError:
         check_usage = None
 
+    organization = _evaluation_organization(user, organization)
     if check_usage is not None:
         usage_check = check_usage(str(organization.id), api_call_type)
         if not usage_check.allowed:
@@ -231,8 +246,7 @@ def _run_eval(
     from model_hub.services.eval_template_as_of import template_as_of_version
     from tfc.constants.api_calls import APICallTypeChoices
 
-    if organization is None:
-        organization = getattr(user, "organization", None)
+    organization = _evaluation_organization(user, organization)
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
             eval_template, organization=organization
@@ -769,9 +783,11 @@ def _run_protect(
         from model_hub.services.eval_template_as_of import template_as_of_version
 
         eval_template = EvalTemplate.no_workspace_objects.get(eval_id=eval_id)
+        # One organization resolves the version, runs and bills the check.
+        organization = _evaluation_organization(user)
         if build_from_version_enabled():
             resolved_version = eval_instance_module.resolve_version(
-                eval_template, organization=getattr(user, "organization", None)
+                eval_template, organization=organization
             )
             eval_template = template_as_of_version(eval_template, resolved_version)
 
@@ -791,6 +807,7 @@ def _run_protect(
             protect_inputs,
             model="protect_flash" if protect_flash else "protect",
             workspace=workspace,
+            organization=organization,
         )
 
         try:
@@ -803,7 +820,7 @@ def _run_protect(
                     # SDK v1 is also the gateway's runtime guardrail API.
                     # Preserve its verdict defaults, not evaluation errors.
                     protect_runtime=True,
-                    organization_id=str(user.organization.id),
+                    organization_id=str(organization.id),
                     workspace_id=str(workspace.id) if workspace else None,
                 )
             )
@@ -899,7 +916,7 @@ def _run_protect(
                 if emit is not None and UsageEvent is not None:
                     emit(
                         UsageEvent(
-                            org_id=str(user.organization.id),
+                            org_id=str(organization.id),
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),

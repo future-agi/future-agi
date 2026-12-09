@@ -22,6 +22,7 @@ from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS,
+    ExactRefreshBusy,
     activate_exact_refresh,
     exact_payload_is_complete,
     finish_exact_refresh,
@@ -340,9 +341,17 @@ def refresh_exact_aggregation_snapshot(
     identity: dict[str, Any],
     refresh_token: str,
 ) -> None:
-    """Compute then atomically publish one exact snapshot."""
+    """Compute then atomically publish one exact snapshot.
+
+    ``ExactRefreshBusy`` (another read holds this read's single-flight slot)
+    publishes nothing and records no failed state: the claim is released as
+    a deferred admission is (``read_or_schedule_exact_snapshot``), so a cold
+    chart stays pending, a cached one stays served, and the next poll
+    schedules the refresh again.
+    """
 
     succeeded = False
+    busy = False
     deferred = False
     renewal_stop: Event | None = None
     renewal_thread: Thread | None = None
@@ -384,6 +393,12 @@ def refresh_exact_aggregation_snapshot(
             refresh_token,
         )
         succeeded = published is not None
+    except ExactRefreshBusy:
+        busy = True
+        logger.info(
+            "exact_aggregation_background_refresh_busy",
+            namespace=namespace,
+        )
     except Exception as exc:
         # Never log identity values, SQL, or database diagnostics at this
         # boundary. The refresh state is intentionally only running/failed.
@@ -410,11 +425,13 @@ def refresh_exact_aggregation_snapshot(
                     namespace=namespace,
                     error_type=type(exc).__name__,
                 )
+        # A busy read is released like a deferred admission: no failed state,
+        # nothing published, so the next poll can schedule it again.
         finish_exact_refresh(
             namespace,
             identity,
             refresh_token,
-            succeeded=succeeded or deferred,
+            succeeded=succeeded or busy or deferred,
         )
 
 

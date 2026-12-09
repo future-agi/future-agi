@@ -330,6 +330,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/annotation-queues/{id}/hard-delete/": ["post"],
       "/model-hub/annotation-queues/{id}/progress/": ["get"],
       "/model-hub/annotation-queues/{id}/remove-label/": ["post"],
+      "/model-hub/annotation-queues/{id}/remove-member/": ["post"],
       "/model-hub/annotation-queues/{id}/restore/": ["post"],
       "/model-hub/annotation-queues/{id}/update-status/": ["post"],
       "/model-hub/annotation-queues/{queue_id}/automation-rules/": [
@@ -1265,6 +1266,18 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["get"],
       "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": [
+        "get",
+      ],
+      "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/imported/": [
+        "get",
+      ],
       "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
       "/simulate/api/harness-environments/{id}/files/": ["post"],
       "/simulate/api/harness-environments/{id}/files/role/": ["post"],
@@ -1309,6 +1322,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["get"],
       "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/secrets/compare/": ["post"],
       "/simulate/api/harness-environments/{id}/sources/": ["get"],
       "/simulate/api/harness-environments/{id}/sources/capabilities/": ["get"],
       "/simulate/api/harness-environments/{id}/sources/imports/accept/": [
@@ -1353,6 +1367,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-image-worlds/{id}/publish/": ["post"],
       "/simulate/api/harness-image-worlds/{id}/review/": ["post"],
       "/simulate/api/harness-jobs/": ["get", "post"],
+      "/simulate/api/harness-jobs/bundles/": ["post"],
       "/simulate/api/harness-jobs/health/": ["get"],
       "/simulate/api/harness-jobs/preflight/": ["post"],
       "/simulate/api/harness-jobs/secret-files/": ["post"],
@@ -1550,6 +1565,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
       "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
       "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
+      "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": [
+        "get",
+      ],
       "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": [
         "get",
       ],
@@ -1838,6 +1856,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/users/get_code_example/": ["get"],
       "/tracer/v1/health": ["get"],
       "/tracer/why/change-points/": ["post"],
+      "/tracer/why/compare/": ["post"],
       "/tracer/why/events/": ["get"],
       "/tracer/why/series/": ["post"],
     },
@@ -2216,6 +2235,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/annotation-queues/{id}/hard-delete/": ["post"],
   "/model-hub/annotation-queues/{id}/progress/": ["get"],
   "/model-hub/annotation-queues/{id}/remove-label/": ["post"],
+  "/model-hub/annotation-queues/{id}/remove-member/": ["post"],
   "/model-hub/annotation-queues/{id}/restore/": ["post"],
   "/model-hub/annotation-queues/{id}/update-status/": ["post"],
   "/model-hub/annotation-queues/{queue_id}/automation-rules/": ["get", "post"],
@@ -3095,6 +3115,17 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["get"],
   "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/": [
+    "get",
+  ],
+  "/simulate/api/harness-environments/{id}/evidence-sources/error-feed/situations/":
+    ["get"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/failing-cases/": [
+    "get",
+  ],
+  "/simulate/api/harness-environments/{id}/evidence-sources/imported/": ["get"],
   "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
   "/simulate/api/harness-environments/{id}/files/": ["post"],
   "/simulate/api/harness-environments/{id}/files/role/": ["post"],
@@ -3128,6 +3159,7 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["get"],
   "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/secrets/compare/": ["post"],
   "/simulate/api/harness-environments/{id}/sources/": ["get"],
   "/simulate/api/harness-environments/{id}/sources/capabilities/": ["get"],
   "/simulate/api/harness-environments/{id}/sources/imports/accept/": ["post"],
@@ -3166,6 +3198,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-image-worlds/{id}/publish/": ["post"],
   "/simulate/api/harness-image-worlds/{id}/review/": ["post"],
   "/simulate/api/harness-jobs/": ["get", "post"],
+  "/simulate/api/harness-jobs/bundles/": ["post"],
   "/simulate/api/harness-jobs/health/": ["get"],
   "/simulate/api/harness-jobs/preflight/": ["post"],
   "/simulate/api/harness-jobs/secret-files/": ["post"],
@@ -3355,6 +3388,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/v3/test-executions/{test_execution_id}/analytics/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/": ["get", "post"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/check/": ["post"],
+  "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/": ["get"],
   "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/": [
     "post",
@@ -3637,6 +3671,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/users/get_code_example/": ["get"],
   "/tracer/v1/health": ["get"],
   "/tracer/why/change-points/": ["post"],
+  "/tracer/why/compare/": ["post"],
   "/tracer/why/events/": ["get"],
   "/tracer/why/series/": ["post"],
   "/usage/admin/custom-plan/": ["get", "post", "put"],

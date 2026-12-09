@@ -233,6 +233,15 @@ BASE_RED_LABEL = "base-red"
 BRANCH_PREFIX = devflow_approval.TRAIN_BRANCH_PREFIX
 # This workflow; a live run dispatches it on dev to ask for a rollup approval.
 WORKFLOW_FILE = "devflow-train.yml"
+# A pull request the train sends to the queue alone meets no rollup, and merge
+# groups run without the private package. An ordinary pull request's Backend
+# CI run can leave out the Metrics legs (ci_scope.py METRICS_INPUTS), so
+# Live.solo first needs a green run of this workflow on the head with them.
+# The ci:full label re-runs it with the full suite (backend-ci-full-label.yml).
+# Nothing reads the label to admit a pull request.
+BACKEND_CI_FILE = "backend-ci.yml"
+CI_FULL_LABEL = "ci:full"
+METRICS_SHARD = re.compile(r"metrics shard \d+")
 CHECKS_NOT_GREEN = "checks not green: "
 # statusCheckRollup.state of every check and status on a head, required or not.
 ROLLUP_PENDING = ("PENDING", "EXPECTED")
@@ -326,8 +335,11 @@ CHECK_CACHE_SECONDS = 900
 RATE_FLOOR = 200
 # A long loop reads the policy files and required checks on dev again.
 CONFIG_SECONDS = 600
-# Consecutive failed ticks before a live loop stops with the error.
+# Failed ticks that are not transient (transient_error), since the last
+# good tick, before a live loop stops with the error. A transient failure
+# never counts: the loop waits up to TRANSIENT_WAIT_SECONDS and ticks again.
 MAX_FAILED_TICKS = 3
+TRANSIENT_WAIT_SECONDS = 600
 # How long a re-run red rollup waits for its required checks to report again
 # before the old failure counts (red_signal). Well above the slowest
 # required workflow's run (50 to 80 min for a full suite).
@@ -361,6 +373,8 @@ STALE_RUN_STATES = ("queued", "in_progress", "waiting", "pending", "requested")
 # Pages of 100 unfinished runs read per status: a 16-wide queue keeps 200 or
 # more live merge_group runs, newest first, ahead of the stale ones.
 STALE_RUN_PAGES = 5
+# Pages of 100 comments read for a pull request with more than 50.
+OLD_COMMENT_PAGES = 3
 # Pages of the fresh queue read; more entries than this reads as unknown.
 QUEUE_OID_PAGES = 5
 
@@ -807,6 +821,61 @@ def required_runs(contexts: list, required: list) -> list | None:
     return runs
 
 
+def solo_sends(node: dict, train_login: str | None) -> int:
+    """How many times the train sent this head to the queue alone."""
+    head, count = node.get("headRefOid"), 0
+    for comment in (node.get("comments") or {}).get("nodes", []):
+        if by_train(comment, train_login):
+            count += sum(
+                1 for found in SOLO_MARKER.finditer(comment.get("body") or "")
+                if int(found.group(1)) == node["number"] and found.group(2) == head
+            )
+    return count
+
+
+def last_queue_event(node: dict) -> tuple | None:
+    events = [e for e in (node.get("timelineItems") or {}).get("nodes", [])
+              if e.get("__typename") in ("AddedToMergeQueueEvent", "RemovedFromMergeQueueEvent")]
+    if not events:
+        return None
+    e = events[-1]
+    return (e["__typename"], e.get("reason"), e.get("createdAt"), (e.get("actor") or {}).get("__typename"))
+
+
+# A head the train sent alone that left the queue without landing is sent
+# again (solo_retry) at most SOLO_TRIES times in all, SOLO_RESEND_MINUTES
+# after its removal. A queue red of its own checks gets train:red instead.
+SOLO_TRIES = 3
+SOLO_RESEND_MINUTES = 10
+SOLO_SENT = "sent to the queue alone on this head; a person takes it from here"
+SOLO_RED_PENDING = "sent alone, removed red from the queue: its queue logs decide"
+SOLO_RED_UNREAD = "sent alone, removed red from the queue; its queue runs were not found: a person decides"
+
+
+def solo_retry(m: dict, now: float | None = None) -> tuple | None:
+    """("resend" | "wait" | "classify", why) for a head the train sent alone
+    that is out of the queue, not merged and has auto-merge off; None when
+    it stays with a person. A wipe (an entry with no removal, 8 Dec 2026),
+    a removal by anyone, a conflict or a timeout: sent again. A failed-checks
+    removal: classify its merge-group logs first (tick, solo_red)."""
+    if m["solo_sha"] != m["head_sha"] or m["in_queue"] or m["auto_merge"]:
+        return None
+    if m["solo_sends"] >= SOLO_TRIES:
+        return None
+    last = m.get("queue_last")
+    if last is None:
+        return None
+    kind, reason, at, _ = last
+    if kind == "AddedToMergeQueueEvent":
+        return ("resend", "it left the queue with no removal event (the queue was wiped)")
+    since = iso_seconds(at)
+    if since is not None and (now or time.time()) - since < SOLO_RESEND_MINUTES * 60:
+        return ("wait", f"removed from the queue ({reason}): sent again {SOLO_RESEND_MINUTES} min after")
+    if removal_kind(reason) == "red":
+        return ("classify", reason)
+    return ("resend", f"removed from the queue ({reason})")
+
+
 def member_view(node: dict, required: list, train_login: str | None = None) -> dict:
     """The fields the train judges, from one GraphQL pull request node."""
     head = node["headRefOid"]
@@ -844,6 +913,8 @@ def member_view(node: dict, required: list, train_login: str | None = None) -> d
             reviews, author, assigned_reviewer(node), node.get("_permissions") or {}
         ),
         "checks": check_states(head_contexts(node), required),
+        # attach_checks read them (needs_checks); else they read as missing.
+        "checks_read": "_check_runs" in node,
         "checks_done_at": checks_done_at(head_contexts(node), required),
         "rollup_state": rollup_state(node),
         # Both sides of a rename (GitHub.attach_rename_sources).
@@ -859,6 +930,10 @@ def member_view(node: dict, required: list, train_login: str | None = None) -> d
         "clash_sha": clash[0] if clash else None,
         # The head the train last took out of the merge queue (adoptable).
         "adopted_sha": adopted[0] if adopted else None,
+        # The train's solo markers on this head (solo_retry bounds re-sends),
+        # and the newest queue event: (type, reason, createdAt, actor type).
+        "solo_sends": solo_sends(node, train_login),
+        "queue_last": last_queue_event(node),
     }
 
 
@@ -922,7 +997,14 @@ def exclusion(
     if bad:
         return CHECKS_NOT_GREEN + ", ".join(f"{k}={v}" for k, v in sorted(bad.items()))
     if m["solo_sha"] == m["head_sha"]:
-        return "sent to the queue alone on this head; a person takes it from here"
+        retry = solo_retry(m)
+        if retry is None:
+            return SOLO_SENT
+        if retry[0] == "wait":
+            return retry[1]
+        if retry[0] == "classify":
+            return SOLO_RED_PENDING
+        # "resend": the rules below send it alone again (or let it ride).
     owned_by_release = next((f for f in m["files"] if f in RELEASE_PLEASE_FILES), None)
     if owned_by_release:
         return (
@@ -1005,7 +1087,7 @@ def needs_checks(node: dict, required: list, cfg: Config, adopt: bool = False) -
     if adopt and m["adopted_sha"] == m["head_sha"]:
         return False
     reason = exclusion(m, cfg, {}, adopt=adopt)
-    return reason is None or (not adopt and isinstance(reason, Alone))
+    return reason is None or (not adopt and (isinstance(reason, Alone) or reason == SOLO_RED_PENDING))
 
 
 def adopt_conflicted(data: dict, number: int, head: str | None, dev_sha: str | None) -> bool:
@@ -1143,7 +1225,7 @@ def plan_batches(
 # --- The rollup manifest -----------------------------------------------------
 
 
-def new_manifest(base_sha: str, members: list, parent: str | None = None) -> dict:
+def new_manifest(base_sha: str, members: list, parent: str | None = None, infra_tries: int = 0) -> dict:
     ident = (
         time.strftime("%Y%m%d%H%M%S", time.gmtime())
         + "-"
@@ -1159,7 +1241,14 @@ def new_manifest(base_sha: str, members: list, parent: str | None = None) -> dic
         # queue red; then the rollup splits.
         "retries": 0,
         "requeues": 0,
+        # Infra retries and requeues its split ancestors spent (on_red): a
+        # deterministic infra red (a hanging test that times out) is not
+        # tried INFRA_TRIES times again at every bisection level.
+        "infra_tries": infra_tries,
         "removals_seen": 0,
+        # createdAt of the newest queue removal the train acted on: a count
+        # of removals stalls once timelineItems(last: 20) is full.
+        "removal_seen_at": "",
         "members": [
             {
                 "pr": m["number"],
@@ -1327,6 +1416,18 @@ def classify_failure(logs: list, signatures: list) -> str:
     return "infra"
 
 
+# Pages of 100 merge_group runs failed_runs reads back to find a pull
+# request's queue runs: a solo's red is read SOLO_RESEND_MINUTES or more after
+# its removal; the queue's newest 500 covered 4 h on 9 Dec 2026.
+QUEUE_RUN_PAGES = 5
+# Retries (own checks) or requeues (queue) of an infra red before on_red
+# rebuilds the rollup instead.
+INFRA_TRIES = 3
+# Run conclusions a retry re-runs (Live.retry: rerun-failed-jobs re-runs the
+# failed and the cancelled jobs). startup_failure ran nothing to re-run.
+RETRYABLE_RUN = ("failure", "timed_out", "cancelled")
+
+
 def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
     """Try the same head once, then split; a red single member leaves.
 
@@ -1338,6 +1439,25 @@ def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
     halves are rollups of any size: the minimum batch is for new batches, and
     bisection must reach the red member, never send it to the queue."""
     members = manifest["members"]
+    if failure == "infra":
+        # Infra (every failed job matches an infra signature, or a run was
+        # cancelled or timed out) says nothing about a member: try the head
+        # again, then rebuild it on a new head with nothing blamed. Never a
+        # split or a train:red on infra.
+        # INFRA_TRIES in all for the rollup and its split ancestors.
+        count = "requeues" if signal == "queue" else "retries"
+        spent = manifest.get("infra_tries", 0) + manifest.get(count, 0)
+        if spent < INFRA_TRIES:
+            return {"action": "requeue"} if signal == "queue" else {"action": "retry", "failure": failure}
+        if len(members) == 1:
+            # Bounded: a person looks. train:hold, never train:red.
+            return {"action": "park", "pr": members[0]["pr"],
+                    "why": f"red on infra {INFRA_TRIES} times, counting the rollups it was split from"}
+        # Bisection still ends: halves of any size, nothing blamed yet. Each
+        # half keeps one infra try of its own: a runner flake on a green
+        # member is retried, never parked at once (B7), and a deterministic
+        # hang costs one retry per level, not INFRA_TRIES.
+        return {"action": "split", "halves": halves(members), "infra_tries": min(spent, INFRA_TRIES - 1)}
     if signal == "queue" and manifest.get("requeues", 0) < 1:
         return {"action": "requeue"}
     if signal == "checks" and failure != "test" and manifest.get("retries", 0) < 1:
@@ -1348,11 +1468,61 @@ def on_red(manifest: dict, failure: str, signal: str = "checks") -> dict:
             "pr": members[0]["pr"],
             "sha": members[0]["head_sha"],
         }
+    return {"action": "split", "halves": halves(members)}
+
+
+def halves(members: list) -> list:
     mid = (len(members) + 1) // 2
-    return {
-        "action": "split",
-        "halves": [[m["pr"] for m in members[:mid]], [m["pr"] for m in members[mid:]]],
-    }
+    return [[m["pr"] for m in members[:mid]], [m["pr"] for m in members[mid:]]]
+
+
+# A rollup with a required check missing and every workflow run on its head
+# finished this long ago is rebuilt (GitHub.stalled_checks): the check will
+# never come. Long enough for a run GitHub is slow to create.
+STALL_MINUTES = 30
+
+
+def stalled_candidate(rollup: dict) -> bool:
+    """A required check is missing and none is still running: only then are
+    the head's runs read (one call), to see whether any can still report."""
+    states = set(rollup["checks"].values())
+    return "missing" in states and "pending" not in states
+
+
+def stalled(runs: list, now: float, since: float | None = None) -> str | None:
+    """Why the head's missing required check never comes, or None: every run
+    on the head finished, and over STALL_MINUTES passed since the last
+    required check finished (`since`) or a run ended startup_failure (it
+    makes no check run). With neither, since the head's first run started
+    (about its push). Not by every run's time: an edit to the rollup body
+    (ask_approval, every 30 min) starts runs of other workflows, so the
+    newest run never ages past STALL_MINUTES. No run at all is not stalled:
+    GitHub may not have created them yet."""
+    if not runs or any(r.get("status") != "completed" for r in runs):
+        return None
+    starts = [iso_seconds(r.get("updated_at")) or 0 for r in runs if r.get("conclusion") == "startup_failure"]
+    # A run with no created_at reads as now: never stalled on a missing time.
+    done = max([since or 0, *starts]) or min(iso_seconds(r.get("created_at")) or now for r in runs)
+    if now - done < STALL_MINUTES * 60:
+        return None
+    names = sorted({str(r.get("name")) for r in runs if r.get("conclusion") == "startup_failure"})
+    return (
+        f"a required check never reported ({', '.join(names) or 'no run made it'} "
+        f"{'ended startup_failure' if names else ''}); every run on the head ended {STALL_MINUTES}+ min ago"
+    )
+
+
+def new_removal(rollup: dict) -> bool:
+    """A queue removal the train has not acted on. By the newest removal's
+    time when the manifest records one: the count of removals is read from
+    timelineItems(last: 20), so once a rollup has 20 queue events (a wipe
+    adds an entry with no removal) a new removal pushes an old one out and
+    the count stays flat. A manifest from before this field, or a removal
+    with no time, compares counts."""
+    manifest, at = rollup["manifest"], rollup.get("last_removal_at")
+    if "removal_seen_at" in manifest and at:
+        return at > (manifest.get("removal_seen_at") or "")
+    return rollup["removals"] > manifest.get("removals_seen", 0)
 
 
 def red_signal(rollup: dict, now: float | None = None) -> str | None:
@@ -1369,12 +1539,14 @@ def red_signal(rollup: dict, now: float | None = None) -> str | None:
     if rollup["in_queue"]:
         return None
     manifest = rollup["manifest"]
-    if rollup["removals"] > manifest.get("removals_seen", 0):
+    if new_removal(rollup):
         if removal_kind(rollup["last_removal_reason"]) == "red":
             return "queue"
         return None
     states = set(rollup["checks"].values())
-    if "failure" not in states or states & {"pending", "missing"}:
+    # A missing check that can never come (stalled) does not hold a red.
+    waiting = {"pending"} if rollup.get("stalled") else {"pending", "missing"}
+    if "failure" not in states or states & waiting:
         return None
     retried = iso_seconds(manifest.get("retried_at"))
     if (
@@ -2083,7 +2255,7 @@ def rollup_action(
                 "why": f"in the queue with a red check that is not required: {manifest['nonrequired_red']}",
             }
         return {"action": "wait"}
-    if rollup["removals"] > manifest.get("removals_seen", 0):
+    if new_removal(rollup):
         kind = removal_kind(rollup["last_removal_reason"])
         if kind == "conflict":
             return {"action": "rebuild", "drop": []}
@@ -2095,6 +2267,12 @@ def rollup_action(
                 "drop": [],
                 "why": f"the queue removed it ({rollup['last_removal_reason']}), not a person",
             }
+    if rollup.get("stalled") and "failure" not in rollup["checks"].values():
+        # A required check that can never come (a startup_failure run makes
+        # no check run): red_signal would wait for it forever and the rollup
+        # would hold its slot. A new head starts every workflow again. With
+        # a red check too, that red is acted on below (red_signal).
+        return {"action": "rebuild", "drop": [], "why": rollup["stalled"]}
     signal = red_signal(rollup, now)
     held = manifest.get("held")
     if paused and (signal or held):
@@ -2203,6 +2381,8 @@ def rollup_view(node: dict, cfg: Config, required: list) -> dict | None:
         },
         "app_approved": bool(cfg.approver) and "bot:" + cfg.approver in approvals,
         "checks": check_states(head_contexts(node), required),
+        # attach_checks read them (needs_checks); else they read as missing.
+        "checks_read": "_check_runs" in node,
         "failed_at": failed_at(head_contexts(node), required),
         "rollup_state": rollup_state(node),
         "removals": len(removals),
@@ -2213,6 +2393,7 @@ def rollup_view(node: dict, cfg: Config, required: list) -> dict | None:
         and bool(events)
         and events[-1].get("__typename") == "AddedToMergeQueueEvent",
         "last_removal_reason": removals[-1].get("reason") if removals else None,
+        "last_removal_at": removals[-1].get("createdAt") if removals else None,
         # GitHub's own queue also removes entries with reason "manual"
         # (github-merge-queue, a Bot): only a person's removal releases.
         "last_removal_by_person": bool(removals)
@@ -2314,9 +2495,15 @@ def plan(
     for rollup in rollups:
         # The loop's memory (track_unmergeable): read only with the check on.
         rollup["unmergeable_since"] = (data.get("unmergeable_since") or {}).get(rollup["number"])
+        rollup["stalled"] = (data.get("stalled") or {}).get(rollup["number"])
 
     actions, reserved, evicted, held, solo = [], {}, {}, {}, []
+    solo_reds: list = []
     on_dev = dev_claims(data)
+    # Rollups whose split halves are open: execute opens the halves, then
+    # closes the parent, so a failure in between (or a second loop) left
+    # the parent open; splitting it again would open each half twice.
+    split_parents = {r["manifest"].get("parent") for r in rollups} - {None}
     for rollup in rollups:
         number = rollup["number"]
         act = rollup_action(
@@ -2324,6 +2511,9 @@ def plan(
             no_queue or wrong_method, now, (data.get("nonrequired_red") or {}).get(number),
             (dev_red_then or {}).get(number),
         )
+        if act["action"] == "split" and rollup["manifest"].get("id") in split_parents:
+            act = {"action": "rebuild", "drop": [], "signal": act.get("signal"),
+                   "why": "its split halves are open already: closed, the members not in them re-batch"}
         if act["action"] == "enqueue":
             # Dev may have landed a migration with a member's number since the
             # rollup was built: two leaves fail `migrate` in the queue. The
@@ -2342,7 +2532,7 @@ def plan(
         act["rollup"] = number
         actions.append(act)
         # A released rollup's members get train:hold this tick: never re-batched.
-        if act["action"] in ("wait", "enqueue", "retry", "requeue", "split", "hold", "release"):
+        if act["action"] in ("wait", "enqueue", "retry", "requeue", "split", "hold", "release", "park"):
             for member in rollup["manifest"]["members"]:
                 reserved[member["pr"]] = number
                 if act["action"] == "hold":
@@ -2372,6 +2562,34 @@ def plan(
             )
             m["labels"] = m["labels"] - {RED_LABEL}
         reason = exclusion(m, cfg, reserved, dev_sha)
+        if (
+            isinstance(reason, str)
+            and reason.startswith(CHECKS_NOT_GREEN)
+            and not m.get("checks_read", True)
+            and m["rollup_state"] == "SUCCESS"
+        ):
+            # needs_checks skipped the read because a later rule holds it
+            # (a release-please file, a solo marker): name that rule, not
+            # "missing" checks. Only a holding reason; never an Alone one.
+            behind = exclusion({**m, "checks": dict.fromkeys(m["checks"], "success")}, cfg, reserved, dev_sha)
+            if behind is not None and not isinstance(behind, Alone):
+                reason = behind
+        if reason == SOLO_RED_PENDING:
+            seen = (data.get("solo_red") or {}).get(m["number"])
+            if seen is None:
+                reason = SOLO_RED_PENDING + " (not read yet)"
+            elif paused:
+                reason = "sent alone, removed red while the base is red: waits for dev"
+            elif seen["class"] == "unread":
+                reason = SOLO_RED_UNREAD
+            elif seen["class"] != "test":
+                # Infra or an unexplained red (the base, an entry ahead):
+                # sent again within SOLO_TRIES; only a test that failed its
+                # in-job retry too is the head's own red.
+                reason = exclusion({**m, "solo_sha": None}, cfg, reserved, dev_sha)
+            else:
+                solo_reds.append({"pr": m["number"], "sha": m["head_sha"], "runs": seen["runs"]})
+                reason = "red alone in the queue on this head"
         if m["number"] in held:
             reason = f"held: base red (rollup #{held[m['number']]})"
         clash = migration_clash(m, claims)
@@ -2477,6 +2695,8 @@ def plan(
         "adopt": adopt,
         # Each goes to the queue on its own: auto-merge by the train App.
         "solo": [] if stopped else solo,
+        # Heads sent alone that the queue removed for their own red: train:red.
+        "solo_red": solo_reds,
         "migration_clashes": clashes,
         "stuck": stuck_entries(repo, now, data.get("ci_started")),
         "_members": live,
@@ -2546,7 +2766,41 @@ def stale_queue_runs(runs: list, groups: set, now: float, limit: int = STALE_RUN
 
 
 def solo_entry(m: dict, why: str) -> dict:
-    return {"pr": m["number"], "id": m["id"], "head_sha": m["head_sha"], "why": str(why)}
+    return {
+        "pr": m["number"],
+        "id": m["id"],
+        "head_sha": m["head_sha"],
+        "why": str(why),
+        # Live.solo: a fork's run never has the private package, and the
+        # label workflow does not re-run it, so a fork is not held for one.
+        "fork": m["fork"],
+        "full_label": CI_FULL_LABEL in m["labels"],
+    }
+
+
+def metrics_gap(runs: list, jobs_of) -> tuple:
+    """(why, rerun): why the head's newest Backend CI pull_request run is not
+    a green run with the Metrics legs (None when it is), and that run's id
+    when it is a green first attempt without them, which the train may re-run
+    once with ci:full on. `runs` are the workflow's runs on the head;
+    `jobs_of(run)` lists that run's latest attempt's jobs."""
+    if not runs:
+        return "no Backend CI run on this head", None
+    # A re-run keeps its run id and starts again: the newest start decides,
+    # as it does for the required check.
+    run = max(runs, key=lambda r: r.get("run_started_at") or r.get("created_at") or "")
+    state = (run.get("status"), run.get("conclusion"))
+    if state != ("completed", "success"):
+        return f"Backend CI run {run.get('id')} is {state[0]}/{state[1]}", None
+    metrics = [j for j in jobs_of(run) if METRICS_SHARD.fullmatch(j.get("name") or "")]
+    if not metrics:
+        # A run already re-run that still has none (the label read failed, or
+        # the plan selected no backend) is left to a person: never a loop.
+        first = (run.get("run_attempt") or 1) == 1
+        return f"Backend CI run {run['id']} ran without the Metrics legs", run["id"] if first else None
+    if any(j.get("conclusion") != "success" for j in metrics):
+        return f"Backend CI run {run['id']} has a Metrics leg that did not pass", None
+    return None, None
 
 
 def tree_parity(candidate: dict, landed: dict) -> bool:
@@ -2806,7 +3060,7 @@ PR_FIELDS = """
   files(first: 100) { nodes { path changeType } }
   reviews(last: 50) { nodes { state authorAssociation submittedAt body commit { oid } author { __typename login } editor { login } } }
   commits(last: 1) { nodes { commit { oid statusCheckRollup { id state } } } }
-  comments(last: 50) { nodes { databaseId body author { __typename login } } }
+  comments(last: 50) { totalCount nodes { databaseId body author { __typename login } } }
   timelineItems(last: 20, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
     nodes { __typename ... on RemovedFromMergeQueueEvent { reason createdAt actor { __typename login } } }
   }
@@ -2864,13 +3118,24 @@ def rollups_query() -> str:
 
 
 def candidates_query() -> str:
-    """One page of the CANDIDATES search."""
+    """One page of the CANDIDATES search, with its total (issueCount)."""
     return (
         "query($q: String!, $after: String) { "
         f"search(query: $q, type: ISSUE, first: {PAGE_SIZE}, after: $after) "
-        + PAGE.format("... on PullRequest { " + PR_FIELDS + " }")
+        + PAGE.format("... on PullRequest { " + PR_FIELDS + " }").replace("{ pageInfo", "{ issueCount pageInfo", 1)
         + " }"
     )
+
+
+# GitHub search returns at most this many results for one query.
+SEARCH_CAP = 1000
+# The first created: window of the candidate search (GitHub.search_all).
+SEARCH_EPOCH = calendar.timegm((2020, 1, 1, 0, 0, 0))
+
+
+def created_range(lo: float, hi: float) -> str:
+    fmt = "%Y-%m-%dT%H:%M:%S+00:00"
+    return f"created:{time.strftime(fmt, time.gmtime(lo))}..{time.strftime(fmt, time.gmtime(hi))}"
 
 
 def contexts_query(count: int) -> str:
@@ -2895,6 +3160,47 @@ def members_query(numbers: list) -> str:
 
 
 DEQUEUE = "mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }"
+# GraphQL error text for a dequeue of a pull request that is not queued and
+# an enqueue of one that is (Live.close, Live.enqueue): both mean done.
+NOT_QUEUED = re.compile(r"not in (?:a|the) merge queue", re.IGNORECASE)
+ALREADY_QUEUED = re.compile(r"already (?:in (?:a|the) merge queue|queued|enqueued)", re.IGNORECASE)
+
+
+# A call that fails transiently is sent again this many times in all, after
+# RETRY_BACKOFF_SECONDS, then twice that (GitHub.request).
+READ_TRIES = 3
+RETRY_BACKOFF_SECONDS = 2
+TRANSIENT_STATUS = (500, 502, 503, 504)
+
+
+def idempotent(method: str, path: str, body) -> bool:
+    """Safe to send again: a read, a GraphQL query (not a mutation), adding
+    or removing a label, or a PATCH (it sets fields)."""
+    path = path.lstrip("/")
+    if method == "GET" or method == "PATCH":
+        return True
+    if path == "graphql":
+        return not str((body or {}).get("query", "")).lstrip().startswith("mutation")
+    return "/labels" in path and method in ("POST", "DELETE")
+
+
+def transient_answer(status: int, out) -> bool:
+    """A 5xx: sent again after seconds. A secondary rate limit is not: GitHub
+    asks for a minute or more, so it fails the call and the loop backs off
+    (transient_error)."""
+    return status in TRANSIENT_STATUS
+
+
+def transient_error(err: BaseException) -> bool:
+    """A tick that failed on GitHub being briefly unwell, not on the train:
+    a network failure or timeout, or a call() error with a 5xx, a secondary
+    rate limit or a timeout in it. GraphQL answers a query that timed out
+    with a 200 and "Something went wrong while executing your query. This
+    may be the result of a timeout" (graphql). The loop never stops on these."""
+    if isinstance(err, (OSError, http.client.HTTPException)):
+        return True
+    text = str(err).lower()
+    return bool(re.search(r": 5\d\d\b|secondary rate limit|timed out|result of a timeout|something went wrong while executing your query", text))
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -2918,9 +3224,37 @@ class GitHub:
         self.log_cache: dict = {}
         # Paths the last graphql() call could not read (its `optional`).
         self.unreadable: list = []
+        # Runs failed_jobs saw produce a required check.
+        self.required_run_ids: set = set()
+        # (pull request, comment count) -> its bot comments older than the last 50.
+        self.old_comments: dict = {}
 
     def request(self, method: str, path: str, body=None, raw: bool = False):
-        """Returns (status, parsed JSON or text). Raises on any 4xx/5xx it is not told to expect."""
+        """send(), with a retry of a call that is safe to repeat (idempotent:
+        a GET, a GraphQL query, a label write, a PATCH) on a transient
+        failure: a timeout or network error, or a 5xx. One such failure no longer fails a whole tick (8 Dec 2026:
+        three ticks in a row each hit one read timeout, and the loop ended).
+        A write that is not idempotent (a comment, a merge, a mutation) is
+        sent once."""
+        tries = READ_TRIES if idempotent(method, path, body) else 1
+        for attempt in range(tries):
+            last = attempt + 1 == tries
+            try:
+                status, out = self.send(method, path, body, raw)
+            except (OSError, http.client.HTTPException) as err:
+                if last:
+                    raise
+                print(f"::warning title=train retry::{method} {path[:80]}: {err}", flush=True)
+            else:
+                if last or not transient_answer(status, out):
+                    return status, out
+                print(f"::warning title=train retry::{method} {path[:80]}: {status}", flush=True)
+            time.sleep(RETRY_BACKOFF_SECONDS * 2**attempt)
+        raise AssertionError("unreachable")
+
+    def send(self, method: str, path: str, body=None, raw: bool = False):
+        """One HTTP call: (status, parsed JSON or text). Raises on a network
+        failure; any HTTP status is returned."""
         url = (
             path
             if path.startswith("https://")
@@ -3032,7 +3366,7 @@ class GitHub:
         if status == 404:
             return None
         if status != 200:
-            raise RuntimeError(f"reading {path}: {status}")
+            raise RuntimeError(f"reading {path}: {status} {str(out)[:300]}")
         return base64.b64decode(out["content"]).decode()
 
     def base_red(self) -> list:
@@ -3043,9 +3377,14 @@ class GitHub:
         )
         return sorted(i["number"] for i in out if "pull_request" not in i)
 
-    def pages(self, query: str, pick, first_after: str | None = None, **variables) -> list:
+    def pages(self, query: str, pick, first_after: str | None = None, capped: bool = False,
+              **variables) -> list:
         """Every node of a paginated query from `first_after` on; `pick`
-        finds the connection."""
+        finds the connection. Past MAX_PAGES it raises, unless `capped`:
+        GitHub search returns at most 1,000 results, so a backlog of more
+        approved pull requests than that must not stop every tick (the
+        chaos campaign: at 1,000 a day every tick failed in gather). Then
+        the first MAX_PAGES pages are the candidates, with a warning."""
         nodes, after = [], first_after
         for _ in range(MAX_PAGES):
             page = pick(self.graphql(query, after=after, **variables))
@@ -3053,6 +3392,10 @@ class GitHub:
             if not page["pageInfo"]["hasNextPage"]:
                 return nodes
             after = page["pageInfo"]["endCursor"]
+        if capped:
+            print(f"::warning title=train candidates::more than {len(nodes)} candidates: the first"
+                  f" {MAX_PAGES} pages ride this tick, oldest first", flush=True)
+            return nodes
         raise RuntimeError(f"more than {MAX_PAGES} pages of {query[:60]}")
 
     def gather(self) -> dict:
@@ -3085,9 +3428,7 @@ class GitHub:
                 name=name,
             )
         }
-        found = self.pages(
-            candidates_query(), lambda d: d["search"], q=f"repo:{self.repo} {CANDIDATES}"
-        )
+        found = self.search_all(f"repo:{self.repo} {CANDIDATES}", SEARCH_EPOCH, time.time() + 86400)
         repo["admitted"] = {
             "nodes": [
                 n
@@ -3097,6 +3438,25 @@ class GitHub:
             ]
         }
         return {"repository": repo}
+
+    def search_all(self, query: str, lo: float, hi: float, depth: int = 0) -> list:
+        """Every candidate created in [lo, hi]: GitHub search returns at most
+        SEARCH_CAP results for one query (at 1,000 pull requests a day, every
+        tick failed in gather), so a window whose issueCount passes it is
+        halved by creation time until each half fits. One query when the
+        whole backlog fits, as before."""
+        q = f"{query} {created_range(lo, hi)}"
+        first = self.graphql(candidates_query(), q=q, after=None)["search"]
+        if (first.get("issueCount") or 0) > SEARCH_CAP and hi - lo > 1 and depth < 30:
+            mid = lo + (hi - lo) // 2
+            return self.search_all(query, lo, mid, depth + 1) + self.search_all(query, mid + 1, hi, depth + 1)
+        nodes = list(first["nodes"])
+        if first["pageInfo"]["hasNextPage"]:
+            nodes += self.pages(
+                candidates_query(), lambda d: d["search"], first_after=first["pageInfo"]["endCursor"],
+                capped=True, q=q,
+            )
+        return nodes
 
     def attach_members(self, data: dict):
         """Every member of an open rollup that the search did not return, read
@@ -3133,7 +3493,7 @@ class GitHub:
                     f"repos/{self.repo}/contents/{urllib.parse.quote(app)}/migrations?ref={sha}",
                 )
                 if status not in (200, 404):
-                    raise RuntimeError(f"listing {app}/migrations: {status}")
+                    raise RuntimeError(f"listing {app}/migrations: {status} {str(out)[:300]}")
                 self.listings[(sha, app)] = [
                     e["name"] for e in (out if status == 200 else []) if e.get("type") == "file"
                 ]
@@ -3230,6 +3590,49 @@ class GitHub:
                 except merge_chain.NotAChain:
                     self.chains[head] = None
             node["_chain"] = self.chains[head]
+
+    def attach_old_comments(self, data: dict):
+        """Bot comments older than the last 50 (PR_FIELDS), read over REST
+        only for a pull request with more: every train marker (solo, red,
+        conflict, clash, adopted) is a comment, and one pushed out of the
+        last 50 would let the train act on that head again. At most
+        OLD_COMMENT_PAGES pages; a failed read keeps the last 50. Cached by
+        (pull request, comment count): any new comment, the train's own
+        marker included, changes the count and reads it again."""
+        keep: dict = {}
+        for node in data["repository"]["admitted"]["nodes"]:
+            comments = node.get("comments") or {}
+            nodes = comments.get("nodes") or []
+            total = comments.get("totalCount") or 0
+            if total <= len(nodes):
+                continue
+            key = (node["number"], total)
+            if key in self.old_comments:
+                keep[key] = self.old_comments[key]
+                seen = {c.get("databaseId") for c in nodes}
+                comments["nodes"] = [c for c in keep[key] if c.get("databaseId") not in seen] + nodes
+                continue
+            seen, older = {c.get("databaseId") for c in nodes}, []
+            try:
+                for page in range(1, OLD_COMMENT_PAGES + 1):
+                    out = self.call(
+                        "GET", f"repos/{self.repo}/issues/{node['number']}/comments?per_page=100&page={page}"
+                    ) or []
+                    older += [
+                        {"databaseId": c.get("id"), "body": c.get("body") or "",
+                         "author": {"__typename": (c.get("user") or {}).get("type") or "User",
+                                    "login": bot_login((c.get("user") or {}).get("login"))}}
+                        for c in out
+                        if (c.get("user") or {}).get("type") == "Bot" and c.get("id") not in seen
+                    ]
+                    if len(out) < 100:
+                        break
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train comments #{node['number']}::older comments not read: {err}", flush=True)
+                continue
+            keep[key] = older
+            comments["nodes"] = older + nodes
+        self.old_comments = keep
 
     def attach_rename_sources(self, data: dict):
         """The old path of each renamed file, which GraphQL does not give: a
@@ -3372,25 +3775,31 @@ class GitHub:
                 window.add(number)
         return window
 
-    def failed_runs(self, rollup: dict, signal: str) -> list:
-        """The workflow runs whose failure turned this rollup red."""
+    def failed_runs(self, rollup: dict, signal: str) -> list | None:
+        """The workflow runs whose failure turned this rollup red. None for a
+        queue red whose merge-group runs were not found: no evidence either
+        way, never read as infra."""
         if signal == "checks":
             runs = self.call(
                 "GET",
                 f"repos/{self.repo}/actions/runs?event=pull_request&head_sha={rollup['head_sha']}&per_page=50",
             )
         else:
-            runs = self.call(
-                "GET", f"repos/{self.repo}/actions/runs?event=merge_group&per_page=100"
-            )
+            # The group commit is not known here, so no head_sha filter: page
+            # back, newest first, until the pull request's runs are found and
+            # a page has none of them (its newest attempt is then whole).
             prefix = f"gh-readonly-queue/{BASE}/pr-{rollup['number']}-"
-            runs = {
-                "workflow_runs": [
-                    r
-                    for r in runs["workflow_runs"]
-                    if (r.get("head_branch") or "").startswith(prefix)
-                ]
-            }
+            runs = {"workflow_runs": []}
+            for page in range(1, QUEUE_RUN_PAGES + 1):
+                listed = self.call(
+                    "GET", f"repos/{self.repo}/actions/runs?event=merge_group&per_page=100&page={page}"
+                ).get("workflow_runs") or []
+                hits = [r for r in listed if (r.get("head_branch") or "").startswith(prefix)]
+                runs["workflow_runs"] += hits
+                if len(listed) < 100 or (runs["workflow_runs"] and not hits):
+                    break
+            if not runs["workflow_runs"]:
+                return None
             newest = max((r["created_at"] for r in runs["workflow_runs"]), default=None)
             if newest:
                 # Only the latest queue attempt: one head_sha, the newest group.
@@ -3402,7 +3811,17 @@ class GitHub:
                 runs["workflow_runs"] = [
                     r for r in runs["workflow_runs"] if r["head_sha"] == sha
                 ]
-        return [r for r in runs["workflow_runs"] if r.get("conclusion") == "failure"]
+        # A cancelled or timed-out run turns its required check red too; a
+        # retry that skipped it re-ran nothing and the red came back after
+        # RETRY_WAIT_SECONDS. Only each workflow's newest run: an older one a
+        # newer run superseded (cancel-in-progress on an edit) decides nothing.
+        newest: dict = {}
+        for r in runs["workflow_runs"]:
+            key = r.get("workflow_id") or r.get("path") or r.get("name")
+            if key not in newest or (r.get("created_at") or "") > (newest[key].get("created_at") or ""):
+                newest[key] = r
+        keep = {id(r) for r in newest.values()}
+        return [r for r in runs["workflow_runs"] if id(r) in keep and r.get("conclusion") in RETRYABLE_RUN]
 
     def attach_ci_starts(self, data: dict, now: float):
         """data["ci_started"]: group commit -> epoch seconds of its earliest
@@ -3428,6 +3847,15 @@ class GitHub:
             stamps = [iso_seconds(r.get("created_at")) for r in runs.get("workflow_runs", [])]
             stamps = [t for t in stamps if t is not None]
             started[oid] = min(stamps) if stamps else None
+
+    def stalled_checks(self, sha: str, now: float, since: float | None = None) -> str | None:
+        """stalled() for one rollup head; an unread listing is not stalled."""
+        try:
+            out = self.call("GET", f"repos/{self.repo}/actions/runs?head_sha={sha}&per_page=100")
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train stalled check::{sha[:12]} not read: {err}", flush=True)
+            return None
+        return stalled([r for r in (out or {}).get("workflow_runs") or [] if not own_run(r)], now, since)
 
     def red_outside_required(self, sha: str) -> dict:
         """red_outside_required() for one rollup head, with each red job
@@ -3461,6 +3889,7 @@ class GitHub:
                 job["name"].split(" / ")[-1] in aggregates for job in jobs["jobs"]
             ):
                 continue
+            self.required_run_ids.add(run["id"])
             workflow = os.path.basename(run.get("path") or "")
             listed = list(jobs["jobs"])
             if chose_gce(listed):
@@ -3786,15 +4215,25 @@ class Live:
             print(f"::warning title=train give back #{entry['pr']}::{err}", flush=True)
         return returned
 
-    def open_rollup(self, members: list, parent: str | None = None) -> dict:
+    def open_rollup(self, members: list, parent: str | None = None, infra_tries: int = 0) -> dict:
         """Branch from the dev tip, merge each member head server-side, open
         the rollup, unless conflicts leave a new batch below the minimum (a
         half of a split, `parent`, opens at any size). It never approves: a
         person or the approver App does, then execute enqueues."""
+        fresh = self.fresh_members([m["number"] for m in members])
+        if fresh is not None:
+            # A hold label added, or a head pushed, since the tick read them.
+            late = [m["number"] for m in members
+                    if m["number"] in fresh and fresh[m["number"]] != (m["head_sha"], False)]
+            if late:
+                print(f"train: {late} held or moved since the tick read them: left out of the rollup", flush=True)
+                members = [m for m in members if m["number"] not in late]
+            if not members:
+                return {"opened": None, "conflicts": [], "refused": []}
         base_sha = self.app.call("GET", f"repos/{self.repo}/branches/{BASE}")["commit"][
             "sha"
         ]
-        manifest = new_manifest(base_sha, members, parent)
+        manifest = new_manifest(base_sha, members, parent, infra_tries)
         if parent in self.culprit_halves:
             manifest["culprit"] = self.culprit_halves[parent]
         branch = BRANCH_PREFIX + manifest["id"]
@@ -3862,7 +4301,8 @@ class Live:
         if len(refused) == len(manifest["members"]):
             # Maybe the App, not a pull request, is wrong: the tick fails and
             # the loop stops after MAX_FAILED_TICKS. Each member went alone
-            # above, so a batch of real refusals does not come back.
+            # above, so a batch of real refusals does not come back; one held
+            # for its full run has ci:full, and its re-run holds its checks.
             self.delete_branch(branch)
             raise RuntimeError(
                 f"GitHub refused the train's merge of every member {sorted(refused)}: no rollup opened"
@@ -3873,21 +4313,40 @@ class Live:
             self.delete_branch(branch)
             return {"opened": None, "conflicts": conflicts, "refused": sorted(refused)}
         manifest["members"], manifest["head_sha"] = included, head
-        pr = self.app.call(
-            "POST",
-            f"repos/{self.repo}/pulls",
-            {
-                "title": rollup_title(manifest),
-                "head": branch,
-                "base": BASE,
-                "body": render_manifest(manifest),
-            },
-        )
-        self.app.call(
-            "POST",
-            f"repos/{self.repo}/issues/{pr['number']}/labels",
-            {"labels": [ROLLUP_LABEL]},
-        )
+        try:
+            pr = self.app.call(
+                "POST",
+                f"repos/{self.repo}/pulls",
+                {
+                    "title": rollup_title(manifest),
+                    "head": branch,
+                    "base": BASE,
+                    "body": render_manifest(manifest),
+                },
+            )
+        except WRITE_ERRORS:
+            # A timeout can come after GitHub opened it: unlabelled, no tick
+            # would ever see it (rollups_query). Find it by its branch.
+            self.close_orphan(branch, head)
+            raise
+        try:
+            self.app.call(
+                "POST",
+                f"repos/{self.repo}/issues/{pr['number']}/labels",
+                {"labels": [ROLLUP_LABEL]},
+            )
+        except WRITE_ERRORS:
+            # No tick lists a rollup without the label (rollups_query): left
+            # open it would run its CI and never close. Close it now.
+            try:
+                self.close(
+                    {"number": pr["number"], "id": pr["node_id"], "in_queue": False,
+                     "branch": branch, "head_sha": head},
+                    "Closed: the batch train could not label this rollup. Its members re-batch.",
+                )
+            except WRITE_ERRORS as err:
+                print(f"::warning title=train rollup #{pr['number']}::unlabelled and not closed: {err}", flush=True)
+            raise
         if pr["head"]["sha"] != head:
             self.close(
                 {
@@ -3915,6 +4374,46 @@ class Live:
             "included": [m["pr"] for m in included],
         }
 
+    def close_orphan(self, branch: str, head: str):
+        """Close the pull request a failed create may have opened on
+        `branch`, and delete the branch. Best effort: a failure only warns."""
+        try:
+            found = self.app.call(
+                "GET", f"repos/{self.repo}/pulls?head={self.owner}:{urllib.parse.quote(branch)}&state=open&per_page=5"
+            ) or []
+            for pr in found:
+                self.close(
+                    {"number": pr["number"], "id": pr.get("node_id"), "in_queue": False,
+                     "branch": branch, "head_sha": head},
+                    "Closed: the batch train could not finish opening this rollup. Its members re-batch.",
+                )
+            if not found:
+                self.delete_branch(branch)
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train rollup {branch}::a failed create was not cleaned up: {err}", flush=True)
+
+    def fresh_members(self, numbers: list) -> dict | None:
+        """pr -> (head, has a hold label), read now: the tick's read can be
+        minutes old. None when it is not read (open_rollup then goes on as
+        before: the next tick's stale_members still drops a held member)."""
+        owner, name = self.repo.split("/")
+        fields = " ".join(
+            f"pr{n}: pullRequest(number: {n}) {{ headRefOid labels(first: 50) {{ nodes {{ name }} }} }}"
+            for n in numbers
+        )
+        try:
+            out = (self.actions.graphql(REPO_VARS.format("", fields), owner=owner, name=name) or {}).get("repository")
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train members::not read again: {err}", flush=True)
+            return None
+        if not isinstance(out, dict):
+            return None
+        return {
+            n: (node.get("headRefOid"), bool(labels_of(node) & set(HOLD_LABELS)))
+            for n in numbers
+            if (node := out.get(f"pr{n}"))
+        }
+
     def delete_branch(self, branch: str):
         """A half-built rollup branch: a failed delete only warns, so the
         error that stopped the build is the one raised."""
@@ -3926,12 +4425,18 @@ class Live:
     def enqueue(self, rollup: dict):
         """Into the merge queue at the head the person approved and the checks
         passed on. Never auto-merge: with no queue that merges directly."""
-        self.app.graphql(
-            "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: "
-            "{pullRequestId: $id, expectedHeadOid: $head}) { clientMutationId } }",
-            id=rollup["id"],
-            head=rollup["head_sha"],
-        )
+        try:
+            self.app.graphql(
+                "mutation($id: ID!, $head: GitObjectID!) { enqueuePullRequest(input: "
+                "{pullRequestId: $id, expectedHeadOid: $head}) { clientMutationId } }",
+                id=rollup["id"],
+                head=rollup["head_sha"],
+            )
+        except RuntimeError as err:
+            # An earlier enqueue that timed out after GitHub took it: done.
+            if not ALREADY_QUEUED.search(str(err)):
+                raise
+            print(f"::warning title=train enqueue::already in the queue: {err}", flush=True)
 
     def conflict(self, m: dict, base_sha: str):
         """train:conflict, and one marker comment per pull request (edited
@@ -3974,6 +4479,7 @@ class Live:
             retried="infra" if failure == "infra" else "flake",
             retried_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             removals_seen=rollup["removals"],
+            removal_seen_at=rollup.get("last_removal_at") or "",
         )
         for run in runs:
             self.actions.call(
@@ -3997,6 +4503,7 @@ class Live:
             rollup,
             requeues=rollup["manifest"].get("requeues", 0) + 1,
             removals_seen=rollup["removals"],
+            removal_seen_at=rollup.get("last_removal_at") or "",
         )
 
     def note_pass(self, rollup: dict, what: str):
@@ -4022,7 +4529,47 @@ class Live:
     def solo(self, entry: dict) -> str:
         """Send one pull request to the queue on its own: auto-merge with a
         merge commit by the train App at this head, once per head (the
-        marker comment)."""
+        marker comment). First its head needs a green Backend CI run with
+        the Metrics legs (full_run_gap); until then it gets the ci:full
+        label and stays out of the queue."""
+        try:
+            gap, rerun = (None, None) if entry.get("fork") else self.full_run_gap(entry["head_sha"])
+        except WRITE_ERRORS as err:
+            # Unread is not full: no label, and the next tick reads again.
+            print(f"::warning title=train full run #{entry['pr']}::{err}", flush=True)
+            return f"waits: its Backend CI runs were not read ({err})"
+        if gap:
+            if entry.get("full_label"):
+                if rerun is None:
+                    return f"waits for a full Backend CI run ({gap}); ci:full is on"
+                # The label workflow did not re-run it (it gave up, or the
+                # label came first): re-run it once; its plan reads the label.
+                try:
+                    # As the label workflow's still_current: an old head's run
+                    # shares the pull request's concurrency group, so re-running
+                    # it would cancel the new head's run.
+                    now = self.actions.call("GET", f"repos/{self.repo}/pulls/{entry['pr']}")
+                    if ((now or {}).get("head") or {}).get("sha") != entry["head_sha"]:
+                        return f"waits: the head moved since this tick read it ({gap})"
+                    self.actions.call("POST", f"repos/{self.repo}/actions/runs/{rerun}/rerun", ok=(201,))
+                except WRITE_ERRORS as err:
+                    # Most often the label workflow re-ran it first.
+                    print(f"::warning title=train full run #{entry['pr']}::{err}", flush=True)
+                    return f"waits for a full Backend CI run ({gap}); re-run refused"
+                return f"waits for a full Backend CI run ({gap}); re-ran it with ci:full on"
+            # The App's label starts the label workflow; GITHUB_TOKEN's would not.
+            self.label(entry["pr"], CI_FULL_LABEL)
+            self.comment(
+                entry["pr"],
+                "The batch train sends this pull request to the merge queue on its own"
+                f" ({entry['why']}). It meets no rollup, and merge groups run without the"
+                " private package, so its head first needs a green Backend CI run of the"
+                f" full suite, Metrics included ({gap}). The train added the `ci:full`"
+                " label, which re-runs Backend CI with the full suite, and sends this pull"
+                " request once that run passes. If no full run starts, re-run Backend CI"
+                " by hand.",
+            )
+            return f"waits for a full Backend CI run ({gap}); ci:full added"
         try:
             self.app.graphql(
                 "mutation($id: ID!, $head: GitObjectID!) { enablePullRequestAutoMerge(input: "
@@ -4046,6 +4593,32 @@ class Live:
         )
         return how
 
+    def full_run_gap(self, head: str) -> tuple:
+        """metrics_gap for this head, read over REST. A failed read raises."""
+
+        def jobs_of(run: dict) -> list:
+            jobs: list = []
+            attempt = run.get("run_attempt") or 1
+            for page in range(1, 11):
+                out = self.actions.call(
+                    "GET",
+                    f"repos/{self.repo}/actions/runs/{run['id']}/attempts/{attempt}/jobs"
+                    f"?per_page=100&page={page}",
+                )
+                batch = (out or {}).get("jobs") or []
+                jobs += batch
+                if len(batch) < 100:
+                    break
+            return jobs
+
+        out = self.actions.call(
+            "GET",
+            f"repos/{self.repo}/actions/workflows/{BACKEND_CI_FILE}/runs"
+            f"?event=pull_request&head_sha={head}&per_page=20",
+        )
+        runs = [r for r in (out or {}).get("workflow_runs") or [] if r.get("head_sha") == head]
+        return metrics_gap(runs, jobs_of)
+
     def migration_clash(self, entry: dict):
         if entry["label"]:
             self.label(entry["pr"], CLASH_LABEL)
@@ -4062,7 +4635,14 @@ class Live:
 
     def close(self, rollup: dict, why: str):
         if rollup["in_queue"]:
-            self.app.graphql(DEQUEUE, id=rollup["id"])
+            try:
+                self.app.graphql(DEQUEUE, id=rollup["id"])
+            except RuntimeError as err:
+                # It landed or left the queue since the tick read it: the
+                # close goes on (comment, close, branch, runs).
+                if not NOT_QUEUED.search(str(err)):
+                    raise
+                print(f"::warning title=train close #{rollup['number']}::already out of the queue: {err}", flush=True)
         self.app.call(
             "POST",
             f"repos/{self.repo}/issues/{rollup['number']}/comments",
@@ -4119,6 +4699,18 @@ class Live:
                 "push run fails too, so the red may be the base's. Nothing is marked red. "
                 "The train rebuilds this rollup once dev passes that job."
             },
+        )
+
+    def solo_red(self, pr: int, sha: str, runs: list):
+        """train:red on a head the train sent alone that the merge queue
+        removed for a red of its own: never sent again on this head."""
+        self.label(pr, RED_LABEL)
+        links = ", ".join(r["html_url"] for r in runs if r.get("html_url"))
+        self.comment(
+            pr,
+            f"The batch train sent this pull request to the merge queue alone, and the queue removed it"
+            f" for a red of its own (head `{sha[:12]}`). It is not sent again until a new head is pushed."
+            f" Failing run: {links or 'see the merge queue'}.\n\n<!-- devflow-train:red pr={pr} sha={sha} -->",
         )
 
     def evict(self, pr: int, sha: str, rollup: int, runs: list):
@@ -4337,11 +4929,22 @@ def execute(result: dict, live: Live, red_runs: dict):
                     f"Closed by the batch train: removed from the queue by a person. Its members "
                     f"have {HOLD_LABEL}; remove it to let the train take one again.",
                 )
+            elif kind == "park":
+                # Infra INFRA_TRIES times down to one member: a person decides.
+                if act["pr"] in members:
+                    live.label(act["pr"], HOLD_LABEL)
+                live.close(
+                    rollup,
+                    f"Closed by the batch train: #{act['pr']} is alone and still red on infra"
+                    f" ({act['why']}). It is not marked red: it has {HOLD_LABEL}; remove it to let the train"
+                    " take it again.",
+                )
             elif kind == "split":
                 for half in act["halves"]:
                     chosen = [members[pr] for pr in half if pr in members]
                     if chosen:
-                        live.open_rollup(chosen, parent=rollup["manifest"]["id"])
+                        live.open_rollup(chosen, parent=rollup["manifest"]["id"],
+                                         infra_tries=act.get("infra_tries", 0))
                 live.close(
                     rollup,
                     f"Closed by the batch train: red ({act['signal']}), split into {act['halves']}.",
@@ -4375,6 +4978,11 @@ def execute(result: dict, live: Live, red_runs: dict):
             live.migration_clash(entry)
         except RuntimeError as err:
             print(f"::warning title=train migration clash #{entry['pr']}::{err}", flush=True)
+    for entry in result.get("solo_red") or ():
+        try:
+            live.solo_red(entry["pr"], entry["sha"], entry["runs"])
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train solo red #{entry['pr']}::{err}", flush=True)
     for entry in result["solo"]:
         try:
             entry["done"] = live.solo(entry)
@@ -4526,6 +5134,7 @@ def attach(reader: GitHub, data: dict, required: list, cfg: Config):
     """Everything plan() reads beyond the GraphQL pages, members first."""
     reader.attach_chains(data, cfg.train_login)
     reader.attach_members(data)
+    reader.attach_old_comments(data)
     reader.attach_rename_sources(data)
     reader.attach_reviewer_permissions(data)
     reader.attach_permissions(data)
@@ -4621,8 +5230,16 @@ def tick(
         return [j for j in jobs if j["job"] in then_dev[(j["workflow"], at)]]
 
     data["nonrequired_red"] = {}
+    data["stalled"] = {}
     for node in data["repository"]["rollups"]["nodes"]:
         rollup = rollup_view(node, cfg, required)
+        if rollup and not rollup["in_queue"] and stalled_candidate(rollup):
+            why = reader.stalled_checks(
+                rollup["head_sha"], data.get("now") or time.time(),
+                iso_seconds(checks_done_at(head_contexts(node), required)),
+            )
+            if why:
+                data["stalled"][rollup["number"]] = why
         if (
             rollup
             and not rollup["in_queue"]
@@ -4643,11 +5260,19 @@ def tick(
         signal = red_signal(rollup)
         if not signal:
             continue
-        runs = reader.failed_runs(rollup, signal)
-        red_runs[number] = runs
+        # A queue red with no run found reads as no failed run, as before.
+        runs = reader.failed_runs(rollup, signal) or []
         jobs = reader.failed_jobs(runs, required)
+        # Only runs that make a required check are re-run or count: a
+        # cancelled run of another workflow blames and retries nothing.
+        runs = [r for r in runs if r.get("conclusion") == "failure" or r["id"] in reader.required_run_ids]
+        red_runs[number] = runs
         red_jobs[number] = jobs
         failures[number] = classify_failure(reader.job_logs(jobs), cfg.signatures)
+        if failures[number] != "test" and any(r.get("conclusion") in ("cancelled", "timed_out") for r in runs):
+            # A lost runner or a timeout: its jobs read as cancelled, not
+            # failed, so the logs show nothing. Not a member's red.
+            failures[number] = "infra"
         named = [{"workflow": j["workflow"], "job": j["name"]} for j in jobs]
         step = on_red(manifest, failures[number], signal)["action"]
         if step == "evict":
@@ -4659,6 +5284,33 @@ def tick(
             dev_red_then[number] = shared_then(named, min(starts))
             if dev_red_then[number] and number not in dev_red:
                 dev_red[number] = shared(named)
+    # A head sent alone that the queue removed red: its own merge-group
+    # logs say infra (send it again) or a red of its own (train:red).
+    data["solo_red"] = {}
+    for node in data["repository"]["admitted"]["nodes"]:
+        if "devflow-train:solo" not in str((node.get("comments") or {}).get("nodes")):
+            continue
+        m = member_view(node, required, cfg.train_login)
+        if (solo_retry(m) or ("",))[0] != "classify":
+            continue
+        try:
+            runs = reader.failed_runs({"number": m["number"], "head_sha": m["head_sha"]}, "queue")
+            if runs is None:
+                # No evidence: not infra, so not sent again (plan: a person
+                # decides).
+                print(f"::warning title=train solo #{m['number']}::its merge-group runs were not found"
+                      f" in the newest {QUEUE_RUN_PAGES * 100}", flush=True)
+                data["solo_red"][m["number"]] = {"class": "unread", "runs": []}
+                continue
+            jobs = reader.failed_jobs(runs, required)
+            runs = [r for r in runs if r.get("conclusion") == "failure" or r["id"] in reader.required_run_ids]
+            cls = classify_failure(reader.job_logs(jobs), cfg.signatures)
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train solo #{m['number']}::queue logs not read: {err}", flush=True)
+            continue
+        if cls != "test" and (not jobs or any(r.get("conclusion") in ("cancelled", "timed_out") for r in runs)):
+            cls = "infra"  # nothing of its own failed: a lost runner, a timeout
+        data["solo_red"][m["number"]] = {"class": cls, "runs": runs}
     if live and cfg.conflict_check != "off":
         entries = ((data["repository"].get("mergeQueue") or {}).get("entries") or {}).get("nodes", [])
         live.unmergeable = track_unmergeable(live.unmergeable, entries, read_at)
@@ -4917,38 +5569,50 @@ def run_cmd(args: argparse.Namespace) -> int:
     file_trips = os.environ.get("DEVFLOW_HEARTBEAT") == "live"
     start = time.monotonic()
     deadline = start + args.loop_minutes * 60
-    failed = 0
+    failed = hard = 0
     if live:
         # The first tick can take minutes and prints nothing until it ends.
         live.publish_status(status_body("The loop started; its first tick is running.", time.time()))
     try:
         while True:
-            if time.monotonic() - loaded > CONFIG_SECONDS:
-                loaded, cfg, required = load()
-                if live:
-                    live.cfg = cfg
-            if minter:
-                live.app.token = minter.get()
             began = time.time()
             try:
+                # The reload and the token are reads too: inside the try.
+                if time.monotonic() - loaded > CONFIG_SECONDS:
+                    loaded, cfg, required = load()
+                    if live:
+                        live.cfg = cfg
+                if minter:
+                    live.app.token = minter.get()
                 result = tick(reader, required, cfg, live, breaker, file_trips)
-                failed = 0
-            except (RuntimeError, OSError) as err:
-                # State lives in GitHub, so the next tick starts clean. A
-                # run of failures is not transient: stop and show it.
+                failed = hard = 0
+            except (RuntimeError, OSError, http.client.HTTPException) as err:
+                # State lives in GitHub, so the next tick starts clean. A run
+                # of failures that are not transient (a refusal, a bug) stops
+                # and shows it; GitHub being unwell never ends the loop: it
+                # waits longer each time and ticks again (8 Dec 2026, run
+                # 48072608338 ended on three read timeouts in a row).
+                # Only failures that are not transient count toward the
+                # stop: two timeouts and then a refusal are one strike.
                 failed += 1
                 print(f"::error title=train tick failed ({failed})::{err}", flush=True)
-                stops = failed >= MAX_FAILED_TICKS or not args.loop_minutes
+                passing = transient_error(err)
+                hard += not passing
+                stops = not args.loop_minutes or hard >= MAX_FAILED_TICKS
+                wait = min(args.interval * 2 ** min(failed - 1, 3), TRANSIENT_WAIT_SECONDS)
                 if live:
                     live.publish_status(status_body(
-                        f"Tick failed ({failed} in a row; the loop stops at {MAX_FAILED_TICKS})"
-                        f"{': stopped' if stops else ''}: {err}",
+                        f"Tick failed ({failed} in a row, {hard} not transient; "
+                        + ("transient: the loop goes on" if passing else f"the loop stops at {MAX_FAILED_TICKS}")
+                        + f"){': stopped' if stops else ''}: {err}",
                         time.time(),
-                        None if stops else time.time() + args.interval,
+                        None if stops else time.time() + wait,
                     ))
                 if stops:
                     raise
-                time.sleep(args.interval)
+                if not keep_looping(time.monotonic(), deadline, wait):
+                    return 0
+                time.sleep(wait)
                 continue
             if live:
                 more = keep_looping(time.monotonic(), deadline, args.interval)
