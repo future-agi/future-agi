@@ -243,6 +243,13 @@ def _normalize_budget_level_key(level):
 
 
 def _set_budget_level_config(budgets, level, budget_config):
+    """
+    Return budgets with one level set and enforcement switched on.
+
+    The gateway enforces an org's budgets only while budgets.enabled is true,
+    so setting a limit also turns enforcement on: the first limit an org sets
+    applies from then on, even when its budgets started out disabled.
+    """
     if not isinstance(budgets, dict):
         budgets = {}
     else:
@@ -252,6 +259,7 @@ def _set_budget_level_config(budgets, level, budget_config):
     if normalized_level != level:
         budgets.pop(level, None)
     budgets[normalized_level] = budget_config
+    budgets["enabled"] = True
     return budgets
 
 
@@ -1511,14 +1519,13 @@ class AgentccGatewayViewSet(ViewSet):
         """Send a real chat completion through the gateway to test guardrails."""
         playground_key_id = None
         try:
-            client = get_gateway_client()
-
-            prompt = request.validated_data.get("prompt", "").strip()
-            model = request.validated_data.get("model", "")
-            system_prompt = request.validated_data.get("system_prompt", "")
-            if not prompt:
+            prompt = request.validated_data["prompt"]
+            if not prompt.strip():
                 return self._gm.bad_request("prompt is required")
 
+            model = request.validated_data.get("model", "")
+            system_prompt = request.validated_data.get("system_prompt", "")
+            client = get_gateway_client()
             # Ensure the org's active config is pushed to the gateway
             org_id = self._current_org_id(request)
             if not org_id:
