@@ -789,7 +789,13 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             runtime["parallelism"] > runtime["cpu_units"]
         ):
             raise serializers.ValidationError(
-                {"runtime": "voice parallelism must not exceed cpu_units"}
+                {
+                    "runtime": (
+                        f"You can run up to {runtime['cpu_units']} parallel "
+                        "worlds on your current plan. Upgrade your plan to "
+                        "run more."
+                    )
+                }
             )
         if attrs["source"]["kind"] == "remote" and agent["secret_refs"]:
             raise serializers.ValidationError(

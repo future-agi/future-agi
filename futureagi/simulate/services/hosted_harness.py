@@ -37,12 +37,14 @@ from simulate.services.agent_contracts import (
 )
 from simulate.services.agent_setup import AgentStoreError, store_agent
 from simulate.services.alk_simulate_ingestion import (
+    HOSTED_HARNESS_RESULT_SINK,
     ALKSimulateIngestionError,
     append_alk_sim_scenarios,
     create_alk_sim_call_execution_batch,
     create_alk_sim_test_execution,
     precreate_alk_sim_call_executions,
     provision_alk_sim_run_test,
+    with_result_sink,
 )
 from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     _json_value,
@@ -454,6 +456,9 @@ def create_selected_harness_run(
     coding_agent_key_id: str | None = None,
     for_agent_fix: bool = False,
     split: str | None = None,
+    reproduce_import: Any = None,
+    reproduce_chunk_index: int = 0,
+    reproduce_case_ids: list[str] | None = None,
     extra_metadata: Mapping[str, Any] | None = None,
     max_credits: int | None = None,
     apply_policy: bool = False,
@@ -511,6 +516,8 @@ def create_selected_harness_run(
         "verify": verify,
         "for_agent_fix": for_agent_fix,
     }
+    if reproduce_import is not None:
+        request["reproduce_import"] = str(reproduce_import.id)
     if split is not None:
         request["split"] = split
     if max_credits is not None:
@@ -543,7 +550,11 @@ def create_selected_harness_run(
         selection = select_split(
             environment,
             resolve_run_pins(
-                environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+                environment,
+                rerun_of=rerun_of,
+                picks=picks,
+                fix_run=fix_run,
+                reproduce_import=reproduce_import,
             ),
             split,
             requested_keys,
@@ -595,9 +606,10 @@ def create_selected_harness_run(
             rerun_of=rerun_of,
             picks=picks,
             fix_run=fix_run,
+            reproduce_import=reproduce_import,
             scenario_keys=scenario_keys,
             trials=trials,
-            for_agent_fix=for_agent_fix,
+            for_agent_fix=for_agent_fix or reproduce_import is not None,
         )
     except HostedHarnessError as exc:
         if exc.code != "readiness_unavailable":
@@ -612,7 +624,11 @@ def create_selected_harness_run(
     generated: set[str] | None = None
     if existing is None:
         early = resolve_run_pins(
-            environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+            environment,
+            rerun_of=rerun_of,
+            picks=picks,
+            fix_run=fix_run,
+            reproduce_import=reproduce_import,
         )
         if early is not None:
             from simulate.services.harness_versioning.validation import (
@@ -664,7 +680,11 @@ def create_selected_harness_run(
             return existing, False
         idempotency_digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
         resolved = resolve_run_pins(
-            environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+            environment,
+            rerun_of=rerun_of,
+            picks=picks,
+            fix_run=fix_run,
+            reproduce_import=reproduce_import,
         )
         locked_version = None
         if split is not None:
@@ -912,18 +932,26 @@ def create_selected_harness_run(
                 if pins is not None and pins.agent_version is not None
                 else unpinned_agent_version(environment)
             ),
-            execution_metadata={
-                "environment_job_id": str(environment.id),
-                "harness_job_id": str(child.id),
-                "selected_scenario_keys": run_keys,
-                "trials": trials,
-                "harness_executions": manifest,
-                **(
-                    {GRADING_SNAPSHOT_KEY: build_grading_snapshot(environment.run_test)}
-                    if environment.run_test is not None
-                    else {}
-                ),
-            },
+            # The hosted harness records this execution's call results.
+            execution_metadata=with_result_sink(
+                {
+                    "environment_job_id": str(environment.id),
+                    "harness_job_id": str(child.id),
+                    "selected_scenario_keys": run_keys,
+                    "trials": trials,
+                    "harness_executions": manifest,
+                    **(
+                        {
+                            GRADING_SNAPSHOT_KEY: build_grading_snapshot(
+                                environment.run_test
+                            )
+                        }
+                        if environment.run_test is not None
+                        else {}
+                    ),
+                },
+                HOSTED_HARNESS_RESULT_SINK,
+            ),
         )
         call_ids = precreate_alk_sim_call_executions(test_execution)
         calls = CallExecution.no_workspace_objects.filter(id__in=call_ids)
@@ -1029,6 +1057,17 @@ def create_selected_harness_run(
                 *pin_fields,
             ]
         )
+        if reproduce_import is not None:
+            from simulate.models import EvidenceReproduceRun
+
+            EvidenceReproduceRun.objects.get_or_create(
+                run=child,
+                defaults={
+                    "evidence_import": reproduce_import,
+                    "chunk_index": reproduce_chunk_index,
+                    "case_ids": list(reproduce_case_ids or []),
+                },
+            )
         return child, True
 
 
@@ -1213,6 +1252,7 @@ def _readiness_plan(
     rerun_of: HostedHarnessJob | None,
     picks: VersionPicks | None,
     fix_run: Any = None,
+    reproduce_import: Any = None,
     scenario_keys: list[str],
     trials: int,
     for_agent_fix: bool = False,
@@ -1227,9 +1267,14 @@ def _readiness_plan(
     """
     from simulate.services.harness_readiness import Pairing, select_for_run
 
-    # The pins the run itself resolves: a fix's check run may pick the suite version private to it.
+    # The pins the run itself resolves: a fix's or evidence reproduce's check run
+    # may pick the private version built for it.
     resolved = resolve_run_pins(
-        environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
+        environment,
+        rerun_of=rerun_of,
+        picks=picks,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
     )
     if resolved is None:
         return None
@@ -1566,6 +1611,7 @@ def resolve_run_pins(
     rerun_of: HostedHarnessJob | None = None,
     picks: VersionPicks | None = None,
     fix_run: Any = None,
+    reproduce_import: Any = None,
     credential_blob: bool = True,
     documents: bool = True,
 ) -> ResolvedPins | None:
@@ -1634,7 +1680,13 @@ def resolve_run_pins(
             )
     ids = pin_ids(source)
     if chosen:
-        _check_picks(environment, picks, defaults, fix_run=fix_run)
+        _check_picks(
+            environment,
+            picks,
+            defaults,
+            fix_run=fix_run,
+            reproduce_import=reproduce_import,
+        )
         picked = tuple(
             pick or kept for pick, kept in zip(picks.ids(), ids, strict=True)
         )
@@ -1906,22 +1958,39 @@ def require_active_pick(
     *,
     run: bool = False,
     fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse an environment or suite version pick that is not one of this environment's active versions. The
-    default is always pickable; for a ``run``, a suite version private to a fix only by that fix's check runs."""
+    default is always pickable; for a ``run``, a suite or environment version private to a fix or reproduce
+    import is pickable only by that owner's check runs."""
     from simulate.models import HarnessEnvironmentVersion, HarnessSuiteVersion
     from simulate.models.harness_versioning import VersionStatus
 
     if not pick or str(pick) == str(default):
         return
     model = HarnessEnvironmentVersion if piece == "environment" else HarnessSuiteVersion
-    versions = model.no_workspace_objects.filter(
-        job=environment, id=pick, status=VersionStatus.ACTIVE
+    allowed_repro = reproduce_import is not None and (
+        (
+            piece == "suite"
+            and str(pick)
+            == str(getattr(reproduce_import, "check_suite_version_id", ""))
+        )
+        or (
+            piece == "environment"
+            and str(pick)
+            == str(getattr(reproduce_import, "check_environment_version_id", ""))
+        )
     )
+    filters: dict[str, Any] = {
+        "job": environment,
+        "id": pick,
+        "status": VersionStatus.ACTIVE,
+    }
+    if not (run and allowed_repro):
+        filters["evidence_import__isnull"] = True
     if run and piece == "suite" and pick != getattr(fix_run, "suite_version_id", None):
-        # The model is HarnessSuiteVersion here; mypy checks both models.
-        versions = versions.filter(fix_run__isnull=True)  # type: ignore[misc]
-    if not versions.exists():
+        filters["fix_run__isnull"] = True
+    if not model.no_workspace_objects.filter(**filters).exists():
         raise not_pickable(piece, job_id=environment.id, reason=PICK_OUT_OF_LINEAGE)
 
 
@@ -1931,20 +2000,32 @@ def _check_picks(
     defaults: tuple[Any, Any, Any],
     *,
     fix_run: Any = None,
+    reproduce_import: Any = None,
 ) -> None:
     """Refuse a pick that is not one of this environment's runnable versions.
 
     A pick of the default is the default, so a dialog that sends it back always runs. A
-    suite version private to a fix is the pick of that fix's check runs alone.
+    suite version private to a fix or reproduce import is pickable by its own check runs alone.
     """
     from simulate.services.harness_agent_versions import require_agent_pick
 
     agent_id, environment_id, suite_id = picks.ids()
     require_active_pick(
-        environment, "environment", environment_id, defaults[1], run=True
+        environment,
+        "environment",
+        environment_id,
+        defaults[1],
+        run=True,
+        reproduce_import=reproduce_import,
     )
     require_active_pick(
-        environment, "suite", suite_id, defaults[2], run=True, fix_run=fix_run
+        environment,
+        "suite",
+        suite_id,
+        defaults[2],
+        run=True,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
     )
     if not agent_id or agent_id == defaults[0]:
         return
@@ -2620,8 +2701,18 @@ def rerun_calls_in_run(
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
+        # The hosted harness records the rerun calls' results.
+        execution.execution_metadata = with_result_sink(
+            execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+        )
         execution.save(
-            update_fields=["status", "completed_at", "error_reason", "updated_at"]
+            update_fields=[
+                "status",
+                "completed_at",
+                "error_reason",
+                "execution_metadata",
+                "updated_at",
+            ]
         )
         update_execution_counts(job)
 
@@ -2906,7 +2997,10 @@ def resume_run(
         execution.status = TestExecution.ExecutionStatus.RUNNING
         execution.completed_at = None
         execution.error_reason = None
-        execution.execution_metadata = exec_metadata
+        # The hosted harness records the resumed calls' results.
+        execution.execution_metadata = with_result_sink(
+            exec_metadata, HOSTED_HARNESS_RESULT_SINK
+        )
         execution.save(
             update_fields=[
                 "status",
@@ -4856,7 +4950,14 @@ def begin_scenarios(
             if added_ids:
                 execution.scenario_ids = existing_ids + added_ids
                 execution.total_scenarios = len(execution.scenario_ids)
-                execution.save(update_fields=["scenario_ids", "total_scenarios"])
+            # The hosted harness records this execution's call results, the
+            # calls added here included.
+            execution.execution_metadata = with_result_sink(
+                execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
+            )
+            execution.save(
+                update_fields=["scenario_ids", "total_scenarios", "execution_metadata"]
+            )
         try:
             batch = create_alk_sim_call_execution_batch(execution, count=len(unlinked))
         except ALKSimulateIngestionError as exc:
@@ -4890,6 +4991,8 @@ def begin_scenarios(
             if agent_definition_owner(job) == "environment"
             else job.agent_version or unpinned_agent_version(job)
         ),
+        # The hosted harness records this execution's call results.
+        result_sink=HOSTED_HARNESS_RESULT_SINK,
     )
     try:
         batch = create_alk_sim_call_execution_batch(
@@ -4990,9 +5093,23 @@ def record_cleanup(
         )
         now = timezone.now()
         attempt.cleanup_verified_at = attempt.cleanup_verified_at or now
+        canceled = _keep_accepted_cancel(attempt)
+        if canceled:
+            retry_pending = False
         if attempt.state != HostedHarnessAttempt.State.SUPERSEDED:
             attempt.state = _attempt_terminal_state(attempt)
-        attempt.save(update_fields=["cleanup_verified_at", "state", "updated_at"])
+        attempt.save(
+            update_fields=[
+                "cleanup_verified_at",
+                "state",
+                "updated_at",
+                *(
+                    ["terminal_stage", "terminal_reason", "terminal_failure"]
+                    if canceled
+                    else []
+                ),
+            ]
+        )
         from simulate.services.harness_usage import record_sandbox_runtime
         from simulate.tasks.hosted_harness_usage import schedule_usage_seal
 
@@ -5444,6 +5561,26 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
             failed_count=scenario_failed,
             content_updated_at=timezone.now(),
         )
+
+
+def _keep_accepted_cancel(attempt: HostedHarnessAttempt) -> bool:
+    """Record a cancel the job accepted as the ending of its current attempt, on the
+    attempt read with its job under cleanup's locks: a poll that recorded a failure
+    while the cancel was under way does not end the job failed. A completed ending
+    stands, as does an attempt a later one replaced. True when the cancel is recorded
+    here; the caller saves the attempt."""
+    job = attempt.job
+    if (
+        job.cancel_requested_at is None
+        or attempt.state == HostedHarnessAttempt.State.SUPERSEDED
+        or attempt.attempt_number != job.current_attempt_number
+        or attempt.terminal_stage in ("completed", "canceled")
+    ):
+        return False
+    attempt.terminal_stage = "canceled"
+    attempt.terminal_reason = job.cancel_reason
+    attempt.terminal_failure = None
+    return True
 
 
 def _attempt_terminal_state(attempt: HostedHarnessAttempt) -> str:

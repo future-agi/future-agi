@@ -57,9 +57,11 @@ from accounts.utils import (
 )
 from tfc.constants.levels import Level
 from tfc.permissions.rbac import (
+    BOUND_KEY_OTHER_WORKSPACE,
     CanManageTargetUser,
     IsOrganizationAdmin,
     IsOrganizationAdminOrWorkspaceAdmin,
+    bound_key_names_other_workspace,
 )
 from tfc.permissions.utils import (
     can_invite_at_level,
@@ -214,6 +216,8 @@ class InviteCreateAPIView(APIView):
         # Validate workspace access levels
         for ws_entry in workspace_access:
             ws_id = ws_entry.get("workspace_id")
+            if bound_key_names_other_workspace(request, ws_id):
+                return gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
             # Verify workspace belongs to org
             if not Workspace.objects.filter(
                 id=ws_id, organization=organization
@@ -276,6 +280,9 @@ class InviteCreateAPIView(APIView):
         already_members = []
 
         for email in emails:
+            # Ids for the failure log lines below, which never name the address.
+            existing_user = None
+            invite_id = None
             try:
                 # For already-active org members, add them to the requested
                 # workspaces without creating a new invite.
@@ -381,9 +388,20 @@ class InviteCreateAPIView(APIView):
                     created_invites.append(email)
 
             except IntegrityError:
-                logger.error("invite_integrity_error", email=email)
-            except Exception:
-                logger.exception("invite_unexpected_error", email=email)
+                logger.error(
+                    "invite_integrity_error",
+                    invite_id=str(invite_id) if invite_id else None,
+                    user_id=str(existing_user.id) if existing_user else None,
+                )
+            except Exception as e:  # noqa: BLE001 - per-invite boundary; class only
+                # Database errors can repeat the address, so log the failure
+                # class only, without the exception text or traceback.
+                logger.error(
+                    "invite_unexpected_error",
+                    invite_id=str(invite_id) if invite_id else None,
+                    user_id=str(existing_user.id) if existing_user else None,
+                    error_type=type(e).__name__,
+                )
 
         result = {"invited": created_invites}
         if already_members:

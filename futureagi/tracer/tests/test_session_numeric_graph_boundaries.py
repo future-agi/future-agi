@@ -3,7 +3,7 @@
 import re
 import struct
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -126,7 +126,7 @@ def _assert_public_reader_absence_gate(
     else:
         assert baseline[0][3] == []
 
-    first_day = LO.replace(hour=0, minute=0, second=0, microsecond=0)
+    first_day = LO.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=UTC)
     expected_points = [
         {
             "timestamp": (first_day + timedelta(days=day)).isoformat(),

@@ -566,6 +566,7 @@ class TestVersionDiff:
             id=environment.suite_version_id
         )
         s1 = s2.parent
+        assert s1 is not None
 
         body = _get(
             auth_client,
@@ -747,6 +748,7 @@ class TestSuiteMembers:
         s1 = HarnessSuiteVersion.no_workspace_objects.get(
             id=environment.suite_version_id
         ).parent
+        assert s1 is not None
 
         response = _get(
             auth_client, f"{BASE}/{environment.id}/versions/suite/{s1.id}/members/"
@@ -767,10 +769,16 @@ class TestSuiteMembers:
             "use_case",
             "issue_cluster_id",
             "issue_project_id",
+            "evidence_origin",
         }
         assert members[0]["name"] == NAMES[0]
-        # No Error Feed issue drafted these scenarios.
-        assert (members[0]["issue_cluster_id"], members[0]["issue_project_id"]) == (
+        # No Error Feed issue or evidence import drafted these scenarios.
+        assert (
+            members[0]["issue_cluster_id"],
+            members[0]["issue_project_id"],
+            members[0]["evidence_origin"],
+        ) == (
+            None,
             None,
             None,
         )
@@ -880,10 +888,12 @@ class TestSecondReviewRound:
             id=environment.suite_version_id
         )
         s1_id = s2.parent_id
+        assert s1_id is not None
         HarnessSuiteVersion.no_workspace_objects.filter(id=s1_id).update(deleted=True)
         hidden = HarnessSuiteMember.no_workspace_objects.filter(
             suite_version=s2
         ).first()
+        assert hidden is not None
         HarnessSuiteMember.no_workspace_objects.filter(id=hidden.id).update(
             deleted=True
         )
@@ -1151,6 +1161,7 @@ class TestSuiteMembersSearchAndPaging:
             "use_case",
             "issue_cluster_id",
             "issue_project_id",
+            "evidence_origin",
         }
 
     @pytest.mark.parametrize(

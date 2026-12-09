@@ -1,150 +1,327 @@
-// Manual CI experiment: partition whole files. The independent reference is
-// an unrestricted Vitest run of the same tree, config and worker count.
-import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+/* eslint-env node */
+// CI Vitest shards. As a Vitest reporter it records what one shard ran: every
+// file and every test with its state. As a script, `check` proves the shards
+// together ran each discovered test file exactly once and every test passed
+// or was skipped, and prints the per-shard test counts and their sum.
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 
-const read = file => JSON.parse(readFileSync(file, 'utf8'));
+const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 const write = (file, value) => writeFileSync(file, JSON.stringify(value));
 
-// Use Vitest 3's reporter API for stable test IDs (including parameterized or
-// identically named cases) and file timings including jsdom/setup/collection.
-// Keep the native blob separately for diagnosis. Neither report sets the exit.
+// Vitest 3's reporter API gives stable test IDs, also for parameterized or
+// identically named cases. The report does not set the exit code.
 function measure(module) {
-  const { prepareDuration, environmentSetupDuration, setupDuration, collectDuration, duration } = module.diagnostic();
   return {
     file: path.relative(process.cwd(), module.moduleId),
-    milliseconds: prepareDuration + environmentSetupDuration + setupDuration + collectDuration + duration,
     state: module.state(),
-    cases: [...module.children.allTests()].map(test => [test.id, test.fullName, test.options.mode, test.result().state]),
+    cases: [...module.children.allTests()].map((test) => [
+      test.id,
+      test.fullName,
+      test.options.mode,
+      test.result().state,
+    ]),
   };
 }
 
 export default class InventoryReporter {
+  onInit(ctx) {
+    this.shard = ctx.config.shard;
+  }
+
   onTestRunEnd(modules, errors, reason) {
     write(process.env.CI_VITEST_INVENTORY, {
-      passed: reason === 'passed' && errors.length === 0,
+      shard: this.shard ? [this.shard.index, this.shard.count] : [1, 1],
+      root: process.cwd(),
+      reason,
+      errors: errors.map((error) => String(error?.message ?? error)),
       modules: modules.map(measure),
     });
   }
 }
 
-function inventory(report) {
-  assert.equal(report.passed, true, 'Vitest reference or leg did not pass');
-  const rows = new Map();
-  for (const { file, milliseconds, state, cases } of report.modules) {
-    assert(file && !file.startsWith('../') && !path.isAbsolute(file) && !rows.has(file), `invalid or duplicate file: ${file}`);
-    assert(Number.isFinite(milliseconds) && milliseconds >= 0, `invalid duration: ${file}`);
-    assert(['passed', 'skipped'].includes(state), `unexpected module state: ${file}: ${state}`);
-    const ids = new Set();
-    for (const [id, title, , result] of cases) {
-      assert(typeof id === 'string' && id && !ids.has(id) && typeof title === 'string', `invalid or duplicate test ID: ${file}: ${id}`);
-      ids.add(id);
-      assert(['passed', 'skipped'].includes(result), `unexpected case state: ${file}: ${result}`);
+// `vitest list --filesOnly --json` lists absolute paths; the inventory keeps
+// paths relative to the directory vitest ran in (its root).
+function discovered(list, root) {
+  assert(Array.isArray(list) && list.length > 0, "empty test file discovery");
+  return list.map((item) => {
+    const file = typeof item === "string" ? item : item?.file;
+    assert(
+      typeof file === "string" && file,
+      `invalid discovery entry: ${JSON.stringify(item)}`,
+    );
+    const name = path.isAbsolute(file) ? path.relative(root, file) : file;
+    assert(
+      !name.startsWith("../"),
+      `discovered file outside the root: ${file}`,
+    );
+    return name;
+  });
+}
+
+// The one error outside a test a shard may end with: with coverage on, vitest
+// converts the coverage on its main thread after the last test, and a worker
+// call that waits past 60 seconds times out although every test passed.
+const RPC_TIMEOUT = /^\[vitest-worker\]: Timeout calling "[A-Za-z]+"$/;
+
+// Each leg is { discovery, inventory }: one shard's unsharded file list and
+// the report of what it ran. Returns the summary lines.
+export function check(legs) {
+  assert(legs.length > 0, "no shard reports");
+  const count = legs[0].inventory.shard?.[1];
+  assert(
+    Number.isInteger(count) && count >= 1,
+    "shard report has no shard count",
+  );
+  const seen = new Map();
+  for (const { inventory } of legs) {
+    const [index, total] = inventory.shard ?? [];
+    assert.equal(
+      total,
+      count,
+      `shard ${index} reports ${total} shards, expected ${count}`,
+    );
+    assert(
+      Number.isInteger(index) && index >= 1 && index <= count,
+      `invalid shard index: ${index}`,
+    );
+    assert(!seen.has(index), `shard ${index} reported twice`);
+    seen.set(index, inventory);
+  }
+  const missing = Array.from({ length: count }, (_, i) => i + 1).filter(
+    (i) => !seen.has(i),
+  );
+  assert.deepEqual(missing, [], `missing shard reports: ${missing.join(", ")}`);
+
+  const expected = discovered(legs[0].discovery, legs[0].inventory.root).sort();
+  for (const { discovery, inventory } of legs) {
+    assert.deepEqual(
+      discovered(discovery, inventory.root).sort(),
+      expected,
+      `shard ${inventory.shard[0]} discovered a different file list`,
+    );
+  }
+
+  const owner = new Map();
+  const lines = [];
+  const counts = [];
+  for (const index of [...seen.keys()].sort((a, b) => a - b)) {
+    const inventory = seen.get(index);
+    assert.equal(
+      inventory.reason,
+      "passed",
+      `shard ${index} ended ${inventory.reason}`,
+    );
+    assert(Array.isArray(inventory.errors), `shard ${index} has no error list`);
+    const unexpected = inventory.errors.filter((m) => !RPC_TIMEOUT.test(m));
+    assert.deepEqual(
+      unexpected,
+      [],
+      `shard ${index} ended with errors outside a test`,
+    );
+    let tests = 0;
+    for (const { file, state, cases } of inventory.modules) {
+      assert(
+        !owner.has(file),
+        `${file} ran in shards ${owner.get(file)} and ${index}`,
+      );
+      owner.set(file, index);
+      assert(
+        ["passed", "skipped"].includes(state),
+        `${file}: ${state} in shard ${index}`,
+      );
+      const ids = new Set();
+      for (const [id, title, , result] of cases) {
+        assert(
+          typeof id === "string" &&
+            id &&
+            !ids.has(id) &&
+            typeof title === "string",
+          `invalid or duplicate test ID: ${file}: ${id}`,
+        );
+        ids.add(id);
+        assert(
+          ["passed", "skipped"].includes(result),
+          `${file} > ${title}: ${result} in shard ${index}`,
+        );
+      }
+      tests += cases.length;
     }
-    rows.set(file, { milliseconds, state, cases: cases.map(item => JSON.stringify(item)).sort() });
+    assert(tests > 0, `shard ${index} ran no tests`);
+    counts.push(tests);
+    lines.push(
+      `- Shard ${index}/${count}: ${inventory.modules.length} files, ${tests} tests` +
+        (inventory.errors.length
+          ? ` (${inventory.errors.length} worker RPC timeouts after the tests)`
+          : ""),
+    );
   }
-  assert([...rows.values()].some(row => row.cases.length > 0), 'no test cases in inventory');
-  return rows;
-}
-
-function plan(discovered, history) {
-  assert(discovered.length >= 2, 'two shards require at least two files');
-  const bins = [[], []];
-  const totals = [0, 0];
-  const weight = file => Math.max(1, history.get(file)?.milliseconds ?? 1000);
-  const ordered = [...discovered].sort((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0));
-  for (const file of ordered) {
-    const i = totals[0] <= totals[1] ? 0 : 1;
-    bins[i].push(file);
-    totals[i] += weight(file);
-  }
-  return bins;
-}
-
-export function recordPlan(discovered, historyFile, outputFile) {
-  const bins = plan(discovered, historyFile ? inventory(read(historyFile)) : new Map());
-  write(outputFile, bins);
-  return bins;
-}
-
-export function selectedFiles(bins, index, discovered) {
-  assert(bins.length === 2 && [1, 2].includes(index) && bins.every(bin => bin.length), 'invalid two-way shard');
-  const all = bins.flat();
-  assert.equal(new Set(all).size, all.length, 'file assigned twice');
-  assert.deepEqual(all.sort(), [...discovered].sort(), 'plan differs from unfiltered discovery');
-  return new Set(bins[index - 1]);
-}
-
-function verify(reference, bins, legs) {
-  assert.equal(legs.length, 2, 'missing shard');
-  for (const [i, leg] of legs.entries()) {
-    const expected = selectedFiles(bins, i + 1, reference.keys());
-    assert.deepEqual(new Set(leg.keys()), expected, `shard ${i + 1} files do not match plan`);
-    for (const [file, result] of leg) {
-      assert.equal(result.state, reference.get(file).state, file);
-      assert.deepEqual(result.cases, reference.get(file).cases, `test identity/outcome mismatch: ${file}`);
-    }
-  }
-}
-
-function verdictSeconds(createdAt, jobs) {
-  const dispatch = Date.parse(createdAt);
-  const elapsed = (jobName, stepName) => {
-    const matches = jobs.filter(job => job.name === jobName);
-    assert.equal(matches.length, 1, `expected one ${jobName} job`);
-    const step = matches[0].steps.find(step => step.name === stepName);
-    assert(step?.status === 'completed' && step.conclusion === 'success', `missing successful ${jobName} verdict`);
-    const seconds = (Date.parse(step.completed_at) - dispatch) / 1000;
-    assert(Number.isFinite(seconds) && seconds >= 0, `invalid timestamp for ${jobName}`);
-    return seconds;
-  };
-  return [elapsed('profile-reference', 'Profile unrestricted reference'),
-    Math.max(...[1, 2].map(i => elapsed(`profile-shard-${i}`, 'Profile exact file shard')))];
+  const listed = new Set(expected);
+  assert.deepEqual(
+    expected.filter((file) => !owner.has(file)),
+    [],
+    "discovered test files that no shard ran",
+  );
+  assert.deepEqual(
+    [...owner.keys()].filter((file) => !listed.has(file)),
+    [],
+    "shards ran files the discovery did not list",
+  );
+  const sum = counts.reduce((a, b) => a + b, 0);
+  lines.push(
+    `- Total: ${expected.length} of ${expected.length} discovered files ran once; ${sum} tests (${counts.join(" + ")})`,
+  );
+  return lines;
 }
 
 function selfTest() {
-  const fixture = (file, milliseconds, state = 'passed') => ({
-    file, milliseconds, state: 'passed', cases: [[`${file}_0`, 'a case', 'run', state]],
+  const root = "/runner/frontend";
+  const file = (name) => path.join(root, name);
+  const ok = (name, ...results) => ({
+    file: name,
+    state: "passed",
+    cases: results.map((r, i) => [`${name}_${i}`, `case ${i}`, "run", r]),
   });
-  const report = (...modules) => ({ passed: true, modules });
-  const a = fixture('long.test.js', 9), b = fixture('medium.test.js', 5, 'skipped'), c = fixture('short.test.js', 4);
-  const ref = inventory(report(c, a, b)), files = [...ref.keys()], bins = plan(files, ref);
-  assert.deepEqual(bins, [[a.file], [b.file, c.file]]);
-  assert.deepEqual(plan([c.file, a.file, 'new.js'], ref), [['new.js'], [a.file, c.file]]);
-  assert.deepEqual(plan(files, new Map()), [[a.file, c.file], [b.file]]);
-  assert.deepEqual(plan([...files].reverse(), new Map()), plan(files, new Map()));
-  const time = s => new Date(s * 1000).toISOString();
-  const job = (name, step, s) => ({ name, steps: [{ name: step, status: 'completed', conclusion: 'success', completed_at: time(s) }] });
-  const jobs = [job('profile-shard-2', 'Profile exact file shard', 55), job('profile-shard-1', 'Profile exact file shard', 80),
-    job('profile-reference', 'Profile unrestricted reference', 90)];
-  assert.deepEqual(verdictSeconds(time(10), jobs), [80, 70]);
-  assert.throws(() => verdictSeconds(time(10), jobs.slice(1)), /expected one/);
-  assert.throws(() => verdictSeconds(time(100), jobs), /invalid timestamp/);
-  assert.throws(() => verdictSeconds(time(10), [{ ...jobs[0], steps: [] }, ...jobs.slice(1)]), /missing successful/);
-  const good = [inventory(report(a)), inventory(report(b, c))];
-  verify(ref, bins, good);
-  assert.throws(() => verify(ref, bins, good.slice(0, 1)), /missing shard/);
-  assert.throws(() => verify(ref, bins, [good[0], good[0]]), /files do not match/);
-  assert.throws(() => selectedFiles(bins, 1, ['new.test.js']), /unfiltered discovery/);
-  assert.throws(() => selectedFiles([[a.file], [a.file]], 2, ref.keys()), /assigned twice/);
-  assert.throws(() => inventory(report(a, a)), /duplicate file/);
-  assert.throws(() => inventory(report({ ...a, cases: [...a.cases, ...a.cases] })), /duplicate test ID/);
-  assert.throws(() => inventory(report(fixture('bad.test.js', 1, 'failed'))), /unexpected case state/);
-  assert.throws(() => inventory({ ...report(a), passed: false }), /did not pass/);
-  assert.throws(() => verify(ref, bins, [inventory(report(fixture(a.file, 1, 'skipped'))), good[1]]), /outcome mismatch/);
+  const leg = (index, count, modules, overrides = {}) => ({
+    discovery: [
+      { file: file("a.test.js") },
+      { file: file("b.test.js") },
+      { file: file("c.test.js") },
+    ],
+    inventory: {
+      shard: [index, count],
+      root,
+      reason: "passed",
+      errors: [],
+      modules,
+      ...overrides,
+    },
+  });
+  const good = () => [
+    leg(1, 2, [ok("a.test.js", "passed", "skipped")]),
+    leg(2, 2, [ok("b.test.js", "passed"), ok("c.test.js", "passed")]),
+  ];
+
+  const lines = check(good());
+  assert.match(
+    lines.at(-1),
+    /3 of 3 discovered files ran once; 4 tests \(2 \+ 2\)$/,
+  );
+  // The coverage RPC timeout is reported, not fatal; any other error fails.
+  const timeout = '[vitest-worker]: Timeout calling "onTaskUpdate"';
+  assert.match(
+    check([
+      leg(1, 2, good()[0].inventory.modules, { errors: [timeout, timeout] }),
+      good()[1],
+    ])[0],
+    /2 worker RPC timeouts/,
+  );
+  assert.throws(
+    () =>
+      check([
+        leg(1, 2, good()[0].inventory.modules, {
+          errors: [timeout, "Unhandled Rejection: boom"],
+        }),
+        good()[1],
+      ]),
+    /errors outside a test/,
+  );
+
+  const [one, two] = good();
+  assert.throws(() => check([one]), /missing shard reports: 2/);
+  assert.throws(() => check([one, one]), /shard 1 reported twice/);
+  assert.throws(
+    () => check([one, leg(2, 3, two.inventory.modules)]),
+    /expected 2/,
+  );
+  assert.throws(
+    () => check([one, leg(2, 2, [ok("b.test.js", "passed")])]),
+    /no shard ran/,
+  );
+  assert.throws(
+    () =>
+      check([
+        one,
+        leg(2, 2, [...two.inventory.modules, ok("a.test.js", "passed")]),
+      ]),
+    /ran in shards 1 and 2/,
+  );
+  assert.throws(
+    () =>
+      check([
+        one,
+        leg(2, 2, [...two.inventory.modules, ok("d.test.js", "passed")]),
+      ]),
+    /did not list/,
+  );
+  assert.throws(
+    () => check([one, { ...two, discovery: two.discovery.slice(1) }]),
+    /different file list/,
+  );
+  assert.throws(
+    () =>
+      check([
+        one,
+        leg(2, 2, [ok("b.test.js", "failed"), ok("c.test.js", "passed")]),
+      ]),
+    /failed in shard 2/,
+  );
+  assert.throws(
+    () =>
+      check([
+        one,
+        leg(2, 2, [
+          { ...ok("b.test.js"), state: "failed" },
+          ok("c.test.js", "passed"),
+        ]),
+      ]),
+    /b.test.js: failed/,
+  );
+  assert.throws(
+    () =>
+      check([one, leg(2, 2, two.inventory.modules, { reason: "interrupted" })]),
+    /ended interrupted/,
+  );
+  assert.throws(
+    () => check([leg(1, 2, [ok("a.test.js")]), two]),
+    /shard 1 ran no tests/,
+  );
+  assert.throws(
+    () =>
+      check([
+        one,
+        leg(
+          2,
+          2,
+          [ok("b.test.js", "passed", "passed"), ok("c.test.js", "passed")].map(
+            (m) => ({ ...m, cases: [m.cases[0], m.cases[0]] }),
+          ),
+        ),
+      ]),
+    /duplicate test ID/,
+  );
+  assert.throws(
+    () => check([{ ...one, discovery: [] }, two]),
+    /empty test file discovery/,
+  );
+  assert.throws(
+    () => check([{ ...one, discovery: ["/elsewhere/a.test.js"] }, two]),
+    /outside the root/,
+  );
 }
 
-if (import.meta.url === (process.argv[1] && pathToFileURL(process.argv[1]).href)) {
-  const [, , command, ...files] = process.argv;
-  if (command === 'self-test' && files.length === 0) selfTest();
-  else if (command === 'latency' && files.length === 2) {
-    const [reference, shards] = verdictSeconds(read(files[0]).created_at, read(files[1]).jobs);
-    console.log(`Dispatch to successful Vitest exit (includes queue, setup and reporters): unrestricted ${reference}s; both shards ${shards}s. Excludes post-run parity verification.`);
-  } else if (command === 'verify' && files.length === 4) {
-    const ref = inventory(read(files[0]));
-    verify(ref, read(files[1]), files.slice(2).map(file => inventory(read(file))));
-    console.log(`Both shards matched the unsharded reference: ${ref.size} files, ${[...ref.values()].reduce((n, row) => n + row.cases.length, 0)} test cases.`);
-  } else throw new Error('Expected self-test | latency RUN JOBS | verify REFERENCE PLAN LEG1 LEG2');
+if (
+  import.meta.url === (process.argv[1] && pathToFileURL(process.argv[1]).href)
+) {
+  const [, , command, ...dirs] = process.argv;
+  if (command === "self-test" && dirs.length === 0) selfTest();
+  else if (command === "check" && dirs.length > 0) {
+    const legs = dirs.map((dir) => ({
+      discovery: read(path.join(dir, "discovery.json")),
+      inventory: read(path.join(dir, "inventory.json")),
+    }));
+    process.stdout.write(`${check(legs).join("\n")}\n`);
+  } else throw new Error("Expected self-test | check SHARD_DIR...");
 }

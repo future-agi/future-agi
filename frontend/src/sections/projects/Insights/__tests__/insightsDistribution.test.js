@@ -12,6 +12,8 @@ import {
   colorFor,
   isMutedCategory,
   mergeEchoedSubcategories,
+  railSegments,
+  reportColorOrder,
   resultTops,
   sortCategoryTree,
 } from "../insightsDistribution";
@@ -104,6 +106,118 @@ describe("buildColorOrder", () => {
     expect(colorFor("c3", order)).toBe(CATEGORY_PALETTE.light[3]);
     expect(colorFor("c4", order)).toBeNull();
     expect(colorFor("c8", order)).toBeNull();
+  });
+});
+
+describe("reportColorOrder", () => {
+  const oldest = run("r1", "2026-10-01", [
+    ["x", "X", 30],
+    ["y", "Y", 10],
+    ["o", "Other", 4],
+  ]);
+  const latest = run("r2", "2026-10-02", [
+    ["y", "Y", 50],
+    ["x", "X", 5],
+    ["w", "W", 5],
+  ]);
+  // A list item knows only the latest run; the full report has them all.
+  const listItem = { id: "c1", taxonomy: {}, latest_run: latest };
+  const detail = { ...listItem, runs: [latest, oldest] };
+
+  it("puts the latest run's categories first when none are saved", () => {
+    // Largest first; W and X tie, so W comes first by name.
+    expect(reportColorOrder(listItem)).toEqual(["y", "w", "x"]);
+    expect(reportColorOrder(detail)).toEqual(["y", "w", "x"]);
+    expect(reportColorOrder(undefined)).toEqual([]);
+  });
+
+  it("then adds what only other runs or the open run have", () => {
+    const older = run("r0", "2026-09-30", [["v", "V", 9]]);
+    expect(
+      reportColorOrder(
+        { ...detail, runs: [latest, oldest, older] },
+        { extra: [{ id: "u", name: "U", count: 1 }] },
+      ),
+    ).toEqual(["y", "w", "x", "v", "u"]);
+  });
+
+  it.each(["pending", "running", "failed"])(
+    "keeps the latest completed slots while the next run is %s",
+    (status) => {
+      const next = run("r3", "2026-10-03", [["p", "Partial", 60]], { status });
+      expect(
+        reportColorOrder({
+          ...detail,
+          latest_run: next,
+          runs: [next, latest, oldest],
+        }),
+      ).toEqual(["y", "w", "x"]);
+      expect(railSegments({ ...listItem, latest_run: next })).toEqual([]);
+    },
+  );
+
+  it("keeps the order of a report with saved categories as it was", () => {
+    const taxonomy = {
+      tops: [
+        { id: "x", name: "X" },
+        { id: "t", name: "T" },
+      ],
+    };
+    const extra = [{ id: "u", name: "U", count: 1 }];
+    const frozen = { ...detail, taxonomy };
+    expect(reportColorOrder(frozen, { extra })).toEqual(
+      buildColorOrder({ taxonomy, runs: frozen.runs, extra }),
+    );
+    expect(reportColorOrder(frozen, { extra })).toEqual([
+      "x",
+      "t",
+      "y",
+      "w",
+      "u",
+    ]);
+    expect(reportColorOrder({ ...listItem, taxonomy })).toEqual(
+      buildColorOrder({ taxonomy, runs: [latest] }),
+    );
+  });
+});
+
+describe("railSegments", () => {
+  it("draws the latest completed run in the report's slots", () => {
+    const latest = run("r2", "2026-10-02", [
+      ["x", "X", 5],
+      ["y", "Y", 50],
+    ]);
+    const segments = railSegments(
+      { taxonomy: {}, latest_run: latest },
+      { mode: "dark" },
+    );
+    expect(segments.map((s) => [s.id, s.color])).toEqual([
+      ["y", CATEGORY_PALETTE.dark[0]],
+      ["x", CATEGORY_PALETTE.dark[1]],
+    ]);
+  });
+
+  it("keeps the first slots visible when tied topics exceed the legend", () => {
+    const tied = [..."GFEDCBA"].map((id) => [id, id, 1]);
+    const latest = run("r1", "2026-10-01", tied);
+    const segments = railSegments({ latest_run: latest }, { max: 6 });
+    expect(segments.map((s) => s.id)).toEqual([..."ABCDE", OTHER_ID]);
+    expect(segments.at(-1).count).toBe(2);
+    expect(segments.at(-1).members.map((item) => item.id)).toEqual(["F", "G"]);
+  });
+
+  it("keeps the saved categories' first slots visible when tied topics exceed the legend", () => {
+    const taxonomy = { tops: [..."ABCDEFG"].map((id) => ({ id, name: id })) };
+    const tied = [..."GFEDCBA"].map((id) => [id, id, 1]);
+    const latest = run("r1", "2026-10-01", tied);
+    const segments = railSegments({ taxonomy, latest_run: latest }, { max: 6 });
+    expect(segments.map((s) => s.id)).toEqual([..."ABCDE", OTHER_ID]);
+    expect(segments[0].color).toBe(CATEGORY_PALETTE.light[0]);
+    expect(segments.at(-1).members.map((item) => item.id)).toEqual(["F", "G"]);
+  });
+
+  it("draws nothing when there is no run", () => {
+    expect(railSegments({ latest_run: null })).toEqual([]);
   });
 });
 
