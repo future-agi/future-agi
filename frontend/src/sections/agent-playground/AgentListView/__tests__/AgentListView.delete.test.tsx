@@ -208,16 +208,30 @@ describe("AgentListView bulk delete", () => {
     expect((await sentDelete()).ids).toEqual(["agent-a"]);
   });
 
-  it("keeps the dialog count on the agents captured at open when a row above them leaves the list", async () => {
+  it("keeps the tick on the selected agent when a new agent appears at the top before the dialog opens", async () => {
+    const queryClient = renderAgentList([AGENT_A, AGENT_B]);
+    fireEvent.click(await screen.findByLabelText("Agent A"));
+
+    await refreshList(queryClient, [NEW_AGENT, AGENT_A, AGENT_B]);
+    expect(await screen.findByLabelText("New agent")).not.toBeChecked();
+    expect(screen.getByLabelText("Agent A")).toBeChecked();
+
+    openDeleteDialog();
+    expect(dialogCount()).toBe("1");
+    confirmDelete();
+    expect((await sentDelete()).ids).toEqual(["agent-a"]);
+  });
+
+  it("keeps the dialog count and request on the agents captured at open when one of them leaves the page", async () => {
     const queryClient = renderAgentList([AGENT_A, AGENT_B, AGENT_C]);
     fireEvent.click(await screen.findByLabelText("Agent B"));
     fireEvent.click(screen.getByLabelText("Agent C"));
     openDeleteDialog();
     expect(dialogCount()).toBe("2");
 
-    // Agent A is removed elsewhere while the dialog is open.
-    await refreshList(queryClient, [AGENT_B, AGENT_C]);
-    await waitFor(() => expect(screen.queryByLabelText("Agent A")).toBeNull());
+    // Agent C leaves the page while the dialog is open.
+    await refreshList(queryClient, [AGENT_A, AGENT_B]);
+    await waitFor(() => expect(screen.queryByLabelText("Agent C")).toBeNull());
 
     expect(dialogCount()).toBe("2");
     confirmDelete();

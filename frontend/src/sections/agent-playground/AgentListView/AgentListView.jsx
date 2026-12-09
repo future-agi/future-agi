@@ -51,7 +51,9 @@ export default function AgentListView({ embedded = false }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_DEFAULT);
-  const [rowSelection, setRowSelection] = useState({});
+  // Ticked agents, kept as ids so the ticks stay on the same agents when the
+  // list refreshes, re-sorts or gains rows.
+  const [selectedIds, setSelectedIds] = useState([]);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   // Agent ids the delete dialog acts on, captured when it opens, so its count
   // and the delete request stay on those agents if the list refreshes.
@@ -81,12 +83,28 @@ export default function AgentListView({ embedded = false }) {
   const total = data?.metadata?.total_count ?? 0;
 
   const selectedItems = useMemo(
+    () => items.filter((item) => selectedIds.includes(item.id)),
+    [items, selectedIds],
+  );
+
+  // The table reports its selection by row position, so it is translated
+  // to and from ids against the rows shown on each render.
+  const rowSelection = useMemo(
     () =>
-      Object.keys(rowSelection)
-        .filter((k) => rowSelection[k])
-        .map((k) => items[parseInt(k, 10)])
-        .filter(Boolean),
-    [rowSelection, items],
+      Object.fromEntries(
+        items
+          .map((item, index) => [index, selectedIds.includes(item.id)])
+          .filter(([, selected]) => selected),
+      ),
+    [items, selectedIds],
+  );
+
+  const handleRowSelectionChange = useCallback(
+    (selection) =>
+      setSelectedIds(
+        items.filter((_, index) => selection[index]).map((item) => item.id),
+      ),
+    [items],
   );
 
   const selectedCount = selectedItems.length;
@@ -94,7 +112,7 @@ export default function AgentListView({ embedded = false }) {
   const deleteMutation = useDeleteGraphs({
     onSuccess: () => {
       setDeleteDialogOpen(false);
-      setRowSelection({});
+      setSelectedIds([]);
       queryClient.invalidateQueries({
         queryKey: ["agent-playground", "graphs"],
       });
@@ -327,7 +345,7 @@ export default function AgentListView({ embedded = false }) {
         {selectedCount > 0 ? (
           <SelectionBar
             count={selectedCount}
-            onCancel={() => setRowSelection({})}
+            onCancel={() => setSelectedIds([])}
             actions={[
               {
                 label: "Delete",
@@ -388,7 +406,7 @@ export default function AgentListView({ embedded = false }) {
         isLoading={isLoading}
         rowCount={total}
         rowSelection={rowSelection}
-        onRowSelectionChange={setRowSelection}
+        onRowSelectionChange={handleRowSelectionChange}
         onRowClick={handleRowClick}
         getRowId={(row) => row.id}
         enableSelection
