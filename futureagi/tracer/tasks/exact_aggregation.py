@@ -17,6 +17,7 @@ from typing import Any
 import structlog
 
 from tfc.temporal import temporal_activity
+from tracer.constants.dashboard import eval_snapshot_semantics
 from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_ACTIVITY_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
@@ -216,6 +217,9 @@ def _dashboard_payload(identity: dict[str, Any]) -> Any:
     payload = getattr(response, "data", {}).get("result")
     if not exact_payload_is_complete(payload):
         raise RuntimeError("dashboard exact refresh did not complete")
+    semantics = identity.get("eval_snapshot_semantics")
+    if semantics is not None:
+        return {**payload, "eval_snapshot_semantics": semantics}
     return payload
 
 
@@ -356,6 +360,11 @@ def refresh_exact_aggregation_snapshot(
         deferred = outcome == "deferred"
         if outcome != "started":
             return
+        if namespace == "dashboard-query":
+            supported = eval_snapshot_semantics(identity.get("query_config") or {})
+            if identity.get("eval_snapshot_semantics") != supported:
+                # The publication key belongs to the enqueuing reader.
+                return
         renewal_stop = Event()
         renewal_thread = Thread(
             target=_renew_exact_refresh_lease_until_stopped,

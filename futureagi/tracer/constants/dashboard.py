@@ -47,6 +47,17 @@ DASHBOARD_NUMERIC_ONLY_AGGREGATIONS = frozenset(
 TEXT_ANNOTATION_AGGREGATIONS = ("count", "count_distinct")
 
 
+def eval_snapshot_semantics(query_config: dict) -> str | None:
+    """Only the trace adapter joins bucketed executions to root spans."""
+    if any(
+        metric.get("type") == "eval_metric"
+        and metric.get("source", "traces") in ("traces", "both", "all")
+        for metric in query_config.get("metrics", [])
+    ):
+        return "latest-per-bucket-v2"
+    return None
+
+
 def text_annotation_aggregation_error(output_type: str, aggregation: str) -> str | None:
     """Do not silently substitute Count for a requested text operation."""
     if (

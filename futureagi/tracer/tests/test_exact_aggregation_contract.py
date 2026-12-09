@@ -1007,6 +1007,103 @@ def test_dashboard_snapshot_poll_preserves_nested_metric_series_rows():
 
 
 @pytest.mark.unit
+@pytest.mark.django_db
+@pytest.mark.parametrize("semantics", [None, "latest-per-bucket-v1"])
+def test_new_worker_preserves_legacy_eval_snapshot(semantics):
+    from tracer.tasks import exact_aggregation as task_module
+
+    cache.clear()
+    namespace = "dashboard-query"
+    identity = {
+        "workspace_id": "workspace",
+        "query_config": {"metrics": [{"type": "eval_metric", "source": "traces"}]},
+    }
+    if semantics is not None:
+        identity["eval_snapshot_semantics"] = semantics
+    payload = {
+        "metrics": [],
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    publish_exact_snapshot(namespace, identity, payload)
+    before = read_exact_snapshot(namespace, identity)
+    assert before is not None
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+    with (
+        patch.object(
+            task_module, "_load_exact_payload", return_value={**payload, "revision": 2}
+        ) as compute,
+        patch.object(
+            task_module,
+            "publish_exact_snapshot_for_refresh",
+            wraps=publish_exact_snapshot_for_refresh,
+        ) as publish,
+    ):
+        task_module.refresh_exact_aggregation_snapshot.run_sync(
+            namespace=namespace, identity=identity, refresh_token=token
+        )
+    compute.assert_not_called()
+    publish.assert_not_called()
+    assert read_exact_snapshot(namespace, identity) == before
+    assert not refresh_claim_is_current(namespace, identity, token)
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+def test_dashboard_eval_poll_accepts_the_matching_worker_result():
+    from tracer.constants.dashboard import eval_snapshot_semantics
+    from tracer.tasks import exact_aggregation as task_module
+    from tracer.views.dashboard import (
+        DashboardWidgetViewSet,
+        _read_dashboard_snapshot,
+        _read_public_dashboard_query,
+    )
+
+    cache.clear()
+    namespace = "dashboard-query"
+    config = {"metrics": [{"type": "eval_metric", "source": "traces"}]}
+    identity = {
+        "workspace_id": "workspace",
+        "query_config": config,
+        "eval_snapshot_semantics": eval_snapshot_semantics(config),
+    }
+    complete = {
+        "metrics": [],
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    publish_exact_snapshot(namespace, identity, complete)
+    probe = _read_dashboard_snapshot(
+        config, identity, refresh=False, schedule_on_miss=False
+    )
+    assert probe["query_status"] == "pending"
+
+    token = begin_exact_refresh(namespace, identity)
+    assert token
+    with (
+        patch("accounts.models.Workspace.objects.select_related"),
+        patch.object(
+            DashboardWidgetViewSet,
+            "_execute_ch_query_config",
+            return_value=SimpleNamespace(data={"result": complete}),
+        ) as compute,
+    ):
+        task_module.refresh_exact_aggregation_snapshot.run_sync(
+            namespace=namespace, identity=identity, refresh_token=token
+        )
+    compute.assert_called_once()
+    polled = _read_public_dashboard_query(
+        config, cache_identity=identity, refresh=False, try_rollup=False
+    )
+    assert polled["query_cached"] is True
+    assert polled["query_status"] == "complete"
+    assert "eval_snapshot_semantics" not in polled
+
+
+@pytest.mark.unit
 def test_eval_usage_chart_and_logs_pages_publish_and_poll_independently():
     """A chart probe must never satisfy a differently-sized logs page.
 
