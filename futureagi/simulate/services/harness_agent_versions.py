@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, JSONField, Max, OuterRef, Q
@@ -4542,7 +4542,8 @@ def _bind_environment_agent(
         organization_id=job.organization_id,
         readiness=READY_ENVIRONMENT,
     )
-    runtime = bound.runtime
+    # An environment bind refuses a version with no runtime row.
+    runtime = cast(HarnessAgentVersionRuntime, bound.runtime)
     payload = copy.deepcopy(job.payload)
     apply_agent_version(payload, runtime)
     metadata.update(
@@ -4588,6 +4589,7 @@ def _bind_connected_agent(
     never waited on. ``claimed_version_id`` names the version whose entry row the
     transaction claimed: the bound version's row is then locked only when it is
     that row."""
+    version: AgentVersion | None
     if version_id is not None:
         _lock_agent(definition.id)
         version = _version_of(definition.id, version_id)
@@ -5064,8 +5066,13 @@ def bind_admitted(
     )
 
     organization_id = job.organization_id
+    provider_key: AgentKey | None = None
     if match.kind == MATCH_PROVIDER:
-        lock_provider_identity(organization_id, job.workspace_id, match.key)
+        if match.key is None:
+            # A provider match names its assistant; one that doesn't is no match.
+            raise _reused_agent_removed()
+        provider_key = match.key
+        lock_provider_identity(organization_id, job.workspace_id, provider_key)
     elif match.kind == MATCH_REPOSITORY:
         advisory_xact_lock(
             connect_lock_name(organization_id, job.workspace_id, match.source or {})
@@ -5092,10 +5099,12 @@ def bind_admitted(
         or environment_owned(definition.id)
     ):
         raise _reused_agent_removed()
-    if match.kind == MATCH_PROVIDER:
+    if provider_key is not None:
         # After the agent's row is held: a move to another assistant changes it under
         # that lock only, so none commits after this.
-        found = provider_agent(organization_id, job.workspace_id, match.key, lock=False)
+        found = provider_agent(
+            organization_id, job.workspace_id, provider_key, lock=False
+        )
         if found is None or found.id != definition.id:
             raise _reused_agent_removed()
     version = AgentVersion.no_workspace_objects.filter(

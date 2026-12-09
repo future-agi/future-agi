@@ -3063,10 +3063,9 @@ class HostedHarnessProvider:
 
             if connected_runtime is not None:
                 admitted = named_match(connected_runtime)
-            elif (
-                replayed_version_id is not None
-                and not (payload.get("metadata") or {}).get("agent_definition_id")
-            ):
+            elif replayed_version_id is not None and not (
+                payload.get("metadata") or {}
+            ).get("agent_definition_id"):
                 from simulate.services.harness_agent_versions import _side_row
 
                 # A replay of a reused agent's build: its job's version, never
