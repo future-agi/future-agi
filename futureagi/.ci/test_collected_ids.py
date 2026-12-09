@@ -400,9 +400,10 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     def test_enforced_the_measured_skips_all_pass(self):
         # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
         # platform and ALK source lifecycle suites measured on 1 Dec and 2 live
-        # change-discovery tests added later, each under an exact, ticketed,
+        # change-discovery tests added later, plus four ready-copy source cases
+        # measured on 9 Dec. Each is under an exact, ticketed,
         # owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 286)
+        self.assertEqual(self.MEASURED["total"], 290)
         error, report, _ = self.report(
             self.measured_rows(), files=self.measured_files()
         )
@@ -2678,6 +2679,8 @@ class PluginProtocolTest(unittest.TestCase):
                     "-n",
                     workers,
                     "--max-worker-restart=0",
+                    "--dist",
+                    "worksteal",
                     f"--ci-collected-ids={collected}",
                     f"--ci-terminal-ids={terminal}",
                     f"--ci-failed-ids={failed}",
@@ -2794,7 +2797,7 @@ class PluginProtocolTest(unittest.TestCase):
                         log(f"b{{value}}-end")
                     """)
             )
-            self.pytest_run(root, "-p", "xdist", "-n", "3")
+            self.pytest_run(root, "-p", "xdist", "-n", "3", "--dist", "worksteal")
             events = log.read_text().split()
             alone = events.index("x-start")
             self.assertEqual(events[alone + 1], "x-end")

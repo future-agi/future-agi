@@ -717,12 +717,15 @@ class AncestorTest(RepoWorkspace):
         # in the part the migrate reads, and every settings change would
         # migrate from zero again. Read from the committed files.
         source = (ROOT / "futureagi/tfc/settings/settings.py").read_bytes()
-        part, imports = e2e_db.settings_slice(source, e2e_db.SCHEMA_SETTINGS)
+        settings = e2e_db.schema_settings()
+        part, imports, _reads = settings.settings_slice(
+            source, settings.SCHEMA_SETTINGS
+        )
         dumps = "\n".join(part)
         for name in ("INSTALLED_APPS", "DATABASES", "AUTH_USER_MODEL"):
             self.assertIn(f"id='{name}'", dumps)
         self.assertLess(len(part), len(ast.parse(source).body) / 5)
-        self.assertNotIn(e2e_db.ALL, imports.values())
+        self.assertNotIn(settings.ALL, imports.values())
 
     def test_the_command_line_prints_the_keys_or_says_why_it_migrates_from_zero(self):
         root = self.repo()
@@ -2266,6 +2269,20 @@ class WorkflowTest(unittest.TestCase):
         start = job.index(f"      - name: {name}\n")
         end = job.find("\n      - ", start + 1)
         return job[start : end + 1 if end != -1 else len(job)]
+
+    def test_the_plan_copies_every_module_the_tools_load(self):
+        # The plan runs the policy commit's tools from a copy of each file:
+        # a module one of them loads that is not copied fails the import,
+        # and every leg migrates from zero without a word.
+        listed = re.search(r"for tool in ([\w. ]+); do", self.text)[1].split()
+        for tool in ("e2e_db.py", "fetch_migrated_db.py"):
+            source = (ROOT / "futureagi/.ci" / tool).read_text()
+            loaded = re.findall(r'with_name\(\s*f?"(\w+)\.py"', source)
+            loaded += re.findall(r'_load\("(\w+)"\)', source)
+            with self.subTest(tool):
+                self.assertTrue(loaded)
+                for module in loaded:
+                    self.assertIn(f"{module}.py", listed)
 
     MINE = "fromJSON(needs.changes.outputs.db || '{}')[matrix.stack]"
     # The restore step ran: it failed on a leg that could not be undone.

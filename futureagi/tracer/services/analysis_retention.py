@@ -7,9 +7,10 @@ remain intact. Work is bounded by runs/tasks; source data is never scanned.
 
 from __future__ import annotations
 
-from collections import deque
+from collections import defaultdict, deque
 from datetime import UTC, datetime
 from functools import partial
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import structlog
@@ -22,6 +23,9 @@ from tfc.routers import primary_required
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
 from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
+
+if TYPE_CHECKING:
+    from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)
 BATCH_SIZE = 200
@@ -371,6 +375,32 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
 
 
 @primary_required
+def retire_instant_tasks_for_spans(
+    project: Project, sources: list[tuple[str, UUID]]
+) -> None:
+    """Match a span copy by its row ID and, when recorded, its source trace."""
+    spans_by_trace: dict[UUID, list[str]] = defaultdict(list)
+    for span_id, trace_id in sources:
+        spans_by_trace[trace_id].append(span_id)
+
+    copied = Q(
+        Q(trace_id__isnull=True) | Q(trace_id=""),
+        row_id__in=[span_id for span_id, _ in sources],
+    )
+    for trace_id, span_ids in spans_by_trace.items():
+        copied |= Q(row_id__in=span_ids, trace_id__in=(str(trace_id), trace_id.hex))
+
+    task_ids = (
+        InstantEvalRow.objects.filter(copied, task__project_id=project.pk, unit="spans")
+        .order_by("task_id")
+        .values_list("task_id", flat=True)
+        .distinct()
+    )
+    for task_id in task_ids.iterator(chunk_size=BATCH_SIZE):
+        _retire_instant_task(task_id, organization_id=project.organization_id)
+
+
+@primary_required
 def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[str, int]:
     """Use the same source cutoff as trace retention; None preserves unlimited."""
     counts = {"instant_eval_runs": 0, "insight_runs": 0}
@@ -489,6 +519,42 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
 
 
 @primary_required
+def fence_analysis_sources(project: Project) -> int:
+    """Advance the project's source epoch and retire its in-flight Instant runs.
+
+    Source deletion calls this once per project before its copy sweeps. A run
+    still reading source data has no copy to match yet, so every pending or
+    running Instant run of the project is retired here.
+    """
+    from tracer.models.project import Project
+
+    # Writers lock project before run and compare the epoch captured before
+    # reading. This also fences the first write, when no copied rows exist.
+    # Under an outer transaction this lock deliberately remains held until its
+    # commit; no Insights path takes a project lock after config/run locks.
+    Project._base_manager.using("default").filter(pk=project.pk).update(
+        analysis_source_generation=F("analysis_source_generation") + 1
+    )
+    active = InstantEvalRun.objects.filter(
+        project_id=project.pk,
+        cancelled_at__isnull=True,
+        eval_task__status__in=[EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING],
+    )
+    instant_count = 0
+    while True:
+        task_ids = list(
+            active.order_by("pk").values_list("eval_task_id", flat=True)[:BATCH_SIZE]
+        )
+        if not task_ids:
+            break
+        for task_id in task_ids:
+            instant_count += _retire_instant_task(
+                task_id, organization_id=project.organization_id
+            )
+    return instant_count
+
+
+@primary_required
 def retire_analysis_sources(
     *, project_id, trace_ids=(), session_ids=()
 ) -> dict[str, int]:
@@ -543,29 +609,7 @@ def retire_analysis_sources(
                 project_id=str(project_id),
                 exc_info=True,
             )
-    # Writers lock project before run and compare the epoch captured before
-    # reading. This also fences the first write, when no copied rows exist.
-    # Under an outer transaction this lock deliberately remains held until its
-    # commit; no Insights path takes a project lock after config/run locks.
-    Project._base_manager.using("default").filter(pk=project_id).update(
-        analysis_source_generation=F("analysis_source_generation") + 1
-    )
-    active = InstantEvalRun.objects.filter(
-        project_id=project_id,
-        cancelled_at__isnull=True,
-        eval_task__status__in=[EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING],
-    )
-    instant_count = 0
-    while True:
-        task_ids = list(
-            active.order_by("pk").values_list("eval_task_id", flat=True)[:BATCH_SIZE]
-        )
-        if not task_ids:
-            break
-        for task_id in task_ids:
-            instant_count += _retire_instant_task(
-                task_id, organization_id=project.organization_id
-            )
+    instant_count = fence_analysis_sources(project)
     copied_sources = (
         Q(unit="traces", row_id__in=trace_ids)
         | Q(trace_id__in=trace_ids)
