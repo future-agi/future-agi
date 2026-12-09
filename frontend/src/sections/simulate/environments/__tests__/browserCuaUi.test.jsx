@@ -931,13 +931,49 @@ describe("Browser & Computer-Use Platform UI", () => {
     expect(screen.getByTestId("replay-active-step-bar")).toHaveTextContent("navigate · +3.6s");
     expect(screen.getByTestId("replay-skip-idle-gap")).toHaveTextContent("Agent thinking 77s · Jump to Step 3");
 
-    // Clicking the skip-idle-gap chip jumps directly to Step 3
+    // Clicking the skip-idle-gap chip jumps directly to Step 3 and updates clock
     fireEvent.click(screen.getByTestId("replay-skip-idle-gap"));
     expect(screen.getByText("Step 3 / 3")).toBeTruthy();
+    expect(screen.getByTestId("replay-video-clock")).toHaveTextContent("1:20 / 2:16");
     expect(screen.getByTestId("replay-active-step-bar")).toHaveTextContent("Page.navigate · +80.2s");
+    expect(screen.getByTestId("replay-next-step")).toBeDisabled();
 
-    // Clicking Prev step moves back to Step 2
+    // Firefox spurious timeupdate(0) right after chip jump must NOT reset clock or step
+    video.currentTime = 0;
+    fireEvent.timeUpdate(video);
+    expect(screen.getByText("Step 3 / 3")).toBeTruthy();
+    expect(screen.getByTestId("replay-video-clock")).toHaveTextContent("1:20 / 2:16");
+
+    // Clicking Prev step moves back to Step 2, and again to Step 1 (Prev disabled)
     fireEvent.click(screen.getByTestId("replay-prev-step"));
     expect(screen.getByText("Step 2 / 3")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("replay-prev-step"));
+    expect(screen.getByText("Step 1 / 3")).toBeTruthy();
+    expect(screen.getByTestId("replay-prev-step")).toBeDisabled();
+  });
+
+  it("VisualReplayPane suppresses skip-idle-wait chip on short time-lapsed playback gaps", () => {
+    wrap(
+      <VisualReplayPane
+        visualEvidence={{
+          surface: "browser",
+          works_by: "page",
+          viewport: { width: 1280, height: 800 },
+          video_url: "https://cdn.futureagi.com/timelapse.webm",
+          steps: [
+            { step: 1, action: "navigate", at: 1000.0 },
+            { step: 2, action: "click", at: 1020.0 },
+            { step: 3, action: "click", at: 1100.0 },
+          ],
+          screenshots: [],
+        }}
+      />,
+    );
+    const video = screen.getByTestId("visual-replay-video");
+    Object.defineProperty(video, "duration", { value: 6.0, configurable: true });
+    Object.defineProperty(video, "currentTime", { value: 0.0, configurable: true, writable: true });
+    fireEvent.loadedMetadata(video);
+    // 20s wall gap compressed into 6s/100s = 1.2s of playback (<8s) -> no false skip chip
+    expect(screen.queryByTestId("replay-skip-idle-gap")).toBeNull();
   });
 });

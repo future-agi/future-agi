@@ -121,10 +121,10 @@ function stepLabel(step) {
 
 function stepTimeSec(step) {
   if (!step) return null;
-  if (typeof step.t_s === "number") return step.t_s;
-  if (typeof step.timestamp_ms === "number") return step.timestamp_ms / 1000;
-  if (typeof step.t_ms === "number") return step.t_ms / 1000;
-  if (typeof step.at === "number") return step.at;
+  if (typeof step.t_s === "number" && Number.isFinite(step.t_s)) return step.t_s;
+  if (typeof step.timestamp_ms === "number" && Number.isFinite(step.timestamp_ms)) return step.timestamp_ms / 1000;
+  if (typeof step.t_ms === "number" && Number.isFinite(step.t_ms)) return step.t_ms / 1000;
+  if (typeof step.at === "number" && Number.isFinite(step.at)) return step.at;
   return null;
 }
 
@@ -384,14 +384,14 @@ export default function VisualReplayPane({ visualEvidence }) {
   const handleVideoTimeUpdate = () => {
     const el = videoRef.current;
     if (!el) return;
-    syncVideoClock(el);
-    if (!steps.length) return;
     if (showStepKeyframeRef.current) return;
     if (Date.now() < ignoreTimeUpdateUntilRef.current) return;
     if (seekingFromStepRef.current) {
       seekingFromStepRef.current = false;
       return;
     }
+    syncVideoClock(el);
+    if (!steps.length) return;
     const current = el.currentTime;
     if (!Number.isFinite(current)) return;
     if (tFirst !== null) {
@@ -899,6 +899,14 @@ export default function VisualReplayPane({ visualEvidence }) {
           const nextT = stepTimeSec(nextStep);
           const relCur = curT !== null && tFirst !== null ? Math.max(0, curT - tFirst) : null;
           const idleGapSec = curT !== null && nextT !== null ? nextT - curT : 0;
+          const isTimeLapsedClock =
+            videoDuration !== null &&
+            videoDuration > 0 &&
+            wallSpan !== null &&
+            wallSpan > videoDuration + 1.5;
+          const playbackGapSec = isTimeLapsedClock
+            ? (idleGapSec / wallSpan) * videoDuration
+            : idleGapSec;
           return (
             <Stack
               direction="row"
@@ -921,14 +929,15 @@ export default function VisualReplayPane({ visualEvidence }) {
                 {stepLabel(activeStep)}
                 {relCur !== null ? ` · +${relCur.toFixed(1)}s` : ""}
               </Typography>
-              {nextStep && idleGapSec >= 8 && (
+              {nextStep && playbackGapSec >= 8 && (
                 <Chip
                   size="small"
                   color="warning"
                   variant="soft"
                   onClick={() => handleStepDelta(1)}
+                  aria-label={`Jump forward to Step ${selectedIdx + 2}`}
                   data-testid="replay-skip-idle-gap"
-                  label={`Agent thinking ${Math.round(idleGapSec)}s · Jump to Step ${selectedIdx + 2} →`}
+                  label={`Agent thinking ${Math.round(playbackGapSec)}s · Jump to Step ${selectedIdx + 2} →`}
                   sx={{ cursor: "pointer", height: 22, fontSize: 11, flexShrink: 0 }}
                 />
               )}
