@@ -308,6 +308,24 @@ class TestJudgeAgreementApi:
         assert result["n_feedback"] == 0
         assert result["n_pairs"] == 0
 
+    @pytest.mark.parametrize("parent", ["row", "column"])
+    def test_cell_with_deleted_parent_is_excluded(
+        self, auth_client, user, workspace, graph, parent
+    ):
+        row, cell = _add_row(graph, "Passed")
+        _add_feedback(user, workspace, graph, row, "passed")
+        url = _url(graph["template"].id)
+        assert _result(auth_client.get(url))["n_pairs"] == 1
+
+        getattr(cell, parent).delete()
+        assert Cell.objects.filter(pk=cell.pk).exists()
+
+        result = _result(auth_client.get(url))
+        assert result["n_feedback"] == 1
+        assert result["n_skipped"]["no_cell"] == 1
+        assert result["n_pairs"] == 0
+        assert result["overall"]["n"] == 0
+
     def test_experiment_join_uses_live_snapshot_cell(
         self, auth_client, user, workspace, graph
     ):

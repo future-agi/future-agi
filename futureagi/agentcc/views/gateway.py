@@ -50,6 +50,7 @@ from agentcc.serializers.contracts import (
     GatewayMCPGuardrailsUpdateRequestSerializer,
     GatewayMCPServerRemoveRequestSerializer,
     GatewayMCPServerUpdateRequestSerializer,
+    GatewayMCPServerUpdateResponseSerializer,
     GatewayMCPStatusResponseSerializer,
     GatewayMCPToolTestRequestSerializer,
     GatewayMCPToolTestResponseSerializer,
@@ -242,6 +243,13 @@ def _normalize_budget_level_key(level):
 
 
 def _set_budget_level_config(budgets, level, budget_config):
+    """
+    Return budgets with one level set and enforcement switched on.
+
+    The gateway enforces an org's budgets only while budgets.enabled is true,
+    so setting a limit also turns enforcement on: the first limit an org sets
+    applies from then on, even when its budgets started out disabled.
+    """
     if not isinstance(budgets, dict):
         budgets = {}
     else:
@@ -251,6 +259,7 @@ def _set_budget_level_config(budgets, level, budget_config):
     if normalized_level != level:
         budgets.pop(level, None)
     budgets[normalized_level] = budget_config
+    budgets["enabled"] = True
     return budgets
 
 
@@ -967,6 +976,12 @@ class AgentccGatewayViewSet(ViewSet):
             if len(set(activation)) > 1:
                 return self._gm.bad_request("is_active and enabled must agree.")
             sent_active = activation[0] if activation else None
+            # An add says create_only: it creates the provider or nothing, so
+            # it never replaces a saved one and its key, a turned-off one that
+            # no provider list shows included.
+            create_only = provider_config.pop("create_only", False)
+            if not isinstance(create_only, bool):
+                return self._gm.bad_request("create_only must be true or false.")
 
             defaults = {
                 "base_url": provider_config.get("base_url", ""),
@@ -1025,6 +1040,11 @@ class AgentccGatewayViewSet(ViewSet):
                     cred = providers.select_for_update().get()
                 except AgentccProviderCredential.DoesNotExist:
                     cred = None
+                if create_only and cred is not None:
+                    return self._gm.bad_request(
+                        "A provider with this name already exists. "
+                        "Edit that provider instead."
+                    )
                 # Recheck against the row we will actually update, not the earlier read.
                 if errors := limit_errors(provider_config, cred):
                     return self._gm.bad_request(errors)
@@ -1060,6 +1080,10 @@ class AgentccGatewayViewSet(ViewSet):
                     defaults["is_active"] = sent_active
                 else:
                     defaults["is_active"] = cred.is_active if cred is not None else True
+                # Likewise a display name the request leaves out stays as
+                # saved; the provider ID stands in only for a new provider.
+                if cred is not None and "display_name" not in provider_config:
+                    defaults["display_name"] = cred.display_name
 
                 # What the request sends is set over what is saved, or
                 # replaces it:
@@ -1928,6 +1952,8 @@ class AgentccGatewayViewSet(ViewSet):
 
     # --- MCP ---
 
+    # The gateway MCP registry belongs to the operator and contains startup
+    # servers only. A matching server ID does not establish tenant ownership.
     @swagger_auto_schema(
         responses={
             200: GatewayMCPStatusResponseSerializer,
@@ -1936,55 +1962,21 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-status")
     def mcp_status(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            servers = mcp_cfg.get("servers", {})
-
-            if not servers:
-                return self._gm.success_response(
-                    {
-                        "enabled": False,
-                        "sessions": 0,
-                        "tools": 0,
-                        "resources": 0,
-                        "prompts": 0,
-                        "servers": [],
-                    }
-                )
-
-            try:
-                client = get_gateway_client()
-                result = client.mcp_status()
-                gw_servers = result.get("servers", [])
-                if isinstance(gw_servers, list):
-                    result["servers"] = [
-                        s
-                        for s in gw_servers
-                        if isinstance(s, dict) and s.get("id", s.get("name")) in servers
-                    ]
-                return self._gm.success_response(result)
-            except (GatewayClientError, Exception) as e:
-                logger.debug("mcp_status unavailable: %s", e)
-                return self._gm.success_response(
-                    {
-                        "enabled": True,
-                        "sessions": 0,
-                        "tools": 0,
-                        "resources": 0,
-                        "prompts": 0,
-                        "servers": [
-                            {"id": server_id, "status": "configured"}
-                            for server_id in servers.keys()
-                        ],
-                    }
-                )
-        except Exception as e:
-            logger.exception("mcp_status_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        cfg = AgentccOrgConfig.no_workspace_objects.filter(
+            organization=self._current_org(request), is_active=True, deleted=False
+        ).first()
+        mcp = (cfg.mcp or {}) if cfg else {}
+        servers = mcp.get("servers") or {}
+        return self._gm.success_response(
+            {
+                "enabled": mcp.get("enabled") is True,
+                "sessions": 0,
+                "tools": 0,
+                "resources": 0,
+                "prompts": 0,
+                "servers": [{"id": sid, "status": "configured"} for sid in servers],
+            }
+        )
 
     @swagger_auto_schema(
         responses={
@@ -1993,35 +1985,12 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-tools")
     def mcp_tools(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            org_servers = set(mcp_cfg.get("servers", {}).keys())
-
-            if not org_servers:
-                return self._gm.success_response([])
-
-            client = get_gateway_client()
-            result = client.mcp_tools()
-            if isinstance(result, list):
-                result = [
-                    t
-                    for t in result
-                    if isinstance(t, dict)
-                    and t.get("server", t.get("server_id")) in org_servers
-                ]
-            return self._gm.success_response(result)
-        except (GatewayClientError, Exception) as e:
-            logger.debug("mcp_tools unavailable: %s", e)
-            return self._gm.success_response([])
+        return self._gm.success_response([])
 
     @validated_request(
         request_serializer=GatewayMCPServerUpdateRequestSerializer,
         responses={
-            200: GatewayMutationResponseSerializer,
+            200: GatewayMCPServerUpdateResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
         },
         reject_unknown_fields=True,
@@ -2052,7 +2021,9 @@ class AgentccGatewayViewSet(ViewSet):
                 "server": server_id,
                 "action": "updated",
                 "version": new_config.version,
+                "config_saved": True,
                 "gateway_synced": synced,
+                "connection_state": "not_attempted",
             }
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
@@ -2157,27 +2128,12 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="test-mcp-tool")
     def test_mcp_tool(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            if not mcp_cfg.get("servers"):
-                return self._gm.bad_request("No MCP servers configured for this org")
-
-            client = get_gateway_client()
-            name = request.validated_data.get("name")
-            arguments = request.validated_data.get("arguments", {})
-            if not name:
-                return self._gm.bad_request("tool name is required")
-            result = client.mcp_test_tool(name, arguments)
-            return self._gm.success_response(result)
-        except GatewayClientError as e:
-            return self._gm.bad_request(f"Gateway error: {e}")
-        except Exception as e:
-            logger.exception("test_mcp_tool_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        """Org-saved servers have no runtime connection for tool testing yet."""
+        # Never dispatch tenant-supplied names into the operator playground.
+        return self._gm.bad_request(
+            "Tool testing is unavailable: saving an organization MCP server "
+            "does not connect it to the gateway."
+        )
 
     @swagger_auto_schema(
         responses={
@@ -2186,30 +2142,7 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-resources")
     def mcp_resources(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            org_servers = set(mcp_cfg.get("servers", {}).keys())
-
-            if not org_servers:
-                return self._gm.success_response([])
-
-            client = get_gateway_client()
-            result = client.mcp_resources()
-            if isinstance(result, list):
-                result = [
-                    r
-                    for r in result
-                    if isinstance(r, dict)
-                    and r.get("server", r.get("server_id")) in org_servers
-                ]
-            return self._gm.success_response(result)
-        except (GatewayClientError, Exception) as e:
-            logger.debug("mcp_resources unavailable: %s", e)
-            return self._gm.success_response([])
+        return self._gm.success_response([])
 
     @swagger_auto_schema(
         responses={
@@ -2218,30 +2151,7 @@ class AgentccGatewayViewSet(ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="mcp-prompts")
     def mcp_prompts(self, request, pk=None):
-        try:
-            org = self._current_org(request)
-            org_config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            mcp_cfg = (org_config.mcp or {}) if org_config else {}
-            org_servers = set(mcp_cfg.get("servers", {}).keys())
-
-            if not org_servers:
-                return self._gm.success_response([])
-
-            client = get_gateway_client()
-            result = client.mcp_prompts()
-            if isinstance(result, list):
-                result = [
-                    p
-                    for p in result
-                    if isinstance(p, dict)
-                    and p.get("server", p.get("server_id")) in org_servers
-                ]
-            return self._gm.success_response(result)
-        except (GatewayClientError, Exception) as e:
-            logger.debug("mcp_prompts unavailable: %s", e)
-            return self._gm.success_response([])
+        return self._gm.success_response([])
 
     # --- Per-org config helpers ---
 
