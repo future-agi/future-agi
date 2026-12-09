@@ -336,6 +336,21 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 currentOrganizationId=str(_login_org.id),
             )
 
+            # Signing in to an organization accepts every invite to it still
+            # pending for this address, an expired one too, and records the
+            # account that accepted them. The token pair above accepted only
+            # the unexpired invites.
+            from accounts.models.organization_invite import (
+                InviteStatus,
+                OrganizationInvite,
+            )
+
+            OrganizationInvite.objects.filter(
+                target_email__iexact=user.email,
+                organization=_login_org,
+                status=InviteStatus.PENDING,
+            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
+
             response = Response(tokens, status=status.HTTP_200_OK)
 
             try:

@@ -278,6 +278,43 @@ class AuthTokenAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related("user")
 
 
+# Prefixes of keys named by keyed digests rather than by an email or address,
+# with what the first digest of the key stands for. The blocked keys list shows
+# these identifiers as short labels; its delete form carries the whole key.
+_DIGEST_KEY_NAMES = {
+    "login_block_v2:": "address + email",
+    "login_attempts_v2:": "address + email",
+    "account_block_v2:": "email",
+    "account_attempts_v2:": "email",
+    "auth-admission:": "address",
+}
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _short_digest(part):
+    """A digest as "digest" and its first twelve characters; any other part of
+    an identifier (an admission route group) as it is."""
+    bare = part.strip("{}")
+    if len(bare) == 64 and set(bare) <= _HEX_DIGITS:
+        return f"digest {bare[:12]}..."
+    return part
+
+
+def _readable_identifier(identifier, prefix):
+    """The identifier of a listed key as the blocked keys list shows it.
+
+    An email or address shows as it is. A digest identifier shows what its
+    first digest stands for and the start of each digest, for example
+    "email: digest 3f9a1c2e4b5d..."; an admission window's route group
+    follows its address digest.
+    """
+    name = _DIGEST_KEY_NAMES.get(prefix)
+    if name is None:
+        return identifier
+    parts = " / ".join(_short_digest(part) for part in identifier.split(":"))
+    return f"{name}: {parts}"
+
+
 class BlockedKeysAdmin(admin.ModelAdmin):
     """Custom admin view to manage blocked IPs and users in Redis.
 
@@ -293,7 +330,17 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         # IP rate limiting (authentication.py - password reset)
         ("rate_limit_", "Rate Limited IP (Password Reset)"),
         ("rate_limit_requests_", "Rate Limit Request Log (Password Reset)"),
-        # User account blocking (views/user.py - failed login)
+        # Sign-in counts and blocks (views/user.py - failed login), keyed on
+        # digests. Listed before "login_attempts_", which also matches
+        # "login_attempts_v2:" keys, so each key gets its own label.
+        ("login_block_v2:", "Blocked Sign-in (Address + Email)"),
+        ("login_attempts_v2:", "Failed Sign-ins (Address + Email)"),
+        ("account_block_v2:", "Blocked Account (All Addresses)"),
+        ("account_attempts_v2:", "Account Sign-in Attempts (All Addresses)"),
+        # Admission windows of the account routes (AuthMonitoringMiddleware in
+        # authentication.py), per address and per address and identity.
+        ("auth-admission:", "Account Route Admission Window"),
+        # User account blocks and counts written before the digest keys above
         ("user_blocked_", "Blocked User Account"),
         ("login_attempts_", "Failed Login Attempts"),
         # Auth monitoring middleware (tfc/middleware/auth_monitoring.py)
@@ -350,7 +397,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
                         {
                             "raw_key": key_str,
                             "type": label,
-                            "identifier": identifier,
+                            "identifier": _readable_identifier(identifier, prefix),
                             "ttl": ttl if ttl > 0 else "No expiry",
                         }
                     )
@@ -388,6 +435,11 @@ class BlockedKeysAdmin(admin.ModelAdmin):
             "IP Request Log (Login/Signup)": "badge-rate",
             "Rate Limited IP (Password Reset)": "badge-rate",
             "Rate Limit Request Log (Password Reset)": "badge-rate",
+            "Blocked Sign-in (Address + Email)": "badge-user",
+            "Failed Sign-ins (Address + Email)": "badge-attempts",
+            "Blocked Account (All Addresses)": "badge-user",
+            "Account Sign-in Attempts (All Addresses)": "badge-attempts",
+            "Account Route Admission Window": "badge-rate",
             "Blocked User Account": "badge-user",
             "Failed Login Attempts": "badge-attempts",
             "Failed Auth Attempts (Middleware)": "badge-attempts",
@@ -450,7 +502,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
                 <thead>
                     <tr>
                         <th>Type</th>
-                        <th>Identifier (IP / Email)</th>
+                        <th>Identifier (IP / Email / Digest)</th>
                         <th>TTL</th>
                         <th>Action</th>
                     </tr>

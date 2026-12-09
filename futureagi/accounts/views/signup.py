@@ -1210,6 +1210,13 @@ def accept_invitation_mail(request, uidb64, token):
         if new_password != repeat_password:
             return _gm.bad_request("Passwords do not match.")
 
+        # The chosen password is checked against the invited account the link
+        # names, as one of the checks the locked re-read below comes after.
+        try:
+            validate_password(new_password, user=user)
+        except ValidationError as e:
+            return _gm.bad_request("\n".join(e.messages))
+
         with transaction.atomic():
             # Re-read the account under a lock so a deactivation, or another
             # accept of this link, since the checks above is seen here. Every
@@ -1218,11 +1225,6 @@ def accept_invitation_mail(request, uidb64, token):
             link_still_valid = invite_token_generator.check_token(user, token)
             if user.is_deactivated or not link_still_valid:
                 return _gm.bad_request("Invitation link is invalid or has expired.")
-
-            try:
-                validate_password(new_password, user=user)
-            except ValidationError as e:
-                return _gm.bad_request("\n".join(e.messages))
 
             user.password = make_password(new_password)
             user.is_active = True
