@@ -165,6 +165,12 @@ def _cache_key(
     calls: int | None = None,
     shape: str = ROWS_SHAPE,
 ) -> str | None:
+    """Cache key for a finished run's rows, run summary and trial pass.
+
+    Grading writes must reopen the run and settle it again: the settle stamps a new
+    ``completed_at``. A write that changes a call's ``eval_outputs`` without that
+    leaves the cached rows, summary and trial pass stale.
+    """
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
     version = execution.completed_at or execution.updated_at
@@ -508,19 +514,27 @@ class GradedPass(TypedDict):
 
 
 def graded_passes(executions: list[TestExecution]) -> dict[Any, GradedPass]:
-    """Each run's pass rate from ``run_outcome_summaries``, the summary the run page and compare show.
+    """Each run's pass rate as the run page and compare show it, read in one fixed-size scan.
 
     The runs list, the agent's runs and an environment's last run read this, so a run shows one pass rate on every
     page. The trial pass (``trial_pass_rate``) stays in those payloads as the run's reliability read.
     """
-    return {
-        run_id: {
-            "graded_passed": summary["outcomes"]["passed"],
-            "graded_measured": summary["measured"],
-            "graded_pass_rate": summary["pass_rate"],
-        }
-        for run_id, summary in run_outcome_summaries(executions).items()
-    }
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    if not executions:
+        return {}
+    return cached_run_values(
+        executions,
+        lambda missed: {
+            run_id: {
+                "graded_passed": one["graded_passed"],
+                "graded_measured": one["graded_measured"],
+                "graded_pass_rate": one["graded_pass_rate"],
+            }
+            for run_id, one in scan_run_verdicts(missed).items()
+        },
+        shape="graded-pass:v1",
+    )
 
 
 def _in_group(group_by: str, value: Any, key: str) -> bool:
