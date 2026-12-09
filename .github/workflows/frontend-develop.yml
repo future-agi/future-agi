@@ -405,7 +405,9 @@ jobs:
           node frontend/scripts/ci-vitest-shards.mjs check "$RUNNER_TEMP"/vitest/vitest-inventory-* | tee -a "$GITHUB_STEP_SUMMARY"
       # The shards split by frontend/.vitest-durations.json. When the file
       # time per shard above drifts apart, replace that file with this
-      # artifact from a recent dev push run.
+      # artifact from a recent merge-group run. Not from a push run: coverage
+      # slows the largest files unevenly, and the split then misses on pull
+      # requests and merge groups, which run without it.
       - name: Record each test file's time
         run: node frontend/scripts/ci-vitest-shards.mjs durations "$RUNNER_TEMP/vitest-durations.json" "$RUNNER_TEMP"/vitest/vitest-inventory-*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -23,7 +23,8 @@ const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 const write = (file, value) => writeFileSync(file, JSON.stringify(value));
 
 // Seconds per test file, keyed by its path relative to frontend/. Refresh it
-// from the `vitest-durations` artifact of a recent dev push run.
+// from the `vitest-durations` artifact of a recent merge-group run (coverage
+// off, as on pull requests; see the vitest-count job).
 export const DURATIONS_FILE = fileURLToPath(
   new URL("../.vitest-durations.json", import.meta.url),
 );
