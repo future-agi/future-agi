@@ -559,12 +559,12 @@ class StandaloneEvalView_v2(APIView):
             return self._gm.custom_error_response(
                 exc.status, exc.message, code=exc.code
             )
-        if idempotency_key is None:
-            return self._run_new_eval(request)
-
         organization = (
             getattr(request, "organization", None) or request.user.organization
         )
+        if idempotency_key is None:
+            return self._run_new_eval(request, organization)
+
         organization_id = getattr(organization, "id", None)
         if organization_id is None:
             return unavailable_response(self._gm)
@@ -602,12 +602,12 @@ class StandaloneEvalView_v2(APIView):
 
         response = None
         try:
-            response = self._run_new_eval(request, claim)
+            response = self._run_new_eval(request, organization, claim)
         finally:
             claim.finish(response)
         return response
 
-    def _run_new_eval(self, request, claim=None):
+    def _run_new_eval(self, request, organization, claim=None):
         # The hooks are only passed when an Idempotency-Key is present, so the
         # no-key path makes the same calls as before.
         async_hook: dict[str, Any] = {}
@@ -625,9 +625,6 @@ class StandaloneEvalView_v2(APIView):
             is_async = request.validated_data.get("is_async", False)
             error_localizer_enabled = request.validated_data.get(
                 "error_localizer", False
-            )
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
             )
 
             eval_config = {
@@ -708,6 +705,7 @@ class StandaloneEvalView_v2(APIView):
                     inputs=inputs,
                     model=model,
                     user=request.user,
+                    organization=organization,
                     workspace=request.workspace,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,
@@ -735,6 +733,7 @@ class StandaloneEvalView_v2(APIView):
                     inputs=inputs,
                     model=model,
                     user=request.user,
+                    organization=organization,
                     workspace=request.workspace,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,

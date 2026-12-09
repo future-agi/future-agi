@@ -97,7 +97,11 @@ def _log_and_deduct_cost_for_standalone_eval(
     kb_id=None,
     workspace=None,
     runtime_config=None,
+    *,
+    organization=None,
 ):
+    if organization is None:
+        organization = getattr(user, "organization", None)
     log_config = {
         "reference_id": str(user.id),
         "is_futureagi_eval": is_futureagi_eval,
@@ -120,7 +124,7 @@ def _log_and_deduct_cost_for_standalone_eval(
         check_usage = None
 
     if check_usage is not None:
-        usage_check = check_usage(str(user.organization.id), api_call_type)
+        usage_check = check_usage(str(organization.id), api_call_type)
         if not usage_check.allowed:
             from ee.usage.exceptions import UsageLimitExceeded
 
@@ -134,7 +138,7 @@ def _log_and_deduct_cost_for_standalone_eval(
     api_call_log_row = None
     if log_and_deduct_cost_for_api_request is not None:
         api_call_log_row = log_and_deduct_cost_for_api_request(
-            organization=user.organization,
+            organization=organization,
             api_call_type=api_call_type,
             source="standalone_v2",
             source_id=eval_template.id,
@@ -207,7 +211,16 @@ def _run_evaluation(run_params, eval_model, eval_instance, runner):
     return response
 
 
-def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
+def _run_eval(
+    eval_template,
+    inputs,
+    model,
+    user,
+    workspace,
+    eval_config=None,
+    *,
+    organization=None,
+):
     logger.info(
         f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
     )
@@ -218,10 +231,11 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     from model_hub.services.eval_template_as_of import template_as_of_version
     from tfc.constants.api_calls import APICallTypeChoices
 
-    user_org = getattr(user, "organization", None)
+    if organization is None:
+        organization = getattr(user, "organization", None)
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
-            eval_template, organization=user_org
+            eval_template, organization=organization
         )
         eval_template = template_as_of_version(eval_template, resolved_version)
 
@@ -288,7 +302,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
     GroundTruthService.inject_context(
         gt_inputs,
         eval_template,
-        organization_id=user_org.id if user_org else None,
+        organization_id=organization.id if organization else None,
         workspace_id=workspace.id if workspace else None,
     )
 
@@ -302,6 +316,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
         kb_id=kb_id,
         workspace=workspace,
         runtime_config=_engine_runtime_config,
+        organization=organization,
     )
 
     # --- Run eval via unified engine ---
@@ -313,7 +328,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                 model=model,
                 kb_id=kb_id,
                 runtime_config=_engine_runtime_config,
-                organization_id=str(user.organization.id),
+                organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
             )
         )
@@ -425,7 +440,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
                 and UsageEvent is not None
                 and not _emit_jev_usage(
                     evaluator,
-                    org_id=str(user.organization.id),
+                    org_id=str(organization.id),
                     run_id=(
                         str(api_call_log_row.log_id)
                         if api_call_log_row
@@ -435,7 +450,7 @@ def _run_eval(eval_template, inputs, model, user, workspace, eval_config=None):
             ):
                 emit(
                     UsageEvent(
-                        org_id=str(user.organization.id),
+                        org_id=str(organization.id),
                         event_type=_get_billing_event_type(
                             api_call_type,
                             # The caller's model counts only while the run
@@ -584,8 +599,18 @@ def _run_standalone_eval(
     span_id,
     on_evaluation_created=None,
     on_charged=None,
+    *,
+    organization=None,
 ):
-    result = _run_eval(eval_template, inputs, model, user, workspace, eval_config)
+    result = _run_eval(
+        eval_template,
+        inputs,
+        model,
+        user,
+        workspace,
+        eval_config,
+        organization=organization,
+    )
     if on_charged is not None:
         # The run is logged as a success and its usage emitted; the
         # Idempotency-Key claim must not be freed after this point.
@@ -672,6 +697,8 @@ def _run_batched_standalone_eval(
     span_id,
     on_evaluation_created=None,
     on_charged=None,
+    *,
+    organization=None,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -704,6 +731,7 @@ def _run_batched_standalone_eval(
                 trace_eval,
                 custom_eval_name,
                 span_id,
+                organization=organization,
                 **hook,
             )
         except StandaloneEvaluationError as failure:

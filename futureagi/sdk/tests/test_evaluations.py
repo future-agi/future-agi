@@ -1123,58 +1123,71 @@ def _make_template(name, eval_id, organization=None, workspace=None):
     return template
 
 
+@pytest.fixture
+def org_b_request(user, workspace):
+    """Keep the API key, membership and workspace in B, with a legacy FK to A."""
+    from accounts.models import Organization, User
+
+    legacy_org = Organization.objects.create(name="Org A")
+    User.objects.filter(pk=user.pk).update(organization=legacy_org)
+    user.refresh_from_db()
+    return workspace.organization
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestStandaloneEvalV2OrganizationScope:
     """The view and serializer scope the template on the same organization:
     request.organization first, then user.organization."""
 
-    @pytest.fixture
-    def org_b_request(self, monkeypatch):
-        """Make the authenticated request's organization differ from the user's."""
-        from accounts.authentication import APIKeyAuthentication
-        from accounts.models import Organization
+    def _post(self, sdk_client, name, inputs=None):
+        return sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": name,
+                "inputs": inputs or {"input": "a", "output": "b"},
+                "is_async": False,
+            },
+            format="json",
+        )
 
-        org_b = Organization.objects.create(name="Org B")
-        original = APIKeyAuthentication._set_workspace_context
-
-        def scoped_to_b(self, request, user):
-            original(self, request, user)
-            request.organization = org_b
-
-        monkeypatch.setattr(APIKeyAuthentication, "_set_workspace_context", scoped_to_b)
-        return org_b
-
-    def _post(self, sdk_client, name):
-        with (
-            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
-            patch(
-                "sdk.views.evaluations._run_standalone_eval",
-                return_value=STUB_EVAL_RESULT,
-            ),
-        ):
-            return sdk_client.post(
-                "/sdk/api/v1/new-eval/",
-                {
-                    "eval_name": name,
-                    "inputs": {"input": "a", "output": "b"},
-                    "is_async": False,
-                },
-                format="json",
-            )
-
+    @pytest.mark.parametrize(
+        "inputs",
+        [
+            pytest.param({"input": "a", "output": "b"}, id="single"),
+            pytest.param({"input": ["a"], "output": ["b"]}, id="batch"),
+        ],
+    )
     def test_template_of_the_request_organization_is_accepted(
-        self, sdk_client, user, workspace, org_b_request
+        self, sdk_client, user, workspace, org_b_request, standalone_eval_result, inputs
     ):
-        # Exists only in org B; the user's own (legacy) organization is A.
+        from ee.usage.services import metering
+
         assert user.organization != org_b_request
         template = _make_template(
             "Org B Only Eval", 999101, organization=org_b_request, workspace=workspace
         )
 
-        response = self._post(sdk_client, template.name)
+        with (
+            patch.object(metering, "check_usage", wraps=metering.check_usage) as check,
+            patch(
+                "sdk.utils.evaluations.log_and_deduct_cost_for_api_request",
+                return_value=_processing_row(),
+            ) as bill,
+            patch(
+                "evaluations.engine.run_eval", return_value=standalone_eval_result
+            ) as run,
+        ):
+            response = self._post(sdk_client, template.name, inputs)
 
         assert response.status_code == status.HTTP_200_OK, response.json()
+        bill.assert_called_once()
+        assert bill.call_args.kwargs["organization"] == org_b_request
+        check.assert_called_once_with(
+            str(org_b_request.id), bill.call_args.kwargs["api_call_type"]
+        )
+        run.assert_called_once()
+        assert run.call_args.args[0].organization_id == str(org_b_request.id)
 
     def test_template_of_only_the_user_organization_is_refused(
         self, sdk_client, user, workspace, org_b_request
@@ -1243,13 +1256,31 @@ class TestConfigureEvaluationsAPI:
             organization=organization, name="configured-eval"
         ).eval_template
 
+    def test_configure_scopes_templates_to_the_request_organization(
+        self, sdk_client, user, workspace, org_b_request
+    ):
+        assert user.organization != org_b_request
+        own = _make_template(
+            "Org B Config Eval", 999113, organization=org_b_request, workspace=workspace
+        )
+        foreign = _make_template(
+            "Org A Config Eval", 999114, organization=user.organization
+        )
+
+        accepted = self._post_configure(sdk_client, own.name)
+        assert accepted.status_code == status.HTTP_200_OK, accepted.json()
+        assert self._configured_template(org_b_request) == own
+
+        refused = self._post_configure(sdk_client, foreign.name)
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert "not found" in str(refused.json())
+
     def test_configure_uses_callers_template_when_no_workspace(
-        self, sdk_client, user, organization, monkeypatch
+        self, sdk_client, user, org_b_request, monkeypatch
     ):
         """No workspace on the request and no model-layer scope: another
         organization's same-name template must not be picked or cause a 500."""
         from accounts.authentication import APIKeyAuthentication
-        from accounts.models import Organization
         from tfc.middleware.workspace_context import set_workspace_context
 
         original = APIKeyAuthentication._set_workspace_context
@@ -1262,18 +1293,22 @@ class TestConfigureEvaluationsAPI:
         monkeypatch.setattr(
             APIKeyAuthentication, "_set_workspace_context", without_workspace
         )
-        other_org = Organization.objects.create(name="Configure other org")
-        # The foreign row is created first so a by-name lookup meets it first.
-        foreign = _make_template("shared_cfg_name", 999111, organization=other_org)
-        own = _make_template("shared_cfg_name", 999112, organization=organization)
+        assert user.organization != org_b_request
+        foreign = _make_template(
+            "shared_cfg_name", 999111, organization=user.organization
+        )
+        refused = self._post_configure(sdk_client, foreign.name)
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert "not found" in str(refused.json())
 
-        response = self._post_configure(sdk_client, "shared_cfg_name")
+        own = _make_template("shared_cfg_name", 999112, organization=org_b_request)
+        response = self._post_configure(sdk_client, own.name)
 
         assert response.status_code == status.HTTP_200_OK, response.json()
-        used = self._configured_template(organization)
+        used = self._configured_template(org_b_request)
         assert used.id == own.id
         assert used.id != foreign.id
-        assert used.organization_id == organization.id
+        assert used.organization_id == org_b_request.id
 
     def test_configure_system_template_with_workspace_context(
         self, sdk_client, organization, eval_template

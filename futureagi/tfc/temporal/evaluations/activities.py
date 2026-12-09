@@ -58,6 +58,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             inputs=evaluation.input_data,
             model=evaluation.model_name,
             user=evaluation.user,
+            organization=evaluation.organization,
             workspace=evaluation.workspace,
             eval_config=evaluation.eval_config,
         )
