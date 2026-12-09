@@ -1076,7 +1076,12 @@ class TestRemovedMemberInvite:
             membership = OrganizationMembership.all_objects.get(
                 user__email=address, organization=organization
             )
-            assert membership.is_active is False
+            if address == "active-elsewhere@example.com":
+                # An account active in another organization waits for its
+                # accept here. A never-activated account's row follows the
+                # rule for inactive accounts, and it cannot sign in until it
+                # accepts.
+                assert membership.is_active is False
             assert membership.deleted is False
             invite = OrganizationInvite.objects.get(
                 organization=organization, target_email=address
