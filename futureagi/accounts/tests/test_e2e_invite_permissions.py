@@ -1078,9 +1078,9 @@ class TestRemovedMemberInvite:
             )
             if address == "active-elsewhere@example.com":
                 # An account active in another organization waits for its
-                # accept here. A never-activated account's row follows the
-                # rule for inactive accounts, and it cannot sign in until it
-                # accepts.
+                # accept here. A resend currently turns a never-activated
+                # account's row on (tracked separately); that account still
+                # cannot sign in until it accepts.
                 assert membership.is_active is False
             assert membership.deleted is False
             invite = OrganizationInvite.objects.get(
