@@ -1144,12 +1144,14 @@ class CandidateScope(unittest.TestCase):
         self.assertIn("        if: github.event_name == 'pull_request'\n", label)
         script = textwrap.dedent(label.split("        run: |\n", 1)[1])
         for live, status, expected in (
-            ("dev\nbackend", 0, "full=false"),
-            ("dev\nbackend\nci:full", 0, "full=true"),
+            ("dev\nbackend", 0, "full=false\nxdist=false"),
+            ("dev\nbackend\nci:full", 0, "full=true\nxdist=false"),
+            # ci:xdist runs the shards with pytest workers (test_backend_pytest_workers.py).
+            ("dev\nci:xdist", 0, "full=false\nxdist=true"),
             # Retargeted off dev: main has no merge queue.
-            ("main\nbackend", 0, "full=true"),
-            # A failed read keeps the suite.
-            ("", 1, "full=true"),
+            ("main\nbackend", 0, "full=true\nxdist=false"),
+            # A failed read keeps the suite, in one process.
+            ("", 1, "full=true\nxdist=false"),
         ):
             with self.subTest(live=live), tempfile.TemporaryDirectory() as tmp:
                 tmp = Path(tmp)
