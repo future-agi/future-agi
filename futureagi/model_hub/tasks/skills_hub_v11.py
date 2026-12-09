@@ -27,3 +27,17 @@ def purge_skills_payloads() -> dict:
         "context_capture_payloads": purge_expired_captures(batch_size=100),
         "context_consumer_metadata": purge_expired_consumer_metadata(batch_size=100),
     }
+
+
+@temporal_activity(
+    name="record_skill_label_consequences",
+    queue="tasks_l",
+    time_limit=120,
+    max_retries=0,
+)
+def record_skill_label_consequences() -> dict:
+    from model_hub.services.skills_hub.consequences import evaluate_due_consequences
+
+    # The job stops starting reads at its own time budget, inside the limit;
+    # moves it did not reach stay due and lead the next run.
+    return evaluate_due_consequences(batch_size=20)
