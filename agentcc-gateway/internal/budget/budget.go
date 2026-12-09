@@ -2,8 +2,10 @@ package budget
 
 import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -323,6 +325,67 @@ func PeriodStart(period string, now time.Time) time.Time {
 	default:
 		return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	}
+}
+
+// CanonicalPeriod returns the period a configured name is tracked as in the
+// shared ledger. "" and unrecognised names are monthly, exactly as PeriodStart
+// treats them.
+func CanonicalPeriod(p string) string {
+	switch p {
+	case "daily", "weekly", "monthly", "total":
+		return p
+	}
+	return "monthly"
+}
+
+// warnedPeriods holds each unrecognised period name already logged. Period
+// names come from configuration, so at most maxWarnedPeriods distinct names are
+// remembered and each logged name is cut to maxLoggedPeriodLen bytes.
+var (
+	warnedPeriods      sync.Map
+	warnedPeriodsCount atomic.Int64
+)
+
+const (
+	maxWarnedPeriods   = 64
+	maxLoggedPeriodLen = 64
+)
+
+// unknownPeriodObserver is called for every use of an unrecognised name.
+var unknownPeriodObserver atomic.Pointer[func(level string)]
+
+// SetUnknownPeriodObserver registers fn to be called, with the scope level,
+// each time an unrecognised period name is resolved. A nil fn removes it.
+func SetUnknownPeriodObserver(fn func(level string)) {
+	if fn == nil {
+		unknownPeriodObserver.Store(nil)
+		return
+	}
+	unknownPeriodObserver.Store(&fn)
+}
+
+// NoteUnknownPeriod reports a non-empty period name that CanonicalPeriod does
+// not recognise. The observer sees every use; the warning is logged once per
+// distinct name and carries only the name and the scope level.
+func NoteUnknownPeriod(period, level string) {
+	if period == "" || CanonicalPeriod(period) == period {
+		return
+	}
+	if fn := unknownPeriodObserver.Load(); fn != nil {
+		(*fn)(level)
+	}
+	if _, seen := warnedPeriods.Load(period); seen || warnedPeriodsCount.Load() >= maxWarnedPeriods {
+		return
+	}
+	if _, seen := warnedPeriods.LoadOrStore(period, struct{}{}); seen {
+		return
+	}
+	warnedPeriodsCount.Add(1)
+	name := period
+	if len(name) > maxLoggedPeriodLen {
+		name = name[:maxLoggedPeriodLen]
+	}
+	slog.Warn("budget: unrecognised period treated as monthly", "period", name, "level", level)
 }
 
 func formatUSD(v float64) string {

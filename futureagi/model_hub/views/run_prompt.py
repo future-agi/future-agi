@@ -24,6 +24,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.utils import get_request_organization
 from model_hub.serializers.decision_models import (
     DecisionModelGroupSerializer,
     ModelListQuerySerializer,
@@ -116,6 +117,7 @@ from tfc.utils.error_codes import (
     get_specific_error_message,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import workspace_q  # noqa: E402
 from tfc.utils.functions import get_prompt_stats
 from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.general_methods import GeneralMethods
@@ -247,35 +249,37 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    # def get_queryset(self):
-    #     return ApiKey.objects.filter(organization=getattr(self.request, "organization", None) or self.request.user.organization)
+    def _key_scope(self):
+        """The authorized organization and workspace, or None for no access."""
+        request = self.request
+        if not request.user.is_authenticated:
+            return None
+        organization = get_request_organization(request)
+        workspace = getattr(request, "workspace", None)
+        if organization is None:
+            return None
+        if workspace is None:
+            if not request.user.has_global_workspace_access(organization):
+                return None
+        elif workspace.organization_id != organization.pk:
+            return None
+        return {"organization": organization, "workspace": workspace}
 
     def get_queryset(self):
-        queryset = ApiKey.objects.filter(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
-        # The decryption will happen automatically through the model's __init__ method
-        return queryset
+        scope = self._key_scope()
+        if scope is None:
+            return ApiKey.no_workspace_objects.none()
+        keys = ApiKey.no_workspace_objects.filter(organization=scope["organization"])
+        workspace = scope["workspace"]
+        if workspace is not None:
+            keys = keys.filter(workspace_q(workspace, "workspace", ApiKey))
+        return keys
 
     def _provider_uses_json_config(self, provider):
         return any(
             provider and provider.startswith(json_provider)
             for json_provider in PROVIDERS_WITH_JSON
         )
-
-    def _request_workspace(self, request):
-        return getattr(request, "workspace", None)
-
-    def _save_context(self, request):
-        context = {
-            "organization": getattr(request, "organization", None)
-            or request.user.organization
-        }
-        workspace = self._request_workspace(request)
-        if workspace is not None:
-            context["workspace"] = workspace
-        return context
 
     def _check_stored_provider_key(self, provider, instance):
         """An update that keeps the stored credential (for example one that
@@ -376,6 +380,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         responses={200: ApiKeySuccessResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
     )
     def create(self, request, *args, **kwargs):
+        scope = self._key_scope()
+        if scope is None:
+            return self._gm.forbidden_response("Cannot save a key at this scope.")
         try:
             payload = self._normalize_provider_key_payload(request.data)
         except _DisallowedProviderKeyFields as refused:
@@ -391,43 +398,16 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             # workspace save never touches the organization-level key (NULL
             # workspace) that other workspaces fall back to.
             try:
-                config_json = validated_data.get("config_json")
-                workspace = self._request_workspace(request)
-                if workspace is not None:
-                    scope = {"workspace": workspace}
-                else:
-                    scope = {"workspace__isnull": True}
-                api_key = (
-                    self.get_queryset()
-                    .filter(provider=validated_data.get("provider"), **scope)
-                    .first()
-                )
-                if api_key:
-                    # Update existing key
-                    if config_json:
-                        api_key.config_json = config_json
-                        api_key.key = None
-                    else:
-                        api_key.key = validated_data.get("key")
-                        api_key.config_json = None
-                    api_key.user = request.user
-                    if api_key.workspace_id is None:
-                        api_key.disable_auto_workspace_assignment = True
-                    api_key.save()
-                else:
-                    # Create new key if not found
-                    create_data = {
-                        "provider": validated_data.get("provider"),
-                        "user": request.user,
-                        **self._save_context(request),
-                    }
-                    if config_json:
-                        create_data["config_json"] = config_json
-                    else:
-                        create_data["key"] = validated_data.get("key")
-                    api_key = ApiKey.objects.create(
-                        **create_data,
-                    )
+                lookup = {"provider": validated_data["provider"], **scope}
+                api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
+                if api_key is None:
+                    api_key = ApiKey(**lookup)
+                api_key.config_json = validated_data.get("config_json") or None
+                api_key.key = None if api_key.config_json else validated_data.get("key")
+                api_key.user = request.user
+                if api_key.workspace_id is None:
+                    api_key.disable_auto_workspace_assignment = True
+                api_key.save()
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
@@ -447,10 +427,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
 
         if instance.workspace_id is not None:
             return None
-        organization = (
-            getattr(request, "organization", None) or request.user.organization
-        )
-        level = request.user.get_membership_level(organization)
+        level = request.user.get_membership_level(instance.organization)
         if level is not None and level >= Level.ADMIN:
             return None
         return self._gm.forbidden_response(
@@ -461,11 +438,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         # An update keeps the key's own scope: the organization-level key (no
         # workspace) is never moved into the workspace that edits it, neither
         # here nor by the save signals that fill an empty workspace.
-        context = self._save_context(self.request)
-        context.pop("workspace", None)
         if serializer.instance.workspace_id is None:
             serializer.instance.disable_auto_workspace_assignment = True
-        serializer.save(**context)
+        serializer.save()
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
@@ -528,6 +503,8 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         refused = self._org_key_refusal(request, instance)
         if refused is not None:
             return refused
+        if instance.workspace_id is None:
+            instance.disable_auto_workspace_assignment = True
         instance.delete()
         return self._gm.success_response("success")
 

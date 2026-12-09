@@ -483,14 +483,16 @@ class APIKeyAuthentication(BaseAuthentication):
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e
 
-    def _set_workspace_context(self, request, user):
-        """Set workspace context after successful authentication.
+    @staticmethod
+    def _bind_request_scope(request, *, organization, workspace):
+        request.organization = organization
+        request.workspace = workspace
+        # Response middleware receives the underlying Django request, not DRF's wrapper.
+        http_request = getattr(request, "_request", request)
+        http_request._authenticated_request_scope = (organization, workspace)
 
-        Stores context in three places:
-        1. ``request.workspace`` / ``request.organization`` — per-request, safe
-        2. Thread-local via ``set_workspace_context()`` — for model-layer code
-           (managers, signals, fields) that has no access to the request object.
-        """
+    def _set_workspace_context(self, request, user):
+        """Bind the authorized scope for views, response middleware and model code."""
         from tfc.middleware.workspace_context import set_workspace_context
 
         # --- Step 1: Resolve current organization ---
@@ -509,8 +511,7 @@ class APIKeyAuthentication(BaseAuthentication):
                     method=request.method,
                 )
                 raise PermissionDenied(NO_ORGANIZATION_WRITE_DENIED)
-            request.workspace = None
-            request.organization = None
+            self._bind_request_scope(request, organization=None, workspace=None)
             return
 
         org_level = user.get_membership_level(organization)
@@ -541,6 +542,13 @@ class APIKeyAuthentication(BaseAuthentication):
         if _is_workspace_write(request):
             if workspace is None:
                 can_write = org_level >= Level.ADMIN
+            elif request.method == "POST" and re.fullmatch(
+                r"/model-hub/annotation-queues/[^/]+/remove-member/?", request.path
+            ):
+                # Workspace access was verified above. Any member may remove
+                # their own queue membership; the action checks workspace
+                # write access before removing anyone else.
+                can_write = True
             else:
                 can_write = self._can_write_to_workspace(user, workspace)
             if not can_write:
@@ -558,11 +566,9 @@ class APIKeyAuthentication(BaseAuthentication):
                     )
                 raise workspace_write_denied(request)
 
-        # Per-request attributes (safe, no race condition)
-        request.workspace = workspace
-        request.organization = organization
-
-        # Thread-local for model-layer code
+        self._bind_request_scope(
+            request, organization=organization, workspace=workspace
+        )
         set_workspace_context(
             workspace=workspace,
             organization=organization,

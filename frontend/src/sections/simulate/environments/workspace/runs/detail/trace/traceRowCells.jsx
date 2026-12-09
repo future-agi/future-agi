@@ -4,6 +4,8 @@ import { Box, Stack, TableCell, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import StatusBadge from "src/components/status-badge/StatusBadge";
+import ScenarioResult from "../../ScenarioResult";
+import TrialDots from "../../TrialDots";
 import {
   SubTasksCell,
   TruncTooltip,
@@ -140,14 +142,51 @@ SubGoalVerdicts.propTypes = {
   sx: PropTypes.object,
 };
 
+// A call the usage gate refused; a scenario row carries its first trial's
+// call, and a refused first trial means the gate stopped the rest too.
+const isRowNotStarted = (t) =>
+  isCallNotStarted(t) &&
+  (!t.scenarioResult || t.scenarioResult === "not_scored");
+
+// A scenario row's result across its trials, its dots and how many passed;
+// a call row's own outcome otherwise.
+function OutcomeLine({ task: t }) {
+  if (!t.scenarioResult || isRowNotStarted(t)) {
+    const outcome = callRowOutcome(t);
+    return (
+      <StatusBadge
+        status={outcome.status}
+        label={outcome.label}
+        role={outcome.role}
+        variant="dot"
+      />
+    );
+  }
+  return (
+    <>
+      <ScenarioResult result={t.scenarioResult} domain={t.failureDomain} />
+      {/* A scenario row stands for every trial, so none is "this call". */}
+      <TrialDots trials={t.trials} />
+      {t.trialsRun > 1 && (
+        <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
+          {`${t.trialsPassed ?? 0} of ${t.trialsRun} trials passed`}
+        </Typography>
+      )}
+    </>
+  );
+}
+OutcomeLine.propTypes = { task: PropTypes.object.isRequired };
+
 function CallDetailsBody({ task: t, durationAdornment }) {
-  const notStarted = isCallNotStarted(t);
-  const outcome = callRowOutcome(t);
+  const notStarted = isRowNotStarted(t);
+  // A scenario row's cause stands where a call shows its outcome reason.
   const reasonLine = notStarted
     ? "Not charged"
-    : t.outcomeReason && !t.outcomeReason.includes("usage_exhausted")
-      ? t.outcomeReason
-      : null;
+    : t.scenarioResult
+      ? t.cause
+      : t.outcomeReason && !t.outcomeReason.includes("usage_exhausted")
+        ? t.outcomeReason
+        : null;
   return (
     <Box minWidth={0}>
       <Stack
@@ -163,6 +202,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             fontWeight: "fontWeightSemiBold",
             maxWidth: 300,
           }}
+          title={t.scenario}
         >
           {t.scenario}
         </Typography>
@@ -183,12 +223,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         )}
       </Stack>
       <Stack direction="row" alignItems="center" spacing={0.75}>
-        <StatusBadge
-          status={outcome.status}
-          label={outcome.label}
-          role={outcome.role}
-          variant="dot"
-        />
+        <OutcomeLine task={t} />
         {!notStarted && t.durationMs != null && (
           <>
             <Box
@@ -237,6 +272,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
       )}
       <TraceCheckLines
         notEvaluated={t.scoringStatus === "not_applicable"}
+        finished={!isCallLive(t) && t.scenarioResult !== "running"}
         subGoals={t.subGoalResults}
         requiredEvals={(t.evalResults || []).filter(
           (result) => result.required,
@@ -260,30 +296,30 @@ const METRIC_CELLS = {
 
 /**
  * One fixed column of a call row. `adornment` sits after the value (a metric's
- * change, or the duration's on Run details); `rowSpan` spans a cell the compare
- * table shares across a scenario's lines.
+ * change, or the duration's on Run details); `numSx` restyles a figure cell.
  */
 export function TraceCell({
   columnKey,
   task: t,
   onOpen,
   adornment = null,
-  rowSpan,
+  numSx = null,
 }) {
   const open = onOpen ? () => onOpen(t) : undefined;
-  const span = rowSpan > 1 ? { rowSpan } : {};
+  // A figure cell can be styled by its table (compare right-aligns them).
+  const figureSx = numSx ? { ...numCellSx, ...numSx } : numCellSx;
   switch (columnKey) {
     case "callDetails":
       // Indented past the group row's chevron so a call reads as nested
       // under its group, lined up with the group name.
       return (
-        <TableCell sx={{ ...bodyCellSx, pl: 5 }} onClick={open} {...span}>
+        <TableCell sx={{ ...bodyCellSx, pl: 5 }} onClick={open}>
           <CallDetailsBody task={t} durationAdornment={adornment} />
         </TableCell>
       );
     case "persona":
       return (
-        <TableCell sx={bodyCellSx} onClick={open} {...span}>
+        <TableCell sx={bodyCellSx} onClick={open}>
           {hasPersonaDetails(t.personaDetails) ? (
             <Stack spacing={0.5} sx={{ minWidth: 210 }}>
               <Field
@@ -316,21 +352,13 @@ export function TraceCell({
       );
     case "scenario":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.long)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
           <Box sx={clampSx}>{t.scenario || "-"}</Box>
         </TableCell>
       );
     case "situation":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.long)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
           <TruncTooltip title={t.scenarioDetails}>
             <Box sx={clampSx}>{t.scenarioDetails || "-"}</Box>
           </TruncTooltip>
@@ -338,21 +366,13 @@ export function TraceCell({
       );
     case "subGoals":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.long)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
           <SubTasksCell subTasks={(t.subGoalResults || []).map(subGoalLabel)} />
         </TableCell>
       );
     case "idealOutcome":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.long)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
           <TruncTooltip title={t.idealOutcome}>
             <Box sx={clampSx}>{t.idealOutcome || "-"}</Box>
           </TruncTooltip>
@@ -360,17 +380,13 @@ export function TraceCell({
       );
     case "conversationBranch":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.short)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.short)} onClick={open}>
           <Box sx={clampSx}>{t.conversationBranch || "-"}</Box>
         </TableCell>
       );
     case "csat":
       return (
-        <TableCell sx={numCellSx} onClick={open} {...span}>
+        <TableCell sx={figureSx} onClick={open}>
           <WithAdornment adornment={adornment}>
             <CsatValue
               value={t.csat}
@@ -385,7 +401,7 @@ export function TraceCell({
       const metric = METRIC_CELLS[columnKey];
       if (!metric) return null;
       return (
-        <TableCell sx={numCellSx} onClick={open} {...span}>
+        <TableCell sx={figureSx} onClick={open}>
           <WithAdornment adornment={adornment}>
             <MetricValue
               metric={columnKey}
@@ -404,7 +420,7 @@ TraceCell.propTypes = {
   task: PropTypes.object.isRequired,
   onOpen: PropTypes.func,
   adornment: PropTypes.node,
-  rowSpan: PropTypes.number,
+  numSx: PropTypes.object,
 };
 
 // One scored column (an evaluation or a sub-goal result) of a call row.
@@ -412,6 +428,7 @@ export function EvalCell({ column, task: t, onOpen, adornment = null }) {
   const r = t.evalResults?.find((x) => x.id === column.id);
   return (
     <TableCell
+      className="eval-cell"
       sx={{ ...bodyCellSx, p: 0, position: "relative" }}
       onClick={onOpen ? () => onOpen(t) : undefined}
     >
