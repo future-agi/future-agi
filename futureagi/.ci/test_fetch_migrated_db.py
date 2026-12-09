@@ -430,7 +430,7 @@ class ProducerPinTest(unittest.TestCase):
         self.assertIn(f"\n    name: {fetcher.BACKEND_PRODUCER}\n", backend)
         # A merge group runs it from the queue entrypoint's job "backend", so
         # the jobs API prefixes the dump job with that; the dump job saves on
-        # dev merge groups that found no dump.
+        # dev merge groups that found no dump and hold no fork's pull request.
         queue = (ROOT / fetcher.QUEUE_WORKFLOW).read_text()
         caller = queue[queue.index("\n  backend:\n") :]
         caller = caller[: caller.index("\n\n  ")]
@@ -439,7 +439,8 @@ class ProducerPinTest(unittest.TestCase):
         self.assertIn(
             "|| (github.event_name == 'merge_group'"
             " && github.event.merge_group.base_ref == 'refs/heads/dev'"
-            " && needs.plan.outputs.db_reused != 'true') }}",
+            " && needs.plan.outputs.db_reused != 'true'"
+            " && steps.members.outputs.save == 'true') }}",
             backend,
         )
         e2e = (ROOT / fetcher.E2E_WORKFLOW).read_text()

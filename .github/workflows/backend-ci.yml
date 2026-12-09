@@ -1238,16 +1238,43 @@ jobs:
     # requests from this repository and merge groups into dev whose plan
     # found no saved one, so the runs after a new migration restore instead
     # of migrating (.github/actions/backend-test-packages/database). A merge
-    # group runs approved, queued code; its dump is taken under the same
-    # checks as a dev push's (futureagi/.ci/fetch_migrated_db.py).
+    # group saves only when every queued pull request comes from this
+    # repository: never one that holds a fork's pull request (the members
+    # step below). Its dump is then taken under the same checks as a dev
+    # push's (futureagi/.ci/fetch_migrated_db.py).
     name: Fresh migrate and database dump
     needs: [changes, plan]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read # a merge group's fork check reads each member's pull request
     env: *backend_database_env
     steps:
       - uses: actions/checkout@v4
+      - name: Save only a merge group whose pull requests all come from this repository
+        # A fork could change a helper a migration imports: the migrate-inputs
+        # key does not cover it, and the control below compares the dump with
+        # a migrate of that same code, so it cannot tell. The check runs from
+        # the landed dev tip (merge_group_forks.py --save-gate), never from
+        # this group's own code. A fork member, an API error, or a dev tip
+        # whose script has no save gate writes no save=true: no save.
+        id: members
+        if: github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.plan.outputs.db_reused != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          check="$RUNNER_TEMP/merge_group_forks.py"
+          if git fetch --no-tags --quiet --depth=1 origin "$BASE_REF" &&
+            git show FETCH_HEAD:.github/scripts/merge_group_forks.py > "$check"; then
+            python3 -I "$check" --save-gate
+          else
+            echo "::notice title=Database dump::not saving this merge group's dump: could not read the fork check from dev"
+          fi
       - name: Derive the release pointer (internal runs only)
         # Empty unless this is a release-please pull request into main; then
         # EE pairs only with the release train's pointer (checkout-ee).
@@ -1270,7 +1297,7 @@ jobs:
           artifact: ${{ needs.plan.outputs.db_artifact }}
           recipe: ${{ needs.plan.outputs.db_recipe }}
           forward: ${{ needs.plan.outputs.db_forward }}
-          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.plan.outputs.db_reused != 'true') }}
+          save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'pull_request' && needs.changes.outputs.internal == 'true' && needs.plan.outputs.db_reused != 'true') || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.plan.outputs.db_reused != 'true' && steps.members.outputs.save == 'true') }}
       - name: Upload the files the fresh migrate touched (observation only)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

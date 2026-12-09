@@ -5,13 +5,15 @@ that saved it has succeeded: never one from a fork or another workflow. Backend
 CI trusts its pushes and its pull requests whose head is this repository, on
 any branch: the migrate inputs are the whole key, and any writer can already
 change the workflow that saves it. It also trusts a merge group into dev, run
-by the queue entrypoint (backend-queue-ci.yml): that executes approved, queued
-code of this repository, as the dev push after it does, so its dump is taken
-under the same checks. A group can hold an approved fork's pull request and
-still names this repository as its head; approval and the producer checks
-are the gate. A group that fails or leaves the queue still saved a correct
-dump: the name is the migrate inputs, and its control checked it against a
-fresh migrate of the same inputs. E2E CI trusts its dev pushes only.
+by the queue entrypoint (backend-queue-ci.yml), under the same checks. A group
+names this repository as its head even when it holds a fork's pull request,
+so that is settled before the save instead: its control job saves only when
+every queued pull request comes from this repository, by a check run from the
+landed dev tip (merge_group_forks.py --save-gate). A fork could change a
+helper a migration imports, outside the key, and the control's fresh migrate
+runs that same code. A same-repo group that fails or leaves the queue still
+saved a dump its control checked, under its own migrate inputs: the trust of
+a same-repo pull request. E2E CI trusts its dev pushes only.
 
 The job that saves a dump checks it first (a restore round trip, then a
 compare with a fresh migrate), so its success vouches for the dump even while
