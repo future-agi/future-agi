@@ -185,14 +185,27 @@ ProjectCards.propTypes = {
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
 };
 
-function Content({ tab }) {
+// Which page this is: loading, error, empty, or "pick" once projects load.
+function usePickState() {
   const [searchParams] = useSearchParams();
   const preview = PREVIEW_STATES.includes(searchParams.get("state"))
     ? searchParams.get("state")
     : null;
   const projects = useObserveProjectCatalog();
 
+  let state = "pick";
   if (preview === "loading" || (!preview && projects.isLoading)) {
+    state = "loading";
+  } else if (preview === "error" || (!preview && projects.isError)) {
+    state = "error";
+  } else if (preview === "empty" || !projects.data?.length) {
+    state = "empty";
+  }
+  return { state, projects };
+}
+
+function Content({ state, projects, tab }) {
+  if (state === "loading") {
     return (
       <LoadingScreen
         variant="orbit"
@@ -200,7 +213,7 @@ function Content({ tab }) {
       />
     );
   }
-  if (preview === "error" || (!preview && projects.isError)) {
+  if (state === "error") {
     return (
       <ErrorState
         title="Could not load projects"
@@ -208,7 +221,7 @@ function Content({ tab }) {
       />
     );
   }
-  if (preview === "empty" || !projects.data?.length) {
+  if (state === "empty") {
     return (
       <EmptyState
         icon="solar:widget-linear"
@@ -232,7 +245,28 @@ function Content({ tab }) {
 }
 
 Content.propTypes = {
+  state: PropTypes.oneOf(["loading", "error", "empty", "pick"]).isRequired,
+  projects: PropTypes.shape({ refetch: PropTypes.func }).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
+};
+
+function PickFrame({ tab, topics }) {
+  const { state, projects } = usePickState();
+  return (
+    <HubFrame
+      projectId={null}
+      activeTab={tab}
+      tabs={hubTabsFor(null, topics)}
+      firstVisitStrip={state === "pick"}
+    >
+      <Content state={state} projects={projects} tab={tab} />
+    </HubFrame>
+  );
+}
+
+PickFrame.propTypes = {
+  tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
+  topics: PropTypes.bool.isRequired,
 };
 
 export default function PickProject({ tab }) {
@@ -241,11 +275,7 @@ export default function PickProject({ tab }) {
   if (tab === HUB_TABS.TOPICS && !topics) {
     return <Navigate to={paths.dashboard.insightsHub.root} replace />;
   }
-  return (
-    <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null, topics)}>
-      <Content tab={tab} />
-    </HubFrame>
-  );
+  return <PickFrame tab={tab} topics={topics} />;
 }
 
 PickProject.propTypes = {

@@ -1,6 +1,7 @@
 import type { Page, Response } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '../../lib/fixtures';
+import { authInitScript } from '../../lib/auth';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { recordRequests, seedProject } from './hub-seed';
@@ -74,6 +75,11 @@ const FIT_REPORTS = 'Reports, Why is it happening?, Enterprise feature';
 // "<label>" (:321-358). Iconify renders only an svg, no text (iconify.jsx:50-58).
 const HAND_OFFS_LIST = 'Hand-offs';
 const HAND_OFFS = ['Topics to Ask: Check one thing', 'Topics to Reports: Explain a topic'];
+// HubFirstVisitStrip.jsx: on a viewer's first visit, a role="note" of this name sits between
+// the header and the tab row, holding the popover's three links (no hand-offs) and a Hide
+// button. Its links are disabled on the picker and live on a direct project visit.
+const STRIP = 'How Topics, Ask and Reports fit together';
+const PHONE = { width: 320, height: 800 };
 // PickProject.jsx and ResourceUnavailable.jsx (resourceLabel "project").
 const PICK_TITLE = 'Pick a project';
 const PROJECT_GONE = "This project doesn't exist or you don't have access";
@@ -109,6 +115,48 @@ async function openHubFromNav(page: Page): Promise<void> {
   await item.click();
 }
 
+async function expectPhoneStrip(page: Page, projectId?: string): Promise<void> {
+  const strip = page.getByRole('note', { name: STRIP, exact: true });
+  const links = strip.getByRole('link');
+  await ui(strip).toBeVisible();
+  await ui(links).toHaveCount(3);
+  expect(await page.evaluate(() => window.innerWidth)).toBe(320);
+  let previousBottom = 0;
+  for (const [i, [tab, name]] of [
+    ['topics', FIT_TOPICS], ['ask', FIT_ASK], ['reports', FIT_REPORTS],
+  ].entries()) {
+    const link = links.nth(i);
+    await ui(link).toHaveAccessibleName(name);
+    if (projectId) {
+      await ui(link).toBeEnabled();
+      await ui(link).toHaveAttribute('href', `${HUB}/${projectId}/${tab}`);
+    } else {
+      await ui(link).toHaveAttribute('aria-disabled', 'true');
+      expect(await link.getAttribute('href')).toBeNull();
+    }
+    const row = await link.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      const fragments: DOMRect[] = [];
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim()) continue;
+        range.selectNodeContents(node);
+        fragments.push(...range.getClientRects());
+      }
+      const textFits = fragments.length > 0 && fragments.every(r =>
+        r.left >= box.left - 1 && r.right <= box.right + 1 &&
+        r.top >= box.top - 1 && r.bottom <= box.bottom + 1);
+      return { top: box.top, bottom: box.bottom, textFits };
+    });
+    expect(row.textFits, `${tab} text fits its link`).toBe(true);
+    // 1px for subpixel layout; links side by side would overlap by a full row.
+    expect(row.top, `${tab} starts on its own row`).toBeGreaterThanOrEqual(previousBottom - 1);
+    previousBottom = row.bottom;
+  }
+  await ui(strip.getByRole('button', { name: 'Hide', exact: true })).toBeInViewport({ ratio: 1 });
+}
+
 async function expectUpgradePage(page: Page, title: string): Promise<void> {
   await ui(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
 }
@@ -125,7 +173,8 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
       'open the Insights hub from the left nav again',
       'open the first project in Observe, hover its Insights link-out to read the tooltip, then follow the link',
       'open the second project in Observe and press T',
-      'open a hub link to a project that does not exist'],
+      'open a hub link to a project that does not exist',
+      'open the first project directly in a fresh browser context and follow the Reports strip link'],
     backendChecks: [
       'both project rows exist in PG tracer_project under the actor org',
       'the capabilities API denies instant_eval and insights with LICENSE_MISSING',
@@ -133,14 +182,15 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     ],
     browserChecks: [
       'the OBSERVE nav item Insights links to /dashboard/insights and carries the Enterprise mark, since both hub features are denied',
-      'with no remembered project the hub opens the Topics "pick a project" page',
+      'the loaded picker shows the first-visit strip with three disabled links; opening a project from its card retires it',
       'clicking a project\'s card opens /dashboard/insights/:id/topics with the Insights upgrade page, and the Topics, Ask and Reports tabs all carry the Enterprise mark',
+      'a direct first visit to a project shows the three live strip links; at 320 pixels both strips stack their links with text inside each row and Hide in view',
       'on the Topics tab, the ⓘ "How they fit together" opens a dialog of that name whose links are exactly "Topics, What\'s happening?, Enterprise feature" → /dashboard/insights/:id/topics (aria-current="page"), "Ask, Is this happening?, Enterprise feature" → /dashboard/insights/:id/ask and "Reports, Why is it happening?, Enterprise feature" → /dashboard/insights/:id/reports',
       'the dialog\'s Hand-offs list reads exactly "Topics to Ask: Check one thing", "Topics to Reports: Explain a topic"',
-      'its Reports link closes the dialog and opens /dashboard/insights/:id/reports with the Insights upgrade page',
+      'its Reports link closes the dialog and opens /dashboard/insights/:id/reports with the Insights upgrade page; the first-visit strip is gone and the ⓘ stays',
       'the Ask tab, from Reports, opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
       'the picker shows the open project, picks one by typed name, keeps the Ask tab when it opens the second project, and toasts "Showing <name>"',
-      'opening the hub from the nav again lands on the second project\'s Topics tab',
+      'opening the hub from the nav again lands on the second project\'s Topics tab, with no first-visit strip',
       'the project tab bar keeps its Insights tab, and its "Open in Insights hub" link-out, marked Enterprise like that tab, opens /dashboard/insights/:id/topics',
       'the link-out\'s tooltip reads "Enterprise feature · Opens Insights for <project name>: Topics, Ask and Reports · Press T"',
       'on another project\'s Observe page, pressing T opens /dashboard/insights/<that id>/topics with the Insights upgrade page',
@@ -148,12 +198,10 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
       'the browser never requests an Instant eval or Insights endpoint',
     ],
   }),
-}, async ({ page, actor, probe }, testInfo) => {
-  // The former ceiling, 360 s (seven UI_READY browser stages share 300 s; API/PG and headroom
-  // 60 s), plus one UI_READY for each added stage: the popover and its Reports link, the T key,
-  // and the tooltip folded into the link-out stage. 360 + 3 × 60 = 540 s. No poll budget: nothing
-  // waits on a collector, Temporal or CDC table.
-  test.setTimeout(540_000);
+}, async ({ page, browser, actor, probe }, testInfo) => {
+  // Allow one more first paint for the direct visit in a separate browser context.
+  test.setTimeout(540_000 + UI_READY);
+  const desktop = page.viewportSize()!;
   page.setDefaultTimeout(UI_READY);
   const instantEvalRequests = recordRequests(page, INSTANT_EVAL_API);
   const insightsRequests = recordRequests(page, INSIGHTS_API);
@@ -176,6 +224,11 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await openHubFromNav(page);
     await ui(page).toHaveURL(new RegExp(`${HUB}/topics$`));
     await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
+    await page.setViewportSize(PHONE);
+    await expectPhoneStrip(page);
+    // Back to desktop for the pick; the strip is still up until a project opens.
+    await page.setViewportSize(desktop);
+    await ui(page.getByRole('note', { name: STRIP, exact: true })).toBeVisible();
   });
 
   await test.step('UI + API: a project\'s card opens its Topics tab', async () => {
@@ -189,6 +242,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await ui(tabs.getByRole('button', { name: TOPICS_TAB, exact: true })).toBeVisible();
     await ui(tabs.getByRole('button', { name: ASK_TAB, exact: true })).toBeVisible();
     await ui(tabs.getByRole('button', { name: REPORTS_TAB, exact: true })).toBeVisible();
+    await expect(page.getByRole('note', { name: STRIP, exact: true })).toHaveCount(0);
     await testInfo.attach('topics-tab', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
@@ -223,6 +277,9 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await ui(dialog).toBeHidden();
     await ui(page).toHaveURL(new RegExp(`${HUB}/${first.id}/reports$`));
     await expectUpgradePage(page, INSIGHTS_TITLE);
+    // The strip stays retired; the ⓘ is still available.
+    await expect(page.getByRole('note', { name: STRIP, exact: true })).toHaveCount(0);
+    await ui(info).toBeVisible();
   });
 
   await test.step('UI: the Ask tab opens Ask for the same project, from Reports', async () => {
@@ -248,6 +305,8 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await openHubFromNav(page);
     await ui(page).toHaveURL(new RegExp(`${HUB}/${second.id}/topics$`));
     await expectUpgradePage(page, INSIGHTS_TITLE);
+    // The first visit is over, so reopening the hub brings no strip back.
+    await expect(page.getByRole('note', { name: STRIP, exact: true })).toHaveCount(0);
   });
 
   await test.step('UI: a project\'s Insights link-out names it in its tooltip and opens it in the hub; its Insights tab stays', async () => {
@@ -294,6 +353,29 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     await ui(page.getByText(PROJECT_GONE, { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: INSIGHTS_TITLE, exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: INSTANT_EVAL_TITLE, exact: true })).toHaveCount(0);
+  });
+
+  await test.step('UI: a direct first visit offers links to the project tabs', async () => {
+    const context = await browser.newContext({ baseURL: E2E.appUrl, viewport: PHONE });
+    try {
+      await context.addInitScript(authInitScript, { access: actor.tokens.access, refresh: actor.tokens.refresh,
+        organizationId: actor.organizationId, workspaceId: actor.workspaceId });
+      const direct = await context.newPage();
+      const evalReads = recordRequests(direct, INSTANT_EVAL_API);
+      const insightsReads = recordRequests(direct, INSIGHTS_API);
+      await direct.goto(`${HUB}/${first.id}/topics`, { waitUntil: 'domcontentloaded' });
+      await expectUpgradePage(direct, INSIGHTS_TITLE);
+      await expectPhoneStrip(direct, first.id);
+      const strip = direct.getByRole('note', { name: STRIP, exact: true });
+      await strip.getByRole('link', { name: FIT_REPORTS, exact: true }).click();
+      await ui(direct).toHaveURL(new RegExp(`${HUB}/${first.id}/reports$`));
+      await expectUpgradePage(direct, INSIGHTS_TITLE);
+      await expect(strip).toHaveCount(0);
+      expect(evalReads).toEqual([]);
+      expect(insightsReads).toEqual([]);
+    } finally {
+      await context.close();
+    }
   });
 
   await test.step('browser check: the hub never called Instant eval or Insights', async () => {
