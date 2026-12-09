@@ -213,7 +213,9 @@ export default function ScenarioBatchContainer({
     countIsPartial,
   );
   const relativeWhen = batch.added_at ? relativeTime(batch.added_at) : null;
-  const formattedTimestamp = batch.added_at ? fDateTimeLocal(batch.added_at) : "";
+  const formattedTimestamp = batch.added_at
+    ? fDateTimeLocal(batch.added_at)
+    : "";
   const trimmedBatchLabel =
     batch.id !== UNBATCHED_GROUP_ID ? batch.label.trim() : "";
   const tooltipText = [
@@ -245,7 +247,8 @@ export default function ScenarioBatchContainer({
       id={"batch-" + batch.id}
       data-testid={"scenario-batch-container-" + batch.id}
       sx={{
-        borderBottom: "1px solid",
+        // Open, the last row's own line closes the batch.
+        borderBottom: isOpen ? "none" : "1px solid",
         borderColor: "divider",
         borderRadius: 0,
         overflow: "visible",
@@ -299,7 +302,12 @@ export default function ScenarioBatchContainer({
             direction="row"
             alignItems="center"
             spacing={0.75}
-            sx={{ mt: 0.25, minWidth: 0, flexWrap: "wrap", color: "text.tertiary" }}
+            sx={{
+              mt: 0.25,
+              minWidth: 0,
+              flexWrap: "wrap",
+              color: "text.tertiary",
+            }}
           >
             <Tooltip arrow placement="bottom-start" title={tooltipText}>
               <Stack
@@ -356,7 +364,11 @@ export default function ScenarioBatchContainer({
                 ) : (
                   <Typography
                     noWrap
-                    sx={{ typography: "s3", color: "text.secondary", flexShrink: 0 }}
+                    sx={{
+                      typography: "s3",
+                      color: "text.secondary",
+                      flexShrink: 0,
+                    }}
                   >
                     {String(notProvedCount) + " not proved"}
                   </Typography>
