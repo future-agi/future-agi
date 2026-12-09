@@ -1,108 +1,58 @@
 """``detect_input_type`` only needs the leading bytes of a URL target to sniff
 its media type. It must not pull the whole object: eval workers call it for
 every entry, and a full download of a multi-megabyte recording per eval is
-what turned an S3 bucket into a $65/day egress bill."""
+what turned an S3 bucket into a $65/day egress bill.
+
+The sniff goes through the URL guard (``safe_fetch``), so a URL on a private,
+loopback, link-local or metadata address, or on a storage endpoint's address,
+is never fetched; the value is kept as text."""
+
+from unittest.mock import patch
 
 import pytest
 
 from agentic_eval.core.utils import functions as functions_module
+from tfc.utils import ssrf_guard, storage_client
+from tfc.utils.ssrf_guard import BodyTooLarge, SsrfResponse
+
+WAV_HEADER = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 24
+PNG_HEADER = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 64
 
 
-class _FakeResponse:
-    """A streaming response whose full body is off-limits."""
-
-    status_code = 200
-    headers = {"Content-Type": "audio/wav"}
-
-    def __init__(self):
-        self.chunks_read = 0
-
-    @property
-    def content(self):
-        raise AssertionError("detect_input_type read the entire body")
-
-    def iter_content(self, chunk_size=1):
-        # RIFF/WAVE header, then an endless body that must never be consumed.
-        yield b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 24
-        self.chunks_read += 1
-        while True:
-            self.chunks_read += 1
-            yield b"\x00" * chunk_size
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def close(self):
-        pass
+def _response(status, body=b"", content_type="application/octet-stream"):
+    return SsrfResponse(status, {"Content-Type": content_type}, body, "unused")
 
 
 @pytest.mark.unit
-def test_url_sniff_reads_only_leading_bytes(monkeypatch):
+def test_url_sniff_asks_only_for_the_leading_bytes(monkeypatch):
     calls = []
-    response = _FakeResponse()
 
-    def fake_get(url, **kwargs):
-        calls.append(kwargs)
-        return response
+    def fake_fetch(url, **kwargs):
+        calls.append((url, kwargs))
+        return _response(206, WAV_HEADER, "audio/wav")
 
-    monkeypatch.setattr(functions_module.requests, "get", fake_get)
+    monkeypatch.setattr(functions_module, "safe_fetch", fake_fetch)
 
     result = functions_module.detect_input_type("https://bucket.example/rec.wav")
 
     assert result == {"type": "audio"}
-    assert calls and calls[0].get("stream") is True
-    assert response.chunks_read <= 2
-
-
-class _FragmentedResponse:
-    """A response whose magic header is split across several small chunks.
-
-    ``iter_content(chunk_size=n)`` promises chunks of *at most* n bytes, not
-    exactly n — chunked transfer encoding and content decoding both yield
-    short pieces. ``Content-Type`` is generic here, so a sniff that read only
-    the first yield would have nothing to fall back on and misclassify.
-    """
-
-    status_code = 200
-    headers = {"Content-Type": "application/octet-stream"}
-
-    def __init__(self, body, fragment_size):
-        self._body = body
-        self._fragment_size = fragment_size
-        self.bytes_read = 0
-
-    @property
-    def content(self):
-        raise AssertionError("detect_input_type read the entire body")
-
-    def iter_content(self, chunk_size=1):
-        for offset in range(0, len(self._body), self._fragment_size):
-            fragment = self._body[offset : offset + self._fragment_size]
-            self.bytes_read += len(fragment)
-            yield fragment
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def close(self):
-        pass
+    ((url, kwargs),) = calls
+    assert url == "https://bucket.example/rec.wav"
+    assert kwargs["method"] == "GET"
+    # The budget caps the read whatever the server sends.
+    assert kwargs["max_bytes"] == functions_module._URL_SNIFF_BYTES
+    assert kwargs["headers"] == {
+        "Range": f"bytes=0-{functions_module._URL_SNIFF_BYTES - 1}"
+    }
+    assert kwargs["refuse_address"] is storage_client.storage_endpoint_address
 
 
 @pytest.mark.unit
-def test_url_sniff_reassembles_fragmented_magic_header(monkeypatch):
-    # A 1 KB PNG delivered two bytes at a time: the 8-byte PNG signature alone
-    # spans four yields, so only an accumulated buffer can identify it.
-    body = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 1000
-    response = _FragmentedResponse(body, fragment_size=2)
-
+def test_url_sniff_reads_the_magic_header_of_a_full_answer(monkeypatch):
+    # A server that answers 200 with a body inside the budget: the type comes
+    # from the magic bytes even when Content-Type is generic.
     monkeypatch.setattr(
-        functions_module.requests, "get", lambda url, **kwargs: response
+        functions_module, "safe_fetch", lambda url, **kwargs: _response(200, PNG_HEADER)
     )
 
     assert functions_module.detect_input_type("https://bucket.example/x") == {
@@ -111,17 +61,42 @@ def test_url_sniff_reassembles_fragmented_magic_header(monkeypatch):
 
 
 @pytest.mark.unit
-def test_url_sniff_stops_at_the_byte_budget(monkeypatch):
-    # The budget still caps the read: a body far larger than 8 KB must not be
-    # pulled in full just to learn its type.
-    body = b"\x89PNG\r\n\x1a\n" + b"\x00" * (512 * 1024)
-    response = _FragmentedResponse(body, fragment_size=1024)
+def test_url_sniff_asks_for_headers_when_the_range_is_ignored(monkeypatch):
+    # A server that ignores the range and sends more than the budget is not
+    # read further; the type comes from a HEAD request's Content-Type.
+    methods = []
 
-    monkeypatch.setattr(
-        functions_module.requests, "get", lambda url, **kwargs: response
-    )
+    def fake_fetch(url, **kwargs):
+        methods.append(kwargs["method"])
+        if kwargs["method"] == "GET":
+            raise BodyTooLarge("URL body exceeds 8192 byte limit.")
+        assert kwargs["refuse_address"] is storage_client.storage_endpoint_address
+        return _response(200, b"", "image/png")
+
+    monkeypatch.setattr(functions_module, "safe_fetch", fake_fetch)
 
     assert functions_module.detect_input_type("https://bucket.example/x") == {
         "type": "image"
     }
-    assert response.bytes_read <= functions_module._URL_SNIFF_BYTES + 1024
+    assert methods == ["GET", "HEAD"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.7/recording.wav",
+        "http://127.0.0.1:8000/internal/status",
+        "http://[::1]/recording.wav",
+    ],
+)
+def test_url_sniff_turns_away_a_private_or_metadata_address(url):
+    # The real guard refuses these IP literals before any connection is made;
+    # the value stays text.
+    with patch.object(
+        ssrf_guard,
+        "_open_pinned_pool",
+        side_effect=AssertionError("a connection was opened"),
+    ):
+        assert functions_module.detect_input_type(url) == {"type": "text"}

@@ -267,7 +267,7 @@ def test_a_protect_audio_input_on_the_storage_address_is_refused(network):
 def test_the_usage_helper_opts_out_only_for_its_own_upload_url(network):
     """process_audio downloads the URL upload_audio_to_s3 returns with the
     opt-out, since that URL is the return value of our own upload. No other
-    URL is downloaded there, with or without it."""
+    value reaches that download, with or without it."""
     usage = pytest.importorskip("ee.usage.utils.usage_entries")
     uploaded: str = f"https://files.example.test/{BUCKET}/tempcust/{ORG}/{UPLOAD}.wav"
     container: MagicMock = MagicMock()
@@ -281,12 +281,62 @@ def test_the_usage_helper_opts_out_only_for_its_own_upload_url(network):
         assert usage.process_audio("c3ludGhldGlj") == 2.0
         upload.assert_called_once_with("c3ludGhldGlj")
         download.assert_called_once_with(uploaded, allow_storage_address=True)
-        # A URL value is opened as it is and bytes are read as they are:
-        # neither reaches the download.
-        assert usage.process_audio(ELSEWHERE) == 2.0
+        # Bytes are read as they are; a URL value takes the guarded fetch
+        # (the tests below). Neither reaches the download.
         assert usage.process_audio(AUDIO) == 2.0
+        assert usage.process_audio(ELSEWHERE) == 2.0
     upload.assert_called_once()
     assert download.call_args_list == [call(uploaded, allow_storage_address=True)]
+
+
+def test_the_usage_helper_opens_a_url_value_as_bytes_fetched_through_the_guard(
+    network,
+):
+    """A URL value is fetched with the URL guard (pinned address, a bounded
+    body, storage endpoint addresses refused) and PyAV gets the bytes. PyAV is
+    never handed the URL, so FFmpeg never resolves or follows it."""
+    usage = pytest.importorskip("ee.usage.utils.usage_entries")
+    container: MagicMock = MagicMock()
+    container.__enter__.return_value.duration = 3_000_000
+    with (
+        patch.object(usage, "safe_fetch", wraps=safe_fetch) as fetch,
+        patch.object(usage, "av") as av,
+    ):
+        av.open.return_value = container
+        assert usage.process_audio(ELSEWHERE) == 3.0
+    (source,) = av.open.call_args.args
+    assert not isinstance(source, str)
+    assert source.getvalue() == AUDIO
+    fetch.assert_called_once_with(
+        ELSEWHERE,
+        method="GET",
+        timeout=usage._AUDIO_URL_TIMEOUT_SECONDS,
+        max_bytes=storage.MAX_AUDIO_FILE_SIZE,
+        refuse_address=storage_client.storage_endpoint_address,
+    )
+    network.open_pool.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.7/recording.wav",
+        "http://127.0.0.1:9000/recording.wav",
+        ON_STORAGE,
+    ],
+)
+def test_the_usage_helper_turns_away_a_private_metadata_or_storage_url(
+    network, url
+):
+    """A URL value on a private, loopback or metadata address, or on a storage
+    endpoint's address, is refused before any connection, and PyAV never
+    sees it."""
+    usage = pytest.importorskip("ee.usage.utils.usage_entries")
+    with patch.object(usage, "av") as av:
+        with pytest.raises(SsrfBlocked):
+            usage.process_audio(url)
+        av.open.assert_not_called()
     network.open_pool.assert_not_called()
 
 

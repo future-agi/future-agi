@@ -45,11 +45,19 @@ from tfc.settings.settings import (
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.lazy_extras import av
-from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
+from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage import (
+    MAX_AUDIO_FILE_SIZE,
+    download_audio_from_url,
+    upload_audio_to_s3,
+)
+from tfc.utils.storage_client import storage_endpoint_address
 from tracer.models.project import ProjectSourceChoices
 
 logger = structlog.get_logger(__name__)
 User = get_user_model()
+# Per-operation timeout for fetching a caller's audio URL in process_audio.
+_AUDIO_URL_TIMEOUT_SECONDS = 100
 
 DATASET_LIMIT_REACHED_MESSAGE = "Dataset limit reached. \
       Please delete existing datasets or upgrade to a higher tier to \
@@ -2609,21 +2617,40 @@ def check_if_kb_creation_is_allowed(organization):
         return False, detail
 
 
+def _fetch_audio_url(url: str) -> bytes:
+    """The body at a caller's audio ``url``, fetched through the URL guard
+    (``safe_fetch``): the connection goes to the address that was checked,
+    every redirect hop is checked again, no hop connects to a private,
+    link-local or metadata address or to a storage endpoint's address, and
+    the body is bounded by ``MAX_AUDIO_FILE_SIZE``."""
+    response = safe_fetch(
+        url,
+        method="GET",
+        timeout=_AUDIO_URL_TIMEOUT_SECONDS,
+        max_bytes=MAX_AUDIO_FILE_SIZE,
+        refuse_address=storage_endpoint_address,
+    )
+    if response.status_code != 200:
+        raise ValueError(f"Audio URL answered HTTP {response.status_code}")
+    return response.content
+
+
 def process_audio(value):
     if isinstance(value, str) and value.startswith(("http://", "https://")):
-        container_source = value
+        # PyAV gets the bytes, never the URL: given a URL, FFmpeg would
+        # resolve and follow it itself, outside the guard.
+        audio_bytes = _fetch_audio_url(value)
+    elif isinstance(value, (bytes, bytearray)):
+        audio_bytes = bytes(value)
     else:
-        if isinstance(value, (bytes, bytearray)):
-            audio_bytes = bytes(value)
-        else:
-            audio_url = upload_audio_to_s3(value)
-            # audio_url is the return value of our own upload just above, so
-            # it may be on the storage endpoint's address. A value the upload
-            # returns unchanged is the caller's own URL and gets no opt-out.
-            audio_bytes = download_audio_from_url(
-                audio_url, allow_storage_address=audio_url != value
-            )
-        container_source = BytesIO(audio_bytes)
+        audio_url = upload_audio_to_s3(value)
+        # audio_url is the return value of our own upload just above, so
+        # it may be on the storage endpoint's address. A value the upload
+        # returns unchanged is the caller's own URL and gets no opt-out.
+        audio_bytes = download_audio_from_url(
+            audio_url, allow_storage_address=audio_url != value
+        )
+    container_source = BytesIO(audio_bytes)
 
     # Get audio duration using PyAV
     with av.open(container_source) as container:
