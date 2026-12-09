@@ -1166,18 +1166,19 @@ def test_account_paths_still_answer_a_seatless_caller(rows, level, role):
     seatless = _org_user(rows.org, level, role)
     client = _signed_in_client(seatless, rows.org)
 
+    second_factor = _get(client, "/accounts/2fa/status/")
     onboarding = _get(client, "/accounts/onboarding/")
     organizations = _get(client, "/accounts/organizations/")
     workspaces = _get(client, "/accounts/workspace/list/")
-    second_factor = _get(client, "/accounts/2fa/status/")
 
+    assert second_factor.status_code == status.HTTP_200_OK, second_factor.content
+    assert second_factor.json()["two_factor_enabled"] is False
     assert onboarding.status_code == status.HTTP_200_OK, onboarding.content
     assert organizations.status_code == status.HTTP_200_OK, organizations.content
     listed = organizations.json()["result"]["organizations"]
     assert [entry["id"] for entry in listed] == [str(rows.org.id)]
     assert workspaces.status_code == status.HTTP_200_OK, workspaces.content
     assert workspaces.json()["results"] == []
-    assert _refused(second_factor), second_factor.content
 
     try:
         saved = client.post(

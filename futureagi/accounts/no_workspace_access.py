@@ -32,17 +32,29 @@ NO_WORKSPACE_ALLOWED_URL_NAMES = frozenset(
         "switch_organization",
         # Accepting an invite (the link check and the join).
         "accept_invitation_email",
-        # The first-sign-in profile step an accepted invite leads to.
+        # The first-sign-in profile step an accepted invite leads to. It reads
+        # and writes the caller's own role and goals, and creates no
+        # organization, workspace or membership.
         "user-onboarding",
         # The caller's own profile, read and update.
         "get-user-profile-details",
         "update-user-full-name",
+        # The caller's own second factor: its status, the authenticator app
+        # setup, confirm and turn-off, the sign-in code check, and new
+        # recovery codes. Each acts on the caller's own account only.
+        "2fa_status",
+        "2fa_totp_setup",
+        "2fa_totp_confirm",
+        "2fa_totp_disable",
+        "2fa_verify_totp",
+        "2fa_recovery_regenerate",
         # Signing out.
         "user-logout",
         # Health checks.
         "health-check",
         "health-auth",
-        # The deployment features the dashboard shell reads on every page.
+        # The deployment features the dashboard shell reads on every page. A
+        # marked caller gets the feature flags only (tfc.capabilities.views).
         "capabilities",
     }
 )

@@ -11,6 +11,7 @@ authenticates. All data here is synthetic.
 
 import base64
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +23,7 @@ from django.urls import (
     get_resolver,
     reverse,
 )
+from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
@@ -47,8 +49,11 @@ from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate
 from simulate.models.scenarios import Scenarios
+from tfc.capabilities import service as capability_service
+from tfc.capabilities import testing as capability_testing
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     no_workspace_access_bound,
@@ -57,6 +62,8 @@ from tfc.middleware.workspace_context import (
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
+
+preserve_capability_service = capability_testing.preserve_capability_service
 
 PASSWORD = "testpassword123"
 
@@ -419,7 +426,6 @@ def test_signed_in_seatless_caller_is_refused_and_shown_nothing(
         "/agent-playground/graphs/",
         f"/agent-playground/graphs/{default.graph.id}/",
         "/simulate/run-tests/",
-        "/accounts/2fa/status/",
     )
     for path in reads:
         response = _get(client, path)
@@ -590,6 +596,124 @@ def test_invite_accept_reaches_its_view_for_a_seatless_caller(organization, seat
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
 
 
+def test_a_seatless_caller_manages_their_own_second_factor(organization, seatless):
+    client = _signed_in_client(seatless, organization)
+    client.raise_request_exception = False
+
+    second_factor = _get(client, "/accounts/2fa/status/")
+    setup = _call(client, "post", "/accounts/2fa/totp/setup/")
+    confirmed = _call(client, "post", "/accounts/2fa/totp/confirm/", {"code": "000000"})
+    regenerated = _call(client, "post", "/accounts/2fa/recovery-codes/regenerate/")
+    disabled = _call(client, "delete", "/accounts/2fa/totp/", {"code": "000000"})
+
+    assert second_factor.status_code == status.HTTP_200_OK, second_factor.content
+    assert second_factor.json()["two_factor_enabled"] is False
+    assert setup.status_code == status.HTTP_200_OK, setup.content
+    assert setup.json()["secret"]
+    # Each view gives its own answer for a code that does not match, or for
+    # an account with no second factor yet: not the refusal.
+    for response in (confirmed, regenerated, disabled):
+        assert not _refused(response), response.content
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+
+
+#: The keys of the capabilities answer that carry deployment and feature flags,
+#: and the keys of each feature.
+CAPABILITY_FLAG_KEYS = {
+    "deployment_flavor",
+    "display_mode",
+    "license_state",
+    "features",
+    "run_limits",
+    "metrics_enabled",
+    "coding_agent_attempts_enabled",
+}
+CAPABILITY_FEATURE_KEYS = {
+    "display_name",
+    "allowed",
+    "reason_code",
+    "requires_network",
+    "oss_baseline",
+}
+
+
+def test_capabilities_answer_a_marked_caller_with_flags_only(
+    organization, workspace, team, preserve_capability_service
+):
+    # Staff accounts below organization Admin, which the admin view counts.
+    seatless = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+    seated = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER, (team,))
+    User.objects.filter(pk__in=[seatless.pk, seated.pk]).update(is_staff=True)
+    marked_client = _signed_in_client(seatless, organization)
+    unmarked_client = _signed_in_client(seated, organization, team)
+    # A self-hosted deployment, where the capabilities answer adds the license
+    # and instance details for an admin view.
+    capability_service.configure(
+        flavor=DeploymentFlavor.SELF_HOSTED_EE,
+        location=DeploymentLocation.SELF_HOSTED,
+    )
+
+    marked = _get(marked_client, "/api/capabilities/")
+    unmarked = _get(unmarked_client, "/api/capabilities/")
+
+    assert marked.status_code == status.HTTP_200_OK, marked.content
+    body = marked.json()
+    assert set(body) == CAPABILITY_FLAG_KEYS
+    for feature_id, feature in body["features"].items():
+        assert set(feature) == CAPABILITY_FEATURE_KEYS, feature_id
+    for value in (organization.id, workspace.id, team.id, team.name):
+        assert str(value) not in marked.content.decode(), value
+    # The positive control: the same deployment shows a seated staff member
+    # the admin view.
+    assert unmarked.status_code == status.HTTP_200_OK, unmarked.content
+    assert {"license", "instance_id"} <= set(unmarked.json())
+
+
+def _account_rows():
+    """How many organizations, workspaces, organization memberships and
+    workspace memberships exist."""
+    return (
+        Organization.objects.count(),
+        Workspace.no_workspace_objects.count(),
+        OrganizationMembership.no_workspace_objects.count(),
+        WorkspaceMembership.no_workspace_objects.count(),
+    )
+
+
+def test_onboarding_read_by_a_seatless_caller_creates_nothing(organization, seatless):
+    client = _signed_in_client(seatless, organization)
+    before = _account_rows()
+
+    response = _get(client, "/accounts/onboarding/")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert set(_result(response)) == {"role", "goals", "completed"}
+    assert _account_rows() == before
+
+
+def test_onboarding_save_by_a_seatless_caller_writes_only_their_own_record(
+    organization, user, seatless
+):
+    client = _signed_in_client(seatless, organization)
+    owner_before = User.objects.values("role", "goals").get(pk=user.pk)
+    before = _account_rows()
+
+    response = _call(
+        client,
+        "post",
+        "/accounts/onboarding/",
+        {"role": "Data Scientist", "goals": ["Evaluations"]},
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    saved = User.objects.get(pk=seatless.pk)
+    assert saved.role == "Data Scientist"
+    assert saved.goals == ["Evaluations"]
+    assert saved.config.get("onboarding_completed_at")
+    assert User.objects.values("role", "goals").get(pk=user.pk) == owner_before
+    assert _account_rows() == before
+
+
 # --- the organization switch --------------------------------------------------
 
 
@@ -608,13 +732,15 @@ def _workspace_selection(user):
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_a_seatless_switch_names_no_default_workspace_and_seats_nobody(
-    organization, user, workspace, level, role
+def test_a_seatless_switch_names_no_workspace_and_seats_nobody(
+    organization, user, workspace, team, level, role
 ):
-    # ``user`` (the Owner) brings the organization's default workspace.
+    # ``user`` (the Owner) brings the organization's default workspace, and
+    # ``team`` is a second workspace the caller has no seat in either.
     seatless = _org_user(organization, level, role)
     client = _signed_in_client(seatless, organization)
     seats = WorkspaceMembership.no_workspace_objects.count()
+    workspaces = Workspace.no_workspace_objects.count()
     selection = _workspace_selection(seatless)
 
     switched = _switch(client, organization)
@@ -625,10 +751,74 @@ def test_a_seatless_switch_names_no_default_workspace_and_seats_nobody(
     assert "workspace" not in result
     assert result["workspace_role"] is None
     assert str(workspace.id) not in switched.content.decode()
+    assert str(team.id) not in switched.content.decode()
     assert WorkspaceMembership.no_workspace_objects.count() == seats
+    assert Workspace.no_workspace_objects.count() == workspaces
     assert _workspace_selection(seatless) == selection
     # The caller stays marked: the next data read is still refused.
     assert _refused(after), after.content
+
+
+def test_a_seated_members_switch_lands_in_their_only_seat(
+    organization, user, workspace, team
+):
+    """A member whose only seat is a non-default workspace switches into it,
+    though their last-used workspace names the default one they cannot use."""
+    seated = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER, (team,))
+    seated.update_config(orgWorkspaceMap={str(organization.id): str(workspace.id)})
+    client = _signed_in_client(seated, organization, team)
+    seats = WorkspaceMembership.no_workspace_objects.count()
+    workspaces = Workspace.no_workspace_objects.count()
+
+    switched = _switch(client, organization)
+
+    assert switched.status_code == status.HTTP_200_OK, switched.content
+    result = _result(switched)
+    assert result["workspace"]["id"] == str(team.id)
+    assert result["workspace"]["is_default"] is False
+    assert result["workspace_role"] is not None
+    assert _workspace_selection(seated) == (
+        str(team.id),
+        {str(organization.id): str(team.id)},
+    )
+    assert WorkspaceMembership.no_workspace_objects.count() == seats
+    assert Workspace.no_workspace_objects.count() == workspaces
+
+
+def test_a_switch_picks_the_seat_created_first_then_the_lowest_id(
+    organization, user, workspace
+):
+    """With the default workspace out of reach, the switch names the member's
+    own seat in a fixed order: the workspace created first, then lowest id."""
+    first, second = (
+        Workspace.no_workspace_objects.create(
+            name=f"Synthetic seat {label} {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        for label in ("first", "second")
+    )
+    clear_workspace_context()
+    member = _org_user(
+        organization, Level.MEMBER, OrganizationRoles.MEMBER, (first, second)
+    )
+    resolve_workspace = SwitchOrganizationView()._resolve_workspace_for_org
+    now = timezone.now()
+    Workspace.no_workspace_objects.filter(pk=first.pk).update(created_at=now)
+    Workspace.no_workspace_objects.filter(pk=second.pk).update(
+        created_at=now - timedelta(hours=1)
+    )
+
+    assert resolve_workspace(member, organization) == second
+
+    Workspace.no_workspace_objects.filter(pk__in=[first.pk, second.pk]).update(
+        created_at=now
+    )
+    lowest = min((first, second), key=lambda candidate: candidate.id)
+
+    assert resolve_workspace(member, organization) == lowest
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)

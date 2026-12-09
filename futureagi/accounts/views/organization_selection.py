@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     CurrentOrganizationResponseSerializer,
@@ -225,9 +225,7 @@ class SwitchOrganizationView(APIView):
         """Switch to a different organization.
 
         Returns the target org's last-used workspace (from orgWorkspaceMap)
-        or its default workspace, when the user can access it, so the frontend
-        can update both contexts. With no such workspace the answer names
-        none and no workspace selection is stored.
+        or its default workspace, so the frontend can update both contexts.
         """
         try:
             organization_id = request.validated_data["organization_id"]
@@ -254,7 +252,9 @@ class SwitchOrganizationView(APIView):
             org_role = membership.role if membership else user.organization_role
             org_level = membership.level_or_legacy if membership else None
 
-            # Resolve workspace for this org
+            # Resolve workspace for this org: the last-used or default workspace
+            # when the user can access it, else the user's own seat there. With
+            # no seat none is named and no workspace selection is stored.
             workspace = self._resolve_workspace_for_org(user, selected_org)
 
             # Get workspace role
@@ -304,8 +304,10 @@ class SwitchOrganizationView(APIView):
         The last-used workspace, else the organization's default workspace,
         each only when the user can access it. When the organization has no
         default workspace, an organization Admin or Owner gets one, with a
-        seat, by the bootstrap rule authentication applies; anyone else gets
-        None, and nothing is created.
+        seat, by the bootstrap rule authentication applies. Otherwise the
+        user's own seat in the organization: the active workspace created
+        first, then lowest id. None only when the user has no seat in the
+        organization, and then nothing is created.
         """
         from accounts.authentication import APIKeyAuthentication
 
@@ -327,15 +329,33 @@ class SwitchOrganizationView(APIView):
         default = Workspace.objects.filter(
             organization=organization, is_default=True, is_active=True
         ).first()
-        if default is not None:
-            return default if user.can_access_workspace(default) else None
+        if default is not None and user.can_access_workspace(default):
+            return default
 
         # 3. No default workspace yet: only an organization Admin or Owner
         # bootstraps it, with a seat. A concurrent first login may create it
         # first; the bootstrap then returns that workspace.
-        return APIKeyAuthentication()._get_or_create_default_workspace(
-            user, organization
+        if default is None:
+            bootstrapped = APIKeyAuthentication()._get_or_create_default_workspace(
+                user, organization
+            )
+            if bootstrapped is not None:
+                return bootstrapped
+
+        # 4. The user's own seat in the org, in a fixed order: the workspace
+        # created first, then the lowest id. No seat means no workspace.
+        seat = (
+            WorkspaceMembership.no_workspace_objects.filter(
+                user=user,
+                workspace__organization=organization,
+                workspace__is_active=True,
+                is_active=True,
+            )
+            .select_related("workspace")
+            .order_by("workspace__created_at", "workspace__id")
+            .first()
         )
+        return seat.workspace if seat is not None else None
 
 
 @swagger_auto_schema(
