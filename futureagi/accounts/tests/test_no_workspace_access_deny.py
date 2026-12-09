@@ -606,9 +606,7 @@ def test_a_marked_organization_create_is_refused_at_the_mark(organization, seatl
     assert Organization.objects.count() == organizations
 
 
-def test_a_seated_viewers_organization_writes_meet_the_write_check(
-    organization, team
-):
+def test_a_seated_viewers_organization_writes_meet_the_write_check(organization, team):
     """Unmarked callers keep the existing write check: a Viewer seated in a
     workspace is refused organization writes there, as before."""
     viewer = _org_user(
@@ -1292,7 +1290,9 @@ def test_admin_owner_and_seated_members_read_as_before(
     elif caller == "owner":
         client = _signed_in_client(user, organization)
     else:
-        seated = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER, (team,))
+        seated = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, (team,)
+        )
         client = _signed_in_client(seated, organization, team)
 
     for path in SAMPLE_ROUTES:

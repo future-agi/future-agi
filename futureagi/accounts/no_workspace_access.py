@@ -116,7 +116,7 @@ def request_url_name(request):
     if match is None:
         path = getattr(request, "path_info", None) or getattr(request, "path", "")
         try:
-            match = resolve(path)
+            match = resolve(str(path))
         except Resolver404:
             return None
     if not getattr(match, "url_name", None):
