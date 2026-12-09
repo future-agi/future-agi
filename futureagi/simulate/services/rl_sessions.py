@@ -39,6 +39,7 @@ import requests
 import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Case, F, Func, JSONField, Q, Value, When
 from django.db.models.functions import Least
@@ -927,140 +928,152 @@ def wait_for_boot(
 
 
 _TOOL_FORMATS = ("ors", "openai", "anthropic", "mcp")
-_TERMINAL_TOOL_NAME = "end_conversation"
-_TERMINAL_TOOL_DESCRIPTION = "End the episode. Freezes it, grades the trial and returns the reward with finished=true."
+_TOOLS_CACHE = "rl_sandbox_tools:v1:"
+_TOOLS_CACHE_SECONDS = 7 * 24 * 60 * 60
+_DISCOVERY_WAIT_SECONDS = 120.0
 
 
-def _tool_input_schema(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Normalize a stored tool definition's arguments into an ORS JSON schema."""
-    schema = raw.get("input_schema") or raw.get("parameters")
-    if isinstance(schema, Mapping) and "properties" in schema:
-        out: dict[str, Any] = {
-            "type": "object",
-            "properties": dict(schema.get("properties") or {}),
-        }
-        if schema.get("required"):
-            out["required"] = list(schema["required"])
-        return out
-    args = raw.get("arguments") or []
-    properties: dict[str, Any] = {}
-    required: list[str] = []
-    if isinstance(args, list):
-        for item in args:
-            if isinstance(item, Mapping) and item.get("name"):
-                name = str(item["name"])
-                properties[name] = {
-                    k: v
-                    for k, v in item.items()
-                    if k in ("type", "description", "enum", "items", "properties")
-                } or {"type": "string"}
-                if item.get("required"):
-                    required.append(name)
-            elif isinstance(item, str) and item:
-                properties[item] = {"type": "string"}
-    out = {"type": "object", "properties": properties}
-    if required:
-        out["required"] = required
-    return out
-
-
-def _terminal_tool_name(names: set[str]) -> str:
-    candidate = _TERMINAL_TOOL_NAME
-    while candidate in names:
-        candidate += "_"
-    return candidate
-
-
-def tools_listing(playable: Playable, fmt: str | None = None) -> dict[str, Any]:
-    """ORS ``ListToolsOutput`` for ``playable`` without booting a sandbox."""
-    normalized_fmt = (fmt or "ors").strip().lower()
-    if normalized_fmt not in _TOOL_FORMATS:
+def _normalize_tool_format(fmt: str | None) -> str:
+    normalized = (fmt or "ors").strip().lower()
+    if normalized not in _TOOL_FORMATS:
         raise _refuse(
             "unknown_tool_format",
             f"unknown tool format {fmt!r}; supported formats: {', '.join(_TOOL_FORMATS)}",
             400,
         )
+    return normalized
 
-    raw_tools: list[Any] = []
-    if playable.environment_release is not None:
-        raw_tools = list(getattr(playable.environment_release, "tools", None) or [])
-    elif playable.lock is not None:
-        docs = getattr(playable.lock.environment_version, "documents", None) or {}
-        if isinstance(docs, Mapping):
-            raw_tools = list(docs.get("tools") or [])
 
-    ors_tools = [
-        {
-            "name": str(tool["name"]),
-            "description": str(tool.get("description") or ""),
-            "input_schema": _tool_input_schema(tool),
-        }
-        for tool in raw_tools
-        if isinstance(tool, Mapping) and tool.get("name")
-    ]
-    terminal = {
-        "name": _terminal_tool_name({t["name"] for t in ors_tools}),
-        "arg": None,
-        "description": _TERMINAL_TOOL_DESCRIPTION,
-    }
-    if normalized_fmt == "ors":
-        return {"tools": ors_tools, "terminal_tool": terminal}
-    if normalized_fmt == "mcp":
-        shaped = [
-            {
-                "name": t["name"],
-                "description": t["description"],
-                "inputSchema": dict(t["input_schema"]),
-            }
-            for t in ors_tools
-        ]
-        shaped.append(
-            {
-                "name": terminal["name"],
-                "description": terminal["description"],
-                "inputSchema": {"type": "object", "properties": {}},
-            }
+def _tools_cache_key(playable: Playable, fmt: str) -> str:
+    if playable.lock is not None:
+        return f"{_TOOLS_CACHE}lock:{playable.lock.id}:{playable.lock.environment_version.hash}:{fmt}"
+    if playable.environment_release is not None and playable.suite_release is not None:
+        return (
+            f"{_TOOLS_CACHE}release:{playable.environment_release.digest}"
+            f":{playable.suite_release.digest}:{fmt}"
         )
-        return {"format": "mcp", "tools": shaped, "terminal_tool": terminal}
-    if normalized_fmt == "openai":
-        shaped = [
-            {
-                "type": "function",
-                "function": {
-                    "name": t["name"],
-                    "description": t["description"],
-                    "parameters": dict(t["input_schema"]),
-                },
-            }
-            for t in ors_tools
-        ]
-        shaped.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": terminal["name"],
-                    "description": terminal["description"],
-                    "parameters": {"type": "object", "properties": {}},
-                },
-            }
+    return f"{_TOOLS_CACHE}name:{playable.public_name}:{fmt}"
+
+
+def _fetch_sandbox_tools(
+    name: str,
+    preview: SandboxPreview,
+    token: str,
+    fmt: str,
+) -> tuple[int, bytes, str] | None:
+    try:
+        upstream = requests.get(
+            target_url(preview.url, f"{name}/tools", f"format={fmt}"),
+            headers={
+                "Accept": "application/json",
+                "Accept-Encoding": "identity",
+                **preview.headers,
+                "Authorization": f"Bearer {token}",
+            },
+            timeout=_RELAY_TIMEOUT,
+            allow_redirects=False,
         )
-        return {"format": "openai", "tools": shaped, "terminal_tool": terminal}
-    shaped = [
-        {
-            "name": t["name"],
-            "description": t["description"],
-            "input_schema": dict(t["input_schema"]),
-        }
-        for t in ors_tools
-    ]
-    shaped.append(
-        {
-            "name": terminal["name"],
-            "description": terminal["description"],
-            "input_schema": {"type": "object", "properties": {}},
-        }
+    except requests.RequestException:
+        return None
+    if len(upstream.content) > MAX_RESPONSE_BYTES:
+        return None
+    return (
+        upstream.status_code,
+        upstream.content,
+        upstream.headers.get("Content-Type", "application/json"),
     )
-    return {"format": "anthropic", "tools": shaped, "terminal_tool": terminal}
+
+
+def _warm_tools_cache(
+    playable: Playable, name: str, preview: SandboxPreview, token: str
+) -> None:
+    """Cache the sandbox's own `ListToolsOutput` across all supported formats."""
+    for fmt in _TOOL_FORMATS:
+        fetched = _fetch_sandbox_tools(name, preview, token, fmt)
+        if fetched is None:
+            continue
+        status, content, _content_type = fetched
+        if status == 200:
+            cache.set(_tools_cache_key(playable, fmt), content, _TOOLS_CACHE_SECONDS)
+
+
+def _ready_session_for(request, playable: Playable) -> RlSession | None:
+    qs = rl_scope(
+        request,
+        RlSession.no_workspace_objects.filter(state=RlSession.State.READY),
+        "locked_version__environment_id",
+    )
+    if playable.lock is not None:
+        return (
+            qs.filter(locked_version_id=playable.lock.id)
+            .order_by("-created_at")
+            .first()
+        )
+    if playable.suite_release is not None:
+        return (
+            qs.filter(
+                suite_release_id=playable.suite_release.id,
+                locked_version__isnull=True,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    return None
+
+
+def discover_tools(
+    request, playable: Playable, fmt: str | None = None
+) -> tuple[int, bytes, str]:
+    """Return the sandbox's own ``ListToolsOutput`` for ``playable`` without requiring a caller session."""
+    normalized = _normalize_tool_format(fmt)
+    cached = cache.get(_tools_cache_key(playable, normalized))
+    if isinstance(cached, (bytes, bytearray)):
+        return 200, bytes(cached), "application/json"
+
+    live = _ready_session_for(request, playable)
+    if live is not None:
+        try:
+            preview = _preview(live.provider_ref)
+            token = live.bearer()
+        except Exception:
+            preview = None
+            token = ""
+        if preview is not None:
+            _warm_tools_cache(playable, playable.name, preview, token)
+            cached = cache.get(_tools_cache_key(playable, normalized))
+            if isinstance(cached, (bytes, bytearray)):
+                return 200, bytes(cached), "application/json"
+            fetched = _fetch_sandbox_tools(playable.name, preview, token, normalized)
+            if fetched is not None:
+                return fetched
+
+    session = open_session(request, playable)
+    try:
+        if not ensure_booting(session):
+            ready = wait_for_boot(session, timeout=_DISCOVERY_WAIT_SECONDS)
+            if ready is None:
+                return (
+                    503,
+                    starting_response().content,
+                    "application/json",
+                )
+            session = ready
+        preview = _preview(session.provider_ref)
+        token = session.bearer()
+        _warm_tools_cache(playable, playable.name, preview, token)
+        cached = cache.get(_tools_cache_key(playable, normalized))
+        if isinstance(cached, (bytes, bytearray)):
+            return 200, bytes(cached), "application/json"
+        fetched = _fetch_sandbox_tools(playable.name, preview, token, normalized)
+        if fetched is not None:
+            return fetched
+        raise _refuse(
+            "tools_unavailable",
+            "the environment's sandbox did not return a tool listing",
+            502,
+        )
+    finally:
+        close_session(session)
 
 
 def starting_response() -> HttpResponse:
@@ -1585,6 +1598,7 @@ def _boot(session_id) -> None:
         timeout=(10.0, 30.0),
     )
     opened.raise_for_status()
+    _warm_tools_cache(playable, name, preview, token)
     now = timezone.now()
     # Only a session still starting becomes ready; one that ended meanwhile keeps its
     # outcome, and the sweep deletes the sandbox recorded above.

@@ -227,26 +227,34 @@ class TaskRangeView(_OrsView):
 
 
 class ToolsView(_OrsView):
-    """Sessionless ORS tool discovery, matching ``SplitsView`` and ``TasksView``."""
+    """ORS tool discovery: relays in-session when ``X-Session-ID`` is given, or serves the
+    sandbox's own cached/discovered ``ListToolsOutput`` when called before a session."""
 
     def get(self, request, env_name=None):
         fmt = request.GET.get("format")
         if _sid(request):
             session = rl_sessions.live_session(request, _sid(request))
             _session_environment(request, session, env_name)
-            playable = rl_sessions.Playable.of_session(session)
-            if session.state == RlSession.State.READY:
-                return rl_sessions.relay(
-                    session,
-                    "GET",
-                    f"{playable.name}/tools",
-                    b"",
-                    accept=request.headers.get("Accept", "*/*"),
-                    query=urlencode({"format": fmt}) if fmt else "",
+            if session.state == RlSession.State.OPEN:
+                raise HostedHarnessError(
+                    "episode_missing", "call /create first", status_code=400
                 )
-        else:
-            playable = _playable(request, env_name)
-        return JsonResponse(rl_sessions.tools_listing(playable, fmt))
+            if session.state != RlSession.State.READY:
+                return rl_sessions.starting_response()
+            name = rl_sessions.Playable.of_session(session).name
+            return rl_sessions.relay(
+                session,
+                "GET",
+                f"{name}/tools",
+                b"",
+                accept=request.headers.get("Accept", "*/*"),
+                query=urlencode({"format": fmt}) if fmt else "",
+            )
+        playable = _playable(request, env_name)
+        status, content, content_type = rl_sessions.discover_tools(
+            request, playable, fmt
+        )
+        return HttpResponse(content, status=status, content_type=content_type)
 
 
 class CreateSessionView(_OrsView):

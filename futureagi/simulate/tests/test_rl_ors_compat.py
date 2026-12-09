@@ -5,24 +5,24 @@ from __future__ import annotations
 import json
 
 import pytest
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
-from simulate.models import (
-    HarnessEnvironmentRelease,
-    HarnessLockedVersion,
-)
-from simulate.models.harness_versioning import HarnessEnvironmentVersion
+from simulate.models import HarnessEnvironmentRelease, HarnessLockedVersion
 from simulate.services import rl_sessions
 from simulate.services.harness_versioning.locked_versions import lock_version
 from simulate.tests.test_harness_locked_versions import _environment, _scenarios, _suite
 from simulate.tests.test_rl_front_door import (
     BASE,
     ENV,
+    FakeSandbox,
     _call,
     _content,
+    _create,
     _events,
     _key,
     _open,
+    _Response,
     published_lock,
 )
 from simulate.tests.test_rl_front_door import provider as _front_door_provider
@@ -36,27 +36,130 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(autouse=True)
 def versioning_on(settings):
     settings.HARNESS_VERSIONING_ENABLED = True
+    cache.clear()
+
+
+def _install_sandbox_tools(monkeypatch, *, env_name: str, include_speech: bool = True):
+    """Patch FakeSandbox.handle to serve ALK-style `/{env}/tools` (with speech_tool
+    and without unexecuted hollow writes, matching `ors_adapter.tools_response`)."""
+    ors_tools = [
+        {
+            "name": "orders.get",
+            "description": "Look up an order",
+            "input_schema": {
+                "type": "object",
+                "properties": {"order_id": {"type": "string"}},
+                "required": ["order_id"],
+            },
+        }
+    ]
+    if include_speech:
+        ors_tools.append(
+            {
+                "name": "say",
+                "description": "Speak to the customer.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"message": {"type": "string"}},
+                    "required": ["message"],
+                },
+            }
+        )
+    terminal = {"name": "end_conversation", "arg": None, "description": "End"}
+
+    def _tools_body(fmt: str):
+        if fmt == "ors":
+            return {"tools": ors_tools, "terminal_tool": terminal}
+        if fmt == "openai":
+            shaped = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t["name"].replace(".", "_"),
+                        "description": t["description"],
+                        "parameters": t["input_schema"],
+                    },
+                }
+                for t in ors_tools
+            ]
+            shaped.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": terminal["name"],
+                        "description": terminal["description"],
+                        "parameters": {"type": "object", "properties": {}},
+                    },
+                }
+            )
+            return {"format": "openai", "tools": shaped, "terminal_tool": terminal}
+        if fmt == "mcp":
+            shaped = [
+                {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "inputSchema": t["input_schema"],
+                }
+                for t in ors_tools
+            ]
+            shaped.append(
+                {
+                    "name": terminal["name"],
+                    "description": terminal["description"],
+                    "inputSchema": {"type": "object", "properties": {}},
+                }
+            )
+            return {"format": "mcp", "tools": shaped, "terminal_tool": terminal}
+        if fmt == "anthropic":
+            shaped = [
+                {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "input_schema": t["input_schema"],
+                }
+                for t in ors_tools
+            ]
+            shaped.append(
+                {
+                    "name": terminal["name"],
+                    "description": terminal["description"],
+                    "input_schema": {"type": "object", "properties": {}},
+                }
+            )
+            return {"format": "anthropic", "tools": shaped, "terminal_tool": terminal}
+        return None
+
+    orig_handle = FakeSandbox.handle
+
+    def handle_with_tools(self, method, url, headers, body):
+        path, _, query = url.removeprefix(self.URL + "/").partition("?")
+        if method == "GET" and path == f"{env_name}/tools":
+            if headers.get("Authorization") != f"Bearer {self.token}":
+                return _Response(401, {"detail": "invalid token"})
+            fmt = "ors"
+            for part in query.split("&"):
+                if part.startswith("format="):
+                    fmt = part.split("=", 1)[1]
+            payload = _tools_body(fmt)
+            if payload is None:
+                return _Response(400, {"error": "unknown_tool_format"})
+            return _Response(200, payload)
+        return orig_handle(self, method, url, headers, body)
+
+    monkeypatch.setattr(FakeSandbox, "handle", handle_with_tools)
 
 
 @pytest.fixture
 def ors_lock(user, workspace, storage, monkeypatch):
     lock = published_lock(user, workspace, storage, monkeypatch)
+    # Include a hollow/unexecuted write tool in raw release.tools to prove pre-session
+    # discovery serves the sandbox's own published listing, not raw tools.json.
     HarnessEnvironmentRelease.no_workspace_objects.filter(
         digest=lock.environment_version.hash
     ).update(
         tools=[
-            {
-                "name": "lookup_order",
-                "description": "Look up an order",
-                "arguments": [
-                    {
-                        "name": "order_id",
-                        "type": "string",
-                        "description": "Order ID",
-                        "required": True,
-                    }
-                ],
-            }
+            {"name": "hollow_write_not_executed", "description": "Unused"},
+            {"name": "orders.get", "description": "Look up an order"},
         ]
     )
     return lock
@@ -75,40 +178,51 @@ def test_health_endpoint_is_unauthenticated():
     assert resp.json() == {"status": "ok"}
 
 
-def test_tools_discovery_requires_no_session_and_starts_no_sandbox(
-    trainer, ors_lock, provider
+def test_pre_session_tools_matches_in_session_and_caches(
+    trainer, ors_lock, provider, monkeypatch
 ):
-    resp = trainer.get(f"{BASE}/{ENV}/tools")
-    assert resp.status_code == 200, resp.content
-    body = resp.json()
-    assert body["tools"] == [
-        {
-            "name": "lookup_order",
-            "description": "Look up an order",
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    "order_id": {"type": "string", "description": "Order ID"}
-                },
-                "required": ["order_id"],
-            },
-        }
-    ]
-    assert body["terminal_tool"]["name"] == "end_conversation"
-    assert body["terminal_tool"]["arg"] is None
-    assert provider.server is None  # No sandbox booted for tool discovery.
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
 
-    openai_resp = trainer.get(f"{BASE}/{ENV}/tools", {"format": "openai"})
-    assert openai_resp.status_code == 200
-    assert openai_resp.json()["format"] == "openai"
-    assert openai_resp.json()["tools"][0]["type"] == "function"
+    # 1. Pre-session discovery (cold cache): fetches sandbox's own ListToolsOutput,
+    # caches all formats, and closes its temporary discovery session.
+    pre_ors = trainer.get(f"{BASE}/{ENV}/tools")
+    assert pre_ors.status_code == 200, pre_ors.content
+    pre_body = pre_ors.json()
+    tool_names = [t["name"] for t in pre_body["tools"]]
+    assert "say" in tool_names  # speech tool included
+    assert "hollow_write_not_executed" not in tool_names  # hollow write excluded
+
+    # 2. Second pre-session call hits cache (no new sandbox booted).
+    servers_before = len(provider.servers)
+    pre_openai = trainer.get(f"{BASE}/{ENV}/tools", {"format": "openai"})
+    assert pre_openai.status_code == 200
+    assert len(provider.servers) == servers_before
+    openai_names = [t["function"]["name"] for t in pre_openai.json()["tools"]]
+    assert "orders_get" in openai_names  # sanitized provider alias
 
     bad_fmt = trainer.get(f"{BASE}/{ENV}/tools", {"format": "bogus"})
     assert bad_fmt.status_code == 400
     assert bad_fmt.json()["error"] == "unknown_tool_format"
 
+    # 3. Parity: in-session GET /{env}/tools returns the exact same payload.
+    sid = _open(trainer)
+    assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+    in_ors = _call(trainer, "get", f"/{ENV}/tools", sid)
+    assert in_ors.status_code == 200
+    assert json.loads(_content(in_ors)) == pre_body
+    in_openai = trainer.get(
+        f"{BASE}/{ENV}/tools", {"format": "openai"}, HTTP_X_SESSION_ID=sid
+    )
+    assert in_openai.status_code == 200
+    assert json.loads(_content(in_openai)) == pre_openai.json()
 
-def test_tools_discovery_works_for_built_lock(user, workspace, storage, monkeypatch):
+    assert _call(trainer, "post", "/delete", sid).status_code == 200
+    assert _call(trainer, "post", "/delete_session", sid).status_code == 200
+
+
+def test_pre_session_tools_works_for_built_lock_and_matches_in_session(
+    user, workspace, storage, provider, monkeypatch
+):
     env = _environment(user, workspace, storage)
     _suite(environment=env, scenarios=_scenarios(20))
     lock_version(
@@ -118,34 +232,67 @@ def test_tools_discovery_works_for_built_lock(user, workspace, storage, monkeypa
         user=user,
     )
     lock = HarnessLockedVersion.no_workspace_objects.get(environment=env)
-    ev = HarnessEnvironmentVersion.no_workspace_objects.get(
-        id=lock.environment_version_id
-    )
-    ev.documents = {
-        **(ev.documents or {}),
-        "tools": [
-            {
-                "name": "refund_order",
-                "description": "Issue refund",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {"order_id": {"type": "string"}},
-                    "required": ["order_id"],
-                },
-            }
-        ],
-    }
-    ev.save(update_fields=["documents"])
+    env_name = rl_sessions.served_name(lock)
+
+    monkeypatch.setattr("simulate.services.rl_built.refusal", lambda _lock: None)
     monkeypatch.setattr(
-        "simulate.services.rl_built.refusal",
-        lambda _lock: None,
+        "simulate.services.rl_built.staged_archives",
+        lambda _lock: [("authoring", b"a"), ("source", b"s")],
     )
+    monkeypatch.setattr("simulate.services.rl_built.serve_secrets", lambda _lock: {})
+    _install_sandbox_tools(monkeypatch, env_name=env_name, include_speech=True)
+
     key = _key(env.organization, workspace, user)
     client = _client_with_headers(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
-    env_name = rl_sessions.served_name(lock)
-    resp = client.get(f"{BASE}/{env_name}/tools")
-    assert resp.status_code == 200
-    assert [t["name"] for t in resp.json()["tools"]] == ["refund_order"]
+
+    pre = client.get(f"{BASE}/{env_name}/tools")
+    assert pre.status_code == 200, pre.content
+    assert [t["name"] for t in pre.json()["tools"]] == ["orders.get", "say"]
+
+    sid = _open(client, env_name)
+    assert (
+        client.post(
+            f"{BASE}/create",
+            data=json.dumps({"split": "train", "index": 0}),
+            content_type="application/json",
+            HTTP_X_SESSION_ID=sid,
+            HTTP_X_DEPLOYMENT=env_name,
+            HTTP_X_ORS_WAIT="1",
+        ).status_code
+        == 200
+    )
+    in_session = _call(client, "get", f"/{env_name}/tools", sid)
+    assert in_session.status_code == 200
+    assert json.loads(_content(in_session)) == pre.json()
+    assert _call(client, "post", "/delete_session", sid).status_code == 200
+
+
+def test_in_session_tools_preserves_open_and_starting_status(
+    trainer, ors_lock, provider, monkeypatch
+):
+    sid = _open(trainer)
+    open_resp = trainer.get(
+        f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV
+    )
+    assert open_resp.status_code == 400
+    assert open_resp.json()["error"] == "episode_missing"
+
+    monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
+    starting_create = trainer.post(
+        f"{BASE}/create",
+        data=json.dumps({"split": "train", "index": 0}),
+        content_type="application/json",
+        HTTP_X_SESSION_ID=sid,
+        HTTP_X_DEPLOYMENT=ENV,
+    )
+    assert starting_create.status_code == 503
+
+    starting_tools = trainer.get(
+        f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV
+    )
+    assert starting_tools.status_code == 503
+    assert starting_tools["X-Backend-State"] == "starting"
+    assert _call(trainer, "post", "/delete_session", sid).status_code == 200
 
 
 def test_num_tasks_task_and_task_range_enforce_train_split(trainer, ors_lock, provider):
@@ -193,8 +340,9 @@ def test_num_tasks_task_and_task_range_enforce_train_split(trainer, ors_lock, pr
 
 
 def test_bare_path_resolves_sole_environment_without_x_deployment(
-    trainer, ors_lock, provider
+    trainer, ors_lock, provider, monkeypatch
 ):
+    _install_sandbox_tools(monkeypatch, env_name=ENV)
     assert trainer.get(f"{BASE}/tools").status_code == 200
     assert trainer.get(f"{BASE}/splits").status_code == 200
     assert trainer.get(f"{BASE}/num_tasks").status_code == 200
@@ -212,11 +360,9 @@ def test_bearer_api_key_pair_authenticates_while_plain_bearer_is_rejected(
     assert plain_bearer.get(f"{BASE}/list_environments").status_code == 401
 
 
-def test_create_with_ors_wait_polls_until_ready(
+def test_create_with_ors_wait_polls_until_ready_and_caps_at_120s(
     trainer, ors_lock, provider, monkeypatch
 ):
-    # Simulate async boot: _start_boot leaves session STARTING, then the first
-    # wait_for_boot poll completes boot on the same DB connection.
     pending = []
     monkeypatch.setattr(rl_sessions, "_start_boot", pending.append)
 
@@ -227,7 +373,6 @@ def test_create_with_ors_wait_polls_until_ready(
     monkeypatch.setattr(rl_sessions.time, "sleep", complete_boot)
 
     sid = _open(trainer)
-    # Without X-ORS-Wait, returns 503 starting immediately.
     no_wait = trainer.post(
         f"{BASE}/create",
         data=json.dumps({"split": "train", "index": 0}),
@@ -239,7 +384,6 @@ def test_create_with_ors_wait_polls_until_ready(
     assert no_wait["X-Backend-State"] == "starting"
     pending.clear()
 
-    # With X-ORS-Wait: 1 on a fresh session, waits and returns 200 {"sid": ...}.
     sid2 = _open(trainer)
     waited = trainer.post(
         f"{BASE}/create",
@@ -252,19 +396,41 @@ def test_create_with_ors_wait_polls_until_ready(
     assert waited.status_code == 200, waited.content
     assert waited.json() == {"sid": sid2}
 
-    assert _call(trainer, "post", "/delete", sid2).status_code == 200
-    assert _call(trainer, "post", "/delete_session", sid2).status_code == 200
+    # Verify wait timeout is capped at 120s even when ?wait=999 or X-ORS-Wait: 999.
+    seen_timeouts = []
+    orig_wait = rl_sessions.wait_for_boot
+
+    def spy_wait(session, *, timeout=90.0, poll_interval=1.0):
+        seen_timeouts.append(timeout)
+        return orig_wait(session, timeout=timeout, poll_interval=poll_interval)
+
+    monkeypatch.setattr(rl_sessions, "wait_for_boot", spy_wait)
+    sid3 = _open(trainer)
+    capped = trainer.post(
+        f"{BASE}/create?wait=999",
+        data=json.dumps({"split": "train", "index": 0}),
+        content_type="application/json",
+        HTTP_X_SESSION_ID=sid3,
+        HTTP_X_DEPLOYMENT=ENV,
+    )
+    assert capped.status_code == 200
+    assert seen_timeouts == [120.0]
+
+    for s in (sid2, sid3):
+        assert _call(trainer, "post", "/delete", s).status_code == 200
+        assert _call(trainer, "post", "/delete_session", s).status_code == 200
     assert _call(trainer, "post", "/delete_session", sid).status_code == 200
 
 
 def test_open_reward_spec_style_end_to_end_flow_and_ungraded_null(
-    trainer, ors_lock, provider
+    trainer, ors_lock, provider, monkeypatch
 ):
-    """Simulate TRL OpenRewardSpec(url, env_name=...) end-to-end flow."""
+    """Stock ORS / TRL OpenRewardSpec(url, env_name=...) end-to-end flow."""
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
+
     assert APIClient().get(f"{BASE}/health").status_code == 200
     assert ENV in trainer.get(f"{BASE}/list_environments").json()
 
-    # 1. Pre-session discovery (what OpenRewardSpec does at init)
     tools_resp = trainer.get(f"{BASE}/{ENV}/tools")
     assert tools_resp.status_code == 200
     terminal_name = tools_resp.json()["terminal_tool"]["name"]
@@ -276,7 +442,6 @@ def test_open_reward_spec_style_end_to_end_flow_and_ungraded_null(
     ).json()["tasks"]
     assert len(tasks_slice) == 2
 
-    # 2. Graded rollout
     sid = _open(trainer)
     created = trainer.post(
         f"{BASE}/create",
@@ -286,12 +451,13 @@ def test_open_reward_spec_style_end_to_end_flow_and_ungraded_null(
         HTTP_X_ORS_WAIT="1",
     )
     assert created.status_code == 200
-    prompt = _call(trainer, "get", f"/{ENV}/prompt", sid)
-    assert prompt.status_code == 200
-    step = _call(
-        trainer, "post", f"/{ENV}/call", sid, {"name": "lookup_order", "input": {}}
+    assert _call(trainer, "get", f"/{ENV}/prompt", sid).status_code == 200
+    assert (
+        _call(
+            trainer, "post", f"/{ENV}/call", sid, {"name": "orders.get", "input": {}}
+        ).status_code
+        == 200
     )
-    assert step.status_code == 200
     end = _call(
         trainer, "post", f"/{ENV}/call", sid, {"name": terminal_name, "input": {}}
     )
@@ -301,7 +467,6 @@ def test_open_reward_spec_style_end_to_end_flow_and_ungraded_null(
     assert _call(trainer, "post", "/delete", sid).status_code == 200
     assert _call(trainer, "post", "/delete_session", sid).status_code == 200
 
-    # 3. Ungraded rollout preserves reward: null
     sid_ungraded = _open(trainer)
     assert (
         trainer.post(
