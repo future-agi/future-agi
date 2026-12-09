@@ -8,7 +8,8 @@ byte-identical.
 
 Also covers span attributes sent as doubles that are not finite: conversion
 reads them as floats, and the COPY and ORM rows have null for them. A session
-id or user id keeps the text.
+id, a user id or a user id hash keeps the text. Code that reads such an
+attribute as text reads a float as no text.
 """
 
 import json
@@ -19,12 +20,14 @@ import pytest
 
 from tracer.models.observation_span import ObservationSpan
 from tracer.utils import trace_ingestion
+from tracer.utils.adapters.base import guess_provider
+from tracer.utils.attribute_text import text_attribute
 from tracer.utils.otel import (
     NumberFieldError,
     _as_count,
     calculate_cost_with_availability,
 )
-from tracer.utils.semantic_conventions import get_attribute
+from tracer.utils.semantic_conventions import AttributeRegistry, get_attribute
 from tracer.utils.trace_ingestion import (
     _clear_nonfinite_floats,
     _convert_attributes,
@@ -88,7 +91,7 @@ class TestSerializeJsonFieldValue:
 
 
 NONFINITE_TEXT = ["NaN", "Infinity", "-Infinity"]
-# The span attributes a session id or user id is read from.
+# The span attributes a session id or an end user's ids are read from.
 IDENTIFIER_KEYS = [
     "session.id",
     "gen_ai.conversation.id",
@@ -96,6 +99,7 @@ IDENTIFIER_KEYS = [
     "enduser.id",
     "langfuse.session.id",
     "langfuse.user.id",
+    "user.id.hash",
 ]
 
 
@@ -106,8 +110,8 @@ def _pair(key, field, raw):
 
 class TestNonFiniteDoubleAttributes:
     """A span attribute sent as a double that is not finite arrives as the text
-    "NaN", "Infinity" or "-Infinity" and is read back as a float. A session id
-    or user id keeps the text."""
+    "NaN", "Infinity" or "-Infinity" and is read back as a float. A session id,
+    a user id or a user id hash keeps the text."""
 
     @pytest.mark.parametrize("field", ["double_value", "doubleValue"])
     @pytest.mark.parametrize("text", NONFINITE_TEXT)
@@ -229,6 +233,26 @@ class TestNonFiniteDoubleAttributes:
         cost = calculate_cost_with_availability(attributes, None, None, None)
 
         assert cost == (0, False)
+
+    @pytest.mark.parametrize("text", NONFINITE_TEXT)
+    def test_a_text_reader_reads_the_double_as_no_text(self, text):
+        attributes = _convert_span_attributes(
+            [
+                _pair("fi.span.kind", "double_value", text),
+                _pair("llm.model_name", "double_value", text),
+            ]
+        )
+
+        kind = get_attribute(attributes, "span_kind")
+        model = get_attribute(attributes, "model_name")
+        assert text_attribute(kind) == ""
+        assert AttributeRegistry.normalize_span_kind(kind) == "unknown"
+        assert guess_provider(model) == ""
+
+    def test_text_attribute_keeps_only_text(self):
+        assert text_attribute("chat") == "chat"
+        for value in (float("nan"), 1.5, 7, True, None, ["chat"], {"a": "b"}):
+            assert text_attribute(value) == ""
 
 
 def _span_with_nonfinite_floats():

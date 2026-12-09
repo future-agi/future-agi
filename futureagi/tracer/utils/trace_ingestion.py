@@ -120,15 +120,16 @@ def _attribute_value(
     return raw
 
 
-# The span attributes a session id or user id is read from: the aliases of
-# ``AttributeAliases`` and the Langfuse names its adapter copies to
-# ``session.id`` and ``user.id``.
+# The span attributes a session id or an end user's ids are read from: the
+# aliases of ``AttributeAliases``, the Langfuse names its adapter copies to
+# ``session.id`` and ``user.id``, and the user id hash.
 _IDENTIFIER_KEYS = frozenset(
     (
         *AttributeAliases.SESSION_ID,
         *AttributeAliases.USER_ID,
         "langfuse.session.id",
         "langfuse.user.id",
+        SpanAttributes.USER_ID_HASH,
     )
 )
 
@@ -156,10 +157,11 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
     "-Infinity", which ``parse_nested_json`` keeps as text, as it does for a
     string attribute with that text. Such a double comes back as a float, so
     every stored copy has null for it (``_sanitize_nonfinite_floats``), while
-    a string attribute keeps its text. An identifier field (a session id or a
-    user id, ``_IDENTIFIER_KEYS``) keeps the text: the session or end user is
-    named and keyed by it, and a float NaN is not equal to itself. Every other
-    value keeps the form ``_convert_attributes`` gives it.
+    a string attribute keeps its text. An identifier field (a session id, a
+    user id or its hash, ``_IDENTIFIER_KEYS``) keeps the text: the session or
+    end user is named and keyed by it, and a float NaN is not equal to itself,
+    so redaction would read it as changed. Every other value keeps the form
+    ``_convert_attributes`` gives it.
     """
     converted = _convert_attributes(attributes, double_values=True)
     # The dict comprehension keeps the last usable entry for a repeated key.
@@ -534,7 +536,8 @@ def _resolve_end_user_ids(
     key matches its id and the read-side remap.
 
     A float that is not finite in the user id hash or the metadata is None in
-    the curated row (``_sanitize_nonfinite_floats``), as in the stored span.
+    the curated row (``_sanitize_nonfinite_floats``), as in the stored span. A
+    hash sent as such a double keeps its text (``_IDENTIFIER_KEYS``).
     """
     end_user_id_map: dict[tuple, uuid.UUID] = {}
     curated: list[CuratedEndUser] = []

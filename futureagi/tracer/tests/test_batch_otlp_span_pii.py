@@ -542,16 +542,18 @@ def test_keyed_changed_ids_use_one_sanitized_copy(
         assert row.eval_attributes["measurement"] is None
 
 
+@pytest.mark.parametrize("redaction", [True, False])
 @pytest.mark.parametrize("direction", ["input", "output"])
 @pytest.mark.parametrize("repeat", [False, True], ids=["copy", "orm"])
 def test_a_root_span_with_a_nonfinite_double_is_kept_with_null(
-    organization, workspace, send_id_batch, direction, repeat
+    organization, workspace, send_id_batch, redaction, direction, repeat
 ):
     """A root span whose input or output is a double that is not finite is
     stored with null there, and so is its trace; the other side keeps its text.
     When a span of the batch is already stored, the spans are inserted through
-    the ORM instead of COPY, with the same nulls."""
-    project = _project(organization, workspace, redaction=False)
+    the ORM instead of COPY, with the same nulls. A project that redacts keeps
+    the batch the same way."""
+    project = _project(organization, workspace, redaction=redaction)
     other = "output" if direction == "input" else "input"
     earlier, sent = "00f067aa0ba902b7", "00f067aa0ba902b8"
 
@@ -579,14 +581,17 @@ def test_a_root_span_with_a_nonfinite_double_is_kept_with_null(
 
 def test_the_end_user_row_gets_null_for_nonfinite_doubles(organization, workspace):
     """The end user row written to the analytics store has null for a double
-    that is not finite in the span's user id hash or metadata."""
+    that is not finite in the span's user metadata. The user id hash is an
+    identifier: sent as such a double, it keeps its text "NaN"."""
     project = _project(organization, workspace, redaction=False)
     span = _batch_span(project)
     span["attributes"].update(
         {
             "user.id": "customer-42",
-            "user.id.hash": float("nan"),
             "user.metadata": {"score": float("inf"), "tier": "gold"},
+            **trace_ingestion._convert_span_attributes(
+                [{"key": "user.id.hash", "value": {"double_value": "NaN"}}]
+            ),
         }
     )
 
@@ -595,7 +600,7 @@ def test_the_end_user_row_gets_null_for_nonfinite_doubles(organization, workspac
 
     (row,) = rows
     assert row.user_id == "customer-42"
-    assert row.user_id_hash is None
+    assert row.user_id_hash == "NaN"
     assert row.metadata == {"score": None, "tier": "gold"}
 
 
@@ -621,6 +626,52 @@ def test_a_nonfinite_double_user_id_derives_the_end_user_from_its_text(
     assert row.user_id == "NaN"
     assert row.end_user_id == expected
     assert ids == {("NaN", org_id, str(project.id), None): expected}
+
+
+# The spans of one batch, by span id, each with the attributes named sent as
+# the double NaN: the span kind under each of its names (the second span is
+# one no adapter reads), the operation name, the provider name, and the
+# Langfuse observation type and model name.
+NONFINITE_TEXT_SPANS = {
+    "00f067aa0ba90201": ("fi.span.kind",),
+    "00f067aa0ba90202": ("llm.request.type",),
+    "00f067aa0ba90203": ("openinference.span.kind",),
+    "00f067aa0ba90204": ("gen_ai.span.kind", "gen_ai.system"),
+    "00f067aa0ba90205": ("gen_ai.operation.name", "gen_ai.provider.name"),
+    "00f067aa0ba90206": (
+        "traceloop.span.kind",
+        "gen_ai.operation.name",
+        "llm.request.type",
+        "gen_ai.system",
+    ),
+    "00f067aa0ba90207": (
+        "langfuse.observation.type",
+        "langfuse.observation.model.name",
+    ),
+}
+
+
+@pytest.mark.parametrize("redaction", [True, False])
+def test_text_attributes_sent_as_nonfinite_doubles_keep_the_batch(
+    organization, workspace, send_id_batch, redaction
+):
+    """A span whose span kind, operation name, provider name, or Langfuse
+    observation type or model name is a double that is not finite is stored,
+    and so is every other span of its batch: the code that reads these as text
+    reads such a value as no text."""
+    project = _project(organization, workspace, redaction=redaction)
+
+    def amend(span):
+        for key in NONFINITE_TEXT_SPANS[span.span_id.hex()]:
+            span.attributes.add(key=key).value.double_value = float("nan")
+
+    entries = [(project, raw) for raw in NONFINITE_TEXT_SPANS]
+    send_id_batch(*entries, amend=amend)
+
+    stored = ObservationSpan.all_objects.filter(project=project)
+    assert set(stored.values_list("pk", flat=True)) == set(NONFINITE_TEXT_SPANS)
+    usage = trace_ingestion.emit_span_ingestion_usage.call_args.kwargs
+    assert usage["num_spans"] == len(NONFINITE_TEXT_SPANS)
 
 
 def test_repeated_changed_id_is_stored_and_counted_once(
@@ -791,6 +842,39 @@ def test_batch_plain_redacted_user_id_hash_keeps_no_end_user(
     assert stored.end_user_id is None
     curated.assert_not_called()
     _end_user_drops(logs, project, 1)
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_batch_nonfinite_double_user_id_hash_keeps_its_end_user(
+    organization, workspace, send_id_batch
+):
+    """A user id hash sent as the double NaN keeps its text "NaN", which
+    redaction leaves as sent: the span keeps its end user, and the end user row
+    is written with that hash."""
+    project = _project(organization, workspace, redaction=True)
+    ordinary = "abcdef0000000001"
+    users = {ordinary: "customer-42"}
+
+    def amend(span):
+        span.attributes.add(key="user.id.hash").value.double_value = float("nan")
+
+    with (
+        mock.patch.object(
+            trace_ingestion, "CuratedEndUser", wraps=trace_ingestion.CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        send_id_batch((project, ordinary), users=users, amend=amend)
+
+    stored = ObservationSpan.all_objects.get(project=project)
+    assert stored.span_attributes["user.id"] == "customer-42"
+    assert stored.span_attributes["user.id.hash"] == "NaN"
+    identity = deterministic_end_user_id(
+        project.pk, organization.pk, "customer-42", None
+    )
+    assert stored.end_user_id == curated.call_args.kwargs["end_user_id"] == identity
+    assert curated.call_args.kwargs["user_id_hash"] == "NaN"
+    _end_user_drops(logs, project, 0)
 
 
 def test_end_users_stay_one_per_user_when_redacting(organization, workspace):

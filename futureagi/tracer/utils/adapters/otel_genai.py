@@ -26,6 +26,7 @@ from tracer.utils.adapters.base import (
     register_adapter,
     set_io_value,
 )
+from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import has_io_alias
 from tracer.utils.normalization import uses_content_presence
 from tracer.utils.otel import SpanAttributes
@@ -220,7 +221,7 @@ class OtelGenAIAdapter(BaseTraceAdapter):
     def normalize(self, attributes: dict[str, Any]) -> dict[str, Any]:
         # --- Extract values (gen_ai.* keys are PRESERVED, not stripped) ---
 
-        operation_name = attributes.get("gen_ai.operation.name", "").lower()
+        operation_name = text_attribute(attributes.get("gen_ai.operation.name")).lower()
 
         # Model (response model takes priority)
         model = first_not_none(
@@ -229,9 +230,11 @@ class OtelGenAIAdapter(BaseTraceAdapter):
         )
 
         # Provider
-        system = first_not_none(
-            attributes.get("gen_ai.system"),
-            attributes.get("gen_ai.provider.name"),
+        system = text_attribute(
+            first_not_none(
+                attributes.get("gen_ai.system"),
+                attributes.get("gen_ai.provider.name"),
+            )
         )
         if system:
             system = system.lower()
@@ -252,18 +255,20 @@ class OtelGenAIAdapter(BaseTraceAdapter):
         output_messages = _extract_indexed_messages(attributes, _COMPLETION_RE)
 
         # --- Determine span kind ---
-        span_kind = next(
-            (
-                attributes[k]
-                for k in (
-                    "fi.span.kind",
-                    "gen_ai.span.kind",
-                    "llm.request.type",
-                    "openinference.span.kind",
-                )
-                if attributes.get(k)
-            ),
-            "",
+        span_kind = text_attribute(
+            next(
+                (
+                    attributes[k]
+                    for k in (
+                        "fi.span.kind",
+                        "gen_ai.span.kind",
+                        "llm.request.type",
+                        "openinference.span.kind",
+                    )
+                    if attributes.get(k)
+                ),
+                "",
+            )
         )
         if not span_kind and operation_name in _OPERATION_KIND_MAP:
             span_kind = _OPERATION_KIND_MAP[operation_name]
