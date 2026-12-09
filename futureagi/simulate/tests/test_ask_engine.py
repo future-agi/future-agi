@@ -400,6 +400,116 @@ def test_a_launch_whose_cost_changed_since_it_was_shown_is_refused(
 
 
 @pytest.mark.django_db
+def test_an_organisation_at_its_running_asks_limit_is_refused_another_launch(
+    organization, workspace, user, selection, gate_passes, queued
+):
+    """The jobs are faked, so each launched ask stays running. Another
+    organisation's running asks don't count, and neither do finished or stopped
+    ones."""
+    from accounts.models import Organization
+
+    limit = engine.MAX_RUNNING_ASKS_PER_ORG
+    other = Organization.objects.create(name="Another organisation")
+    for _ in range(limit):
+        SimulateAsk.objects.create(
+            organization=other, selection={}, questions=[], shown={}
+        )
+
+    asks = [_launch(selection, organization, workspace, user) for _ in range(limit)]
+    templates = EvalTemplate.objects.filter(eval_tags=[TEMPLATE_TAG]).count()
+    rows = SimulateEvalResult.objects.filter(organization=organization).count()
+
+    with pytest.raises(LaunchRefused) as refused:
+        _launch(selection, organization, workspace, user)
+
+    assert refused.value.code == "too_many_running"
+    assert str(limit) in refused.value.message
+    # Nothing of the refused launch is written or queued.
+    assert SimulateAsk.objects.filter(organization=organization).count() == limit
+    assert SimulateEvalResult.objects.filter(organization=organization).count() == rows
+    assert EvalTemplate.objects.filter(eval_tags=[TEMPLATE_TAG]).count() == templates
+    assert queued.call_count == limit
+
+    # A finished ask and a stopped one each give their place back.
+    SimulateAsk.objects.filter(id=asks[0].id).update(status=SimulateAsk.Status.FINISHED)
+    _launch(selection, organization, workspace, user)
+    SimulateAsk.objects.filter(id=asks[1].id).update(
+        status=SimulateAsk.Status.STOPPED, stop_cause=engine.STOPPED_BY_PERSON
+    )
+    _launch(selection, organization, workspace, user)
+    with pytest.raises(LaunchRefused):
+        _launch(selection, organization, workspace, user)
+    running = SimulateAsk.objects.filter(
+        organization=organization, status=SimulateAsk.Status.RUNNING
+    )
+    assert running.count() == limit
+
+
+@pytest.mark.django_db
+def test_deleted_or_stale_running_asks_do_not_hold_the_limit(
+    organization, workspace, user, selection, gate_passes, queued
+):
+    """A deleted ask, and one still marked running long after its settle window,
+    give their place back."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    limit = engine.MAX_RUNNING_ASKS_PER_ORG
+    asks = [_launch(selection, organization, workspace, user) for _ in range(limit)]
+    with pytest.raises(LaunchRefused):
+        _launch(selection, organization, workspace, user)
+
+    SimulateAsk._base_manager.filter(id=asks[0].id).update(deleted=True)
+    _launch(selection, organization, workspace, user)
+
+    long_ago = timezone.now() - (
+        engine.SETTLE_AFTER + engine.SETTLE_MARGIN + timedelta(minutes=1)
+    )
+    SimulateAsk._base_manager.filter(id=asks[1].id).update(created_at=long_ago)
+    _launch(selection, organization, workspace, user)
+
+    with pytest.raises(LaunchRefused):
+        _launch(selection, organization, workspace, user)
+
+
+@pytest.mark.django_db
+def test_a_running_ask_whose_job_started_late_still_holds_its_place(
+    organization, workspace, user, selection, gate_passes, queued
+):
+    """Launched before the settle window, but its job started within it: the job
+    is still grading and the settle leaves it to, so it counts. One whose job
+    started before the window, or never started, gives its place back."""
+    limit = engine.MAX_RUNNING_ASKS_PER_ORG
+    asks = [_launch(selection, organization, workspace, user) for _ in range(limit)]
+    window = engine.SETTLE_AFTER + engine.SETTLE_MARGIN
+    long_ago = timezone.now() - window - timedelta(minutes=1)
+    recently = timezone.now() - timedelta(minutes=1)
+    late = SimulateAsk._base_manager.get(id=asks[0].id)
+    SimulateAsk._base_manager.filter(id=late.id).update(
+        created_at=long_ago,
+        shown={**late.shown, engine.JOB_STARTED_KEY: recently.isoformat()},
+    )
+
+    with pytest.raises(LaunchRefused) as refused:
+        _launch(selection, organization, workspace, user)
+    assert refused.value.code == "too_many_running"
+
+    # Its job started before the window too: no delivery can still be grading.
+    SimulateAsk._base_manager.filter(id=late.id).update(
+        shown={**late.shown, engine.JOB_STARTED_KEY: long_ago.isoformat()}
+    )
+    _launch(selection, organization, workspace, user)
+
+    # Launched before the window and never started.
+    SimulateAsk._base_manager.filter(id=asks[1].id).update(created_at=long_ago)
+    _launch(selection, organization, workspace, user)
+
+    with pytest.raises(LaunchRefused):
+        _launch(selection, organization, workspace, user)
+
+
+@pytest.mark.django_db
 def test_a_question_that_reads_audio_is_refused_for_a_decision_model():
     with pytest.raises(LaunchRefused) as refused:
         typed_question("q1", "Was the caller angry?", kinds=(Kind.AUDIO,))
@@ -881,6 +991,69 @@ def test_a_recent_ask_is_left_to_its_job_when_read(
 
 
 @pytest.mark.django_db
+def test_a_job_that_waited_in_the_queue_is_settled_from_its_own_start(
+    organization, workspace, user, selection, gate_passes, queued, _settle_not_queued
+):
+    """The launch was longer ago than the settle's time, but the job only started
+    now. A reader and the launch's settle leave its rows to it; the job's start
+    queues a settle timed from that start, which closes them once its time is
+    over."""
+    ask = _launch(selection, organization, workspace, user)
+    launched = timezone.now() - engine.SETTLE_AFTER - timedelta(minutes=1)
+    SimulateAsk.objects.filter(id=ask.id).update(created_at=launched)
+    SimulateEvalResult.objects.filter(ask=ask).update(created_at=launched)
+    _settle_not_queued.reset_mock()
+
+    # What a delivery of the job does first, here long after the launch.
+    engine._job_started(ask.id)
+
+    (own,) = _settle_not_queued.call_args_list
+    assert own.kwargs["args"] == (str(ask.id),)
+    assert own.kwargs["start_delay"] == engine.SETTLE_AFTER + engine.SETTLE_MARGIN
+    assert own.kwargs["task_id"] != f"simulate-ask-settle-{ask.id}"
+
+    engine.settle_ask(ask.id)
+    engine.settle_ask_later._original_func(str(ask.id))
+
+    assert {(r.state, r.claimed_at) for r in _rows(ask)} == {(STATE.PENDING, None)}
+    ask.refresh_from_db()
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.RUNNING, "")
+
+    # Once the job's own time is over, the same settle closes them.
+    started = timezone.now() - engine.SETTLE_AFTER - timedelta(seconds=1)
+    SimulateAsk.objects.filter(id=ask.id).update(
+        shown={**ask.shown, engine.JOB_STARTED_KEY: started.isoformat()}
+    )
+    engine.settle_ask(ask.id)
+
+    assert {(r.state, r.cause) for r in _rows(ask)} == {
+        (STATE.INFRASTRUCTURE_ERROR, "job_ended")
+    }
+    ask.refresh_from_db()
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.STOPPED, "job_ended")
+
+
+@pytest.mark.django_db
+def test_the_job_keeps_its_first_start_across_deliveries(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    ask = _launch(selection, organization, workspace, user)
+    ask.refresh_from_db()
+    assert engine.JOB_STARTED_KEY not in ask.shown
+
+    _run_ask(ask)
+    ask.refresh_from_db()
+    first = ask.shown[engine.JOB_STARTED_KEY]
+    engine._job_started(ask.id)
+
+    ask.refresh_from_db()
+    assert ask.shown[engine.JOB_STARTED_KEY] == first
+    started = engine._job_started_at(ask.id)
+    assert started is not None
+    assert started.isoformat() == first
+
+
+@pytest.mark.django_db
 def test_no_more_than_four_gradings_run_at_once_for_one_organisation(
     organization, workspace, user, selection, gate_passes, queued, decision_model
 ):
@@ -1295,17 +1468,205 @@ def test_a_second_delivery_grades_what_is_left_and_the_later_settle_closes_the_r
     assert len(decision_model.requests) == 1
 
 
-def test_a_busy_organisation_is_polled_less_often_the_longer_it_waits(monkeypatch):
-    outcomes = iter(["busy"] * 8 + ["done"])
+@pytest.mark.django_db
+def test_a_job_whose_organisation_is_at_its_limit_is_queued_again_not_left_waiting(
+    organization,
+    workspace,
+    user,
+    selection,
+    gate_passes,
+    queued,
+    decision_model,
+    monkeypatch,
+):
+    """Every place of the organisation is taken: the job tries one row, gives its
+    worker back and is queued again for later, as at launch (the ask's id only),
+    instead of sleeping until a place is free. Its deadline is kept on the ask
+    from its first start; it is queued less often the longer it waits, and once
+    its time is up it closes what is left."""
+    ask = _launch(selection, organization, workspace, user)
+    queued.reset_mock()
+    monkeypatch.setattr(engine, "MAX_GRADING_AT_ONCE_PER_ORG", 0)
     slept = []
-    monkeypatch.setattr(engine, "grade_row", lambda row_id: next(outcomes))
     monkeypatch.setattr(engine.time, "sleep", slept.append)
+    claims = []
+    claim = engine._claim
+    monkeypatch.setattr(engine, "_claim", lambda row: claims.append(row.id) or claim(row))
+    # Queued as code from before the deadline was kept queues it: nothing stored.
+    ask.refresh_from_db()
+    assert engine.JOB_DEADLINE_KEY not in ask.shown
+    assert engine.BUSY_WAIT_KEY not in ask.shown
+    job_time = engine.RUN_TIME_LIMIT_SECONDS - engine.JOB_CLOSE_SECONDS
+    before = time.time()
 
-    assert engine._grade_when_free("row", time.monotonic() + 3600) == "done"
+    _run_ask(ask)
 
-    assert slept == sorted(slept)
-    assert slept[0] == engine.BUSY_WAIT_SECONDS
-    assert slept[-1] == engine.MAX_BUSY_WAIT_SECONDS
+    after = time.time()
+    assert slept == []
+    # The first busy row ends this delivery: the other row is not tried.
+    assert len(claims) == 1
+    (again,) = queued.call_args_list
+    assert again.args == ()
+    assert set(again.kwargs) == {"args", "task_id", "start_delay"}
+    assert again.kwargs["args"] == (str(ask.id),)
+    assert again.kwargs["task_id"] != f"simulate-ask-{ask.id}"
+    assert again.kwargs["start_delay"] == timedelta(seconds=engine.BUSY_WAIT_SECONDS)
+    ask.refresh_from_db()
+    deadline_at = ask.shown[engine.JOB_DEADLINE_KEY]
+    assert before + job_time <= deadline_at <= after + job_time
+    assert ask.shown[engine.BUSY_WAIT_KEY] == engine.MAX_BUSY_WAIT_SECONDS
+    # Nothing is closed, claimed or graded meanwhile.
+    assert {(r.state, r.claimed_at) for r in _rows(ask)} == {(STATE.PENDING, None)}
+    assert decision_model.requests == []
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.RUNNING, "")
+
+    # The next delivery, queued the same way, keeps the deadline and waits longer.
+    queued.reset_mock()
+    _run_ask(ask)
+    (later,) = queued.call_args_list
+    assert later.kwargs["args"] == (str(ask.id),)
+    assert later.kwargs["start_delay"] == timedelta(
+        seconds=engine.MAX_BUSY_WAIT_SECONDS
+    )
+    assert later.kwargs["start_delay"] > again.kwargs["start_delay"]
+    ask.refresh_from_db()
+    assert ask.shown[engine.JOB_DEADLINE_KEY] == deadline_at
+    assert ask.shown[engine.BUSY_WAIT_KEY] == engine.MAX_BUSY_WAIT_SECONDS
+
+    # Past the deadline it is not queued again, and the rows left are closed.
+    SimulateAsk.objects.filter(id=ask.id).update(
+        shown={**ask.shown, engine.JOB_DEADLINE_KEY: time.time() - 1}
+    )
+    queued.reset_mock()
+    _run_ask(ask)
+    queued.assert_not_called()
+    assert {(r.state, r.cause) for r in _rows(ask)} == {
+        (STATE.INFRASTRUCTURE_ERROR, "not_run")
+    }
+    assert slept == []
+
+
+@pytest.mark.django_db
+def test_a_job_the_queue_refuses_to_take_again_closes_the_rows_left(
+    organization, workspace, user, selection, gate_passes, monkeypatch
+):
+    with patch.object(engine.run_ask, "apply_async"):
+        ask = _launch(selection, organization, workspace, user)
+    monkeypatch.setattr(engine, "MAX_GRADING_AT_ONCE_PER_ORG", 0)
+
+    with patch.object(
+        engine.run_ask, "apply_async", side_effect=RuntimeError("queue down")
+    ):
+        _run_ask(ask)
+
+    assert {(r.state, r.cause) for r in _rows(ask)} == {
+        (STATE.INFRASTRUCTURE_ERROR, "queue_refused")
+    }
+    ask.refresh_from_db()
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.STOPPED, "queue_refused")
+
+
+@pytest.mark.django_db
+def test_a_job_queued_again_keeps_the_new_deliverys_id_before_it_is_queued(
+    organization, workspace, user, selection, gate_passes, queued, monkeypatch
+):
+    """The id the new delivery is queued under is kept on the ask before the queue
+    is asked, and read back in that delivery from the workflow the queue names
+    after it."""
+    ask = _launch(selection, organization, workspace, user)
+    queued.reset_mock()
+    monkeypatch.setattr(engine, "MAX_GRADING_AT_ONCE_PER_ORG", 0)
+    kept = []
+
+    def queue(**options):
+        kept.append(SimulateAsk.objects.get(id=ask.id).shown.get(engine.NEXT_RUN_KEY))
+        # The queue names its workflow "task-" and the id it was given.
+        return SimpleNamespace(id=f"task-{options['task_id']}")
+
+    queued.side_effect = queue
+    _run_ask(ask)
+
+    (again,) = queued.call_args_list
+    task_id = again.kwargs["task_id"]
+    assert kept == [task_id]
+    ask.refresh_from_db()
+    assert ask.shown[engine.NEXT_RUN_KEY] == task_id
+    assert ask.engine_run_id == f"task-{task_id}"
+    with (
+        patch("temporalio.activity.in_activity", return_value=True),
+        patch(
+            "temporalio.activity.info",
+            return_value=SimpleNamespace(workflow_id=ask.engine_run_id),
+        ),
+    ):
+        assert engine._current_task_id() == task_id
+        assert engine._expected_run(ask.id)
+    # Outside a queued run the id is unknown, and the delivery runs as before.
+    assert engine._current_task_id() is None
+    assert engine._expected_run(ask.id)
+
+
+@pytest.mark.django_db
+def test_a_delivery_other_than_the_one_queued_last_does_nothing(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    """A retry of a delivery that already queued the job again (its id write
+    failed, or its worker stopped in a deploy) runs under another id than the one
+    kept: it returns at once, with no start, claim, grading or queueing, so the job
+    never runs twice side by side. The delivery named runs it."""
+    ask = _launch(selection, organization, workspace, user)
+    queued.reset_mock()
+    named = f"simulate-ask-{ask.id}-0123456789ab"
+    ask.refresh_from_db()
+    SimulateAsk.objects.filter(id=ask.id).update(
+        shown={**ask.shown, engine.NEXT_RUN_KEY: named}
+    )
+
+    with patch.object(
+        engine, "_current_task_id", return_value=f"simulate-ask-{ask.id}"
+    ):
+        _run_ask(ask)
+
+    ask.refresh_from_db()
+    assert engine.JOB_STARTED_KEY not in ask.shown
+    assert engine.JOB_DEADLINE_KEY not in ask.shown
+    assert {(r.state, r.claimed_at) for r in _rows(ask)} == {(STATE.PENDING, None)}
+    assert decision_model.requests == []
+    queued.assert_not_called()
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.RUNNING, "")
+
+    with patch.object(engine, "_current_task_id", return_value=named):
+        _run_ask(ask)
+
+    assert {r.state for r in _rows(ask)} == {STATE.ANSWERED}
+    assert decision_model.requests
+
+
+class _IdLost:
+    @property
+    def id(self):
+        raise RuntimeError("connection lost")
+
+
+@pytest.mark.django_db
+def test_a_job_queued_again_whose_id_is_not_kept_is_still_queued(
+    organization, workspace, user, selection, gate_passes, queued, monkeypatch
+):
+    """The job's id is written after the queue took it; a failure of that write is
+    logged, and the delivery ends as queued again, not failed (a failure would have
+    it delivered again)."""
+    ask = _launch(selection, organization, workspace, user)
+    queued.reset_mock()
+    monkeypatch.setattr(engine, "MAX_GRADING_AT_ONCE_PER_ORG", 0)
+    queued.return_value = _IdLost()
+
+    _run_ask(ask)
+
+    queued.assert_called_once()
+    assert {(r.state, r.claimed_at) for r in _rows(ask)} == {(STATE.PENDING, None)}
+    ask.refresh_from_db()
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.RUNNING, "")
+    assert ask.shown[engine.NEXT_RUN_KEY] == queued.call_args.kwargs["task_id"]
 
 
 @pytest.mark.django_db
