@@ -1,5 +1,11 @@
-import { describe, it, expect } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MULTI_AGENT_STORED_AGENT } from "src/api/agents/_fixtures/agentDetail";
 import AgentFlowSection from "../AgentFlowSection";
 
@@ -122,7 +128,11 @@ describe("AgentFlowSection", () => {
     expect(detailValue("Role")).toHaveTextContent("Step 2");
   });
 
-  it("steps through agents, toggles layout direction, and expands fullscreen", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("steps through agents, toggles layout direction, and expands fullscreen", async () => {
     render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
     expect(screen.getByText("Multi-agent")).toBeInTheDocument();
     expect(
@@ -147,8 +157,65 @@ describe("AgentFlowSection", () => {
       screen.getByTestId("agent-flow-graph-fullscreen"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close graph" }));
-    expect(
-      screen.queryByTestId("agent-flow-graph-fullscreen"),
-    ).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByTestId("agent-flow-graph-fullscreen")).toBeNull();
+    });
+  });
+
+  it("marks Copy prompt as copied only after the clipboard write resolves", async () => {
+    const original = navigator.clipboard;
+    try {
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+      });
+
+      const { unmount } = render(
+        <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
+      expect(writeText).toHaveBeenCalledWith(
+        "You coordinate a research team. Route each question.",
+      );
+      await waitFor(() => {
+        expect(
+          screen.getByRole("button", { name: "Copied prompt" }),
+        ).toBeInTheDocument();
+      });
+      unmount();
+
+      // Rejected write keeps the button in its uncopied state.
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: vi.fn(() => Promise.reject(new Error("denied"))) },
+      });
+      const rejected = render(
+        <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(
+        screen.queryByRole("button", { name: "Copied prompt" }),
+      ).toBeNull();
+      rejected.unmount();
+
+      // Missing clipboard API also avoids showing "Copied".
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: undefined,
+      });
+      render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(
+        screen.queryByRole("button", { name: "Copied prompt" }),
+      ).toBeNull();
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: original,
+      });
+    }
   });
 });

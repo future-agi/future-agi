@@ -181,3 +181,6 @@ export const graphHeight = (count) =>
     MIN_GRAPH_HEIGHT +
       Math.max(0, count - NODES_IN_MIN_HEIGHT) * HEIGHT_PER_EXTRA_NODE,
   );
+
+export const plural = (count, word) =>
+  `${count} ${word}${count === 1 ? "" : "s"}`;
