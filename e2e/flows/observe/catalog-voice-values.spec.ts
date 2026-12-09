@@ -374,22 +374,38 @@ const voiceFlow = async (part: Part, { page, actor, probe }: { page: Page; actor
           if (role !== 'dimension') expect(voice.find(m => m.property_id === VOICE_ID + name)!.unit).toBe(unit);
         }
       }));
-      await Promise.all(projects.map(async project => {
+      // Bound concurrent filter_values/catalog queries to 4 so two Playwright
+      // workers never saturate ClickHouse's 10-slot query semaphore.
+      const runPool = async (tasks: (() => Promise<void>)[], limit: number) => {
+        let next = 0, failed = false;
+        const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, tasks.length) }, async () => {
+          while (!failed && next < tasks.length) {
+            try { await tasks[next++](); } catch (error) { failed = true; throw error; }
+          }
+        }));
+        const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (rejected) throw rejected.reason;
+      };
+      await runPool(projects.flatMap(project => {
         const expected = project === primary ? [a, b] : [s];
-        await Promise.all(['voice_calls', 'traces'].flatMap(source => DIMENSIONS.map(async name => {
-          const actual = await values(project, VOICE_ID + name, source);
-          const exact = expected.map(f => name === 'call_status' ? f.status : name === 'call_id' ? f.callId : f.rootAttrs[name]);
-          expect(sorted(actual.map(v => v.value))).toStrictEqual(sorted([...new Set(exact)]));
-          expect(actual.every(v => typeof v.value === 'string')).toBe(true);
-        })));
-        expect((await catalog(project, 'custom_attribute', '', routeKey)).map(m => m.property_id)).toStrictEqual([`custom_attribute:${routeKey}`]);
-        expect((await catalog(project, 'custom_attribute', '', childKey)).map(m => m.property_id))
-          .toStrictEqual(project === primary ? [`custom_attribute:${childKey}`] : []);
-        expect(sorted((await values(project, `custom_attribute:${routeKey}`, 'voice_calls', 1)).map(v => ({ value: v.value, type: v.type }))))
-          .toStrictEqual(sorted((project === primary ? ['alpha', 'beta'] : [`${prefix}-sibling-only`]).map(value => ({ value, type: 'string' }))));
-        expect((await values(project, `custom_attribute:${childKey}`, 'traces')).map(v => ({ value: v.value, type: v.type })))
-          .toStrictEqual(project === primary ? [{ value: childValue, type: 'string' }] : []);
-      }));
+        return [
+          ...['voice_calls', 'traces'].flatMap(source => DIMENSIONS.map(name => async () => {
+            const actual = await values(project, VOICE_ID + name, source);
+            const exact = expected.map(f => name === 'call_status' ? f.status : name === 'call_id' ? f.callId : f.rootAttrs[name]);
+            expect(sorted(actual.map(v => v.value))).toStrictEqual(sorted([...new Set(exact)]));
+            expect(actual.every(v => typeof v.value === 'string')).toBe(true);
+          })),
+          async () => {
+            expect((await catalog(project, 'custom_attribute', '', routeKey)).map(m => m.property_id)).toStrictEqual([`custom_attribute:${routeKey}`]);
+            expect((await catalog(project, 'custom_attribute', '', childKey)).map(m => m.property_id))
+              .toStrictEqual(project === primary ? [`custom_attribute:${childKey}`] : []);
+            expect(sorted((await values(project, `custom_attribute:${routeKey}`, 'voice_calls', 1)).map(v => ({ value: v.value, type: v.type }))))
+              .toStrictEqual(sorted((project === primary ? ['alpha', 'beta'] : [`${prefix}-sibling-only`]).map(value => ({ value, type: 'string' }))));
+            expect((await values(project, `custom_attribute:${childKey}`, 'traces')).map(v => ({ value: v.value, type: v.type })))
+              .toStrictEqual(project === primary ? [{ value: childValue, type: 'string' }] : []);
+          },
+        ];
+      }), 4);
       await walkCalls({ project_id: primary.id, page_size: 1, cursor_mode: true, remove_simulation_calls: false, filters: [] }, [a, b]);
       // This is a LOAD-BEARING independent native no-match witness: the child
       // has this raw status, but only conversation roots define call status.

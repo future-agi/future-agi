@@ -365,8 +365,16 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         }, { timeout: UI_READY });
       }
     };
-    await Promise.all([ingestSeeds(), ...families.map(createTemplate)]);
-    await Promise.all(families.map(async f => {
+    // Wait for every parallel sibling before throwing so finally { req.dispose() }
+    // never races a still-running sendTrace or API call on fast failure.
+    const settleTuple = async <T extends readonly Promise<unknown>[]>(promises: [...T]): Promise<{ [K in keyof T]: Awaited<T[K]> }> => {
+      const settled = await Promise.allSettled(promises);
+      const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (rejected) throw rejected.reason;
+      return settled.map(r => (r as PromiseFulfilledResult<unknown>).value) as { [K in keyof T]: Awaited<T[K]> };
+    };
+    await settleTuple([ingestSeeds(), ...families.map(createTemplate)]);
+    await settleTuple(families.map(async f => {
       f.configId = await createConfig(f.templateId, f.name, { answer: f.attribute, marker: 'eval3_marker' });
       await attach(`binding-${f.key}`, { templateId: f.templateId, configId: f.configId, projectId,
         modelId: mockModel.id, model: mockModel.model });
@@ -871,7 +879,7 @@ test('EVAL-E2E-003: typed executed evaluations retain exact native results and r
         return { invalidSeeds, semanticTask };
       };
       const [{ malformedTemplate, malformedConfig, malformedTask }, { invalidSeeds, semanticTask }] =
-        await Promise.all([malformedRun(), semanticRun()]);
+        await settleTuple([malformedRun(), semanticRun()]);
       const bad = await readPG([malformedTask, semanticTask]);
       await attach('invalid-postgres-actual', bad); // Capture actual success/error BEFORE assertions.
       expect.soft(bad.map(r => `${r.eval_task_id}:${r.custom_eval_config_id}:${r.observation_span_id}`).sort())

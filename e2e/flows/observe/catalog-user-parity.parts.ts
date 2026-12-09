@@ -545,12 +545,14 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
     // against the finished cohort, so they run through a small pool instead of in
     // a line. All of them settle before the step ends; the first fatal error wins.
     const settleAll = async (tasks: (() => Promise<void>)[], size: number) => {
-      let next = 0;
+      let next = 0, failed = false;
       const results = await Promise.allSettled(Array.from({ length: size }, async () => {
-        while (next < tasks.length) await tasks[next++]();
+        while (!failed && next < tasks.length) {
+          try { await tasks[next++](); } catch (error) { failed = true; throw error; }
+        }
       }));
-      const failed = results.find(r => r.status === 'rejected');
-      if (failed) throw (failed as PromiseRejectedResult).reason;
+      const rejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (rejected) throw rejected.reason;
     };
     if (runs('api')) await test.step('check 3: finite exact Users filter and pagination matrix', async () => {
       const matrix = cases.map(c => () => gate(`API ${c.name}`, async () => {
@@ -635,6 +637,16 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
           category: 'custom_attribute', search: prefix, cursor_mode: true, page_size: 25 }))
           .result.metrics.map(m => m.property_id).sort(), POLL.ASYNC_JOB)
           .toEqual(expectedProps);
+        for (const [scope, property, choices] of [
+          [{ project_ids: p1.id }, key.region, ['east', 'north', 'south', 'west']],
+          [{ project_ids: p1.id }, 'user_id', ['custom-A', 'custom-B']],
+          [{ project_ids: p2.id }, key.region, ['west']],
+          [{}, key.region, ['east', 'north', 'south', 'west']],
+        ] as [Wire, string, unknown[]][]) {
+          await expect.poll(async () => ordered((await valuePages(scopes.member, { source: 'traces',
+            ...scope, property_id: `custom_attribute:${property}`, page_size: 25 })).values.map(v => v.value)),
+            POLL.ASYNC_JOB).toEqual(ordered(choices));
+        }
       }
       await expect.poll(async () => {
         const { rows } = await userPages(scopes.member, userBody(p1));

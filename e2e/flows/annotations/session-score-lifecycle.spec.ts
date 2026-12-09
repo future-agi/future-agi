@@ -674,9 +674,8 @@ test('ANNOT-E2E-004: corrected session annotations match only current authorized
   } finally {
     await testInfo.attach('browser-catalog-statuses', { body: JSON.stringify(catalogResponses), contentType: 'application/json' });
     await testInfo.attach('catalog-and-scope-receipts', { body: JSON.stringify(receipts), contentType: 'application/json' });
-    for (const lane of laneContexts) await lane.close();
-    await context.close(); // scopeActors/scopeProbe fixtures dispose their own clients/probe.
-    await Promise.all(graphReads);
+    await Promise.allSettled([...laneContexts.map(lane => lane.close()), context.close()]);
+    await Promise.allSettled(graphReads);
     await testInfo.attach('session-graph-responses', { body: JSON.stringify(graphResponses), contentType: 'application/json' });
   }
 });
