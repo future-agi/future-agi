@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	geminitrans "github.com/futureagi/agentcc-gateway/internal/translation/gemini"
 )
 
@@ -1035,8 +1037,8 @@ func TestStreamParse_MessageStart(t *testing.T) {
 	if state.messageID != "msg_stream1" {
 		t.Errorf("state messageID = %q, want %q", state.messageID, "msg_stream1")
 	}
-	if state.inputTokens != 25 {
-		t.Errorf("state inputTokens = %d, want 25", state.inputTokens)
+	if state.usage.InputTokens != 25 {
+		t.Errorf("state inputTokens = %d, want 25", state.usage.InputTokens)
 	}
 }
 
@@ -1094,7 +1096,7 @@ func TestStreamParse_ContentBlockDelta_InputJSONDelta(t *testing.T) {
 }
 
 func TestStreamParse_MessageDelta_StopReason(t *testing.T) {
-	state := &streamState{messageID: "msg_3", model: "claude-3", inputTokens: 10}
+	state := &streamState{messageID: "msg_3", model: "claude-3", usage: anthropicUsage{InputTokens: 10}}
 	data := `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}`
 
 	chunk, done, err := state.parseSSELine("message_delta", data)
@@ -1129,7 +1131,7 @@ func TestStreamParse_MessageDelta_StopReason(t *testing.T) {
 }
 
 func TestStreamParse_MessageDelta_ToolUseStopReason(t *testing.T) {
-	state := &streamState{messageID: "msg_4", model: "claude-3", inputTokens: 5}
+	state := &streamState{messageID: "msg_4", model: "claude-3", usage: anthropicUsage{InputTokens: 5}}
 	data := `{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":15}}`
 
 	chunk, done, err := state.parseSSELine("message_delta", data)
@@ -2043,6 +2045,46 @@ func TestTranslateResponse_NoServerToolUsageWhenAbsent(t *testing.T) {
 	}
 	if out := translateResponse(resp); out.Usage.ServerToolUse != nil {
 		t.Errorf("server_tool_use = %+v, want nil for a request that ran no server tools", out.Usage.ServerToolUse)
+	}
+}
+
+// input_tokens leaves out prompt-cache writes and reads; prompt_tokens must not.
+func TestTranslateResponse_CountsPromptCache(t *testing.T) {
+	var resp anthropicResponse
+	body := `{"id":"msg_c","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn",` +
+		`"usage":{"input_tokens":10,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":5}}`
+	if err := json.Unmarshal([]byte(body), &resp); err != nil {
+		t.Fatal(err)
+	}
+
+	out := translateResponse(&resp)
+	if out.Usage.PromptTokens != 1010 || out.Usage.TotalTokens != 1015 {
+		t.Errorf("prompt_tokens=%d total_tokens=%d, want 1010/1015", out.Usage.PromptTokens, out.Usage.TotalTokens)
+	}
+	if out.Usage.PromptTokensDetails == nil || string(*out.Usage.PromptTokensDetails) != `{"cached_tokens":900}` {
+		t.Errorf("prompt_tokens_details = %v, want the 900 cache reads", out.Usage.PromptTokensDetails)
+	}
+
+	db := modeldb.New(modeldb.BundledModels, nil)
+	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, tc := range []struct{ lifetime, want string }{
+		{"5m", "0.000750"}, {"1h", "0.000975"},
+	} {
+		wire := strings.Replace(body, `"output_tokens":5`, `"output_tokens":5,"cache_creation":{"ephemeral_`+tc.lifetime+`_input_tokens":100}`, 1)
+		var response anthropicResponse
+		if err := json.Unmarshal([]byte(wire), &response); err != nil {
+			t.Fatal(err)
+		}
+		rc := &models.RequestContext{Model: resp.Model, Response: translateResponse(&response), Metadata: map[string]string{}}
+		plugin.ProcessResponse(t.Context(), rc)
+		if got := rc.Metadata["cost"]; got != tc.want {
+			t.Errorf("%s writes: cost=%s, want %s", tc.lifetime, got, tc.want)
+		}
+	}
+
+	plain := translateResponse(&anthropicResponse{Usage: anthropicUsage{InputTokens: 10, OutputTokens: 5}})
+	if plain.Usage.PromptTokens != 10 || plain.Usage.PromptTokensDetails != nil {
+		t.Errorf("uncached: prompt_tokens=%d details=%v, want 10 and none", plain.Usage.PromptTokens, plain.Usage.PromptTokensDetails)
 	}
 }
 
