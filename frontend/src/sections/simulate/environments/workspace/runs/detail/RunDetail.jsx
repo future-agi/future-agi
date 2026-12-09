@@ -40,7 +40,10 @@ import {
   useRerunCallsInRun,
   useResumeRun,
 } from "src/api/simulate-environments/rerunScenarios";
-import { formatRunCreditsWithUnit } from "src/api/simulate-environments/runCost";
+import {
+  formatRunCredits,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
 
 import SectionCard from "../../../components/SectionCard";
 import ViewerLock from "../../../components/ViewerLock";
@@ -84,9 +87,9 @@ import { useHarnessRunReport } from "src/api/harness/releases";
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
 import { isCodeSource } from "../../overview/agentLine";
 import { formatAgentVersionLabel } from "../agentVersionLabel";
-import RunAgainMenu from "./RunAgainMenu";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
+import RunAgainMenu from "./RunAgainMenu";
 import RunReport from "./RunReport";
 import RunLogsTab from "./RunLogsTab";
 import OfficialBenchmarkScoreCard from "./OfficialBenchmarkScoreCard";
@@ -152,9 +155,6 @@ export default function RunDetail({
     setTab("tasks");
   };
   const [addingEvals, setAddingEvals] = useState(false);
-  // Whether the table has a call to tick for a re-run; a run made before calls
-  // carried their scenario has none, so it keeps the whole-run Run again.
-  const [hasTickableCalls, setHasTickableCalls] = useState(null);
   // The calls table's failed load. On "Test runs" the table feeds the header,
   // so the header's own read is off and can't fail.
   const [callsError, setCallsError] = useState(null);
@@ -166,7 +166,7 @@ export default function RunDetail({
   // The open call, where it was opened from ("table", "analytics" or "link")
   // and, after a prev/next step, the table page it sits on so the table can
   // follow. Mirrored in `?rowId=`.
-  const { openCall, showCall, openById } = useOpenCallParam({
+  const { openCall, showCall, openById, openingId } = useOpenCallParam({
     executionId,
     tableQuery,
     tableShown: tab === "tasks",
@@ -353,6 +353,10 @@ export default function RunDetail({
   const showRunCost = Boolean(
     runCost && runCost.reason !== "billing_off" && !fixRun,
   );
+  const runLimitText =
+    runCost?.max_credits != null && Number(runCost.max_credits) > 0
+      ? ` · limit ${formatRunCredits(Number(runCost.max_credits))}`
+      : "";
   const harnessJobId = location.state?.harnessJobId ?? null;
   const resumeState = identity?.resume;
   const resume = useResumeRun(executionId);
@@ -379,7 +383,8 @@ export default function RunDetail({
   const exportResults = async () => {
     setExporting(true);
     try {
-      await exportRunResults(executionId);
+      // What the table shows: its search and filters.
+      await exportRunResults(executionId, tableQuery);
       enqueueSnackbar("Run export downloaded", { variant: "success" });
     } catch {
       enqueueSnackbar("Run export could not be generated", {
@@ -480,6 +485,10 @@ export default function RunDetail({
             {status && (
               <StatusChip status={status} tip={stopTipOf(identity?.stop)} />
             )}
+            <ReliabilityHeadline
+              executionId={executionId}
+              enabled={!!identity && !live}
+            />
             {showRunCost && (
               <Tooltip
                 arrow
@@ -508,8 +517,8 @@ export default function RunDetail({
                     }}
                   >
                     {runCost.credits == null
-                      ? "Cost unavailable"
-                      : `${formatRunCreditsWithUnit(runCost.credits)} · ${runCost.state === "final" ? "final" : "provisional"}`}
+                      ? `Cost unavailable${runLimitText}`
+                      : `${formatRunCreditsWithUnit(runCost.credits)} · ${runCost.state === "final" ? "final" : "provisional"}${runLimitText}`}
                   </Typography>
                 </ButtonBase>
               </Tooltip>
@@ -571,11 +580,6 @@ export default function RunDetail({
             </Alert>
           )}
         </Box>
-
-        <ReliabilityHeadline
-          executionId={executionId}
-          enabled={!!identity && !live}
-        />
 
         {/* A backed run opens its evals, to grade again or add to; a
             client-only env keeps its store picker. */}
@@ -646,18 +650,25 @@ export default function RunDetail({
               </Button>
             </ViewerLock>
           )}
-        {!!identity && !live && !fixRun && onStartRun && (
+        {onStartRun && !fixRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <RunAgainMenu
               executionId={executionId}
-              canRun={access.canRun}
-              runStarting={runStarting}
-              hasTickableCalls={hasTickableCalls}
-              trials={identity?.trials || 1}
-              scenarioIds={identity?.scenarioIds}
-              statsFailed={stats?.failed}
-              onStartRun={(keys, trials) =>
-                onStartRun(keys, trials, rerunOptions)
+              finished={!!identity && !live}
+              runTrials={identity?.trials || 1}
+              disabled={!access.canRun || live || runStarting}
+              onRunAll={() =>
+                onStartRun(
+                  identity?.scenarioIds || undefined,
+                  identity?.trials || 1,
+                  rerunOptions,
+                )
+              }
+              onRerun={(only, trials, keys) =>
+                onStartRun(keys, trials, {
+                  ...rerunOptions,
+                  rerun: { sourceRunId: executionId, only },
+                })
               }
             />
           </ViewerLock>
@@ -904,7 +915,6 @@ export default function RunDetail({
                     : null
                 }
                 onRerunInRun={fixRun ? null : rerunInRun.mutate}
-                onTickableChange={setHasTickableCalls}
                 onLoadErrorChange={setCallsError}
                 runTrials={identity?.trials || 1}
                 trialsInPlan={trialsInPlan}
@@ -1074,14 +1084,20 @@ export default function RunDetail({
         trials={trialsOf(callNav.rows, openTask)}
         onPickTrial={(id) => {
           const row = callNav.rows.find((one) => one.id === id);
-          if (row)
-            showCall({
-              task: row,
-              source: openCall?.source ?? "table",
-              page: openCall?.page ?? null,
-            });
+          // A trial that isn't a loaded row (a scenario row lists them all)
+          // opens by id.
+          if (!row) {
+            openById(id);
+            return;
+          }
+          showCall({
+            task: row,
+            source: openCall?.source ?? "table",
+            page: openCall?.page ?? null,
+          });
         }}
         onOpenTrial={openById}
+        openingId={openingId}
         executionId={backed ? executionId : null}
         agentType={stats.agentType}
         onClose={() => showCall(null)}

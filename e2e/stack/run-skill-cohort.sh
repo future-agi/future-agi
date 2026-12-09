@@ -26,7 +26,8 @@ if [[ $cohort == native ]]; then
   e2e/stack/run-skills-native-ci.sh "$RUNNER_TEMP/skill-pair" "$RUNNER_TEMP/native-python" >"$tmp/native.log" 2>&1 || rc=$?
 else
   if [[ $cohort == host || $cohort == campaign-* ]]; then export SKILLS_CAMPAIGN_PREFLIGHT=1; fi
-  bin/e2e test --grep "$pattern" --reporter=json --trace off >"$tmp/browser.log" 2>&1 || rc=$?
+  # The receipt counts one pass on the first attempt (skills-coverage.py), never a retry.
+  bin/e2e test --grep "$pattern" --retries=0 --reporter=json --trace off >"$tmp/browser.log" 2>&1 || rc=$?
 fi
 # Allowlisted observation lines (status, error code, elapsed ms; no bodies or ids), pass or fail.
 if [[ -s $tmp/results.json ]]; then
