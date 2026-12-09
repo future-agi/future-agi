@@ -2553,7 +2553,7 @@ def acquire_source_archive(
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:
             tar.add(checkout, arcname="source", recursive=True)
-            counts = TreeSize.from_members(tar.members, stop_at_limit=False)
+            counts = TreeSize.from_members(tar.getmembers(), stop_at_limit=False)
         max_bytes = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
         if archive.tell() > max_bytes:
             raise HostedHarnessError(

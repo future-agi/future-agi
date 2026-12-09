@@ -36,7 +36,9 @@ class TreeSize:
         return False if self.complete else None
 
     @classmethod
-    def from_members(cls, members: Iterable[TarInfo], *, stop_at_limit: bool):
+    def from_members(
+        cls, members: Iterable[TarInfo], *, stop_at_limit: bool
+    ) -> "TreeSize":
         files = size = entries = 0
         for member in members:
             entries += 1
