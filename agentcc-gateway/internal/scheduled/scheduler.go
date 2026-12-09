@@ -203,8 +203,12 @@ func (s *Scheduler) executeJob(job *ScheduledJob) {
 		job.ExpiresAt = time.Now().Add(s.resultTTL)
 		slog.Info("scheduler: job completed", "job_id", job.ID)
 	} else {
+		// A refusal (of the key, by a policy gate, or of tool settings the
+		// gateway cannot carry) fails the same way on every attempt, and a run
+		// that stopped after it was sent may have completed upstream: neither
+		// is re-queued.
 		terminal := errors.Is(err, ErrNotAuthorized) || errors.Is(err, ErrRefusedByPolicy) ||
-			errors.Is(err, ErrOutcomeUnknown)
+			errors.Is(err, ErrOutcomeUnknown) || isToolRefusal(err)
 		if !terminal && job.Attempts < job.MaxAttempts {
 			job.Status = StatusPending
 			job.ScheduledAt = time.Now().Add(s.retryBackoff * time.Duration(job.Attempts))
@@ -229,6 +233,13 @@ func (s *Scheduler) executeJob(job *ScheduledJob) {
 	if job.WebhookURL != "" && job.IsTerminal() {
 		go s.fireWebhook(job)
 	}
+}
+
+// isToolRefusal reports a 400 the gateway raised itself before any upstream
+// call because the request's tool settings cannot be carried (models.ErrToolRefusal).
+func isToolRefusal(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && apiErr.IsToolRefusal()
 }
 
 // failureAttrs is what a log line records about a failed attempt. An API

@@ -271,6 +271,38 @@ func markScheduledDispatch(ctx context.Context) {
 	}
 }
 
+// scheduledToolRefusalKey holds, for one replay, the gateway's own tool
+// refusal (models.ErrToolRefusal) that a provider call returned, as an
+// *atomic.Pointer[models.APIError]. The marker is not part of the HTTP answer,
+// so it reaches the executor only in process.
+type scheduledToolRefusalKey struct{}
+
+// recordScheduledToolRefusal keeps err's marked tool refusal for the replay in
+// ctx. It does nothing for an ordinary request or for any other error.
+func recordScheduledToolRefusal(ctx context.Context, err error) {
+	slot, ok := ctx.Value(scheduledToolRefusalKey{}).(*atomic.Pointer[models.APIError])
+	if !ok {
+		return
+	}
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) && apiErr.IsToolRefusal() {
+		slot.Store(apiErr)
+	}
+}
+
+// scheduledToolRefusalError is a replay's answer when the gateway refused the
+// request's tool settings before any upstream call. Its text is the fixed
+// status line of any other failed completion, so no provider or request text
+// reaches the job; Unwrap gives the scheduler the marked refusal, which it
+// does not re-queue because every attempt would be refused the same way.
+type scheduledToolRefusalError struct{ refusal *models.APIError }
+
+func (e *scheduledToolRefusalError) Error() string {
+	return fmt.Sprintf("scheduled completion failed with status %d", http.StatusBadRequest)
+}
+
+func (e *scheduledToolRefusalError) Unwrap() error { return e.refusal }
+
 // replayScheduled runs the in-process request. The scheduler's workers have no
 // recover of their own, so a panic here would take the gateway down: it becomes
 // an error that carries nothing of the panic value. Before any provider call it
@@ -369,6 +401,8 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 	}
 	dispatched := new(atomic.Bool)
 	ctx = context.WithValue(ctx, scheduledDispatchKey{}, dispatched)
+	toolRefusal := new(atomic.Pointer[models.APIError])
+	ctx = context.WithValue(ctx, scheduledToolRefusalKey{}, toolRefusal)
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(ctx)
 	// No proxy headers are replayed. The transport peer for this in-process
 	// request is the address already extracted at submission, even if empty.
@@ -388,6 +422,14 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 			return nil, fmt.Errorf("scheduled completion failed with status %d", w.Code)
 		}
 		return nil, scheduledRefusal(w) // a policy gate refused release; do not repeat the call
+	}
+	// The gateway refused the tool settings itself, before any upstream call:
+	// the scheduler sees the marked refusal and does not re-queue the job. An
+	// upstream 400 with the same code leaves the slot empty and is retried.
+	if w.Code == http.StatusBadRequest {
+		if marked := toolRefusal.Load(); marked != nil {
+			return nil, &scheduledToolRefusalError{refusal: marked}
+		}
 	}
 	switch w.Code {
 	case http.StatusUnauthorized, http.StatusForbidden:

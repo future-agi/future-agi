@@ -81,6 +81,11 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		if err := scheduledTargetAdmission(callCtx, rc.Model, id); err != nil {
 			return nil, err
 		}
+		// A target the key's provider list or the role's provider
+		// permissions do not cover is skipped the same way, without naming it.
+		if !h.requestedKeyProviderAllowed(rc, id) || h.engine.AdmitProvider(callCtx, rc, id) != nil {
+			return nil, routing.ExcludeTarget(routing.ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", rc.Model)))
+		}
 		base, ok := h.registry.GetProvider(id)
 		if !ok {
 			return nil, models.ErrUpstreamProvider(http.StatusBadGateway, fmt.Sprintf("provider %q not found", id))

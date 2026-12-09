@@ -43,6 +43,7 @@ import {
   useEnvironmentVersions,
 } from "src/api/simulate-environments/versions";
 import { refreshReadiness } from "src/api/simulate-environments/readiness";
+import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { LoadingScreen } from "src/components/loading-screen";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
@@ -235,7 +236,22 @@ export default function EnvironmentWorkspace() {
     (["reading", "awaiting_approval"].includes(designReviewStatus) ||
       (designReviewStatus === "approved" &&
         SOURCE_REVIEW_STAGES.includes(jobStage)));
-  const sourcedReady = sourcedReview && designReviewStatus !== "reading";
+  const approvedSources = sourcedReview && designReviewStatus === "approved";
+  const {
+    data: approvedSourceReview,
+    isError: approvedSourceError,
+    errorUpdateCount: approvedSourceErrorCount,
+  } = useEnvironmentSourceReview(approvedSources ? reviewId : null);
+  const addingSources =
+    approvedSources &&
+    !approvedSourceError &&
+    (approvedSourceReview
+      ? ["accepting", "accepted"].includes(approvedSourceReview.state) ||
+        (approvedSourceReview.state === "ready" &&
+          !approvedSourceReview.acceptance_error)
+      : approvedSourceErrorCount === 0);
+  const sourcedReady =
+    sourcedReview && designReviewStatus !== "reading" && !addingSources;
   const reviewStage =
     !sourcedReview &&
     (SOURCE_REVIEW_STAGES.includes(jobStage) ||
@@ -447,7 +463,7 @@ export default function EnvironmentWorkspace() {
     <RunDialog
       key={JSON.stringify([runDialog.initialPicks, runDialog.seed])}
       open
-      env={env}
+      env={composition ? { ...env, composition } : env}
       scenarioIds={runDialog.ids}
       excludeIds={runDialog.exclude}
       unscorableKeys={[...unscorable]}
@@ -721,7 +737,10 @@ export default function EnvironmentWorkspace() {
     return <LoadingScreen />;
   }
 
-  if ((env?.awaitingApproval && !design && !reviewStage) || sourcedReady) {
+  if (
+    (env?.awaitingApproval && !design && !reviewStage && !addingSources) ||
+    sourcedReady
+  ) {
     return (
       <Box
         sx={{
