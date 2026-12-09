@@ -143,6 +143,7 @@ describe("versionFromApi / toVersions", () => {
       label: "v2",
       name: "Refunds 14 days",
       status: "active",
+      candidateState: null,
       isDefault: true,
       createdAt: null,
       createdBy: "Asha",

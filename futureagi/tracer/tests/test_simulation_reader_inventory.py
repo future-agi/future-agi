@@ -1158,6 +1158,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_finite_survivor_map_ctes": _SESSION_OR_USER,
         "_latest_session_rows_sql": _SESSION_OR_USER,
         "_session_aggregate_source_sql": _SESSION_OR_USER,
+        "_session_member_usage_sql": _SESSION_OR_USER,
         "_session_numeric_absence_probe_sql": _SESSION_OR_USER,
         "_user_aggregate_source_sql": filed(
             NO_SPAN_TABLE,

@@ -565,6 +565,7 @@ export const versionFromApi = (item = {}) => ({
   label: item.label || null,
   name: item.name || null,
   status: item.status || "active",
+  candidateState: item.candidate_state || null,
   isDefault: Boolean(item.is_default),
   createdAt: item.created_at || null,
   createdBy: item.created_by?.name || null,
