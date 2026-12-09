@@ -572,37 +572,44 @@ def _positive_int(value: Any) -> int | None:
     return None
 
 
+def _call_limit_stage(spend: Any) -> tuple[int | None, int | None] | None:
+    """The ``(calls, call_limit)`` of the stage that ran out of calls, else of the
+    stage that made the most: each stage's limit is its own session's budget, so
+    calls are never added up across stages."""
+    stages = spend.get("stages") if isinstance(spend, Mapping) else None
+    if not isinstance(stages, list):
+        return None
+    counted = [
+        (_positive_int(stage.get("calls")), _positive_int(stage.get("call_limit")))
+        for stage in stages
+        if isinstance(stage, Mapping)
+    ]
+    counted = [one for one in counted if one[0] is not None]
+    if not counted:
+        return None
+    exhausted = [
+        one for one in counted if one[1] is not None and (one[0] or 0) >= one[1]
+    ]
+    return max(exhausted or counted, key=lambda one: one[0] or 0)
+
+
 def reading_call_counts(reading: Mapping[str, Any] | None) -> dict[str, int]:
     """Safe positive integer ``calls`` / ``limit`` from a reading record's
     failure ``details`` or ``spend`` summary."""
     if not isinstance(reading, Mapping):
         return {}
     details = reading.get("details")
-    calls = _positive_int(details.get("calls")) if isinstance(details, Mapping) else None
-    limit = _positive_int(details.get("limit")) if isinstance(details, Mapping) else None
+    calls = (
+        _positive_int(details.get("calls")) if isinstance(details, Mapping) else None
+    )
+    limit = (
+        _positive_int(details.get("limit")) if isinstance(details, Mapping) else None
+    )
     if calls is None or limit is None:
-        spend = reading.get("spend")
-        stages = spend.get("stages") if isinstance(spend, Mapping) else None
-        if isinstance(stages, list):
-            if calls is None:
-                stage_calls = sum(
-                    val
-                    for stage in stages
-                    if isinstance(stage, Mapping)
-                    and (val := _positive_int(stage.get("calls"))) is not None
-                )
-                if stage_calls > 0:
-                    calls = stage_calls
-            if limit is None:
-                limit = next(
-                    (
-                        val
-                        for stage in stages
-                        if isinstance(stage, Mapping)
-                        and (val := _positive_int(stage.get("call_limit"))) is not None
-                    ),
-                    None,
-                )
+        stage = _call_limit_stage(reading.get("spend"))
+        if stage is not None:
+            calls = calls if calls is not None else stage[0]
+            limit = limit if limit is not None else stage[1]
     counts: dict[str, int] = {}
     if calls is not None:
         counts["calls"] = calls

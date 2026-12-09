@@ -2504,7 +2504,11 @@ def _display_reading_tool_name(raw_name: str) -> str:
 def _format_tool_counts(counts: Mapping[str, Any], *, max_items: int = 10) -> str:
     aggregated: dict[str, int] = {}
     for raw_name, raw_count in counts.items():
-        if isinstance(raw_count, bool) or not isinstance(raw_count, int) or raw_count <= 0:
+        if (
+            isinstance(raw_count, bool)
+            or not isinstance(raw_count, int)
+            or raw_count <= 0
+        ):
             continue
         label = _display_reading_tool_name(str(raw_name))
         if label:
@@ -2585,7 +2589,11 @@ def _reading_diagnostic_entries(
             f"{tokens_in:,} in ({tokens_cached:,} cached) / {tokens_out:,} out tokens"
         )
     raw_usd = spend.get("total_usd")
-    if isinstance(raw_usd, (int, float)) and not isinstance(raw_usd, bool) and raw_usd > 0:
+    if (
+        isinstance(raw_usd, (int, float))
+        and not isinstance(raw_usd, bool)
+        and raw_usd > 0
+    ):
         metric_parts.append(f"${float(raw_usd):.2f}")
 
     entries: list[dict[str, Any]] = []

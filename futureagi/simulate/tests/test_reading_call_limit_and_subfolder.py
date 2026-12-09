@@ -1,4 +1,4 @@
-"""Tests for TH-13960: subfolder archive scoping, call-limit & spend diagnostics,
+"""Subfolder archive scoping, call-limit & spend diagnostics,
 SDK warning filtering in logs, and Sync recovery after a failed v1 code read."""
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from structlog.testing import capture_logs
 
 from simulate.models import (
     AgentDefinition,
@@ -25,14 +26,21 @@ from simulate.serializers.response.agent_version import (
 from simulate.services import agent_reading_sandbox, agent_version_steps, agent_versions
 from simulate.services.agent_versions import version_at_head
 from simulate.services.harness_agent_changes import HeadResult
+from simulate.services.harness_agent_versions import create_agent_version
 from simulate.services.hosted_harness_diagnostics import persist_ephemeral_diagnostics
-from simulate.services.reading_archive import scope_archive_to_subfolder
+from simulate.services.reading_archive import (
+    _PY_IMPORT_FALLBACK_RE,
+    _python_imported_roots,
+    scope_archive_to_subfolder,
+)
 from simulate.services.sandbox_logs import (
     _reading_diagnostic_entries,
     _strip_reading_sdk_noise,
     build_version_preflight_sandbox_logs,
+    clear_diagnostics_cache,
 )
-from simulate.tests.test_harness_connected_versions import _connect, _runtime
+from simulate.tests.test_harness_connected_versions import _runtime, _source
+from simulate.tests.test_sandbox_logs import _FakeMemoryStorage
 
 Status = HarnessAgentVersionRuntime.PreflightStatus
 Trigger = HarnessAgentVersionRuntime.Trigger
@@ -149,6 +157,59 @@ class TestScopeArchiveToSubfolder:
         assert scope_archive_to_subfolder(archive, "") == archive
         assert scope_archive_to_subfolder(b"not-a-tar", "agents") == b"not-a-tar"
 
+    def test_reads_only_scanned_and_kept_files(self, monkeypatch):
+        archive = _make_tar_gz(
+            {
+                "source/agents/agent.py": "x = 1\n",
+                "source/agents/model.bin": b"\x00" * 1024,
+                "source/other/blob.bin": b"\x00" * 1024,
+                "source/other/big.py": "y = 2\n" * 60_000,
+            }
+        )
+        read: list[str] = []
+        original = tarfile.TarFile.extractfile
+
+        def spy(self, member):
+            read.append(getattr(member, "name", member))
+            return original(self, member)
+
+        monkeypatch.setattr(tarfile.TarFile, "extractfile", spy)
+        names = _tar_member_names(scope_archive_to_subfolder(archive, "agents"))
+
+        assert names == {"source/agents/agent.py", "source/agents/model.bin"}
+        assert "source/other/blob.bin" not in read
+        assert "source/other/big.py" not in read
+
+    def test_falls_back_with_a_warning_and_logs_pruned_folders(self):
+        archive = _make_tar_gz(
+            {
+                "source/agents/agent.py": "x = 1\n",
+                "source/other/a.py": "y = 2\n",
+                "source/third/b.py": "z = 3\n",
+            }
+        )
+        with capture_logs() as events:
+            assert scope_archive_to_subfolder(b"not-a-tar", "agents") == b"not-a-tar"
+            assert scope_archive_to_subfolder(archive, "missing") == archive
+            scope_archive_to_subfolder(archive, "agents")
+
+        reasons = [
+            e["reason"] for e in events if e["event"] == "reading_archive_not_scoped"
+        ]
+        assert reasons == ["unreadable_archive", "subfolder_not_in_archive"]
+        (scoped,) = [
+            e for e in events if e["event"] == "reading_archive_scoped_to_subfolder"
+        ]
+        assert scoped["pruned_siblings"] == ["other", "third"]
+
+    def test_fallback_import_scan_stays_on_one_line(self):
+        source = "def (:\n" + "\n" * 5_000 + "    import shared\n"
+        assert all(
+            "\n" not in match.group(0)
+            for match in _PY_IMPORT_FALLBACK_RE.finditer(source)
+        )
+        assert _python_imported_roots(source)[0] == {"shared"}
+
 
 class TestCallLimitDiagnosticsAndRecoveryUnit:
     """DB-free unit tests covering call-limit serialization, SDK log filtering,
@@ -164,6 +225,16 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
                 "spend": {
                     "stages": [
                         {"stage": "understand-agent", "calls": 61, "call_limit": 60}
+                    ]
+                }
+            }
+        ) == {"calls": 61, "limit": 60}
+        assert agent_version_steps.reading_call_counts(
+            {
+                "spend": {
+                    "stages": [
+                        {"stage": "find-agents", "calls": 30, "call_limit": 60},
+                        {"stage": "understand-agent", "calls": 61, "call_limit": 60},
                     ]
                 }
             }
@@ -202,9 +273,7 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
             "message": "Try again.",
             "retryable": True,
         }
-        assert (
-            AgentVersionCheckFailureSerializer(without_counts).data == without_counts
-        )
+        assert AgentVersionCheckFailureSerializer(without_counts).data == without_counts
 
     def test_sdk_noise_filter_and_diagnostic_entries(self, monkeypatch):
         noisy_entries = [
@@ -371,7 +440,10 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
             "agent_reading_call_limit (61/60 calls)"
         )
         assert "Model calls: 61 / 60" in entries_by_id["pf-reading-metrics"]["message"]
-        assert "Refusals: submit_contract ×2" in entries_by_id["pf-reading-tools"]["message"]
+        assert (
+            "Refusals: submit_contract ×2"
+            in entries_by_id["pf-reading-tools"]["message"]
+        )
 
     def test_read_version_unit_scopes_archive_and_returns_details(self, monkeypatch):
         full_archive = _make_tar_gz(
@@ -483,9 +555,7 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
         monkeypatch.setattr(
             agent_versions, "_restart_stalled_check", lambda v: restarted.append(v)
         )
-        monkeypatch.setattr(
-            agent_versions, "live_version_at", lambda *_a, **_kw: None
-        )
+        monkeypatch.setattr(agent_versions, "live_version_at", lambda *_a, **_kw: None)
         monkeypatch.setattr(agent_versions, "next_version_number", lambda _id: 2)
         monkeypatch.setattr(
             "simulate.services.harness_versioning.backfill.source_access",
@@ -499,17 +569,13 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
         monkeypatch.setattr(agent_versions, "create_agent_version", _fake_create)
 
         # Poller (PUSH) leaves the failed v1 standing so it doesn't retry-loop.
-        polled, polled_created = version_at_head(
-            definition, sha, trigger=Trigger.PUSH
-        )
+        polled, polled_created = version_at_head(definition, sha, trigger=Trigger.PUSH)
         assert polled is parent
         assert polled_created is False
         assert created_calls == []
 
         # User Sync (SYNC) creates a fresh v2 at HEAD.
-        synced, synced_created = version_at_head(
-            definition, sha, trigger=Trigger.SYNC
-        )
+        synced, synced_created = version_at_head(definition, sha, trigger=Trigger.SYNC)
         assert synced is new_version
         assert synced_created is True
         assert len(created_calls) == 1
@@ -520,6 +586,18 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
         stood, stood_created = version_at_head(definition, sha, trigger=Trigger.SYNC)
         assert stood is parent
         assert stood_created is False
+
+
+def _connect_subfolder(agent, subfolder):
+    return create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={**_source(), "subfolder": subfolder},
+        prompt="You help.",
+        agent_payload={"connector": "auto", "config": {}},
+        trigger=Trigger.CONNECT,
+    )
 
 
 @pytest.fixture
@@ -537,7 +615,7 @@ def agent(organization, workspace):
 def test_read_version_scopes_archive_and_preserves_call_limit_details(
     agent, monkeypatch
 ):
-    version = _connect(agent, subfolder="agents")
+    version = _connect_subfolder(agent, "agents")
     full_archive = _make_tar_gz(
         {
             "source/pyproject.toml": "[project]\nname = 'quickstarts'\n",
@@ -627,9 +705,8 @@ def test_read_version_scopes_archive_and_preserves_call_limit_details(
 def test_version_preflight_logs_filter_sdk_warnings_and_surface_call_metrics(
     agent, organization, workspace, monkeypatch
 ):
-    from simulate.tests.test_sandbox_logs import _FakeStorage
-
-    fake_storage = _FakeStorage()
+    clear_diagnostics_cache()
+    fake_storage = _FakeMemoryStorage()
     monkeypatch.setattr(
         "simulate.services.hosted_harness_diagnostics.get_storage_client",
         lambda: fake_storage,
@@ -642,7 +719,7 @@ def test_version_preflight_logs_filter_sdk_warnings_and_surface_call_metrics(
         ).load_sandbox_diagnostics(key),
     )
 
-    version = _connect(agent, subfolder="agents")
+    version = _connect_subfolder(agent, "agents")
     runtime = _runtime(version)
     started = timezone.now() - timedelta(minutes=4, seconds=36)
     finished = timezone.now()
@@ -699,7 +776,9 @@ def test_version_preflight_logs_filter_sdk_warnings_and_surface_call_metrics(
         },
         "_diagnostics": meta,
     }
-    runtime.save(update_fields=["preflight_status", "preflighted_at", "preflight_report"])
+    runtime.save(
+        update_fields=["preflight_status", "preflighted_at", "preflight_report"]
+    )
 
     payload = build_version_preflight_sandbox_logs(version)
     steps_by_id = {step["id"]: step for step in payload["steps"]}
@@ -731,7 +810,7 @@ def test_sync_creates_fresh_version_when_v1_failed_at_head(
 ):
     settings.HARNESS_VERSIONING_ENABLED = True
     settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
-    v1 = _connect(agent, subfolder="agents")
+    v1 = _connect_subfolder(agent, "agents")
     rt1 = _runtime(v1)
     rt1.preflight_status = Status.FAILED
     rt1.preflight_report = {

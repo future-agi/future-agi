@@ -469,8 +469,14 @@ export default function AgentVersionsTab() {
                         </Button>
                       )}
                     {canEdit && canRetry(v) && (
-                      <Button {...actionProps(() => retryCheck(v))}>
-                        {v.check === "failed" && isReadingFailure(v.checkFailure)
+                      <Button
+                        {...actionProps(() => retryCheck(v))}
+                        disabled={
+                          retry.isPending && retry.variables?.versionId === v.id
+                        }
+                      >
+                        {v.check === "failed" &&
+                        isReadingFailure(v.checkFailure)
                           ? "Retry read"
                           : "Retry"}
                       </Button>
