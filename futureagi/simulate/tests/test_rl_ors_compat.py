@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APIClient
 
-from simulate.models import HarnessEnvironmentRelease, HarnessLockedVersion
+from simulate.models import (
+    HarnessEnvironmentRelease,
+    HarnessLockedVersion,
+    RlEvaluation,
+    RlSession,
+)
 from simulate.services import rl_sessions
 from simulate.services.harness_versioning.locked_versions import lock_version
 from simulate.tests.test_harness_locked_versions import _environment, _scenarios, _suite
@@ -499,3 +507,150 @@ def test_open_reward_spec_style_end_to_end_flow_and_ungraded_null(
     )
     assert _call(trainer, "post", "/delete", sid_ungraded).status_code == 200
     assert _call(trainer, "post", "/delete_session", sid_ungraded).status_code == 200
+
+
+def test_boot_succeeds_when_cache_fails(trainer, ors_lock, provider, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(rl_sessions.cache, "get", boom)
+    monkeypatch.setattr(rl_sessions.cache, "set", boom)
+    monkeypatch.setattr(rl_sessions.cache, "add", boom)
+    monkeypatch.setattr(rl_sessions.cache, "delete", boom)
+
+    sid = _open(trainer)
+    assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+    assert _call(trainer, "post", "/delete", sid).status_code == 200
+    assert _call(trainer, "post", "/delete_session", sid).status_code == 200
+
+
+def test_discovery_closes_session_and_caches_negative_on_non_200(
+    trainer, ors_lock, provider
+):
+    # FakeSandbox does not implement GET /{env}/tools by default -> 404.
+    before_sessions = RlSession.no_workspace_objects.count()
+    r1 = trainer.get(f"{BASE}/{ENV}/tools")
+    assert r1.status_code == 502
+    assert r1.json()["error"] == "tools_unavailable"
+    assert RlSession.no_workspace_objects.count() == before_sessions + 1
+    assert (
+        RlSession.no_workspace_objects.order_by("-created_at").first().state
+        == RlSession.State.CLOSED
+    )
+    servers_after_first = len(provider.servers)
+
+    # Second call hits short negative cache -> no new sandbox booted.
+    r2 = trainer.get(f"{BASE}/{ENV}/tools")
+    assert r2.status_code == 502
+    assert len(provider.servers) == servers_after_first
+
+
+def test_concurrent_cold_tools_discovery_boots_single_sandbox(
+    ors_lock, provider, monkeypatch
+):
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
+    playable = rl_sessions.Playable.of(ors_lock)
+    boots = []
+
+    class _FakeSession:
+        id = "sess-1"
+        provider_ref = "sbx-0"
+
+        def bearer(self):
+            return "tok"
+
+    def fake_open(_req, _playable):
+        boots.append(1)
+        return _FakeSession()
+
+    monkeypatch.setattr(rl_sessions, "open_session", fake_open)
+    monkeypatch.setattr(rl_sessions, "ensure_booting", lambda _s: True)
+    monkeypatch.setattr(
+        rl_sessions,
+        "_preview",
+        lambda _ref: type(
+            "P", (), {"url": "https://8788-sbx.example", "headers": {}}
+        )(),
+    )
+    monkeypatch.setattr(
+        rl_sessions,
+        "_warm_tools_cache",
+        lambda p, n, pv, tok, only=None: (
+            rl_sessions._cache_set(
+                rl_sessions._tools_cache_key(p, "ors"),
+                b'{"tools": [{"name": "say"}], "terminal_tool": {"name": "end_conversation", "arg": null}}',
+                60,
+            )
+            or (
+                200,
+                b'{"tools": [{"name": "say"}], "terminal_tool": {"name": "end_conversation", "arg": null}}',
+                "application/json",
+            )
+        ),
+    )
+    closed = []
+    monkeypatch.setattr(rl_sessions, "close_session", lambda s: closed.append(s.id))
+    monkeypatch.setattr(rl_sessions, "_ready_session_for", lambda _r, _p: None)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(
+            pool.map(
+                lambda _i: rl_sessions.discover_tools(None, playable, "ors"), range(4)
+            )
+        )
+
+    assert all(status == 200 for status, _, _ in results)
+    assert len(boots) == 1
+    assert len(closed) == 1
+
+
+def test_cache_key_includes_lock_version(ors_lock):
+    p1 = rl_sessions.Playable.of(ors_lock)
+    k1 = rl_sessions._tools_cache_key(p1, "ors")
+    ors_lock.environment_version.hash = "sha256:" + "f" * 64
+    p2 = rl_sessions.Playable.of(ors_lock)
+    k2 = rl_sessions._tools_cache_key(p2, "ors")
+    assert k1 != k2
+
+
+def test_ready_test_evaluation_session_never_reused_by_discovery(
+    trainer, ors_lock, provider, user, workspace, monkeypatch
+):
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
+    evaluation = RlEvaluation.no_workspace_objects.create(
+        organization=ors_lock.environment.organization,
+        workspace=workspace,
+        locked_version=ors_lock,
+        checkpoint_id="ckpt-1",
+        trials=1,
+        test_tasks=6,
+    )
+    now = timezone.now()
+    eval_session = RlSession.no_workspace_objects.create(
+        organization=ors_lock.environment.organization,
+        workspace=workspace,
+        locked_version=ors_lock,
+        test_evaluation=evaluation,
+        state=RlSession.State.READY,
+        provider_ref="sbx-eval",
+        sandbox_session_id="eval-sbx-sid",
+        last_seen_at=now,
+        expires_at=now + timedelta(minutes=15),
+    )
+    eval_preview_hits = []
+    orig_preview = rl_sessions._preview
+
+    def spy_preview(ref):
+        if ref == "sbx-eval":
+            eval_preview_hits.append(ref)
+        return orig_preview(ref)
+
+    monkeypatch.setattr(rl_sessions, "_preview", spy_preview)
+
+    resp = trainer.get(f"{BASE}/{ENV}/tools")
+    assert resp.status_code == 200
+    assert eval_preview_hits == []
+    assert (
+        eval_session.id
+        != RlSession.no_workspace_objects.order_by("-created_at").first().id
+    )

@@ -28,6 +28,7 @@ from __future__ import annotations
 import functools
 import json
 import secrets
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
@@ -929,8 +930,56 @@ def wait_for_boot(
 
 _TOOL_FORMATS = ("ors", "openai", "anthropic", "mcp")
 _TOOLS_CACHE = "rl_sandbox_tools:v1:"
+_TOOLS_NEGATIVE_CACHE = "rl_sandbox_tools_neg:v1:"
+_TOOLS_FLIGHT_CACHE = "rl_sandbox_tools_flight:v1:"
 _TOOLS_CACHE_SECONDS = 7 * 24 * 60 * 60
+_TOOLS_NEGATIVE_SECONDS = 60
+_TOOLS_FLIGHT_SECONDS = 150
+_TOOLS_FETCH_TIMEOUT = (5.0, 15.0)
 _DISCOVERY_WAIT_SECONDS = 120.0
+_FLIGHTS_GUARD = threading.Lock()
+_DISCOVERY_FLIGHTS: dict[str, threading.Lock] = {}
+
+
+def _flight_lock(base_key: str) -> threading.Lock:
+    with _FLIGHTS_GUARD:
+        lock = _DISCOVERY_FLIGHTS.get(base_key)
+        if lock is None:
+            if len(_DISCOVERY_FLIGHTS) > 2048:
+                _DISCOVERY_FLIGHTS.clear()
+            lock = threading.Lock()
+            _DISCOVERY_FLIGHTS[base_key] = lock
+        return lock
+
+
+def _cache_get(key: str) -> Any:
+    try:
+        return cache.get(key)
+    except Exception as exc:  # noqa: BLE001 - cache outage must not break RL routes
+        logger.warning("rl_tools_cache_get_failed", key=key, error=str(exc))
+        return None
+
+
+def _cache_set(key: str, value: Any, timeout: int) -> None:
+    try:
+        cache.set(key, value, timeout)
+    except Exception as exc:  # noqa: BLE001 - cache outage must not break RL routes
+        logger.warning("rl_tools_cache_set_failed", key=key, error=str(exc))
+
+
+def _cache_add(key: str, value: Any, timeout: int) -> bool:
+    try:
+        return bool(cache.add(key, value, timeout))
+    except Exception as exc:  # noqa: BLE001 - cache outage must not break RL routes
+        logger.warning("rl_tools_cache_add_failed", key=key, error=str(exc))
+        return True
+
+
+def _cache_delete(key: str) -> None:
+    try:
+        cache.delete(key)
+    except Exception as exc:  # noqa: BLE001 - cache outage must not break RL routes
+        logger.warning("rl_tools_cache_delete_failed", key=key, error=str(exc))
 
 
 def _normalize_tool_format(fmt: str | None) -> str:
@@ -944,15 +993,23 @@ def _normalize_tool_format(fmt: str | None) -> str:
     return normalized
 
 
-def _tools_cache_key(playable: Playable, fmt: str) -> str:
+def _tools_cache_base(playable: Playable) -> str:
     if playable.lock is not None:
-        return f"{_TOOLS_CACHE}lock:{playable.lock.id}:{playable.lock.environment_version.hash}:{fmt}"
+        return f"lock:{playable.lock.id}:{playable.lock.environment_version.hash}"
     if playable.environment_release is not None and playable.suite_release is not None:
         return (
-            f"{_TOOLS_CACHE}release:{playable.environment_release.digest}"
-            f":{playable.suite_release.digest}:{fmt}"
+            f"release:{playable.environment_release.digest}"
+            f":{playable.suite_release.digest}"
         )
-    return f"{_TOOLS_CACHE}name:{playable.public_name}:{fmt}"
+    return f"name:{playable.public_name}"
+
+
+def _tools_cache_key(playable: Playable, fmt: str) -> str:
+    return f"{_TOOLS_CACHE}{_tools_cache_base(playable)}:{fmt}"
+
+
+def _tools_negative_key(playable: Playable, fmt: str) -> str:
+    return f"{_TOOLS_NEGATIVE_CACHE}{_tools_cache_base(playable)}:{fmt}"
 
 
 def _fetch_sandbox_tools(
@@ -970,7 +1027,7 @@ def _fetch_sandbox_tools(
                 **preview.headers,
                 "Authorization": f"Bearer {token}",
             },
-            timeout=_RELAY_TIMEOUT,
+            timeout=_TOOLS_FETCH_TIMEOUT,
             allow_redirects=False,
         )
     except requests.RequestException:
@@ -985,38 +1042,69 @@ def _fetch_sandbox_tools(
 
 
 def _warm_tools_cache(
-    playable: Playable, name: str, preview: SandboxPreview, token: str
-) -> None:
-    """Cache the sandbox's own `ListToolsOutput` across all supported formats."""
+    playable: Playable,
+    name: str,
+    preview: SandboxPreview,
+    token: str,
+    *,
+    only: str | None = None,
+) -> tuple[int, bytes, str] | None:
+    """Fetch and cache the sandbox's `ListToolsOutput`. Returns the requested format's result."""
+    target = only or "ors"
+    fetched = _fetch_sandbox_tools(name, preview, token, target)
+    if fetched is None:
+        return None
+    status, content, content_type = fetched
+    if status != 200:
+        _cache_set(_tools_negative_key(playable, target), True, _TOOLS_NEGATIVE_SECONDS)
+        return fetched
+    _cache_set(_tools_cache_key(playable, target), content, _TOOLS_CACHE_SECONDS)
     for fmt in _TOOL_FORMATS:
-        fetched = _fetch_sandbox_tools(name, preview, token, fmt)
-        if fetched is None:
+        if fmt == target:
             continue
-        status, content, _content_type = fetched
-        if status == 200:
-            cache.set(_tools_cache_key(playable, fmt), content, _TOOLS_CACHE_SECONDS)
+        other = _fetch_sandbox_tools(name, preview, token, fmt)
+        if other is not None and other[0] == 200:
+            _cache_set(_tools_cache_key(playable, fmt), other[1], _TOOLS_CACHE_SECONDS)
+    return status, content, content_type
 
 
 def _ready_session_for(request, playable: Playable) -> RlSession | None:
     qs = rl_scope(
         request,
-        RlSession.no_workspace_objects.filter(state=RlSession.State.READY),
+        RlSession.no_workspace_objects.filter(
+            state=RlSession.State.READY,
+            test_evaluation__isnull=True,
+        ),
         "locked_version__environment_id",
     )
+    found: RlSession | None = None
     if playable.lock is not None:
-        return (
+        found = (
             qs.filter(locked_version_id=playable.lock.id)
             .order_by("-created_at")
             .first()
         )
-    if playable.suite_release is not None:
-        return (
+    elif playable.suite_release is not None:
+        found = (
             qs.filter(
                 suite_release_id=playable.suite_release.id,
                 locked_version__isnull=True,
             )
             .order_by("-created_at")
             .first()
+        )
+    return found
+
+
+def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] | None:
+    cached = _cache_get(_tools_cache_key(playable, fmt))
+    if isinstance(cached, (bytes, bytearray)):
+        return 200, bytes(cached), "application/json"
+    if _cache_get(_tools_negative_key(playable, fmt)):
+        raise _refuse(
+            "tools_unavailable",
+            "the environment's sandbox did not return a tool listing",
+            502,
         )
     return None
 
@@ -1026,54 +1114,90 @@ def discover_tools(
 ) -> tuple[int, bytes, str]:
     """Return the sandbox's own ``ListToolsOutput`` for ``playable`` without requiring a caller session."""
     normalized = _normalize_tool_format(fmt)
-    cached = cache.get(_tools_cache_key(playable, normalized))
-    if isinstance(cached, (bytes, bytearray)):
-        return 200, bytes(cached), "application/json"
+    hit = _cached_or_negative(playable, normalized)
+    if hit is not None:
+        return hit
 
     live = _ready_session_for(request, playable)
     if live is not None:
+        preview: SandboxPreview | None = None
+        token = ""
         try:
             preview = _preview(live.provider_ref)
             token = live.bearer()
-        except Exception:
-            preview = None
-            token = ""
+        except (
+            HostedHarnessError,
+            SandboxNotFoundError,
+            requests.RequestException,
+        ) as exc:
+            logger.warning(
+                "rl_tools_ready_session_preview_failed",
+                session_id=str(live.id),
+                error=str(exc),
+            )
         if preview is not None:
-            _warm_tools_cache(playable, playable.name, preview, token)
-            cached = cache.get(_tools_cache_key(playable, normalized))
-            if isinstance(cached, (bytes, bytearray)):
-                return 200, bytes(cached), "application/json"
-            fetched = _fetch_sandbox_tools(playable.name, preview, token, normalized)
-            if fetched is not None:
-                return fetched
-
-    session = open_session(request, playable)
-    try:
-        if not ensure_booting(session):
-            ready = wait_for_boot(session, timeout=_DISCOVERY_WAIT_SECONDS)
-            if ready is None:
-                return (
-                    503,
-                    starting_response().content,
-                    "application/json",
+            warmed = _warm_tools_cache(
+                playable, playable.name, preview, token, only=normalized
+            )
+            if warmed is not None:
+                if warmed[0] == 200:
+                    return warmed
+                raise _refuse(
+                    "tools_unavailable",
+                    "the environment's sandbox did not return a tool listing",
+                    502,
                 )
-            session = ready
-        preview = _preview(session.provider_ref)
-        token = session.bearer()
-        _warm_tools_cache(playable, playable.name, preview, token)
-        cached = cache.get(_tools_cache_key(playable, normalized))
-        if isinstance(cached, (bytes, bytearray)):
-            return 200, bytes(cached), "application/json"
-        fetched = _fetch_sandbox_tools(playable.name, preview, token, normalized)
-        if fetched is not None:
-            return fetched
-        raise _refuse(
-            "tools_unavailable",
-            "the environment's sandbox did not return a tool listing",
-            502,
-        )
-    finally:
-        close_session(session)
+
+    base_key = _tools_cache_base(playable)
+    flight_key = f"{_TOOLS_FLIGHT_CACHE}{base_key}"
+    with _flight_lock(base_key):
+        hit = _cached_or_negative(playable, normalized)
+        if hit is not None:
+            return hit
+
+        if not _cache_add(flight_key, "1", _TOOLS_FLIGHT_SECONDS):
+            deadline = time.monotonic() + _DISCOVERY_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                hit = _cached_or_negative(playable, normalized)
+                if hit is not None:
+                    return hit
+                if _cache_get(flight_key) is None:
+                    break
+                time.sleep(0.5)
+            hit = _cached_or_negative(playable, normalized)
+            if hit is not None:
+                return hit
+
+        try:
+            session = open_session(request, playable)
+            try:
+                if not ensure_booting(session):
+                    ready = wait_for_boot(session, timeout=_DISCOVERY_WAIT_SECONDS)
+                    if ready is None:
+                        resp = starting_response()
+                        return 503, resp.content, "application/json"
+                    session = ready
+                preview = _preview(session.provider_ref)
+                token = session.bearer()
+                warmed = _warm_tools_cache(
+                    playable, playable.name, preview, token, only=normalized
+                )
+                if warmed is not None and warmed[0] == 200:
+                    return warmed
+                _cache_set(
+                    _tools_negative_key(playable, normalized),
+                    True,
+                    _TOOLS_NEGATIVE_SECONDS,
+                )
+                raise _refuse(
+                    "tools_unavailable",
+                    "the environment's sandbox did not return a tool listing",
+                    502,
+                )
+            finally:
+                close_session(session)
+        finally:
+            _cache_delete(flight_key)
 
 
 def starting_response() -> HttpResponse:
@@ -1598,7 +1722,6 @@ def _boot(session_id) -> None:
         timeout=(10.0, 30.0),
     )
     opened.raise_for_status()
-    _warm_tools_cache(playable, name, preview, token)
     now = timezone.now()
     # Only a session still starting becomes ready; one that ended meanwhile keeps its
     # outcome, and the sweep deletes the sandbox recorded above.
