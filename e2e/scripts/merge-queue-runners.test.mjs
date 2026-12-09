@@ -902,6 +902,13 @@ test("a fork pull request and a merge group not proved fork-free never log in to
   });
   // Every job but the images job loads that job's artifacts.
   const handedOver = (id) => !IMAGE_JOBS.has(id);
+  // No image job is left out of the table above.
+  assert.deepEqual(
+    Object.keys(workflow.jobs)
+      .filter((id) => id.startsWith("e2e-images"))
+      .sort(),
+    [...IMAGE_JOBS].sort(),
+  );
   for (const [id, bakeName] of Object.entries(CACHE_LOGIN_JOBS)) {
     const job = workflow.jobs[id];
     // The same hosted label and package read as before: nothing added (the
