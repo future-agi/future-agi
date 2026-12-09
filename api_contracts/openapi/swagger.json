@@ -226714,7 +226714,6 @@
             "required": [
                 "suite_id",
                 "name",
-                "change",
                 "idempotency_key"
             ],
             "type": "object",
@@ -226734,8 +226733,11 @@
                     "title": "Change",
                     "description": "What should change in the copy, in the person's words.",
                     "type": "string",
-                    "maxLength": 4000,
-                    "minLength": 1
+                    "default": "",
+                    "maxLength": 4000
+                },
+                "source_selection": {
+                    "$ref": "#/definitions/HarnessDesignSourceSelection"
                 },
                 "idempotency_key": {
                     "title": "Idempotency key",
