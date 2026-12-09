@@ -138,9 +138,10 @@ describe("ChatCallDrawer tabs", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByText(STATUS_META.no_score.label)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: "Attributes" }));
+    // The header's outcome and the status chip.
     expect(screen.getAllByText(STATUS_META.no_score.label)).toHaveLength(2);
+    await userEvent.click(screen.getByRole("tab", { name: "Attributes" }));
+    expect(screen.getAllByText(STATUS_META.no_score.label)).toHaveLength(3);
     expect(screen.queryByText("no_score")).not.toBeInTheDocument();
   });
 
@@ -416,7 +417,7 @@ describe("ChatCallDrawer World state", () => {
     expect(
       screen.queryByText("World state was not recorded for this trial."),
     ).toBeNull();
-    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading world state")).toBeInTheDocument();
     mocks.loading = false;
     mocks.callDetail = null;
   });

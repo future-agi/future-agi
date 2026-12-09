@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   CircularProgress,
@@ -482,6 +483,30 @@ export default function ReviewChangesDrawer({
                 )}
               </Stack>
             </Box>
+            {(flow.droppedScenarios?.length > 0 ||
+              flow.keptAsWrittenScenarios?.length > 0) && (
+              <Alert
+                severity="warning"
+                data-testid="validation-warnings"
+                sx={{ py: 0.75, px: 1.25 }}
+              >
+                <Stack spacing={0.5}>
+                  {flow.droppedScenarios?.length > 0 && (
+                    <Typography sx={{ typography: "s3", color: "text.primary" }}>
+                      {`Dropped during validation: ${flow.droppedScenarios.join(", ")}`}
+                    </Typography>
+                  )}
+                  {flow.keptAsWrittenScenarios?.map((item) => (
+                    <Typography
+                      key={item.key}
+                      sx={{ typography: "s3", color: "text.primary" }}
+                    >
+                      {`${item.key}: ${item.warningText}`}
+                    </Typography>
+                  ))}
+                </Stack>
+              </Alert>
+            )}
             {(note || flow.error) && (
               <Typography
                 role={flow.error ? "alert" : "status"}

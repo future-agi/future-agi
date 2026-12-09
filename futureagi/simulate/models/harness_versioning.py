@@ -319,6 +319,13 @@ class HarnessLockedVersion(BaseModel):
     suite_version = models.ForeignKey(
         HarnessSuiteVersion, on_delete=models.RESTRICT, related_name="+"
     )
+    source_release_lock = models.ForeignKey(
+        "simulate.HarnessReleaseLock",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     # "2026.11.1": the month it was locked in, then its count in that month.
     label = models.CharField(max_length=32)
     locked_at = models.DateTimeField()
@@ -341,6 +348,18 @@ class HarnessLockedVersion(BaseModel):
     # these: a read never recounts them.
     train_count = models.PositiveIntegerField()
     test_count = models.PositiveIntegerField()
+    # For an environment started from a ready one: the ready release whose own split the
+    # lock took, and whether its scores are comparable with every other lock of that
+    # release. They are when the environment runs the ready scenarios unchanged; a copy
+    # or an edit of them starts a new comparison line. Both null for any other lock.
+    ready_release = models.ForeignKey(
+        "simulate.HarnessSuiteRelease",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    comparable_with_ready = models.BooleanField(null=True, blank=True)
 
     class Meta:
         db_table = "simulate_harness_locked_version"
@@ -375,6 +394,28 @@ class HarnessTaskSplit(BaseModel):
 
     class Meta:
         db_table = "simulate_harness_task_split"
+
+
+class HarnessTaskSplitChoice(BaseModel):
+    """The split a user picked for a scenario before its first lock. A lock uses it in
+    place of the planned one and then fixes it as the scenario's HarnessTaskSplit; a
+    scenario that already has one can't be chosen for."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    scenario = models.OneToOneField(
+        "simulate.HostedHarnessScenario", on_delete=models.CASCADE, related_name="+"
+    )
+    split = models.CharField(max_length=8, choices=TaskSplit.choices)
+    chosen_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        db_table = "simulate_harness_task_split_choice"
 
 
 class HarnessLockedVersionMember(BaseModel):
@@ -431,6 +472,7 @@ class HarnessAgentVersionRuntime(BaseModel):
         CONNECT = "connect", "Connect"
         SYNC = "sync", "Sync"
         FIX = "fix", "Fix my agent"
+        SKILLS = "skills", "Skills"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     agent_version = models.OneToOneField(

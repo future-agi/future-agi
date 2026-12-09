@@ -687,6 +687,9 @@ def record_draft(
     from simulate.services.hosted_harness_conversation import (
         require_checkpoint_scenarios,
     )
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
 
     wanted = set(DRAFT_PIECES if pieces is None else pieces)
     checked = wanted | set(checked or ())
@@ -1690,6 +1693,9 @@ def save_drafts(
     is gated by readiness, not by Validate: its runs measure the cases it adds.
     """
     pieces = set(requests)
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
     with transaction.atomic():
         locked = lock_environment(environment)
         replayed = replayed_save(locked, idempotency_key, pieces)
@@ -1715,7 +1721,8 @@ def save_drafts(
         if not for_agent_fix and must_validate(locked, expected_review_digest):
             raise version_error(
                 "validation_required",
-                "Validate these changes first, then save the validated versions",
+                "Validate these changes first (via Validate in the UI or"
+                " POST .../drafts/validate/), then save the validated versions.",
                 409,
             )
         opened = open_drafts(locked, pieces)
@@ -1998,8 +2005,14 @@ def draft_rows(environment: HostedHarnessJob):
                 **scenario_fields(document, pair["key"]),
             )
         one.draft_change = pair.get("change")
-        # What the unsaved case cites, so the list can show its sources before it is saved.
+        # Carry unsaved citations, must-pass, and negative controls onto draft rows before Save.
         one.draft_sources = list(document.get("sources") or [])
+        one.draft_must_pass = document.get("must_pass") is True
+        one.draft_negative_controls = [
+            dict(control)
+            for control in document.get("negative_controls") or []
+            if isinstance(control, Mapping)
+        ]
         shown.append(one)
     shown.draft = {"id": str(draft.id), "revision": draft.revision}
     return shown

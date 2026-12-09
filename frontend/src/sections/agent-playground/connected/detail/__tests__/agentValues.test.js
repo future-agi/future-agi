@@ -6,9 +6,11 @@ import {
   emptyDraft,
   leftBehindMessage,
   newNameProblem,
+  rejectedOnSave,
   removeName,
   savedMessage,
   setValue,
+  stillRejected,
   summaryLines,
   undoName,
   withoutSaved,
@@ -23,9 +25,13 @@ describe("agentValues", () => {
   it("keeps a name set or removed, never both", () => {
     let draft = setValue(emptyDraft(), "DB_URL", "pg://x");
     draft = removeName(draft, "DB_URL");
-    expect(draft).toEqual({ set: {}, remove: ["DB_URL"] });
+    expect(draft).toEqual({ set: {}, remove: ["DB_URL"], files: {} });
     draft = setValue(draft, "DB_URL", "pg://y");
-    expect(draft).toEqual({ set: { DB_URL: "pg://y" }, remove: [] });
+    expect(draft).toEqual({
+      set: { DB_URL: "pg://y" },
+      remove: [],
+      files: {},
+    });
     expect(draftEmpty(undoName(draft, "DB_URL"))).toBe(true);
   });
 
@@ -67,6 +73,7 @@ describe("agentValues", () => {
     expect(withoutSaved(draft, saved)).toEqual({
       set: { A: "2", C: "3" },
       remove: ["D"],
+      files: {},
     });
     expect(draftEmpty(withoutSaved(saved, saved))).toBe(true);
   });
@@ -114,5 +121,42 @@ describe("agentValues", () => {
     expect(
       newNameProblem(name, rows, ["AGENT_API_TOKEN", "agent_api_token"]),
     ).toBe(problem);
+  });
+
+  it("holds the rejected names that were in the draft, from either error shape", () => {
+    const draft = { set: { DB_URL: "pg://dead", OTHER: "x" }, removed: [] };
+    const envelope = {
+      response: {
+        data: {
+          code: "credentials_rejected",
+          details: { invalid: ["DB_URL", "NOT_SENT"] },
+        },
+      },
+    };
+    const plain = { error: "credentials_rejected", invalid: ["DB_URL"] };
+
+    expect(rejectedOnSave(envelope, draft)).toEqual({ DB_URL: "pg://dead" });
+    expect(rejectedOnSave(plain, draft)).toEqual({ DB_URL: "pg://dead" });
+    expect(
+      rejectedOnSave({ code: "credentials_rejected", details: {} }, draft),
+    ).toBeNull();
+    expect(
+      rejectedOnSave({ code: "managed_by_environment" }, draft),
+    ).toBeNull();
+  });
+
+  it("stops marking a value rejected once it changes", () => {
+    const rejected = { DB_URL: "pg://dead" };
+
+    expect(
+      stillRejected(rejected, { set: { DB_URL: "pg://dead" } }, "DB_URL"),
+    ).toBe(true);
+    expect(
+      stillRejected(rejected, { set: { DB_URL: "pg://new" } }, "DB_URL"),
+    ).toBe(false);
+    expect(stillRejected(rejected, { set: {} }, "OTHER")).toBe(false);
+    expect(
+      stillRejected(null, { set: { DB_URL: "pg://dead" } }, "DB_URL"),
+    ).toBe(false);
   });
 });
