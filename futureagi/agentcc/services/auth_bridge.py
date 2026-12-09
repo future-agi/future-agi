@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 import structlog
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+from rest_framework.renderers import JSONRenderer
 
 from agentcc.models import AgentccAPIKey
 from agentcc.services.gateway_client import (
@@ -21,6 +22,16 @@ if TYPE_CHECKING:
     from accounts.models import Organization
 
 logger = structlog.get_logger(__name__)
+
+# The most one key may take in the gateway's key sync, rendered as the bulk
+# endpoint renders it; the gateway leaves out a larger one. A key is a few
+# short fields plus the models, providers and metadata set on it, and
+# GATEWAY_KEY_PAGE_MAX keys of this size (8 MiB) fit in the 10 MiB the
+# gateway reads of one page.
+GATEWAY_KEY_MAX_BYTES = 32 << 10
+
+# The most keys one page of the bulk endpoint carries.
+GATEWAY_KEY_PAGE_MAX = 256
 
 
 class GatewayKeyIdCollision(Exception):
@@ -43,8 +54,9 @@ def gateway_loadable_keys(
 ) -> QuerySet[AgentccAPIKey]:
     """The keys the gateway should hold: live ones with a stored hash, since
     the gateway loads keys by hash. The gateway's startup pull and Sync's push
-    both send exactly these, so a key Sync pushes is one the next pull keeps.
-    Expired keys are left out even for gateways that predate expiry
+    both send exactly these, less any key over the per-key size limit
+    (``gateway_key_payloads``), so a key Sync pushes is one the next pull
+    keeps. Expired keys are left out even for gateways that predate expiry
     enforcement."""
     return _live_keys(org).exclude(key_hash="")
 
@@ -77,6 +89,45 @@ def gateway_key_payload(key):
         "metadata": metadata,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
     }
+
+
+def _rendered_size(payload):
+    """Bytes ``payload`` takes as the bulk endpoint's renderer writes it, or
+    ``None`` when it cannot be written as JSON."""
+    try:
+        return len(JSONRenderer().render(payload))
+    except (TypeError, ValueError):
+        return None
+
+
+def gateway_key_payload_size(key):
+    """Bytes ``key``'s payload takes in the gateway's key sync, or ``None``
+    when it cannot be sent at all."""
+    return _rendered_size(gateway_key_payload(key))
+
+
+def gateway_key_payloads(keys):
+    """``gateway_key_payload`` of each of ``keys`` the gateway can load.
+
+    A key over ``GATEWAY_KEY_MAX_BYTES``, or one that cannot be written as
+    JSON, is left out and logged by its gateway ID only; the gateway would
+    leave it out too. The bulk endpoint and Sync's push both send these, so
+    a key one of them leaves out, the other leaves out as well.
+    """
+    payloads = []
+    for key in keys:
+        payload = gateway_key_payload(key)
+        size = _rendered_size(payload)
+        if size is None or size > GATEWAY_KEY_MAX_BYTES:
+            logger.warning(
+                "gateway_key_over_size_limit",
+                gateway_key_id=key.gateway_key_id,
+                size=size,
+                limit=GATEWAY_KEY_MAX_BYTES,
+            )
+            continue
+        payloads.append(payload)
+    return payloads
 
 
 def _is_same_key(local_key, key_hash="", key_prefix=""):
@@ -364,12 +415,9 @@ def sync_keys(org=None):
 def _restore_missing_keys(client, org, gateway_key_ids):
     """Push the keys the gateway should hold but lacks (e.g. after a restart
     without startup sync) and return how many it loaded."""
-    payload = [
-        gateway_key_payload(key)
-        for key in gateway_loadable_keys(org).exclude(
-            gateway_key_id__in=gateway_key_ids
-        )
-    ]
+    payload = gateway_key_payloads(
+        gateway_loadable_keys(org).exclude(gateway_key_id__in=gateway_key_ids)
+    )
     unrecoverable = (
         _live_keys(org)
         .filter(key_hash="")

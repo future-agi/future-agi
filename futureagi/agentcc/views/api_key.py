@@ -124,7 +124,10 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if api_key.status == AgentccAPIKey.REVOKED:
                 return self._gm.bad_request("Cannot update a revoked key")
 
-            serializer = AgentccAPIKeyUpdateSerializer(data=request.data)
+            serializer = AgentccAPIKeyUpdateSerializer(
+                data=request.data,
+                context={"api_key": api_key},
+            )
             if not serializer.is_valid():
                 return self._gm.bad_request(self._format_errors(serializer.errors))
 

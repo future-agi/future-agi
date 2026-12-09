@@ -558,9 +558,29 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     expires_at = serializers.DateTimeField(allow_null=True)
 
 
+class APIKeyBulkQuerySerializer(serializers.Serializer):
+    page_size = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        help_text="Keys per page; a value over the endpoint's page limit reads "
+        "as that limit. With neither page_size nor cursor, every key comes in "
+        "one response.",
+    )
+    cursor = serializers.UUIDField(
+        required=False,
+        help_text="The next_cursor of the previous page; absent for the first.",
+    )
+
+
 class APIKeyBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = APIKeyBulkItemSerializer(many=True)
+    next_cursor = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text="Sent when the request asked for a page: the cursor of the "
+        "next page, or null on the last one.",
+    )
 
 
 class OrgConfigBulkItemSerializer(serializers.Serializer):

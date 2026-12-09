@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"strings"
 	"testing"
@@ -128,6 +129,36 @@ func TestSync_RefusesLegacyIDWhileConfigBalanceHeld(t *testing.T) {
 				t.Errorf("key_1 = %+v once the legacy balance is gone, want it loaded", k)
 			}
 		})
+	}
+}
+
+// A paged walk loads its set as SyncFromHashes does: the config key keeps its
+// cfg_ id, and a synced key with the legacy id is refused while the balance
+// is still stored under it, whichever page carries that key.
+func TestSync_PagedWalkRefusesLegacyIDWhileConfigBalanceHeld(t *testing.T) {
+	cfg := authCfg(config.AuthKeyConfig{Name: "managed-config", Key: "sk-agentcc-managed-config", KeyType: "managed", CreditBalance: 5})
+	ks := NewKeyStore(cfg)
+	ks.SetLegacyConfigBalanceCheck(func(string) bool { return true })
+	controlPlane, requests := pagedControlPlane(t,
+		[]map[string]any{keyEntry("key_9", "sk-agentcc-fine")},
+		[]map[string]any{keyEntry("key_1", "sk-agentcc-legacy")},
+	)
+
+	if err := SyncKeysFromControlPlane(context.Background(), controlPlane.URL, "", ks); err != nil {
+		t.Fatalf("SyncKeysFromControlPlane: %v", err)
+	}
+	if n := len(requests()); n != 2 {
+		t.Fatalf("pages read = %d, want 2", n)
+	}
+
+	if k := ks.Lookup("sk-agentcc-legacy"); k != nil {
+		t.Fatalf("a walk loaded the key with the legacy id as %+v while its balance is held", k)
+	}
+	if k := ks.Authenticate("sk-agentcc-fine"); k == nil || k.ID != "key_9" {
+		t.Errorf("key_9 = %+v, want the unrelated key loaded", k)
+	}
+	if k := ks.Get("cfg_1"); k == nil || k.Source != "config" || k.BalanceMicros() != USDToMicros(5) {
+		t.Errorf("config key = %+v, want it untouched under cfg_1", k)
 	}
 }
 

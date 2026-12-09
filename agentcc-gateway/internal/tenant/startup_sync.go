@@ -15,13 +15,15 @@ import (
 // attempts are expected: they log at INFO, and only an outage longer than
 // startupSyncWarnAfter logs a WARN, repeated at most every
 // startupSyncWarnEvery. Each retry waits within 10% of the backoff (see
-// jittered). Variables so tests can shorten them.
+// jittered). startupSyncTimeout bounds each org sync request; the key sync
+// sets its own time limits per page and per walk (see
+// auth.SyncKeysFromControlPlane). Variables so tests can shorten them.
 var (
 	startupSyncFirstRetry = 2 * time.Second
 	startupSyncMaxRetry   = 30 * time.Second
 	startupSyncWarnAfter  = 2 * time.Minute
 	startupSyncWarnEvery  = 5 * time.Minute
-	startupSyncTimeout    = 10 * time.Second // per request
+	startupSyncTimeout    = 10 * time.Second // per org sync request
 )
 
 // syncOnStartup loads org configs and API keys from the control plane,
@@ -49,14 +51,14 @@ func syncOnStartup(ctx context.Context, baseURL, adminToken string, store *Store
 			cancel()
 		}
 		if !keysSynced {
-			reqCtx, cancel := context.WithTimeout(ctx, startupSyncTimeout)
-			if err := auth.SyncKeysFromControlPlane(reqCtx, baseURL, adminToken, keyStore); err != nil {
+			// Not startupSyncTimeout: the key sync comes a page at a time,
+			// and times each page and the whole walk itself.
+			if err := auth.SyncKeysFromControlPlane(ctx, baseURL, adminToken, keyStore); err != nil {
 				errs = append(errs, err)
 			} else {
 				keysSynced = true
 				loaded.keys.Store(true)
 			}
-			cancel()
 		}
 
 		if orgsSynced && keysSynced {
