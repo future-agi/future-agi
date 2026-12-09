@@ -18,8 +18,8 @@ const PROVIDER_STATUS = '/model-hub/develops/provider-status/';
 const API_KEYS = '/model-hub/api-keys/';
 // e2e/stack/mock-llm/server.mjs accepts this TypeSafe key only; any other is refused.
 const TYPESAFE_KEY = 'e2e-decision-typesafe-key';
-// sections/settings/ai-providers/ProviderKeyAuthBanner.jsx rejectionMessage:
-// `<display name> rejected the saved API key (last failed <time>). …`
+// sections/settings/ai-providers/ProviderKeyAuthBanner.jsx: each alert's title
+// is `<display name> rejected the saved API key`; the time is in the line below.
 const REJECTED = 'rejected the saved API key';
 
 interface ProviderStatus {
