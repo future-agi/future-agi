@@ -78,6 +78,37 @@ with patch("urllib.request.urlopen", side_effect=[token_body, failure]):
   )
 done
 
+test_registry_fallback_pins() (
+  local chart_digest
+  chart_digest=$(printf 'sha256:%064d' 1)
+  primary_output=partial
+  python3() {
+    PATH=$host_path command python3 -I -c '
+import io
+import sys
+from unittest.mock import patch
+from urllib.response import addinfourl
+
+
+def urlopen(request, timeout):
+    if isinstance(request, str):
+        return io.BytesIO(b"{\"token\":\"example-token\"}")
+    if request.get_method() != "HEAD":
+        raise AssertionError("expected a manifest HEAD request")
+    digest = {"registry-1.docker.io": sys.argv[2], "ghcr.io": sys.argv[3]}[request.host]
+    return addinfourl(io.BytesIO(), {"Docker-Content-Digest": digest}, request.full_url)
+
+
+with patch("urllib.request.urlopen", urlopen):
+    exec(sys.stdin.read())
+' "$2" "$valid" "$chart_digest"
+  }
+  append_manifest_digests
+  [[ ${#args[@]} == 4 && ${args[0]} == --component && ${args[1]} == "standalone=docker.io/$image_ref@$valid" &&
+     ${args[2]} == --helm-digest && ${args[3]} == "$chart_digest" && $SIGNED_DIGEST == "$valid" ]] || fail 'registry manifest pins'
+)
+test_registry_fallback_pins
+
 registry_digest() {
   echo registry >>"$RUN_DIR/attempts"
   if [[ $1 == "$failing_ref" ]]; then
@@ -97,7 +128,7 @@ expect_digest() {
 }
 
 expect_abort() {
-  local expected prefix rc=0
+  local expected prefix rc=0 scan_rc=0
   failing_ref=$1 registry_detail=$2 expected=$3
   registry_rc=${4:-1} registry_output=${5:-$valid}
   if [[ $failing_ref == "$image_ref" ]]; then
@@ -109,6 +140,8 @@ expect_abort() {
   [[ $rc == 2 && ! -s "$RUN_DIR/out" ]] || fail 'expected a manifest lookup to abort'
   [[ $(<"$RUN_DIR/err") == "ABORT: $prefix: $expected" ]] || fail "$prefix: expected $expected"
   [[ $(<"$RUN_DIR/30-digests.txt") != *"$failing_ref"* ]] || fail 'expected only resolved pins'
+  PATH=$host_path grep -rFq -e 'example-token' -e 'example-key' -- "$RUN_DIR" || scan_rc=$?
+  [[ $scan_rc == 1 ]] || fail 'expected rehearsal artifacts without diagnostic markers'
   failing_ref=''
 }
 
