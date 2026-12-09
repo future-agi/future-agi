@@ -67,6 +67,9 @@ class Connected:
     definition: AgentDefinition
     version: AgentVersion
     created: bool
+    # The version whose entry row this connect claimed, held until the caller's
+    # transaction ends; None where it claimed none.
+    claimed: Any = None
 
 
 def _clean_source(source: Mapping[str, Any]) -> dict[str, Any]:
@@ -444,6 +447,7 @@ def _match_candidates(
     ref: str,
     default: str,
     claim: bool = False,
+    claimed: list[Any] | None = None,
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     on_branch = [
         (row, row_entry)
@@ -460,6 +464,8 @@ def _match_candidates(
                 _lock_definition(match.agent_definition_id)
                 if not _claim_entry(match, entry):
                     match = None
+                elif claimed is not None:
+                    claimed.append(match.agent_version_id)
         elif len({row_entry for _, row_entry in on_branch}) == 1:
             match = on_branch[0][0]
     if match is None:
@@ -491,13 +497,15 @@ def existing_connected_agent(
     default_branch: Any = _UNSET,
     allow_network: bool = True,
     raise_on_uncached: bool = False,
+    claimed: list[Any] | None = None,
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     """The agent already connected from this repository, folder and branch (or
     upload) and entry file in the workspace, with its first version. A blank branch
     is the repository's default one. From GitHub, a source naming no entry file is
     the one agent of its folder and branch, and an agent connected with no entry
     file stands for the first entry picked there; with ``claim`` that entry is
-    recorded on it, so another entry gets its own agent."""
+    recorded on it, so another entry gets its own agent, and the version whose row
+    was claimed is appended to ``claimed`` when one is given."""
     rows = _connected_rows(organization_id, workspace_id, source)
     subfolder, entry, ref = _picked(source, source)
     candidates = _subfolder_candidates(rows, subfolder)
@@ -520,6 +528,7 @@ def existing_connected_agent(
         ref=ref,
         default=default,
         claim=claim,
+        claimed=claimed,
     )
 
 
@@ -614,7 +623,10 @@ def connect_checked_source(
     default_branch = _warm_default_branch(organization.id, workspace_id, source)
     can_retry_outside_lock = not connection.in_atomic_block
     found = None
+    claimed: list[Any] = []
     while True:
+        # A retried attempt's claim was rolled back with it.
+        claimed.clear()
         try:
             with transaction.atomic():
                 advisory_xact_lock(
@@ -628,6 +640,7 @@ def connect_checked_source(
                     default_branch=default_branch,
                     allow_network=not can_retry_outside_lock,
                     raise_on_uncached=can_retry_outside_lock,
+                    claimed=claimed,
                 )
                 if found is not None:
                     break
@@ -680,7 +693,12 @@ def connect_checked_source(
                     user_id=user_id,
                     existing_agent=True,
                 )
-        return Connected(definition, version, created=False)
+        return Connected(
+            definition,
+            version,
+            created=False,
+            claimed=claimed[0] if claimed else None,
+        )
     logger.info(
         "agent_connect_created",
         agent_definition_id=str(definition.id),

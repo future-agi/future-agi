@@ -4462,9 +4462,10 @@ def bind_version(
     readiness: str,
 ) -> BoundVersion:
     """The one bind step of a build: exactly ``version_id`` of the agent, never a
-    version chosen again here. The agent's row is locked first; the version's
-    runtime row is then read as it stands, not locked here, so a bind never waits on
-    a second runtime row of the agent. A caller that holds no other runtime row of
+    version chosen again here. The agent's row is locked first, and locked again
+    where the caller already holds it, which waits on nothing. No runtime row is
+    locked here: the version's runtime row is read as it stands, so a bind never
+    waits on a second runtime row of the agent. A caller that holds no other runtime row of
     the agent locks that row itself, after the agent's. The version is checked as
     ``readiness`` says:
 
@@ -4570,6 +4571,7 @@ def _bind_connected_agent(
     reused: bool = False,
     version_id: Any = None,
     hold_row: bool = True,
+    claimed_version_id: Any = None,
 ) -> AgentVersion:
     """Pin a new environment to a connected agent's version: the one admission
     matched (``version_id``), else the one the creation names (or the one its
@@ -4583,7 +4585,9 @@ def _bind_connected_agent(
     made. Either way, a version whose legacy row lists credential names but holds no
     values of its own is refused. ``hold_row`` is False where the transaction may
     hold an entry row of the agent it claimed: the bound version's row is then read,
-    never waited on."""
+    never waited on. ``claimed_version_id`` names the version whose entry row the
+    transaction claimed: the bound version's row is then locked only when it is
+    that row."""
     if version_id is not None:
         _lock_agent(definition.id)
         version = _version_of(definition.id, version_id)
@@ -4604,6 +4608,9 @@ def _bind_connected_agent(
             "This agent has no version to build from yet",
             status_code=409,
         )
+    if claimed_version_id is not None:
+        # Holding the claimed row, the bind never waits on a second one.
+        hold_row = str(claimed_version_id) == str(version.id)
     return _bind_connected_version(
         job,
         definition.id,
@@ -5020,13 +5027,15 @@ def _bind_source_agent(
                 status_code=409,
             )
         _pass_from_creation(connected.version, check)
-    # A found agent's entry row may have been claimed in this transaction just now.
+    # A found agent's entry row may have been claimed in this transaction just now:
+    # holding that row, the bind never waits on a second one. With no claim, the
+    # bound version's row is locked, as every other bind locks it.
     return _bind_connected_agent(
         job,
         connected.definition,
         metadata,
         reused=True,
-        hold_row=connected.created,
+        claimed_version_id=connected.claimed,
     )
 
 
