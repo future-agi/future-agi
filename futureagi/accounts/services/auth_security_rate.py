@@ -2,10 +2,21 @@
 
 AUTH_SECURITY_IP_LIMIT and AUTH_SECURITY_PAIR_LIMIT default to the existing
 hourly limit; AUTH_SECURITY_WINDOW_SECONDS defaults to one hour. All editions
-require shared Redis unless the gate is explicitly disabled. LocMemCache is a
+but OSS (which skips admission) require shared Redis unless the gate is
+explicitly disabled. LocMemCache is a
 single-worker option only for tests or AUTH_SECURITY_ALLOW_LOCAL_FALLBACK.
 Rejected requests do not extend the window. Completed sign-ins and refreshes
 release their own reservation; successful signup and reset work stays counted.
+A failed release is logged and never changes the response.
+
+The peer budget (every identity from one peer) applies only while
+AUTH_TRUSTED_PROXY_CIDRS is set. Without it the peer is the connection address,
+which behind a proxy is the proxy's own, shared by every client; the peer and
+identity budget still applies.
+
+Failed sign-ins are counted per peer and email, and per email from every peer
+together, up to MAX_LOGIN_ATTEMPTS_PER_ACCOUNT (default three times
+MAX_LOGIN_ATTEMPTS), so more peers cannot add guesses on one account.
 """
 
 import hashlib
@@ -21,6 +32,7 @@ from io import BytesIO
 from uuid import uuid4
 
 import redis
+import structlog
 from django.conf import settings
 from django.core.cache import cache, caches
 from django.core.cache.backends.locmem import LocMemCache
@@ -29,7 +41,9 @@ from django.http import JsonResponse
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
-from tfc.utils.client_ip import get_auth_peer
+from tfc.utils.client_ip import get_auth_peer, trusted_proxies_configured
+
+logger = structlog.get_logger(__name__)
 
 _ROUTES = {
     "/accounts/login/": "signin",
@@ -44,6 +58,9 @@ _ROUTES = {
 }
 _BODY_LIMIT = 64 * 1024
 _LOCAL_LOCK = threading.Lock()
+# Set once the skipped peer budget has been logged in this process.
+_PEER_BUDGET_LOGGED = threading.Event()
+_PEER_BUDGET_LOCK = threading.Lock()
 _RESERVE = """
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) + tonumber(clock[2]) / 1000000
@@ -91,8 +108,29 @@ def login_attempt_keys(email, client_ip):
     return f"login_attempts_v2:{identity}", f"login_block_v2:{identity}"
 
 
+def account_attempt_keys(email):
+    """The failure counter and block of one email, shared by every peer."""
+    identity = _digest("account-failure", email.strip().casefold())
+    return f"account_attempts_v2:{identity}", f"account_block_v2:{identity}"
+
+
+def account_failure_limit():
+    """Failed sign-ins one email takes from all peers together before it is
+    blocked. The default stays above MAX_LOGIN_ATTEMPTS, so one peer's
+    failures never block the account for the others."""
+    default = 3 * max(1, settings.MAX_LOGIN_ATTEMPTS)
+    return max(1, int(_option("MAX_LOGIN_ATTEMPTS_PER_ACCOUNT", default)))
+
+
 def record_login_failure(email, client_ip):
-    key, _ = login_attempt_keys(email, client_ip)
+    return _count_failure(login_attempt_keys(email, client_ip)[0])
+
+
+def record_account_failure(email):
+    return _count_failure(account_attempt_keys(email)[0])
+
+
+def _count_failure(key):
     timeout = settings.FAILED_ATTEMPTS_TIMEOUT
     for _ in range(2):
         if cache.add(key, 1, timeout):
@@ -169,13 +207,34 @@ class Reservation:
 
     def release(self):
         if self.backend is not None:
-            self.backend.eval(_RELEASE, 2, *self.keys, self.member)
+            self.backend.eval(_RELEASE, len(self.keys), *self.keys, self.member)
             return
         with _LOCAL_LOCK:
             for key in self.keys:
                 items = cache.get(key, {})
                 items.pop(self.member, None)
                 cache.set(key, items, self.window)
+
+
+def _peer_budget_applies():
+    """Whether the budget shared by every identity from one peer applies.
+
+    Only with AUTH_TRUSTED_PROXY_CIDRS set: without it get_auth_peer returns
+    the connection address, which behind a proxy is one address for every
+    client. The first skip in a process is logged.
+    """
+    if trusted_proxies_configured():
+        return True
+    with _PEER_BUDGET_LOCK:
+        first = not _PEER_BUDGET_LOGGED.is_set()
+        _PEER_BUDGET_LOGGED.set()
+    if first:
+        logger.warning(
+            "auth_admission_peer_budget_skipped",
+            setting="AUTH_TRUSTED_PROXY_CIDRS",
+            reason="setting_unset",
+        )
+    return False
 
 
 def _reserve(request, route):
@@ -188,11 +247,14 @@ def _reserve(request, route):
     if route == "signin":
         pair = min(pair, max(1, settings.MAX_LOGIN_ATTEMPTS))
     limits = (max(1, int(_option("AUTH_SECURITY_IP_LIMIT", default))), pair)
+    if not _peer_budget_applies():
+        # Keep only the peer and identity budget.
+        keys, limits = keys[1:], limits[1:]
     backend = _backend()
     member = uuid4().hex
     if backend is not None:
         keys = tuple(str(cache.make_key(key)) for key in keys)
-        wait = backend.eval(_RESERVE, 2, *keys, window, member, *limits)
+        wait = backend.eval(_RESERVE, len(keys), *keys, window, member, *limits)
     else:
         with _LOCAL_LOCK:
             now = time.monotonic()
@@ -229,12 +291,27 @@ def _unavailable():
     return _error(503, "AUTH_RATE_LIMIT_UNAVAILABLE", "Admission unavailable.", 2)
 
 
+def _release(reservation, route):
+    """Give a reservation back. Its outcome never changes the response: a
+    sign-in or refresh may already have issued credentials, and a reservation
+    that stays still ends with its window."""
+    try:
+        reservation.release()
+    except Exception as exc:  # noqa: BLE001 - store boundary; the window ends it
+        logger.warning(
+            "auth_admission_release_failed",
+            route=route,
+            error_type=type(exc).__name__,
+        )
+
+
 def admit(request, route, get_response):
     if request.method != "POST":
         return get_response(request)
     try:
         enabled = _flag("AUTH_SECURITY_RATE_LIMIT_ENABLED", True)
     except ValueError:
+        logger.error("auth_admission_flag_invalid")
         return _unavailable()
     if not enabled:
         return get_response(request)
@@ -248,7 +325,12 @@ def admit(request, route, get_response):
         request._body = body
         request._stream = BytesIO(body)
         reservation, wait = _reserve(request, route)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - store boundary; fails closed
+        logger.warning(
+            "auth_admission_unavailable",
+            route=route,
+            error_type=type(exc).__name__,
+        )
         return _unavailable()
     if wait:
         return _error(
@@ -257,11 +339,8 @@ def admit(request, route, get_response):
     try:
         response = get_response(request)
     except Exception:
-        try:
-            reservation.release()
-        except Exception:
-            # Its TTL still bounds the reservation. Preserve the handler error.
-            pass
+        # Re-raised below: the handler error is preserved.
+        _release(reservation, route)
         raise
     data = getattr(response, "data", None)
     result = data.get("result") if isinstance(data, dict) else None
@@ -275,8 +354,5 @@ def admit(request, route, get_response):
         or unexpected
         or (route in {"signin", "refresh"} and response.status_code < 400)
     ):
-        try:
-            reservation.release()
-        except Exception:
-            return _unavailable()
+        _release(reservation, route)
     return response

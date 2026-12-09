@@ -115,4 +115,5 @@ class TestCatchAllHandler:
         data = response.json()
         assert data["result"]["error"] == "Login failed"
         assert data["result"]["error_code"] == "LOGIN_UNEXPECTED_ERROR"
-        assert "remaining_attempts" in data["result"]
+        # An unexpected error is not a failed guess, so nothing is counted.
+        assert "remaining_attempts" not in data["result"]

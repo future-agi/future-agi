@@ -989,12 +989,13 @@ class AuthMonitoringMiddleware:
         return JsonResponse(body, status=403)
 
     def __call__(self, request):
+        # The edition check comes first: the OSS edition skips admission too.
+        if is_oss():
+            return self.get_response(request)
         route = admission_route(request.path_info)
         if route is not None:
             return admit(request, route, self.get_response)
         # Other login forms (including Django admin) keep their own policy.
-        if is_oss():
-            return self.get_response(request)
         try:
             refused = self._refuse_throttled(request)
         except _CACHE_UNAVAILABLE_ERRORS as exc:

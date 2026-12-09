@@ -33,6 +33,23 @@ from tfc.utils.error_codes import LOGIN_ERROR_CODES
 def _keys(email):
     return login_attempt_keys(email, "127.0.0.1")
 
+
+# Peers outside the listed proxy range are keyed on their own address.
+PROXIES = "198.51.100.0/24"
+
+
+def _attempt(api_client, email, password, peer):
+    """One sign-in from ``peer``, answered by the view itself: the OSS edition
+    skips admission, which can refuse a repeat from one peer before the view."""
+    with patch("accounts.authentication.is_oss", return_value=True):
+        return api_client.post(
+            "/accounts/token/",
+            {"email": email, "password": password},
+            format="json",
+            REMOTE_ADDR=peer,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -254,12 +271,7 @@ class TestAccountBlockedErrorCode:
         settings.MAX_LOGIN_ATTEMPTS = 1
 
         def attempt(peer, password):
-            return api_client.post(
-                "/accounts/token/",
-                {"email": user.email, "password": password},
-                format="json",
-                REMOTE_ADDR=peer,
-            )
+            return _attempt(api_client, user.email, password, peer)
 
         a, b = "192.0.2.10", "192.0.2.11"
         denied = attempt(a, "wrong-password")
@@ -268,6 +280,23 @@ class TestAccountBlockedErrorCode:
         assert _result(attempt(a, "testpassword123"))["error_code"] == (
             "LOGIN_ACCOUNT_BLOCKED"
         )
+
+    @pytest.mark.parametrize("known", [True, False], ids=["account", "no-account"])
+    def test_many_peers_share_one_account_budget(
+        self, api_client, user, settings, known
+    ):
+        settings.MAX_LOGIN_ATTEMPTS = 2
+        settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 3
+        email = user.email if known else "nobody@futureagi.com"
+        codes = [
+            _result(_attempt(api_client, email, "wrong-password", peer))["error_code"]
+            for peer in ("192.0.2.20", "192.0.2.21", "192.0.2.22")
+        ]
+        # Each peer failed once, below its own limit; the third filled the
+        # account budget.
+        assert codes == ["LOGIN_INVALID_CREDENTIALS"] * 2 + ["LOGIN_TOO_MANY_ATTEMPTS"]
+        fresh = _attempt(api_client, email, "testpassword123", "192.0.2.30")
+        assert _result(fresh)["error_code"] == "LOGIN_ACCOUNT_BLOCKED"
 
     def test_account_blocked_includes_block_time_remaining(self, api_client, user):
         self._seed_block(user.email)
@@ -471,6 +500,13 @@ class TestInfrastructureErrorCode:
         declared = CustomTokenObtainPairView.post._swagger_auto_schema["responses"]
         assert 503 in declared
 
+    def test_503_is_declared_in_the_refresh_contract(self):
+        from accounts.serializers.contracts import AccountsErrorResponseSerializer
+        from accounts.views.user import CustomTokenRefreshView
+
+        declared = CustomTokenRefreshView.post._swagger_auto_schema["responses"]
+        assert declared[503] is AccountsErrorResponseSerializer
+
 
 # ---------------------------------------------------------------------------
 # 7. Middleware unit tests — _json_forbidden helper + per-path routing
@@ -573,6 +609,7 @@ class TestMiddlewareIpBlockedRouting:
         ],
     )
     def test_peer_budget_applies_across_account_routes(self, path, settings):
+        settings.AUTH_TRUSTED_PROXY_CIDRS = PROXIES
         settings.AUTH_SECURITY_IP_LIMIT = 1
         middleware = self._middleware()
         assert middleware(self._request("/accounts/signup/")).status_code == 200
@@ -634,7 +671,7 @@ class TestMiddlewarePasswordResetRouting:
 
 @pytest.mark.unit
 class TestMiddlewareOssAdmission:
-    """Account routes use the shared policy independently of edition."""
+    """The OSS edition skips admission: the edition check comes first."""
 
     TEST_IP = "10.10.30.77"
 
@@ -671,11 +708,25 @@ class TestMiddlewareOssAdmission:
         resp = middleware(self._request("/api/accounts/password-reset-initiate/"))
         assert resp.status_code == 200
 
-    def test_shared_limit_applies_in_oss(self, settings):
-        settings.AUTH_SECURITY_IP_LIMIT = 1
+    def test_oss_edition_skips_admission(self, settings):
+        settings.AUTH_TRUSTED_PROXY_CIDRS = PROXIES
         middleware = self._middleware()
-        assert middleware(self._request("/accounts/signup/")).status_code == 200
-        assert middleware(self._request("/accounts/token/")).status_code == 429
+        with patch("accounts.authentication.admit") as admitted:
+            for path in ("/accounts/signup/", "/accounts/token/") * 6:
+                assert middleware(self._request(path)).status_code == 200
+        admitted.assert_not_called()
+
+    def test_edition_is_checked_before_admission(self):
+        calls = MagicMock()
+        calls.is_oss.return_value = False
+        calls.admit.return_value = HttpResponse("OK", status=200)
+        with (
+            patch("accounts.authentication.is_oss", calls.is_oss),
+            patch("accounts.authentication.admit", calls.admit),
+        ):
+            response = self._middleware()(self._request("/accounts/token/"))
+        assert response.status_code == 200
+        assert [name for name, _, _ in calls.mock_calls] == ["is_oss", "admit"]
 
 
 # ---------------------------------------------------------------------------

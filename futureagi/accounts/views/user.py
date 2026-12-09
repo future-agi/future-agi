@@ -46,7 +46,10 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UserOnboardingSerializer
 from accounts.services.auth_security_rate import (
+    account_attempt_keys,
+    account_failure_limit,
     login_attempt_keys,
+    record_account_failure,
     record_login_failure,
 )
 from accounts.services.simulate_access import restrict_simulate_to_environments
@@ -103,16 +106,12 @@ def _finish_password_step(user, remember_me):
     # Decide which credential to issue only after the password snapshot matches.
     user = lock_current_user(user)
     if user.has_2fa_enabled:
-        from django.core.exceptions import ObjectDoesNotExist
-
         from accounts.services.two_factor_challenge import create_challenge
 
-        methods = []
-        try:
-            if user.totp_device.confirmed:
-                methods.append("totp")
-        except ObjectDoesNotExist:
-            pass
+        # A user without a TOTP device reads as None: the reverse accessor's
+        # DoesNotExist is also an AttributeError.
+        device = getattr(user, "totp_device", None)
+        methods = ["totp"] if device is not None and device.confirmed else []
         if user.webauthn_credentials.exists():
             methods.append("passkey")
         methods.append("recovery")
@@ -135,13 +134,25 @@ class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
 
     def _failed_credentials(self, email, client_ip):
+        # Counted for this peer and email, and for the email from every peer,
+        # so more peers cannot add guesses on one account. An email with no
+        # account is counted the same way. A verified password clears only
+        # this peer's count; the account count lapses with its timeout.
         failures = record_login_failure(email, client_ip)
+        account_failures = record_account_failure(email)
         remaining = django_settings.MAX_LOGIN_ATTEMPTS - failures
-        if remaining <= 0:
-            _, block_key = login_attempt_keys(email, client_ip)
+        # Only this peer's count is reported: the account count includes others.
+        account_blocked = account_failures >= account_failure_limit()
+        if remaining <= 0 or account_blocked:
             timeout = django_settings.FAILED_ATTEMPTS_TIMEOUT
             expires = datetime.now().timestamp() + timeout
-            cache.set(block_key, {"blocked": True, "expiry": expires}, timeout)
+            block = {"blocked": True, "expiry": expires}
+            if remaining <= 0:
+                _, block_key = login_attempt_keys(email, client_ip)
+                cache.set(block_key, block, timeout)
+            if account_blocked:
+                _, account_block_key = account_attempt_keys(email)
+                cache.set(account_block_key, block, timeout)
             return self._gm.bad_request(
                 {
                     "error": (
@@ -178,12 +189,13 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             remember_me = validated_data.get("remember_me", False)
             client_ip = get_auth_peer(request)
 
-            # Check if user is blocked
+            # Check if user is blocked: for this peer, or for every peer
             attempts_key, block_key = login_attempt_keys(email, client_ip)
-            block_data = cache.get(block_key)
-            if block_data:
+            _, account_block_key = account_attempt_keys(email)
+            blocks = [cache.get(key) for key in (block_key, account_block_key)]
+            block_expiry = max((b.get("expiry", 0) for b in blocks if b), default=0)
+            if block_expiry:
                 current_time = datetime.now().timestamp()
-                block_expiry = block_data.get("expiry", 0)
 
                 if current_time < block_expiry:
                     minutes_left = int((block_expiry - current_time) / 60)
@@ -242,6 +254,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 )
 
             try:
+                # Starts the two-factor challenge or issues the token pair,
+                # then saves remember_me.
                 tokens = _finish_password_step(user, remember_me)
             except CredentialStateChanged:
                 return self._gm.bad_request(
@@ -251,6 +265,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     }
                 )
 
+            # Clear login attempts on successful credential validation, for a
+            # two-factor challenge and a plain sign-in alike.
             cache.delete_many([block_key, attempts_key])
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)

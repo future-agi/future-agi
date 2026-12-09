@@ -1,23 +1,29 @@
 """Admission reserves work before dispatch and refunds only that request."""
 
 import json
+import math
 import os
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Event
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from django.http import HttpResponse
 from django.test import RequestFactory
+from redis.exceptions import ConnectionError as RedisConnectionError
+from structlog.testing import capture_logs
 
 from accounts.authentication import (
     MAX_LOGIN_ATTEMPTS_PER_HOUR,
     AuthMonitoringMiddleware,
 )
-from accounts.services.auth_security_rate import record_login_failure
+from accounts.services import auth_security_rate as admission
 
 ADDRESS = "203.0.113.40"
+# A proxy range that lists none of the peers below, so each is keyed on its
+# own address and the peer budget applies.
+PROXIES = "198.51.100.0/24"
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +39,7 @@ def isolated_cache(settings):
     settings.AUTH_SECURITY_PAIR_LIMIT = 2
     settings.AUTH_SECURITY_IP_LIMIT = 3
     settings.AUTH_SECURITY_WINDOW_SECONDS = 3600
+    settings.AUTH_TRUSTED_PROXY_CIDRS = PROXIES
     with patch("accounts.authentication.is_oss", return_value=False):
         yield
 
@@ -110,28 +117,163 @@ def test_parallel_failures_get_distinct_counts():
 
     def record(_):
         start.wait(timeout=10)
-        return record_login_failure("case@example.test", ADDRESS)
+        return admission.record_login_failure("case@example.test", ADDRESS)
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         assert sorted(pool.map(record, range(8))) == list(range(1, 9))
 
 
 def test_unlisted_proxy_does_not_change_the_admission_peer(settings):
+    # Unset: the peer budget is skipped, and the peer and identity budget (two)
+    # still keys on the connection, whatever the header says.
     settings.AUTH_TRUSTED_PROXY_CIDRS = ""
-    settings.AUTH_SECURITY_IP_LIMIT = 1
     middleware = _middleware(200)
-    for forwarded, expected in [("192.0.2.1", 200), ("192.0.2.2", 429)]:
+    for forwarded, expected in [
+        ("192.0.2.1", 200),
+        ("192.0.2.2", 200),
+        ("192.0.2.3", 429),
+    ]:
         request = _post("/accounts/signup/")
         request.META["HTTP_X_FORWARDED_FOR"] = forwarded
         assert middleware(request).status_code == expected
 
 
+def test_without_listed_proxies_one_address_cannot_lock_out_other_accounts(
+    settings, monkeypatch
+):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = ""
+    monkeypatch.setattr(admission, "_PEER_BUDGET_LOGGED", Event())
+    failed = _middleware(400)
+    with capture_logs() as logs:
+        for n in range(10):
+            assert failed(_post(email=f"user{n}@example.test")).status_code == 400
+        other = failed(_post("/accounts/signup/", email="other@example.test"))
+    assert other.status_code == 400
+    skipped = [e for e in logs if e["event"] == "auth_admission_peer_budget_skipped"]
+    assert skipped == [
+        {
+            "event": "auth_admission_peer_budget_skipped",
+            "setting": "AUTH_TRUSTED_PROXY_CIDRS",
+            "reason": "setting_unset",
+            "log_level": "warning",
+        }
+    ]
+    assert ADDRESS not in str(logs)
+    assert "example.test" not in str(logs)
+
+
+def test_listed_proxies_apply_the_peer_budget():
+    failed = _middleware(400)
+    for n in range(3):
+        assert failed(_post(email=f"user{n}@example.test")).status_code == 400
+    refused = failed(_post("/accounts/signup/", email="other@example.test"))
+    assert refused.status_code == 429
+
+
 def test_local_cache_needs_explicit_single_worker_mode(settings):
     settings.TESTING = False
     settings.AUTH_SECURITY_ALLOW_LOCAL_FALLBACK = False
-    response = _middleware(200)(_post())
+    with capture_logs() as logs:
+        response = _middleware(200)(_post())
     assert response.status_code == 503
     assert response["Retry-After"] == "2"
+    unavailable = [e for e in logs if e["event"] == "auth_admission_unavailable"]
+    assert len(unavailable) == 1
+    assert unavailable[0]["error_type"] == "ValueError"
+
+
+class _ScriptRedis:
+    """Emulates the two admission scripts in Python, with dicts as sorted sets."""
+
+    def __init__(self):
+        self.sets = {}
+        self.calls = []
+        self.now = 1000.0
+        self.release_error = None
+
+    def eval(self, script, numkeys, *args):
+        keys, argv = args[:numkeys], args[numkeys:]
+        self.calls.append((script, numkeys, keys))
+        if script == admission._RELEASE:
+            if self.release_error is not None:
+                raise self.release_error
+            for key in keys:
+                self.sets.get(key, {}).pop(argv[0], None)
+            return 1
+        assert script == admission._RESERVE
+        window, member, wait = int(argv[0]), argv[1], 0
+        for key, limit in zip(keys, map(int, argv[2:]), strict=True):
+            cutoff = self.now - window
+            members = self.sets.setdefault(key, {})
+            for old in [m for m, at in members.items() if at <= cutoff]:
+                del members[old]
+            if len(members) >= limit:
+                oldest = sorted(members.values())[len(members) - limit]
+                wait = max(wait, 1, math.ceil(oldest + window - self.now))
+        if wait:
+            return wait
+        for key in keys:
+            self.sets[key][member] = self.now
+        return 0
+
+
+@pytest.fixture
+def redis_store(monkeypatch):
+    """The Redis path of admission, on a store that emulates its two scripts.
+
+    The Lua itself runs only against a real Redis, in the opt-in
+    test_parallel_requests_share_one_budget[redis].
+    """
+    store = _ScriptRedis()
+    monkeypatch.setattr(admission, "_backend", lambda: store)
+    return store
+
+
+@pytest.mark.parametrize(("proxies", "key_count"), [("", 1), (PROXIES, 2)])
+def test_redis_path_releases_the_keys_it_reserved(
+    settings, redis_store, proxies, key_count
+):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = proxies
+    assert _middleware(200)(_post()).status_code == 200
+    reserve, release = redis_store.calls
+    assert reserve[:2] == (admission._RESERVE, key_count)
+    assert release == (admission._RELEASE, key_count, reserve[2])
+    assert all(not members for members in redis_store.sets.values())
+
+
+def test_redis_path_applies_the_peer_and_pair_budgets(redis_store):
+    failed = _middleware(400)
+    assert failed(_post(email="one@example.test")).status_code == 400
+    assert failed(_post(email="one@example.test")).status_code == 400
+    assert failed(_post(email="one@example.test")).status_code == 429
+    assert failed(_post(email="two@example.test")).status_code == 400
+    assert failed(_post("/accounts/signup/")).status_code == 429
+    assert failed(_post(peer="203.0.113.41")).status_code == 400
+    redis_store.now += 3600
+    assert failed(_post("/accounts/signup/")).status_code == 400
+
+
+def test_redis_path_without_listed_proxies_keeps_only_the_pair_budget(
+    settings, redis_store
+):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = ""
+    failed = _middleware(400)
+    for n in range(10):
+        assert failed(_post(email=f"user{n}@example.test")).status_code == 400
+    assert failed(_post(email="user0@example.test")).status_code == 400
+    assert failed(_post(email="user0@example.test")).status_code == 429
+    assert {numkeys for _, numkeys, _ in redis_store.calls} == {1}
+
+
+@pytest.mark.parametrize("path", ["/accounts/token/", "/accounts/token/refresh/"])
+def test_failed_release_keeps_the_issued_response(path, redis_store):
+    redis_store.release_error = RedisConnectionError("store unavailable")
+    with capture_logs() as logs:
+        response = _middleware(200)(_post(path))
+    assert response.status_code == 200
+    failed = [e for e in logs if e["event"] == "auth_admission_release_failed"]
+    assert [e["error_type"] for e in failed] == ["ConnectionError"]
+    assert ADDRESS not in str(logs)
 
 
 def test_account_body_limit_precedes_dispatch():
