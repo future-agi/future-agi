@@ -393,7 +393,20 @@ export function StartingDataCard({
           })}
         </Stack>
       )}
-      <Collapse in={hasGrid ? !grid : showCode} timeout={timeout} unmountOnExit>
+      <Collapse
+        in={hasGrid ? !grid : showCode}
+        timeout={timeout}
+        unmountOnExit
+        // The JSON opens below the table list, often off screen: bring it up
+        // so the switch shows.
+        onEntered={(node) =>
+          node.scrollIntoView?.({
+            behavior: reduceMotion ? "auto" : "smooth",
+            block: "start",
+          })
+        }
+        sx={{ scrollMarginTop: 16 }}
+      >
         <Box
           sx={{
             borderTop: hasGrid ? "1px solid" : "none",
