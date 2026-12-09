@@ -566,6 +566,7 @@ import type {
   EvidenceImportDraftApi,
   EvidenceImportListItemApi,
   EvidenceImportMergeApi,
+  EvidenceImportRefusalApi,
   EvidenceImportRejectApi,
   EvidenceImportReviewApi,
   EvidenceImportRunEpochApi,
@@ -88920,7 +88921,7 @@ export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse200 = {
 };
 
 export type simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse409 = {
-  data: ApiErrorWithDetailsResponseApi;
+  data: EvidenceImportRefusalApi;
   status: 409;
 };
 
