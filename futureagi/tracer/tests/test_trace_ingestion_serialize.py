@@ -7,7 +7,8 @@ to null and never emit bare Infinity/NaN tokens, while leaving clean JSON
 byte-identical.
 
 Also covers span attributes sent as doubles that are not finite: conversion
-reads them as floats, and the COPY and ORM rows have null for them.
+reads them as floats, and the COPY and ORM rows have null for them. A session
+id or user id keeps the text.
 """
 
 import json
@@ -87,6 +88,15 @@ class TestSerializeJsonFieldValue:
 
 
 NONFINITE_TEXT = ["NaN", "Infinity", "-Infinity"]
+# The span attributes a session id or user id is read from.
+IDENTIFIER_KEYS = [
+    "session.id",
+    "gen_ai.conversation.id",
+    "user.id",
+    "enduser.id",
+    "langfuse.session.id",
+    "langfuse.user.id",
+]
 
 
 def _pair(key, field, raw):
@@ -96,7 +106,8 @@ def _pair(key, field, raw):
 
 class TestNonFiniteDoubleAttributes:
     """A span attribute sent as a double that is not finite arrives as the text
-    "NaN", "Infinity" or "-Infinity" and is read back as a float."""
+    "NaN", "Infinity" or "-Infinity" and is read back as a float. A session id
+    or user id keeps the text."""
 
     @pytest.mark.parametrize("field", ["double_value", "doubleValue"])
     @pytest.mark.parametrize("text", NONFINITE_TEXT)
@@ -165,13 +176,40 @@ class TestNonFiniteDoubleAttributes:
         assert _convert_attributes(pairs) == {"score": "NaN"}
         assert _convert_attributes(pairs, int_values=True) == {"score": "NaN"}
 
+    def test_the_identifier_keys_are_the_session_and_user_id_keys(self):
+        assert trace_ingestion._IDENTIFIER_KEYS == frozenset(IDENTIFIER_KEYS)
+
+    @pytest.mark.parametrize("key", IDENTIFIER_KEYS)
+    @pytest.mark.parametrize("field", ["double_value", "doubleValue"])
     @pytest.mark.parametrize("text", NONFINITE_TEXT)
-    def test_a_session_id_double_keeps_its_text(self, text):
+    def test_a_session_or_user_id_double_keeps_its_text(self, key, field, text):
+        converted = _convert_span_attributes([_pair(key, field, text)])
+
+        value = converted[key]
+        assert isinstance(value, str)
+        assert value == text
+        assert converted == {key: text}
+
+    @pytest.mark.parametrize("key", IDENTIFIER_KEYS)
+    def test_the_last_usable_entry_of_a_repeated_id_is_kept(self, key):
+        double = _pair(key, "double_value", "NaN")
+        string = _pair(key, "string_value", "user-1")
+        empty = {"key": key, "value": {}}
+
+        assert _convert_span_attributes([double, string]) == {key: "user-1"}
+        assert _convert_span_attributes([string, double]) == {key: "NaN"}
+        assert _convert_span_attributes([string, double, empty]) == {key: "NaN"}
+
+    def test_an_id_keeps_its_text_next_to_a_double_that_becomes_a_float(self):
         converted = _convert_span_attributes(
-            [_pair("session.id", "double_value", text)]
+            [
+                _pair("user.id", "double_value", "NaN"),
+                _pair("score", "double_value", "NaN"),
+            ]
         )
 
-        assert converted == {"session.id": text}
+        assert converted["user.id"] == "NaN"
+        assert math.isnan(converted["score"])
 
     @pytest.mark.parametrize("text", NONFINITE_TEXT)
     def test_a_token_count_is_not_a_number(self, text):

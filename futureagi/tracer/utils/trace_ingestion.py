@@ -43,7 +43,7 @@ from tracer.utils.otel import (
 from tracer.utils.parsers import deserialize_trace_payload
 from tracer.utils.pii_scrubber import PIIScrubError, ScrubCache, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
-from tracer.utils.semantic_conventions import get_attribute
+from tracer.utils.semantic_conventions import AttributeAliases, get_attribute
 from tracer.utils.usage_emit import emit_span_ingestion_usage
 
 logger = structlog.get_logger(__name__)
@@ -120,6 +120,29 @@ def _attribute_value(
     return raw
 
 
+# The span attributes a session id or user id is read from: the aliases of
+# ``AttributeAliases`` and the Langfuse names its adapter copies to
+# ``session.id`` and ``user.id``.
+_IDENTIFIER_KEYS = frozenset(
+    (
+        *AttributeAliases.SESSION_ID,
+        *AttributeAliases.USER_ID,
+        "langfuse.session.id",
+        "langfuse.user.id",
+    )
+)
+
+
+def _keeps_double_text(key: Any, value: dict[str, Any]) -> bool:
+    """Whether *value*, sent under *key*, keeps its text: a double that is not
+    finite ("NaN", "Infinity" or "-Infinity") in an identifier field
+    (``_IDENTIFIER_KEYS``)."""
+    if key not in _IDENTIFIER_KEYS:
+        return False
+    field = next(iter(value))
+    return field in _DOUBLE_VALUE_FIELDS and value[field] in _NONFINITE_DOUBLE_TEXT
+
+
 def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]:
     """Convert span attributes, keeping an int ``session.id`` of 0 as an int.
 
@@ -133,27 +156,30 @@ def _convert_span_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]
     "-Infinity", which ``parse_nested_json`` keeps as text, as it does for a
     string attribute with that text. Such a double comes back as a float, so
     every stored copy has null for it (``_sanitize_nonfinite_floats``), while
-    a string attribute keeps its text. A ``session.id`` double keeps the text:
-    the session is named and keyed by it, and a float NaN is not equal to
-    itself. Every other value keeps the form ``_convert_attributes`` gives it.
+    a string attribute keeps its text. An identifier field (a session id or a
+    user id, ``_IDENTIFIER_KEYS``) keeps the text: the session or end user is
+    named and keyed by it, and a float NaN is not equal to itself. Every other
+    value keeps the form ``_convert_attributes`` gives it.
     """
     converted = _convert_attributes(attributes, double_values=True)
     # The dict comprehension keeps the last usable entry for a repeated key.
+    seen: set[str] = set()
     for item in reversed(attributes or []):
-        if item.get("key") != SpanAttributes.SESSION_ID or not item.get("value"):
+        key = item.get("key")
+        if not item.get("value") or key not in _IDENTIFIER_KEYS or key in seen:
             continue
+        seen.add(key)
         value = item["value"]
         type_key = next(iter(value))
-        if type_key in _INT_VALUE_FIELDS:
+        if key == SpanAttributes.SESSION_ID and type_key in _INT_VALUE_FIELDS:
             try:
                 is_zero = int(value[type_key]) == 0
             except (TypeError, ValueError):
                 is_zero = False
             if is_zero:
                 converted[SpanAttributes.SESSION_ID] = 0
-        elif type_key in _DOUBLE_VALUE_FIELDS:
-            converted[SpanAttributes.SESSION_ID] = value[type_key]
-        break
+        elif _keeps_double_text(key, value):
+            converted[key] = value[type_key]
     return converted
 
 

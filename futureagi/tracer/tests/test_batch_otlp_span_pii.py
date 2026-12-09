@@ -599,6 +599,30 @@ def test_the_end_user_row_gets_null_for_nonfinite_doubles(organization, workspac
     assert row.metadata == {"score": None, "tier": "gold"}
 
 
+def test_a_nonfinite_double_user_id_derives_the_end_user_from_its_text(
+    organization, workspace
+):
+    """A user id sent as the double NaN keeps its text "NaN", so the end user's
+    id is the one derived from that text."""
+    project = _project(organization, workspace, redaction=False)
+    span = _batch_span(project)
+    span["attributes"].update(
+        trace_ingestion._convert_span_attributes(
+            [{"key": "user.id", "value": {"double_value": "NaN"}}]
+        )
+    )
+
+    parsed = _converted([span], organization, workspace)
+    org_id = str(organization.id)
+    ids, rows = trace_ingestion._resolve_end_user_ids(parsed, org_id)
+
+    expected = deterministic_end_user_id(project.id, org_id, "NaN", None)
+    (row,) = rows
+    assert row.user_id == "NaN"
+    assert row.end_user_id == expected
+    assert ids == {("NaN", org_id, str(project.id), None): expected}
+
+
 def test_repeated_changed_id_is_stored_and_counted_once(
     organization, workspace, send_id_batch
 ):
