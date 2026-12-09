@@ -7,8 +7,6 @@ from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, section
 from ai_tools.registry import register_tool
 
-WORKSPACE_ROLES = ("workspace_admin", "workspace_member", "workspace_viewer")
-
 
 class AddWorkspaceMemberInput(PydanticBaseModel):
     workspace_id: UUID = Field(description="UUID of the workspace to add the member to")

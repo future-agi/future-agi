@@ -3934,7 +3934,7 @@ def test_a_re_add_takes_the_level_of_the_role_given(tool_context):
     assert row.level == Level.WORKSPACE_VIEWER
 
 
-def test_adding_a_member_refuses_a_role_that_is_not_a_workspace_role(tool_context):
+def test_adding_a_member_refuses_a_role_the_platform_does_not_know(tool_context):
     from accounts.models.workspace import WorkspaceMembership
 
     workspace = _another_workspace(tool_context)
@@ -3945,7 +3945,7 @@ def test_adding_a_member_refuses_a_role_that_is_not_a_workspace_role(tool_contex
         {
             "workspace_id": str(workspace.id),
             "user_id": str(member.id),
-            "role": "Owner",
+            "role": "workspace_owner",
         },
         tool_context,
     )
