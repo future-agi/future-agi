@@ -7,8 +7,6 @@ from unittest.mock import Mock, patch, sentinel
 
 import pytest
 from asgiref.sync import ThreadSensitiveContext
-from django.db import connection
-from django.test.utils import CaptureQueriesContext
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
@@ -45,7 +43,7 @@ async def test_executor_calls_existing_django_api(user, workspace):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_key_executor_rechecks_membership_on_configured_database(
+def test_key_executor_refuses_a_revoked_membership_during_replica_lag(
     lagging_replica,  # noqa: F811
     settings,
 ):
@@ -57,30 +55,26 @@ def test_key_executor_rechecks_membership_on_configured_database(
     view = Mock(return_value=Response({"result": {"ok": True}}))
     match = SimpleNamespace(func=view, args=(), kwargs={})
     with patch("mcp_server.api_executor.resolve", return_value=match):
-        with (
-            lagging_replica.capture() as replica_reads,
-            CaptureQueriesContext(connection) as primary_reads,
-        ):
-            assert executor.execute_sync(tool, {}, context) == {"ok": True}
+        assert executor.execute_sync(tool, {}, context) == {"ok": True}
+        view.assert_called_once()
+        request = view.call_args.args[0]
+        assert request.organization == key.organization
+        assert request.workspace == key.workspace
+        view.reset_mock()
 
-        table = OrganizationMembership._meta.db_table
-        assert any(table in query["sql"] for query in replica_reads)
-        assert not any(table in query["sql"] for query in primary_reads)
-
-        lagging_replica.thaw()
-        OrganizationMembership.all_objects.using("default").filter(
+        memberships = OrganizationMembership.all_objects.filter(
             user=user, organization=key.organization
-        ).delete()
+        )
+        memberships.using("default").delete()
+        assert not memberships.using("default").exists()
+        assert memberships.using(lagging_replica.alias).exists()
         with pytest.raises(
             APIExecutionError, match="Access denied to this organization"
         ) as exc:
             executor.execute_sync(tool, {}, context)
 
     assert exc.value.status_code == 403
-    view.assert_called_once()
-    request = view.call_args.args[0]
-    assert request.organization == key.organization
-    assert request.workspace == key.workspace
+    view.assert_not_called()
 
 
 def current_context():

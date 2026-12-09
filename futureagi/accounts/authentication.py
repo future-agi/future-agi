@@ -491,7 +491,7 @@ class APIKeyAuthentication(BaseAuthentication):
     def _set_api_key_context(self, request, user, org_api_key):
         request.org_api_key = org_api_key
         self._bind_user_context(user)
-        self._set_workspace_context(request, user, require_active_membership=True)
+        self._set_workspace_context(request, user)
 
     @staticmethod
     def _bind_request_scope(request, *, organization, workspace):
@@ -501,10 +501,11 @@ class APIKeyAuthentication(BaseAuthentication):
         http_request = getattr(request, "_request", request)
         http_request._authenticated_request_scope = (organization, workspace)
 
-    def _set_workspace_context(self, request, user, *, require_active_membership=False):
+    def _set_workspace_context(self, request, user):
         """Bind the authorized scope for views, response middleware and model code."""
         from tfc.middleware.workspace_context import set_workspace_context
 
+        require_active_membership = getattr(request, "org_api_key", None) is not None
         # --- Step 1: Resolve current organization ---
         organization = self._resolve_organization(request, user)
 
@@ -746,12 +747,15 @@ class APIKeyAuthentication(BaseAuthentication):
                 )
             return workspace
 
-        # First, check if this is an API key request and get workspace from API key
-        if hasattr(request, "org_api_key") and request.org_api_key:
-            org_api_key = request.org_api_key
-            if org_api_key.workspace and org_api_key.workspace.is_active:
-                if self._user_has_workspace_access(user, org_api_key.workspace):
-                    return org_api_key.workspace
+        # A key with a workspace binding has exactly one candidate.
+        key = getattr(request, "org_api_key", None)
+        if key is not None and key.workspace_id is not None:
+            workspace = Workspace.no_workspace_objects.filter(
+                pk=key.workspace_id, organization=organization, is_active=True
+            ).first()
+            if workspace is None:
+                raise PermissionDenied("Access denied to this workspace")
+            return workspace
 
         # Check for workspace ID in header
         workspace_id = request.headers.get("X-Workspace-Id")

@@ -32,6 +32,7 @@ from mcp_server.api_executor import (
 )
 from mcp_server.generated_registry import registry
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
+from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -39,6 +40,7 @@ from tfc.middleware.workspace_context import (
     get_current_workspace,
     set_workspace_context,
 )
+from tfc.routers import primary_required
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.error_codes import get_error_message
 
@@ -86,6 +88,7 @@ class WorkspaceDenied(Exception):
     """The key has no usable workspace for this request."""
 
 
+@primary_required
 def _authenticate_and_set_context(
     api_key: str, secret_key: str, workspace_id: str | None = None
 ) -> MCPRequestContext | None:
@@ -104,7 +107,7 @@ def _authenticate_and_set_context(
         # that key must still read as expired here, not as a wrong key.
         org_api_key = (
             OrgApiKey.objects.all()
-            .select_related("organization", "workspace")
+            .select_related("organization")
             .get(api_key=api_key, secret_key=secret_key, deleted=False)
         )
     except OrgApiKey.DoesNotExist:
@@ -169,35 +172,31 @@ def _authenticate_and_set_context(
         )
         return None
 
-    workspace = org_api_key.workspace
-    if workspace is not None:
-        if workspace.organization_id != organization.id or workspace.deleted:
-            raise WorkspaceDenied
-    else:
-        workspaces = Workspace.objects.filter(organization=organization, is_active=True)
-        if not user.has_global_workspace_access(organization):
-            workspaces = workspaces.filter(
-                Q(memberships__organization_membership=membership)
-                | Q(memberships__organization_membership__isnull=True),
-                memberships__user=user,
-                memberships__is_active=True,
-                memberships__deleted=False,
-            )
-        elif not workspace_id:
-            workspaces = workspaces.filter(is_default=True)
+    target_id = org_api_key.workspace_id or workspace_id
+    workspaces = Workspace.objects.filter(organization=organization, is_active=True)
+    if membership.level_or_legacy < Level.ADMIN:
+        workspaces = workspaces.filter(
+            Q(memberships__organization_membership=membership)
+            | Q(memberships__organization_membership__isnull=True),
+            memberships__user=user,
+            memberships__is_active=True,
+            memberships__deleted=False,
+        )
+    elif not target_id:
+        workspaces = workspaces.filter(is_default=True)
 
-        if workspace_id:
-            try:
-                workspace = workspaces.filter(pk=workspace_id).first()
-            except (ValueError, ValidationError):
-                workspace = None
-        else:
-            # Prefer the default when it is accessible; otherwise use the
-            # member's first active workspace, without creating a membership.
-            workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
-        if workspace is None:
-            logger.warning("mcp_auth_workspace_denied", org=str(organization))
-            raise WorkspaceDenied
+    if target_id:
+        try:
+            workspace = workspaces.filter(pk=target_id).first()
+        except (ValueError, ValidationError):
+            workspace = None
+    else:
+        # Prefer the default when it is accessible; otherwise use the
+        # member's first active workspace, without creating a membership.
+        workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
+    if workspace is None:
+        logger.warning("mcp_auth_workspace_denied", org=str(organization))
+        raise WorkspaceDenied
 
     return _bind_context(
         MCPRequestContext(
