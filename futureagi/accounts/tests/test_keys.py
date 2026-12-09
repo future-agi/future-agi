@@ -12,8 +12,6 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from tfc.tests.sign_in import sign_in
-
 SECRET_KEYS_URL = "/accounts/key/get_secret_keys/"
 
 # Names of the rows created by the ``seeded_keys`` fixture, in ascending
@@ -43,13 +41,9 @@ def _seeded_order(response):
 
 
 @pytest.fixture
-def created_key(signed_in_client):
-    """Create a test API key and return key_id.
-
-    Minting a key needs the user's own sign-in, so this goes through the
-    signed-in session rather than ``auth_client``.
-    """
-    response = signed_in_client.post(
+def created_key(auth_client):
+    """Create a test API key and return key_id."""
+    response = auth_client.post(
         "/accounts/key/generate_secret_key/",
         {"key_name": "Fixture Test Key"},
         format="json",
@@ -131,16 +125,6 @@ def other_org_client(other_org_user):
 
 
 @pytest.fixture
-def other_org_signed_in(other_org_user):
-    """The other organization's owner, signed in.
-
-    Turning a key on needs the user's own sign-in, so the cross-organization
-    enable check uses this session instead of ``other_org_client``.
-    """
-    return sign_in(other_org_user, organization=other_org_user.organization)
-
-
-@pytest.fixture
 def member_user(user, db):
     """User with member role (not owner)."""
     from accounts.models.organization_membership import OrganizationMembership
@@ -167,9 +151,9 @@ def member_client(member_user):
 class TestGetKeysAPI:
     """Tests for /accounts/keys/ endpoint (GetKeysView)."""
 
-    def test_get_keys_authenticated(self, signed_in_client):
-        """A signed-in user can get their API keys."""
-        response = signed_in_client.get("/accounts/keys/")
+    def test_get_keys_authenticated(self, auth_client):
+        """Authenticated user can get their API keys."""
+        response = auth_client.get("/accounts/keys/")
         assert response.status_code == status.HTTP_200_OK
 
     def test_get_keys_unauthenticated(self, api_client):
@@ -208,9 +192,9 @@ class TestSecretKeyCustomActionsAPI:
             status.HTTP_403_FORBIDDEN,
         ]
 
-    def test_generate_secret_key_authenticated(self, signed_in_client):
-        """A signed-in user can generate a secret key."""
-        response = signed_in_client.post(
+    def test_generate_secret_key_authenticated(self, auth_client):
+        """Authenticated user can generate a secret key."""
+        response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Test API Key"},
             format="json",
@@ -251,27 +235,27 @@ class TestSecretKeyCustomActionsAPI:
             status.HTTP_403_FORBIDDEN,
         ]
 
-    def test_generate_secret_key_rejects_unknown_request_fields(self, signed_in_client):
+    def test_generate_secret_key_rejects_unknown_request_fields(self, auth_client):
         """Key generation accepts only the documented snake_case body."""
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Test API Key", "keyName": "legacy camel alias"},
             format="json",
         )
         _assert_unknown_field(response, "keyName")
 
-    def test_enable_key_invalid_id(self, signed_in_client):
+    def test_enable_key_invalid_id(self, auth_client):
         """Enabling nonexistent key fails."""
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/enable_key/",
             {"key_id": "00000000-0000-0000-0000-000000000000"},
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_enable_key_rejects_unknown_request_fields(self, signed_in_client):
+    def test_enable_key_rejects_unknown_request_fields(self, auth_client):
         """Enable key rejects camelCase aliases."""
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/enable_key/",
             {
                 "key_id": "00000000-0000-0000-0000-000000000000",
@@ -323,10 +307,10 @@ class TestSecretKeyCustomActionsAPI:
         )
         _assert_unknown_field(response, "keyId")
 
-    def test_full_key_lifecycle(self, signed_in_client):
+    def test_full_key_lifecycle(self, auth_client):
         """Can create, disable, enable, and delete a secret key."""
         # 1. Generate key
-        create_response = signed_in_client.post(
+        create_response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Lifecycle Test Key"},
             format="json",
@@ -336,7 +320,7 @@ class TestSecretKeyCustomActionsAPI:
         assert key_id is not None
 
         # 2. Disable key
-        disable_response = signed_in_client.post(
+        disable_response = auth_client.post(
             "/accounts/key/disable_key/",
             {"key_id": str(key_id)},
             format="json",
@@ -344,7 +328,7 @@ class TestSecretKeyCustomActionsAPI:
         assert disable_response.status_code == status.HTTP_200_OK
 
         # 3. Enable key
-        enable_response = signed_in_client.post(
+        enable_response = auth_client.post(
             "/accounts/key/enable_key/",
             {"key_id": str(key_id)},
             format="json",
@@ -352,16 +336,16 @@ class TestSecretKeyCustomActionsAPI:
         assert enable_response.status_code == status.HTTP_200_OK
 
         # 4. Delete key
-        delete_response = signed_in_client.delete(
+        delete_response = auth_client.delete(
             "/accounts/key/delete_secret_key/",
             {"key_id": str(key_id)},
             format="json",
         )
         assert delete_response.status_code == status.HTTP_200_OK
 
-    def test_get_secret_keys_masks_key_material(self, signed_in_client):
+    def test_get_secret_keys_masks_key_material(self, auth_client):
         """Secret-key list must not return raw key material after creation."""
-        create_response = signed_in_client.post(
+        create_response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Masked List Contract Key"},
             format="json",
@@ -372,7 +356,7 @@ class TestSecretKeyCustomActionsAPI:
         raw_api_key = created.get("api_key")
         raw_secret_key = created.get("secret_key")
 
-        response = signed_in_client.get(
+        response = auth_client.get(
             "/accounts/key/get_secret_keys/?search=Masked%20List%20Contract%20Key"
         )
         assert response.status_code == status.HTTP_200_OK
@@ -662,18 +646,18 @@ class TestGetSecretKeysRowContent:
 class TestGenerateSecretKeyValidation:
     """Tests for generate_secret_key validation."""
 
-    def test_generate_key_missing_name(self, signed_in_client):
+    def test_generate_key_missing_name(self, auth_client):
         """Generating key without name fails."""
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {},
             format="json",
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-    def test_generate_key_returns_masked_keys(self, signed_in_client):
+    def test_generate_key_returns_masked_keys(self, auth_client):
         """Generated key response includes masked versions."""
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Masked Key Test"},
             format="json",
@@ -683,13 +667,11 @@ class TestGenerateSecretKeyValidation:
         assert "masked_api_key" in result
         assert "masked_secret_key" in result
 
-    def test_generate_key_duplicate_name(
-        self, signed_in_client, organization, created_key
-    ):
+    def test_generate_key_duplicate_name(self, auth_client, organization, created_key):
         """Duplicate name is rejected and no second row is created."""
         from accounts.models.user import OrgApiKey
 
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Fixture Test Key"},  # Same name as created_key fixture
             format="json",
@@ -751,13 +733,13 @@ class TestIngestKeysStayOffTheKeysPage:
         assert _metadata(by_name)["total_rows"] == 0
 
     def test_generate_secret_key_refuses_an_ingest_type(
-        self, signed_in_client, organization
+        self, auth_client, organization
     ):
         from accounts.models.user import OrgApiKey
 
         before = OrgApiKey.all_objects.filter(organization=organization).count()
 
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Smuggled Ingest Key", "type": "ingest"},
             format="json",
@@ -767,10 +749,10 @@ class TestIngestKeysStayOffTheKeysPage:
         assert OrgApiKey.all_objects.filter(organization=organization).count() == before
         assert not OrgApiKey.all_objects.filter(name="Smuggled Ingest Key").exists()
 
-    def test_generate_secret_key_creates_a_user_key(self, signed_in_client, user):
+    def test_generate_secret_key_creates_a_user_key(self, auth_client, user):
         from accounts.models.user import OrgApiKey
 
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Plain User Key"},
             format="json",
@@ -789,13 +771,13 @@ class TestIngestKeysStayOffTheKeysPage:
 class TestEnableDisableKeyStates:
     """Tests for enable/disable key state transitions."""
 
-    def test_enable_already_enabled_key(self, signed_in_client, created_key):
+    def test_enable_already_enabled_key(self, auth_client, created_key):
         """Enabling an already enabled key fails and leaves it enabled."""
         from accounts.models.user import OrgApiKey
 
         assert OrgApiKey.all_objects.get(id=created_key).enabled is True
 
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/enable_key/",
             {"key_id": str(created_key)},
             format="json",
@@ -825,9 +807,9 @@ class TestEnableDisableKeyStates:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert OrgApiKey.all_objects.get(id=created_key).enabled is False
 
-    def test_enable_key_missing_key_id(self, signed_in_client):
+    def test_enable_key_missing_key_id(self, auth_client):
         """Enable key without key_id fails."""
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/enable_key/",
             {},
             format="json",
@@ -849,7 +831,7 @@ class TestEnableDisableKeyStates:
 class TestDeleteKeyPermissions:
     """Tests for delete key permissions (owner-only)."""
 
-    def test_delete_key_as_member_fails(self, mocker, member_client, signed_in_client):
+    def test_delete_key_as_member_fails(self, mocker, member_client, auth_client):
         """Member (non-owner) cannot delete keys — and the key survives.
 
         The status code alone would pass even if the view rejected the caller
@@ -858,7 +840,7 @@ class TestDeleteKeyPermissions:
         """
         from accounts.models.user import OrgApiKey
 
-        create_response = signed_in_client.post(
+        create_response = auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Key To Delete By Member"},
             format="json",
@@ -894,7 +876,7 @@ class TestCrossOrganizationSecurity:
     """Tests for cross-organization security (IDOR prevention)."""
 
     def test_cannot_enable_other_org_key(
-        self, other_org_signed_in, auth_client, created_key
+        self, other_org_client, auth_client, created_key
     ):
         """Cannot enable another org's key — and the key stays disabled.
 
@@ -909,7 +891,7 @@ class TestCrossOrganizationSecurity:
         assert disabled.status_code == status.HTTP_200_OK
         assert OrgApiKey.all_objects.get(id=created_key).enabled is False
 
-        response = other_org_signed_in.post(
+        response = other_org_client.post(
             "/accounts/key/enable_key/",
             {"key_id": str(created_key)},
             format="json",
@@ -980,18 +962,18 @@ class TestCrossOrganizationSecurity:
 class TestGetKeysViewResponse:
     """Tests for GetKeysView response format."""
 
-    def test_get_keys_response_format(self, signed_in_client):
+    def test_get_keys_response_format(self, auth_client):
         """Get keys returns expected response structure."""
-        response = signed_in_client.get("/accounts/keys/")
+        response = auth_client.get("/accounts/keys/")
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
         assert "status" in data
         assert data["status"] == "success"
         assert "data" in data
 
-    def test_get_keys_creates_system_key_if_none(self, signed_in_client):
+    def test_get_keys_creates_system_key_if_none(self, auth_client):
         """GetKeysView creates system key if none exists."""
-        response = signed_in_client.get("/accounts/keys/")
+        response = auth_client.get("/accounts/keys/")
         assert response.status_code == status.HTTP_200_OK
         # Should have created a system key
         data = response.json()
@@ -1003,9 +985,8 @@ class TestGetKeysViewResponse:
 class TestSecretKeyExpiry:
     """Optional ``expires_at`` on key creation, in the list, and at auth time."""
 
-    def _create(self, client, name, **extra):
-        # Minting a key needs the user's own sign-in: pass ``signed_in_client``.
-        return client.post(
+    def _create(self, auth_client, name, **extra):
+        return auth_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": name, **extra},
             format="json",
@@ -1016,29 +997,29 @@ class TestSecretKeyExpiry:
         assert response.status_code == status.HTTP_200_OK
         return next(row for row in _rows(response) if str(row["id"]) == str(key_id))
 
-    def test_create_without_expiry_never_expires(self, signed_in_client):
+    def test_create_without_expiry_never_expires(self, auth_client):
         from accounts.models.user import OrgApiKey
 
-        response = self._create(signed_in_client, "No Expiry Key")
+        response = self._create(auth_client, "No Expiry Key")
 
         assert response.status_code == status.HTTP_200_OK
         result = response.json()["result"]
         assert result["expires_at"] is None
         assert OrgApiKey.objects.get(id=result["key_id"]).expires_at is None
 
-    def test_create_with_null_expiry_never_expires(self, signed_in_client):
-        response = self._create(signed_in_client, "Null Expiry Key", expires_at=None)
+    def test_create_with_null_expiry_never_expires(self, auth_client):
+        response = self._create(auth_client, "Null Expiry Key", expires_at=None)
 
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["result"]["expires_at"] is None
 
-    def test_create_with_future_expiry_stores_it(self, signed_in_client):
+    def test_create_with_future_expiry_stores_it(self, auth_client):
         from accounts.models.user import OrgApiKey
 
         expires_at = (timezone.now() + timedelta(days=30)).replace(microsecond=0)
 
         response = self._create(
-            signed_in_client, "Future Expiry Key", expires_at=expires_at.isoformat()
+            auth_client, "Future Expiry Key", expires_at=expires_at.isoformat()
         )
 
         assert response.status_code == status.HTTP_200_OK
@@ -1047,21 +1028,21 @@ class TestSecretKeyExpiry:
         assert OrgApiKey.objects.get(id=result["key_id"]).expires_at == expires_at
 
     @pytest.mark.parametrize("offset", [timedelta(days=-1), timedelta(0)])
-    def test_create_rejects_expiry_not_in_future(self, signed_in_client, offset):
+    def test_create_rejects_expiry_not_in_future(self, auth_client, offset):
         from accounts.models.user import OrgApiKey
 
         expires_at = timezone.now() + offset
 
         response = self._create(
-            signed_in_client, "Past Expiry Key", expires_at=expires_at.isoformat()
+            auth_client, "Past Expiry Key", expires_at=expires_at.isoformat()
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "expires_at" in response.json()["details"]
         assert not OrgApiKey.objects.filter(name="Past Expiry Key").exists()
 
-    def test_create_rejects_unparseable_expiry(self, signed_in_client):
-        response = self._create(signed_in_client, "Bad Expiry Key", expires_at="soon")
+    def test_create_rejects_unparseable_expiry(self, auth_client):
+        response = self._create(auth_client, "Bad Expiry Key", expires_at="soon")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "expires_at" in response.json()["details"]
@@ -1132,9 +1113,7 @@ class TestSecretKeyExpiry:
         assert retry.status_code == status.HTTP_401_UNAUTHORIZED
         assert retry.json()["code"] == "api_key_expired"
 
-    def test_enable_key_refuses_an_expired_key(
-        self, signed_in_client, user, organization
-    ):
+    def test_enable_key_refuses_an_expired_key(self, auth_client, user, organization):
         from accounts.models.user import OrgApiKey
 
         key = OrgApiKey.objects.create(
@@ -1146,7 +1125,7 @@ class TestSecretKeyExpiry:
             expires_at=timezone.now() - timedelta(days=1),
         )
 
-        response = signed_in_client.post(
+        response = auth_client.post(
             "/accounts/key/enable_key/", {"key_id": str(key.id)}, format="json"
         )
 

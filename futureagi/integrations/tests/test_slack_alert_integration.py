@@ -207,9 +207,17 @@ class TestSlackIntegrationAPI:
         request.workspace = workspace
         force_authenticate(request, user=user)
 
-        response = SlackInstallView.as_view()(request)
+        # Stand in for the user's own sign-in, so the view's organization
+        # check, not the sign-in check, is what answers.
+        with (
+            patch("accounts.authentication.is_browser_session", return_value=True),
+            patch("integrations.views.slack.start_slack_install") as start_install,
+        ):
+            response = SlackInstallView.as_view()(request)
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert "Workspace write access is required." in str(response.data)
+        start_install.assert_not_called()
 
     def test_channels_do_not_fall_back_to_profile_organization(
         self, workspace, user, slack_connection

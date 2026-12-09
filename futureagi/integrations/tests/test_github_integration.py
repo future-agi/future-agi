@@ -350,7 +350,7 @@ class TestGitHubInstall:
     def test_reconnecting_the_same_github_account_updates_it_and_clears_repo_cache(
         self,
         api_client,
-        auth_client,
+        signed_in_client,
         organization,
         workspace,
         user,
@@ -365,7 +365,11 @@ class TestGitHubInstall:
         state = _state(organization, workspace, user)
 
         outcome = _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         assert outcome == "connected"
@@ -985,7 +989,7 @@ class TestSourceListing:
         assert ("delete", f"{github_app.API_URL}/app/installations/222") in github.calls
 
     def test_complete_falls_back_to_default_workspace_if_initiating_workspace_deactivated(
-        self, api_client, auth_client, organization, workspace, user, github
+        self, api_client, signed_in_client, organization, workspace, user, github
     ):
         other_workspace = Workspace.objects.create(
             name="Ephemeral workspace",
@@ -999,7 +1003,11 @@ class TestSourceListing:
         other_workspace.save(update_fields=["is_active"])
 
         outcome = _callback(
-            api_client, state, client=auth_client, code="code", installation_id="42"
+            api_client,
+            state,
+            client=signed_in_client,
+            code="code",
+            installation_id="42",
         )
 
         assert outcome == "connected"
