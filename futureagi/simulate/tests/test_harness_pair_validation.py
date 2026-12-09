@@ -1129,6 +1129,58 @@ class TestNewerChoiceWins:
 
 
 class TestRetriedMoves:
+    @pytest.mark.parametrize(
+        ("configured", "error"),
+        [
+            ("", "public_base_url_missing"),
+            ("http://platform.example", "public_base_url_invalid"),
+            ("https://platform.example/", None),
+        ],
+    )
+    def test_nudge_revalidation_checks_the_callback_url(
+        self,
+        user,
+        workspace,
+        storage,
+        settings,
+        django_capture_on_commit_callbacks,
+        configured,
+        error,
+    ):
+        environment, a1, a2 = _with_a2(user, workspace, storage, "pv-nudge-url")
+        move_agent_default(environment, a2.id, expected_default_id=a1.id, user=user)
+        first = _move_job(environment, a2)
+        # The previous check settled, but the worker stopped before retrying the move.
+        with patch.object(validation, "_finish_move"):
+            assert _end(first, state="failed", code="sandbox_disappeared") == "retry"
+
+        settings.HARNESS_PUBLIC_BASE_URL = configured
+        with (
+            patch(START_WORKFLOW) as start,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            rebuild.check_nudges(environment.id)
+
+        retry = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                environment=environment, agent_version=a2
+            )
+            .exclude(id=first.id)
+            .get()
+        )
+        if error:
+            start.assert_not_called()
+            assert retry.state == "failed"
+            assert retry.terminal_at is not None
+            assert retry.failure["code"] == error
+            assert "HARNESS_PUBLIC_BASE_URL" in retry.failure["message"]
+        else:
+            start.assert_called_once()
+            assert start.call_args.args[:2] == (
+                str(retry.id),
+                "https://platform.example",
+            )
+
     def test_an_infrastructure_ending_validates_the_move_once_more(
         self, user, workspace, storage
     ):

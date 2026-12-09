@@ -364,6 +364,46 @@ class TestWatchedSources:
 
 
 class TestPush:
+    @pytest.mark.parametrize("configured", ["", "https://platform.example/"])
+    def test_push_activation_checks_the_callback_url(
+        self,
+        user,
+        workspace,
+        storage,
+        gh,
+        scheduled,
+        settings,
+        django_capture_on_commit_callbacks,
+        configured,
+    ):
+        environment = _environment(user, workspace, "push-callback", storage)
+        gh.heads[("acme/agent", "main")] = HEAD_Y
+        assert receive_push("acme/agent", "refs/heads/main", "main") == {"created": 1}
+        [row] = _push_rows(environment)
+
+        settings.HARNESS_PUBLIC_BASE_URL = configured
+        with (
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as start,
+            patch("simulate.tasks.harness_nudges.schedule_reconcile_task"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            assert _preflight(row.agent_version).status == "passed"
+
+        job = HostedHarnessJob.no_workspace_objects.get(
+            environment=environment, agent_version=row.agent_version
+        )
+        if configured:
+            start.assert_called_once()
+            assert start.call_args.args[:2] == (str(job.id), "https://platform.example")
+        else:
+            start.assert_not_called()
+            assert job.state == "failed"
+            assert job.terminal_at is not None
+            assert job.failure["code"] == "public_base_url_missing"
+            assert "HARNESS_PUBLIC_BASE_URL" in job.failure["message"]
+
     def test_a_moved_head_makes_a_draft_that_becomes_the_default(
         self,
         user,

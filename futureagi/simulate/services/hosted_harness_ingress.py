@@ -12,7 +12,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from time import time
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 from django.conf import settings
@@ -63,19 +63,23 @@ def _raise_closed(code: str = "ingress_closed") -> None:
     )
 
 
-def _public_base_url(request) -> str:
+def _public_base_url(request=None, *, error_status: int = 500) -> str:
     value = str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/")
     if not value:
         raise HostedHarnessError(
             "public_base_url_missing",
             "HARNESS_PUBLIC_BASE_URL is required for hosted callback URLs",
-            status_code=500,
+            status_code=error_status,
         )
-    if not value.startswith("https://"):
+    try:
+        valid = value.startswith("https://") and bool(urlsplit(value).hostname)
+    except ValueError:
+        valid = False
+    if not valid:
         raise HostedHarnessError(
             "public_base_url_invalid",
             "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
-            status_code=500,
+            status_code=error_status,
         )
     del request
     return value

@@ -17,7 +17,6 @@ from datetime import timedelta
 from typing import Any, Final, Literal, NotRequired, TypedDict
 
 import structlog
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
@@ -69,6 +68,8 @@ def check_window() -> timedelta:
 CHECK_TIMED_OUT = CHECK_TIMED_OUT_CANCEL_REASON
 # The endings that are a check's verdict on the pairing; any other one is retried.
 CHECK_FAILURES = frozenset({"authoring_runtime_validation_failed"})
+# A check that never started for want of a usable callback URL; a restart fails alike.
+_CALLBACK_URL_ERRORS = frozenset({"public_base_url_missing", "public_base_url_invalid"})
 # A check that ended on our side, not the agent's: runs are not held for it.
 CHECK_UNAVAILABLE: Final = "check_unavailable"
 # What a run refused after a failed check is told, by the check's ending.
@@ -912,6 +913,7 @@ def _create_job(
 
 def _dispatch(job_id: Any) -> None:
     """Start the job's workflow; if it cannot start, the validation ends at once."""
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
@@ -919,15 +921,22 @@ def _dispatch(job_id: Any) -> None:
     try:
         start_hosted_harness_gateway_workflow(
             str(job.id),
-            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            public_base_url(),
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        failed = fail_unscheduled(job, exc.message, code=exc.code)
     except Exception:
         logger.exception("harness_pair_validation_dispatch_failed", job_id=str(job_id))
-        if fail_unscheduled(job, "the pairing's validation could not be scheduled"):
-            finish_validation(job_id)
+        failed = fail_unscheduled(
+            job, "the pairing's validation could not be scheduled"
+        )
+    else:
+        return
+    if failed:
+        finish_validation(job_id)
 
 
 def on_terminal(job: HostedHarnessJob) -> None:
@@ -1191,7 +1200,11 @@ def _after_move_validated(
             )
             result = "failed"
             again = tries < MOVE_TRIES
-    elif outcome == "retry" and move.get("restarts", 0) < MOVE_RESTARTS:
+    elif (
+        outcome == "retry"
+        and (job.failure or {}).get("code") not in _CALLBACK_URL_ERRORS
+        and move.get("restarts", 0) < MOVE_RESTARTS
+    ):
         result = _restart(environment, job, move)
     else:
         result = "pair_failed" if outcome == "failed" else "validation_retry"
