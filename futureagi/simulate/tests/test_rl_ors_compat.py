@@ -642,7 +642,7 @@ def test_flight_key_ttl_covers_leader_boot_and_fetches(
 
 
 def test_leader_flight_key_vanishes_without_cache_write_waiter_acquires_and_boots(
-    ors_lock, provider, monkeypatch
+    trainer, ors_lock, provider, monkeypatch
 ):
     _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
     playable = rl_sessions.Playable.of(ors_lock)
@@ -667,9 +667,9 @@ def test_leader_flight_key_vanishes_without_cache_write_waiter_acquires_and_boot
 
     monkeypatch.setattr(rl_sessions, "open_session", spy_open)
 
-    status, body, _ct = rl_sessions.discover_tools(None, playable, "ors")
-    assert status == 200
-    assert json.loads(body)["tools"]
+    resp = trainer.get(f"{BASE}/{ENV}/tools")
+    assert resp.status_code == 200
+    assert resp.json()["tools"]
     assert len(boots) == 1
     assert rl_sessions._cache_get(flight_key) is None
 
