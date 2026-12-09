@@ -11,7 +11,10 @@ import structlog
 from django.db import close_old_connections, transaction
 
 from tfc.temporal import temporal_activity
-from tracer.services.clickhouse.v2.span_reader import UnscopedSpanReadError
+from tracer.services.clickhouse.v2.span_reader import (
+    ConflictingSpanOwnerError,
+    UnscopedSpanReadError,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -235,7 +238,7 @@ def _export_span_rows(
 
 
 def _child_tree_spans_by_trace_ids(
-    reader, trace_ids, project_id=None, project_ids=None
+    reader, trace_ids, project_id=None, project_ids=None, owner_org_id=None
 ):
     if not trace_ids:
         return {}
@@ -245,9 +248,10 @@ def _child_tree_spans_by_trace_ids(
             [str(trace_id) for trace_id in trace_ids],
             project_id=str(project_id) if project_id else None,
             project_ids=project_ids,
+            owner_org_id=str(owner_org_id) if owner_org_id else None,
         )
-    except UnscopedSpanReadError:
-        raise  # a missing scope fails every half too: never bisect it
+    except (UnscopedSpanReadError, ConflictingSpanOwnerError):
+        raise  # a missing scope or another owner's span fails every half too
     except Exception:
         if len(trace_ids) == 1:
             raise
@@ -257,12 +261,14 @@ def _child_tree_spans_by_trace_ids(
             trace_ids[:midpoint],
             project_id=project_id,
             project_ids=project_ids,
+            owner_org_id=owner_org_id,
         )
         right = _child_tree_spans_by_trace_ids(
             reader,
             trace_ids[midpoint:],
             project_id=project_id,
             project_ids=project_ids,
+            owner_org_id=owner_org_id,
         )
         left.update(right)
         return left
@@ -298,6 +304,8 @@ def _serialize_span_trees_batch(
 
     The trace reads are pinned to ``project_id``, or to ``org_id``'s projects
     for an org-wide export: the same trace id can exist in another tenant.
+    With ``org_id``, a span of those traces tagged with another organization
+    fails the read (``ConflictingSpanOwnerError``); a NULL tag is accepted.
     """
     from tracer.services.clickhouse.v2 import get_reader
 
@@ -326,6 +334,7 @@ def _serialize_span_trees_batch(
                     trace_chunk,
                     project_id=project_id,
                     project_ids=scope_project_ids,
+                    owner_org_id=org_id,
                 )
             )
 
@@ -383,6 +392,109 @@ def _serialize_cell_value(value):
     return str(value)
 
 
+def _canonical_trace_id(value):
+    """``value`` as the canonical UUID text Postgres stores for a trace id, or
+    None when it is not a UUID (a row with such a trace gets no metrics)."""
+    if value in (None, ""):
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _row_metric_pairs(observation_spans):
+    """``{span_id: (trace_id, span_id)}``: the owner a metric record must name
+    to be copied to that row. A row whose trace id is not a UUID is left out."""
+    pairs: dict = {}
+    for observation_span in observation_spans:
+        span_id = str(observation_span["id"])
+        trace_id = _canonical_trace_id(observation_span.get("trace_id"))
+        if trace_id:
+            pairs[span_id] = (trace_id, span_id)
+    return pairs
+
+
+def _eval_score(log):
+    if log.output_float is not None:
+        return log.output_float
+    if log.output_bool is not None:
+        return log.output_bool
+    if log.output_str:
+        return log.output_str
+    return log.output_str_list
+
+
+def _eval_metrics_by_pair(pairs, project_id, org_id):
+    """``{(trace_id, span_id): {eval key: result}}`` for the exported rows.
+
+    A result is copied only when its recorded owner is the exported row: the
+    row's span and canonical trace, under an eval config of the export's
+    project in the export's organization. A result with no eval config, or one
+    recorded on another trace, project or organization that reuses the span
+    id, is left out.
+    """
+    from tracer.models.observation_span import EvalLogger
+
+    by_pair: dict = {}
+    if not pairs:
+        return by_pair
+    # Primary: the copy is permanent, and a result the user sees (from
+    # ClickHouse) may not have reached a lagging replica yet.
+    logs = (
+        EvalLogger.objects.using("default")
+        .filter(
+            observation_span_id__in={span_id for _trace_id, span_id in pairs},
+            trace_id__in={trace_id for trace_id, _span_id in pairs},
+            custom_eval_config__project_id=project_id,
+            custom_eval_config__project__organization_id=org_id,
+        )
+        .order_by("created_at")
+    )
+    for log in logs:  # ascending, so the most recent wins per key
+        pair = (str(log.trace_id), str(log.observation_span_id))
+        if pair not in pairs:
+            continue
+        key = log.eval_type_id or str(log.id)
+        by_pair.setdefault(pair, {})[key] = {
+            "score": _eval_score(log),
+            "explanation": log.results_explanation,
+            "error": log.error,
+            "error_message": log.error_message if log.error else None,
+        }
+    return by_pair
+
+
+def _annotation_metrics_by_pair(pairs, project_id, org_id):
+    """``{(trace_id, span_id): {label name: value}}`` for the exported rows.
+
+    A score is copied only when it records the exported row as its owner: the
+    export's organization and project, and the row's canonical trace and span.
+    A score with no trace or project recorded is left out.
+    """
+    from model_hub.models.score import Score
+
+    by_pair: dict = {}
+    if not pairs:
+        return by_pair
+    scores = (
+        Score.objects.filter(
+            organization_id=org_id,
+            tracer_project_id=project_id,
+            trace_id__in={trace_id for trace_id, _span_id in pairs},
+            observation_span_id__in={span_id for _trace_id, span_id in pairs},
+            deleted=False,
+        )
+        .select_related("label")
+        .order_by("created_at")
+    )
+    for score in scores:  # ascending, so the most recent wins per label
+        pair = (str(score.trace_id), str(score.observation_span_id))
+        if pair in pairs:
+            by_pair.setdefault(pair, {})[score.label.name] = score.value
+    return by_pair
+
+
 @temporal_activity(
     max_retries=3,
     time_limit=1800,
@@ -394,6 +506,7 @@ def process_spans_chunk_task(
     column_span_mapping_data,
     project_id=None,
     org_id=None,
+    scope=None,
 ):
     """
     Process a chunk of observation spans and create rows + cells.
@@ -408,20 +521,46 @@ def process_spans_chunk_task(
             - column_id: UUID of the column
             - span_field: Field name on ObservationSpan
             - column_name: Column name (fallback if span_field not provided)
+        project_id: The source project the request verified
+        org_id: The organization the request verified
+        scope: The request's authorized scope (``export_scope`` in
+            ``tracer.services.dataset_export_scope``). It is checked before
+            any read and again, with the dataset and project rows locked,
+            before the write. A payload without a valid scope writes nothing.
 
     Returns:
         Dict with rows_created and cells_created counts
     """
     from model_hub.models.develop_dataset import Cell, Row
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.dataset_export_scope import verify_export_scope
 
     try:
         close_old_connections()
+
+        # Nothing is read unless the request's scope still holds.
+        verify_export_scope(
+            scope, dataset_id=dataset_id, project_id=project_id, org_id=org_id
+        )
+
+        # Check if any mapping needs virtual eval/annotation fields
+        needs_eval_metrics = any(
+            (m.get("span_field") or m.get("column_name")) == "eval_metrics"
+            for m in column_span_mapping_data
+        )
+        needs_annotation_metrics = any(
+            (m.get("span_field") or m.get("column_name")) == "annotation_metrics"
+            for m in column_span_mapping_data
+        )
+        needs_metrics = needs_eval_metrics or needs_annotation_metrics
 
         # Span data comes from ClickHouse. Fetch only columns that are mapped to
         # dataset cells; hydrating full CHSpan rows reads fat payload columns
         # and can exceed CH memory limits on large exports.
         mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
+        if needs_metrics:
+            # A metric is matched to the trace of the row it is copied to.
+            mapped_span_fields.add("trace_id")
         with get_reader() as reader:
             by_id = {}
             for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
@@ -472,16 +611,6 @@ def process_spans_chunk_task(
             for m in column_span_mapping_data
         )
 
-        # Check if any mapping needs virtual eval/annotation fields
-        needs_eval_metrics = any(
-            (m.get("span_field") or m.get("column_name")) == "eval_metrics"
-            for m in column_span_mapping_data
-        )
-        needs_annotation_metrics = any(
-            (m.get("span_field") or m.get("column_name")) == "annotation_metrics"
-            for m in column_span_mapping_data
-        )
-
         # Pre-fetch child span trees if needed (batch to avoid N+1 CH queries)
         child_spans_cache = {}
         if needs_child_spans:
@@ -489,52 +618,21 @@ def process_spans_chunk_task(
                 span_ids, project_id=project_id, org_id=org_id
             )
 
-        # Pre-fetch eval metrics (EvalLogger) if needed — single bulk query, no N+1
-        from collections import defaultdict
-
-        eval_metrics_cache = defaultdict(dict)
+        # Pre-fetch eval (EvalLogger) and annotation (Score) metrics if needed,
+        # one bulk query each (no N+1). A row gets only the records of its own
+        # trace and span in the export's project and organization.
+        row_pairs: dict = {}
+        if needs_metrics:
+            row_pairs = _row_metric_pairs(observation_spans)
+        pairs = set(row_pairs.values())
+        eval_metrics_cache: dict = {}
         if needs_eval_metrics:
-            from tracer.models.observation_span import EvalLogger
-
-            # Primary: the copy is permanent, and a result the user sees (from
-            # ClickHouse) may not have reached a lagging replica yet.
-            for log in (
-                EvalLogger.objects.using("default")
-                .filter(observation_span_id__in=span_ids)
-                .order_by("created_at")
-            ):  # ascending → most recent wins per key
-                key = log.eval_type_id or str(log.id)
-                if log.output_float is not None:
-                    score = log.output_float
-                elif log.output_bool is not None:
-                    score = log.output_bool
-                elif log.output_str:
-                    score = log.output_str
-                else:
-                    score = log.output_str_list
-                eval_metrics_cache[log.observation_span_id][key] = {
-                    "score": score,
-                    "explanation": log.results_explanation,
-                    "error": log.error,
-                    "error_message": log.error_message if log.error else None,
-                }
-
-        # Pre-fetch annotation metrics (Score) if needed — single bulk query, no N+1
-        annotation_metrics_cache = defaultdict(dict)
+            eval_metrics_cache = _eval_metrics_by_pair(pairs, project_id, org_id)
+        annotation_metrics_cache: dict = {}
         if needs_annotation_metrics:
-            from model_hub.models.score import Score
-
-            for score in (
-                Score.objects.filter(
-                    observation_span_id__in=span_ids,
-                    deleted=False,
-                )
-                .select_related("label")
-                .order_by("created_at")
-            ):  # ascending → most recent wins per label
-                annotation_metrics_cache[score.observation_span_id][
-                    score.label.name
-                ] = score.value
+            annotation_metrics_cache = _annotation_metrics_by_pair(
+                pairs, project_id, org_id
+            )
 
         # Create all Row objects for this chunk (in memory - no DB operation)
         for i, observation_span in enumerate(observation_spans):
@@ -544,6 +642,16 @@ def process_spans_chunk_task(
         # Create all Rows and Cells in a single transaction for atomicity
         # If either fails, both roll back - prevents orphaned rows without cells
         with transaction.atomic():
+            # The scope is checked again with the dataset and then the project
+            # row locked, so neither can leave it before these rows commit.
+            verify_export_scope(
+                scope,
+                dataset_id=dataset_id,
+                project_id=project_id,
+                org_id=org_id,
+                lock=True,
+            )
+
             # Bulk create rows (DB operation)
             created_rows = Row.objects.bulk_create(rows_to_create)
 
@@ -558,15 +666,14 @@ def process_spans_chunk_task(
                     field_name = span_field or column_name
 
                     observation_span_id = str(observation_span["id"])
+                    metric_pair = row_pairs.get(observation_span_id)
                     if field_name == "child_spans":
                         # Virtual field: recursively collected child span data
                         value = child_spans_cache.get(observation_span_id, [])
                     elif field_name == "eval_metrics":
-                        value = dict(eval_metrics_cache.get(observation_span_id, {}))
+                        value = dict(eval_metrics_cache.get(metric_pair, {}))
                     elif field_name == "annotation_metrics":
-                        value = dict(
-                            annotation_metrics_cache.get(observation_span_id, {})
-                        )
+                        value = dict(annotation_metrics_cache.get(metric_pair, {}))
                     else:
                         value = _export_span_field_value(observation_span, field_name)
 

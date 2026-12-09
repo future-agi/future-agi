@@ -1,0 +1,187 @@
+"""The scope an Observe span export to a dataset carries from the request to
+the worker, and the worker's re-check of it.
+
+The request authorizes one organization and either one workspace or, for an
+organization Admin or Owner who resolved no workspace, every workspace of the
+organization. The worker writes rows only while that still holds: the actor
+may still write there, and the dataset and the source project are still in
+the organization and inside the workspace rule the request applied.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, NamedTuple
+
+from django.db.models import Q
+from temporalio.exceptions import ApplicationError
+
+from accounts.models import Organization, User
+from accounts.models.workspace import Workspace
+from model_hub.models.develop_dataset import Dataset
+from tfc.routers import force_primary
+from tracer.models.project import Project
+
+SCOPE_VERSION = 1
+DENIED_ERROR_TYPE = "DatasetExportDenied"
+
+
+class _Scope(NamedTuple):
+    organization_id: uuid.UUID
+    workspace_id: uuid.UUID | None
+    user_id: uuid.UUID
+
+
+def workspace_scope_q(field_name: str, workspace: Any, organization: Any) -> Q:
+    """Rows of ``workspace`` through ``field_name``; no filter without one.
+
+    A default workspace also sees the organization's other default workspaces
+    and rows with no workspace.
+    """
+    if not workspace:
+        return Q()
+
+    if getattr(workspace, "is_default", False):
+        return (
+            Q(**{field_name: workspace})
+            | Q(
+                **{
+                    f"{field_name}__is_default": True,
+                    f"{field_name}__organization": organization,
+                }
+            )
+            | Q(**{f"{field_name}__isnull": True})
+        )
+
+    return Q(**{field_name: workspace})
+
+
+def export_scope(organization: Any, workspace: Any, user: Any) -> dict[str, Any]:
+    """The scope an export is dispatched with: the request's workspace, or the
+    whole organization when the request resolved none (the caller has already
+    checked that the actor holds the Admin or Owner grant)."""
+    return {
+        "v": SCOPE_VERSION,
+        "organization_id": str(organization.id),
+        "workspace_id": str(workspace.id) if workspace is not None else None,
+        "org_wide": workspace is None,
+        "user_id": str(user.id),
+    }
+
+
+def _denied(reason: str) -> ApplicationError:
+    # Not retried: a refusal gives the same answer on every attempt.
+    return ApplicationError(
+        f"Dataset export refused: {reason}",
+        {"reason": reason},
+        type=DENIED_ERROR_TYPE,
+        non_retryable=True,
+    )
+
+
+def _as_uuid(value: Any) -> uuid.UUID | None:
+    if value is None:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _parse_scope(scope: Any, org_id: Any) -> _Scope | None:
+    """The ids of a well-formed scope that names the payload's organization."""
+    if not isinstance(scope, dict) or scope.get("v") != SCOPE_VERSION:
+        return None
+    organization_id = _as_uuid(scope.get("organization_id"))
+    user_id = _as_uuid(scope.get("user_id"))
+    raw_workspace_id = scope.get("workspace_id")
+    workspace_id = _as_uuid(raw_workspace_id)
+    org_wide = scope.get("org_wide")
+    if organization_id is None or user_id is None or not isinstance(org_wide, bool):
+        return None
+    if organization_id != _as_uuid(org_id):
+        return None
+    # Exactly one of: a workspace, or the organization-wide grant.
+    if org_wide:
+        if raw_workspace_id is not None:
+            return None
+    elif workspace_id is None:
+        return None
+    return _Scope(organization_id, workspace_id, user_id)
+
+
+def _actor_holds_scope(
+    user_id: uuid.UUID, organization: Organization, workspace: Workspace | None
+) -> bool:
+    user = User.objects.using("default").filter(pk=user_id, is_active=True).first()
+    if user is None:
+        return False
+    if workspace is None:
+        return bool(user.has_global_workspace_access(organization))
+    return bool(user.can_write_to_workspace(workspace))
+
+
+def _lock_dataset_then_project(dataset_id: Any, project_id: Any) -> None:
+    # Every chunk locks in this order: the dataset first, then the project.
+    datasets = Dataset.no_workspace_objects.using("default")
+    projects = Project.no_workspace_objects.using("default")
+    list(datasets.select_for_update(no_key=True).filter(pk=dataset_id).values("pk"))
+    list(projects.select_for_update(no_key=True).filter(pk=project_id).values("pk"))
+
+
+def verify_export_scope(
+    scope: Any,
+    *,
+    dataset_id: Any,
+    project_id: Any,
+    org_id: Any,
+    lock: bool = False,
+) -> None:
+    """Raise a non-retryable ``ApplicationError`` (type ``DatasetExportDenied``)
+    unless the export may still write.
+
+    Read from the primary database: the scope is well formed and names the
+    payload's organization; the actor is an active user who can still write to
+    the scope's workspace, or still holds the Admin or Owner grant for an
+    organization-wide scope; the dataset and the source project are live in
+    the organization and inside the scope's workspace rule. A payload with no
+    scope is refused: no scope is derived from the dataset in its place.
+
+    With ``lock`` (inside the caller's transaction) the dataset row and then
+    the project row are locked FOR NO KEY UPDATE before the check, so neither
+    can leave the scope before the caller's writes commit.
+    """
+    parsed = _parse_scope(scope, org_id)
+    if parsed is None:
+        raise _denied("missing_or_malformed_scope")
+    if _as_uuid(dataset_id) is None or _as_uuid(project_id) is None:
+        raise _denied("missing_target")
+    organization_id, workspace_id, user_id = parsed
+
+    if lock:
+        _lock_dataset_then_project(dataset_id, project_id)
+
+    with force_primary():
+        organizations = Organization.objects.using("default")
+        organization = organizations.filter(pk=organization_id).first()
+        if organization is None:
+            raise _denied("organization_not_found")
+
+        in_org = {"organization_id": organization_id}
+        workspace: Workspace | None = None
+        if workspace_id is not None:
+            workspaces = Workspace.objects.using("default").filter(is_active=True)
+            workspace = workspaces.filter(pk=workspace_id, **in_org).first()
+            if workspace is None:
+                raise _denied("workspace_not_found")
+
+        if not _actor_holds_scope(user_id, organization, workspace):
+            raise _denied("actor_not_allowed")
+
+        rule = workspace_scope_q("workspace", workspace, organization)
+        datasets = Dataset.no_workspace_objects.using("default")
+        if not datasets.filter(rule, pk=dataset_id, **in_org).exists():
+            raise _denied("dataset_out_of_scope")
+        projects = Project.no_workspace_objects.using("default")
+        if not projects.filter(rule, pk=project_id, **in_org).exists():
+            raise _denied("project_out_of_scope")

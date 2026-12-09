@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
@@ -6,22 +7,33 @@ import pytest
 from django.utils import timezone
 from redis.exceptions import RedisError
 from rest_framework import status
+from rest_framework.views import APIView
+from temporalio.exceptions import ApplicationError
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import (
+    AnnotationTypeChoices,
     DatasetSourceChoices,
     DataTypeChoices,
     ModelTypes,
+    QueueItemSourceType,
     SourceChoices,
 )
+from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.score import Score
 from model_hub.utils.dataset_limit import DatasetLimitCheck, DatasetLimitOutcome
 from tfc.constants.api_calls import APICallTypeChoices
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.error_codes import get_error_message
-from tracer.models.observation_span import ObservationSpan
+from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 
@@ -1311,12 +1323,16 @@ class TestAddToExistingDatasetAPI:
 class TestProcessSpansChunkTask:
     def test_processes_export_cells_from_clickhouse_seed(
         self,
+        organization,
+        workspace,
+        user,
         dataset,
         dataset_columns,
         observe_spans,
         ch_seed,
     ):
         from model_hub.models.develop_dataset import Cell, Row
+        from tracer.services.dataset_export_scope import export_scope
         from tracer.tasks.dataset import process_spans_chunk_task
 
         span = observe_spans[0]
@@ -1340,6 +1356,7 @@ class TestProcessSpansChunkTask:
             column_span_mapping_data,
             str(span.project_id),
             str(span.project.organization_id),
+            export_scope(organization, workspace, user),
         )
 
         assert result == {"rows_created": 1, "cells_created": 2}
@@ -1406,6 +1423,15 @@ def _dispatched_span_ids(mock_task):
     return [
         span_id for call in mock_task.delay.call_args_list for span_id in call.args[0]
     ]
+
+
+def _run_dispatched(dispatched_calls):
+    """Run each dispatched chunk as the worker receives it: serialized, so
+    every id arrives as a string."""
+    from tracer.tasks.dataset import process_spans_chunk_task
+
+    for args in dispatched_calls:
+        process_spans_chunk_task.run_sync(*json.loads(json.dumps(args, default=str)))
 
 
 def _grid_iso(value):
@@ -1960,7 +1986,6 @@ class TestFilteredSelectAllInsertedRows:
         grid's 7-day window: exactly 4 Rows land (the whole-project path
         would insert 7)."""
         from model_hub.models.develop_dataset import Row
-        from tracer.tasks.dataset import process_spans_chunk_task
 
         mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
         traces = _seed_ch_traces(ch_seed, observe_project, 6, child_on_first=True)
@@ -1990,12 +2015,529 @@ class TestFilteredSelectAllInsertedRows:
             assert response.status_code == status.HTTP_200_OK, response.json()
             dispatched_calls = [call.args for call in mock_task.delay.call_args_list]
 
-        # Run the dispatched chunks the way the worker receives them
-        # (serialized, so the project and org ids arrive as strings).
-        for span_ids, dataset_id, mapping, project_id, org_id in dispatched_calls:
-            process_spans_chunk_task.run_sync(
-                span_ids, dataset_id, mapping, str(project_id), str(org_id)
-            )
+        _run_dispatched(dispatched_calls)
 
         dataset_id = get_result(response)["dataset_id"]
         assert Row.objects.filter(dataset_id=dataset_id, deleted=False).count() == 4
+
+
+# ---------------------------------------------------------------------------
+# The export worker copies only the records the exported row owns, and writes
+# only while the scope the request authorized still holds.
+# ---------------------------------------------------------------------------
+
+NEW_DATASET_URL = "/tracer/dataset/add_to_new_dataset/"
+EXISTING_DATASET_URL = "/tracer/dataset/add_to_existing_dataset/"
+EXPORT_DENIED = "DatasetExportDenied"
+INPUT_COLUMN = [{"col_name": "input", "span_field": "input", "data_type": "text"}]
+CHILD_COLUMN = [
+    {"col_name": "children", "span_field": "child_spans", "data_type": "text"},
+]
+METRIC_COLUMNS = [
+    {"col_name": "evals", "span_field": "eval_metrics", "data_type": "text"},
+    {"col_name": "labels", "span_field": "annotation_metrics", "data_type": "text"},
+]
+
+
+def _export_body(project, columns, **selection):
+    return {
+        "new_dataset_name": f"Export {uuid.uuid4().hex[:8]}",
+        "project": str(project.id),
+        "mapping_config": columns,
+        **selection,
+    }
+
+
+def _dispatch_export(client, payload, url=NEW_DATASET_URL):
+    """POST an export through the view. Returns the response and the chunk
+    payloads the view dispatched; the worker does not run."""
+    with (
+        patch("tracer.views.dataset.process_spans_chunk_task") as mock_task,
+        patch(
+            "tracer.views.dataset.check_if_dataset_creation_is_allowed",
+            return_value=DATASET_LIMIT_ALLOWED,
+        ),
+    ):
+        mock_task.delay.return_value = None
+        response = client.post(url, payload, format="json")
+    return response, [call.args for call in mock_task.delay.call_args_list]
+
+
+def _cell_values(dataset_id):
+    """``{column name: stored value}`` for every cell of the dataset."""
+    from model_hub.models.develop_dataset import Cell
+
+    return {
+        cell.column.name: cell.value
+        for cell in Cell.objects.filter(dataset_id=dataset_id).select_related("column")
+    }
+
+
+def _row_count(dataset_id):
+    from model_hub.models.develop_dataset import Row
+
+    return Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
+
+
+def _observe_project(organization, workspace):
+    return Project.no_workspace_objects.create(
+        name=f"Observe Project {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+
+
+def _eval_config(project, eval_template):
+    return CustomEvalConfig.objects.create(
+        name=f"Groundedness {uuid.uuid4().hex[:8]}",
+        project=project,
+        eval_template=eval_template,
+        config={},
+        mapping={},
+        filters={},
+    )
+
+
+def _eval_result(config, trace_id, span_id, score, eval_type_id="groundedness"):
+    return EvalLogger.objects.create(
+        trace_id=trace_id,
+        observation_span_id=span_id,
+        custom_eval_config=config,
+        eval_type_id=eval_type_id,
+        output_float=score,
+    )
+
+
+def _eval_cell(score):
+    return {"score": score, "explanation": {}, "error": False, "error_message": None}
+
+
+def _star_label(project, name="quality"):
+    return AnnotationsLabels.objects.create(
+        name=name,
+        type=AnnotationTypeChoices.STAR.value,
+        settings={"no_of_stars": 5},
+        organization=project.organization,
+        workspace=project.workspace,
+        project=project,
+    )
+
+
+def _span_score(label, trace_id, span_id, value, *, project_id, annotator=None):
+    return Score.no_workspace_objects.create(
+        source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+        observation_span_id=span_id,
+        trace_id=trace_id,
+        label=label,
+        value=value,
+        annotator=annotator,
+        organization=label.organization,
+        workspace=label.workspace,
+        tracer_project_id=project_id,
+    )
+
+
+def _seed_trace_with_children(ch_seed, project, child_org_ids):
+    """Seed one root and one child per organization tag in ``child_org_ids``
+    (None seeds a child with no tag). Returns the trace id and child ids."""
+    trace_id = str(uuid.uuid4())
+    root_id = f"ch_root_{uuid.uuid4().hex[:12]}"
+    rows = [ch_only_span_row(project, trace_id, root_id)]
+    child_ids = []
+    for org_id in child_org_ids:
+        child_id = f"ch_child_{uuid.uuid4().hex[:12]}"
+        child = ch_only_span_row(project, trace_id, child_id, parent_span_id=root_id)
+        child["org_id"] = org_id
+        rows.append(child)
+        child_ids.append(child_id)
+    ch_seed(rows)
+    return trace_id, child_ids
+
+
+def _organization_member(organization):
+    """A Member of ``organization``, without the grant over every workspace."""
+    member = User.objects.create_user(
+        email=f"member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    return member
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+class TestExportCopiesOnlyTheRowsOwnMetrics:
+    def test_records_of_another_organization_on_the_same_ids_are_left_out(
+        self,
+        auth_client,
+        user,
+        observe_project,
+        eval_template,
+        other_organization,
+        other_user,
+        ch_seed,
+    ):
+        """Another organization records an eval result and a score on the same
+        trace and span ids, after the source's own. Only the source's own
+        records are copied into the row's cells."""
+        trace_id = str(uuid.uuid4())
+        span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
+        ch_seed([ch_only_span_row(observe_project, trace_id, span_id)])
+        own_config = _eval_config(observe_project, eval_template)
+        _eval_result(own_config, trace_id, span_id, 1.0)
+        _span_score(
+            _star_label(observe_project),
+            trace_id,
+            span_id,
+            {"rating": 5},
+            project_id=observe_project.id,
+            annotator=user,
+        )
+        foreign_workspace = Workspace.objects.create(
+            name=f"Foreign Workspace {uuid.uuid4().hex[:8]}",
+            organization=other_organization,
+            is_default=False,
+            is_active=True,
+            created_by=other_user,
+        )
+        foreign_project = _observe_project(other_organization, foreign_workspace)
+        foreign_config = _eval_config(foreign_project, eval_template)
+        _eval_result(foreign_config, trace_id, span_id, 0.0)
+        _span_score(
+            _star_label(foreign_project),
+            trace_id,
+            span_id,
+            {"rating": 1},
+            project_id=foreign_project.id,
+        )
+
+        payload = _export_body(observe_project, METRIC_COLUMNS, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        _run_dispatched(dispatched)
+
+        cells = _cell_values(get_result(response)["dataset_id"])
+        assert json.loads(cells["evals"]) == {"groundedness": _eval_cell(1.0)}
+        assert json.loads(cells["labels"]) == {"quality": {"rating": 5}}
+
+    def test_records_of_another_trace_or_project_on_the_same_span_are_left_out(
+        self,
+        auth_client,
+        user,
+        organization,
+        workspace,
+        observe_project,
+        eval_template,
+        ch_seed,
+    ):
+        """A time-filtered select-all exports a root span whose id another trace
+        of the project and a sibling project also hold. Their later records, a
+        result with no eval config and a score with no project are left out."""
+        trace_id, span_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        other_trace_id = str(uuid.uuid4())
+        sibling = _observe_project(organization, workspace)
+        config = _eval_config(observe_project, eval_template)
+        label = _star_label(observe_project)
+        _eval_result(config, trace_id, span_id, 1.0)
+        _span_score(
+            label,
+            trace_id,
+            span_id,
+            {"rating": 5},
+            project_id=observe_project.id,
+            annotator=user,
+        )
+        # Recorded later, so each would replace the row's own value.
+        _eval_result(config, other_trace_id, span_id, 0.0)
+        _span_score(
+            label,
+            other_trace_id,
+            span_id,
+            {"rating": 1},
+            project_id=observe_project.id,
+        )
+        _eval_result(_eval_config(sibling, eval_template), trace_id, span_id, 0.0)
+        _span_score(
+            _star_label(sibling),
+            trace_id,
+            span_id,
+            {"rating": 1},
+            project_id=sibling.id,
+        )
+        # No owner evidence: a result with no eval config, a score with no project.
+        _eval_result(None, trace_id, span_id, 0.5, eval_type_id="legacy_check")
+        _span_score(
+            _star_label(observe_project, name="legacy"),
+            trace_id,
+            span_id,
+            {"rating": 3},
+            project_id=None,
+        )
+
+        payload = _export_body(
+            observe_project,
+            METRIC_COLUMNS,
+            select_all=True,
+            trace_ids=[],
+            filters=[_recent_window_filter()],
+        )
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        _run_dispatched(dispatched)
+
+        cells = _cell_values(get_result(response)["dataset_id"])
+        assert json.loads(cells["evals"]) == {"groundedness": _eval_cell(1.0)}
+        assert json.loads(cells["labels"]) == {"quality": {"rating": 5}}
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+class TestExportChildSpansBelongToTheSourceOrganization:
+    def test_a_child_tagged_with_another_organization_fails_the_chunk(
+        self, auth_client, observe_project, other_organization, ch_seed
+    ):
+        """Children with no organization tag or the source's own are copied. A
+        child tagged with another organization fails the chunk: no row is
+        written for it."""
+        from tracer.services.clickhouse.v2.span_reader import ConflictingSpanOwnerError
+
+        own_org_id = str(observe_project.organization_id)
+        kept_trace, kept_children = _seed_trace_with_children(
+            ch_seed, observe_project, [None, own_org_id]
+        )
+        bad_trace, _ = _seed_trace_with_children(
+            ch_seed, observe_project, [str(other_organization.id)]
+        )
+
+        payload = _export_body(observe_project, CHILD_COLUMN, trace_ids=[kept_trace])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        _run_dispatched(dispatched)
+        cells = _cell_values(get_result(response)["dataset_id"])
+        copied = json.loads(cells["children"])
+        assert {child["id"] for child in copied} == set(kept_children)
+
+        payload = _export_body(observe_project, CHILD_COLUMN, trace_ids=[bad_trace])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        with pytest.raises(ConflictingSpanOwnerError):
+            _run_dispatched(dispatched)
+        assert _row_count(get_result(response)["dataset_id"]) == 0
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+class TestExportRechecksItsScopeWhenTheWorkerRuns:
+    @pytest.mark.parametrize("moved", ["project", "dataset"])
+    def test_rows_stop_once_the_source_or_target_leaves_the_workspace(
+        self, auth_client, observe_project, other_workspace, ch_seed, moved
+    ):
+        """The same queued chunk writes while its project and dataset are in the
+        request's workspace (a row with no workspace counts, by the default
+        workspace's rule) and writes nothing once either has moved out."""
+        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        dataset_id = get_result(response)["dataset_id"]
+        if moved == "project":
+            moving = Project.no_workspace_objects.filter(pk=observe_project.pk)
+        else:
+            moving = Dataset.no_workspace_objects.filter(pk=dataset_id)
+
+        moving.update(workspace=None)
+        _run_dispatched(dispatched)
+        assert _row_count(dataset_id) == 1
+
+        moving.update(workspace=other_workspace)
+        with pytest.raises(ApplicationError) as refused:
+            _run_dispatched(dispatched)
+        assert refused.value.type == EXPORT_DENIED
+        assert _row_count(dataset_id) == 1
+
+    def test_rows_stop_once_the_actor_leaves_the_organization(
+        self, auth_client, user, observe_project, ch_seed
+    ):
+        """The same queued chunk writes while its actor is an active member and
+        writes nothing once the actor's membership is removed."""
+        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        dataset_id = get_result(response)["dataset_id"]
+        _run_dispatched(dispatched)
+        assert _row_count(dataset_id) == 1
+
+        membership = OrganizationMembership.no_workspace_objects.filter(user=user)
+        membership.update(is_active=False)
+        with pytest.raises(ApplicationError) as refused:
+            _run_dispatched(dispatched)
+        assert refused.value.type == EXPORT_DENIED
+        assert _row_count(dataset_id) == 1
+
+    def test_a_members_rows_stop_once_the_workspace_membership_ends(
+        self, organization, workspace, observe_project, ch_seed
+    ):
+        """A Member writes through their membership of the workspace. Once that
+        membership ends, the same queued chunk writes nothing."""
+        member = _organization_member(organization)
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member,
+            workspace=workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+        member_client = WorkspaceAwareAPIClient()
+        member_client.force_authenticate(user=member)
+        member_client.set_workspace(workspace)
+        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(member_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        dataset_id = get_result(response)["dataset_id"]
+        _run_dispatched(dispatched)
+        assert _row_count(dataset_id) == 1
+
+        memberships = WorkspaceMembership.no_workspace_objects.filter(user=member)
+        memberships.update(is_active=False)
+        with pytest.raises(ApplicationError) as refused:
+            _run_dispatched(dispatched)
+        assert refused.value.type == EXPORT_DENIED
+        assert _row_count(dataset_id) == 1
+
+    def test_a_move_during_the_span_read_is_refused_under_the_write_lock(
+        self, auth_client, observe_project, other_workspace, ch_seed, monkeypatch
+    ):
+        """The project leaves the workspace while the worker reads its spans.
+        The check made with the dataset and project rows locked refuses."""
+        import tracer.tasks.dataset as dataset_tasks
+
+        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        project_rows = Project.no_workspace_objects.filter(pk=observe_project.pk)
+        read_span_rows = dataset_tasks._export_span_rows
+
+        def read_then_move(*args, **kwargs):
+            rows = read_span_rows(*args, **kwargs)
+            project_rows.update(workspace=other_workspace)
+            return rows
+
+        monkeypatch.setattr(dataset_tasks, "_export_span_rows", read_then_move)
+        with pytest.raises(ApplicationError) as refused:
+            _run_dispatched(dispatched)
+        assert refused.value.type == EXPORT_DENIED
+        assert _row_count(get_result(response)["dataset_id"]) == 0
+
+    @pytest.mark.parametrize("route", ["new", "existing"])
+    def test_a_chunk_without_the_requests_scope_writes_nothing(
+        self,
+        auth_client,
+        user,
+        workspace,
+        dataset,
+        dataset_columns,
+        observe_project,
+        ch_seed,
+        route,
+    ):
+        """Both export routes dispatch the request's scope with every chunk. A
+        chunk without it is refused, and no scope is derived from the dataset;
+        the same chunk with its scope writes."""
+        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        if route == "new":
+            url = NEW_DATASET_URL
+            payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
+        else:
+            url = EXISTING_DATASET_URL
+            payload = {
+                "dataset_id": str(dataset.id),
+                "project": str(observe_project.id),
+                "trace_ids": [trace_id],
+                "mapping_config": [{"col_name": "input", "span_field": "input"}],
+            }
+        response, dispatched = _dispatch_export(auth_client, payload, url)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        dataset_id = get_result(response)["dataset_id"]
+        (chunk,) = dispatched
+        assert chunk[5] == {
+            "v": 1,
+            "organization_id": str(workspace.organization_id),
+            "workspace_id": str(workspace.id),
+            "org_wide": False,
+            "user_id": str(user.id),
+        }
+
+        with pytest.raises(ApplicationError) as refused:
+            _run_dispatched([chunk[:5]])
+        assert refused.value.type == EXPORT_DENIED
+        assert _row_count(dataset_id) == 0
+
+        _run_dispatched([chunk])
+        assert _row_count(dataset_id) == 1
+
+    def test_without_a_workspace_only_the_organization_wide_grant_exports(
+        self,
+        user,
+        organization,
+        observe_project,
+        other_workspace,
+        ch_seed,
+        monkeypatch,
+    ):
+        """A request that resolved no workspace exports only for an organization
+        Admin or Owner, across workspaces; a Member is refused before anything
+        is created. The worker re-checks the grant: once the Owner is demoted,
+        the same chunk writes nothing."""
+        initial = APIView.initial
+
+        def initial_without_workspace(view, request, *args, **kwargs):
+            request.organization = organization
+            request.workspace = None
+            return initial(view, request, *args, **kwargs)
+
+        monkeypatch.setattr(APIView, "initial", initial_without_workspace)
+        project_rows = Project.no_workspace_objects.filter(pk=observe_project.pk)
+        project_rows.update(workspace=other_workspace)
+        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+
+        member_client = WorkspaceAwareAPIClient()
+        member_client.force_authenticate(user=_organization_member(organization))
+        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(member_client, payload)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert dispatched == []
+        name = payload["new_dataset_name"]
+        assert not Dataset.no_workspace_objects.filter(name=name).exists()
+
+        owner_client = WorkspaceAwareAPIClient()
+        owner_client.force_authenticate(user=user)
+        payload = _export_body(observe_project, INPUT_COLUMN, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(owner_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert dispatched[0][5]["org_wide"] is True
+        dataset_id = get_result(response)["dataset_id"]
+        _run_dispatched(dispatched)
+        assert _row_count(dataset_id) == 1
+
+        membership = OrganizationMembership.no_workspace_objects.filter(user=user)
+        membership.update(level=Level.MEMBER)
+        with pytest.raises(ApplicationError) as refused:
+            _run_dispatched(dispatched)
+        assert refused.value.type == EXPORT_DENIED
+        assert _row_count(dataset_id) == 1
