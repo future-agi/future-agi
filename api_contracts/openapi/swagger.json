@@ -214469,7 +214469,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 },
@@ -228279,7 +228281,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ]
                 },
                 "stage": {
@@ -228854,7 +228858,9 @@
                         "infrastructure",
                         "grading",
                         "artifact",
-                        "platform_sync"
+                        "platform_sync",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 }
@@ -244122,7 +244128,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 },

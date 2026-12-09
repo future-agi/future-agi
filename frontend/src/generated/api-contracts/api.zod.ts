@@ -78499,6 +78499,8 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                           "grading",
                           "platform_sync",
                           "artifact",
+                          "policy",
+                          "trainer",
                         ]),
                         zod.null(),
                       ]),
@@ -100485,6 +100487,8 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       "grading",
       "platform_sync",
       "artifact",
+      "policy",
+      "trainer",
     ]),
     stage: zod
       .string()
@@ -100717,6 +100721,8 @@ export const SimulateApiHarnessAttemptsUsageBody = zod.object({
             "grading",
             "artifact",
             "platform_sync",
+            "policy",
+            "trainer",
           ])
           .optional(),
       }),
@@ -115319,6 +115325,8 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             "grading",
             "platform_sync",
             "artifact",
+            "policy",
+            "trainer",
           ]),
           failure_code: zod.string().min(1),
         })

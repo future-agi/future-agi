@@ -35612,6 +35612,8 @@ export interface HarnessCompareCallApi {
     | "grading"
     | "platform_sync"
     | "artifact"
+    | "policy"
+    | "trainer"
     | null;
   failure_code: string | null;
   diff: HarnessCompareCallDiffApi | null;
@@ -41644,6 +41646,8 @@ export const HarnessFailureApiDomain = {
   grading: "grading",
   platform_sync: "platform_sync",
   artifact: "artifact",
+  policy: "policy",
+  trainer: "trainer",
 } as const;
 
 export interface HarnessFailureApi {
@@ -41893,6 +41897,8 @@ export const HarnessUsageRecordApiFailureDomain = {
   grading: "grading",
   artifact: "artifact",
   platform_sync: "platform_sync",
+  policy: "policy",
+  trainer: "trainer",
 } as const;
 
 export interface HarnessUsageRecordApi {
@@ -48047,6 +48053,8 @@ export const RunCallApiFailureDomain = {
   grading: "grading",
   platform_sync: "platform_sync",
   artifact: "artifact",
+  policy: "policy",
+  trainer: "trainer",
 } as const;
 
 /**
