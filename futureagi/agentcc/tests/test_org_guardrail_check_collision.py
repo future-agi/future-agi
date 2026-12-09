@@ -6,11 +6,13 @@ from unittest.mock import patch
 import pytest
 
 from agentcc.guardrail_config_validation import (
+    BUILTIN_CONFIG_ALIASES,
     check_collision_error,
     gateway_check_action,
     runtime_check_actions,
 )
 from agentcc.models import AgentccOrgConfig
+from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
 from agentcc.services.config_push import (
     GuardrailCheckCollision,
@@ -174,6 +176,45 @@ def test_api_write_with_both_spellings_is_refused(auth_client, user):
         == before
     )
     push.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_global_policies_naming_one_check_twice_refuse_the_second(auth_client, user):
+    alias, catalog = "secrets-detector", "secret-detection"
+    assert BUILTIN_CONFIG_ALIASES[alias] == catalog
+    organization = user.organization
+    config = AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization, version=1, is_active=True, guardrails={}
+    )
+    AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=organization,
+        name="first-global",
+        scope=AgentccGuardrailPolicy.SCOPE_GLOBAL,
+        checks=[{"name": alias, "enabled": True, "action": "block", "config": {}}],
+    )
+    with patch("agentcc.views.guardrail_policy.push_org_config") as push:
+        response = auth_client.post(
+            "/agentcc/guardrail-policies/",
+            {
+                "name": "second-global",
+                "scope": "global",
+                "is_active": True,
+                "checks": [
+                    {"name": catalog, "enabled": True, "action": "warn", "config": {}}
+                ],
+            },
+            format="json",
+        )
+    assert response.status_code == 400, response.json()
+    assert alias in str(response.json())
+    assert catalog in str(response.json())
+    push.assert_not_called()
+    assert not AgentccGuardrailPolicy.no_workspace_objects.filter(
+        organization=organization, name="second-global"
+    ).exists()
+    versions = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
+    assert [c.version for c in versions] == [config.version]
 
 
 @pytest.mark.unit
