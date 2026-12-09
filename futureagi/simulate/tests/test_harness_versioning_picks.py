@@ -370,6 +370,7 @@ class TestNoPicks:
             "versions",
             "warnings",
             "selection",
+            "max_credits",
         }
         assert body["versions"] == {
             "agent": {"id": str(environment.agent_version_id), "label": "v1"},
@@ -1239,6 +1240,17 @@ class TestWarnings:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
 
 
@@ -1281,7 +1293,32 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "trials": 1,
+            "calls": 1,
+            "max_executions": 4000,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
+
+    def test_run_plan_reports_the_configured_cap(
+        self, auth_client, user, workspace, storage, settings
+    ):
+        settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 321
+        environment = _environment(user, workspace, "pk-plan-cap", storage)
+
+        response = self._plan(auth_client, environment)
+
+        assert response.status_code == 200, response.content
+        assert response.json()["max_executions"] == 321
 
     def test_a_pick_writes_nothing(
         self, auth_client, user, workspace, storage, settings
@@ -1348,6 +1385,20 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "trials": 1,
+            "calls": 1,
+            "max_executions": 4000,
+            "cost": {
+                "available": False,
+                "reason": "billing_off",
+                "low": None,
+                "high": None,
+                "per_call_low": None,
+                "per_call_high": None,
+                "basis_runs": 0,
+                "assumptions": [],
+                "max_allowed": None,
+            },
         }
         assert picked.status_code == 404
         assert picked.json()["error"] == "versioning_disabled"

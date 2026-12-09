@@ -3,7 +3,9 @@
 #
 # Security layers (nsjail's defaults and the flags server.py passes per run):
 #   1. PID, mount, user, IPC, UTS and cgroup namespaces
-#   2. Read-only root (-R /) with a 16 MB tmpfs at /tmp
+#   2. Read-only root (-R /) with a 16 MB tmpfs at /tmp, and at /sandbox only
+#      the run's own script directory (read-only), so the scripts and input
+#      rows of other runs in this container are not visible
 #   3. rlimits: address space, CPU time, open files, and file size for Python
 #   4. A wall-clock time limit
 # There is no seccomp filter, and a run shares the container's network (-N).

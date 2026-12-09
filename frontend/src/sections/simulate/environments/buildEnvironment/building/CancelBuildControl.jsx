@@ -8,6 +8,7 @@ import { useCancelHarnessJob } from "src/api/simulate-environments/cancelBuild";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ViewerLock from "../../components/ViewerLock";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
+import { refusalText } from "../../workspace/evals/refusalText";
 
 /**
  * Cancel an in-progress environment build, from the build pane.
@@ -44,8 +45,11 @@ export default function CancelBuildControl({
     cancel.mutate(undefined, {
       onSuccess: () => enqueueSnackbar(copy.done, { variant: "success" }),
       // A cancel that fails quietly reads as a dead button, so surface it.
-      onError: () =>
-        enqueueSnackbar("Couldn't cancel the build. Try again", { variant: "error" }),
+      onError: (error) =>
+        enqueueSnackbar(
+          refusalText(error, "Couldn't cancel the build. Try again"),
+          { variant: "error" },
+        ),
     });
   };
 

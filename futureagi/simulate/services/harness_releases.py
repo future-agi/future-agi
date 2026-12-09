@@ -18,11 +18,10 @@ import io
 import json
 import re
 import shlex
-import sqlite3
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -44,11 +43,19 @@ from simulate.models import (
     HarnessAgentBinding,
     HarnessAgentVersionRuntime,
     HarnessEnvironmentRelease,
+    HarnessReleaseLock,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
     HostedHarnessJob,
     HostedHarnessScenario,
+)
+from simulate.services.harness_versioning.world_sqlite import (
+    UnquotableNameError,
+    open_world,
+    quoted,
+    table_columns,
+    table_names,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -354,11 +361,20 @@ def organization_agent_version(
     return version
 
 
-def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
+def scenario_origin(entry: dict[str, Any]) -> str:
+    """Benchmark tasks without a recorded origin belong to the base suite."""
+    origin = entry.get("origin")
+    return origin if isinstance(origin, str) else "base"
+
+
+def _suite_summary(
+    suite: HarnessSuiteRelease, lock: dict[str, Any] | None = None
+) -> dict[str, Any]:
     scenarios = suite.manifest.get("scenarios") or []
     origins = {"base": 0, "specialized": 0, "custom": 0}
     for entry in scenarios:
-        origins[entry["origin"]] = origins.get(entry["origin"], 0) + 1
+        origin = scenario_origin(entry)
+        origins[origin] = origins.get(origin, 0) + 1
     return {
         "id": str(suite.id),
         "digest": suite.digest,
@@ -366,6 +382,7 @@ def _suite_summary(suite: HarnessSuiteRelease) -> dict[str, Any]:
         "scenario_count": len(scenarios),
         "origins": origins,
         "policy_profile": suite.manifest.get("policy_profile") or {},
+        "lock": lock,
     }
 
 
@@ -394,6 +411,14 @@ def list_releases(organization) -> list[dict[str, Any]]:
         .order_by("name", "created_at")
     ):
         suites.setdefault(suite.environment_id, []).append(suite)
+    from simulate.services.harness_release_locks import lock_summary
+
+    locks = {
+        lock.suite_id: lock_summary(lock)
+        for lock in HarnessReleaseLock._base_manager.filter(
+            suite__environment__in=environments
+        )
+    }
     from simulate.services.public_benchmarks import (
         benchmark_release_summary_for_release,
     )
@@ -446,16 +471,36 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     ],
                 },
                 "suites": [
-                    _suite_summary(suite) for suite in suites.get(environment.id, [])
+                    _suite_summary(suite, locks.get(suite.id))
+                    for suite in suites.get(environment.id, [])
                 ],
                 "catalogue": (environment.manifest.get("metadata") or {}).get(
                     "catalogue"
                 ),
                 "derived_from": _derived_from(organization, environment),
+                "container_image": container_image_provenance(manifest),
                 "benchmark_release": benchmark_release_summary_for_release(environment),
             }
         )
     return results
+
+
+def container_image_provenance(
+    manifest: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Container-image provenance for a release sealed from a pinned container image, else None."""
+    metadata = (manifest or {}).get("metadata")
+    if (
+        not isinstance(metadata, Mapping)
+        or metadata.get("source_kind") != "container_image"
+    ):
+        return None
+    return {
+        "image_ref": metadata.get("image_ref") or None,
+        "resolved_image_digest": metadata.get("resolved_image_digest") or None,
+        "runtime": metadata.get("runtime") or None,
+        "inspected_at": metadata.get("inspected_at") or None,
+    }
 
 
 def _lineage(environment: HarnessEnvironmentRelease) -> str:
@@ -621,6 +666,60 @@ def scenario_documents(
     ]
 
 
+def _checked_environment(environment_dir: Path) -> dict[str, Any]:
+    release = _verified(environment_dir, "release.json")
+    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
+        raise _error("release_invalid", "release.json is not an environment release")
+    return release
+
+
+def _store_environment(
+    organization,
+    environment_dir: Path,
+    release: dict[str, Any],
+) -> HarnessEnvironmentRelease:
+    """Insert the environment row unless it exists; the caller holds `owned_by_organization(organization)`."""
+    parent = None
+    if release.get("extends"):
+        parent = _visible(
+            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
+        )
+        if parent is None:
+            raise _error("release_parent_missing", "register the parent release first")
+    existing = HarnessEnvironmentRelease.no_workspace_objects.filter(
+        organization=organization, digest=release["digest"]
+    ).first()
+    if existing is not None:
+        return existing
+    object_key = _key(organization, "environment", release["digest"])
+    _upload(object_key, _archive(environment_dir))
+    return HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=organization,
+        digest=release["digest"],
+        name=release["name"],
+        parent=parent,
+        object_key=object_key,
+        manifest=release,
+        tools=_read(environment_dir, "tools.json"),
+        policy=_read(environment_dir, "policy.json"),
+    )
+
+
+def register_environment_release(
+    environment_dir: Path, *, organization=None
+) -> HarnessEnvironmentRelease:
+    """Store one sealed environment release without a suite.
+
+    Recomputes the release digest, verifies every file against `release.json`, resolves an
+    extension's parent, uploads its archive, and creates or reuses the
+    `HarnessEnvironmentRelease` row scoped to `organization` (`None` for a system release).
+    """
+    environment_dir = Path(environment_dir)
+    release = _checked_environment(environment_dir)
+    with owned_by_organization(organization), transaction.atomic():
+        return _store_environment(organization, environment_dir, release)
+
+
 def register_release(
     environment_dir: Path, suite_dir: Path, *, organization=None, expected_design=None
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
@@ -632,9 +731,7 @@ def register_release(
     rows.
     """
     environment_dir, suite_dir = Path(environment_dir), Path(suite_dir)
-    release = _verified(environment_dir, "release.json")
-    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
-        raise _error("release_invalid", "release.json is not an environment release")
+    release = _checked_environment(environment_dir)
     suite, personas = _checked_suite(suite_dir, release["digest"])
     if expected_design is not None:
         if (release["digest"], suite["digest"]) != expected_design["digests"]:
@@ -652,31 +749,9 @@ def register_release(
                 "The sealed releases do not match the approved source review.",
                 409,
             )
-    parent = None
-    if release.get("extends"):
-        parent = _visible(
-            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
-        )
-        if parent is None:
-            raise _error("release_parent_missing", "register the parent release first")
 
     with owned_by_organization(organization), transaction.atomic():
-        environment = HarnessEnvironmentRelease.no_workspace_objects.filter(
-            organization=organization, digest=release["digest"]
-        ).first()
-        if environment is None:
-            object_key = _key(organization, "environment", release["digest"])
-            _upload(object_key, _archive(environment_dir))
-            environment = HarnessEnvironmentRelease.no_workspace_objects.create(
-                organization=organization,
-                digest=release["digest"],
-                name=release["name"],
-                parent=parent,
-                object_key=object_key,
-                manifest=release,
-                tools=_read(environment_dir, "tools.json"),
-                policy=_read(environment_dir, "policy.json"),
-            )
+        environment = _store_environment(organization, environment_dir, release)
         return environment, _store_suite(
             organization, suite_dir, suite, personas, environment
         )
@@ -832,7 +907,7 @@ def _admitted_parallelism(payload: dict[str, Any]) -> int:
     )
     admitted = min(admitted, capacity.parallelism)
     if MODALITY.get(payload["agent"]["connector"]) == "voice":
-        admitted = min(admitted, runtime["cpu_units"])
+        admitted = min(admitted, capacity.cpu_units)
     return max(1, admitted)
 
 
@@ -1060,6 +1135,9 @@ def create_composition(
                 "updated_at",
             ]
         )
+        from simulate.services.harness_release_locks import inherit_release_lock
+
+        inherit_release_lock(job)
     return job
 
 
@@ -1755,6 +1833,7 @@ def adaptation_payload(
         },
         "agent_version_id": str(agent_version.id),
         "parallelism": parallelism,
+        # The build re-stamps this reference after applying the connected version's final config.
         "agent": agent_reference(
             agent_version, connector, payload["agent"].get("config") or {}
         ),
@@ -2130,6 +2209,23 @@ def open_approval(job: HostedHarnessJob) -> dict[str, Any] | None:
     return question if is_approval(question) else None
 
 
+def open_adaptation_recovery(job: HostedHarnessJob) -> dict[str, Any] | None:
+    """A blocker is a request for a decision, never approval of an unproved binding."""
+    from simulate.models import HostedHarnessConversation
+
+    question = (
+        HostedHarnessConversation.no_workspace_objects.filter(job=job)
+        .values_list("blocking_input", flat=True)
+        .first()
+    )
+    data = (question or {}).get("data")
+    return (
+        data
+        if isinstance(data, dict) and data.get("kind") == "adaptation_recovery"
+        else None
+    )
+
+
 def record_approval(job: HostedHarnessJob, question: Any, answer: str) -> None:
     """Keep on an adaptation how its approval `question` was answered, whether with Approve and
     build or typed in the chat: yes approves what was asked, any other answer approves nothing.
@@ -2198,6 +2294,18 @@ _WORLD_SAMPLE_ROWS = 5
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
+@contextmanager
+def _world_names_readable() -> Iterator[None]:
+    """Refuse, as an invalid release, a world file naming a table no SQL statement can
+    carry (`world_sqlite.UnquotableNameError`); other SQLite errors pass through."""
+    try:
+        yield
+    except UnquotableNameError as exc:
+        raise _error(
+            "release_invalid", "The world database names a table no query can read."
+        ) from exc
+
+
 def template_source_columns(
     release: HarnessEnvironmentRelease,
 ) -> dict[str, list[tuple[str, str, int]]]:
@@ -2226,44 +2334,34 @@ def template_source_columns(
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(body)
         file.flush()
-        connection = sqlite3.connect(f"file:{file.name}?immutable=1&mode=ro", uri=True)
-        try:
-            connection.execute("PRAGMA trusted_schema=OFF")
+        with _world_names_readable(), open_world(file.name) as connection:
             return {
-                table: list(
-                    connection.execute(
-                        'SELECT name, type, "notnull" OR pk FROM pragma_table_info(?)',
-                        (table,),
+                table: [
+                    (name, column_type, int(bool(notnull or pk)))
+                    for _, name, column_type, notnull, _, pk in table_columns(
+                        connection, table
                     )
-                )
-                for (table,) in connection.execute(
-                    "SELECT name FROM pragma_table_list WHERE schema='main' AND type='table' AND name NOT LIKE 'sqlite_%'"
-                )
+                ]
+                for table in table_names(connection, virtual=False)
                 if table not in _INTERNAL_TABLES
             }
-        finally:
-            connection.close()
 
 
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
-        connection = sqlite3.connect(f"file:{file.name}?mode=ro", uri=True)
-        try:
+        with _world_names_readable(), open_world(file.name) as connection:
             tables = []
-            for (name,) in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ):
+            for name in table_names(connection):
                 if name in _INTERNAL_TABLES:
                     continue
+                table = quoted(name)
                 cursor = connection.execute(
-                    f'SELECT * FROM "{name}" LIMIT {_WORLD_SAMPLE_ROWS}'
+                    f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
                 )
                 types = {
-                    row[1]: row[2] or "TEXT"
-                    for row in connection.execute(f'PRAGMA table_info("{name}")')
+                    row[1]: row[2] or "TEXT" for row in table_columns(connection, name)
                 }
                 tables.append(
                     {
@@ -2271,14 +2369,12 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
                         "columns": [column[0] for column in cursor.description],
                         "types": types,
                         "rows": connection.execute(
-                            f'SELECT count(*) FROM "{name}"'
+                            f"SELECT count(*) FROM {table}"  # noqa: S608
                         ).fetchone()[0],
                         "sample": [list(row) for row in cursor.fetchall()],
                     }
                 )
             return tables
-        finally:
-            connection.close()
 
 
 def _world_outputs(
@@ -2480,6 +2576,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
                 ],
                 trials=1,
                 idempotency_key=key,
+                apply_policy=False,
             )
         if run.state == HostedHarnessJob.State.QUEUED:
             retry = run.payload["retry"]
@@ -2648,7 +2745,25 @@ def customization_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
         job.organization, template["environment"], template["suite"]
     )
     parked = parked_checkpoint(job)
-    if parked is not None:
+    resume_key = ((job.payload or {}).get("metadata") or {}).get(
+        "customization_resume_object_key"
+    )
+    if resume_key and parked is None:
+        from simulate.services.harness_designs import restorable_design_checkpoint
+
+        uploads = [
+            (
+                DESIGN_CHECKPOINT_PATH,
+                restorable_design_checkpoint(_download(resume_key)),
+            ),
+            *uploads,
+        ]
+        prepare_command = (
+            f"mkdir -p {AUTHORING_WORKSPACE} && "
+            f"tar -xzf {DESIGN_CHECKPOINT_PATH} -C {AUTHORING_WORKSPACE} && "
+            f"rm -f {DESIGN_CHECKPOINT_PATH} && {prepare_command}"
+        )
+    elif parked is not None:
         # A continued copy starts from the workspace it paused in: the design, its records and
         # the open question, put back before the control process opens the design.
         uploads = [(DESIGN_CHECKPOINT_PATH, _download(parked["object_key"])), *uploads]
@@ -2794,14 +2909,33 @@ def resuming_customization(job: HostedHarnessJob) -> bool:
     return bool(design.get("resume_from"))
 
 
+def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -> bool:
+    """A timed-out copy can resume only when its approved workspace was stored."""
+    if (
+        customization_of(job) is None
+        or job.deleted
+        or job.cancel_requested_at
+        or job.state != HostedHarnessJob.State.FAILED
+        or (job.failure or {}).get("code") != "design_unfinished"
+    ):
+        return False
+    if conversation is None:
+        from simulate.models import HostedHarnessConversation
+
+        conversation = HostedHarnessConversation.no_workspace_objects.filter(
+            job=job
+        ).first()
+    return bool(conversation and conversation.latest_workspace_object_key)
+
+
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
-    """Queue a parked copy to start again from its stored workspace, and say whether it was
-    queued now. A copy already continuing is left as it is; an ended one can't continue."""
+    """Resume a paused or checkpointed timed-out copy; an already queued copy is idempotent."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if customization_of(locked) is None:
             raise _error("customization_not_found", "copy not found", 404)
-        if locked.state != HostedHarnessJob.State.PARKED:
+        recovering = recoverable_customization(locked)
+        if locked.state != HostedHarnessJob.State.PARKED and not recovering:
             if locked.state in _TERMINAL_STATES or locked.cancel_requested_at:
                 raise _error(
                     "customization_not_parked",
@@ -2817,6 +2951,17 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
             )
         payload = dict(locked.payload)
         metadata = dict(payload.get("metadata") or {})
+        if recovering:
+            from simulate.models import HostedHarnessConversation
+
+            conversation = HostedHarnessConversation.no_workspace_objects.get(
+                job=locked
+            )
+            metadata["customization_resume_object_key"] = (
+                conversation.latest_workspace_object_key
+            )
+            # A previous pause must not replace the newer validated-world checkpoint.
+            metadata.pop("customization_parked", None)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
         metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
@@ -2824,7 +2969,18 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
         locked.payload = payload
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = HostedHarnessJob.State.QUEUED
-        locked.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+        locked.failure = None
+        locked.terminal_at = None
+        locked.save(
+            update_fields=[
+                "payload",
+                "state",
+                "current_stage",
+                "failure",
+                "terminal_at",
+                "updated_at",
+            ]
+        )
     return locked, True
 
 
@@ -2852,15 +3008,15 @@ def fail_customization(
 
 
 def complete_customization(
-    job: HostedHarnessJob, output: Path | None
+    job: HostedHarnessJob, output: Path | None, attempt_id: Any = None
 ) -> HostedHarnessJob:
-    """Finish a copy from its `design-output`: a completed design registers the sealed
-    environment and suite as the organization's own releases and records them in
-    `metadata.customization_result`; anything else fails the job with the reason."""
+    """Finish a copy from the `design-output` of attempt `attempt_id`: a completed design
+    registers the sealed environment and suite as the organization's own releases and records
+    them in `metadata.customization_result`; anything else fails the job with the reason."""
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if not customization_settled(locked):
-            _settle_customization(locked, output)
+            _settle_customization(locked, output, attempt_id=attempt_id)
     return locked
 
 
@@ -2884,7 +3040,7 @@ def _check_copy_lineage(output: Path, source: dict[str, Any]) -> None:
 
 
 def _customized(
-    job: HostedHarnessJob, output: Path
+    job: HostedHarnessJob, output: Path, attempt_id: Any
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The copy's registered releases, or why there are none."""
     result = _read_object(output, "result.json")
@@ -2894,6 +3050,11 @@ def _customized(
         return {}, _customization_failure(
             str(failure.get("code") or "design_failed"),
             str(failure.get("message") or "the design did not finish"),
+        )
+    if result.get("attempt_id") != str(attempt_id):
+        # Only the design this attempt ran is registered as the copy.
+        return {}, _customization_failure(
+            "design_attempt_mismatch", "The design output belongs to another attempt."
         )
     _check_copy_lineage(output, (customization_of(job) or {}).get("source") or {})
     environment, suite = register_release(
@@ -2913,9 +3074,10 @@ def _settle_customization(
     output: Path | None,
     *,
     failure: dict[str, Any] | None = None,
+    attempt_id: Any = None,
 ) -> None:
-    """Record the outcome of a copy, or the `failure` it already has; the caller holds its row
-    lock."""
+    """Record the outcome of a copy from attempt `attempt_id`'s `output`, or the `failure` it
+    already has; the caller holds its row lock."""
     from simulate.models import HostedHarnessConversation
 
     result: dict[str, Any] = {}
@@ -2929,7 +3091,7 @@ def _settle_customization(
             )
         else:
             try:
-                result, failure = _customized(job, Path(output))
+                result, failure = _customized(job, Path(output), attempt_id)
             except HostedHarnessError as exc:
                 failure = _customization_failure(exc.code, exc.message)
     now = timezone.now()
