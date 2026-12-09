@@ -13,6 +13,7 @@ from typing import Any
 
 import structlog
 
+from tracer.utils.attribute_text import text_attribute
 from tracer.utils.normalization import normalize_span
 
 logger = structlog.get_logger(__name__)
@@ -97,9 +98,10 @@ def first_not_none(*values: Any) -> Any:
     return None
 
 
-def guess_provider(model: str) -> str:
-    """Guess LLM provider from model name using MODEL_PROVIDER_MAP."""
-    model_lower = model.lower()
+def guess_provider(model: Any) -> str:
+    """Guess LLM provider from model name using MODEL_PROVIDER_MAP. A model name
+    that is not text (``text_attribute``) has no provider."""
+    model_lower = text_attribute(model).lower()
     for prefix, provider in MODEL_PROVIDER_MAP.items():
         if model_lower.startswith(prefix):
             return provider

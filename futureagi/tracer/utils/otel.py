@@ -18,6 +18,7 @@ from accounts.models import Organization
 from accounts.models.workspace import Workspace
 from tfc.utils.base_model import workspace_scope_q
 from tfc.utils.model_price_key import claude_price_key
+from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import content_attribute
 from tracer.utils.normalization import (
     CONTRACT,
@@ -930,10 +931,12 @@ def convert_otel_span_to_observation_span(
 
         # Use AttributeRegistry for span kind (supports multiple conventions)
         # Try gen_ai.span.kind / openinference.span.kind first
-        raw_span_kind = get_attribute(attributes, "span_kind", "")
+        raw_span_kind = text_attribute(get_attribute(attributes, "span_kind", ""))
         if not raw_span_kind:
             # Fallback: derive span kind from operation name
-            raw_span_kind = get_attribute(attributes, "operation_name", "")
+            raw_span_kind = text_attribute(
+                get_attribute(attributes, "operation_name", "")
+            )
         span_kind = AttributeRegistry.normalize_span_kind(raw_span_kind).upper()
 
         # Extract operation_name (what the span DOES, separate from span kind)
@@ -1629,10 +1632,10 @@ def _convert_single_span(
 
     # Use AttributeRegistry for span kind (supports multiple conventions)
     # Try gen_ai.span.kind / openinference.span.kind first
-    raw_span_kind = get_attribute(attributes, "span_kind", "")
+    raw_span_kind = text_attribute(get_attribute(attributes, "span_kind", ""))
     if not raw_span_kind:
         # Fallback: derive span kind from operation name
-        raw_span_kind = get_attribute(attributes, "operation_name", "")
+        raw_span_kind = text_attribute(get_attribute(attributes, "operation_name", ""))
     span_kind = AttributeRegistry.normalize_span_kind(raw_span_kind).upper()
 
     # Extract operation_name (what the span DOES, separate from span kind)

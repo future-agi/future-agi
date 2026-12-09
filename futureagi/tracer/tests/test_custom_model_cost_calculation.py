@@ -903,6 +903,8 @@ def test_legacy_pricing_cache_entries_are_never_read(
     old_keys = [
         f"custom_model_pricing:{organization.id}:{model}",
         f"custom_model_pricing:{organization.id}:{workspace.id}:{model}",
+        # The v2 key names the model as sent; v3 names it by its keyed digest.
+        f"custom_model_pricing:v2:{organization.id}:{workspace.id}:{model}",
     ]
     for key in old_keys:
         cache.set(key, rate, 86400)
@@ -931,6 +933,7 @@ def test_legacy_pricing_cache_entries_are_never_read(
         assert calculate_cost_from_tokens(**kwargs) == 0
         assert calculate_cost_from_tokens(**kwargs, unavailable=None) is None
     assert keys
-    assert all(key.startswith("custom_model_pricing:v2:") for key in keys), keys
+    assert all(key.startswith("custom_model_pricing:v3:") for key in keys), keys
+    assert not any(model in key for key in keys), keys
     for key in old_keys:
         assert cache.get(key) == rate

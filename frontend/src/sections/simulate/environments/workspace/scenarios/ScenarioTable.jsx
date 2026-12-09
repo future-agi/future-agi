@@ -35,6 +35,7 @@ import {
 import {
   ROW_HEIGHTS,
   SCENARIOS_COPY,
+  evidenceOriginHref,
   isArchived,
   isUnsavedAddition,
   rowSourceLabel,
@@ -131,6 +132,7 @@ export default function ScenarioTable({
   editLocked = locked,
   lockTooltip = LOCK_TOOLTIP,
   rowHeight = "Short",
+  envId,
   batch = null,
   total,
   isValidating,
@@ -563,7 +565,11 @@ export default function ScenarioTable({
                               {row.name || row.title}
                             </Typography>
                           </TruncTooltip>
-                          <SourceChip label={rowSourceLabel(row, batch)} />
+                          <SourceChip
+                            label={rowSourceLabel(row, batch)}
+                            evidence={Boolean(row?.evidenceOrigin)}
+                            href={evidenceOriginHref(row?.evidenceOrigin, envId)}
+                          />
                           <UnsavedMark row={row} />
                           <LifecycleMark
                             lifecycle={row.lifecycle}
