@@ -438,6 +438,7 @@ def _eval_metrics_by_pair(pairs, project_id, org_id):
     id, is left out.
     """
     from tracer.models.observation_span import EvalLogger
+    from tracer.models.trace import Trace
 
     by_pair: dict = {}
     if not pairs:
@@ -446,11 +447,19 @@ def _eval_metrics_by_pair(pairs, project_id, org_id):
         custom_eval_config__project_id=project_id,
         custom_eval_config__project__organization_id=org_id,
     )
+    trace_ids = {trace_id for trace_id, _span_id in pairs}
+    # A result without an eval config is owned through the live Trace row its
+    # trace id links to. Checked with a subquery on the result's own trace_id,
+    # not a join through the trace relation, so results whose trace has no
+    # Trace row still match by_config.
+    owned_trace_ids = Trace.no_workspace_objects.using("default").filter(
+        id__in=trace_ids,
+        project_id=project_id,
+        project__organization_id=org_id,
+    )
     by_linked_trace = Q(
         custom_eval_config__isnull=True,
-        trace__deleted=False,
-        trace__project_id=project_id,
-        trace__project__organization_id=org_id,
+        trace_id__in=owned_trace_ids.values("id"),
     )
     # Primary: the copy is permanent, and a result the user sees (from
     # ClickHouse) may not have reached a lagging replica yet.
@@ -459,7 +468,7 @@ def _eval_metrics_by_pair(pairs, project_id, org_id):
         .filter(
             by_config | by_linked_trace,
             observation_span_id__in={span_id for _trace_id, span_id in pairs},
-            trace_id__in={trace_id for trace_id, _span_id in pairs},
+            trace_id__in=trace_ids,
         )
         .order_by("created_at")
     )
