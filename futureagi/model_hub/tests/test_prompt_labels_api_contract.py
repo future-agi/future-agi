@@ -586,3 +586,403 @@ def test_concurrent_label_assignments_keep_label_on_one_version(
 
     assert first_written.is_set() and second_done.is_set()
     assert _label_version_ids(label) == {second.id}
+
+
+@pytest.mark.django_db
+def test_get_by_name_ignores_deleted_label_after_same_name_recreate(
+    auth_client, organization, workspace, user
+):
+    template, version_one, version_two, _ = _template_with_two_versions(
+        organization, workspace, user, "Prompt Label Deleted Lookup"
+    )
+    keep_label = PromptLabel.no_workspace_objects.create(
+        name="Unrelated active label",
+        organization=organization,
+        workspace=workspace,
+        type=LabelTypeChoices.CUSTOM.value,
+    )
+    version_two.labels.add(keep_label)
+
+    create_response = auth_client.post(
+        "/model-hub/prompt-labels/",
+        {"name": "canary", "type": LabelTypeChoices.CUSTOM.value},
+        format="json",
+    )
+    assert create_response.status_code == http_status.HTTP_201_CREATED
+    old_label_id = create_response.json()["id"]
+    assign_response = auth_client.post(
+        f"/model-hub/prompt-labels/{template.id}/{old_label_id}/assign-label-by-id/",
+        {"version": "v2"},
+        format="json",
+    )
+    assert assign_response.status_code == http_status.HTTP_200_OK
+
+    lookup = {"name": template.name, "label": "canary"}
+    live_response = auth_client.get("/model-hub/prompt-labels/get-by-name/", lookup)
+    assert live_response.status_code == http_status.HTTP_200_OK
+    assert _result(live_response)["version"] == "v2"
+
+    delete_response = auth_client.delete(f"/model-hub/prompt-labels/{old_label_id}/")
+    assert delete_response.status_code == http_status.HTTP_204_NO_CONTENT
+
+    # The soft-deleted label keeps its version link but must no longer resolve,
+    # even though v2 still carries another active label.
+    deleted_response = auth_client.get("/model-hub/prompt-labels/get-by-name/", lookup)
+    assert deleted_response.status_code == http_status.HTTP_400_BAD_REQUEST
+    assert "No version found for label" in deleted_response.json()["result"]
+
+    # Recreate the same name; until it is assigned nothing resolves.
+    recreate_response = auth_client.post(
+        "/model-hub/prompt-labels/",
+        {"name": "canary", "type": LabelTypeChoices.CUSTOM.value},
+        format="json",
+    )
+    assert recreate_response.status_code == http_status.HTTP_201_CREATED
+    new_label_id = recreate_response.json()["id"]
+    assert new_label_id != old_label_id
+    unassigned_response = auth_client.get(
+        "/model-hub/prompt-labels/get-by-name/", lookup
+    )
+    assert unassigned_response.status_code == http_status.HTTP_400_BAD_REQUEST
+
+    # Assign the new label to the older v1: lookup follows only the new label,
+    # not the stale link on the newer v2.
+    reassign_response = auth_client.post(
+        f"/model-hub/prompt-labels/{template.id}/{new_label_id}/assign-label-by-id/",
+        {"version": "v1"},
+        format="json",
+    )
+    assert reassign_response.status_code == http_status.HTTP_200_OK
+    new_response = auth_client.get("/model-hub/prompt-labels/get-by-name/", lookup)
+    assert new_response.status_code == http_status.HTTP_200_OK
+    new_result = _result(new_response)
+    assert new_result["version"] == "v1"
+    assert {row["name"] for row in new_result["labels"]} == {"canary"}
+
+    template_labels_response = auth_client.get(
+        "/model-hub/prompt-labels/template-labels/",
+        {"template_id": str(template.id)},
+    )
+    assert template_labels_response.status_code == http_status.HTTP_200_OK
+    assert any(
+        row["version"] == "v1" and "canary" in row["labels"]
+        for row in _result(template_labels_response)
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", ["set_default", "commit"])
+def test_template_default_writers_lock_template_first(
+    route, auth_client, organization, workspace, user
+):
+    """The prompt-template default writers take the same template lock as the
+    label endpoints, so every default change serialises in one lock order."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    template, (_, version_two, version_three) = _three_version_template(
+        organization, workspace, user, f"Prompt Template {route} Lock"
+    )
+
+    for target in (version_two, version_three):
+        body = {"version_name": target.template_version}
+        if route == "commit":
+            body.update(
+                {"message": "make default", "is_draft": False, "set_default": True}
+            )
+        with CaptureQueriesContext(connection) as captured:
+            response = auth_client.post(
+                f"/model-hub/prompt-templates/{template.id}/{route}/",
+                body,
+                format="json",
+            )
+        assert response.status_code == http_status.HTTP_200_OK, response.content
+        _assert_template_lock_first(
+            captured.captured_queries, 'UPDATE "model_hub_promptversion" SET'
+        )
+        defaults = list(
+            PromptVersion.no_workspace_objects.filter(
+                original_template=template, is_default=True
+            ).values_list("id", flat=True)
+        )
+        assert defaults == [target.id]
+
+
+def _three_version_template(organization, workspace, user, name):
+    template = PromptTemplate.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    versions = [
+        PromptVersion.no_workspace_objects.create(
+            original_template=template,
+            template_version=f"v{number}",
+            is_default=number == 1,
+        )
+        for number in (1, 2, 3)
+    ]
+    return template, versions
+
+
+def _production_label(auth_client):
+    response = auth_client.post("/model-hub/prompt-labels/create-system-labels/")
+    assert response.status_code == http_status.HTTP_200_OK
+    return PromptLabel.no_workspace_objects.get(
+        name="Production",
+        organization__isnull=True,
+        type=LabelTypeChoices.SYSTEM.value,
+    )
+
+
+def _run_overlapping_assignments(first_call, second_call):
+    """Run two label writes so the second starts while the first is mid-write.
+
+    The first call pauses right after it inserts its label row, inside its
+    transaction, until the second is waiting on a lock or has finished. Without
+    a shared lock on the parent template the second commits next to the first.
+    """
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from django.db import close_old_connections, connection
+
+    first_written = Event()
+    second_done = Event()
+    second_pid = []
+
+    def second_waiting_on_lock():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = %s AND NOT granted)",
+                [second_pid[0]],
+            )
+            return cursor.fetchone()[0]
+
+    def pause_after_label_write(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if (
+            not first_written.is_set()
+            and 'INSERT INTO "model_hub_promptversion_labels"' in sql
+        ):
+            first_written.set()
+            deadline = time.monotonic() + 10
+            while not second_done.is_set():
+                if second_pid and second_waiting_on_lock():
+                    break
+                assert time.monotonic() < deadline, (
+                    "Second assignment neither waited nor finished"
+                )
+                time.sleep(0.05)
+        return result
+
+    def run_first():
+        close_old_connections()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '8s'")
+            with connection.execute_wrapper(pause_after_label_write):
+                first_call()
+        finally:
+            connection.close()
+
+    def run_second():
+        close_old_connections()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '8s'")
+                cursor.execute("SELECT pg_backend_pid()")
+                second_pid.append(cursor.fetchone()[0])
+            assert first_written.wait(10), "First assignment did not write its label"
+            try:
+                second_call()
+            finally:
+                second_done.set()
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_future = pool.submit(run_first)
+        second_future = pool.submit(run_second)
+        first_future.result(timeout=30)
+        second_future.result(timeout=30)
+
+    assert first_written.is_set() and second_done.is_set()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_assign_label_by_id_keeps_label_on_one_version(
+    auth_client, organization, workspace, user
+):
+    template, (_, version_two, version_three) = _three_version_template(
+        organization, workspace, user, "Prompt Label Concurrent Single Assign"
+    )
+    label = PromptLabel.no_workspace_objects.create(
+        name="Concurrent single label",
+        organization=organization,
+        workspace=workspace,
+        type=LabelTypeChoices.CUSTOM.value,
+    )
+    version_three.labels.add(label)
+    url = f"/model-hub/prompt-labels/{template.id}/{label.id}/assign-label-by-id/"
+    statuses = []
+
+    def assign(version):
+        def call():
+            response = auth_client.post(url, {"version": version}, format="json")
+            statuses.append(response.status_code)
+
+        return call
+
+    _run_overlapping_assignments(assign("v1"), assign("v2"))
+
+    assert statuses == [http_status.HTTP_200_OK] * 2
+    # The second call ran after the first one committed, so v2 holds the label.
+    assert _label_version_ids(label) == {version_two.id}
+    lookup = auth_client.get(
+        "/model-hub/prompt-labels/get-by-name/",
+        {"name": template.name, "label": label.name},
+    )
+    assert lookup.status_code == http_status.HTTP_200_OK
+    assert _result(lookup)["version"] == "v2"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_single_and_bulk_assign_keep_label_on_one_version(
+    auth_client, organization, workspace, user
+):
+    from model_hub.services.prompt_label import assign_labels_to_version
+
+    template, (_, version_two, _) = _three_version_template(
+        organization, workspace, user, "Prompt Label Concurrent Mixed Assign"
+    )
+    label = PromptLabel.no_workspace_objects.create(
+        name="Concurrent mixed label",
+        organization=organization,
+        workspace=workspace,
+        type=LabelTypeChoices.CUSTOM.value,
+    )
+    url = f"/model-hub/prompt-labels/{template.id}/{label.id}/assign-label-by-id/"
+    statuses = []
+
+    def single_assign():
+        response = auth_client.post(url, {"version": "v1"}, format="json")
+        statuses.append(response.status_code)
+
+    def bulk_assign():
+        assign_labels_to_version(str(version_two.id), [str(label.id)], user, workspace)
+
+    _run_overlapping_assignments(single_assign, bulk_assign)
+
+    assert statuses == [http_status.HTTP_200_OK]
+    assert _label_version_ids(label) == {version_two.id}
+
+
+def _assert_template_lock_first(queries, write_marker):
+    """The parent template row is locked before the first matching write."""
+    lock_index = next(
+        (
+            index
+            for index, query in enumerate(queries)
+            if 'FOR UPDATE OF "model_hub_prompttemplate"' in query["sql"]
+        ),
+        None,
+    )
+    assert lock_index is not None, [query["sql"] for query in queries]
+    write_index = next(
+        index for index, query in enumerate(queries) if write_marker in query["sql"]
+    )
+    assert lock_index < write_index
+
+
+@pytest.mark.django_db
+def test_assign_label_by_id_keeps_label_on_one_version_and_locks_template(
+    auth_client, organization, workspace, user
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    template, (version_one, version_two, version_three) = _three_version_template(
+        organization, workspace, user, "Prompt Label Single Assign Lock"
+    )
+    production = _production_label(auth_client)
+    url = f"/model-hub/prompt-labels/{template.id}/{production.id}/assign-label-by-id/"
+
+    # Production starts on no version, then moves v2 -> v3 -> v1.
+    for target in ("v2", "v3", "v1"):
+        with CaptureQueriesContext(connection) as captured:
+            response = auth_client.post(url, {"version": target}, format="json")
+        assert response.status_code == http_status.HTTP_200_OK
+        _assert_template_lock_first(
+            captured.captured_queries, 'INSERT INTO "model_hub_promptversion_labels"'
+        )
+        labelled = PromptVersion.labels.through.objects.filter(
+            promptlabel_id=production.id,
+            promptversion__original_template=template,
+        ).values_list("promptversion__template_version", flat=True)
+        assert list(labelled) == [target]
+
+    lookup = auth_client.get(
+        "/model-hub/prompt-labels/get-by-name/",
+        {"name": template.name, "label": "Production"},
+    )
+    assert lookup.status_code == http_status.HTTP_200_OK
+    assert _result(lookup)["version"] == "v1"
+
+
+@pytest.mark.django_db
+def test_remove_label_locks_template_before_detaching(
+    auth_client, organization, workspace, user
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    template, (_, version_two, _) = _three_version_template(
+        organization, workspace, user, "Prompt Label Remove Lock"
+    )
+    production = _production_label(auth_client)
+    version_two.labels.add(production)
+
+    with CaptureQueriesContext(connection) as captured:
+        response = auth_client.post(
+            "/model-hub/prompt-labels/remove/",
+            {"label_id": str(production.id), "version_id": str(version_two.id)},
+            format="json",
+        )
+    assert response.status_code == http_status.HTTP_200_OK
+    _assert_template_lock_first(
+        captured.captured_queries, 'DELETE FROM "model_hub_promptversion_labels"'
+    )
+    assert not version_two.labels.filter(id=production.id).exists()
+
+
+@pytest.mark.django_db
+def test_set_default_twice_leaves_one_default_and_locks_template(
+    auth_client, organization, workspace, user
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    template, (version_one, version_two, version_three) = _three_version_template(
+        organization, workspace, user, "Prompt Label Set Default Lock"
+    )
+
+    for target in (version_two, version_three):
+        with CaptureQueriesContext(connection) as captured:
+            response = auth_client.post(
+                "/model-hub/prompt-labels/set-default/",
+                {"template_name": template.name, "version": target.template_version},
+                format="json",
+            )
+        assert response.status_code == http_status.HTTP_200_OK
+        _assert_template_lock_first(
+            captured.captured_queries, 'UPDATE "model_hub_promptversion" SET'
+        )
+        defaults = list(
+            PromptVersion.no_workspace_objects.filter(
+                original_template=template, is_default=True
+            ).values_list("id", flat=True)
+        )
+        assert defaults == [target.id]

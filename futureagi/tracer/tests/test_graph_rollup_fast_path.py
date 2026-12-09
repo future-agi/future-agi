@@ -253,7 +253,7 @@ def test_session_date_only_rollup_fails_closed_when_query_settings_are_locked():
         project_id=PROJECT_ID,
         filters=[],
         interval="day",
-        req_data_config={"type": "SYSTEM_METRIC", "id": "tokens"},
+        req_data_config={"type": "SYSTEM_METRIC", "id": "session_count"},
     )
 
     analytics.execute_ch_query.assert_not_called()

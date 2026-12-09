@@ -34,6 +34,7 @@ from sdk.utils.helpers import (
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.ee_gates import jev_error_message
+from tfc.middleware.workspace_context import restores_workspace_context
 from tfc.routers import force_primary, primary_required
 from tfc.temporal import temporal_activity
 from tfc.utils.case import to_camel_case, to_snake_case
@@ -70,27 +71,48 @@ EXPERIMENT = "experiment"
 OBSERVE = "observe"
 
 
-def _stamp_eval_version(source_config, eval_template):
+_UNSET = object()
+
+
+def _prepare_tracer_eval_template(eval_template, organization=None):
+    """Resolve the active template version once and materialize a copy when enabled."""
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+    from model_hub.services.eval_template_as_of import template_as_of_version
+
+    resolved_version = resolve_version_for_tracking(
+        lambda: eval_instance_module.resolve_version(
+            eval_template, organization=organization
+        ),
+        path="tracer.utils.eval._prepare_tracer_eval_template",
+        template_id=str(getattr(eval_template, "id", "")),
+    )
+    if build_from_version_enabled():
+        eval_template = template_as_of_version(eval_template, resolved_version)
+    return eval_template, resolved_version
+
+
+def _stamp_eval_version(source_config, eval_template, resolved_version=_UNSET):
     """Record which template version produced this usage log.
 
-    Tracer executions always run the template's default (active) version —
-    per-metric pinning doesn't apply here — so the default is what gets
-    stamped. Best-effort: a stamping failure must never block the eval run.
+    Reuses the caller's resolved version when supplied so stamping and execution
+    read the same version.
     """
-    try:
-        from model_hub.models.evals_metric import EvalTemplateVersion
+    if resolved_version is _UNSET:
+        from evaluations.engine import instance as eval_instance_module
+        from evaluations.engine.version_switch import resolve_version_for_tracking
 
-        version = EvalTemplateVersion.objects.get_default(eval_template)
-        if version:
-            source_config["version_id"] = str(version.id)
-            source_config["version_number"] = version.version_number
-    except Exception:
-        logger.warning(
-            "version_tracking_failed",
-            path="tracer_eval",
-            template_id=str(getattr(eval_template, "id", None)),
-            exc_info=True,
+        resolved_version = resolve_version_for_tracking(
+            lambda: eval_instance_module.resolve_version(eval_template),
+            path="tracer.utils.eval._stamp_eval_version",
+            template_id=str(getattr(eval_template, "id", "")),
         )
+    if resolved_version is not None:
+        source_config["version_id"] = str(resolved_version.id)
+        source_config["version_number"] = resolved_version.version_number
 
 
 # Re-export for backward compat
@@ -1236,7 +1258,7 @@ def _dual_write_eval_value(value, config_output, logger_kwargs):
         logger_kwargs["output_str"] = str(value)
 
 
-def _eval_config_output(custom_eval_config):
+def _eval_config_output(custom_eval_config, eval_template=None):
     """Read the stored ``output`` type from an eval template config.
 
     Never use the runtime-promoted value (``format_eval_value`` internally
@@ -1244,7 +1266,12 @@ def _eval_config_output(custom_eval_config):
     rules in :func:`_dual_write_eval_value` are keyed on the **stored** type.
     """
     try:
-        return custom_eval_config.eval_template.config.get("output", "score")
+        target_template = (
+            eval_template
+            if eval_template is not None
+            else custom_eval_config.eval_template
+        )
+        return target_template.config.get("output", "score")
     except (AttributeError, TypeError):
         return "score"
 
@@ -1462,6 +1489,7 @@ def _execute_composite_on_span(
     return logger_kwargs
 
 
+@restores_workspace_context
 def _execute_composite_on_trace(
     *,
     trace: Trace,
@@ -1594,6 +1622,7 @@ def _execute_composite_on_trace(
     return logger_kwargs
 
 
+@restores_workspace_context
 def _execute_composite_on_session(
     *,
     trace_session: TraceSession,
@@ -1774,8 +1803,6 @@ def _execute_evaluation(
     except Exception:
         raise Exception("Error in _execute_evaluation")  # noqa: B904
 
-    eval_type_id = custom_eval_config.eval_template.config.get("eval_type_id")
-    futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
     eval_model = custom_eval_config.eval_template
 
     # Composite evals: fan out across children via the shared helper and
@@ -1793,6 +1820,13 @@ def _execute_evaluation(
             observation_span=observation_span,
             project_id=project_id,
         )
+
+    eval_model, resolved_version = _prepare_tracer_eval_template(
+        eval_model,
+        organization=getattr(observation_span.project, "organization", None),
+    )
+    eval_type_id = eval_model.config.get("eval_type_id")
+    futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
     # Apply the shared empty-input rules so eval tasks behave the same as
     # the dataset / playground / SDK paths. The validator raises when all
@@ -1853,7 +1887,7 @@ def _execute_evaluation(
     }
     if feedback_id:
         source_config["feedback_id"] = str(feedback_id)
-    _stamp_eval_version(source_config, eval_model)
+    _stamp_eval_version(source_config, eval_model, resolved_version)
 
     api_call_type = _get_api_call_type(
         custom_eval_config.model,
@@ -2009,7 +2043,7 @@ def _execute_evaluation(
             "output_metadata": {
                 "error": error_message,
                 "custom_eval_config_name": custom_eval_config.name,
-                "eval_template_name": custom_eval_config.eval_template.name,
+                "eval_template_name": eval_model.name,
             },
             "eval_explanation": f"Error during evaluation: {error_message}",
             "results_explanation": {"reason": error_message},
@@ -2026,7 +2060,7 @@ def _execute_evaluation(
     if value != "ERROR":
         logger_kwargs["value"] = value
         _dual_write_eval_value(
-            value, _eval_config_output(custom_eval_config), logger_kwargs
+            value, _eval_config_output(custom_eval_config, eval_model), logger_kwargs
         )
 
     # Persist EvalLogger result
@@ -2096,19 +2130,15 @@ def _execute_evaluation(
                 if not project_version_config:
                     project_version_config = get_default_trace_config()
 
-                choices = (
-                    custom_eval_config.eval_template.choices
-                    if custom_eval_config.eval_template.choices
-                    else None
-                )
-                eval_template_config = custom_eval_config.eval_template.config or {}
+                choices = eval_model.choices if eval_model.choices else None
+                eval_template_config = eval_model.config or {}
                 output_type = (
                     eval_template_config.get("output", "score")
                     if eval_template_config
                     else "score"
                 )
 
-                eval_template_id = str(custom_eval_config.eval_template.id)
+                eval_template_id = str(eval_model.id)
 
                 if choices and output_type == EvalOutputType.CHOICES.value:
                     for choice in choices:
@@ -3206,6 +3236,36 @@ _task_filter_witnesses: ContextVar[tuple[dict, ...]] = ContextVar(
 _trace_span_memo: ContextVar[dict[str, list] | None] = ContextVar(
     "eval_trace_span_memo", default=None
 )
+# Set only by a read path that hands resolved values over (the eval
+# playground's session mapping, through
+# ``model_hub.utils.eval_playground_span_context.span_recordings_withheld``): a
+# callable returning a span's attributes as that path may serve them. Default
+# None = attributes are read as stored, as eval tasks always read them.
+_span_attributes_gate: ContextVar = ContextVar(
+    "eval_span_attributes_gate", default=None
+)
+
+
+def _gated_span_attributes(span) -> dict:
+    """A span's attributes as the read path's gate serves them.
+
+    The gate is handed the span's metadata column too, so a span linked to
+    its call in the metadata only is gated as the span list and detail gate
+    it, and its trace id, so a span of a trace another span of which links
+    the call is gated as the trace detail gates it.
+    """
+    from tracer.utils.attribute_accessor import get_span_attributes
+
+    span_attrs = get_span_attributes(span)
+    gate = _span_attributes_gate.get()
+    if gate is None:
+        return span_attrs
+    served: dict = gate(
+        span_attrs,
+        getattr(span, "metadata", None),
+        trace_id=getattr(span, "trace_id", None),
+    )
+    return served
 
 
 def _resolve_span_path(span: ObservationSpan, path: str):
@@ -3223,9 +3283,10 @@ def _resolve_span_path(span: ObservationSpan, path: str):
     whole bag (``spans.0.span_attributes``) or walk into a nested key
     (``spans.0.span_attributes.foo.bar``) without going through the
     aliasing fallback in ``_resolve_attr``.
-    """
-    from tracer.utils.attribute_accessor import get_span_attributes
 
+    Where a read path set ``_span_attributes_gate``, the attributes are read
+    as it serves them.
+    """
     if not path:
         return span
 
@@ -3234,12 +3295,12 @@ def _resolve_span_path(span: ObservationSpan, path: str):
     rest = parts[1] if len(parts) > 1 else ""
 
     if head == "span_attributes":
-        span_attrs = get_span_attributes(span)
+        span_attrs = _gated_span_attributes(span)
         if not rest:
             return span_attrs
         return _resolve_attr(span_attrs, rest)
 
-    span_attrs = get_span_attributes(span)
+    span_attrs = _gated_span_attributes(span)
     result = _resolve_attr(span_attrs, path)
     if result is not _MISSING:
         return result
@@ -3266,11 +3327,19 @@ def _ordered_trace_spans(trace: Trace) -> list:
     )
 
     if _read_source() == "clickhouse":
+        # A read path that gates the attributes it serves reads every span
+        # with its attributes_extra, so the gate reads every link a span holds
+        # there (its eval attributes, a raw provider log held as an object)
+        # before any of its attributes is served. Otherwise spans stay lean
+        # but for the heavy ids a lean-first wrapper set.
+        load_options: dict = (
+            {"include_heavy": True}
+            if _span_attributes_gate.get() is not None
+            else {"heavy_span_ids": _heavy_span_ids.get()}
+        )
         spans = sorted(
             filter_observation_spans_by_trace(
-                str(trace.id),
-                project_id=trace.project_id,
-                heavy_span_ids=_heavy_span_ids.get(),
+                str(trace.id), project_id=trace.project_id, **load_options
             ),
             key=lambda s: (s.start_time is None, s.start_time, str(s.id)),
         )
@@ -3282,9 +3351,32 @@ def _ordered_trace_spans(trace: Trace) -> list:
                 "start_time", "id"
             )
         )
+    _prime_span_attributes_gate(spans)
     if memo is not None:
         memo[memo_key] = spans
     return spans
+
+
+def _prime_span_attributes_gate(spans) -> None:
+    """Hand a trace's spans to the read path's gate before any is read.
+
+    Only where a read path set ``_span_attributes_gate`` with a ``prime``
+    hook (``span_recordings_withheld``), so it asks once for the trace's
+    spans rather than once per span, their metadata columns and trace ids
+    included. Eval tasks set no gate and read nothing more here.
+    """
+    gate = _span_attributes_gate.get()
+    prime = getattr(gate, "prime", None)
+    if prime is None:
+        return
+    from tracer.utils.attribute_accessor import get_span_attributes
+
+    spans = list(spans)
+    prime(
+        [get_span_attributes(span) for span in spans],
+        [getattr(span, "metadata", None) for span in spans],
+        [getattr(span, "trace_id", None) for span in spans],
+    )
 
 
 def _utc_datetime(value) -> datetime | None:
@@ -4002,6 +4094,7 @@ def _process_session_mapping(
 # ── Eval execution: trace ──
 
 
+@restores_workspace_context
 def _execute_evaluation_for_trace(
     *,
     trace: Trace,
@@ -4034,6 +4127,10 @@ def _execute_evaluation_for_trace(
         )
         _persist_eval_logger(logger_kwargs)
         return
+    eval_template, resolved_version = _prepare_tracer_eval_template(
+        eval_template,
+        organization=getattr(trace.project, "organization", None),
+    )
     eval_type_id = eval_template.config.get("eval_type_id")
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
@@ -4086,7 +4183,7 @@ def _execute_evaluation_for_trace(
     }
     if feedback_id:
         source_config["feedback_id"] = str(feedback_id)
-    _stamp_eval_version(source_config, eval_template)
+    _stamp_eval_version(source_config, eval_template, resolved_version)
 
     api_call_type = _get_api_call_type(
         custom_eval_config.model,
@@ -4263,12 +4360,13 @@ def _execute_evaluation_for_trace(
 
     if value != "ERROR":
         _dual_write_eval_value(
-            value, _eval_config_output(custom_eval_config), logger_kwargs
+            value, _eval_config_output(custom_eval_config, eval_template), logger_kwargs
         )
 
     _persist_eval_logger(logger_kwargs)
 
 
+@restores_workspace_context
 def _execute_evaluation_for_session(
     *,
     trace_session: TraceSession,
@@ -4296,6 +4394,10 @@ def _execute_evaluation_for_session(
         )
         _persist_eval_logger(logger_kwargs)
         return
+    eval_template, resolved_version = _prepare_tracer_eval_template(
+        eval_template,
+        organization=getattr(trace_session.project, "organization", None),
+    )
     eval_type_id = eval_template.config.get("eval_type_id")
     futureagi_eval = eval_type_id in FUTUREAGI_EVAL_TYPES
 
@@ -4345,7 +4447,7 @@ def _execute_evaluation_for_session(
     }
     if feedback_id:
         source_config["feedback_id"] = str(feedback_id)
-    _stamp_eval_version(source_config, eval_template)
+    _stamp_eval_version(source_config, eval_template, resolved_version)
 
     api_call_type = _get_api_call_type(
         custom_eval_config.model,
@@ -4528,7 +4630,7 @@ def _execute_evaluation_for_session(
 
     if value != "ERROR":
         _dual_write_eval_value(
-            value, _eval_config_output(custom_eval_config), logger_kwargs
+            value, _eval_config_output(custom_eval_config, eval_template), logger_kwargs
         )
 
     _persist_eval_logger(logger_kwargs)

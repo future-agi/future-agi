@@ -7,6 +7,12 @@ REFLECTION_MODEL_OVERRIDE_NOT_SUPPORTED = (
     "The reflection model must be the optimizer model when that model uses "
     "saved JSON or custom model credentials."
 )
+TEACHER_MODEL_OVERRIDE_NOT_SUPPORTED = (
+    "The teacher model must be the optimizer model when that model uses "
+    "saved JSON or custom model credentials."
+)
+# Optimizers whose own model calls go to a configurable teacher model.
+TEACHER_MODEL_OPTIMIZERS = ("random_search", "bayesian")
 
 
 def get_credentials_for_model(
@@ -44,35 +50,41 @@ def get_api_key_for_model(
 
 
 def litellm_credential_kwargs(
-    model: str, api_key: str | dict, provider: str | None
+    model: str, api_key: str | Mapping[str, Any] | None, provider: str | None
 ) -> dict[str, Any]:
     """The ``model`` and credential kwargs for a direct ``litellm`` call.
 
-    A plain string key is passed as it is, as before. A saved JSON or custom
-    model credential is mapped by its own provider into string kwargs
-    (``api_key``, ``api_base``, ``api_version``, AWS or Vertex AI fields) and
-    the provider is pinned, so a dict never reaches LiteLLM. Raises
-    ``CustomModelCredentialError`` (a ``ValueError``) when the credential
-    can't be sent, including when its provider is not known.
+    Saved credentials are mapped by the provider they were saved for, as
+    every other model call maps them. A plain string key is sent as
+    ``api_key``. A saved JSON or custom model credential becomes string
+    kwargs (``api_key``, ``api_base``, ``api_version``, AWS or Vertex AI
+    fields), so a dict never reaches LiteLLM. The provider is pinned on the
+    call and a model name for another provider is refused, so the
+    credentials only go to their own provider. Raises
+    ``CustomModelCredentialError`` (a ``ValueError``) when the credentials
+    can't be sent, including when they are blank or their provider is not
+    known.
     """
-    if not isinstance(api_key, Mapping):
-        return {"model": model, "api_key": api_key}
-
     from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.payload_builder import (
         PayloadBuilder,
     )
     from model_hub.utils.custom_model_credentials import (
+        API_KEY_REQUIRED,
         PROVIDER_UNKNOWN,
         CustomModelCredentialError,
         normalize_saved_key_config,
     )
 
+    if not api_key:
+        raise CustomModelCredentialError(API_KEY_REQUIRED)
     if not provider:
         raise CustomModelCredentialError(PROVIDER_UNKNOWN)
 
-    # A lone saved {"key": ...} becomes a string here; it still goes through
-    # the builder so its provider stays pinned on the call.
-    credential = normalize_saved_key_config(dict(api_key))
+    credential: Any = api_key
+    if isinstance(api_key, Mapping):
+        # A lone saved {"key": ...} becomes a string here; it still goes
+        # through the builder so its provider stays pinned on the call.
+        credential = normalize_saved_key_config(dict(api_key))
     payload_model = model
     if (
         isinstance(credential, Mapping)
@@ -96,6 +108,37 @@ def reflection_model_for(
     return reflection_model
 
 
+def teacher_model_for(
+    optimizer_config: Mapping[str, Any] | None, optimization_model: str
+) -> str:
+    """The model random or Bayesian search asks for new prompts.
+
+    The configured teacher model, else the optimizer model.
+    """
+    teacher_model: str = (optimizer_config or {}).get(
+        "teacher_model", optimization_model
+    )
+    return teacher_model
+
+
+def optimizer_call_model(
+    optimizer_type: str | None,
+    optimization_model: str,
+    optimizer_config: Mapping[str, Any] | None,
+) -> str:
+    """The model an optimizer's own model calls go to.
+
+    GEPA reflects with its reflection model, random and Bayesian search ask
+    their teacher model, and every other optimizer asks the optimizer model.
+    """
+    optimizer = (optimizer_type or "").lower()
+    if optimizer == "gepa":
+        return reflection_model_for(optimizer_config, optimization_model)
+    if optimizer in TEACHER_MODEL_OPTIMIZERS:
+        return teacher_model_for(optimizer_config, optimization_model)
+    return optimization_model
+
+
 def check_optimizer_credentials(
     optimizer_type: str | None,
     optimization_model: str,
@@ -103,19 +146,22 @@ def check_optimizer_credentials(
     api_key: str | dict,
     provider: str | None,
 ) -> None:
-    """Refuse, before any model call, credentials GEPA's reflection LM can't use.
+    """Refuse, before any model call, credentials the optimizer can't send.
 
-    The credentials were looked up for ``optimization_model``; a saved JSON or
-    custom model credential carries that model's provider and endpoint, so it
-    is not sent under a different reflection model name.
+    Every optimizer type is checked. The credentials were looked up for
+    ``optimization_model``; a saved JSON or custom model credential carries
+    that model's provider and endpoint, so it is not sent under a different
+    reflection or teacher model name. The model the optimizer calls is then
+    checked as the call maps it: pinned to the credentials' own provider,
+    and refused when it names another provider or the provider is not known.
     """
-    if (optimizer_type or "").lower() != "gepa":
-        return
-    reflection_model = reflection_model_for(optimizer_config, optimization_model)
-    if isinstance(api_key, Mapping) and reflection_model != optimization_model:
+    model = optimizer_call_model(optimizer_type, optimization_model, optimizer_config)
+    if isinstance(api_key, Mapping) and model != optimization_model:
         from model_hub.utils.custom_model_credentials import (
             CustomModelCredentialError,
         )
 
-        raise CustomModelCredentialError(REFLECTION_MODEL_OVERRIDE_NOT_SUPPORTED)
-    litellm_credential_kwargs(reflection_model, api_key, provider)
+        if (optimizer_type or "").lower() == "gepa":
+            raise CustomModelCredentialError(REFLECTION_MODEL_OVERRIDE_NOT_SUPPORTED)
+        raise CustomModelCredentialError(TEACHER_MODEL_OVERRIDE_NOT_SUPPORTED)
+    litellm_credential_kwargs(model, api_key, provider)

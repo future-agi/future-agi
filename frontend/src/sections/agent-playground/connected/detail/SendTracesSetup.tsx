@@ -12,6 +12,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
 import {
   isTracingPrAvailable,
@@ -213,7 +214,7 @@ function ManualCodeSetup() {
           description="Add tracing for the libraries your agent uses."
         />
         <ObserveInstruments
-          data={(data as { instruments?: unknown }).instruments}
+          data={(data as { instruments?: Record<string, unknown> }).instruments}
           isLoading={false}
           isSuccess
           error={null}
@@ -250,7 +251,8 @@ function DraftPullRequestRow({
     setPrError(null);
   }, [agentId, projectName]);
 
-  const safePrUrl = isSafeHttpsUrl(result?.pr_url) ? result.pr_url : null;
+  const prUrl = result?.pr_url;
+  const safePrUrl = isSafeHttpsUrl(prUrl) ? prUrl : null;
 
   const handleOpen = () => {
     setPrError(null);
@@ -365,6 +367,7 @@ export default function SendTracesSetup({
   const [promptPreview, setPromptPreview] = useState(false);
   const [codeOpen, setCodeOpen] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sdkUrls = useSdkUrls();
 
   useEffect(
     () => () => {
@@ -378,8 +381,13 @@ export default function SendTracesSetup({
     language: autoLang,
     project: safeProject,
     entry: entry || "",
+    sdkUrls,
   });
-  const promptText = codingAgentPrompt({ project: safeProject, snippets });
+  const promptText = codingAgentPrompt({
+    project: safeProject,
+    snippets,
+    sdkUrls,
+  });
   const showDraftPr =
     Boolean(agentId) &&
     source === "github" &&

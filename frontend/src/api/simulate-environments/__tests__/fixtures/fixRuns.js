@@ -101,6 +101,14 @@ const candidate = (fixId, attempt, outcome, extra = {}) => ({
   ...extra,
 });
 
+/** @typedef {import("src/generated/api-contracts/api.schemas").AgentFixRunDetailApi} AgentFixRunDetailApi */
+/** @typedef {import("src/generated/api-contracts/api.schemas").AgentFixCandidateDetailApi} AgentFixCandidateDetailApi */
+/**
+ * A fix detail read as these fixtures hold it: its candidates are always listed.
+ * @typedef {Omit<AgentFixRunDetailApi, "candidates"> & { candidates: AgentFixCandidateDetailApi[] }} FixtureFixRun
+ */
+
+/** @returns {FixtureFixRun} */
 const fix = (id, order, overrides = {}) => ({
   id,
   number: order,
@@ -165,6 +173,7 @@ const fix = (id, order, overrides = {}) => ({
   closed_as: null,
   closed_at: null,
   closed_by: null,
+  attempt_of_id: null,
   recheck_preview: null,
   limited_validation: false,
   eval_warnings: [],
@@ -177,7 +186,7 @@ const fix = (id, order, overrides = {}) => ({
       state: "completed",
     },
   ],
-  candidates: [],
+  candidates: /** @type {AgentFixCandidateDetailApi[]} */ ([]),
   started_at: `2026-10-${String(10 + order).padStart(2, "0")}T08:06:01Z`,
   finished_at: `2026-10-${String(10 + order).padStart(2, "0")}T08:40:00Z`,
   created_at: `2026-10-${String(10 + order).padStart(2, "0")}T08:06:00Z`,
