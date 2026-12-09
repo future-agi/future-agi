@@ -13,7 +13,12 @@ from tfc.utils.install_setup import (
 
 @pytest.fixture
 def setup_env(monkeypatch):
-    def set_env(kubernetes=False, embedded_worker=False):
+    def set_env(
+        kubernetes=False,
+        embedded_worker=False,
+        standalone_install=False,
+        standalone_worker_autostart=False,
+    ):
         if kubernetes:
             monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
         else:
@@ -22,6 +27,14 @@ def setup_env(monkeypatch):
             monkeypatch.setenv("FI_EMBEDDED_TEMPORAL_WORKER", "true")
         else:
             monkeypatch.delenv("FI_EMBEDDED_TEMPORAL_WORKER", raising=False)
+        if standalone_install:
+            monkeypatch.setenv("FI_STANDALONE_INSTALL", "true")
+        else:
+            monkeypatch.delenv("FI_STANDALONE_INSTALL", raising=False)
+        if standalone_worker_autostart:
+            monkeypatch.setenv("FI_STANDALONE_WORKER_AUTOSTART", "true")
+        else:
+            monkeypatch.delenv("FI_STANDALONE_WORKER_AUTOSTART", raising=False)
 
     return set_env
 
@@ -32,6 +45,16 @@ class TestCurrentSetup:
         setup_env(embedded_worker=True)
         assert current_setup() == STANDALONE
 
+    def test_split_worker_standalone_marks_standalone(self, setup_env, monkeypatch):
+        setup_env(standalone_install=True)
+        monkeypatch.setenv("FI_EMBEDDED_TEMPORAL_WORKER", "false")
+        assert current_setup() == STANDALONE
+
+    def test_standalone_worker_autostart_marks_standalone(self, setup_env, monkeypatch):
+        setup_env(standalone_worker_autostart=True)
+        monkeypatch.setenv("FI_EMBEDDED_TEMPORAL_WORKER", "false")
+        assert current_setup() == STANDALONE
+
     def test_separate_workers_mark_distributed(self, setup_env):
         setup_env()
         assert current_setup() == DISTRIBUTED
@@ -39,7 +62,11 @@ class TestCurrentSetup:
     @pytest.mark.parametrize("embedded_worker", [False, True])
     def test_a_kubernetes_pod_is_helm(self, setup_env, embedded_worker):
         """The kubelet sets KUBERNETES_SERVICE_HOST in every container."""
-        setup_env(kubernetes=True, embedded_worker=embedded_worker)
+        setup_env(
+            kubernetes=True,
+            embedded_worker=embedded_worker,
+            standalone_install=True,
+        )
         assert current_setup() == HELM
 
 

@@ -7,6 +7,11 @@
 # (a second Temporal server on the same SQLite file would corrupt it).
 set -euo pipefail
 
+# Identify the Standalone container even when the Temporal worker runs in its
+# own [program:worker] process (FI_EMBEDDED_TEMPORAL_WORKER=false) or for
+# one-off `docker compose run --rm app ...` commands.
+export FI_STANDALONE_INSTALL="true"
+
 if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
@@ -46,15 +51,25 @@ case "$GRANIAN_WORKERS" in
   ''|*[!0-9]*|0) fail "GRANIAN_WORKERS must be a positive integer" ;;
 esac
 export GRANIAN_THREADS="${GRANIAN_THREADS:-2}"
-export FI_EMBEDDED_TEMPORAL_WORKER="${FI_EMBEDDED_TEMPORAL_WORKER:-true}"
-if [ "${GRANIAN_WORKERS}" -gt 1 ] && [ "${FI_EMBEDDED_TEMPORAL_WORKER}" = "true" ]; then
-  export FI_EMBEDDED_TEMPORAL_WORKER="false"
-fi
-if [ "${FI_EMBEDDED_TEMPORAL_WORKER}" = "false" ]; then
-  export FI_STANDALONE_WORKER_AUTOSTART="true"
-else
-  export FI_STANDALONE_WORKER_AUTOSTART="false"
-fi
+_embedded_norm=$(printf '%s' "${FI_EMBEDDED_TEMPORAL_WORKER:-true}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+case "$_embedded_norm" in
+  1|true|yes|on)
+    if [ "${GRANIAN_WORKERS}" -gt 1 ]; then
+      export FI_EMBEDDED_TEMPORAL_WORKER="false"
+      export FI_STANDALONE_WORKER_AUTOSTART="true"
+    else
+      export FI_EMBEDDED_TEMPORAL_WORKER="true"
+      export FI_STANDALONE_WORKER_AUTOSTART="false"
+    fi
+    ;;
+  0|false|no|off)
+    export FI_EMBEDDED_TEMPORAL_WORKER="false"
+    export FI_STANDALONE_WORKER_AUTOSTART="true"
+    ;;
+  *)
+    fail "FI_EMBEDDED_TEMPORAL_WORKER must be a boolean (true/false/1/0/yes/no/on/off), got '${FI_EMBEDDED_TEMPORAL_WORKER}'"
+    ;;
+esac
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Empty: code-executor/server.py's default, 80,443.
 export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"

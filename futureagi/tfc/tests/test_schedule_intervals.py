@@ -6,6 +6,7 @@ import importlib
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
+
 from tfc.temporal.schedules import outbox_cdc, tracer
 from tracer.services.clickhouse import oss_cdc_setup
 

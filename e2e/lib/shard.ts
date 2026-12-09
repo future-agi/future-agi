@@ -173,7 +173,7 @@ export function startingLoads(total: number, stack: string | undefined = process
   return loads;
 }
 
-const STANDALONE_FILE_SKIP = /^\s*test\.skip\(\s*process\.env\.E2E_STACK\s*===\s*['"]standalone['"]/m;
+const STANDALONE_FILE_SKIP = /^test\.skip\(\s*process\.env\.E2E_STACK\s*===\s*['"]standalone['"]/m;
 
 /** Spec files that unconditionally skip themselves on the standalone stack. */
 export function listStandaloneSkippedSpecs(dir: string = E2E_DIR, files: string[] = listSpecFiles(dir)): string[] {

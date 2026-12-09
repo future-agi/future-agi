@@ -12,7 +12,10 @@ ROOT_URLCONF = "tfc.urls_e2e"
 # Test-image-only speedups: avoid 870k-iteration PBKDF2 hashing on synthetic E2E
 # accounts (matches tfc/settings/test.py) and optionally reuse direct Postgres
 # sockets when not routed through PgBouncer transaction pooling.
-PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.MD5PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
 _e2e_conn_max_age = int(os.environ.get("E2E_PG_CONN_MAX_AGE", "0") or "0")
 if (
     _e2e_conn_max_age > 0
