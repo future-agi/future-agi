@@ -1,15 +1,18 @@
+import copy
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import structlog
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.models import CallExecution
 from simulate.models.test_execution import CallExecutionSnapshot
 from simulate.selectors.call_transcripts import with_speakers
+from simulate.services.eval_result_store import ClearedVerdicts, Replacement
+from simulate.services.harness_run_evals import parse_stamp, stamp_eval_queued
 from simulate.services.harness_worker_states import (
     ATTEMPT_END_KEY,
     ATTEMPTS_KEY,
@@ -229,8 +232,116 @@ def reread_under_lock(call_executions) -> None:
                 setattr(call, field, row[field])
 
 
-def restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
-    """Put calls back from their eval-only snapshots after the rerun's dispatch failed.
+EVAL_ONLY_CLAIM_KEY = "eval_only_rerun_claim"
+EVAL_ONLY_CLAIM_TTL_SECONDS = 300
+_EVAL_ONLY_CLAIM_SKEW_SECONDS = 60
+_STAGE_BATCH_SIZE = 500
+
+
+def has_active_eval_only_claim(
+    metadata: Mapping[str, Any] | None,
+    *,
+    now: Any = None,
+) -> bool:
+    """Whether ``metadata`` carries an unexpired eval-only rerun claim token."""
+    if not isinstance(metadata, Mapping):
+        return False
+    claim = metadata.get(EVAL_ONLY_CLAIM_KEY)
+    if not isinstance(claim, Mapping):
+        return False
+    token = claim.get("token")
+    if not isinstance(token, str) or not token:
+        return False
+    claimed_at = parse_stamp(claim.get("claimed_at"))
+    if claimed_at is None:
+        return False
+    current = now if now is not None else timezone.now()
+    if timezone.is_naive(current):
+        current = timezone.make_aware(current, timezone.get_default_timezone())
+    age_seconds = (current - claimed_at).total_seconds()
+    return -_EVAL_ONLY_CLAIM_SKEW_SECONDS <= age_seconds < EVAL_ONLY_CLAIM_TTL_SECONDS
+
+
+def stage_eval_only_calls_locked(
+    call_executions: Sequence[CallExecution],
+    *,
+    rerun_eval_ids: list[str],
+    replacement: Replacement,
+    now: Any = None,
+) -> tuple[list[str], list[dict[str, str]], dict[str, Any]]:
+    """Lock calls, snapshot & keep cleared platform verdicts, and clear slots atomically.
+
+    Caller must hold the enclosing transaction (and parent TestExecution row lock).
+    Non-DB per-call preparation errors isolate the failing call; DatabaseError aborts the tx.
+    """
+    calls = list(call_executions)
+    if not calls:
+        return [], [], {}
+
+    stamped_at = now if now is not None else timezone.now()
+    reread_under_lock(calls)
+    cleared = ClearedVerdicts(
+        replaced_by=replacement.by,
+        replacement_id=replacement.id,
+        replaced_at=replacement.at,
+    )
+    successful_ids: list[str] = []
+    failed_reruns: list[dict[str, str]] = []
+    snapshots_to_create: list[CallExecutionSnapshot] = []
+    calls_to_update: list[CallExecution] = []
+
+    for call_execution in calls:
+        try:
+            snapshot = eval_snapshot(call_execution)
+            cleared_slots = cleared_on_eval_rerun(call_execution.eval_outputs)
+            metadata = copy.deepcopy(call_execution.call_metadata or {})
+            metadata["eval_started"] = False
+            metadata["eval_completed"] = False
+            stamp_eval_queued(metadata, rerun_eval_ids, now=stamped_at)
+            cleared.add(call_execution, slots=cleared_slots)
+        except DatabaseError:
+            raise
+        except Exception as exc:
+            logger.error(
+                "eval_only_stage_call_failed",
+                call_execution_id=str(call_execution.id),
+                error=str(exc),
+            )
+            failed_reruns.append(
+                {"call_execution_id": str(call_execution.id), "error": str(exc)}
+            )
+            continue
+        snapshots_to_create.append(snapshot)
+        call_execution.eval_outputs = kept_on_eval_rerun(call_execution.eval_outputs)
+        call_execution.call_metadata = metadata
+        calls_to_update.append(call_execution)
+        successful_ids.append(str(call_execution.id))
+
+    snapshot_ids_by_call: dict[str, Any] = {}
+    if snapshots_to_create:
+        created = CallExecutionSnapshot.objects.bulk_create(
+            snapshots_to_create, batch_size=_STAGE_BATCH_SIZE
+        )
+        snapshot_ids_by_call = {
+            str(snap.call_execution_id): snap.id for snap in created
+        }
+    cleared.keep()
+    if calls_to_update:
+        CallExecution.objects.bulk_update(
+            calls_to_update,
+            ["eval_outputs", "call_metadata"],
+            batch_size=_STAGE_BATCH_SIZE,
+        )
+    return successful_ids, failed_reruns, snapshot_ids_by_call
+
+
+def restore_eval_only_rerun_state(
+    call_execution_ids,
+    dispatch_error_message,
+    *,
+    snapshot_ids: Mapping[str, Any],
+) -> None:
+    """Put calls back from this request's eval-only snapshots after dispatch fails or is superseded.
 
     A slot gets its old row back only while it is as the rerun left it, empty: anything in it now was written since
     (a verdict of a job the dispatch started after all, another request's placeholder) and stays. A job still
@@ -247,13 +358,14 @@ def restore_eval_only_rerun_state(call_execution_ids, dispatch_error_message):
             .order_by("id")
         )
         for call_execution in calls:
+            snap_id = snapshot_ids.get(str(call_execution.id))
             snapshot = (
                 CallExecutionSnapshot.objects.filter(
-                    call_execution=call_execution,
-                    rerun_type=CallExecutionSnapshot.RerunType.EVAL_ONLY,
-                )
-                .order_by("-created_at")
-                .first()
+                    id=snap_id,
+                    call_execution_id=call_execution.id,
+                ).first()
+                if snap_id is not None
+                else None
             )
             outputs = call_execution.eval_outputs
             outputs = dict(outputs) if isinstance(outputs, dict) else {}

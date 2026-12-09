@@ -4,9 +4,12 @@ import json
 import math
 import os
 import re
+import time
 import traceback
 import uuid
+from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 from functools import wraps
 from types import SimpleNamespace
@@ -14,7 +17,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 import structlog
-from django.db import DatabaseError, connection, models, transaction
+from django.db import DatabaseError, OperationalError, connection, models, transaction
 from django.db.models import Avg, Count, Max, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse
@@ -158,14 +161,13 @@ from simulate.services.call_provider import (
     execution_agent_provider,
 )
 from simulate.services.call_rerun import (
+    EVAL_ONLY_CLAIM_KEY,
     call_snapshot,
     clear_call_for_rerun,
-    cleared_on_eval_rerun,
     closed_attempt_metadata,
-    eval_snapshot,
-    kept_on_eval_rerun,
-    reread_under_lock,
+    has_active_eval_only_claim,
     restore_eval_only_rerun_state,
+    stage_eval_only_calls_locked,
 )
 from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.eval_config_edit import (
@@ -175,7 +177,6 @@ from simulate.services.eval_config_edit import (
     visible_eval_template_query,
 )
 from simulate.services.eval_result_store import (
-    ClearedVerdicts,
     Replacement,
     question_definition,
 )
@@ -190,7 +191,6 @@ from simulate.services.harness_evals import (
     runnable_eval_config_ids,
     with_hosted_call_context,
 )
-from simulate.services.harness_run_evals import stamp_eval_queued
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_workers import attempt_end
 from simulate.services.regrade_snapshot import (
@@ -7539,6 +7539,277 @@ def _dispatch_hosted_rerun(test_execution, call_execution_ids=None) -> str:
     )
 
 
+_EVAL_ONLY_ALREADY_RUNNING_MESSAGE = "Grading is already running on this run."
+_DEADLOCK_SQLSTATE = "40P01"
+
+
+def _is_deadlock(error: BaseException) -> bool:
+    for source in (getattr(error, "__cause__", None), error):
+        code = getattr(source, "sqlstate", None) or getattr(source, "pgcode", None)
+        if code == _DEADLOCK_SQLSTATE:
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class _PreparedEvalOnlyExecution:
+    test_execution_id: Any
+    pre_rerun_status: str
+    claim_token: str
+    call_execution_ids: list[str]
+    failed_reruns: list[dict[str, str]]
+    snapshot_ids_by_call: dict[str, Any]
+
+
+class _EvalOnlyRerunAlreadyRunning(Exception):
+    pass
+
+
+class _EvalOnlyRerunInvalidStatus(Exception):
+    def __init__(self, execution_status: str):
+        self.execution_status = execution_status
+        super().__init__(execution_status)
+
+
+def _prepare_eval_only_rerun_for_execution(
+    test_execution_id: Any,
+    *,
+    select_all: bool,
+    call_execution_ids: list[Any],
+    rerun_eval_ids: list[str],
+    replacement: Replacement,
+    allow_running: bool,
+) -> _PreparedEvalOnlyExecution | None:
+    for attempt in range(2):
+        try:
+            with transaction.atomic():
+                # Lock bare TestExecution row (user_executions() joins nullable tables).
+                locked_execution = (
+                    TestExecution.objects.select_for_update()
+                    .filter(id=test_execution_id)
+                    .first()
+                )
+                if locked_execution is None:
+                    raise Http404("Test execution not found")
+
+                stamped_at = timezone.now()
+                exec_meta = (
+                    dict(locked_execution.execution_metadata)
+                    if isinstance(locked_execution.execution_metadata, dict)
+                    else {}
+                )
+                if (
+                    locked_execution.status == TestExecution.ExecutionStatus.EVALUATING
+                    or has_active_eval_only_claim(exec_meta, now=stamped_at)
+                    or (
+                        locked_execution.status == TestExecution.ExecutionStatus.RUNNING
+                        and bool(exec_meta.get("active_rerun_workflow_id"))
+                    )
+                ):
+                    raise _EvalOnlyRerunAlreadyRunning()
+
+                invalid_statuses = [
+                    TestExecution.ExecutionStatus.PENDING,
+                    TestExecution.ExecutionStatus.CANCELLING,
+                ]
+                if not allow_running:
+                    invalid_statuses.append(TestExecution.ExecutionStatus.RUNNING)
+                if locked_execution.status in invalid_statuses:
+                    raise _EvalOnlyRerunInvalidStatus(locked_execution.status)
+
+                if select_all:
+                    calls_qs = CallExecution.objects.filter(
+                        test_execution_id=locked_execution.id
+                    )
+                    if call_execution_ids:
+                        calls_qs = calls_qs.exclude(id__in=call_execution_ids)
+                else:
+                    calls_qs = CallExecution.objects.filter(
+                        id__in=call_execution_ids,
+                        test_execution_id=locked_execution.id,
+                    )
+
+                calls = list(calls_qs)
+                if not calls:
+                    return None
+
+                successful_ids, failed_reruns, snapshot_ids_by_call = (
+                    stage_eval_only_calls_locked(
+                        calls,
+                        rerun_eval_ids=rerun_eval_ids,
+                        replacement=replacement,
+                        now=stamped_at,
+                    )
+                )
+                pre_rerun_status = locked_execution.status
+                if not successful_ids:
+                    return _PreparedEvalOnlyExecution(
+                        test_execution_id=locked_execution.id,
+                        pre_rerun_status=pre_rerun_status,
+                        claim_token="",
+                        call_execution_ids=[],
+                        failed_reruns=failed_reruns,
+                        snapshot_ids_by_call={},
+                    )
+
+                claim_token = str(uuid.uuid4())
+                exec_meta.pop("active_rerun_workflow_id", None)
+                exec_meta.pop("rerun_dispatch_failed", None)
+                exec_meta[EVAL_ONLY_CLAIM_KEY] = {
+                    "token": claim_token,
+                    "claimed_at": stamped_at.isoformat(),
+                }
+                locked_execution.execution_metadata = exec_meta
+                update_fields = ["execution_metadata"]
+                if pre_rerun_status != TestExecution.ExecutionStatus.RUNNING:
+                    locked_execution.status = TestExecution.ExecutionStatus.EVALUATING
+                    locked_execution.picked_up_by_executor = True
+                    update_fields.extend(["status", "picked_up_by_executor"])
+                locked_execution.save(update_fields=update_fields)
+
+                return _PreparedEvalOnlyExecution(
+                    test_execution_id=locked_execution.id,
+                    pre_rerun_status=pre_rerun_status,
+                    claim_token=claim_token,
+                    call_execution_ids=successful_ids,
+                    failed_reruns=failed_reruns,
+                    snapshot_ids_by_call=snapshot_ids_by_call,
+                )
+        except OperationalError as exc:
+            if not _is_deadlock(exc):
+                raise
+            if attempt == 0:
+                time.sleep(0.05)
+                continue
+            raise _EvalOnlyRerunAlreadyRunning() from exc
+    raise _EvalOnlyRerunAlreadyRunning()
+
+
+def _complete_eval_only_rerun_dispatch(
+    test_execution_id: Any,
+    claim_token: str,
+    rerun_result: Mapping[str, Any],
+    *,
+    call_execution_ids: list[str],
+    snapshot_ids: Mapping[str, Any],
+) -> None:
+    workflow_id = rerun_result.get("workflow_id")
+    merged = bool(rerun_result.get("merged"))
+    should_cancel = False
+    should_restore = False
+
+    with transaction.atomic():
+        locked_execution = (
+            TestExecution.objects.select_for_update()
+            .filter(id=test_execution_id)
+            .first()
+        )
+        if locked_execution is None:
+            should_cancel = bool(workflow_id and not merged)
+            should_restore = True
+        else:
+            exec_meta = (
+                dict(locked_execution.execution_metadata)
+                if isinstance(locked_execution.execution_metadata, dict)
+                else {}
+            )
+            claim = exec_meta.get(EVAL_ONLY_CLAIM_KEY)
+            token_matches = (
+                isinstance(claim, Mapping) and claim.get("token") == claim_token
+            )
+
+            if token_matches and locked_execution.status in (
+                TestExecution.ExecutionStatus.CANCELLING,
+                TestExecution.ExecutionStatus.CANCELLED,
+            ):
+                exec_meta.pop(EVAL_ONLY_CLAIM_KEY, None)
+                locked_execution.execution_metadata = exec_meta
+                locked_execution.save(update_fields=["execution_metadata"])
+                should_cancel = bool(workflow_id and not merged)
+                should_restore = False
+            elif token_matches:
+                exec_meta.pop(EVAL_ONLY_CLAIM_KEY, None)
+                if workflow_id and not merged:
+                    exec_meta["active_rerun_workflow_id"] = workflow_id
+                locked_execution.execution_metadata = exec_meta
+                update_fields = ["execution_metadata"]
+                if locked_execution.status != TestExecution.ExecutionStatus.RUNNING:
+                    locked_execution.status = TestExecution.ExecutionStatus.EVALUATING
+                    locked_execution.picked_up_by_executor = True
+                    update_fields.extend(["status", "picked_up_by_executor"])
+                locked_execution.save(update_fields=update_fields)
+                should_cancel = False
+                should_restore = False
+            else:
+                should_cancel = bool(workflow_id and not merged)
+                should_restore = True
+
+    if should_cancel and workflow_id:
+        from simulate.temporal.client import cancel_workflow
+
+        try:
+            cancel_workflow(workflow_id, cancel_signal="cancel")
+        except Exception as exc:
+            logger.warning(
+                "eval_only_rerun_cancel_orphan_workflow_failed",
+                test_execution_id=str(test_execution_id),
+                workflow_id=workflow_id,
+                error=str(exc),
+            )
+
+    if should_restore:
+        restore_eval_only_rerun_state(
+            call_execution_ids,
+            "superseded before dispatch was recorded",
+            snapshot_ids=snapshot_ids,
+        )
+
+
+def _rollback_eval_only_rerun_dispatch(
+    test_execution_id: Any,
+    claim_token: str,
+    pre_rerun_status: str,
+    call_execution_ids: list[str],
+    dispatch_error_message: str,
+    *,
+    snapshot_ids: Mapping[str, Any],
+) -> None:
+    restore_eval_only_rerun_state(
+        call_execution_ids,
+        dispatch_error_message,
+        snapshot_ids=snapshot_ids,
+    )
+    with transaction.atomic():
+        locked_execution = (
+            TestExecution.objects.select_for_update()
+            .filter(id=test_execution_id)
+            .first()
+        )
+        if locked_execution is None:
+            return
+        exec_meta = (
+            dict(locked_execution.execution_metadata)
+            if isinstance(locked_execution.execution_metadata, dict)
+            else {}
+        )
+        claim = exec_meta.get(EVAL_ONLY_CLAIM_KEY)
+        token_matches = isinstance(claim, Mapping) and claim.get("token") == claim_token
+        if not token_matches:
+            return
+        exec_meta.pop(EVAL_ONLY_CLAIM_KEY, None)
+        exec_meta["rerun_dispatch_failed"] = dispatch_error_message
+        locked_execution.execution_metadata = exec_meta
+        update_fields = ["execution_metadata"]
+        if (
+            locked_execution.status == TestExecution.ExecutionStatus.EVALUATING
+            and pre_rerun_status != TestExecution.ExecutionStatus.RUNNING
+        ):
+            locked_execution.status = pre_rerun_status
+            locked_execution.picked_up_by_executor = False
+            update_fields.extend(["status", "picked_up_by_executor"])
+        locked_execution.save(update_fields=update_fields)
+
+
 class CallExecutionRerunView(APIView):
     """
     API View to handle bulk call execution rerun requests
@@ -7669,6 +7940,119 @@ class CallExecutionRerunView(APIView):
                 )
             select_all = request.validated_data.get("select_all", False)
             call_execution_ids = request.validated_data.get("call_execution_ids", [])
+
+            if rerun_type == "eval_only":
+                replacement = Replacement.new(request.user)
+                rerun_eval_ids = runnable_eval_config_ids(test_execution.run_test_id)
+                try:
+                    prepared = _prepare_eval_only_rerun_for_execution(
+                        test_execution.id,
+                        select_all=select_all,
+                        call_execution_ids=call_execution_ids,
+                        rerun_eval_ids=rerun_eval_ids,
+                        replacement=replacement,
+                        allow_running=True,
+                    )
+                except _EvalOnlyRerunAlreadyRunning:
+                    return self._gm.custom_error_response(
+                        status.HTTP_409_CONFLICT,
+                        _EVAL_ONLY_ALREADY_RUNNING_MESSAGE,
+                    )
+                except _EvalOnlyRerunInvalidStatus as exc:
+                    return self._gm.bad_request(
+                        f"Cannot rerun calls while test execution is in '{exc.execution_status}' status. "
+                        "Wait for it to complete or cancel it first."
+                    )
+
+                if prepared is None:
+                    return self._gm.bad_request(
+                        "No call executions found that can be rerun."
+                    )
+
+                successful_reruns = prepared.call_execution_ids
+                failed_reruns = prepared.failed_reruns
+                dispatch_error_message = None
+
+                if successful_reruns:
+                    from simulate.temporal.client import rerun_call_executions
+
+                    workspace_id = test_execution.run_test.workspace_id
+                    workspace_id_str = str(workspace_id) if workspace_id else ""
+                    try:
+                        rerun_result = rerun_call_executions(
+                            test_execution_id=str(test_execution.id),
+                            call_execution_ids=successful_reruns,
+                            org_id=str(user_organization.id),
+                            workspace_id=workspace_id_str,
+                            eval_only=True,
+                            active_workflow_id=None,
+                        )
+                    except Exception as dispatch_error:
+                        dispatch_error_message = str(dispatch_error)
+                        rerun_result = {"merged": False, "workflow_id": None}
+                        logger.exception(
+                            "call_execution_rerun_dispatch_failed",
+                            test_execution_id=str(test_execution.id),
+                            call_execution_count=len(successful_reruns),
+                            rerun_type=rerun_type,
+                            error=dispatch_error_message,
+                        )
+                        _rollback_eval_only_rerun_dispatch(
+                            test_execution.id,
+                            prepared.claim_token,
+                            prepared.pre_rerun_status,
+                            successful_reruns,
+                            dispatch_error_message,
+                            snapshot_ids=prepared.snapshot_ids_by_call,
+                        )
+                    else:
+                        _complete_eval_only_rerun_dispatch(
+                            test_execution.id,
+                            prepared.claim_token,
+                            rerun_result,
+                            call_execution_ids=successful_reruns,
+                            snapshot_ids=prepared.snapshot_ids_by_call,
+                        )
+                        merged_info = " (merged)" if rerun_result.get("merged") else ""
+                        logger.info(
+                            f"Launched RerunCoordinatorWorkflow (eval_only){merged_info} {rerun_result.get('workflow_id')} "
+                            f"for test execution {test_execution.id}"
+                        )
+
+                response_successful_reruns = successful_reruns
+                response_failed_reruns = failed_reruns
+                if dispatch_error_message:
+                    response_successful_reruns = []
+                    response_failed_reruns = [
+                        *failed_reruns,
+                        *[
+                            {
+                                "call_execution_id": call_execution_id,
+                                "error": f"Async dispatch failed: {dispatch_error_message}",
+                            }
+                            for call_execution_id in successful_reruns
+                        ],
+                    ]
+
+                response_data = {
+                    "message": (
+                        f"Bulk call execution rerun prepared; async dispatch failed and can be retried ({rerun_type})"
+                        if dispatch_error_message
+                        else f"Bulk call execution rerun prepared and initiated successfully ({rerun_type})"
+                    ),
+                    "test_execution_id": str(test_execution_id),
+                    "rerun_type": rerun_type,
+                    "total_processed": len(successful_reruns) + len(failed_reruns),
+                    "successful_reruns": response_successful_reruns,
+                    "failed_reruns": response_failed_reruns,
+                    "success_count": len(response_successful_reruns),
+                    "failure_count": len(response_failed_reruns),
+                    "dispatch_error": dispatch_error_message,
+                }
+                return Response(
+                    RerunCallsResponseSerializer(response_data).data,
+                    status=status.HTTP_200_OK,
+                )
 
             # Hosted executions re-run through the simulation runner, not the
             # native CallExecutionWorkflow (call_and_eval only; eval_only reruns
@@ -7848,92 +8232,42 @@ class CallExecutionRerunView(APIView):
                     return Response(exc.as_dict(), status=exc.status_code)
                 test_execution.refresh_from_db(fields=["execution_metadata"])
 
-            # Process each call execution
+            # Process each call execution (call_and_eval only; eval_only returned above)
             successful_reruns = []
             failed_reruns = []
             has_pending_calls = False
-            has_pending_evals = False
-            pre_rerun_status = test_execution.status
-            # An eval-only child grades every runnable config of the run.
-            rerun_eval_ids = (
-                runnable_eval_config_ids(test_execution.run_test_id)
-                if rerun_type == "eval_only"
-                else []
-            )
 
-            # Each verdict cleared here is kept as the run's own score, replaced.
-            cleared = ClearedVerdicts(replaced_by=request.user)
             for call_execution in call_executions:
                 try:
-                    if rerun_type == "eval_only":
+                    # Reset call data (snapshotting the prior result first).
+                    # Hosted MUST use the module-level reset: it clears
+                    # call_metadata — the ALK ``alk_batch_claimed`` claim plus
+                    # the CSAT/eval flags — so the re-run's /batch re-adopts the
+                    # row. The class-local reset (reset_to_default) leaves
+                    # call_metadata intact, so the claim survives and /batch
+                    # would find nothing to adopt (400 → "failed, no
+                    # transcript"). That reset is fine for the native path.
+                    if is_hosted:
+                        _reset_for_hosted_rerun(test_execution, call_execution)
+                    else:
+                        # The reset and the queue record land together, so
+                        # the call is never reset without its queue record.
                         with transaction.atomic():
-                            # Under the lock, so a verdict a grader stored since
-                            # the call was loaded is snapshotted and kept.
-                            reread_under_lock([call_execution])
-                            # Save eval-only snapshot before clearing
-                            self._save_eval_snapshot(call_execution)
+                            self._clear_call_execution_data(call_execution)
+                            # Native path only: prepare_call reads
+                            # CreateCallExecution for system_prompt /
+                            # voice_settings / phone. The hosted runner ignores
+                            # it and drives the released SDK instead.
+                            _create_rerun_call_execution(call_execution)
 
-                            # Rerun evaluations only - clear the platform evals' data
-                            # (never the harness's own results) and reset status
-                            cleared_slots = cleared_on_eval_rerun(
-                                call_execution.eval_outputs
-                            )
-                            call_execution.eval_outputs = kept_on_eval_rerun(
-                                call_execution.eval_outputs
-                            )
+                    # Mark as pending - will be launched via Temporal below
+                    call_execution.status = CallExecution.CallStatus.PENDING
+                    call_execution.save()
 
-                            call_execution.call_metadata = (
-                                call_execution.call_metadata or {}
-                            )
-                            call_execution.call_metadata["eval_started"] = False
-                            call_execution.call_metadata["eval_completed"] = False
-                            # Its scoring clock starts here, not at the call's old
-                            # completion, so the coordinator's wait is not a timeout.
-                            stamp_eval_queued(
-                                call_execution.call_metadata,
-                                rerun_eval_ids,
-                                now=timezone.now(),
-                            )
-                            cleared.add(call_execution, slots=cleared_slots)
-                            cleared.keep()
-                            call_execution.save()
-
-                        # Evals will be handled by RerunCoordinatorWorkflow below
-                        has_pending_evals = True
-                        logger.info(
-                            f"Rerunning evaluations for call execution {call_execution.id}"
-                        )
-
-                    else:  # call_and_eval
-                        # Reset call data (snapshotting the prior result first).
-                        # Hosted MUST use the module-level reset: it clears
-                        # call_metadata — the ALK ``alk_batch_claimed`` claim plus
-                        # the CSAT/eval flags — so the re-run's /batch re-adopts the
-                        # row. The class-local reset (reset_to_default) leaves
-                        # call_metadata intact, so the claim survives and /batch
-                        # would find nothing to adopt (400 → "failed, no
-                        # transcript"). That reset is fine for the native path.
-                        if is_hosted:
-                            _reset_for_hosted_rerun(test_execution, call_execution)
-                        else:
-                            # The reset and the queue record land together, so
-                            # the call is never reset without its queue record.
-                            with transaction.atomic():
-                                self._clear_call_execution_data(call_execution)
-                                # Native path only: prepare_call reads
-                                # CreateCallExecution for system_prompt /
-                                # voice_settings / phone. The hosted runner ignores
-                                # it and drives the released SDK instead.
-                                _create_rerun_call_execution(call_execution)
-
-                        # Mark as pending - will be launched via Temporal below
-                        call_execution.status = CallExecution.CallStatus.PENDING
-                        call_execution.save()
-
-                        has_pending_calls = True
-                        logger.info(
-                            f"Rerunning call and evaluations for call execution {call_execution.id}"
-                        )
+                    has_pending_calls = True
+                    logger.info(
+                        f"Rerunning call and evaluations for call execution {call_execution.id}"
+                    )
 
                     successful_reruns.append(str(call_execution.id))
 
@@ -7961,64 +8295,7 @@ class CallExecutionRerunView(APIView):
                 # Handle nullable workspace_id (workspace is optional on RunTest)
                 workspace_id = test_execution.run_test.workspace_id
                 workspace_id_str = str(workspace_id) if workspace_id else ""
-                if rerun_type == "eval_only" and has_pending_evals:
-                    # Launch or merge into RerunCoordinatorWorkflow for eval-only reruns
-                    try:
-                        rerun_result = rerun_call_executions(
-                            test_execution_id=str(test_execution.id),
-                            call_execution_ids=successful_reruns,
-                            org_id=str(user_organization.id),
-                            workspace_id=workspace_id_str,
-                            eval_only=True,
-                            active_workflow_id=active_workflow_id,
-                        )
-                    except Exception as dispatch_error:
-                        dispatch_error_message = str(dispatch_error)
-                        rerun_result = {"merged": False, "workflow_id": None}
-                        logger.exception(
-                            "call_execution_rerun_dispatch_failed",
-                            test_execution_id=str(test_execution.id),
-                            call_execution_count=len(successful_reruns),
-                            rerun_type=rerun_type,
-                            error=dispatch_error_message,
-                        )
-
-                    # Store workflow info in execution_metadata
-                    if not test_execution.execution_metadata:
-                        test_execution.execution_metadata = {}
-
-                    if dispatch_error_message:
-                        restore_eval_only_rerun_state(
-                            successful_reruns, dispatch_error_message
-                        )
-                        test_execution.status = pre_rerun_status
-                        test_execution.picked_up_by_executor = False
-                        test_execution.execution_metadata["rerun_dispatch_failed"] = (
-                            dispatch_error_message
-                        )
-                    else:
-                        # Update status to EVALUATING since Temporal is executing evals
-                        test_execution.status = TestExecution.ExecutionStatus.EVALUATING
-                        test_execution.picked_up_by_executor = True
-                        test_execution.execution_metadata.pop(
-                            "rerun_dispatch_failed", None
-                        )
-
-                    # Store active workflow ID for merge strategy (only if new workflow started)
-                    if not dispatch_error_message and not rerun_result.get("merged"):
-                        test_execution.execution_metadata[
-                            "active_rerun_workflow_id"
-                        ] = rerun_result.get("workflow_id")
-
-                    test_execution.save()
-
-                    merged_info = " (merged)" if rerun_result.get("merged") else ""
-                    logger.info(
-                        f"Launched RerunCoordinatorWorkflow (eval_only){merged_info} {rerun_result.get('workflow_id')} "
-                        f"for test execution {test_execution.id}"
-                    )
-
-                elif rerun_type == "call_and_eval" and has_pending_calls:
+                if rerun_type == "call_and_eval" and has_pending_calls:
                     # Hosted → simulation runner (existing TestExecution id);
                     # native → RerunCoordinatorWorkflow.
                     try:
@@ -8144,10 +8421,6 @@ class CallExecutionRerunView(APIView):
         """Clear all call execution data for rerun, keeping the call's metadata."""
         clear_call_for_rerun(call_execution, clear_metadata=False)
 
-    def _save_eval_snapshot(self, call_execution):
-        """Save a snapshot of evaluation data only (for eval_only reruns)"""
-        eval_snapshot(call_execution).save()
-
 
 class TestExecutionRerunView(APIView):
     """
@@ -8162,23 +8435,22 @@ class TestExecutionRerunView(APIView):
         self._gm = GeneralMethods()
 
     def _prepare_call_executions_for_rerun_bulk(
-        self, call_executions, rerun_type: str, replacement: Replacement | None = None
+        self, call_executions, rerun_type: str
     ) -> tuple[list[str], list[dict]]:
         """
-        Prepare call executions for rerun using bulk operations.
-
-        This is an optimized version that uses bulk_create and bulk_update
-        instead of individual save() calls. For large datasets, this reduces
-        database round trips from O(2N) to O(4) regardless of N.
+        Prepare call executions for a call_and_eval rerun using bulk operations.
 
         Args:
             call_executions: QuerySet of CallExecution objects to prepare
-            rerun_type: Either "eval_only" or "call_and_eval"
+            rerun_type: Must be "call_and_eval"
 
         Returns:
             tuple: (successful_rerun_ids: list[str], failed_reruns: list[dict])
         """
         from simulate.models.test_execution import CallTranscript
+
+        if rerun_type != "call_and_eval":
+            raise ValueError(f"Unsupported bulk preparation rerun_type: {rerun_type}")
 
         BATCH_SIZE = 500
         successful_reruns = []
@@ -8189,50 +8461,19 @@ class TestExecutionRerunView(APIView):
         # Each call_and_eval call's closing attempt: its snapshot's id and how it ended, read before the reset.
         closing: dict[Any, tuple[Any, Any]] = {}
 
-        # First pass: prepare all objects in memory
-        rerun_eval_ids = {}
-        stamped_at = timezone.now()
-        # Each verdict cleared here is kept as the run's own score, replaced:
-        # a fresh collector per run, one replacement per request.
-        replacement = replacement or Replacement.new()
-        cleared = ClearedVerdicts(
-            replaced_by=replacement.by,
-            replacement_id=replacement.id,
-            replaced_at=replacement.at,
-        )
         for call_execution in call_executions:
             try:
-                if rerun_type == "eval_only":
-                    # Snapshotted and cleared in the transaction below, once
-                    # the rows are locked and read again.
-                    if call_execution.test_execution_id not in rerun_eval_ids:
-                        rerun_eval_ids[call_execution.test_execution_id] = (
-                            runnable_eval_config_ids(
-                                call_execution.test_execution.run_test_id
-                            )
-                        )
-                    call_executions_to_update.append(call_execution)
-                else:
-                    # call_and_eval: the same snapshot every rerun keeps, before the transcripts go
-                    snapshot = call_snapshot(call_execution)
-                    snapshots_to_create.append(snapshot)
-                    closing[call_execution.id] = (
-                        snapshot.id,
-                        attempt_end(call_execution),
-                    )
-
-                    # Mark for transcript deletion
-                    call_ids_to_delete_transcripts.append(call_execution.id)
-
-                    # Reset all fields using the model method (without save)
-                    call_execution.reset_to_default(save=False)
-                    call_executions_to_update.append(call_execution)
-
-                    # Create CreateCallExecution record for the Temporal workflow
-                    _create_rerun_call_execution(call_execution)
-
+                snapshot = call_snapshot(call_execution)
+                snapshots_to_create.append(snapshot)
+                closing[call_execution.id] = (
+                    snapshot.id,
+                    attempt_end(call_execution),
+                )
+                call_ids_to_delete_transcripts.append(call_execution.id)
+                call_execution.reset_to_default(save=False)
+                call_executions_to_update.append(call_execution)
+                _create_rerun_call_execution(call_execution)
                 successful_reruns.append(str(call_execution.id))
-
             except Exception as e:
                 logger.error(
                     f"Error preparing call execution {call_execution.id} for rerun: {str(e)}"
@@ -8241,106 +8482,38 @@ class TestExecutionRerunView(APIView):
                     {"call_execution_id": str(call_execution.id), "error": str(e)}
                 )
 
-        # Second pass: bulk database operations in a single transaction
         if snapshots_to_create or call_executions_to_update:
             with transaction.atomic():
-                if rerun_type == "eval_only":
-                    # Under the lock, so a verdict a grader stored since the
-                    # calls were loaded is snapshotted and kept, never lost.
-                    reread_under_lock(call_executions_to_update)
-                    rerun = []
-                    for call_execution in call_executions_to_update:
-                        # A call that cannot be snapshotted or kept is left as
-                        # it was, and the others are still rerun. A database
-                        # error ends the whole transaction instead.
-                        try:
-                            snapshot = eval_snapshot(call_execution)
-                            # The harness's own results stay; only the platform
-                            # evals' data is cleared, and only that is kept as replaced.
-                            cleared_slots = cleared_on_eval_rerun(
-                                call_execution.eval_outputs
-                            )
-                            metadata = copy.deepcopy(call_execution.call_metadata or {})
-                            metadata["eval_started"] = False
-                            metadata["eval_completed"] = False
-                            # The rerun child grades every runnable config; its
-                            # scoring clock starts here, not at the call's old
-                            # completion.
-                            stamp_eval_queued(
-                                metadata,
-                                rerun_eval_ids[call_execution.test_execution_id],
-                                now=stamped_at,
-                            )
-                            # Last, so no verdict is kept for a call left as it was.
-                            cleared.add(call_execution, slots=cleared_slots)
-                        except DatabaseError:
-                            raise
-                        except Exception as e:
-                            logger.error(
-                                f"Error preparing call execution {call_execution.id} for rerun: {str(e)}"
-                            )
-                            successful_reruns.remove(str(call_execution.id))
-                            failed_reruns.append(
-                                {
-                                    "call_execution_id": str(call_execution.id),
-                                    "error": str(e),
-                                }
-                            )
-                            continue
-                        snapshots_to_create.append(snapshot)
-                        call_execution.eval_outputs = kept_on_eval_rerun(
-                            call_execution.eval_outputs
-                        )
-                        call_execution.call_metadata = metadata
-                        rerun.append(call_execution)
-                    call_executions_to_update = rerun
-                # Bulk delete transcripts for call_and_eval mode
                 if call_ids_to_delete_transcripts:
                     CallTranscript.objects.filter(
                         call_execution_id__in=call_ids_to_delete_transcripts
                     ).delete()
 
-                # Bulk create all snapshots
                 if snapshots_to_create:
                     CallExecutionSnapshot.objects.bulk_create(
                         snapshots_to_create, batch_size=BATCH_SIZE
                     )
-                cleared.keep()
 
-                # Bulk update all call executions
                 if call_executions_to_update:
-                    if rerun_type != "eval_only":
-                        # A worker read or a receipt may have written a call's metadata since it was loaded: lock the
-                        # rows and close each attempt from what they hold now, as a single rerun does.
-                        current = dict(
-                            CallExecution.objects.select_for_update()
-                            .filter(
-                                id__in=[one.id for one in call_executions_to_update]
-                            )
-                            .order_by("id")
-                            .values_list("id", "call_metadata")
+                    current = dict(
+                        CallExecution.objects.select_for_update()
+                        .filter(id__in=[one.id for one in call_executions_to_update])
+                        .order_by("id")
+                        .values_list("id", "call_metadata")
+                    )
+                    for one in call_executions_to_update:
+                        snapshot_id, ending = closing[one.id]
+                        one.call_metadata = closed_attempt_metadata(
+                            current.get(one.id),
+                            call_id=one.id,
+                            snapshot_id=snapshot_id,
+                            ending=ending,
                         )
-                        for one in call_executions_to_update:
-                            snapshot_id, ending = closing[one.id]
-                            one.call_metadata = closed_attempt_metadata(
-                                current.get(one.id),
-                                call_id=one.id,
-                                snapshot_id=snapshot_id,
-                                ending=ending,
-                            )
-                    if rerun_type == "eval_only":
-                        CallExecution.objects.bulk_update(
-                            call_executions_to_update,
-                            ["eval_outputs", "call_metadata"],
-                            batch_size=BATCH_SIZE,
-                        )
-                    else:
-                        CallExecution.objects.bulk_update(
-                            call_executions_to_update,
-                            # With each closed attempt kept and its record gone (`closed_attempt_metadata`).
-                            [*CallExecution.RESET_FIELDS, "call_metadata"],
-                            batch_size=BATCH_SIZE,
-                        )
+                    CallExecution.objects.bulk_update(
+                        call_executions_to_update,
+                        [*CallExecution.RESET_FIELDS, "call_metadata"],
+                        batch_size=BATCH_SIZE,
+                    )
 
         return successful_reruns, failed_reruns
 
@@ -8524,13 +8697,15 @@ class TestExecutionRerunView(APIView):
             overall_success_count = 0
             overall_failure_count = 0
             dispatch_error_count = 0
+            attempted_dispatch_count = 0
+            any_evaluating_conflict = False
+            rerun_eval_ids = (
+                runnable_eval_config_ids(run_test.id)
+                if rerun_type == "eval_only"
+                else []
+            )
 
             for test_execution in test_executions:
-                pre_rerun_status = test_execution.status
-                call_executions = CallExecution.objects.filter(
-                    test_execution=test_execution
-                )
-
                 # Resolved per execution (not once for the whole batch): each
                 # execution can be pinned to a different version than
                 # run_test's. Resolved once here and passed in so the
@@ -8540,6 +8715,161 @@ class TestExecutionRerunView(APIView):
                 )
 
                 resolved_version = resolve_run_agent_version(run_test, test_execution)
+
+                if rerun_type == "eval_only":
+                    try:
+                        prepared = _prepare_eval_only_rerun_for_execution(
+                            test_execution.id,
+                            select_all=True,
+                            call_execution_ids=[],
+                            rerun_eval_ids=rerun_eval_ids,
+                            replacement=replacement,
+                            allow_running=False,
+                        )
+                    except _EvalOnlyRerunAlreadyRunning:
+                        any_evaluating_conflict = True
+                        results.append(
+                            {
+                                "test_execution_id": str(test_execution.id),
+                                "success_count": 0,
+                                "failure_count": 0,
+                                "successful_reruns": [],
+                                "failed_reruns": [],
+                                "skipped": True,
+                                "reason": _EVAL_ONLY_ALREADY_RUNNING_MESSAGE,
+                            }
+                        )
+                        continue
+                    except _EvalOnlyRerunInvalidStatus as exc:
+                        results.append(
+                            {
+                                "test_execution_id": str(test_execution.id),
+                                "success_count": 0,
+                                "failure_count": 0,
+                                "successful_reruns": [],
+                                "failed_reruns": [],
+                                "skipped": True,
+                                "reason": (
+                                    f"Test execution is in '{exc.execution_status}' status"
+                                ),
+                            }
+                        )
+                        continue
+                    except Http404:
+                        results.append(
+                            {
+                                "test_execution_id": str(test_execution.id),
+                                "success_count": 0,
+                                "failure_count": 0,
+                                "successful_reruns": [],
+                                "failed_reruns": [],
+                                "skipped": True,
+                                "reason": "Test execution not found",
+                            }
+                        )
+                        continue
+
+                    if prepared is None:
+                        results.append(
+                            {
+                                "test_execution_id": str(test_execution.id),
+                                "success_count": 0,
+                                "failure_count": 0,
+                                "successful_reruns": [],
+                                "failed_reruns": [],
+                                "skipped": True,
+                                "reason": "No call executions found",
+                            }
+                        )
+                        continue
+
+                    successful_reruns = prepared.call_execution_ids
+                    failed_reruns = prepared.failed_reruns
+                    dispatch_error_message = None
+
+                    if successful_reruns:
+                        attempted_dispatch_count += 1
+                        workspace_id = test_execution.run_test.workspace_id
+                        workspace_id_str = str(workspace_id) if workspace_id else ""
+                        try:
+                            rerun_result = rerun_call_executions(
+                                test_execution_id=str(test_execution.id),
+                                call_execution_ids=successful_reruns,
+                                org_id=str(user_organization.id),
+                                workspace_id=workspace_id_str,
+                                eval_only=True,
+                                active_workflow_id=None,
+                            )
+                        except Exception as dispatch_error:
+                            dispatch_error_message = str(dispatch_error)
+                            dispatch_error_count += 1
+                            rerun_result = {"merged": False, "workflow_id": None}
+                            logger.exception(
+                                "test_execution_rerun_dispatch_failed",
+                                test_execution_id=str(test_execution.id),
+                                call_execution_count=len(successful_reruns),
+                                rerun_type=rerun_type,
+                                error=dispatch_error_message,
+                            )
+                            _rollback_eval_only_rerun_dispatch(
+                                test_execution.id,
+                                prepared.claim_token,
+                                prepared.pre_rerun_status,
+                                successful_reruns,
+                                dispatch_error_message,
+                                snapshot_ids=prepared.snapshot_ids_by_call,
+                            )
+                        else:
+                            _complete_eval_only_rerun_dispatch(
+                                test_execution.id,
+                                prepared.claim_token,
+                                rerun_result,
+                                call_execution_ids=successful_reruns,
+                                snapshot_ids=prepared.snapshot_ids_by_call,
+                            )
+                            merged_info = (
+                                " (merged)" if rerun_result.get("merged") else ""
+                            )
+                            logger.info(
+                                f"Launched RerunCoordinatorWorkflow{merged_info} "
+                                f"{rerun_result.get('workflow_id')} for test execution "
+                                f"{test_execution.id} ({len(successful_reruns)} calls)"
+                            )
+
+                    response_successful_reruns = successful_reruns
+                    response_failed_reruns = failed_reruns
+                    if dispatch_error_message:
+                        response_successful_reruns = []
+                        response_failed_reruns = [
+                            *failed_reruns,
+                            *[
+                                {
+                                    "call_execution_id": call_execution_id,
+                                    "error": (
+                                        f"Async dispatch failed: {dispatch_error_message}"
+                                    ),
+                                }
+                                for call_execution_id in successful_reruns
+                            ],
+                        ]
+
+                    overall_success_count += len(response_successful_reruns)
+                    overall_failure_count += len(response_failed_reruns)
+                    results.append(
+                        {
+                            "test_execution_id": str(test_execution.id),
+                            "success_count": len(response_successful_reruns),
+                            "failure_count": len(response_failed_reruns),
+                            "successful_reruns": response_successful_reruns,
+                            "failed_reruns": response_failed_reruns,
+                            "dispatch_error": dispatch_error_message,
+                        }
+                    )
+                    continue
+
+                call_executions = CallExecution.objects.filter(
+                    test_execution=test_execution
+                )
                 is_hosted = _hosted_execution_eligible(
                     run_test, test_execution, agent_version=resolved_version
                 )
@@ -8558,7 +8888,7 @@ class TestExecutionRerunView(APIView):
                     )
                     continue
 
-                if is_hosted and rerun_type == "call_and_eval":
+                if is_hosted:
                     # Hosted call_and_eval: per-row clear (also resets
                     # call_metadata, clearing the ALK batch-claim + CSAT flags) so
                     # the simulation-runner re-dispatch re-adopts the PENDING rows.
@@ -8578,7 +8908,7 @@ class TestExecutionRerunView(APIView):
                     # Prepare call executions (DB snapshot + reset) using bulk operations
                     successful_reruns, failed_reruns = (
                         self._prepare_call_executions_for_rerun_bulk(
-                            call_executions, rerun_type, replacement=replacement
+                            call_executions, rerun_type
                         )
                     )
                 dispatch_error_message = None
@@ -8593,11 +8923,10 @@ class TestExecutionRerunView(APIView):
 
                     workspace_id = test_execution.run_test.workspace_id
                     workspace_id_str = str(workspace_id) if workspace_id else ""
-                    eval_only = rerun_type == "eval_only"
 
                     dispatch_error_message = None
                     try:
-                        if is_hosted and not eval_only:
+                        if is_hosted:
                             workflow_id = _dispatch_hosted_rerun(
                                 test_execution, successful_reruns
                             )
@@ -8611,7 +8940,7 @@ class TestExecutionRerunView(APIView):
                                 call_execution_ids=successful_reruns,
                                 org_id=str(user_organization.id),
                                 workspace_id=workspace_id_str,
-                                eval_only=eval_only,
+                                eval_only=False,
                                 active_workflow_id=active_workflow_id,
                             )
                     except Exception as dispatch_error:
@@ -8627,40 +8956,25 @@ class TestExecutionRerunView(APIView):
                         )
 
                     if dispatch_error_message:
-                        if eval_only:
-                            restore_eval_only_rerun_state(
-                                successful_reruns, dispatch_error_message
-                            )
-                            test_execution.status = pre_rerun_status
-                        else:
-                            now = timezone.now()
-                            CreateCallExecution.objects.filter(
-                                call_execution_id__in=successful_reruns
-                            ).delete()
-                            CallExecution.objects.filter(
-                                id__in=successful_reruns
-                            ).update(
-                                status=CallExecution.CallStatus.FAILED,
-                                completed_at=now,
-                                ended_at=now,
-                                ended_reason=(
-                                    "Rerun dispatch failed: "
-                                    f"{dispatch_error_message[:1000]}"
-                                ),
-                                updated_at=now,
-                            )
-                            test_execution.status = TestExecution.ExecutionStatus.FAILED
+                        now = timezone.now()
+                        CreateCallExecution.objects.filter(
+                            call_execution_id__in=successful_reruns
+                        ).delete()
+                        CallExecution.objects.filter(id__in=successful_reruns).update(
+                            status=CallExecution.CallStatus.FAILED,
+                            completed_at=now,
+                            ended_at=now,
+                            ended_reason=(
+                                "Rerun dispatch failed: "
+                                f"{dispatch_error_message[:1000]}"
+                            ),
+                            updated_at=now,
+                        )
+                        test_execution.status = TestExecution.ExecutionStatus.FAILED
                         test_execution.picked_up_by_executor = False
                     else:
                         # Update status only after workflow dispatch starts.
-                        if eval_only:
-                            test_execution.status = (
-                                TestExecution.ExecutionStatus.EVALUATING
-                            )
-                        else:
-                            test_execution.status = (
-                                TestExecution.ExecutionStatus.RUNNING
-                            )
+                        test_execution.status = TestExecution.ExecutionStatus.RUNNING
                         test_execution.picked_up_by_executor = True
 
                     if not test_execution.execution_metadata:
@@ -8716,6 +9030,17 @@ class TestExecutionRerunView(APIView):
                         "failed_reruns": response_failed_reruns,
                         "dispatch_error": dispatch_error_message,
                     }
+                )
+
+            if (
+                rerun_type == "eval_only"
+                and attempted_dispatch_count == 0
+                and any_evaluating_conflict
+                and not any(r["failed_reruns"] for r in results)
+            ):
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT,
+                    _EVAL_ONLY_ALREADY_RUNNING_MESSAGE,
                 )
 
             return Response(
