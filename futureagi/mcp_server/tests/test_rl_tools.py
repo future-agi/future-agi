@@ -231,11 +231,31 @@ def test_create_rl_run_records_rl_api_key_id_for_revocation(
             },
             "trials": 1,
             "idempotency_key": str(uuid4()),
+            "lock_id": str(lock.id),
+            "release_digest": lock.environment_version.hash,
         },
         context,
     )
     run = HostedHarnessJob.no_workspace_objects.get(id=result["run_id"])
     assert run.payload["metadata"]["rl_api_key_id"] == str(key.id)
+
+    with pytest.raises(Exception) as exc_info:
+        DjangoAPIExecutor().execute_sync(
+            registry.get("create_rl_run"),
+            {
+                "env_name": env.name,
+                "policy": {
+                    "base_url": "https://trainer.example.com/v1",
+                    "api_key": "sk-test",
+                },
+                "trials": 1,
+                "idempotency_key": str(uuid4()),
+                "lock_id": str(uuid4()),
+            },
+            context,
+        )
+    assert exc_info.value.status_code == 409
+    assert "is not on locked version" in str(exc_info.value)
 
 
 def test_rl_tools_require_api_key_in_catalog(registry):
@@ -284,7 +304,7 @@ def test_enabled_tools_for_context_hides_requires_api_key_without_key(
 
 
 @pytest.mark.django_db
-def test_transport_views_hide_and_refuse_requires_api_key_without_org_api_key(
+def test_transport_views_list_and_refuse_requires_api_key_without_org_api_key(
     user, organization, workspace
 ):
     from rest_framework.test import APIRequestFactory, force_authenticate
@@ -300,7 +320,7 @@ def test_transport_views_hide_and_refuse_requires_api_key_without_org_api_key(
     list_resp = MCPToolListView.as_view()(list_req)
     assert list_resp.status_code == 200
     listed_names = {t["name"] for t in list_resp.data["result"]["tools"]}
-    assert not (NAMES & listed_names)
+    assert NAMES <= listed_names
 
     call_req = factory.post(
         "/mcp/tools/call/",

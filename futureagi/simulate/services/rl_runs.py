@@ -88,6 +88,11 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
         scheme, hostname = "", None
     if scheme != "https" or not hostname:
         raise _refuse("policy_invalid", "policy.base_url must be an https:// URL.")
+    if target.username is not None or target.password is not None or target.query:
+        raise _refuse(
+            "policy_invalid",
+            "policy.base_url must not include credentials or query parameters.",
+        )
     from simulate.services.hosted_harness_gateway import _validate_egress_host
 
     try:
@@ -97,7 +102,7 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
     except (HostedHarnessError, ValueError) as exc:
         raise _refuse(
             "policy_endpoint_private",
-            "policy.base_url must be a public host: the sandbox reaches only public"
+            "policy.base_url must be a public host: your environment reaches only public"
             " HTTPS endpoints, never a private network.",
         ) from exc
     return base_url.rstrip("/"), api_key
@@ -135,7 +140,9 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
     )
 
 
-def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
+def _authored_lock(
+    request, env_name: str | None, *, verify_pin: bool = True
+) -> HarnessLockedVersion:
     """The latest active lock of the caller's environment named ``env_name``. Path B runs the
     environment itself, from its source, so its lock needs no sealed release."""
     not_found = _refuse(
@@ -160,15 +167,19 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
             # environment from the catalogue does not give us.
             raise _refuse(
                 "environment_not_runnable",
-                f"{env_name!r} is a ready environment. Training sessions can use it, but runs"
-                " need an environment you locked: start the run on one of your"
-                " organization's locked environments.",
+                f"{env_name!r} is a ready environment. Training sessions and policy_only"
+                " evaluations can use it, but a run or a hosted_agent evaluation plays your"
+                " environment's own agent, so it needs an environment you locked: use one of"
+                " your organization's locked environments.",
                 422,
             )
         raise not_found
     if len({lock.environment_id for lock in named}) > 1:
         raise rl_sessions.environment_ambiguous(env_name)
-    return named[0]
+    lock = named[0]
+    if verify_pin:
+        rl_sessions.verify_lock_pin(request, lock)
+    return lock
 
 
 def _key_id(request) -> str | None:
@@ -186,26 +197,6 @@ def _forget_policy_key(organization_id: Any, name: str) -> None:
     ).delete()
 
 
-def _header_pin_value(request, header_name: str) -> str | None:
-    """Read an optional pinning header, returning None when omitted or blank."""
-    value = request.headers.get(header_name, "").strip()
-    return value or None
-
-
-def _normalize_lock_id(value: str | None) -> str | None:
-    """Canonicalize a UUID string to lowercase hyphenated form, or refuse as lock_mismatch."""
-    if value is None:
-        return None
-    try:
-        return str(uuid.UUID(value))
-    except ValueError as exc:
-        raise _refuse(
-            "lock_mismatch",
-            f"Invalid lock_id {value!r}.",
-            409,
-        ) from exc
-
-
 def _resolve_pin_value(
     header_value: str | None, body_value: str | None, field_name: str
 ) -> str | None:
@@ -219,59 +210,21 @@ def _resolve_pin_value(
     return header_value or body_value
 
 
-def _verify_playable_pin(
-    playable: rl_sessions.Playable,
-    *,
-    lock_id: str | None = None,
-    release_digest: str | None = None,
-) -> None:
-    """Verify that ``playable`` matches any caller-supplied lock_id or release_digest."""
-    # Fallback can be dropped once Agent B's rl_sessions.verify_playable_pin lands on dev.
-    verify = getattr(rl_sessions, "verify_playable_pin", None)
-    if verify is not None:
-        verify(playable, lock_id=lock_id, release_digest=release_digest)
-        return
-    if lock_id is not None and (
-        playable.lock is None or str(playable.lock.id) != lock_id
-    ):
-        raise _refuse(
-            "lock_mismatch",
-            f"Environment {playable.public_name!r} is not on locked version {lock_id!r}.",
-            409,
-        )
-    if release_digest is not None:
-        record = playable.release_record
-        env_digest = record["environment"]["digest"]
-        suite_digest = record["suite"]["digest"]
-        if release_digest not in (
-            env_digest,
-            suite_digest,
-            f"{env_digest}:{suite_digest}",
-        ):
-            raise _refuse(
-                "lock_mismatch",
-                f"Environment {playable.public_name!r} does not match release digest {release_digest!r}.",
-                409,
-            )
-
-
 def _verify_run_pin(
     request, body: Mapping[str, Any], lock: HarnessLockedVersion
 ) -> None:
     """Enforce optional lock_id / release_digest pinning from headers or request body."""
+    header_lock_id, header_digest = rl_sessions.pin_from_request(request)
     raw_lock_id = body.get("lock_id")
-    body_lock_id = str(raw_lock_id) if raw_lock_id is not None else None
-    header_lock_id = _normalize_lock_id(_header_pin_value(request, "X-Lock-Id"))
-    body_digest = str(body.get("release_digest") or "").strip() or None
-    lock_id = _resolve_pin_value(header_lock_id, body_lock_id, "lock_id")
-    release_digest = _resolve_pin_value(
-        _header_pin_value(request, "X-Release-Digest"),
-        body_digest,
-        "release_digest",
+    body_lock_id = rl_sessions.normalize_lock_id(
+        str(raw_lock_id) if raw_lock_id is not None else None
     )
+    body_digest = (body.get("release_digest") or "").strip() or None
+    lock_id = _resolve_pin_value(header_lock_id, body_lock_id, "lock_id")
+    release_digest = _resolve_pin_value(header_digest, body_digest, "release_digest")
     if lock_id is None and release_digest is None:
         return
-    _verify_playable_pin(
+    rl_sessions.verify_playable_pin(
         rl_sessions.Playable.of(lock),
         lock_id=lock_id,
         release_digest=release_digest,
@@ -297,7 +250,9 @@ def start_run(
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key = _policy(body["policy"])
     lock = _authored_lock(
-        request, body.get("env_name") or request.headers.get("X-Deployment")
+        request,
+        body.get("env_name") or request.headers.get("X-Deployment"),
+        verify_pin=False,
     )
     _verify_run_pin(request, body, lock)
     roster = locked_version_splits(lock.id).splits
@@ -416,19 +371,37 @@ def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
 
 
 def forget_ended_policy_keys() -> int:
-    """Delete the stored trainer keys of path-B runs that have ended, as a terminal run
-    never launches again. Returns how many were deleted."""
+    """Delete the stored trainer keys of path-B runs and test evaluations that have ended, as a
+    terminal run never launches again. Returns how many were deleted."""
+    from simulate.models import RlEvaluation
 
     stored = HostedHarnessSecret.no_workspace_objects.filter(
         name__startswith=_POLICY_SECRET_PREFIX
     )
-    ended = HostedHarnessJob.no_workspace_objects.filter(
-        state__in=TERMINAL_JOB_STATES,
-        payload__metadata__policy_endpoint__secret__in=list(
-            stored.values_list("name", flat=True)
-        ),
-    ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
-    deleted, _ = stored.filter(name__in=list(ended)).delete()
+    stored_names = list(stored.values_list("name", flat=True))
+    if not stored_names:
+        return 0
+    ended_jobs = list(
+        HostedHarnessJob.no_workspace_objects.filter(
+            state__in=TERMINAL_JOB_STATES,
+            payload__metadata__policy_endpoint__secret__in=stored_names,
+        ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
+    )
+    ended_evals = list(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(
+                RlEvaluation.State.COMPLETED,
+                RlEvaluation.State.FAILED,
+                RlEvaluation.State.CANCELED,
+            ),
+            policy_secret__in=stored_names,
+        ).values_list("policy_secret", flat=True)
+    )
+    deleted, _ = stored.filter(name__in=ended_jobs + ended_evals).delete()
+    if ended_evals:
+        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
+            policy_secret=""
+        )
     return deleted
 
 
@@ -609,6 +582,17 @@ def _path_b_runs():
     )
 
 
+def _stoppable_runs():
+    """Path B's train runs and the test runs of blind evaluations: both are stopped when the
+    key that started them is revoked or their lock is unlocked."""
+    from django.db.models import Q
+
+    return HostedHarnessJob.no_workspace_objects.filter(
+        Q(split=TaskSplit.TRAIN, payload__metadata__has_key="policy_endpoint")
+        | Q(split=TaskSplit.TEST, payload__metadata__has_key="rl_test_eval")
+    )
+
+
 def stop_runs() -> dict[str, int]:
     """Stop live "train my model" runs whose key was disabled or deleted, or whose environment
     was unlocked: their episodes end cancelled, not scored. The sweep calls this with the
@@ -621,7 +605,7 @@ def stop_runs() -> dict[str, int]:
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
-    live = _path_b_runs().exclude(state__in=TERMINAL_JOB_STATES)
+    live = _stoppable_runs().exclude(state__in=TERMINAL_JOB_STATES)
     unlocked = list(live.filter(locked_version__unlocked_at__isnull=False))
     unlocked_ids = {run.id for run in unlocked}
     key_ids = {

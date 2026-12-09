@@ -9,6 +9,7 @@ from django.db import connections
 from django.db.models import QuerySet
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.response import Response
 
 from mcp_server.api_executor import (
     APIExecutionError,
@@ -400,6 +401,128 @@ def test_oversized_write_response_retains_success_and_created_id(user, workspace
     assert "succeeded" in result["_mcp"]["message"]
     saved = PromptTemplate.objects.get(pk=result["id"])
     assert saved.description == "x" * 70000
+
+
+@pytest.fixture
+def execute_write_response(user, workspace):
+    def execute(name, arguments, response):
+        with patch("mcp_server.api_executor.resolve") as resolve:
+            match = resolve.return_value
+            match.args, match.kwargs = (), {}
+            match.func.return_value = response
+            return executor.execute_sync(
+                registry.get(name),
+                arguments,
+                MCPRequestContext(user, workspace.organization, workspace),
+            )
+
+    return execute
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "outcomes,extra",
+    [
+        ([("refused", "scenario_unknown")], {}),
+        ([("refused", "not_saved")], {}),
+        ([("queued", "applied")], {}),
+        (
+            [("applied", "applied"), ("refused", "needs_rework")],
+            {"draft": {"id": "draft-1", "revision": 3}},
+        ),
+    ],
+)
+def test_oversized_amend_summarizes_receipts(execute_write_response, outcomes, extra):
+    rows = [
+        {
+            "scenario": f"scenario-{i}",
+            "outcome": outcome,
+            "code": code,
+            "why": "A detailed explanation for this scenario change.",
+            "field": None,
+            "problems": [],
+        }
+        for i, (outcome, code) in enumerate(outcomes * (600 // len(outcomes)))
+    ]
+    changes = [{"op": "drop", "scenario": row["scenario"]} for row in rows]
+    result = execute_write_response(
+        "amend_environment_scenarios",
+        {"id": "env", "changes": changes},
+        Response({"receipts": rows, **extra}),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert "succeeded" not in result["_mcp"]["message"]
+    count = len(rows) // len(outcomes)
+    assert result["receipt_counts"] == {
+        outcome: {"count": count, "codes": {code: count}} for outcome, code in outcomes
+    }
+    if "draft" in extra:
+        assert result["draft"] == extra["draft"]
+        assert result["_mcp"]["target"] == "draft"
+    elif "queued" in result["receipt_counts"]:
+        assert result["_mcp"]["target"] == "environment"
+
+
+@pytest.mark.django_db
+def test_oversized_default_move_preserves_validation(execute_write_response):
+    validation = {"state": "validating", "job_id": "job-1"}
+    result = execute_write_response(
+        "set_environment_default_version",
+        {"id": "env", "piece": "agent", "version_id": "v", "expected_default_id": None},
+        Response({"versions": ["x" * 70000], "validation": validation}, status=202),
+    )
+    assert result["_mcp"]["http_status"] == 202
+    assert "succeeded" not in result["_mcp"]["message"]
+    assert result["validation"] == validation
+    assert "versions" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_completed_default_move_returns_receipt(execute_write_response):
+    agents = [{"id": f"v{i}", "is_default": i == 0} for i in range(2500)]
+    result = execute_write_response(
+        "set_environment_default_version",
+        {
+            "id": "env",
+            "piece": "agent",
+            "version_id": "v0",
+            "expected_default_id": None,
+        },
+        Response(
+            {"agent": agents, "environment": [], "suite": [], "locked_versions": []}
+        ),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert result["_mcp"]["truncated"] is True
+    assert "list_environment_versions" not in result["_mcp"]["message"]
+    assert "agent" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_write_without_item_outcomes_preserves_status(execute_write_response):
+    result = execute_write_response(
+        "create_prompt_template",
+        {"name": "example"},
+        Response({"id": "template-1", "items": ["x" * 70000]}),
+    )
+    assert result["_mcp"]["http_status"] == 200
+    assert "succeeded" not in result["_mcp"]["message"]
+    assert result["id"] == "template-1"
+    assert "items" not in result
+
+
+@pytest.mark.django_db
+def test_oversized_unknown_write_names_verification_read(execute_write_response):
+    with pytest.raises(APIExecutionError, match="may or may not have applied") as error:
+        execute_write_response(
+            "create_prompt_template",
+            {"name": "example"},
+            Response({"id": "template-1", "receipts": [{"detail": "x" * 70000}]}),
+        )
+    assert error.value.status_code == 413
+    assert "list_prompt_templates before retrying" in str(error.value)
+    assert error.value.data["_mcp"]["http_status"] == 200
+    assert error.value.data["id"] == "template-1"
 
 
 @pytest.mark.django_db

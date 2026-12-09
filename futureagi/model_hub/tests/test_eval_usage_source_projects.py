@@ -572,6 +572,8 @@ def _cached_payload(template, stamp=None):
         "query_complete": True,
         "query_status": "complete",
         "query_sampled": False,
+        # Payloads this code computes also name how their range ends.
+        "range_end": separate_evals.EVAL_USAGE_RANGE_END,
     }
     if stamp is not None:
         payload["trace_logs_by"] = stamp

@@ -78,9 +78,15 @@ class MCPToolCallView(APIView):
                 status=404,
             )
 
-        # Get or create connection + session
         connection = get_or_create_connection(user, organization, workspace)
-        session = get_or_create_session(connection, session_id)
+        if tool_name not in get_enabled_tools(connection):
+            return Response(
+                build_error_envelope(
+                    f"Tool is disabled: {tool_name}",
+                    status_code=403,
+                ),
+                status=403,
+            )
 
         # Rate limit check
         tier = get_rate_limit_tier(organization)
@@ -97,16 +103,6 @@ class MCPToolCallView(APIView):
                 headers={"Retry-After": str(e.retry_after)},
             )
 
-        # Check tool is enabled
-        enabled_tools = get_enabled_tools(connection)
-        if tool_name not in enabled_tools:
-            return Response(
-                build_error_envelope(
-                    f"Tool is disabled: {tool_name}",
-                    status_code=403,
-                ),
-                status=403,
-            )
         if tool.requires_api_key and getattr(request, "org_api_key", None) is None:
             return Response(
                 build_error_envelope(
@@ -115,6 +111,8 @@ class MCPToolCallView(APIView):
                 ),
                 status=403,
             )
+
+        session = get_or_create_session(connection, session_id)
 
         # Build context and execute through the existing Django API boundary.
         context = MCPRequestContext(
@@ -208,12 +206,9 @@ class MCPToolListView(APIView):
         connection = get_or_create_connection(user, organization, workspace)
         enabled_tools = get_enabled_tools(connection)
 
-        has_api_key = getattr(request, "org_api_key", None) is not None
         tools = []
         for tool in registry.list_all():
-            if tool.name in enabled_tools and (
-                has_api_key or not tool.requires_api_key
-            ):
+            if tool.name in enabled_tools:
                 tools.append(tool.to_discovery_dict())
 
         return Response(

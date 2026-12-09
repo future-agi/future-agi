@@ -88,3 +88,60 @@ func TestSavedAPIFormatSelectsNativeAdapter(t *testing.T) {
 		})
 	}
 }
+
+func TestSpeechFormatsExposeExpectedInterfaces(t *testing.T) {
+	autoDiscoverOff := false
+	cfg := config.DefaultConfig()
+	cfg.Providers["deepgram"] = config.ProviderConfig{
+		BaseURL:      "https://api.deepgram.com",
+		APIKey:       "deepgram-test-key",
+		APIFormat:    "deepgram",
+		AutoDiscover: &autoDiscoverOff,
+	}
+	cfg.Providers["cartesia"] = config.ProviderConfig{
+		BaseURL:      "https://api.cartesia.ai",
+		APIKey:       "cartesia-test-key",
+		APIFormat:    "cartesia",
+		AutoDiscover: &autoDiscoverOff,
+	}
+
+	registry, err := NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("NewRegistry() error = %v", err)
+	}
+	defer registry.Close()
+
+	deepgramProvider, ok := registry.GetProvider("deepgram")
+	if !ok {
+		t.Fatal("deepgram provider missing from registry")
+	}
+	if _, ok := deepgramProvider.(SpeechProvider); !ok {
+		t.Error("deepgram provider must implement SpeechProvider")
+	}
+	if _, ok := deepgramProvider.(TranscriptionProvider); !ok {
+		t.Error("deepgram provider must implement TranscriptionProvider")
+	}
+	if _, ok := deepgramProvider.(SpeechRelayProvider); !ok {
+		t.Error("deepgram provider must implement SpeechRelayProvider")
+	}
+	if _, ok := deepgramProvider.(TranslationProvider); ok {
+		t.Error("deepgram provider must not implement TranslationProvider")
+	}
+
+	cartesiaProvider, ok := registry.GetProvider("cartesia")
+	if !ok {
+		t.Fatal("cartesia provider missing from registry")
+	}
+	if _, ok := cartesiaProvider.(SpeechRelayProvider); !ok {
+		t.Error("cartesia provider must implement SpeechRelayProvider")
+	}
+	if _, ok := cartesiaProvider.(SpeechProvider); ok {
+		t.Error("cartesia provider must not implement SpeechProvider")
+	}
+	if _, ok := cartesiaProvider.(TranscriptionProvider); ok {
+		t.Error("cartesia provider must not implement TranscriptionProvider")
+	}
+	if _, ok := cartesiaProvider.(TranslationProvider); ok {
+		t.Error("cartesia provider must not implement TranslationProvider")
+	}
+}

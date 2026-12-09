@@ -57,6 +57,10 @@ from rest_framework.views import APIView
 from accounts.models import User
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    UnavailableModelError,
+    unavailable_model_message,
+)
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from analytics.utils import (
     MixpanelEvents,
@@ -156,7 +160,6 @@ from model_hub.utils.workspace_scope import (
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
-from tfc.settings.settings import BASE_URL
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
@@ -177,6 +180,7 @@ from tfc.utils.storage import (
     upload_image_to_s3,
     upload_key_prefix,
 )
+from tracer.utils.sdk_urls import sdk_api_url
 
 logger = structlog.get_logger(__name__)
 
@@ -2126,6 +2130,24 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         execution.output = responses
                         execution.is_draft = False
 
+                except UnavailableModelError as exc:
+                    logger.warning("prompt_model_unavailable", result_index=i)
+                    message = unavailable_model_message(exc.model_name)
+                    if not is_sdk:
+                        ws_manager.send_error_message(
+                            template_id=str(template.id),
+                            version=execution.template_version,
+                            error=message,
+                            result_index=i,
+                            num_results=max_len,
+                        )
+                    if run_index is not None:
+                        responses[i] = message
+                    else:
+                        responses.append(message)
+                    execution.output = responses
+                    execution.is_draft = False
+                    execution.updated_at = timezone.now()
                 except Exception as e:
                     logger.exception(f"Error for index {i}: {e}")
                     if not is_sdk:
@@ -3794,9 +3816,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         """
         try:
             template = self.get_object()
-            api_url = (
-                f"{BASE_URL}/model-hub/prompt-templates/{template.id}/run_template/"
-            )
+            api_url = f"{sdk_api_url()}/model-hub/prompt-templates/{template.id}/run_template/"
             latest_version = (
                 PromptVersion.objects.filter(
                     original_template=template,

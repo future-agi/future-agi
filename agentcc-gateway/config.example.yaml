@@ -221,6 +221,7 @@ providers:
   # Speech vendors, relayed over their own streaming WebSocket APIs at /deepgram/... and
   # /cartesia/... (point the vendor SDK's base URL there and use a gateway key as its key).
   # Only internal keys may use them, since they run on the platform's vendor credentials.
+  # Deepgram also serves pre-recorded /v1/audio/transcriptions and /v1/audio/speech.
   # deepgram:
   #   base_url: "https://api.deepgram.com"
   #   api_key: "${DEEPGRAM_API_KEY}"
