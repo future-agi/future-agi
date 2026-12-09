@@ -1,6 +1,7 @@
 import os
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from django.utils import timezone
@@ -13,6 +14,7 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.deployment_telemetry.buffer import prune_expired_windows, store_window
 from tfc.deployment_telemetry.config import BUFFER_RETENTION_DAYS
+from tfc.deployment_telemetry.event_buffer import store_event
 from tfc.deployment_telemetry.models import DeploymentTelemetryState
 from tfc.deployment_telemetry.payloads import (
     build_full_registration_payload,
@@ -36,6 +38,26 @@ def telemetry_buffer_dir(monkeypatch, tmp_path):
     buffer_dir = tmp_path / "deployment-telemetry"
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_BUFFER_DIR", str(buffer_dir))
     return buffer_dir
+
+
+@pytest.fixture
+def telemetry_post():
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        # Registration queues lifecycle events. Don't race their background sender.
+        patch("tfc.deployment_telemetry.events._schedule_flush"),
+        patch(
+            "tfc.deployment_telemetry.sender.TelemetryClient.post",
+            return_value=TelemetryResponse(
+                ok=True,
+                data={"instance_secret": "test-secret"},
+            ),
+        ) as post,
+    ):
+        yield post
 
 
 @pytest.mark.parametrize(
@@ -109,6 +131,21 @@ def test_http_sender_retries_three_times(monkeypatch):
     assert post.call_count == 3
 
 
+def test_disabled_http_sender_never_posts(monkeypatch):
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
+    monkeypatch.delenv("FUTURE_AGI_ANALYTICS", raising=False)
+    monkeypatch.delenv("FUTURE_AGI_TELEMETRY_DISABLED", raising=False)
+    client = TelemetryClient(base_url="https://example.test")
+    monkeypatch.setenv("DO_NOT_TRACK", "1")
+
+    with patch("tfc.deployment_telemetry.transport.requests.post") as post:
+        post.return_value.status_code = 200
+        result = client.post("/telemetry/register/", {"instance_id": "id"})
+
+    post.assert_not_called()
+    assert result.ok is False
+
+
 def test_heartbeat_post_is_hmac_signed():
     """A client built with a secret signs the body so the receiver can
     authenticate it; an unsigned client sends no signature header."""
@@ -171,30 +208,16 @@ def test_enabled_registration_sends_users_and_persists_full_state(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_disabled_registration_is_minimal_and_sends_no_heartbeat(monkeypatch):
+def test_disabled_cycle_creates_no_state_and_sends_nothing(
+    monkeypatch,
+    telemetry_post,
+):
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
-    with (
-        patch(
-            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
-            return_value=True,
-        ),
-        patch(
-            "tfc.deployment_telemetry.sender.TelemetryClient.post",
-            return_value=TelemetryResponse(
-                ok=True, data={"instance_secret": "test-secret"}
-            ),
-        ) as post,
-    ):
-        result = run_telemetry_cycle()
 
-    state = DeploymentTelemetryState.objects.get(singleton_key=1)
-    assert state.registration_kind == (
-        DeploymentTelemetryState.RegistrationKind.MINIMAL_DISABLED
-    )
-    assert "users" not in state.registration_metadata
-    assert result == {"skipped": True, "reason": "disabled"}
-    assert post.call_count == 1
-    assert post.call_args.args[0] == "/telemetry/register/"
+    assert run_telemetry_cycle() == {"skipped": True, "reason": "disabled"}
+
+    telemetry_post.assert_not_called()
+    assert not DeploymentTelemetryState.objects.exists()
 
 
 @pytest.mark.django_db
@@ -216,136 +239,89 @@ def test_enabled_without_users_releases_registration_claim(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_registration_transitions_from_full_to_disabled(monkeypatch):
-    User.objects.create_user(
-        email="admin@example.com",
-        name="Admin",
-        password="password",
-    )
-    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
-    with (
-        patch(
-            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
-            return_value=True,
-        ),
-        patch(
-            "tfc.deployment_telemetry.sender.TelemetryClient.post",
-            return_value=TelemetryResponse(
-                ok=True, data={"instance_secret": "test-secret"}
-            ),
-        ),
-    ):
-        assert ensure_registration()[0] is True
+def test_opt_out_preserves_full_registration(monkeypatch, telemetry_post):
+    User.objects.create_user(email="admin@example.com", name="Admin")
+    assert ensure_registration()[0] is True
+    telemetry_post.assert_called_once()
+    telemetry_post.reset_mock()
+    before = DeploymentTelemetryState.objects.values().get(singleton_key=1)
+    assert before["registration_kind"] == DeploymentTelemetryState.RegistrationKind.FULL
 
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
-    with (
-        patch(
-            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
-            return_value=True,
-        ),
-        patch(
-            "tfc.deployment_telemetry.sender.TelemetryClient.post",
-            return_value=TelemetryResponse(
-                ok=True, data={"instance_secret": "test-secret"}
-            ),
-        ),
-    ):
-        assert ensure_registration()[0] is False
+    assert ensure_registration() == (False, None)
 
-    state = DeploymentTelemetryState.objects.get(singleton_key=1)
-    assert state.telemetry_disabled is True
-    assert state.registration_kind == (
-        DeploymentTelemetryState.RegistrationKind.MINIMAL_DISABLED
-    )
-    assert "users" not in state.registration_metadata
+    telemetry_post.assert_not_called()
+    assert DeploymentTelemetryState.objects.values().get(singleton_key=1) == before
 
 
 @pytest.mark.django_db
-def test_registration_transitions_from_disabled_to_full(monkeypatch):
+def test_registration_transitions_from_disabled_to_full(monkeypatch, telemetry_post):
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
-    with (
-        patch(
-            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
-            return_value=True,
-        ),
-        patch(
-            "tfc.deployment_telemetry.sender.TelemetryClient.post",
-            return_value=TelemetryResponse(
-                ok=True, data={"instance_secret": "test-secret"}
-            ),
-        ),
-    ):
-        assert ensure_registration()[0] is False
+    User.objects.create_user(email="admin@example.com", name="Admin")
+    assert ensure_registration() == (False, None)
+    telemetry_post.assert_not_called()
+    assert not DeploymentTelemetryState.objects.exists()
 
-    User.objects.create_user(
-        email="admin@example.com",
-        name="Admin",
-        password="password",
-    )
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
-    with (
-        patch(
-            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
-            return_value=True,
-        ),
-        patch(
-            "tfc.deployment_telemetry.sender.TelemetryClient.post",
-            return_value=TelemetryResponse(
-                ok=True, data={"instance_secret": "test-secret"}
-            ),
-        ),
-    ):
-        assert ensure_registration()[0] is True
+    assert ensure_registration()[0] is True
 
     state = DeploymentTelemetryState.objects.get(singleton_key=1)
+    telemetry_post.assert_called_once_with(
+        "/telemetry/register/",
+        state.registration_metadata,
+    )
     assert state.telemetry_disabled is False
     assert state.registration_kind == DeploymentTelemetryState.RegistrationKind.FULL
-    assert state.registration_metadata["users"][0]["email"] == "admin@example.com"
+    assert state.registration_metadata["users"] == [
+        {"email": "admin@example.com", "domain": "example.com"}
+    ]
 
 
 @pytest.mark.django_db
-def test_fresh_registration_claim_prevents_duplicate_send(monkeypatch):
-    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
+def test_fresh_registration_claim_prevents_duplicate_send(
+    monkeypatch,
+    telemetry_post,
+    django_assert_num_queries,
+):
     state = get_or_create_telemetry_state()
     state.registration_status = DeploymentTelemetryState.RegistrationStatus.IN_PROGRESS
     state.registration_claimed_at = timezone.now()
     state.save()
 
-    with (
-        patch(
-            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
-            return_value=True,
-        ),
-        patch("tfc.deployment_telemetry.sender.TelemetryClient.post") as post,
-    ):
-        assert ensure_registration()[0] is False
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
+    with django_assert_num_queries(0):
+        assert ensure_registration() == (False, None)
+    telemetry_post.assert_not_called()
 
-    post.assert_not_called()
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
+    assert ensure_registration() == (False, state.instance_id)
+    telemetry_post.assert_not_called()
+    state.refresh_from_db()
+    assert state.registration_status == (
+        DeploymentTelemetryState.RegistrationStatus.IN_PROGRESS
+    )
 
 
 @pytest.mark.django_db
-def test_stale_registration_claim_is_recovered(monkeypatch):
-    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
+def test_stale_registration_claim_is_only_recovered_when_enabled(
+    monkeypatch,
+    telemetry_post,
+    django_assert_num_queries,
+):
+    User.objects.create_user(email="admin@example.com", name="Admin")
     state = get_or_create_telemetry_state()
     state.registration_status = DeploymentTelemetryState.RegistrationStatus.IN_PROGRESS
     state.registration_claimed_at = timezone.now() - timedelta(minutes=11)
     state.save()
 
-    with (
-        patch(
-            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
-            return_value=True,
-        ),
-        patch(
-            "tfc.deployment_telemetry.sender.TelemetryClient.post",
-            return_value=TelemetryResponse(
-                ok=True, data={"instance_secret": "test-secret"}
-            ),
-        ) as post,
-    ):
-        assert ensure_registration()[0] is False
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
+    with django_assert_num_queries(0):
+        assert ensure_registration() == (False, None)
+    telemetry_post.assert_not_called()
 
-    post.assert_called_once()
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
+    assert ensure_registration() == (True, state.instance_id)
+    telemetry_post.assert_called_once()
     state.refresh_from_db()
     assert state.registration_status == DeploymentTelemetryState.RegistrationStatus.IDLE
     assert state.registered_at is not None
@@ -586,32 +562,45 @@ def test_flushes_three_buffered_windows_oldest_first(telemetry_buffer_dir):
     assert list(telemetry_buffer_dir.glob("*.json")) == []
 
 
-@pytest.mark.django_db
-def test_disabling_telemetry_clears_buffer(monkeypatch, telemetry_buffer_dir):
-    state = get_or_create_telemetry_state()
-    store_window(
+def _store_window_and_event(instance_id):
+    window = store_window(
         datetime(2026, 6, 7, 0, tzinfo=UTC),
         datetime(2026, 6, 7, 6, tzinfo=UTC),
-        {"instance_id": str(state.instance_id)},
+        {"instance_id": instance_id},
     )
-    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "true")
+    event = store_event({"instance_id": instance_id, "event_id": str(uuid4())})
+    assert window.is_file() and event.is_file()
+    return window, event
 
-    with (
-        patch(
-            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
-            return_value=True,
-        ),
-        patch(
-            "tfc.deployment_telemetry.sender.TelemetryClient.post",
-            return_value=TelemetryResponse(
-                ok=True, data={"instance_secret": "test-secret"}
-            ),
-        ),
-    ):
-        result = run_telemetry_cycle()
 
-    assert result == {"skipped": True, "reason": "disabled"}
-    assert list(telemetry_buffer_dir.glob("*.json")) == []
+@pytest.mark.django_db
+def test_disabled_cycle_clears_only_its_own_buffers(monkeypatch, telemetry_post):
+    instance_id = str(get_or_create_telemetry_state().instance_id)
+    window, event = _store_window_and_event(instance_id)
+    other_window, other_event = _store_window_and_event(str(uuid4()))
+
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "off")
+    assert run_telemetry_cycle() == {"skipped": True, "reason": "disabled"}
+
+    telemetry_post.assert_not_called()
+    assert not window.exists()
+    assert not event.exists()
+    assert other_window.is_file()
+    assert other_event.is_file()
+
+
+@pytest.mark.django_db
+def test_disabled_cycle_preserves_buffers_without_state(monkeypatch, telemetry_post):
+    window, event = _store_window_and_event(str(uuid4()))
+    assert not DeploymentTelemetryState.objects.exists()
+
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "off")
+    assert run_telemetry_cycle() == {"skipped": True, "reason": "disabled"}
+
+    telemetry_post.assert_not_called()
+    assert window.is_file()
+    assert event.is_file()
+    assert not DeploymentTelemetryState.objects.exists()
 
 
 @pytest.mark.django_db

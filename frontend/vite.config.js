@@ -68,7 +68,10 @@ const VENDOR_CHUNKS = {
   ],
   // @sentry/browser re-exports Replay. Claim its modules separately so the
   // sentry group's automatic dependency collection cannot pull them into startup.
-  "sentry-replay": ["@sentry-internal/replay", "@sentry-internal/replay-canvas"],
+  "sentry-replay": [
+    "@sentry-internal/replay",
+    "@sentry-internal/replay-canvas",
+  ],
   grid: ["ag-grid-enterprise", "ag-grid-community", "ag-grid-react"],
 };
 const VENDOR_CHUNK_BY_PACKAGE = Object.fromEntries(
@@ -94,12 +97,18 @@ export default defineConfig({
   base: "/",
   plugins: [
     react(),
-    checker({
-      overlay: false,
-      eslint: {
-        lintCommand: 'eslint "./src/**/*.{js,jsx,ts,tsx}"',
-      },
-    }),
+    // Vitest starts a Vite server per run; nothing reads the lint result
+    // there, and Frontend Develop lints separately.
+    ...(process.env.VITEST
+      ? []
+      : [
+          checker({
+            overlay: false,
+            eslint: {
+              lintCommand: 'eslint "./src/**/*.{js,jsx,ts,tsx}"',
+            },
+          }),
+        ]),
     sentryVitePlugin({
       org: "future-agi",
       project: "frontend",

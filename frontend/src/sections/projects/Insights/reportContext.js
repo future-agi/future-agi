@@ -5,10 +5,10 @@ import { changeByCategory } from "./insightsChanges";
 import {
   OTHER_COLOR,
   buildCategoryTree,
-  buildColorOrder,
   colorFor,
   isMutedCategory,
   mergeEchoedSubcategories,
+  reportColorOrder,
   resultTops,
 } from "./insightsDistribution";
 
@@ -37,13 +37,10 @@ export function useReportModel(config, run) {
     return byId;
   }, [categories, echoes]);
   const tree = useMemo(() => buildCategoryTree(categories), [categories]);
+  // The rail card's order too. Saved categories, or the latest run's when
+  // none are saved, match there; other categories can still differ.
   const order = useMemo(
-    () =>
-      buildColorOrder({
-        taxonomy: config?.taxonomy,
-        runs: config?.runs || [],
-        extra: resultTops(categories),
-      }),
+    () => reportColorOrder(config, { extra: resultTops(categories) }),
     [config, categories],
   );
   const otherColor = OTHER_COLOR[mode] || OTHER_COLOR.light;

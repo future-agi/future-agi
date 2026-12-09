@@ -434,6 +434,7 @@ def _build_test_payload(policy, config=None):
             "agentcc.services.config_push._load_guardrail_policies",
             return_value=[policy],
         ),
+        patch("agentcc.services.config_push._load_routing_policies", return_value=[]),
         patch("agentcc.services.config_push._assemble_providers", return_value={}),
         patch(
             "agentcc.models.AgentccAPIKey.no_workspace_objects.filter",

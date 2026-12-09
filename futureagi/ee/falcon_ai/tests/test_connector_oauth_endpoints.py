@@ -121,6 +121,7 @@ def _connector(metadata, **overrides):
     fields = {
         "name": "Synthetic connector",
         "server_url": SERVER_URL,
+        "transport": "streamable_http",
         "oauth_server_metadata": metadata,
         "oauth_client_id": "",
         "oauth_client_secret": "",
@@ -130,6 +131,7 @@ def _connector(metadata, **overrides):
         "oauth_refresh_token": oauth_client._encode_token("synthetic-refresh"),
         "oauth_token_expires_at": None,
         "save": lambda **kwargs: None,
+        "save_if_target_unchanged": lambda loaded_target, fields, expected=None: True,
     }
     fields.update(overrides)
     return SimpleNamespace(**fields)
