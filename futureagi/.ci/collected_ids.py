@@ -360,7 +360,42 @@ class _ShardPlanSplitter:
 
 
 @pytest.hookimpl(trylast=True)
+class _ModuleImportWorkspaceGuard:
+    """Execute lazy Python module imports with an empty workspace context.
+
+    ``tfc.settings.test`` omits ``WorkspaceContextMiddleware`` while ``conftest``
+    ``user``/``workspace`` fixtures bind a workspace ContextVar. Under hybrid
+    sharding, view modules are not imported during collection; the first plain
+    ``APIClient`` request or function-local ``from <app>.views... import ...``
+    would otherwise evaluate class-level ``queryset = Model.objects.all()``
+    while a test workspace is active, baking a dead workspace filter into the
+    ViewSet class for the rest of the worker process.
+    """
+
+    def __init__(self):
+        from importlib.machinery import SourceFileLoader
+
+        self._loader_cls = SourceFileLoader
+        self._original = SourceFileLoader.exec_module
+
+        def _clean_exec_module(loader_self, module):
+            ws_mod = sys.modules.get("tfc.middleware.workspace_context")
+            restore = getattr(ws_mod, "restored_workspace_context", None)
+            if restore is None:
+                return self._original(loader_self, module)
+            with restore(workspace=None, organization=None, user=None):
+                return self._original(loader_self, module)
+
+        SourceFileLoader.exec_module = _clean_exec_module
+
+    def pytest_unconfigure(self, config):
+        self._loader_cls.exec_module = self._original
+
+
 def pytest_configure(config):
+    config.pluginmanager.register(
+        _ModuleImportWorkspaceGuard(), "ci-module-import-workspace-guard"
+    )
     # workerinput, not PYTEST_XDIST_WORKER: a pytest a test starts inherits the
     # variable, and must not wait for the lock its parent holds.
     suite = _resolve_suite(config)

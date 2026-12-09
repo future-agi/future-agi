@@ -159,7 +159,7 @@ jobs:
     name: Scope policy fixtures
     needs: queue-pool
     if: ${{ !cancelled() }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 8
     permissions:
       contents: read

@@ -1539,7 +1539,8 @@ class BackendWorkflowTest(unittest.TestCase):
                     job,
                 )
                 self.assertIn('UV_PYTHON: "3.12.3"', job)
-                self.assertIn('version: "0.13.9"', job)
+                self.assertIn("uses: astral-sh/setup-uv@", job)
+                self.assertNotIn('version: "0.13.9"', job)
                 self.assertNotIn("continue-on-error", job)
         # SAML keeps its --create-db fallback on dump miss; agentic-eval reuses
         # the restored DB via --reuse-db (creating fresh on miss).

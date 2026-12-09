@@ -785,6 +785,83 @@ class PytestPluginIntegrationTest(unittest.TestCase):
             )
             self.assertIn("1 passed", rerun_proc.stdout)
 
+    def test_lazy_module_import_clears_and_restores_workspace_context(self):
+        """collected_ids clears active workspace context during lazy module imports."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+            (root / "tfc/middleware").mkdir(parents=True)
+            (root / "tfc/__init__.py").write_text("", encoding="utf-8")
+            (root / "tfc/middleware/__init__.py").write_text("", encoding="utf-8")
+            (root / "tfc/middleware/workspace_context.py").write_text(
+                "from contextlib import contextmanager\n"
+                "from contextvars import ContextVar\n"
+                "_ws = ContextVar('ws', default=None)\n"
+                "_org = ContextVar('org', default=None)\n"
+                "_user = ContextVar('user', default=None)\n"
+                "def get_current_workspace(): return _ws.get()\n"
+                "def get_current_organization(): return _org.get()\n"
+                "def get_current_user(): return _user.get()\n"
+                "def set_workspace_context(*, workspace=None, organization=None, user=None):\n"
+                "    _ws.set(workspace); _org.set(organization); _user.set(user)\n"
+                "@contextmanager\n"
+                "def restored_workspace_context(*, workspace=None, organization=None, user=None):\n"
+                "    t1, t2, t3 = _ws.set(workspace), _org.set(organization), _user.set(user)\n"
+                "    try:\n"
+                "        yield\n"
+                "    finally:\n"
+                "        _user.reset(t3); _org.reset(t2); _ws.reset(t1)\n",
+                encoding="utf-8",
+            )
+            (root / "lazy_views.py").write_text(
+                "from tfc.middleware.workspace_context import (\n"
+                "    get_current_organization,\n"
+                "    get_current_user,\n"
+                "    get_current_workspace,\n"
+                ")\n"
+                "SEEN = (get_current_workspace(), get_current_organization(), get_current_user())\n",
+                encoding="utf-8",
+            )
+            (root / "test_lazy.py").write_text(
+                "import importlib\n"
+                "from tfc.middleware.workspace_context import (\n"
+                "    get_current_organization,\n"
+                "    get_current_user,\n"
+                "    get_current_workspace,\n"
+                "    set_workspace_context,\n"
+                ")\n"
+                "def test_import_isolated():\n"
+                "    set_workspace_context(workspace='ws-1', organization='org-1', user='u-1')\n"
+                "    mod = importlib.import_module('lazy_views')\n"
+                "    assert mod.SEEN == (None, None, None)\n"
+                "    assert get_current_workspace() == 'ws-1'\n"
+                "    assert get_current_organization() == 'org-1'\n"
+                "    assert get_current_user() == 'u-1'\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-o",
+                    "addopts=",
+                    "--noconftest",
+                    "-p",
+                    "no:django",
+                    "-p",
+                    "collected_ids",
+                    "-q",
+                ],
+                cwd=root,
+                env=self._clean_env(PYTHONPATH=f"{CI_DIR}{os.pathsep}{root}"),
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("1 passed", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
