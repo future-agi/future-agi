@@ -82,11 +82,11 @@ func TestScrubResourceSpansWalksContentStatusAndEvents(t *testing.T) {
 		for i := 0; i < ss.Spans().Len(); i++ {
 			sp := ss.Spans().At(i)
 			tracesAssertRaw(t, "span name", sp.Name())
-			for _, key := range []string{"input.value", "span.output"} {
+			for _, key := range []string{"input.value", "span.output", "gen_ai.request.model"} {
 				got, _ = sp.Attributes().Get(key)
 				tracesAssertScrubbed(t, "span "+key, got.Str())
 			}
-			for _, key := range []string{"user.id", "gen_ai.request.model"} {
+			for _, key := range []string{"user.id"} {
 				got, _ = sp.Attributes().Get(key)
 				tracesAssertRaw(t, "span "+key, got.Str())
 			}
@@ -227,6 +227,14 @@ func TestScanDemandCountsWhatTheWalkScans(t *testing.T) {
 		{"span content text", func(_ ptrace.ResourceSpans, sp ptrace.Span) {
 			sp.Attributes().PutStr("input.value", "hello")
 		}, 5},
+		{"whole-value keys", func(rs ptrace.ResourceSpans, sp ptrace.Span) {
+			rs.Resource().Attributes().PutStr("user.metadata", "hi")
+			sp.Attributes().PutStr("gen_ai.request.model", "gpt-4o")
+			sp.Attributes().PutStr("Langfuse.Observation.Model.Name", "abc")
+			sp.Attributes().PutEmptySlice("tag.tags").AppendEmpty().SetStr("vip")
+			sp.Attributes().PutStr("llm.prompt.model", "unselected")
+			sp.Attributes().PutStr("langfuse.observation.modelx", "unselected too")
+		}, len("hi") + len("gpt-4o") + len("abc") + len("vip")},
 		{"resource content text", func(rs ptrace.ResourceSpans, _ ptrace.Span) {
 			rs.Resource().Attributes().PutStr("raw.input", "hello")
 		}, 5},

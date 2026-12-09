@@ -2,8 +2,13 @@ package pricing
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,19 +68,52 @@ const cacheSweepThreshold = 8192
 
 // CustomPricing resolves per-org model prices from PG with a TTL cache keyed
 // by organization, workspace and model, the scope the query reads. Mirrors
-// Django's Redis cache of the same scope (24h, negative results included),
-// which Django keys by a keyed digest of the model name instead of the name.
+// Django's Redis cache of the same scope (24h, negative results included).
+// Like Django, it keys the cache by a keyed digest of the model name instead
+// of the name; the key is random per process.
 type CustomPricing struct {
-	db  rowQuerier
-	ttl time.Duration
-	log *slog.Logger
+	db        rowQuerier
+	ttl       time.Duration
+	log       *slog.Logger
+	digestKey [32]byte
 
 	mu    sync.RWMutex
 	cache map[string]customEntry
 }
 
 func NewCustomPricing(db rowQuerier, ttl time.Duration, log *slog.Logger) *CustomPricing {
-	return &CustomPricing{db: db, ttl: ttl, log: log, cache: map[string]customEntry{}}
+	c := &CustomPricing{db: db, ttl: ttl, log: log, cache: map[string]customEntry{}}
+	// crypto/rand.Read does not return an error; it stops the process when
+	// the system source fails.
+	_, _ = rand.Read(c.digestKey[:])
+	return c
+}
+
+// modelDigest is the keyed digest of model that stands in for the name in
+// the cache and, for a project whose values are scrubbed, in logs.
+func (c *CustomPricing) modelDigest(model string) []byte {
+	mac := hmac.New(sha256.New, c.digestKey[:])
+	mac.Write([]byte(model))
+	return mac.Sum(nil)
+}
+
+// cacheKey is the cache key for the model's price as seen from workspaceID.
+func (c *CustomPricing) cacheKey(orgID, workspaceID, model string) string {
+	return orgID + "\x00" + workspaceID + "\x00" + string(c.modelDigest(model))
+}
+
+type hiddenModelNameKey struct{}
+
+// withHiddenModelName marks a lookup whose model name must not be logged:
+// the span's project has PII redaction on, and the name is the one it was
+// sent with.
+func withHiddenModelName(ctx context.Context) context.Context {
+	return context.WithValue(ctx, hiddenModelNameKey{}, true)
+}
+
+func modelNameHidden(ctx context.Context) bool {
+	hidden, _ := ctx.Value(hiddenModelNameKey{}).(bool)
+	return hidden
 }
 
 // Cost applies the configured USD rates per million input and output tokens,
@@ -89,7 +127,7 @@ func (c *CustomPricing) Cost(
 	if orgID == "" || workspaceID == "" {
 		return 0, false
 	}
-	key := orgID + "\x00" + workspaceID + "\x00" + model
+	key := c.cacheKey(orgID, workspaceID, model)
 
 	c.mu.RLock()
 	e, hit := c.cache[key]
@@ -115,7 +153,7 @@ func (c *CustomPricing) Cost(
 			// Transient DB failure: log and cache briefly (errTTL) so the
 			// hot path doesn't re-query — and re-Warn — for every span until
 			// PG recovers. See errTTL comment for the tradeoff.
-			c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID, "model", model, "err", err)
+			c.logLookupFailure(ctx, orgID, workspaceID, model, err)
 			e = customEntry{found: false, expires: time.Now().Add(errTTL)}
 		}
 		c.mu.Lock()
@@ -144,4 +182,20 @@ func (c *CustomPricing) Cost(
 	}
 	return float64(promptTokens)*(e.inPerMillion/unit) +
 		float64(completionTokens)*(e.outPerMillion/unit), true
+}
+
+// logLookupFailure logs a failed lookup. For a project whose values are
+// scrubbed, the model is logged as a keyed digest, and the error text does
+// not repeat the name.
+func (c *CustomPricing) logLookupFailure(ctx context.Context, orgID, workspaceID, model string, err error) {
+	if !modelNameHidden(ctx) {
+		c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID, "model", model, "err", err)
+		return
+	}
+	text := err.Error()
+	if model != "" {
+		text = strings.ReplaceAll(text, model, "[model]")
+	}
+	c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID,
+		"model_digest", hex.EncodeToString(c.modelDigest(model)[:8]), "err", text)
 }
