@@ -31,6 +31,12 @@ MINIO_RECORDING = f"http://minio:9000/{BUCKET}/{RECORDING_KEY}"
 OWN_UPLOAD_KEY = f"tempcust/{ORG}/{CALL}.png"
 OTHER_UPLOAD_KEY = f"tempcust/{OTHER_ORG}/{CALL}.png"
 PROJECT_ORGANIZATIONS = {PROJECT: ORG, OTHER_PROJECT: OTHER_ORG}
+# Recordings the LiveKit and Vapi writers keep under the simulated call.
+OWN_CALL = "77777777-7777-4777-8777-777777777777"
+OTHER_CALL = "88888888-8888-4888-8888-888888888888"
+UNKNOWN_ID = "99999999-9999-4999-8999-999999999999"
+CALL_ORGANIZATIONS = {OWN_CALL: ORG, OTHER_CALL: OTHER_ORG}
+OWN_CALL_KEY = f"call-recordings/{OWN_CALL}/1700000000_recording.mp3"
 
 
 @pytest.fixture
@@ -50,25 +56,31 @@ def storage(monkeypatch) -> Iterator[SimpleNamespace]:
             "tfc.utils.storage._organization_of_project",
             side_effect=PROJECT_ORGANIZATIONS.get,
         ),
+        patch(
+            "tfc.utils.storage._organization_of_call",
+            side_effect=CALL_ORGANIZATIONS.get,
+        ),
         patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
     ):
         yield SimpleNamespace(client=client, open_pool=open_pool)
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("url", "key"),
     [
-        MINIO_RECORDING,
+        (MINIO_RECORDING, RECORDING_KEY),
         # The same object on the browser-facing endpoint.
-        f"http://localhost:9005/{BUCKET}/{RECORDING_KEY}",
+        (f"http://localhost:9005/{BUCKET}/{RECORDING_KEY}", RECORDING_KEY),
+        # A recording kept under a call of the organization.
+        (f"http://minio:9000/{BUCKET}/{OWN_CALL_KEY}", OWN_CALL_KEY),
     ],
 )
-def test_own_org_minio_recording_is_read_by_key(storage, url):
+def test_own_org_minio_recording_is_read_by_key(storage, url, key):
     body, content_type = read_media_url(url, ORG)
 
     assert body == AUDIO
     assert content_type == "audio/mpeg"
-    storage.client.get_object.assert_called_once_with(BUCKET, RECORDING_KEY)
+    storage.client.get_object.assert_called_once_with(BUCKET, key)
     storage.open_pool.assert_not_called()
 
 
@@ -77,12 +89,30 @@ def test_own_org_minio_recording_is_read_by_key(storage, url):
     [
         # A recording of another organization's project.
         (f"http://minio:9000/{BUCKET}/{OTHER_RECORDING_KEY}", ORG),
+        # A recording kept under another organization's call.
+        (
+            f"http://minio:9000/{BUCKET}/call-recordings/{OTHER_CALL}/1_recording.mp3",
+            ORG,
+        ),
+        # A recording under an id that is no project and no call.
+        (
+            f"http://minio:9000/{BUCKET}/call-recordings/{UNKNOWN_ID}/1_recording.mp3",
+            ORG,
+        ),
+        # Keys that name no owner: an older upload, a rehosted recording
+        # whose call had no project.
+        (f"http://minio:9000/{BUCKET}/tempcust/{CALL}.png", ORG),
+        (
+            f"http://minio:9000/{BUCKET}/call-recordings/unknown-project/vapi/c/r.mp3",
+            ORG,
+        ),
         # An upload under another organization.
         (f"http://minio:9000/{BUCKET}/{OTHER_UPLOAD_KEY}", ORG),
         # A key outside the media namespaces.
         (f"http://minio:9000/{BUCKET}/backups/{CALL}.mp3", ORG),
         # No organization to check the key against.
         (MINIO_RECORDING, None),
+        (f"http://minio:9000/{BUCKET}/{OWN_CALL_KEY}", None),
     ],
 )
 def test_own_storage_key_outside_the_org_is_turned_away(storage, url, organization):

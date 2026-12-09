@@ -292,6 +292,38 @@ def own_storage_audio_refused(object_key: str, organization_id: object) -> bool:
     return own_storage_key_of_other_org(object_key, organization)
 
 
+def own_storage_key_organization(object_key: str) -> str | None:
+    """The organization that owns a platform-storage key in a media
+    namespace, or None when no owner resolves.
+
+    The owner is the segment after the namespace: an organization, or a
+    project, call or dataset looked up to its organization. A recording kept
+    as ``call-recordings/<id>/...`` belongs to the project with that id or,
+    when no project has it, to the simulated call with that id (the LiveKit
+    and Vapi writers keep recordings under the call). None for a key in no
+    media namespace, a key that names no owner (``tempcust/<uuid>.<ext>``,
+    ``call-recordings/unknown-project/...``), and an owner that does not
+    exist. Unlike ``own_storage_key_of_other_org``, a key whose owner does
+    not resolve is never counted as the reader's."""
+    parts: list[str] = str(object_key or "").split("/")
+    namespace: tuple[tuple[str, ...], str] | None = _media_namespace(parts)
+    if namespace is None:
+        return None
+    prefix, owner_kind = namespace
+    rest: list[str] = parts[len(prefix) :]
+    owner: str | None = _canonical_uuid(rest[0]) if len(rest) > 1 else None
+    if owner is None:
+        return None
+    found: str | None
+    if prefix == ("call-recordings",):
+        found = _organization_of_project(owner)
+        if found is None:
+            found = _organization_of_call(owner)
+    else:
+        found = _organization_of_owner(owner_kind, owner)
+    return _canonical_uuid(found)
+
+
 def is_own_storage_url(value, bucket_name):
     """True if the URL names our own S3/GCS/MinIO bucket.
 
@@ -1763,15 +1795,18 @@ def names_own_storage(url: str) -> bool:
 
 def read_own_storage_media(url: str, organization_id: object) -> bytes:
     """Media at a URL into the platform's own upload bucket, read by key with
-    the storage client, never over HTTP. It is refused before any read
-    (``OwnStorageAudioRefused``) when no organization is given, when the key
-    does not parse, when it is in no media namespace, or when it names another
-    organization (``own_storage_audio_refused``)."""
+    the storage client, never over HTTP. It is read only when the key's owner
+    resolves to the reader's organization (``own_storage_key_organization``):
+    it is refused before any read (``OwnStorageAudioRefused``) when no
+    organization is given, when the key does not parse, when it is in no media
+    namespace, when its owner does not resolve, or when the owner is another
+    organization."""
     object_key: str = extract_object_key(url, UPLOAD_BUCKET_NAME) or ""
+    reader: str | None = reader_organization_id(organization_id)
     if (
-        organization_id is None
+        reader is None
         or not object_key
-        or own_storage_audio_refused(object_key, organization_id)
+        or own_storage_key_organization(object_key) != reader
     ):
         raise OwnStorageAudioRefused(
             "Media file is not available to this organization"
