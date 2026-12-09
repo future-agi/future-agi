@@ -22,6 +22,20 @@ record, its exc_info is a detached copy that renders that same text, or None.
 A target starts with a ws:// or wss:// scheme or a /ws/ path segment, written
 plainly or percent-encoded, and runs to the next ASCII whitespace character.
 Its query starts at "?" or at an encoded "?".
+
+An ASGI WebSocket scope keeps its type, path and scheme, whether it is logged
+as the message, as an argument or inside one. As a template's named mapping it
+keeps, of those, only the entries the template names, and any other entry the
+template names reads as filtered. When a scope's keys are spread into
+structlog fields, its query string, raw path, headers, subprotocols and
+cookies are left out.
+
+A value is filtered wherever it is logged when its name is query_string,
+headers, subprotocols, cookie, cookies, authorization or
+sec-websocket-protocol: as a field, an added attribute, a mapping key or the
+name in a (name, value) pair, in any letter case and as text or bytes. So is
+the token of a "bearer." subprotocol. Serialized JSON that names one of them
+is decoded and its fields are projected.
 """
 
 import functools
@@ -68,8 +82,42 @@ _WS_TARGET = re.compile(
 _QUERY = re.compile(r"\?|" + _ENCODED + r"3f", re.I)
 # A serialized ASGI scope names its query string as a key or an attribute.
 _SCOPE_QUERY = re.compile(r"query_string['\"]?\s*[:=]")
+# A socket client can offer its credential as a "bearer." subprotocol. The
+# token runs to the next whitespace character, comma or quote. The prefix is
+# matched after any character, so an escape such as "\n" before it in a repr
+# or in JSON text does not hide it.
+_BEARER = re.compile(r"bearer\.(?P<token>[^\s,'\"]+)", re.I)
+# Names of values that carry a socket's query, its handshake headers or a
+# client credential. A field, an added attribute, a mapping key or the name in
+# a (name, value) pair matches in any letter case, as text or as Latin-1 bytes,
+# with "-" read as "_".
+_CREDENTIAL_KEYS = frozenset(
+    {
+        "query_string",
+        "headers",
+        "subprotocols",
+        "cookie",
+        "cookies",
+        "authorization",
+        "sec_websocket_protocol",
+    }
+)
+# The same names, as they appear in serialized JSON before it is decoded.
+_CREDENTIAL_NAME = re.compile(
+    r"query[-_]string|headers|subprotocols|cookie|authorization"
+    r"|sec[-_]websocket[-_]protocol",
+    re.I,
+)
+# Keys of a WebSocket scope that are left out when the scope is spread into a
+# structlog event's fields.
+_SCOPE_DROPPED = frozenset(
+    {"query_string", "headers", "subprotocols", "raw_path", "cookies"}
+)
 # Text that follows an already projected query inside a repr or a JSON record.
 _CLOSING = "'\"`,:;)]}>"
+# JSON escapes that can follow an already projected query: a quote, and each
+# ASCII whitespace character that ends a target.
+_JSON_ESCAPES = ('\\"', "\\n", "\\t", "\\r", "\\f", "\\u000b", "\\u000B")
 # A printf-style directive, read as the % operator reads it.
 _DIRECTIVE = re.compile(
     r"%(?:%|(?P<key>\([^)]*\))?(?P<flags>[#0\- +]*)(?P<width>\*|\d+)?"
@@ -137,16 +185,27 @@ _COPIED_TYPES = frozenset(
 
 
 def sanitize_websocket_text(text: str) -> str:
-    """Return ``text`` with the query of every WebSocket target replaced."""
+    """Return ``text`` with the query of every WebSocket target replaced.
+
+    The token of every ``bearer.`` subprotocol is replaced as well.
+    """
     if (
         "query_string" in text
         and _SCOPE_QUERY.search(text)
         and "websocket" in text.lower()
     ):
         return _FILTERED  # A serialized ASGI scope, not a standalone URL.
+    text = _BEARER.sub(_project_bearer, text)
     if "?" not in text and "%" not in text:
         return text
     return _WS_TARGET.sub(_project_target, text)
+
+
+def _project_bearer(match: re.Match[str]) -> str:
+    token = match["token"]
+    if token.startswith(_FILTERED) and not token[len(_FILTERED) :].strip(_CLOSING):
+        return match[0]  # An earlier check replaced it.
+    return match[0][: -len(token)] + _FILTERED
 
 
 def _project_target(match: re.Match[str]) -> str:
@@ -233,13 +292,59 @@ def _project_bytes(data: bytes) -> bytes:
     return data if clean == text else clean.encode("latin-1")
 
 
-def _project_json(text: str) -> str | None:
-    """Project the decoded fields of serialized JSON and serialize them again."""
+def _credential_key(name: object) -> bool:
+    """Whether ``name`` names a socket query, a handshake header or a credential."""
+    if isinstance(name, bytes):
+        name = bytes.decode(name, "latin-1")
+    if not isinstance(name, str):
+        return False
+    return str.lower(name).replace("-", "_") in _CREDENTIAL_KEYS
+
+
+def _websocket_scope(item: Mapping) -> bool:
+    """Whether ``item`` is an ASGI WebSocket scope, as its "type" says."""
+    kind = item.get("type")
+    return type(kind) is str and kind == "websocket"
+
+
+def _filters_new_query(text: str) -> bool:
+    """Whether the text scan replaces a query that no earlier check replaced.
+
+    In JSON text, a query an earlier check replaced is followed by the text
+    around its target, or by an escaped quote or whitespace character.
+    """
+    for match in _WS_TARGET.finditer(text):
+        target = match[0]
+        delimiter = _QUERY.search(target)
+        if delimiter is None:
+            continue  # A target without a query.
+        query = target[delimiter.end() :]
+        if not query.startswith(_FILTERED):
+            return True
+        rest = query[len(_FILTERED) :]
+        if rest and rest[0] not in _CLOSING and not rest.startswith(_JSON_ESCAPES):
+            return True  # More query text follows the earlier replacement.
+    return False
+
+
+def _project_json(text: str, clean: str) -> str:
+    """Project the decoded fields of serialized JSON and serialize them again.
+
+    ``clean`` is the text scan's result. It is returned when the text does not
+    decode, and when a query the scan replaces is still there once the fields
+    are projected: in compact JSON a socket path in one field and a query in
+    the next read as one target. Otherwise the projected fields are serialized
+    again, or the text is returned as it is when no field changes.
+    """
     try:
         decoded = json.loads(text)
     except (RecursionError, ValueError):
-        return None
+        return clean
     projected = _Snapshot().value(decoded, 0)
+    if _filters_new_query(text):
+        compact = json.dumps(projected, separators=(",", ":"))
+        if _filters_new_query(compact):
+            return clean
     return text if projected == decoded else json.dumps(projected)
 
 
@@ -252,15 +357,16 @@ class _Snapshot:
 
     def text(self, value: str) -> str:
         clean = sanitize_websocket_text(value)
-        if clean == value:
-            return value
-        if value.startswith("{") and len(value) <= _MAX_JSON:
+        if (
+            value.startswith(("{", "["))
+            and len(value) <= _MAX_JSON
+            and (clean != value or _CREDENTIAL_NAME.search(value))
+        ):
             # A worker can render JSON before stdlib logging receives it. Its
             # decoded fields are projected, so escapes and delimiters keep
-            # their meaning and the record stays parseable.
-            projected = _project_json(value)
-            if projected is not None:
-                return projected
+            # their meaning, a field named for a credential is filtered, and
+            # the record stays parseable.
+            return _project_json(value, clean)
         return clean
 
     def value(self, item: object, depth: int) -> object:
@@ -301,8 +407,7 @@ class _Snapshot:
             self.active.discard(key)
 
     def mapping(self, item: dict, depth: int) -> dict:
-        kind = item.get("type")
-        if type(kind) is str and kind == "websocket":
+        if _websocket_scope(item):
             return self.scope(item)
         last = next(reversed(item), None)
         earlier = last.count if isinstance(last, _Omitted) else 0
@@ -311,7 +416,11 @@ class _Snapshot:
         self.items -= kept
         result: dict[Any, Any] = {}
         for name, child in islice(item.items(), kept):
-            result[self.value(name, depth + 1)] = self.value(child, depth + 1)
+            copied = self.value(name, depth + 1)
+            if _credential_key(name):
+                result[copied] = _FILTERED
+            else:
+                result[copied] = self.value(child, depth + 1)
         if omitted := size - kept + earlier:
             result[_omitted(_MORE_ITEMS, omitted)] = omitted
         return result
@@ -323,11 +432,14 @@ class _Snapshot:
         kept = min(size, self.items)
         self.items -= kept
         result = [self.value(child, depth + 1) for child in islice(item, kept)]
+        if len(result) == 2 and size == 2 and _credential_key(item[0]):
+            # A header, or a scope entry, as a (name, value) pair.
+            result[1] = _FILTERED
         if omitted := size - kept + earlier:
             result.append(_omitted(f"[{omitted} more items]", omitted))
         return tuple(result) if isinstance(item, tuple) else result
 
-    def scope(self, item: dict) -> dict:
+    def scope(self, item: Mapping) -> dict:
         """Keep an ASGI WebSocket scope's type, path and scheme only."""
         result = {"type": "websocket"}
         path = item.get("path")
@@ -339,13 +451,24 @@ class _Snapshot:
         return result
 
     def fields(self, event: dict) -> dict:
-        """Copy a structlog event dict; its "event" renders as str() does."""
+        """Copy a structlog event dict; its "event" renders as str() does.
+
+        A field named for a socket query, a handshake header or a credential
+        is filtered. When a WebSocket scope's keys are spread into the fields,
+        its query string, raw path, headers, subprotocols and cookies are left
+        out.
+        """
+        spread = _websocket_scope(event)
         result: dict[Any, Any] = {}
         for name, value in event.items():
             if name in _PASSED_FIELDS:
                 result[name] = value
             elif name == "event":
                 result[name] = self.argument(value, "s")
+            elif spread and name in _SCOPE_DROPPED:
+                continue
+            elif _credential_key(name):
+                result[self.value(name, 0)] = _FILTERED
             else:
                 result[self.value(name, 0)] = self.value(value, 0)
         return result
@@ -369,12 +492,21 @@ class _Snapshot:
         """Copy a record's arguments the way ``template`` formats them."""
         positional, named = _directive_kinds(template)
         if isinstance(args, Mapping) and named:
+            if _websocket_scope(args):
+                # A scope keeps its type, path and scheme, and only the entries
+                # the template names. A named entry the scope leaves out reads
+                # as filtered.
+                projected = self.scope(args)
+                return {name: projected.get(name, _FILTERED) for name in named}
             kept = min(len(args), self.items)
             self.items -= kept
             result: dict[Any, Any] = {}
             for name, value in islice(args.items(), kept):
                 kind = named.get(name, "r")
-                result[self.value(name, 1)] = self.argument(value, kind)
+                if _credential_key(name):
+                    result[self.value(name, 1)] = _FILTERED
+                else:
+                    result[self.value(name, 1)] = self.argument(value, kind)
             if omitted := len(args) - kept:
                 result[_omitted(_MORE_ITEMS, omitted)] = omitted
             return result
@@ -455,6 +587,9 @@ def _project_message(
     if not args:
         empty = None if args is None else ()
         if isinstance(msg, dict):
+            if "event" not in msg and _websocket_scope(msg):
+                # A scope logged as the message itself, not a structlog event.
+                return snapshot.scope(msg), empty
             return snapshot.fields(msg), empty
         if type(msg) is str:
             return snapshot.text(msg), empty
@@ -565,10 +700,17 @@ def _added_attributes(record: logging.LogRecord) -> list[Any]:
 
 
 def _check_attributes(record: logging.LogRecord, snapshot: _Snapshot) -> None:
-    """Snapshot each added attribute as a ``%(name)s`` directive renders it."""
+    """Snapshot each added attribute as a ``%(name)s`` directive renders it.
+
+    An attribute named for a socket query, a handshake header or a credential
+    is filtered.
+    """
     attributes = record.__dict__
     for name in _added_attributes(record):
-        attributes[name] = snapshot.argument(attributes[name], "s")
+        if _credential_key(name):
+            attributes[name] = _FILTERED
+        else:
+            attributes[name] = snapshot.argument(attributes[name], "s")
 
 
 def _clear_attributes(record: logging.LogRecord) -> None:

@@ -21,6 +21,20 @@ SAFE = PATH + "?[Filtered]"
 NESTED = "https://example.test/login?next=wss%253A%252F%252Fexample.test%252Fchat"
 CEILINGS = "tfc.logging.ws_privacy"
 FRAME = b"wss://example.test/x?a=\xc3\xa0\x85\x1c&opaque=" + MARKER.encode()
+SCOPE = {
+    "type": "websocket",
+    "path": PATH,
+    "scheme": "wss",
+    "query_string": f"token={MARKER}".encode(),
+    "raw_path": PATH.encode(),
+    "headers": [
+        (b"cookie", f"session={MARKER}".encode()),
+        (b"authorization", f"Bearer {MARKER}".encode()),
+        (b"sec-websocket-protocol", f"fi.auth.v1, bearer.{MARKER}".encode()),
+    ],
+    "subprotocols": ["fi.auth.v1", f"bearer.{MARKER}"],
+    "cookies": {"sessionid": MARKER},
+}
 
 
 @pytest.fixture(autouse=True)
@@ -102,6 +116,11 @@ def _nested(levels, leaf):
     for level in range(levels):
         tree = {f"level{level}": tree}
     return tree
+
+
+def _compact(value):
+    """JSON with no whitespace between fields, as some workers write it."""
+    return json.dumps(value, separators=(",", ":"))
 
 
 def test_server_owned_handler_receives_detached_filtered_arguments(tmp_path):
@@ -452,6 +471,143 @@ def test_worker_json_remains_parseable_after_server_record_projection(monkeypatc
     event = json.loads(rendered)
     assert event["event"] == "closed"
     assert event["detail"] == SAFE + "\nnext line"
+
+
+def test_scope_logged_as_the_message_keeps_only_its_path(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    before = deepcopy(SCOPE)
+
+    logger.info(SCOPE)
+
+    [record] = handler.records
+    assert record.msg == {"type": "websocket", "path": PATH, "scheme": "wss"}
+    assert MARKER not in repr((record.msg, record.args))
+    assert MARKER not in handler.lines[0]
+    assert SCOPE == before
+
+
+def test_scope_spread_into_fields_leaves_out_its_credentials(tmp_path, monkeypatch):
+    logger, stream = production_stream(tmp_path, monkeypatch)
+    dropped = {"query_string", "raw_path", "headers", "subprotocols", "cookies"}
+
+    structlog.wrap_logger(logger).info("ws_connect", **SCOPE)
+
+    rendered = stream.getvalue()
+    [event] = map(json.loads, rendered.splitlines())
+    assert MARKER not in rendered
+    assert event["type"] == "websocket"
+    assert (event["path"], event["scheme"]) == (PATH, "wss")
+    assert event.keys().isdisjoint(dropped)
+
+
+@pytest.mark.parametrize(
+    ("template", "kept", "line"),
+    [
+        ("ws %(path)s", {"path": PATH}, f"ws {PATH}"),
+        (
+            "ws %(path)s %(query_string)s %(headers)s",
+            {"path": PATH, "query_string": "[Filtered]", "headers": "[Filtered]"},
+            f"ws {PATH} [Filtered] [Filtered]",
+        ),
+    ],
+)
+def test_scope_as_named_mapping_keeps_named_entries(tmp_path, template, kept, line):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(template, SCOPE)
+
+    [record] = handler.records
+    assert record.args == kept
+    assert MARKER not in repr((record.msg, record.args))
+    assert handler.lines == [line]
+
+
+def test_detached_values_are_filtered_by_name(tmp_path, monkeypatch):
+    logger, stream = production_stream(tmp_path, monkeypatch)
+    named = {
+        "Cookie": f"session={MARKER}",
+        "AUTHORIZATION": f"Bearer {MARKER}",
+        "Sec-WebSocket-Protocol": f"fi.auth.v1, bearer.{MARKER}",
+    }
+
+    structlog.wrap_logger(logger).info(
+        "ws_handshake",
+        query_string=SCOPE["query_string"],
+        offered=SCOPE["subprotocols"],
+        **named,
+    )
+
+    rendered = stream.getvalue()
+    [event] = map(json.loads, rendered.splitlines())
+    assert MARKER not in rendered
+    assert [event[name] for name in ("query_string", *named)] == ["[Filtered]"] * 4
+    assert event["offered"] == ["fi.auth.v1", "bearer.[Filtered]"]
+
+
+def test_stdlib_values_are_filtered_by_name(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    cookies = {b"Cookie": f"session={MARKER}".encode(), b"x-trace": b"ok"}
+    named = {"Cookie": f"session={MARKER}", "trace": "ok"}
+    query = {"query_string": f"token={MARKER}".encode()}
+
+    logger.info("handshake %s", cookies, extra=query)
+    logger.info("peer %s", SCOPE["headers"])
+    logger.info("cookie %(Cookie)s trace %(trace)s", named)
+
+    keyed, paired, mapped = handler.records
+    assert keyed.args == {b"Cookie": "[Filtered]", b"x-trace": b"ok"}
+    assert keyed.query_string == "[Filtered]"
+    assert [value for _, value in paired.args[0]] == ["[Filtered]"] * 3
+    assert mapped.args == {"Cookie": "[Filtered]", "trace": "ok"}
+    assert MARKER not in repr([vars(record) for record in handler.records])
+    assert not [line for line in handler.lines if MARKER in line]
+
+
+def test_bearer_subprotocol_token_is_filtered(tmp_path):
+    logger, handler = server_logger(tmp_path)
+    offer = f"offered fi.auth.v1, bearer.{MARKER}"
+
+    logger.info(offer)
+    logger.info("offered %s", SCOPE["subprotocols"])
+
+    text, listed = handler.records
+    assert text.msg == "offered fi.auth.v1, bearer.[Filtered]"
+    assert listed.args == (["fi.auth.v1", "bearer.[Filtered]"],)
+    assert not [line for line in handler.lines if MARKER in line]
+
+
+@pytest.mark.parametrize(
+    ("serialized", "expected"),
+    [
+        (
+            _compact({"path": "/ws/connect/", "q": "?token=" + MARKER}),
+            '{"path":"/ws/connect/","q":"?[Filtered]',
+        ),
+        (
+            _compact({"path": "/ws/connect/", "q": "?[Filtered]&token=" + MARKER}),
+            '{"path":"/ws/connect/","q":"?[Filtered]',
+        ),
+        (
+            _compact({"Query_String": "token=" + MARKER, "cookie": MARKER}),
+            '{"Query_String": "[Filtered]", "cookie": "[Filtered]"}',
+        ),
+        (
+            _compact([["Cookie", "session=" + MARKER], ["x-trace", "ok"]]),
+            '[["Cookie", "[Filtered]"], ["x-trace", "ok"]]',
+        ),
+    ],
+)
+def test_compact_json_carrying_detached_values_is_filtered(
+    tmp_path, serialized, expected
+):
+    logger, handler = server_logger(tmp_path)
+
+    logger.info(serialized)
+
+    [record] = handler.records
+    assert record.msg == expected
+    assert handler.lines == [expected]
+    assert MARKER not in handler.lines[0]
 
 
 def test_server_exception_keeps_grouping_without_changing_live_error(tmp_path):
