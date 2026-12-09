@@ -460,7 +460,7 @@ class OTelContextMiddleware:
         return headers
 
     def _get_client_ip(self, request: HttpRequest) -> str:
-        return get_client_ip(request)[0]
+        return str(get_client_ip(request)[0])
 
 
 __all__ = ["OTelContextMiddleware"]
