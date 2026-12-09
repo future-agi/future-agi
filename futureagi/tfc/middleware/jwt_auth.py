@@ -16,10 +16,24 @@ User = get_user_model()
 # not be completed (database or cache unavailable); the client may retry.
 INVALID_TOKEN_CLOSE_CODE = 4003
 AUTH_UNAVAILABLE_CLOSE_CODE = 1011
+# An unexpected server error; the client may retry with back-off.
+UNEXPECTED_ERROR_CLOSE_CODE = 1011
 _AUTH_UNAVAILABLE = object()
 
 AUTH_PROTOCOL = "fi.auth.v1"
-AUTH_PATHS = {"/ws/connect/", "/ws/falcon-ai/"}
+# Routes whose browser clients send the credential in the subprotocol offer.
+# Matched exactly against the path with root_path removed; the query string is
+# not part of the ASGI path, so query parameters such as test_id and
+# workspace_id still reach the consumer unchanged.
+AUTH_PATHS = {
+    "/ws/connect/",
+    "/ws/falcon-ai/",
+    "/ws/prompt-stream/",
+    "/ws/simulation-updates/",
+}
+# Emitted once per handshake that authenticates with ``?token=``. Carries the
+# path only, never the token.
+QUERY_TOKEN_AUTH_EVENT = "ws_query_token_auth"
 
 
 class JWTAuthMiddleware:
@@ -44,6 +58,57 @@ class JWTAuthMiddleware:
         )
 
     async def __call__(self, scope, receive, send):
+        """Run the socket, closing it cleanly if anything below raises.
+
+        An exception that leaves this application reaches the ASGI server,
+        which drops the TCP connection without a close: in the middle of the
+        handshake a proxy in front of it sees a partial response. That covers
+        the URL router (for example a ``root_path`` the path does not start
+        with), a consumer's channel-layer setup and polling, which run outside
+        its message handlers, and this middleware's own sends. Log the error
+        and close with 1011 instead; before acceptance that rejects the
+        handshake (HTTP 403).
+        """
+
+        closed = False
+        disconnected = False
+
+        async def tracked_send(message):
+            nonlocal closed
+            await send(message)
+            if message.get("type") == "websocket.close":
+                closed = True
+
+        async def tracked_receive():
+            nonlocal disconnected
+            message = await receive()
+            if message.get("type") == "websocket.disconnect":
+                disconnected = True
+            return message
+
+        try:
+            return await self._authenticate_and_route(
+                scope, tracked_receive, tracked_send
+            )
+        except Exception as exc:
+            logger.exception(
+                "websocket_application_error",
+                error_type=type(exc).__name__,
+            )
+            if closed or disconnected:
+                return None
+            try:
+                await send(
+                    {"type": "websocket.close", "code": UNEXPECTED_ERROR_CLOSE_CODE}
+                )
+            except Exception as close_exc:  # noqa: BLE001 - the client may be gone
+                logger.warning(
+                    "websocket_close_failed",
+                    error_type=type(close_exc).__name__,
+                )
+            return None
+
+    async def _authenticate_and_route(self, scope, receive, send):
         protocols = scope.get("subprotocols", [])
         remainder = scope["path"].removeprefix(scope.get("root_path", ""))
         path = "/" + remainder.lstrip("/")
@@ -65,7 +130,14 @@ class JWTAuthMiddleware:
                 token = unquote(protocols[1].removeprefix("bearer."))
         else:
             # Older clients and routes not yet migrated use the original handshake.
-            token = parse_qs(scope["query_string"].decode()).get("token", [""])[0]
+            # Keep this fallback until QUERY_TOKEN_AUTH_EVENT stops appearing for
+            # the migrated paths; removing it is a separate, later change.
+            # A query string that is not UTF-8 must not raise here; its token
+            # cannot be valid and is refused like any other.
+            query = scope["query_string"].decode("utf-8", errors="replace")
+            token = parse_qs(query).get("token", [""])[0]
+            if token:
+                logger.info(QUERY_TOKEN_AUTH_EVENT, path=path)
 
         if token:
             auth_result = await self.get_user_from_token(token)

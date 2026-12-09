@@ -3,12 +3,14 @@ package scheduled
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
@@ -143,17 +145,21 @@ func (s *Scheduler) executeJob(job *ScheduledJob) {
 		job.ExpiresAt = time.Now().Add(s.resultTTL)
 		slog.Info("scheduler: job completed", "job_id", job.ID)
 	} else {
-		if job.Attempts < job.MaxAttempts {
+		// A request the gateway itself refused (its tool settings cannot be
+		// carried) fails the same way on every attempt: do not re-queue it.
+		if job.Attempts < job.MaxAttempts && !isToolRefusal(err) {
 			job.Status = StatusPending
 			job.ScheduledAt = time.Now().Add(s.retryBackoff * time.Duration(job.Attempts))
 			slog.Warn("scheduler: job failed, will retry",
-				"job_id", job.ID, "attempt", job.Attempts, "error", err)
+				append([]any{"job_id", job.ID, "attempt", job.Attempts}, failureAttrs(err)...)...)
 		} else {
 			job.Status = StatusFailed
-			job.Error = err.Error()
+			// The error is stored, served to the job's owner and posted to the
+			// job's webhook, so it carries no credential an upstream quoted.
+			job.Error = models.RedactSecrets(err.Error())
 			job.ExpiresAt = time.Now().Add(s.resultTTL)
 			slog.Error("scheduler: job failed permanently",
-				"job_id", job.ID, "attempts", job.Attempts, "error", err)
+				append([]any{"job_id", job.ID, "attempts", job.Attempts}, failureAttrs(err)...)...)
 		}
 	}
 
@@ -165,6 +171,25 @@ func (s *Scheduler) executeJob(job *ScheduledJob) {
 	if job.WebhookURL != "" && job.IsTerminal() {
 		go s.fireWebhook(job)
 	}
+}
+
+// isToolRefusal reports a 400 the gateway raised itself before any upstream
+// call because the request's tool settings cannot be carried (models.ErrToolRefusal).
+func isToolRefusal(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && apiErr.IsToolRefusal()
+}
+
+// failureAttrs is what a log line records about a failed attempt. An API
+// error is recorded as its code and status; the pipeline's own failure line
+// already records its text with credentials removed. Any other error is
+// recorded with credentials removed.
+func failureAttrs(err error) []any {
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		return []any{"code", apiErr.Code, "status", apiErr.Status}
+	}
+	return []any{"error", models.RedactSecrets(err.Error())}
 }
 
 func (s *Scheduler) fireWebhook(job *ScheduledJob) {
@@ -187,7 +212,8 @@ func (s *Scheduler) fireWebhook(job *ScheduledJob) {
 	resp, err := s.client.Load().Post(job.WebhookURL, "application/json", bytes.NewReader(body))
 	if err != nil {
 		slog.Warn("scheduler: webhook delivery failed",
-			"job_id", job.ID, "url", job.WebhookURL, "error", err)
+			"job_id", job.ID, "url", models.RedactCredentials(job.WebhookURL),
+			"error", models.RedactSecrets(err.Error()))
 		return
 	}
 	resp.Body.Close()

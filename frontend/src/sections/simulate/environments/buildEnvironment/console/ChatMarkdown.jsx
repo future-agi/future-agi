@@ -5,6 +5,10 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
+import {
+  safeMarkdownComponents,
+  safeUrlTransform,
+} from "src/utils/safe-markdown";
 import { isBasicHtmlTag } from "./basicHtml";
 
 const MONO = "ui-monospace, Menlo, monospace";
@@ -36,6 +40,9 @@ export default function ChatMarkdown({ text, dim, small, sx, basicHtml }) {
         // An image loads as soon as the chat opens, so model-written text could
         // send data to any site through its URL.
         disallowedElements={["img"]}
+        // Links: http, https and mailto only, opened with rel="nofollow".
+        components={safeMarkdownComponents}
+        urlTransform={safeUrlTransform}
       >
         {text || ""}
       </ReactMarkdown>

@@ -874,11 +874,11 @@ def test_agent_detail_includes_has_traces_and_list_never_queries_clickhouse(
 
 
 # ---------------------------------------------------------------------------
-# 7. build_preflight: unlinked blocked vs linked-waiting accepted
+# 7. build_preflight: unlinked and empty-linked agents both accepted
 # ---------------------------------------------------------------------------
 
 
-def test_build_preflight_blocks_legacy_unlinked_agent_and_accepts_empty_linked_project(
+def test_build_preflight_accepts_unlinked_and_empty_linked_project(
     auth_client, organization, workspace, settings
 ):
     settings.HARNESS_VERSIONING_ENABLED = True
@@ -898,13 +898,10 @@ def test_build_preflight_blocks_legacy_unlinked_agent_and_accepts_empty_linked_p
     ):
         _preflight(version)
 
-    # Unlinked -> blocked with tracing_project check.
+    # Unlinked -> accepted (no tracing_project blocker).
     unlinked = agent_versions.build_preflight(agent, version)
-    assert unlinked["ok"] is False
-    tracing_check = next(
-        c for c in unlinked["checks"] if c["name"] == "tracing_project"
-    )
-    assert tracing_check["status"] == "blocked"
+    assert unlinked["ok"] is True
+    assert all(c["name"] != "tracing_project" for c in unlinked["checks"])
 
     # Linked to a brand-new empty project (0 traces) -> accepted without CH call!
     project = _observe_project(organization, workspace, "empty-waiting")
@@ -919,6 +916,37 @@ def test_build_preflight_blocks_legacy_unlinked_agent_and_accepts_empty_linked_p
         linked = agent_versions.build_preflight(agent, version)
     assert linked["ok"] is True
     assert all(c["name"] != "tracing_project" for c in linked["checks"])
+
+
+def test_build_preflight_never_asks_a_phone_agent_for_a_tracing_project(
+    auth_client, organization, workspace, settings
+):
+    from simulate.models import HarnessAgentVersionRuntime
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+
+    agent = AgentDefinition.objects.create(
+        agent_name="Phone Agent",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        inbound=True,
+        organization=organization,
+        workspace=workspace,
+        found_checked_at=timezone.now(),
+    )
+    version = _connect(agent)
+    with patch(
+        "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+    ):
+        _preflight(version)
+    HarnessAgentVersionRuntime.objects.filter(agent_version=version).update(
+        source_kind=HarnessAgentVersionRuntime.SourceKind.PHONE
+    )
+
+    preflight = agent_versions.build_preflight(agent, version)
+
+    assert agent.production_project_id is None
+    assert all(c["name"] != "tracing_project" for c in preflight["checks"])
 
 
 # ---------------------------------------------------------------------------

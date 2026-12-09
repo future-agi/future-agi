@@ -21,11 +21,13 @@ import { PLATFORM_LOGOS } from "../components/platformLogos";
 import { COUNTRY_BY_ISO } from "../components/countryCodes";
 import ContactInformation from "./ContactInformation";
 import { isValidPhoneNumber, phoneNumberError } from "../components/phoneNumber";
+import { livekitUrlErrorOf } from "../components/livekitUrl";
 import ScenarioCount from "./ScenarioCount";
 import { DEFAULT_SCENARIOS, isValidScenarioCount } from "./scenarioCountRules";
 import RuntimePreflight from "./RuntimePreflight";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import ParallelismField from "./ParallelismField";
+import { isParallelismOverLimit } from "../parallelism.constants";
 import BuildTestField from "../buildDrawer/forms/shared/BuildTestField";
 import BuildSourceFields from "../buildDrawer/forms/shared/BuildSourceFields";
 import usePanelBuild from "../hooks/usePanelBuild";
@@ -195,19 +197,26 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
       : null;
   const legacyOutboundPhone =
     phoneRequired && (chosen?.id === "vapi" || chosen?.id === "retell") && !inboundCalls;
+  const livekitUrlError =
+    (isLiveKit || livekitPhone) ? livekitUrlErrorOf(livekitUrl) : null;
   const preflightBlockedReason = phoneError
     ? `Contact number: ${phoneError}`
-    : legacyOutboundPhone
-      ? OUTBOUND_PHONE_UNSUPPORTED
-      : routingError
-        ? `LiveKit check: ${routingError}`
-        : null;
+    : livekitUrlError
+      ? livekitUrlError
+      : legacyOutboundPhone
+        ? OUTBOUND_PHONE_UNSUPPORTED
+        : routingError
+          ? `LiveKit check: ${routingError}`
+          : null;
   const credsOk = promptOnly
-    ? hasPrompt && (!routingStarted || routingComplete)
+    ? hasPrompt && (!routingStarted || (routingComplete && !livekitUrlError))
     : !!id.trim() &&
       (!!connected || !!key.trim()) &&
       (!isLiveKit ||
-        ((!!connected || !!apiSecret.trim()) && !!livekitUrl.trim() && hasPrompt));
+        ((!!connected || !!apiSecret.trim()) &&
+          !!livekitUrl.trim() &&
+          !livekitUrlError &&
+          hasPrompt));
   const canGo = !!chosen && credsOk && phoneOk && !legacyOutboundPhone;
 
   const buildSource = () => ({
@@ -346,16 +355,18 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                     value={id} onChange={set("id")}
                     autoComplete="new-password"
                     mono
+                    helper={chosen.idHelper}
                   />
                   <Field
                     label="LiveKit URL"
                     placeholder="wss://your-project.livekit.cloud"
                     value={livekitUrl} onChange={set("livekitUrl")}
+                    error={livekitUrlError}
                     mono
                   />
                   <Field
                     label={chosen.keyLabel || "API key"}
-                    placeholder="sk-…"
+                    placeholder={chosen.keyPlaceholder || "sk-…"}
                     value={key} onChange={set("key")}
                     type="password"
                     autoComplete="new-password"
@@ -382,6 +393,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 value={id} onChange={set("id")}
                 autoComplete="new-password"
                 mono
+                helper={chosen.idHelper}
               />
               {isLiveKit && (
                 <Field
@@ -389,6 +401,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                   required
                   placeholder="wss://your-project.livekit.cloud"
                   value={livekitUrl} onChange={set("livekitUrl")}
+                  error={livekitUrlError}
                   mono
                 />
               )}
@@ -410,7 +423,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
                 <Field
                   label={chosen.keyLabel || "API key"}
                   required
-                  placeholder="sk-…"
+                  placeholder={chosen.keyPlaceholder || "sk-…"}
                   value={key} onChange={set("key")}
                   type="password"
                   autoComplete="new-password"
@@ -478,7 +491,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
       )}
       <RuntimePreflight
         status={build.status}
-        canRun={canEdit && canGo}
+        canRun={canEdit && canGo && !(build.parallelismEnabled && isParallelismOverLimit(build.parallelismInput))}
         blockedReason={!canEdit ? WORKSPACE_COPY.viewer.create : preflightBlockedReason}
         onRun={() => build.runPreflight(buildSource())}
         result={build.result}
