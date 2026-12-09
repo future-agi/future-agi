@@ -1057,6 +1057,47 @@ class TestEvalTaskUpdateAPI:
         assert eval_task.name == "Renamed Inline Task"
         assert eval_task.status == EvalTaskStatus.COMPLETED
 
+    def test_rename_answer_lists_only_workspace_evaluators(
+        self,
+        auth_client,
+        user,
+        project,
+        eval_task,
+        custom_eval_config,
+    ):
+        """A rename answers with the evaluators visible in the caller's workspace.
+
+        A linked evaluator from another workspace stays stored on the task.
+        """
+        other_project = make_other_workspace_eval_task(
+            project, user, custom_eval_config
+        ).project
+        other_config = make_custom_eval_config_for_project(
+            other_project, custom_eval_config, "Other Workspace Linked Config"
+        )
+        eval_task.evals.add(other_config)
+        links = EvalTask.evals.through.objects.filter(evaltask_id=eval_task.pk)
+        stored = sorted(links.values_list("id", "customevalconfig_id"))
+        assert {config_id for _, config_id in stored} == {
+            custom_eval_config.pk,
+            other_config.pk,
+        }
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.id}/",
+            {"name": "Renamed With Linked Configs"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert get_result(response)["evals"] == [str(custom_eval_config.pk)]
+        eval_task.refresh_from_db()
+        assert eval_task.name == "Renamed With Linked Configs"
+        assert sorted(links.values_list("id", "customevalconfig_id")) == stored
+        other_config.refresh_from_db()
+        assert other_config.project_id == other_project.pk
+        assert not other_config.deleted
+
 
 @pytest.mark.integration
 @pytest.mark.api

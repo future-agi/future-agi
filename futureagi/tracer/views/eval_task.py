@@ -1785,6 +1785,27 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         }
         return sorted(requested_ids - visible_ids)
 
+    def _attach_visible_evals(self, task):
+        """Show ``task`` with the evaluators visible in the caller's workspace.
+
+        The task keeps every stored link. Its answer lists the same evaluators
+        as the detail read, so each listed id is one this request may see.
+        """
+        # Primary: the answer reflects the edit saved in this request.
+        visible = (
+            self._scope_custom_eval_config_queryset(
+                CustomEvalConfig.objects.using("default")
+            )
+            .filter(eval_tasks__id=task.pk)
+            .only("id", "name", "project_id", "created_at")
+            .order_by("-created_at", "id")
+        )
+        task._prefetched_objects_cache = {
+            **getattr(task, "_prefetched_objects_cache", {}),
+            "evals": list(visible),
+        }
+        return task
+
     def get_serializer(self, *args, **kwargs):
         serializer = super().get_serializer(*args, **kwargs)
         fields = getattr(serializer, "fields", None)
@@ -1928,6 +1949,13 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 return super().update(request, *args, **kwargs)
             finally:
                 self._locking_detail_edit = False
+
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        # The detail edit answers with the evaluators the detail read shows:
+        # those visible in the caller's workspace. The saved task keeps every
+        # stored link, including links to evaluators of other workspaces.
+        self._attach_visible_evals(serializer.instance)
 
     @primary_required
     @validated_request(
