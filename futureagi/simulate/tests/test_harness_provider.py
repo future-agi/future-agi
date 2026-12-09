@@ -694,6 +694,9 @@ def test_e2b_default_lifetimes_fit_one_hour_provider_limit(settings):
     settings.ALK_E2B_MAX_TTL_SECONDS = 3600
     lifetimes = _apply_hosted_lifetimes(settings, {"ALK_E2B_MAX_TTL_SECONDS": "3600"})
 
+    assert lifetimes.authoring_max_duration_seconds == 1650
+    assert lifetimes.authoring_timeout_seconds == 1950
+    assert lifetimes.sandbox_ttl_seconds == 3600
     assert lifetimes.authoring_timeout_seconds <= 3600
     assert lifetimes.sandbox_ttl_seconds <= 3600
     assert (
@@ -2513,3 +2516,21 @@ def test_sandbox_preflight_answers_every_declared_field():
     assert declared <= set(body)
     assert body["rejected"] == []
     assert body["credential_files"] == ["GOOGLE_APPLICATION_CREDENTIALS"]
+
+
+def test_hosted_lifetimes_fit_a_limit_between_the_two_defaults():
+    lifetimes = resolve_hosted_lifetimes({"ALK_E2B_MAX_TTL_SECONDS": "10000"})
+
+    assert lifetimes.authoring_max_duration_seconds == 4850
+    assert lifetimes.authoring_timeout_seconds == 5150
+    assert lifetimes.sandbox_ttl_seconds == 7200
+
+
+def test_hosted_lifetimes_keep_an_authoring_timeout_set_alone():
+    lifetimes = resolve_hosted_lifetimes(
+        {"ALK_E2B_MAX_TTL_SECONDS": "3600", "ALK_HOSTED_AUTHORING_TIMEOUT": "3000"}
+    )
+
+    assert lifetimes.authoring_max_duration_seconds == 1650
+    assert lifetimes.authoring_timeout_seconds == 3000
+    assert lifetimes.sandbox_ttl_seconds == 3600
