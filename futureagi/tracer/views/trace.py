@@ -4776,6 +4776,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         # organization is known and the links resolve, as the trace detail
         # serves a withheld trace.
         from simulate.utils.recording_visibility import withhold_every_url
+        from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+            _names_a_provider_call_id,
+        )
         from tracer.services.simulation_recordings import (
             PageRecordingGate,
             request_organization,
@@ -4805,8 +4808,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             # One more row with no attributes, as the trace detail adds it.
             gate_attributes.append({})
             gate_metadata.append(trace_metadata)
+        organization = request_organization(request)
         recording_gate = PageRecordingGate(
-            request_organization(request),
+            organization,
             gate_attributes,
             extra_call_ids=(
                 *own_call_ids,
@@ -4815,7 +4819,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             provider_call_ids=(provider_call_id,),
             span_metadata=gate_metadata,
         )
-        if recording_gate.withholds_any:
+        # Without an organization a provider id matches no call, so serve the
+        # detail in strict mode just as the trace detail does.
+        strict_mode = organization is None and (
+            (provider_call_id is not None and bool(str(provider_call_id).strip()))
+            or _names_a_provider_call_id(gate_attributes, gate_metadata)
+        )
+        if recording_gate.withholds_any or strict_mode:
             recording_gate.withhold_all(result, span_attrs)
             withhold_every_url(result)
         return self._gm.success_response(result)
