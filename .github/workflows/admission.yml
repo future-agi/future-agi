@@ -33,6 +33,8 @@ jobs:
   gate:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
+    # The gate parses the PR body with regular expressions; bound the job.
+    timeout-minutes: 5
     steps:
       - name: Checkout base (for repo-wide lookups only)
         uses: actions/checkout@v4
