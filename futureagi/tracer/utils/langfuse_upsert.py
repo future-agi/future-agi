@@ -22,7 +22,7 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 )
 from tracer.utils import pii_scrubber
 from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
-from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.pii_settings import get_pii_settings_for_projects, project_workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -61,9 +61,10 @@ def parse_langfuse_timestamp(ts):
 def langfuse_pii_redaction_enabled(project) -> bool:
     """Whether traces ingested into *project* are redacted before they are stored.
 
-    Uses the lookup the batch ingest path uses: the project's name, trace type,
-    organization and workspace. The project's own flag also turns it on, and a
-    lookup that fails, including its cache, redacts.
+    Uses the lookup the batch ingest path uses: the project's name, organization
+    and workspace (the projects without one when it has none), across trace
+    types. The project's own flag also turns it on, and a lookup that fails,
+    including its cache, redacts.
     """
     metadata = project.metadata
     if metadata is not None and not isinstance(metadata, dict):
@@ -75,7 +76,7 @@ def langfuse_pii_redaction_enabled(project) -> bool:
         settings = get_pii_settings_for_projects(
             {(name, project.trace_type)},
             str(project.organization_id),
-            project.workspace_id,
+            project_workspace(project),
         )
     except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
         logger.warning(
