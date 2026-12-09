@@ -188,7 +188,8 @@ class User(AbstractBaseUser, PermissionsMixin):
         existed may have none, so its history stands in: a refresh token (it
         signed in), an organization without an inviter (a signup that was
         activated; a signup still waiting for its activation has no
-        organization yet), or an accepted invite.
+        organization yet, and an invitee whose inviter was deleted still has
+        its invite pending there), or an accepted invite.
 
         Every accept records the accepting account in ``accepted_by``, and only
         an active account accepts, so an invite this account accepted counts
@@ -210,11 +211,19 @@ class User(AbstractBaseUser, PermissionsMixin):
         """
         if self.activated_at is not None:
             return True
-        if self.invited_by_id is None and self.organization_id is not None:
-            return True
         from accounts.models.auth_token import AuthToken, AuthTokenType
         from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
+        if self.invited_by_id is None and self.organization_id is not None:
+            # A signup that was activated. An invitee whose inviter was
+            # deleted has no inviter either, but its invite in that
+            # organization is still pending.
+            if not OrganizationInvite._base_manager.filter(
+                organization_id=self.organization_id,
+                target_email__iexact=self.email,
+                status=InviteStatus.PENDING,
+            ).exists():
+                return True
         if AuthToken._base_manager.filter(
             user_id=self.pk, auth_type=AuthTokenType.REFRESH.value
         ).exists():
@@ -249,9 +258,17 @@ class User(AbstractBaseUser, PermissionsMixin):
             target_email__iexact=models.OuterRef("email"),
             accepted_by__isnull=True,
         ).values("pk")
+        pending_invites_here = OrganizationInvite._base_manager.filter(
+            organization_id=models.OuterRef("organization_id"),
+            target_email__iexact=models.OuterRef("email"),
+            status=InviteStatus.PENDING,
+        ).values("pk")
         return (
             models.Q(activated_at__isnull=False)
-            | models.Q(invited_by__isnull=True, organization__isnull=False)
+            | (
+                models.Q(invited_by__isnull=True, organization__isnull=False)
+                & ~models.Q(models.Exists(pending_invites_here))
+            )
             | models.Q(models.Exists(refresh_tokens))
             | models.Q(models.Exists(own_accepted_invites))
             | (

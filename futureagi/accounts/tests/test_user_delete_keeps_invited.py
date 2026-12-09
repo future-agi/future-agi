@@ -8,14 +8,19 @@ delete organizations.
 """
 
 import uuid
+from unittest.mock import patch
 
 import pytest
 from django.contrib.admin.sites import AdminSite
 from django.db import models
 from django.db.migrations.loader import MigrationLoader
 from django.test import RequestFactory
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
+from rest_framework.test import APIClient
 
 from accounts.admin import CustomUserAdmin, OrganizationAdmin
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -182,6 +187,103 @@ class TestDeletingAnAccount:
         ws_membership.refresh_from_db()
         assert ws_membership.is_active is True
         assert ws_membership.deleted is False
+
+
+INVITE_URL = "/accounts/organization/invite/"
+
+
+def _client(user, workspace):
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=user)
+    client.set_workspace(workspace)
+    return client
+
+
+def _invite(user, workspace, email):
+    client = _client(user, workspace)
+    try:
+        with patch("accounts.views.rbac_views.send_invite_email"):
+            return client.post(
+                INVITE_URL,
+                {
+                    "emails": [email],
+                    "org_level": Level.MEMBER,
+                    "workspace_access": [
+                        {
+                            "workspace_id": str(workspace.id),
+                            "level": Level.WORKSPACE_MEMBER,
+                        }
+                    ],
+                },
+                format="json",
+            )
+    finally:
+        client.stop_workspace_injection()
+
+
+def _pending_invitee_of_a_deleted_inviter(label):
+    """An address an Admin invited, then the Admin's account was deleted
+    before the invitee joined."""
+    organization, workspace = _organization_with_workspace(label)
+    inviter = _account(
+        f"{label}-inviter",
+        organization=organization,
+        organization_role=OrganizationRoles.ADMIN,
+    )
+    _org_member(inviter, organization, level=Level.ADMIN)
+    email = f"{label}-invitee-{uuid.uuid4().hex[:8]}@futureagi.com"
+    response = _invite(inviter, workspace, email)
+    assert response.status_code == 200, response.json()
+    invitee = User.objects.get(email=email)
+    assert invitee.invited_by_id == inviter.pk
+    assert invitee.is_active is False
+
+    inviter.delete()
+
+    invitee.refresh_from_db()
+    assert invitee.invited_by_id is None
+    return organization, workspace, invitee
+
+
+@pytest.mark.django_db
+class TestDeletingAnInviterOfSomeoneStillJoining:
+    def test_the_invitee_is_still_waiting_to_join(self):
+        _, _, invitee = _pending_invitee_of_a_deleted_inviter("waiting")
+
+        assert invitee.ever_activated is False
+        assert invitee.is_deactivated is False
+        assert not User.objects.filter(User.ever_activated_q(), pk=invitee.pk).exists()
+
+    def test_the_invitee_can_join_by_the_link(self):
+        _, _, invitee = _pending_invitee_of_a_deleted_inviter("link")
+        uid = urlsafe_base64_encode(force_bytes(invitee.pk))
+        token = invite_token_generator.make_token(invitee)
+
+        response = APIClient().post(
+            f"/accounts/accept-invitation/{uid}/{token}/",
+            {"new_password": "Sunlit-Harbor-42", "repeat_password": "Sunlit-Harbor-42"},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.json()
+        invitee.refresh_from_db()
+        assert invitee.is_active is True
+
+    def test_the_address_can_be_invited_again(self):
+        organization, workspace, invitee = _pending_invitee_of_a_deleted_inviter(
+            "again"
+        )
+        owner = OrganizationMembership.no_workspace_objects.get(
+            organization=organization, level=Level.OWNER
+        ).user
+
+        response = _invite(owner, workspace, invitee.email)
+
+        assert response.status_code == 200, response.json()
+        result = response.json().get("result", response.json())
+        assert invitee.email in result["invited"]
 
 
 @pytest.mark.django_db
