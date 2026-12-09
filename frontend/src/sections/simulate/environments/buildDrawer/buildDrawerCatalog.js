@@ -26,7 +26,7 @@ export const CODE_SECTIONS = [
   {
     id: "sdk",
     title: "Through our SDK",
-    line: "Add a few lines where the agent runs. No repository access needed.",
+    line: "Upload your agent folder with @future-agi/cli or the futureagi Python SDK, or connect any agent via GitHub or folder upload.",
   },
   {
     id: "upload",
@@ -41,6 +41,12 @@ const FRAMEWORKS = [
     "langgraph",
     "LangGraph",
     { icon: "simple-icons:langgraph" },
+    "langchain python",
+  ],
+  [
+    "langchain",
+    "LangChain",
+    { icon: "simple-icons:langchain" },
     "langchain python",
   ],
   [
@@ -92,6 +98,12 @@ const FRAMEWORKS = [
     "Pydantic AI",
     { icon: "simple-icons:pydantic" },
     "pydantic python",
+  ],
+  [
+    "deepagents",
+    "Deep Agents",
+    { icon: "solar:layers-minimalistic-linear" },
+    "deep agents deepagents langchain python",
   ],
   ["agno", "Agno", { icon: "fagi:agno" }, "python team"],
   [
