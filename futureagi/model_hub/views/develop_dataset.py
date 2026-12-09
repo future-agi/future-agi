@@ -269,6 +269,8 @@ from model_hub.utils.annotation_queue_helpers import (
     or_text_filter_q,
 )
 from model_hub.utils.api_column_request import (
+    VECTOR_DB_UNAVAILABLE_MESSAGE,
+    VECTOR_DB_URL_SUB_TYPES,
     ApiColumnError,
     check_client_address,
     check_weaviate_address,
@@ -324,7 +326,7 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required, uses_db
-from tfc.settings.settings import BASE_URL, HUGGINGFACE_API_TOKEN
+from tfc.settings.settings import HUGGINGFACE_API_TOKEN
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
@@ -349,6 +351,7 @@ from tfc.utils.storage import (
     upload_file_to_s3,
     upload_image_to_s3,
 )
+from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -5456,14 +5459,14 @@ class AddSDKRowsView(APIView):
                     "python_add_row": PYTHON_ADD_ROWS.format(
                         SDK_API_KEY_PLACEHOLDER,
                         SDK_SECRET_KEY_PLACEHOLDER,
-                        BASE_URL,
+                        sdk_api_url(),
                         dataset.name,
                         dataset.name,
                     ),
                     "python_add_col": PYTHON_ADD_COLS.format(
                         SDK_API_KEY_PLACEHOLDER,
                         SDK_SECRET_KEY_PLACEHOLDER,
-                        BASE_URL,
+                        sdk_api_url(),
                         dataset.name,
                         dataset.name,
                     ),
@@ -11524,10 +11527,13 @@ class AddVectorDBColumnView(APIView):
     def _query_vector_db(
         self, text_input, config, organization_id, workspace_id=None, dataset=None
     ):
-        """Query vector database using text input"""
+        """Query vector database using text input. Qdrant and Weaviate
+        columns are refused here, before any embedding or client call."""
         # Read before the try: the error log below names it even when the
         # embedding step fails first.
         sub_type = config.get("sub_type") if isinstance(config, dict) else None
+        if sub_type in VECTOR_DB_URL_SUB_TYPES:
+            raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         try:
             # 1. Set up the embedding model based on config
             embedding_config = config.get("embedding_config", {})
@@ -16448,6 +16454,7 @@ class CreateKnowledgeBaseView(APIView):
                 code = CREATE_KB_SDK_CODE.format(
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
+                    sdk_base_url_export(),
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
                     name,
@@ -16456,6 +16463,7 @@ class CreateKnowledgeBaseView(APIView):
                 code = UPDATE_KB_SDK_CODE.format(
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
+                    sdk_base_url_export(),
                     name,
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,

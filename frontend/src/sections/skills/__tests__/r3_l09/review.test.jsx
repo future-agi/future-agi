@@ -51,9 +51,7 @@ afterEach(() => {
 });
 const click = (name) => fireEvent.click(screen.getByRole("button", { name }));
 const acknowledge = () =>
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: /I've checked the/ }),
-  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /I've checked the/ }));
 const panelProps = {
   scopeKey: "org:workspace:reviewer",
   state: "ready",
@@ -98,16 +96,22 @@ describe("typed release evidence", () => {
     expect(screen.getByText("Application test · v7 vs v4")).toBeVisible();
     // The evidence row states its outcome once and its exact grading counts as its coverage (§16: the evidence
     // the reviewer's tick covers is open); the evidence ID is on the row title's hover and read in full in Inspect.
-    expect(screen.getAllByText(/2\/4 attempts graded · 2 incomplete · 1 regression/)).toHaveLength(1);
+    expect(
+      screen.getAllByText(/2\/4 attempts graded · 2 incomplete · 1 regression/),
+    ).toHaveLength(1);
     expect(screen.queryByText(/Evidence ID/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("Application test · v7 vs v4").closest("tr"));
+    fireEvent.click(
+      screen.getByText("Application test · v7 vs v4").closest("tr"),
+    );
     expect(
       screen.getAllByText(/2\/4 attempts graded · 2 incomplete · 1 regression/),
     ).toHaveLength(2);
     expect(screen.getByText("Evidence ID")).toBeVisible();
     expect(screen.getAllByText(/human disagreement/).length).toBeGreaterThan(0);
     expect(screen.getByText(/Operator-recorded, unimported/)).toBeVisible();
-    expect(screen.getAllByText(/Result not recorded; inspect before relying on it/)).toHaveLength(1);
+    expect(
+      screen.getAllByText(/Result not recorded; inspect before relying on it/),
+    ).toHaveLength(1);
     expect(
       screen.getByRole("link", { name: "Open retained pipeline result" }),
     ).toHaveAttribute("rel", "noopener noreferrer");
@@ -229,7 +233,7 @@ describe("exact decisions and retry safety", () => {
   it("does not decide from merely opening/reading and sends only the exact reviewed packet preconditions", async () => {
     const decide = vi.fn().mockResolvedValue({ id: ID, status: "approved" });
     render(<ReleaseRequestPanel {...panelProps} onDecide={decide} />);
-    click('Add comment');
+    click("Add comment");
     expect(decide).not.toHaveBeenCalled();
     expect(
       screen.getByRole("button", { name: "Approve release" }),
@@ -254,7 +258,7 @@ describe("exact decisions and retry safety", () => {
       .mockRejectedValueOnce(new Error("lost response"))
       .mockResolvedValue({ id: ID });
     render(<ReleaseRequestPanel {...panelProps} onDecide={decide} />);
-    click('Add comment');
+    click("Add comment");
     acknowledge();
     click("Approve release");
     await screen.findByText(/couldn't confirm whether this went through/);
@@ -272,14 +276,16 @@ describe("exact decisions and retry safety", () => {
       .mockRejectedValueOnce({ response: { status: 403 } })
       .mockResolvedValue({ id: ID });
     render(<ReleaseRequestPanel {...panelProps} onDecide={decide} />);
-    click('Add comment');
+    click("Add comment");
     acknowledge();
     click("Approve release");
     await screen.findByText(/couldn't confirm whether this went through/);
     click("Check status");
     await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Check status" })).toBeEnabled(),
+      expect(
+        screen.getByRole("button", { name: "Check status" }),
+      ).toBeEnabled(),
     );
     expect(
       screen.getByRole("textbox", { name: "Review comment" }),
@@ -291,7 +297,7 @@ describe("exact decisions and retry safety", () => {
   it("blocks duplicate submissions after a confirmed decision until server state refreshes", async () => {
     const decide = vi.fn().mockResolvedValue({ id: ID });
     render(<ReleaseRequestPanel {...panelProps} onDecide={decide} />);
-    click('Add comment');
+    click("Add comment");
     acknowledge();
     click("Approve release");
     await screen.findByText(/Request recorded/);
@@ -330,7 +336,7 @@ describe("exact decisions and retry safety", () => {
   it("preserves comment after a rejected CAS without refreshing the precondition", async () => {
     const decide = vi.fn().mockRejectedValue({ response: { status: 409 } });
     render(<ReleaseRequestPanel {...panelProps} onDecide={decide} />);
-    click('Add comment');
+    click("Add comment");
     fireEvent.change(screen.getByRole("textbox", { name: "Review comment" }), {
       target: { value: "Inspect the new target." },
     });
@@ -384,8 +390,10 @@ describe("exact decisions and retry safety", () => {
     expect(
       screen.getByRole("button", { name: "Approve release" }),
     ).toBeDisabled();
-    expect(screen.getByRole("button", { name: /^Move production to v\d+$/ })).toBeDisabled();
-    click('Add comment');
+    expect(
+      screen.getByRole("button", { name: /^Move production to v\d+$/ }),
+    ).toBeDisabled();
+    click("Add comment");
     fireEvent.change(screen.getByRole("textbox", { name: "Review comment" }), {
       target: { value: "Production moved while this was pending." },
     });
@@ -394,15 +402,13 @@ describe("exact decisions and retry safety", () => {
     expect(decide.mock.calls[0][0].decision).toBe("request_changes");
   });
   it("separates attributed decision, release execution and before/after receipt", async () => {
-    const execute = vi
-      .fn()
-      .mockResolvedValue({
-        requestId: ID,
-        decisionId: ID,
-        executedBy: ID,
-        currentnessAtAction: { baseline: true },
-        postMoveState: { version: 7, eventId: ID },
-      });
+    const execute = vi.fn().mockResolvedValue({
+      requestId: ID,
+      decisionId: ID,
+      executedBy: ID,
+      currentnessAtAction: { baseline: true },
+      postMoveState: { version: 7, eventId: ID },
+    });
     render(
       <ReleaseRequestPanel
         {...panelProps}
@@ -415,7 +421,9 @@ describe("exact decisions and retry safety", () => {
     expect(execute).not.toHaveBeenCalled();
     click("Move production");
     await screen.findByText("Release receipt");
-    fireEvent.click(await screen.findByRole("button", { name: "Audit details" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Audit details" }),
+    );
     expect(screen.getByText("Before the move")).toBeVisible();
     expect(screen.getByText("After the move")).toBeVisible();
     expect(execute.mock.calls[0][0]).not.toHaveProperty("packet");
@@ -432,8 +440,8 @@ describe("exact decisions and retry safety", () => {
       />,
     );
     acknowledge();
-    expect(screen.getByRole('button', { name: 'Add comment' })).toBeDisabled();
-    expect(screen.queryByLabelText('Review comment')).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add comment" })).toBeDisabled();
+    expect(screen.queryByLabelText("Review comment")).not.toBeInTheDocument();
     for (const name of [
       "Approve release",
       "Request changes",
@@ -488,7 +496,9 @@ describe("reviewer arrival and annotation", () => {
   it("finds the exact review from a server-backed inbox without a supplied detail URL", () => {
     render(<Arrival />);
     // The tab label carries the waiting count; no separate count line repeats it.
-    expect(screen.queryByText("1 request waiting for your decision")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("1 request waiting for your decision"),
+    ).not.toBeInTheDocument();
     click("Open request");
     expect(screen.getByText(/Production moves/)).toBeVisible();
     expect(
@@ -506,7 +516,13 @@ describe("reviewer arrival and annotation", () => {
         onOpen={() => {}}
       />,
     );
-    rerender(<ReleaseInbox scopeKey="scope" state="forbidden" data={{ ...inbox, pendingCount: 1 }} />);
+    rerender(
+      <ReleaseInbox
+        scopeKey="scope"
+        state="forbidden"
+        data={{ ...inbox, pendingCount: 1 }}
+      />,
+    );
     expect(screen.queryByText(/1 unread/)).not.toBeInTheDocument();
     expect(screen.queryByText("refund-context")).not.toBeInTheDocument();
     expect(screen.getByText(/don't have access to reviews/)).toBeVisible();
@@ -531,7 +547,9 @@ describe("reviewer arrival and annotation", () => {
     await waitFor(() => expect(seen).toHaveBeenCalledTimes(1));
     expect(seen.mock.calls[0][0]).toMatchObject({ requestId: ID, revision: 2 });
     // The tab label carries the waiting count; no separate count line repeats it.
-    expect(screen.queryByText("1 request waiting for your decision")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("1 request waiting for your decision"),
+    ).not.toBeInTheDocument();
   });
   it("preserves machine verdict and appends an attributed disagreement with revision CAS", async () => {
     const append = vi.fn().mockResolvedValue({ id: ID });
@@ -560,10 +578,9 @@ describe("reviewer arrival and annotation", () => {
       screen.getByRole("textbox", { name: "Cited clause or answer excerpt" }),
       { target: { value: "Fourteen days" } },
     );
-    fireEvent.change(
-      screen.getByRole("textbox", { name: "Explanation" }),
-      { target: { value: "The policy excludes this case." } },
-    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Explanation" }), {
+      target: { value: "The policy excludes this case." },
+    });
     rerender(
       <HumanCheckReview
         scopeKey="scope"
@@ -574,9 +591,7 @@ describe("reviewer arrival and annotation", () => {
         onAppend={append}
       />,
     );
-    expect(
-      screen.getByRole("button", { name: "Add check" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add check" })).toBeDisabled();
     click("I've read the new checks");
     click("Add check");
     await waitFor(() => expect(append).toHaveBeenCalledTimes(1));
@@ -653,28 +668,63 @@ describe("publication and explicit spending", () => {
       ...draftReview,
       headAcknowledged: false,
       note: "",
-      checks: { items: [], summary: { errors: 0, warnings: 1, infos: 0 }, tokens: {} },
+      checks: {
+        items: [],
+        summary: { errors: 0, warnings: 1, infos: 0 },
+        tokens: {},
+      },
     };
     // The head acknowledgment now happens inside the one publish click (the controller chains it).
     const onPublish = vi.fn().mockResolvedValue({});
-    const props = { scopeKey: "scope", state: "ready", canPublish: true, onPublish };
-    const { rerender } = render(<ContextReleaseReview {...props} draftReview={warned} />);
-    fireEvent.change(screen.getByRole("textbox", { name: "Version note" }), { target: { value: "Cap refunds" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: /I've checked the.* against v/ }));
+    const props = {
+      scopeKey: "scope",
+      state: "ready",
+      canPublish: true,
+      onPublish,
+    };
+    const { rerender } = render(
+      <ContextReleaseReview {...props} draftReview={warned} />,
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Version note" }), {
+      target: { value: "Cap refunds" },
+    });
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /I've checked the.* against v/ }),
+    );
     click("Publish version");
     await waitFor(() => expect(onPublish).toHaveBeenCalledTimes(1));
     // The reloaded review is for the same candidate, head and warnings with a new fingerprint.
-    const acknowledged = { ...warned, headAcknowledged: true, revision: 9, reviewFingerprint: CONFIG };
+    const acknowledged = {
+      ...warned,
+      headAcknowledged: true,
+      revision: 9,
+      reviewFingerprint: CONFIG,
+    };
     rerender(<ContextReleaseReview {...props} draftReview={acknowledged} />);
-    expect(screen.getByRole("checkbox", { name: /I've checked the.* against v/ })).toBeChecked();
-    expect(screen.getByRole("checkbox", { name: /check warning/ })).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: /I've checked the.* against v/ }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: /check warning/ }),
+    ).toBeChecked();
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);
     expect(onPublish.mock.calls[0][0].acknowledgeWarnings).toBe(true);
-    expect(screen.getByRole("textbox", { name: "Version note" })).toHaveValue("Cap refunds");
-    expect(screen.getByRole("button", { name: "Publish version" })).toBeEnabled();
+    expect(screen.getByRole("textbox", { name: "Version note" })).toHaveValue(
+      "Cap refunds",
+    );
+    expect(
+      screen.getByRole("button", { name: "Publish version" }),
+    ).toBeEnabled();
     // A candidate or warning change after the head step starts the review over.
-    rerender(<ContextReleaseReview {...props} draftReview={{ ...acknowledged, candidateDigest: CONFIG }} />);
-    expect(screen.getByRole("button", { name: "Publish version" })).toBeDisabled();
+    rerender(
+      <ContextReleaseReview
+        {...props}
+        draftReview={{ ...acknowledged, candidateDigest: CONFIG }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Publish version" }),
+    ).toBeDisabled();
   });
   it("starts with no spending default and submits exact decimal text only after confirmation", async () => {
     const save = vi.fn().mockResolvedValue({ revision: 3 });
@@ -690,17 +740,23 @@ describe("publication and explicit spending", () => {
     expect(
       screen.getByRole("textbox", { name: "Monthly allowance (USD)" }),
     ).toHaveValue("");
-    expect(
-      screen.getByRole("button", { name: "Save" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     // The lead says what is true now, in currency, not accounting fields.
-    expect(screen.getByText("Paid test runs are off for this workspace.")).toBeVisible();
+    expect(
+      screen.getByText("Paid test runs are off for this workspace."),
+    ).toBeVisible();
     // One summary line under it, with the caveat once (UX iteration 4, SH7).
-    expect(screen.getByText("$2.12 used · Nov 1–30 (UTC). Estimates, not invoices.")).toBeVisible();
+    expect(
+      screen.getByText("$2.12 used · Nov 1–30 (UTC). Estimates, not invoices."),
+    ).toBeVisible();
     // The box below is the only "off" control; the field hint only describes the amount.
     expect(screen.getByText("Monthly limit in USD.")).toBeVisible();
     expect(screen.queryByText(/Leave empty/)).not.toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: "Allow paid test runs up to this amount" })).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Allow paid test runs up to this amount",
+      }),
+    ).not.toBeChecked();
     fireEvent.change(
       screen.getByRole("textbox", { name: "Monthly allowance (USD)" }),
       { target: { value: "12.00000001" } },
@@ -717,10 +773,28 @@ describe("publication and explicit spending", () => {
     // The refetch after our own save carries the revision it produced: no false
     // "changed while you were editing" beside "Allowance saved."
     expect(await screen.findByText(/^Allowance saved\./)).toBeVisible();
-    rerender(<SpendPolicyPanel scopeKey="scope" state="ready" policy={{ ...policy, revision: 3, periodLimitUsd: "12.00000001" }} canManage onSave={save} />);
-    expect(screen.queryByText(/changed while you were editing/)).not.toBeInTheDocument();
+    rerender(
+      <SpendPolicyPanel
+        scopeKey="scope"
+        state="ready"
+        policy={{ ...policy, revision: 3, periodLimitUsd: "12.00000001" }}
+        canManage
+        onSave={save}
+      />,
+    );
+    expect(
+      screen.queryByText(/changed while you were editing/),
+    ).not.toBeInTheDocument();
     // Someone else's later change still blocks.
-    rerender(<SpendPolicyPanel scopeKey="scope" state="ready" policy={{ ...policy, revision: 4, periodLimitUsd: "12.00000001" }} canManage onSave={save} />);
+    rerender(
+      <SpendPolicyPanel
+        scopeKey="scope"
+        state="ready"
+        policy={{ ...policy, revision: 4, periodLimitUsd: "12.00000001" }}
+        canManage
+        onSave={save}
+      />,
+    );
     expect(screen.getByText(/changed while you were editing/)).toBeVisible();
   });
   it("keeps uncertain prior-period reservations visible and blocks stale budget updates", () => {
@@ -746,104 +820,278 @@ describe("publication and explicit spending", () => {
         onSave={vi.fn()}
       />,
     );
-    // Unsettled spend stays visible in the summary; exact decimals are one click away.
-    expect(screen.getByText(/\$1\.00 is held by runs whose final cost isn.t settled yet/)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "How usage is counted" }));
-    expect(screen.getByText("0.50000000")).toBeVisible();
+    // Unsettled spend stays visible in the summary; formatted details are one click away.
     expect(
-      screen.getByRole("button", { name: "Save" }),
-    ).toBeDisabled();
+      screen.getByText(
+        /\$1\.00 is held by runs whose final cost isn.t settled yet/,
+      ),
+    ).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "How usage is counted" }),
+    );
+    expect(screen.getByText("Nov 1, 2026 → Dec 1, 2026 UTC")).toBeVisible();
+    expect(screen.getByText("$2.12")).toBeVisible();
+    expect(screen.getByText("$3.12")).toBeVisible();
+    expect(screen.getByText("$1.00")).toBeVisible();
+    expect(screen.getByText("$0.50")).toBeVisible();
+    expect(screen.queryByText("0.50000000")).not.toBeInTheDocument();
+    expect(screen.queryByText(/2026-11-01T00:00:00Z/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(
       screen.getByRole("textbox", { name: "Monthly allowance (USD)" }),
     ).toHaveValue("5.25");
   });
 });
 
-it('puts pending reviews first and reserves the unread marker and Review action for them', () => {
+it("puts pending reviews first and reserves the unread marker and Review action for them", () => {
   const onOpen = vi.fn();
-  const pending = { ...inbox.results[0], id: 'pending', name: 'Pending review', status: 'pending', unread: true };
-  const released = { ...inbox.results[0], id: 'released', name: 'Released review', status: 'released', unread: true };
-  render(<ReleaseInbox scopeKey="scope" state="ready" data={{ ...inbox, results: [released, pending] }} onOpen={onOpen} onStatusChange={vi.fn()} onPageChange={vi.fn()} />);
-  const rows = within(screen.getByRole('table', { name: 'Assigned release requests' })).getAllByRole('row').slice(1);
-  expect(rows[0]).toHaveTextContent('Pending review');
-  expect(within(rows[0]).getByText('Unread')).toBeInTheDocument();
-  expect(within(rows[1]).queryByText('Unread')).not.toBeInTheDocument();
-  expect(screen.queryByText('New', { exact: true })).not.toBeInTheDocument();
-  fireEvent.click(within(rows[0]).getByRole('button', { name: 'Open request', exact: true }));
+  const pending = {
+    ...inbox.results[0],
+    id: "pending",
+    name: "Pending review",
+    status: "pending",
+    unread: true,
+  };
+  const released = {
+    ...inbox.results[0],
+    id: "released",
+    name: "Released review",
+    status: "released",
+    unread: true,
+  };
+  render(
+    <ReleaseInbox
+      scopeKey="scope"
+      state="ready"
+      data={{ ...inbox, results: [released, pending] }}
+      onOpen={onOpen}
+      onStatusChange={vi.fn()}
+      onPageChange={vi.fn()}
+    />,
+  );
+  const rows = within(
+    screen.getByRole("table", { name: "Assigned release requests" }),
+  )
+    .getAllByRole("row")
+    .slice(1);
+  expect(rows[0]).toHaveTextContent("Pending review");
+  expect(within(rows[0]).getByText("Unread")).toBeInTheDocument();
+  expect(within(rows[1]).queryByText("Unread")).not.toBeInTheDocument();
+  expect(screen.queryByText("New", { exact: true })).not.toBeInTheDocument();
+  fireEvent.click(
+    within(rows[0]).getByRole("button", { name: "Open request", exact: true }),
+  );
   expect(onOpen).toHaveBeenCalledWith(pending);
-  expect(screen.getByRole('combobox', { name: 'Request status' })).toHaveTextContent('All');
+  expect(
+    screen.getByRole("combobox", { name: "Request status" }),
+  ).toHaveTextContent("All");
 });
 
-it('names what the tab counts and keeps opening a request separate from review authority', () => {
-  const pending = { ...inbox.results[0], id: 'pending', name: 'Pending review', status: 'pending', authorId: 'author', recipients: [{ id: 'reviewer', name: 'Maya Chen' }] };
-  const released = { ...inbox.results[0], id: 'released', name: 'Released review', status: 'released', unread: false, authorId: 'author' };
-  const props = { scopeKey: 'scope', state: 'ready', onStatusChange: vi.fn(), onPageChange: vi.fn(), onOpen: vi.fn(), onToggleAuthored: vi.fn() };
+it("names what the tab counts and keeps opening a request separate from review authority", () => {
+  const pending = {
+    ...inbox.results[0],
+    id: "pending",
+    name: "Pending review",
+    status: "pending",
+    authorId: "author",
+    recipients: [{ id: "reviewer", name: "Maya Chen" }],
+  };
+  const released = {
+    ...inbox.results[0],
+    id: "released",
+    name: "Released review",
+    status: "released",
+    unread: false,
+    authorId: "author",
+  };
+  const props = {
+    scopeKey: "scope",
+    state: "ready",
+    onStatusChange: vi.fn(),
+    onPageChange: vi.fn(),
+    onOpen: vi.fn(),
+    onToggleAuthored: vi.fn(),
+  };
   const data = { ...inbox, pendingCount: 1, results: [released, pending] };
-  const { rerender } = render(<ReleaseInbox {...props} data={data} currentUserId="reviewer" />);
-  expect(screen.getByRole('tab', { name: 'Assigned to me · 1 waiting' })).toBeVisible();
-  expect(screen.getByRole('tab', { name: 'My requests' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Review', exact: true })).not.toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: 'Open request', exact: true })).toHaveLength(2);
+  const { rerender } = render(
+    <ReleaseInbox {...props} data={data} currentUserId="reviewer" />,
+  );
+  expect(
+    screen.getByRole("tab", { name: "Assigned to me · 1 waiting" }),
+  ).toBeVisible();
+  expect(screen.getByRole("tab", { name: "My requests" })).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Review", exact: true }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getAllByRole("button", { name: "Open request", exact: true }),
+  ).toHaveLength(2);
   rerender(<ReleaseInbox {...props} data={data} currentUserId="author" />);
-  expect(screen.queryByRole('button', { name: 'Review', exact: true })).not.toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: 'Open request', exact: true })).toHaveLength(2);
-  rerender(<ReleaseInbox {...props} data={{ ...data, pendingCount: 0 }} currentUserId="reviewer" />);
-  expect(screen.getByRole('tab', { name: 'Assigned to me' })).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Review", exact: true }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getAllByRole("button", { name: "Open request", exact: true }),
+  ).toHaveLength(2);
+  rerender(
+    <ReleaseInbox
+      {...props}
+      data={{ ...data, pendingCount: 0 }}
+      currentUserId="reviewer"
+    />,
+  );
+  expect(screen.getByRole("tab", { name: "Assigned to me" })).toBeVisible();
 });
 
-it('uses small text buttons for the primary desktop row action', () => {
-  render(<ReleaseInbox scopeKey="scope" state="ready" data={{ ...inbox, pendingCount: 1 }} currentUserId="reviewer" onStatusChange={vi.fn()} onPageChange={vi.fn()} onOpen={vi.fn()} />);
-  screen.getAllByRole('button', { name: 'Open request', exact: true }).forEach((button) => {
-    expect(button).toHaveClass('MuiButton-text');
-    expect(button).toHaveClass('MuiButton-sizeSmall');
-  });
+it("uses small text buttons for the primary desktop row action", () => {
+  render(
+    <ReleaseInbox
+      scopeKey="scope"
+      state="ready"
+      data={{ ...inbox, pendingCount: 1 }}
+      currentUserId="reviewer"
+      onStatusChange={vi.fn()}
+      onPageChange={vi.fn()}
+      onOpen={vi.fn()}
+    />,
+  );
+  screen
+    .getAllByRole("button", { name: "Open request", exact: true })
+    .forEach((button) => {
+      expect(button).toHaveClass("MuiButton-text");
+      expect(button).toHaveClass("MuiButton-sizeSmall");
+    });
 });
 
-it('stacks each phone card as name and status, request title, then who and when, and opens the request from the whole card', () => {
+it("stacks each phone card as name and status, request title, then who and when, and opens the request from the whole card", () => {
   media.narrow = true;
   const onOpen = vi.fn();
-  const pending = { ...inbox.results[0], id: 'pending', name: 'Pending review', status: 'pending', authorName: 'Sam Rivera', updatedAt: '2026-11-12T11:50:00Z', authorId: 'author', recipients: [{ id: 'reviewer', name: 'Maya Chen' }] };
-  render(<ReleaseInbox scopeKey="scope" state="ready" data={{ ...inbox, pendingCount: 1, results: [pending] }} currentUserId="reviewer" onStatusChange={vi.fn()} onPageChange={vi.fn()} onOpen={onOpen} />);
-  const card = screen.getByRole('button', { name: 'Pending review', exact: true });
+  const pending = {
+    ...inbox.results[0],
+    id: "pending",
+    name: "Pending review",
+    status: "pending",
+    authorName: "Sam Rivera",
+    updatedAt: "2026-11-12T11:50:00Z",
+    authorId: "author",
+    recipients: [{ id: "reviewer", name: "Maya Chen" }],
+  };
+  render(
+    <ReleaseInbox
+      scopeKey="scope"
+      state="ready"
+      data={{ ...inbox, pendingCount: 1, results: [pending] }}
+      currentUserId="reviewer"
+      onStatusChange={vi.fn()}
+      onPageChange={vi.fn()}
+      onOpen={onOpen}
+    />,
+  );
+  const card = screen.getByRole("button", {
+    name: "Pending review",
+    exact: true,
+  });
   // No separate Review or Open button on a phone: the card is the one tap target; the menu stays at its top right.
-  expect(screen.queryByRole('button', { name: 'Open request', exact: true })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Open', exact: true })).not.toBeInTheDocument();
-  expect(within(card).getByText('Waiting for approval')).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Open request", exact: true }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Open", exact: true }),
+  ).not.toBeInTheDocument();
+  expect(within(card).getByText("Waiting for approval")).toBeVisible();
   expect(within(card).getByText(/Sam Rivera ·/)).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Actions for Pending review' })).toBeVisible();
-  expect(card.contains(screen.getByRole('button', { name: 'Actions for Pending review' }))).toBe(false);
+  expect(
+    screen.getByRole("button", { name: "Actions for Pending review" }),
+  ).toBeVisible();
+  expect(
+    card.contains(
+      screen.getByRole("button", { name: "Actions for Pending review" }),
+    ),
+  ).toBe(false);
   fireEvent.click(card);
-  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'pending' }));
+  expect(onOpen).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "pending" }),
+  );
 });
 
 it('says "Waiting for your approval" to the assigned reviewer and names the reviewer to everyone else, and names the compose button for what it does', () => {
-  const pending = { ...inbox.results[0], id: 'pending', name: 'Pending review', status: 'pending', authorId: 'author', recipients: [{ id: 'reviewer', name: 'Maya Chen' }] };
-  const props = { scopeKey: 'scope', state: 'ready', data: { ...inbox, pendingCount: 1, results: [pending] }, onStatusChange: vi.fn(), onPageChange: vi.fn(), onOpen: vi.fn(), onCompose: vi.fn() };
-  const { rerender } = render(<ReleaseInbox {...props} currentUserId="reviewer" />);
-  expect(screen.getByText('Waiting for your approval')).toBeVisible();
+  const pending = {
+    ...inbox.results[0],
+    id: "pending",
+    name: "Pending review",
+    status: "pending",
+    authorId: "author",
+    recipients: [{ id: "reviewer", name: "Maya Chen" }],
+  };
+  const props = {
+    scopeKey: "scope",
+    state: "ready",
+    data: { ...inbox, pendingCount: 1, results: [pending] },
+    onStatusChange: vi.fn(),
+    onPageChange: vi.fn(),
+    onOpen: vi.fn(),
+    onCompose: vi.fn(),
+  };
+  const { rerender } = render(
+    <ReleaseInbox {...props} currentUserId="reviewer" />,
+  );
+  expect(screen.getByText("Waiting for your approval")).toBeVisible();
   expect(screen.queryByText(/Waiting on/)).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Request release' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Request review', exact: true })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Request release" })).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Request review", exact: true }),
+  ).not.toBeInTheDocument();
   rerender(<ReleaseInbox {...props} currentUserId="someone-else" />);
-  expect(screen.getByText('Waiting on Maya Chen')).toBeVisible();
+  expect(screen.getByText("Waiting on Maya Chen")).toBeVisible();
 });
 
-it('keeps one weight for the context name on a phone card, so the dot alone marks what is unread', () => {
+it("keeps one weight for the context name on a phone card, so the dot alone marks what is unread", () => {
   media.narrow = true;
-  const pending = { ...inbox.results[0], id: 'pending', name: 'Pending review', status: 'pending', unread: true, authorId: 'author', recipients: [{ id: 'reviewer', name: 'Maya Chen' }] };
-  render(<ReleaseInbox scopeKey="scope" state="ready" data={{ ...inbox, pendingCount: 1, results: [pending] }} currentUserId="reviewer" onStatusChange={vi.fn()} onPageChange={vi.fn()} onOpen={vi.fn()} />);
-  expect(screen.getByText('Unread')).toBeInTheDocument();
-  expect(getComputedStyle(screen.getByText('Pending review')).fontWeight).not.toBe('600');
+  const pending = {
+    ...inbox.results[0],
+    id: "pending",
+    name: "Pending review",
+    status: "pending",
+    unread: true,
+    authorId: "author",
+    recipients: [{ id: "reviewer", name: "Maya Chen" }],
+  };
+  render(
+    <ReleaseInbox
+      scopeKey="scope"
+      state="ready"
+      data={{ ...inbox, pendingCount: 1, results: [pending] }}
+      currentUserId="reviewer"
+      onStatusChange={vi.fn()}
+      onPageChange={vi.fn()}
+      onOpen={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Unread")).toBeInTheDocument();
+  expect(
+    getComputedStyle(screen.getByText("Pending review")).fontWeight,
+  ).not.toBe("600");
 });
 
-it('lets someone denied Reviews copy a request for an admin', async () => {
+it("lets someone denied Reviews copy a request for an admin", async () => {
   const writeText = vi.fn().mockResolvedValue();
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
   render(<ReleaseInbox scopeKey="scope" state="denied" />);
   expect(screen.getByText("You don't have access to reviews.")).toBeVisible();
-  const copy = screen.getByRole('button', { name: 'Copy request for admin' });
-  expect(copy).toHaveClass('MuiButton-outlined');
+  const copy = screen.getByRole("button", { name: "Copy request for admin" });
+  expect(copy).toHaveClass("MuiButton-outlined");
   fireEvent.click(copy);
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^Please give me reviewer access to Skills reviews: https?:\/\//)));
-  expect(await screen.findByText('Copied the request for an admin.')).toBeVisible();
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^Please give me reviewer access to Skills reviews: https?:\/\//,
+      ),
+    ),
+  );
+  expect(
+    await screen.findByText("Copied the request for an admin."),
+  ).toBeVisible();
 });

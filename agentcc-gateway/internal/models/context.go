@@ -138,6 +138,13 @@ type RequestContext struct {
 	// Guardrail results — populated by the guardrails plugin with triggered checks.
 	GuardrailResults []GuardrailResult
 
+	// GuardrailSnapshot holds the org guardrail snapshots (config, org checks
+	// and key policies, under one revision per org) this request uses. The
+	// guardrails plugin sets it on first use so every stage of the request
+	// sees the same revision, even if a config reload publishes a newer one
+	// meanwhile.
+	GuardrailSnapshot any `json:"-"`
+
 	// Multimodal request/response pairs — only one pair is set per request.
 	EmbeddingRequest  *EmbeddingRequest
 	EmbeddingResponse *EmbeddingResponse
@@ -156,6 +163,15 @@ type RequestContext struct {
 	OCRResponse       *OCRResponse
 	DecisionRequest   *DecisionRequest
 	DecisionResponse  *DecisionResponse
+
+	// EmbeddingServedModel is the exact model the embedding adapter sent
+	// upstream, which can differ from EmbeddingRequest.Model (Cohere's drops a
+	// "provider/" prefix). Set by the handler when the call succeeds; "" when
+	// not recorded. It labels a stated-free target only, never prices one.
+	EmbeddingServedModel string
+	// EmbeddingPriceTable qualifies the wire model for provenance only. It
+	// does not change the price table used to charge the requested alias.
+	EmbeddingPriceTable string
 
 	// Per-org model map: model name → provider ID override.
 	OrgModelMap map[string]string
@@ -278,6 +294,8 @@ func (rc *RequestContext) Release() {
 	rc.ServedPriceTable = nil
 	rc.EmbeddingRequest = nil
 	rc.EmbeddingResponse = nil
+	rc.EmbeddingServedModel = ""
+	rc.EmbeddingPriceTable = ""
 	rc.ImageRequest = nil
 	rc.ImageResponse = nil
 	rc.SpeechRequest = nil
@@ -301,6 +319,7 @@ func (rc *RequestContext) Release() {
 	rc.FallbackUnbound = false
 	rc.RefusedFallbackProvider = ""
 	rc.GuardrailResults = rc.GuardrailResults[:0]
+	rc.GuardrailSnapshot = nil
 	rc.RequestHeaders = nil
 	rc.TranslationDrops = nil
 	rc.ChatRoute = ""
