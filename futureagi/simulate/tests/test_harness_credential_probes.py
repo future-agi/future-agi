@@ -807,6 +807,75 @@ def test_a_scope_limited_key_is_not_reported_as_rejected(
     assert f"lacks permission for this check (HTTP {status})" in result.message
 
 
+OPENAI_WRONG_KEY = {"error": {"message": "Incorrect API key provided."}}
+OFFICIAL_HOSTS = {
+    "api.openai.com": "162.159.140.245",
+    "api.openai.com.example.com": "93.184.215.14",
+    "gateway.example.com": "93.184.215.14",
+}
+
+
+@pytest.fixture
+def official_dns():
+    def resolve(host, *_args, **_kwargs):
+        if host not in OFFICIAL_HOSTS:
+            raise socket.gaierror(socket.EAI_NONAME, "no such host")
+        address = OFFICIAL_HOSTS[host]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+
+    with patch("agentcc.services.url_safety.socket.getaddrinfo", resolve):
+        yield
+
+
+@pytest.mark.usefixtures("official_dns")
+@pytest.mark.parametrize(
+    "base", ["https://api.openai.com/v1", "https://api.openai.com/v1/"]
+)
+@pytest.mark.parametrize(
+    ("body", "ok"), [(OPENAI_NO_MODEL_READ, True), (OPENAI_WRONG_KEY, False)]
+)
+def test_the_official_openai_base_set_explicitly_is_checked_as_when_unset(
+    base, body, ok
+):
+    refusal = Mock(status_code=401, content=jsonlib.dumps(body).encode())
+    with (
+        patch(
+            "simulate.services.harness_credential_probes.requests.request",
+            return_value=refusal,
+        ) as direct,
+        patch(FETCH) as fetch,
+    ):
+        result = probe("openai", {"OPENAI_API_KEY": "k", "OPENAI_BASE_URL": base})
+
+    # Sent to the provider's own address the way an unset base is, so a
+    # scope-only refusal keeps the body that says so.
+    fetch.assert_not_called()
+    assert direct.call_args.args[:2] == ("GET", "https://api.openai.com/v1/models")
+    assert (result.ok, result.rejected) == (ok, not ok)
+    if ok:
+        assert "lacks permission for this check (HTTP 401)" in result.message
+
+
+@pytest.mark.usefixtures("official_dns")
+@pytest.mark.parametrize(
+    "base",
+    [
+        "https://gateway.example.com/v1",
+        "https://api.openai.com.example.com/v1",
+        "https://api.openai.com/v2",
+    ],
+)
+def test_any_other_openai_base_is_still_sent_to_its_checked_address(base):
+    with (
+        patch("simulate.services.harness_credential_probes.requests.request") as direct,
+        patch(FETCH, return_value=Mock(status_code=200)) as fetch,
+    ):
+        probe("openai", {"OPENAI_API_KEY": "k", "OPENAI_BASE_URL": base})
+
+    direct.assert_not_called()
+    fetch.assert_called_once()
+
+
 @pytest.mark.parametrize(
     ("provider", "alias", "body"),
     [

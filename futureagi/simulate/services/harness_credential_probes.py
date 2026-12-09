@@ -635,6 +635,18 @@ def _key_refused(spec: ProviderProbe, response: Any, *, fallback: bool = False) 
     )
 
 
+def _builds_unset_url(spec: ProviderProbe, values: Mapping[str, str], url: str) -> bool:
+    """Whether ``url``, built under a configured base, is the very URL the probe builds
+    with no base set: the provider's own address."""
+    unset = {
+        name: value for name, value in values.items() if name not in spec.base_aliases
+    }
+    try:
+        return spec.build(unset).url == url
+    except (KeyError, ValueError):
+        return False
+
+
 def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     """Exercise one provider's credentials. Callers pass only providers that ``applies``."""
     spec = PROVIDER_PROBES[provider]
@@ -671,12 +683,17 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             reason_code=reason_code,
         )
 
+    sent_base = base_name
     try:
         request = spec.build(values)
+        if base_name and _builds_unset_url(spec, values, request.url):
+            # The provider's own address, as an unset base builds it: sent the same
+            # way, so the provider's answer reads the same.
+            sent_base = ""
         response = _request(
             request.method,
             request.url,
-            base_name=base_name,
+            base_name=sent_base,
             own_server=spec.own_server,
             headers=dict(request.headers),
             json={} if request.method == "POST" else None,
@@ -724,7 +741,7 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     fallback_failed: str | None = None
     first_status = response.status_code
     if (
-        base_name
+        sent_base
         and spec.compatible_fallback is not None
         and response.status_code >= 400
         and not _key_refused(spec, response)
