@@ -478,7 +478,8 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                 int(self.observed.deadline.remaining_ms()),
             )
             for row in rows:
-                index = by_value.get(row.get("sv_value"))
+                value = row.get("sv_value")
+                index = by_value.get(value) if isinstance(value, str) else None
                 if index is None:
                     continue
                 key = recordings.trace_evidence_key(
