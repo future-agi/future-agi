@@ -407,11 +407,15 @@ def readable_file(path: str, rules: ActorRules) -> bool:
     harness's own files."""
     name = path.strip().lstrip("/")
     hidden = rules.get("not_knowledge") or {}
+    roles_file = str(
+        {**KNOWLEDGE_ROLE_KEYS, **(rules.get("knowledge_roles") or {})}["file"]
+    )
     return (
         bool(name)
         and ".." not in name.split("/")
-        # The roles file is harness metadata: it names the evaluator-only files.
-        and name != KNOWLEDGE_ROLES
+        # The roles file is harness metadata: it names the evaluator-only files, under
+        # the default name and under any name the release sealed.
+        and name not in {KNOWLEDGE_ROLES, roles_file}
         and (
             name.rsplit("/", 1)[-1]
             not in (rules.get("evaluator_only") or {}).get("files", [])
