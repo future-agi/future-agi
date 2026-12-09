@@ -10,7 +10,7 @@ import { POLL } from '../../lib/state-probe';
 //   queued long enough for this flow to see it, and Standalone covers queued):
 //   futureagi/simulate/tests/test_public_benchmarks.py
 //   and frontend/src/sections/simulate/environments/benchmarks/__tests__/ImportBenchmarkFlow.test.jsx.
-// - Sealing a matched release on Distributed: SIM-E2E-069 in public-benchmark-lock.spec.ts.
+// - Sealing a matched release on Distributed: SIM-E2E-097 in public-benchmark-lock.spec.ts.
 // - Locked benchmark workspace chrome, official score card, and upstream update
 //   banner: frontend/src/sections/simulate/environments/benchmarks/__tests__/BenchmarkWorkspaceAndRun.test.jsx.
 //

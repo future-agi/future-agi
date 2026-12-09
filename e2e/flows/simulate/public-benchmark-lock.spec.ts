@@ -47,11 +47,11 @@ interface ImportDetail {
 test.skip(STANDALONE, 'Benchmark jobs require the simulation runner and mock sandbox');
 
 test(
-  'SIM-E2E-069: an author checks parity for a public benchmark subset and locks the matched release',
+  'SIM-E2E-097: an author checks parity for a public benchmark subset and locks the matched release',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-069', area: 'simulate',
+      id: 'SIM-E2E-097', area: 'simulate',
       userGoal: 'Import two tasks from a public benchmark, verify the reference outcomes, and open their locked environment',
       steps: [
         'Select BFCL v3 · Simple and choose two named tasks, including the known failure',
