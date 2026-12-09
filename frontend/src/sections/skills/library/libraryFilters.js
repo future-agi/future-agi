@@ -5,13 +5,14 @@ import {
 } from "src/sections/skills/constants";
 
 /**
- * The Skills library's filters, as the shared Filter panel, the Show select,
- * the agent picker and the chips row see them. The URL is the source of
- * truth: every control and every chip is computed from the same params with
- * readFilters, so the chips always equal what was sent. The search box
- * (`search`), sort and paging are not filters. Neither the search box text
- * nor the file-text phrase goes in the URL; the view keeps them in memory
- * and passes them in.
+ * Pure functions behind the library toolbar. Every filter lives in the page's
+ * query string; readFilters validates it into a filters object, and the list
+ * request, the Show value, the panel rows and the chips are all computed from
+ * that one object, so no chip can name a filter the request leaves out.
+ * Sorting, paging and the search box text belong to the view, not to this
+ * file. Neither the search box text nor the file-text phrase goes in the URL;
+ * the view keeps them in memory and passes them in, the phrase to the
+ * functions that take `content`.
  */
 
 // File-text search sends the phrase only in the JSON body of the library
@@ -20,181 +21,230 @@ import {
 export const contentSearchEnabled = () =>
   import.meta.env.VITE_SKILL_CONTENT_SEARCH === "on";
 
-const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+const PRODUCTION = "production";
+// Panel field ids and chip columns for frontmatter keys start with this.
+const FM_PREFIX = "fm:";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CONTROL_CHARACTER = /\p{Cc}/u;
+const LOAD_DAYS = /^[0-9]{1,2}$/;
 
-// Mirrors limits.clean_content_query: no control characters anywhere, then
-// 3–128 characters (code points, as Python counts them) once trimmed.
+// A term's length as the server measures it: trimmed, in code points.
+export const termSize = (term) => Array.from(term.trim()).length;
+
+// Same rule as the server's clean_content_query: a Cc character anywhere
+// fails, then the trimmed length must fall within the content-query limits.
 export const validContentSearch = (text) => {
-  if (/\p{Cc}/u.test(text)) return false;
-  const size = Array.from(text.trim()).length;
-  return size >= LIMITS.MIN_CONTENT_QUERY && size <= LIMITS.MAX_CONTENT_QUERY;
+  if (typeof text !== "string" || CONTROL_CHARACTER.test(text)) return false;
+  const size = termSize(text);
+  return LIMITS.MIN_CONTENT_QUERY <= size && size <= LIMITS.MAX_CONTENT_QUERY;
 };
 
+const inLoadWindow = (count) => count >= 1 && count <= LIMITS.MAX_NO_LOAD_DAYS;
+
+// One or two digits, inside the server's no_runtime_load_days range.
 export const validLoadDays = (days) =>
-  /^\d{1,2}$/.test(days) &&
-  Number(days) >= 1 &&
-  Number(days) <= LIMITS.MAX_NO_LOAD_DAYS;
+  LOAD_DAYS.test(String(days ?? "")) && inLoadWindow(Number(days));
 
 export const validAgentId = (id) => UUID.test(id || "");
 
-// An agent whose name is not known yet reads as a short id, never a blank.
+// Until the picker knows the agent's name, the first 8 characters of its id
+// stand in for it.
 export const agentLabel = (id, name) => name || `Agent ${id.slice(0, 8)}`;
 
+// The server's frontmatter_key field: a RegexField with a max_length.
 export const validFrontmatterKey = (key) =>
-  Boolean(key) &&
+  typeof key === "string" &&
   key.length <= LIMITS.MAX_FRONTMATTER_KEY &&
   FRONTMATTER_KEY_PATTERN.test(key);
 
-// The params a Show option sets; choosing one clears the others.
+const validFrontmatterValue = (value) =>
+  value.length > 0 && value.length <= LIMITS.MAX_FRONTMATTER_VALUE;
+
+// A URL change that removes every named param.
+const nullParams = (names) =>
+  Object.fromEntries(names.map((name) => [name, null]));
+
+// Query params a Show entry may write. presetParams nulls whichever of these
+// the picked entry does not set.
 export const PRESET_PARAMS = [
   "label",
   "latest_test_failed",
   "regressed_after_last_label_move",
   "no_runtime_load_days",
 ];
-// The params the Filter panel owns. Its "Clear all" removes only these.
-export const PANEL_PARAMS = [
-  "tag",
-  ...PRESET_PARAMS,
+// The frontmatter triple; a request carries at most one.
+const FRONTMATTER_FILTER_PARAMS = [
   "frontmatter_key",
   "frontmatter_op",
   "frontmatter_value",
 ];
-// Every filter param. The chips row's "Clear" removes all of them.
+// Every param rowsToParams sets or nulls. A panel change, the panel's own
+// clear included, never reaches the agent param or the search box.
+export const PANEL_PARAMS = [
+  "tag",
+  ...PRESET_PARAMS,
+  ...FRONTMATTER_FILTER_PARAMS,
+];
+// PANEL_PARAMS plus the agent picker's param: what clearedFilterParams nulls.
 export const FILTER_PARAMS = [...PANEL_PARAMS, "used_by_agent_id"];
 
-// The frontmatter keys the panel offers until the API can list the keys in
-// use: the owner, then the portable keys.
+// Display names by field id, shared by panel fields and chips.
+const NAMES = {
+  tag: "Tag",
+  label: "Label",
+  latest_test: "Latest test",
+  last_production_change: "Last production change",
+  not_loaded_days: "Fetched, not loaded (days)",
+  used_by_agent_id: "Used by",
+  content_search: "File text",
+};
+
+// Words for enum values by field id, in FilterChips' fieldLabelMap shape.
+// filterFields builds the enum options from the same map.
+export const CHIP_VALUE_LABELS = {
+  latest_test: { failed: "Failed" },
+  last_production_change: { worse: "Made it worse" },
+};
+
+const portableKey = (key, label) => ({ key, label, chip: label });
+
+// Built-in frontmatter fields: metadata.owner, then the portable SKILL.md
+// keys. `chip` is the shorter name a chip uses. No endpoint lists the keys
+// skills actually use, hence a fixed list.
 export const FRONTMATTER_FIELDS = [
   { key: "metadata.owner", label: "Owner (metadata.owner)", chip: "Owner" },
-  { key: "license", label: "License", chip: "License" },
-  { key: "compatibility", label: "Compatibility", chip: "Compatibility" },
-  { key: "allowed-tools", label: "Allowed tools", chip: "Allowed tools" },
+  portableKey("license", "License"),
+  portableKey("compatibility", "Compatibility"),
+  portableKey("allowed-tools", "Allowed tools"),
 ];
-const FM_PREFIX = "fm:";
+const FRONTMATTER_CHIP_NAMES = new Map(
+  FRONTMATTER_FIELDS.map((field) => [field.key, field.chip]),
+);
+const frontmatterName = (key) =>
+  FRONTMATTER_CHIP_NAMES.get(key) ?? `Frontmatter: ${key}`;
 
-// The panel's text operators (the Tracing set) and the API's frontmatter_op.
-// "is null" means the key is missing, so "Owner is null" reads as no owner.
-const TEXT_OPERATORS = [
-  "in",
-  "not_in",
-  "contains",
-  "not_contains",
-  "starts_with",
-  "ends_with",
-  "is_null",
-  "is_not_null",
+// [panel operator, frontmatter_op] pairs, in the order TraceFilterPanel lists
+// its string operators. The presence pairs cross on purpose: the panel's
+// "is null" asks for skills without the key, which the API calls is_not_set.
+const OPERATORS = [
+  ["in", "equals"],
+  ["not_in", "not_equals"],
+  ["contains", "contains"],
+  ["not_contains", "not_contains"],
+  ["starts_with", "starts_with"],
+  ["ends_with", "ends_with"],
+  ["is_null", "is_not_set"],
+  ["is_not_null", "is_set"],
 ];
-const PANEL_TO_API_OP = {
-  in: "equals",
-  equals: "equals",
-  not_in: "not_equals",
-  not_equals: "not_equals",
-  contains: "contains",
-  not_contains: "not_contains",
-  starts_with: "starts_with",
-  ends_with: "ends_with",
-  is_not_null: "is_set",
-  is_null: "is_not_set",
-};
-const API_TO_PANEL_OP = {
-  equals: "in",
-  not_equals: "not_in",
-  contains: "contains",
-  not_contains: "not_contains",
-  starts_with: "starts_with",
-  ends_with: "ends_with",
-  is_set: "is_not_null",
-  is_not_set: "is_null",
-};
-const PRESENCE_OPS = ["is_set", "is_not_set"];
+const TEXT_OPERATORS = OPERATORS.map(([panel]) => panel);
+// Panel operator to frontmatter_op. A string row can also come back as plain
+// equals or not_equals once the panel normalises it, so those map too. Maps,
+// not objects, so a name like "toString" never matches.
+const API_OP = new Map([
+  ...OPERATORS,
+  ["equals", "equals"],
+  ["not_equals", "not_equals"],
+]);
+// frontmatter_op to the panel operator a row and a chip show.
+const PANEL_OP = new Map(OPERATORS.map(([panel, api]) => [api, panel]));
+const PRESENCE_OPS = new Set(["is_set", "is_not_set"]);
 
-const frontmatterChipName = (key) =>
-  FRONTMATTER_FIELDS.find((field) => field.key === key)?.chip ||
-  `Frontmatter: ${key}`;
-
-function readFrontmatter(params) {
-  const key = params.get("frontmatter_key") || "";
+// The URL's frontmatter triple as { key, op, value }, with no value for a
+// presence op. Null for a key the server would refuse or a value-taking op
+// with no usable value. An op outside PANEL_OP falls back to equals, the
+// server's own default.
+function frontmatterFrom(params) {
+  const key = params.get("frontmatter_key") ?? "";
   if (!validFrontmatterKey(key)) return null;
-  const requested = params.get("frontmatter_op");
-  const op = API_TO_PANEL_OP[requested] ? requested : "equals";
-  if (PRESENCE_OPS.includes(op)) return { key, op };
-  const value = (params.get("frontmatter_value") || "").trim();
-  if (!value || value.length > LIMITS.MAX_FRONTMATTER_VALUE) return null;
-  return { key, op, value };
+  const asked = params.get("frontmatter_op");
+  const op = PANEL_OP.has(asked) ? asked : "equals";
+  if (PRESENCE_OPS.has(op)) return { key, op };
+  const value = (params.get("frontmatter_value") ?? "").trim();
+  return validFrontmatterValue(value) ? { key, op, value } : null;
 }
 
 /**
- * The filters a URL asks for, keeping only what the API accepts, so a
- * half-typed or stale param is neither sent nor shown. Load-based filters
- * need recorded loads, so they apply only while skill traces are on. The
- * regression check always runs against production: an old link without a
- * label gets label=production, and a link with another label drops the
- * check.
+ * Validates the query string into the filters object the rest of this file
+ * works from. A value the server would refuse comes back empty, so it is
+ * neither requested nor shown as a chip. Without skill traces the day count
+ * and the regression flag are ignored. With them, a regression flag next to
+ * no label gains label=production; next to any other label it is ignored.
  */
 export function readFilters(params, { traces = false } = {}) {
-  const get = (key) => (params.get(key) || "").trim();
-  const requestedLabel = get("label");
-  const regressed =
-    traces &&
-    get("regressed_after_last_label_move") === "true" &&
-    (!requestedLabel || requestedLabel === "production");
-  const days = get("no_runtime_load_days");
-  const agentId = get("used_by_agent_id");
-  return {
-    tag: get("tag"),
-    label: regressed ? "production" : requestedLabel,
-    frontmatter: readFrontmatter(params),
-    latestTestFailed: get("latest_test_failed") === "true",
-    regressed,
-    noRuntimeLoadDays: traces && validLoadDays(days) ? Number(days) : null,
-    agentId: validAgentId(agentId) ? agentId : "",
+  const read = (name) => (params.get(name) ?? "").trim();
+  const filters = {
+    tag: read("tag"),
+    label: read("label"),
+    frontmatter: frontmatterFrom(params),
+    latestTestFailed: read("latest_test_failed") === "true",
+    regressed: false,
+    noRuntimeLoadDays: null,
+    agentId: "",
   };
+  const agentId = read("used_by_agent_id");
+  if (validAgentId(agentId)) filters.agentId = agentId;
+  if (!traces) return filters;
+  const days = read("no_runtime_load_days");
+  if (validLoadDays(days)) filters.noRuntimeLoadDays = Number(days);
+  if (
+    read("regressed_after_last_label_move") === "true" &&
+    (filters.label === "" || filters.label === PRODUCTION)
+  ) {
+    filters.regressed = true;
+    filters.label = PRODUCTION;
+  }
+  return filters;
 }
 
+const FILTER_KEYS = [
+  "tag",
+  "label",
+  "frontmatter",
+  "latestTestFailed",
+  "regressed",
+  "noRuntimeLoadDays",
+  "agentId",
+];
+
+// Whether any field of the filters object is set.
 export const hasFilters = (filters) =>
-  Boolean(
-    filters.tag ||
-      filters.label ||
-      filters.frontmatter ||
-      filters.latestTestFailed ||
-      filters.regressed ||
-      filters.noRuntimeLoadDays ||
-      filters.agentId,
-  );
+  FILTER_KEYS.some((name) => Boolean(filters[name]));
 
 /**
- * The filter part of the list request (useSkillsList params). The file-text
- * phrase is sent only when the build allows it and it is valid.
+ * useSkillsList arguments for the filters. tag and label are always present,
+ * possibly empty; every other key is added only when its filter is set, since
+ * the server rejects an empty evidence param. contentSearch needs both the
+ * build flag and a phrase that validContentSearch accepts.
  */
 export function filterRequest(filters, content = "") {
+  const request = { tag: filters.tag, label: filters.label };
   const { frontmatter } = filters;
-  return {
-    tag: filters.tag,
-    label: filters.label,
-    ...(frontmatter
-      ? {
-          frontmatterKey: frontmatter.key,
-          frontmatterOp: frontmatter.op,
-          ...(frontmatter.value ? { frontmatterValue: frontmatter.value } : {}),
-        }
-      : {}),
-    ...(contentSearchEnabled() && validContentSearch(content)
-      ? { contentSearch: content.trim() }
-      : {}),
-    ...(filters.latestTestFailed ? { latestTestFailed: true } : {}),
-    ...(filters.noRuntimeLoadDays
-      ? { noRuntimeLoadDays: filters.noRuntimeLoadDays }
-      : {}),
-    ...(filters.regressed ? { regressedAfterLastLabelMove: true } : {}),
-    ...(filters.agentId ? { usedByAgentId: filters.agentId } : {}),
-  };
+  if (frontmatter) {
+    request.frontmatterKey = frontmatter.key;
+    request.frontmatterOp = frontmatter.op;
+    if (!PRESENCE_OPS.has(frontmatter.op))
+      request.frontmatterValue = frontmatter.value;
+  }
+  if (contentSearchEnabled() && validContentSearch(content))
+    request.contentSearch = content.trim();
+  if (filters.latestTestFailed) request.latestTestFailed = true;
+  if (filters.noRuntimeLoadDays)
+    request.noRuntimeLoadDays = filters.noRuntimeLoadDays;
+  if (filters.regressed) request.regressedAfterLastLabelMove = true;
+  if (filters.agentId) request.usedByAgentId = filters.agentId;
+  return request;
 }
 
-// Show options. A preset's own params are its link; there is no ?show=.
+// Show menu entries. The URL names an entry only through the params it writes
+// (showValue matches them back), so there is no show param of its own.
+// Entries with `traces: true` are hidden unless skill traces are on.
 export const SHOW_PRESETS = [
   { value: "all", label: "All skills", params: {} },
-  { value: "production", label: "In production", params: { label: "production" } },
+  {
+    value: "production",
+    label: "In production",
+    params: { label: PRODUCTION },
+  },
   {
     value: "latest_failed",
     label: "Latest test failed",
@@ -203,7 +253,7 @@ export const SHOW_PRESETS = [
   {
     value: "worse",
     label: "Worse since the last production change",
-    params: { regressed_after_last_label_move: "true", label: "production" },
+    params: { label: PRODUCTION, regressed_after_last_label_move: "true" },
     traces: true,
   },
   {
@@ -217,316 +267,310 @@ export const SHOW_PRESETS = [
 export const CUSTOM_SHOW = { value: "custom", label: "Custom" };
 
 export const showPresets = (traces) =>
-  SHOW_PRESETS.filter((preset) => !preset.traces || traces);
+  SHOW_PRESETS.filter((preset) => traces || !preset.traces);
 
-const presetOwned = (filters) =>
-  [
-    filters.label,
-    filters.latestTestFailed,
-    filters.regressed,
-    filters.noRuntimeLoadDays ?? 0,
-  ].join("|");
-
-/**
- * The Show option whose params exactly match the preset-owned filters, or
- * "custom" when they match none (staging, 14 days, two presets at once).
- */
-export function showValue(filters, { traces = false } = {}) {
-  const owned = presetOwned(filters);
-  const match = showPresets(traces).find(
-    (preset) =>
-      presetOwned(
-        readFilters(new URLSearchParams(preset.params), { traces: true }),
-      ) === owned,
-  );
-  return match ? match.value : CUSTOM_SHOW.value;
-}
-
-// URL changes for a Show option: its params, with the other preset-owned
-// params cleared. Tag, frontmatter, agent and the file phrase stay.
+// The URL change for picking a Show entry: every PRESET_PARAMS key, set to the
+// entry's value or null. Nothing outside PRESET_PARAMS is in the result, so
+// the view leaves those params alone. An unknown entry changes nothing.
 export function presetParams(value) {
   const preset = SHOW_PRESETS.find((item) => item.value === value);
-  if (!preset) return {};
-  return {
-    ...Object.fromEntries(PRESET_PARAMS.map((key) => [key, null])),
-    ...preset.params,
-  };
+  return preset ? { ...nullParams(PRESET_PARAMS), ...preset.params } : {};
 }
 
-const textField = (id, label) => ({
-  id,
+// The filters' PRESET_PARAMS values in presetParams' format, for comparison.
+const presetOwnedParams = (filters) => ({
+  label: filters.label || null,
+  latest_test_failed: filters.latestTestFailed ? "true" : null,
+  regressed_after_last_label_move: filters.regressed ? "true" : null,
+  no_runtime_load_days: filters.noRuntimeLoadDays
+    ? String(filters.noRuntimeLoadDays)
+    : null,
+});
+
+// The first visible Show entry whose presetParams equal the filters' own, key
+// by key. CUSTOM_SHOW when none does, as with label=staging, a 14-day count or
+// two entries' params together.
+export function showValue(filters, { traces = false } = {}) {
+  const owned = presetOwnedParams(filters);
+  const match = showPresets(traces).find((preset) => {
+    const wanted = presetParams(preset.value);
+    return PRESET_PARAMS.every((name) => wanted[name] === owned[name]);
+  });
+  return match?.value ?? CUSTOM_SHOW.value;
+}
+
+const frontmatterField = (key, label) => ({
+  id: `${FM_PREFIX}${key}`,
   label,
   type: "text",
   multiple: false,
   operators: TEXT_OPERATORS,
 });
+const choiceField = (id, options) => ({
+  id,
+  label: NAMES[id],
+  type: "enum",
+  options,
+  operators: ["equals"],
+});
+const wordOptions = (words) =>
+  Object.entries(words).map(([value, label]) => ({ value, label }));
 
 /**
- * The Filter panel's fields. The panel only offers a fixed list, so the
- * frontmatter keys are built in; a valid key from the URL outside that list
- * gets its own field, as does a label outside production and staging.
+ * Field schema for FilterButton. The URL's own frontmatter key and label are
+ * passed in so that a link made elsewhere still has a row to show them in: a
+ * valid key missing from FRONTMATTER_FIELDS becomes an extra text field, and
+ * a label missing from SYSTEM_LABELS becomes an extra option. The two
+ * load-based fields are appended only with skill traces.
  */
-export function filterFields({ traces = false, frontmatterKey = "", label = "" } = {}) {
-  const labels =
-    label && !SYSTEM_LABELS.includes(label)
-      ? [...SYSTEM_LABELS, label]
-      : SYSTEM_LABELS;
-  const extraKey =
+export function filterFields({
+  traces = false,
+  frontmatterKey = "",
+  label = "",
+} = {}) {
+  const labels = [...SYSTEM_LABELS];
+  if (label && !labels.includes(label)) labels.push(label);
+  const keyFields = FRONTMATTER_FIELDS.map((field) =>
+    frontmatterField(field.key, field.label),
+  );
+  if (
     validFrontmatterKey(frontmatterKey) &&
-    !FRONTMATTER_FIELDS.some((field) => field.key === frontmatterKey)
-      ? frontmatterKey
-      : null;
-  return [
+    !FRONTMATTER_CHIP_NAMES.has(frontmatterKey)
+  )
+    keyFields.push(
+      frontmatterField(frontmatterKey, frontmatterName(frontmatterKey)),
+    );
+  const fields = [
     {
       id: "tag",
-      label: "Tag",
+      label: NAMES.tag,
       type: "text",
       multiple: false,
       operators: ["in"],
     },
-    {
-      id: "label",
-      label: "Label",
-      type: "enum",
-      options: labels.map((value) => ({ value, label: value })),
-      operators: ["equals"],
-    },
-    ...FRONTMATTER_FIELDS.map((field) =>
-      textField(`${FM_PREFIX}${field.key}`, field.label),
+    choiceField("label", labels.map((value) => ({ value, label: value }))),
+    ...keyFields,
+    choiceField("latest_test", wordOptions(CHIP_VALUE_LABELS.latest_test)),
+  ];
+  if (!traces) return fields;
+  return [
+    ...fields,
+    choiceField(
+      "last_production_change",
+      wordOptions(CHIP_VALUE_LABELS.last_production_change),
     ),
-    ...(extraKey
-      ? [textField(`${FM_PREFIX}${extraKey}`, `Frontmatter: ${extraKey}`)]
-      : []),
     {
-      id: "latest_test",
-      label: "Latest test",
-      type: "enum",
-      options: [{ value: "failed", label: "Failed" }],
+      id: "not_loaded_days",
+      label: NAMES.not_loaded_days,
+      type: "number",
       operators: ["equals"],
     },
-    ...(traces
-      ? [
-          {
-            id: "last_production_change",
-            label: "Last production change",
-            type: "enum",
-            options: [{ value: "worse", label: "Made it worse" }],
-            operators: ["equals"],
-          },
-          {
-            id: "not_loaded_days",
-            label: "Fetched, not loaded (days)",
-            type: "number",
-            operators: ["equals"],
-          },
-        ]
-      : []),
   ];
 }
 
 /**
- * Panel rows for the filters. Text rows carry their value as a string, which
- * the panel's free-text box shows as is. While the regression row is there
- * it stands in for the production label, so there is no Label row.
+ * One entry per set filter, in row and chip order: tag, label, frontmatter,
+ * latest test, regression, days. `kind` picks the row type; only text entries
+ * carry an operator of their own. The label entry is skipped while
+ * `regressed` is set: that label is always production, which the regression
+ * entry already implies.
  */
-export function filtersToRows(filters) {
-  const rows = [];
-  if (filters.tag)
-    rows.push({
-      field: "tag",
-      fieldType: "string",
-      operator: "in",
-      value: filters.tag,
-    });
+function activeEntries(filters) {
+  const entries = [];
+  const add = (key, field, kind, value, more = {}) =>
+    entries.push({ key, field, kind, value, name: NAMES[field], ...more });
+  if (filters.tag) add("tag", "tag", "text", filters.tag, { operator: "in" });
   if (filters.label && !filters.regressed)
-    rows.push({
-      field: "label",
-      fieldType: "categorical",
-      operator: "equals",
-      value: [filters.label],
-    });
+    add("label", "label", "choice", filters.label);
   if (filters.frontmatter) {
-    const { key, op, value } = filters.frontmatter;
-    rows.push({
-      field: `${FM_PREFIX}${key}`,
-      fieldType: "string",
-      operator: API_TO_PANEL_OP[op],
-      value: value ?? "",
+    const { key, op, value = "" } = filters.frontmatter;
+    add("frontmatter", `${FM_PREFIX}${key}`, "text", value, {
+      name: frontmatterName(key),
+      operator: PANEL_OP.get(op),
     });
   }
   if (filters.latestTestFailed)
-    rows.push({
-      field: "latest_test",
-      fieldType: "categorical",
-      operator: "equals",
-      value: ["failed"],
-    });
+    add("latest_test", "latest_test", "choice", "failed");
   if (filters.regressed)
-    rows.push({
-      field: "last_production_change",
-      fieldType: "categorical",
-      operator: "equals",
-      value: ["worse"],
-    });
+    add("regressed", "last_production_change", "choice", "worse");
   if (filters.noRuntimeLoadDays)
-    rows.push({
-      field: "not_loaded_days",
-      fieldType: "number",
-      operator: "equals",
-      value: String(filters.noRuntimeLoadDays),
-    });
-  return rows;
+    add("days", "not_loaded_days", "number", String(filters.noRuntimeLoadDays));
+  return entries;
 }
 
-// A row's value may be a string or a list; the API takes one value.
-const firstValue = (value) =>
-  String((Array.isArray(value) ? value[0] : value) ?? "").trim();
+const ROW_TYPE = { text: "string", choice: "categorical", number: "number" };
 
-/**
- * URL changes for the panel's rows (null when the panel is cleared). Every
- * panel-owned param is set or removed in one change. The API takes one
- * frontmatter key, operator and value, so the last frontmatter row wins and
- * earlier ones are not sent. A "Last production change" row always sends
- * label=production; picking any other Label removes that row instead.
- */
-export function rowsToParams(rows, { traces = false } = {}) {
-  const next = Object.fromEntries(PANEL_PARAMS.map((key) => [key, null]));
-  let worse = false;
-  let frontmatter = null;
-  (rows || []).forEach((row) => {
-    const field = row?.field || "";
-    const value = firstValue(row?.value);
-    if (field.startsWith(FM_PREFIX)) {
-      frontmatter = {
-        key: field.slice(FM_PREFIX.length),
-        op: PANEL_TO_API_OP[row.operator],
-        value,
-      };
-      return;
-    }
-    if (field === "tag" && value) next.tag = value;
-    if (field === "label" && value) next.label = value;
-    if (field === "latest_test" && value === "failed")
-      next.latest_test_failed = "true";
-    if (field === "last_production_change" && traces && value === "worse")
-      worse = true;
-    if (field === "not_loaded_days" && traces && validLoadDays(value))
-      next.no_runtime_load_days = String(Number(value));
-  });
-  if (worse && (!next.label || next.label === "production")) {
-    next.regressed_after_last_label_move = "true";
-    next.label = "production";
-  }
-  if (
-    frontmatter?.op &&
-    validFrontmatterKey(frontmatter.key) &&
-    (PRESENCE_OPS.includes(frontmatter.op) ||
-      (frontmatter.value &&
-        frontmatter.value.length <= LIMITS.MAX_FRONTMATTER_VALUE))
-  ) {
-    next.frontmatter_key = frontmatter.key;
-    next.frontmatter_op = frontmatter.op;
-    if (!PRESENCE_OPS.includes(frontmatter.op))
-      next.frontmatter_value = frontmatter.value;
-  }
-  return next;
+// activeEntries as FilterButton `value` rows. A text value stays a plain
+// string for the panel's free-text box; an enum value becomes a one-item list.
+export function filtersToRows(filters) {
+  return activeEntries(filters).map((entry) => ({
+    field: entry.field,
+    fieldType: ROW_TYPE[entry.kind],
+    operator: entry.operator ?? "equals",
+    value: entry.kind === "choice" ? [entry.value] : entry.value,
+  }));
 }
 
-// Chip values shown in words, in the Tracing chips' fieldLabelMap shape.
-export const CHIP_VALUE_LABELS = {
-  latest_test: { failed: "Failed" },
-  last_production_change: { worse: "Made it worse" },
+// A row's first value as a trimmed string, "" when there is none.
+const rowValue = (value) => {
+  const first = Array.isArray(value) ? value[0] : value;
+  return first == null ? "" : String(first).trim();
 };
 
+// The frontmatter triple for one panel row, or {} when the server would
+// refuse it: a bad key, an unknown operator, or a missing or oversized value.
+function frontmatterParams(row) {
+  if (!row?.op || !validFrontmatterKey(row.key)) return {};
+  const match = { frontmatter_key: row.key, frontmatter_op: row.op };
+  if (PRESENCE_OPS.has(row.op)) return match;
+  return validFrontmatterValue(row.value)
+    ? { ...match, frontmatter_value: row.value }
+    : {};
+}
+
 /**
- * FilterChips items, in the Tracing extraFilters shape, for what is sent:
- * the filters, then the agent, then the file phrase. `key` says what a chip
- * removes. The file chip's tooltip leaves the phrase out, because tooltips
- * render outside the chips row's ph-no-capture wrapper.
+ * The URL change for the panel's rows, `rows` being null after the panel's
+ * own clear. It starts from every PANEL_PARAMS key at null and fills in what
+ * the rows ask for. Only the last fm: row counts, since a request carries
+ * one frontmatter triple. A regression row writes its flag together with
+ * label=production, unless a Label row asks for another label; then the flag
+ * stays off.
+ */
+export function rowsToParams(rows, { traces = false } = {}) {
+  const next = nullParams(PANEL_PARAMS);
+  let worse = false;
+  let lastFrontmatter = null;
+  for (const row of rows ?? []) {
+    const field = typeof row?.field === "string" ? row.field : "";
+    const value = rowValue(row?.value);
+    if (field.startsWith(FM_PREFIX)) {
+      lastFrontmatter = {
+        key: field.slice(FM_PREFIX.length),
+        op: API_OP.get(row.operator),
+        value,
+      };
+      continue;
+    }
+    switch (field) {
+      case "tag":
+      case "label":
+        if (value) next[field] = value;
+        break;
+      case "latest_test":
+        if (value === "failed") next.latest_test_failed = "true";
+        break;
+      case "last_production_change":
+        if (traces && value === "worse") worse = true;
+        break;
+      case "not_loaded_days":
+        if (traces && validLoadDays(value))
+          next.no_runtime_load_days = String(Number(value));
+        break;
+      default:
+        break;
+    }
+  }
+  if (worse && (next.label === null || next.label === PRODUCTION)) {
+    next.label = PRODUCTION;
+    next.regressed_after_last_label_move = "true";
+  }
+  return { ...next, ...frontmatterParams(lastFrontmatter) };
+}
+
+const FILE_TEXT_TOOLTIP = "Searches each skill's latest published version.";
+
+const chipItem = ({ key, field, name, operator, value }, tooltip) => ({
+  key,
+  column_id: field,
+  display_name: name,
+  filter_config: {
+    filter_type: "text",
+    filter_op: operator,
+    // A presence match has no value to show.
+    filter_value: value === "" ? "" : [value],
+  },
+  ...(tooltip ? { tooltip } : {}),
+});
+
+/**
+ * extraFilters items for FilterChips: activeEntries, then the agent, then the
+ * file phrase. `key` is what the view passes to chipRemovalParams, and the
+ * view also checks it for "agent" and "content". The file chip's tooltip is
+ * fixed text: a MUI tooltip is portalled out of the ph-no-capture box that
+ * keeps the phrase away from PostHog.
  */
 export function filterChips(filters, { content = "" } = {}) {
-  const chips = [];
-  const add = (key, columnId, displayName, op, value, extra = {}) =>
-    chips.push({
-      key,
-      column_id: columnId,
-      display_name: displayName,
-      filter_config: { filter_type: "text", filter_op: op, filter_value: value },
-      ...extra,
-    });
-  if (filters.tag) add("tag", "tag", "Tag", "in", [filters.tag]);
-  if (filters.label && !filters.regressed)
-    add("label", "label", "Label", "in", [filters.label]);
-  if (filters.frontmatter) {
-    const { key, op, value } = filters.frontmatter;
-    add(
-      "frontmatter",
-      `${FM_PREFIX}${key}`,
-      frontmatterChipName(key),
-      API_TO_PANEL_OP[op],
-      PRESENCE_OPS.includes(op) ? "" : [value],
-    );
-  }
-  if (filters.latestTestFailed)
-    add("latest_test", "latest_test", "Latest test", "in", ["failed"]);
-  if (filters.regressed)
-    add(
-      "regressed",
-      "last_production_change",
-      "Last production change",
-      "in",
-      ["worse"],
-    );
-  if (filters.noRuntimeLoadDays)
-    add("days", "not_loaded_days", "Fetched, not loaded (days)", "in", [
-      String(filters.noRuntimeLoadDays),
-    ]);
+  const chips = activeEntries(filters).map((entry) =>
+    // FilterChips prints "in" with a single value as "=".
+    chipItem({ ...entry, operator: entry.operator ?? "in" }),
+  );
   if (filters.agentId)
-    add("agent", "used_by_agent_id", "Used by", "in", [filters.agentId]);
+    chips.push(
+      chipItem({
+        key: "agent",
+        field: "used_by_agent_id",
+        name: NAMES.used_by_agent_id,
+        operator: "in",
+        value: filters.agentId,
+      }),
+    );
   if (content)
-    add("content", "content_search", "File text", "contains", [content], {
-      tooltip: "Searches each skill's latest published version.",
-    });
+    chips.push(
+      chipItem(
+        {
+          key: "content",
+          field: "content_search",
+          name: NAMES.content_search,
+          operator: "contains",
+          value: content,
+        },
+        FILE_TEXT_TOOLTIP,
+      ),
+    );
   return chips;
 }
 
-// URL changes for removing one chip. A frontmatter chip clears all three of
-// its params; the regression chip also clears the production label it
-// stands in for. The file chip lives in memory, so it changes no param.
+// Params nulled per chip key. "regressed" takes label with it, or readFilters
+// would keep label=production as a filter of its own. "content" has no entry:
+// the phrase is view state, and the view clears it.
+const CHIP_PARAMS = new Map([
+  ["tag", ["tag"]],
+  ["label", ["label"]],
+  ["frontmatter", FRONTMATTER_FILTER_PARAMS],
+  ["latest_test", ["latest_test_failed"]],
+  ["regressed", ["regressed_after_last_label_move", "label"]],
+  ["days", ["no_runtime_load_days"]],
+  ["agent", ["used_by_agent_id"]],
+]);
+
 export function chipRemovalParams(key) {
-  switch (key) {
-    case "tag":
-      return { tag: null };
-    case "label":
-      return { label: null };
-    case "frontmatter":
-      return {
-        frontmatter_key: null,
-        frontmatter_op: null,
-        frontmatter_value: null,
-      };
-    case "latest_test":
-      return { latest_test_failed: null };
-    case "regressed":
-      return { regressed_after_last_label_move: null, label: null };
-    case "days":
-      return { no_runtime_load_days: null };
-    case "agent":
-      return { used_by_agent_id: null };
-    default:
-      return {};
-  }
+  return nullParams(CHIP_PARAMS.get(key) ?? []);
 }
 
-export const clearedFilterParams = () =>
-  Object.fromEntries(FILTER_PARAMS.map((key) => [key, null]));
+export const clearedFilterParams = () => nullParams(FILTER_PARAMS);
 
-// Below 3 characters the box offers a hint instead of the file search.
-export const termSize = (term) => Array.from(term.trim()).length;
+const RETRY_LINE = "Try a different search or clear the filters.";
+const FILE_SEARCH_LINE =
+  "File text search looks in each skill's latest published version.";
+// Empty-list copy per Show entry, for when nothing else narrowed the list.
+const SHOW_EMPTY = new Map([
+  ["latest_failed", { title: "No skill's latest test failed." }],
+  ["worse", { title: "No skill got worse after its last production change." }],
+  [
+    "not_loaded",
+    {
+      title:
+        "Every skill fetched by an app that reports loads was loaded in the last 7 days.",
+      lines: ["Apps that can't report loads aren't counted."],
+    },
+  ],
+]);
 
 /**
- * The no-results copy. A term names itself; a Show option on its own, or an
- * agent on its own, gets its own sentence; anything else is generic.
+ * Title and lines for the empty list. In order of precedence: a typed search;
+ * a SHOW_EMPTY entry when no tag, frontmatter, agent or phrase is set; an
+ * agent picked alone while Show is on All skills; otherwise the generic
+ * title. A searched phrase adds FILE_SEARCH_LINE.
  */
 export function noResultsCopy({
   search = "",
@@ -536,37 +580,27 @@ export function noResultsCopy({
   agentName = "",
 }) {
   const term = search.trim();
-  const detail = "Try a different search or clear the filters.";
-  const fileLine = content
-    ? "File text search looks in each skill's latest published version."
-    : null;
-  const lines = (...items) => [...items, fileLine].filter(Boolean);
-  if (term) return { title: `No skills match "${term}"`, lines: lines(detail) };
-  const presetOnly =
-    !content && !filters.tag && !filters.frontmatter && !filters.agentId;
-  if (presetOnly && show === "latest_failed")
-    return { title: "No skill's latest test failed.", lines: lines(detail) };
-  if (presetOnly && show === "worse")
+  const fileLines = content ? [FILE_SEARCH_LINE] : [];
+  if (term)
     return {
-      title: "No skill got worse after its last production change.",
-      lines: lines(detail),
+      title: `No skills match "${term}"`,
+      lines: [RETRY_LINE, ...fileLines],
     };
-  if (presetOnly && show === "not_loaded")
+  // Nothing but the Show select and the agent picker narrowed the list.
+  const showOrAgentOnly = !content && !filters.tag && !filters.frontmatter;
+  const showCopy = SHOW_EMPTY.get(show);
+  if (showOrAgentOnly && !filters.agentId && showCopy)
     return {
-      title:
-        "Every skill fetched by an app that reports loads was loaded in the last 7 days.",
-      lines: lines("Apps that can't report loads aren't counted."),
+      title: showCopy.title,
+      lines: [...(showCopy.lines ?? [RETRY_LINE])],
     };
-  if (
-    !content &&
-    !filters.tag &&
-    !filters.frontmatter &&
-    filters.agentId &&
-    show === "all"
-  )
+  if (showOrAgentOnly && filters.agentId && show === "all")
     return {
       title: `${agentName || "This agent"} doesn't use any skills yet.`,
-      lines: lines(detail),
+      lines: [RETRY_LINE],
     };
-  return { title: "No skills match your filters", lines: lines(detail) };
+  return {
+    title: "No skills match your filters",
+    lines: [RETRY_LINE, ...fileLines],
+  };
 }

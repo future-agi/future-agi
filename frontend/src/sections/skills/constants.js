@@ -18,7 +18,9 @@ export const LIMITS = Object.freeze({
   MAX_FRONTMATTER_KEY: 128,
   MAX_FRONTMATTER_VALUE: 200,
   MAX_FRONTMATTER_TERMS: 5,
-  // Library evidence filters: limits.MIN/MAX_CONTENT_QUERY and the no-loads window.
+  // The library's evidence filters, bounded as the server bounds them: the
+  // file-text search length (limits.MIN_CONTENT_QUERY and MAX_CONTENT_QUERY)
+  // and the longest "no loads in N days" window.
   MIN_CONTENT_QUERY: 3,
   MAX_CONTENT_QUERY: 128,
   MAX_NO_LOAD_DAYS: 30,

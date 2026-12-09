@@ -6,19 +6,29 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { dsSize } from "src/theme/ds-tokens";
 import { agentLabel } from "./libraryFilters";
 
-const AGENT_SEARCH_DELAY_MS = 300;
+// Agent names are matched on the server, so a request waits for a short
+// pause in typing.
+const TYPING_PAUSE_MS = 300;
+
+// The server already matched the names; the list shows its answer as is.
+const showAsReturned = (agents) => agents;
+const agentKey = (agent) => agent.id;
+const nameOf = (agent) => agent.name || agent.id;
+const sameAgent = (option, current) => option.id === current.id;
 
 /**
- * The library's "Used by" agent picker. "Used by" means attached to the
- * agent's current version, as in the Used by column. Suggestions load once
- * the list opens, one request per pause in typing; the server matches names,
- * so options are shown as they come back.
+ * "Used by" for the Skills library: the agent whose current version has the
+ * skill attached, the same relation the Used by column counts.
  *
- * `chosen` is the agent whose name the caller holds. A linked agent (a
- * reload or a deep link) is looked up in the first suggestions, and once its
- * name is found it goes to `onNameKnown` and is kept there, so a later
- * search whose results leave it out never turns the field back into an id
- * or resets the text being typed.
+ * Suggestions are requested only while the list is open, or while a linked
+ * agent still has no name, with one request per pause in typing.
+ *
+ * `agentId` comes from the URL; `chosen` is the { id, name } the caller
+ * remembers. When the URL names an agent the caller can't name yet (a reload
+ * or a shared link), the first suggestions are searched for it and its name
+ * goes to `onNameKnown`. From then on the caller's copy names it, so a later
+ * search that leaves the agent out neither shows its id again nor clears the
+ * text being typed.
  */
 export default function AgentPicker({
   agentId = "",
@@ -29,32 +39,39 @@ export default function AgentPicker({
   sx,
 }) {
   const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const debouncedSearch = useDebounce(search, AGENT_SEARCH_DELAY_MS);
-  const known = agentId && chosen?.id === agentId ? chosen.name : undefined;
-  const query = useLibraryAgents(
-    debouncedSearch,
-    open || (Boolean(agentId) && !known),
-  );
-  const suggestions = query.data || [];
-  const found = agentId
-    ? suggestions.find((agent) => agent.id === agentId)
+  const [typed, setTyped] = useState("");
+  const searchText = useDebounce(typed, TYPING_PAUSE_MS);
+  const knownName = agentId && chosen?.id === agentId ? chosen.name : "";
+  const needsName = Boolean(agentId) && !knownName;
+  const suggestions = useLibraryAgents(searchText, open || needsName);
+  const agents = suggestions.data ?? [];
+
+  // The URL's agent among the suggestions, whenever they include it. Its name
+  // goes to the caller once, and again only if the server's name has changed.
+  const linked = agentId
+    ? agents.find((agent) => agent.id === agentId)
     : undefined;
+  const linkedId = linked?.id;
+  const linkedName = linked?.name;
   useEffect(() => {
-    if (found?.name && found.name !== known)
-      onNameKnown?.({ id: found.id, name: found.name });
-  }, [found?.id, found?.name, known, onNameKnown]);
-  const name = known || found?.name;
-  // One value per agent and name: a new value would reset the text being
-  // typed.
-  const value = useMemo(
-    () => (agentId ? { id: agentId, name: agentLabel(agentId, name) } : null),
-    [agentId, name],
-  );
-  const options =
-    value && !suggestions.some((agent) => agent.id === value.id)
-      ? [value, ...suggestions]
-      : suggestions;
+    if (linkedId && linkedName && linkedName !== knownName)
+      onNameKnown?.({ id: linkedId, name: linkedName });
+  }, [linkedId, linkedName, knownName, onNameKnown]);
+
+  const name = knownName || linkedName || "";
+  // A fresh value object would make the Autocomplete write the name back over
+  // the text being typed, so it changes only with the agent or its name.
+  const selected = useMemo(() => {
+    if (!agentId) return null;
+    return { id: agentId, name: agentLabel(agentId, name) };
+  }, [agentId, name]);
+
+  // The selected agent stays among the options when a search leaves it out,
+  // so the value always has an option to match.
+  const listed =
+    selected !== null && agents.some((agent) => agent.id === selected.id);
+  const options = selected && !listed ? [selected, ...agents] : agents;
+
   return (
     <Autocomplete
       size="small"
@@ -62,20 +79,21 @@ export default function AgentPicker({
       onOpen={() => setOpen(true)}
       onClose={() => setOpen(false)}
       options={options}
-      value={value}
-      loading={open && query.isFetching}
+      value={selected}
+      loading={open && suggestions.isFetching}
       loadingText="Loading agents…"
       noOptionsText={
-        query.isError ? "Couldn't load agents." : "No matching agents"
+        suggestions.isError ? "Couldn't load agents." : "No matching agents"
       }
-      filterOptions={(items) => items}
-      getOptionKey={(agent) => agent.id}
-      getOptionLabel={(agent) => agent.name || agent.id}
-      isOptionEqualToValue={(option, selected) => option.id === selected.id}
-      // A reset puts the chosen name back in the field (after a choice or on
-      // blur); that is not a search, so the next list starts from all agents.
+      filterOptions={showAsReturned}
+      getOptionKey={agentKey}
+      getOptionLabel={nameOf}
+      isOptionEqualToValue={sameAgent}
+      // "reset" is the Autocomplete writing the chosen name back into the
+      // field, after a pick or on blur. That is not a search, so the next list
+      // opens on every agent.
       onInputChange={(_event, text, reason) =>
-        setSearch(reason === "reset" ? "" : text)
+        setTyped(reason === "reset" ? "" : text)
       }
       onChange={(_event, agent) =>
         onChange(agent ? { id: agent.id, name: agent.name } : null)
@@ -84,13 +102,13 @@ export default function AgentPicker({
         "& .MuiOutlinedInput-root": { height: dsSize.control.sm, py: 0 },
         ...sx,
       }}
-      renderInput={(inputParams) => (
+      renderInput={(fieldParams) => (
         <TextField
-          {...inputParams}
+          {...fieldParams}
           inputRef={inputRef}
           placeholder="Any agent"
           inputProps={{
-            ...inputParams.inputProps,
+            ...fieldParams.inputProps,
             "aria-label": "Used by agent",
           }}
         />
@@ -99,13 +117,14 @@ export default function AgentPicker({
   );
 }
 
-const agentShape = PropTypes.shape({
+const agentPropType = PropTypes.shape({
   id: PropTypes.string.isRequired,
   name: PropTypes.string,
 });
+
 AgentPicker.propTypes = {
   agentId: PropTypes.string,
-  chosen: agentShape,
+  chosen: agentPropType,
   onChange: PropTypes.func.isRequired,
   onNameKnown: PropTypes.func,
   inputRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),

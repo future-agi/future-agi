@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { saveAs } from "file-saver";
-import axios, { endpoints as apiEndpoints } from "src/utils/axios";
+import axios, { endpoints as appEndpoints } from "src/utils/axios";
 import {
   buildConnectedAgentsParams,
   mapConnectedAgent,
@@ -16,7 +16,6 @@ import {
 } from "./testing";
 import {
   mapSkill,
-  mapSkillLibraryPage,
   mapPage,
   mapTemplate,
   mapSkillLimits,
@@ -30,6 +29,7 @@ import {
   mapChecks,
   mapImportPreview,
   mapImportResult,
+  mapSkillLibraryPage,
 } from "./mappers";
 
 export { skillsKeys } from "./keys";
@@ -84,46 +84,55 @@ const pageParams = ({ pageSize, ...params } = {}) => ({
   ...(pageSize != null ? { page_size: pageSize } : {}),
 });
 
-function useSkillsQuery(
-  queryKey,
-  url,
-  mapper,
-  params,
-  enabled = true,
-  keepPrevious = false,
-) {
+function useSkillsQuery(queryKey, url, mapper, params, enabled = true) {
   return useSkillV11Query({
     parts: ["legacy", ...queryKey.slice(1)],
     url,
     mapper,
     params,
     enabled,
-    keepPrevious,
   });
 }
 
+// The library's evidence filters, as hook option -> request body field. Each
+// travels only when set, since the server rejects an empty value; a check (an
+// on/off filter) travels as true.
+const EVIDENCE_CHECKS = new Map([
+  ["latestTestFailed", "latest_test_failed"],
+  ["regressedAfterLastLabelMove", "regressed_after_last_label_move"],
+]);
+const EVIDENCE_VALUES = new Map([
+  ["contentSearch", "content_search"],
+  ["noRuntimeLoadDays", "no_runtime_load_days"],
+  ["usedByAgentId", "used_by_agent_id"],
+]);
+const withoutEvidence = (options) =>
+  Object.fromEntries(
+    Object.entries(options).filter(
+      ([name]) => !EVIDENCE_CHECKS.has(name) && !EVIDENCE_VALUES.has(name),
+    ),
+  );
+const evidenceParams = (options) => {
+  const sent = {};
+  for (const [option, param] of EVIDENCE_CHECKS) {
+    if (options[option]) sent[param] = true;
+  }
+  for (const [option, param] of EVIDENCE_VALUES) {
+    if (options[option]) sent[param] = options[option];
+  }
+  return sent;
+};
+
 // The library request body. Frontmatter fields travel only with a key; the
-// server rejects an op or value alone. Evidence fields travel only when set:
-// the server rejects an empty one.
+// server rejects an op or value alone.
 const listBody = ({
   frontmatterKey,
   frontmatterOp,
   frontmatterValue,
-  contentSearch,
-  latestTestFailed,
-  noRuntimeLoadDays,
-  regressedAfterLastLabelMove,
-  usedByAgentId,
   ...params
 } = {}) => ({
-  ...pageParams(params),
-  ...(contentSearch ? { content_search: contentSearch } : {}),
-  ...(latestTestFailed ? { latest_test_failed: true } : {}),
-  ...(noRuntimeLoadDays ? { no_runtime_load_days: noRuntimeLoadDays } : {}),
-  ...(regressedAfterLastLabelMove
-    ? { regressed_after_last_label_move: true }
-    : {}),
-  ...(usedByAgentId ? { used_by_agent_id: usedByAgentId } : {}),
+  ...pageParams(withoutEvidence(params)),
+  ...evidenceParams(params),
   ...(frontmatterKey
     ? {
         frontmatter_key: frontmatterKey,
@@ -133,11 +142,11 @@ const listBody = ({
     : {}),
 });
 
-// Every library read is a POST to /model-hub/skills/search/ with all of its
-// fields in the JSON body, so text typed into a search box never enters a URL.
-// There is one path: no GET, with or without text.
-// The library keeps its rows on screen while a search, filter or page loads;
-// the table dims them instead of going back to a skeleton.
+// The library list. Every read is a POST to /model-hub/skills/search/ with all
+// of its fields in the JSON body, so text typed into a search box never enters
+// a URL. There is one path: no GET, with or without text. While a new search,
+// filter or page loads, the rows on screen stay (the table dims them) instead
+// of giving way to a skeleton.
 export function useSkillsList(params = {}) {
   const body = listBody(params);
   return useSkillV11Query({
@@ -152,27 +161,26 @@ export function useSkillsList(params = {}) {
     keepPrevious: true,
   });
 }
-// Suggestions for the library's "Used by" agent picker: the first 25 agents
-// whose name matches. Read under the Skills scope, so a workspace or user
-// switch drops the previous scope's agents instead of showing them.
+
+const AGENT_SUGGESTIONS = 25;
+// The agent list is paginated rather than wrapped like the Skills API, so the
+// picker reads it with its own loader.
+const readAgentPage = async (config) => {
+  const response = await axios.get(appEndpoints.agentDefinitions.list, config);
+  return (response.data.results ?? []).map(mapConnectedAgent);
+};
+
+// Suggestions for the library's "Used by" picker: the first agents whose name
+// matches `search`. They are read under the Skills scope, so switching the
+// organization, workspace or user never shows the previous scope's agents.
 export function useLibraryAgents(search, enabled) {
   const params = buildConnectedAgentsParams({
     page: 0,
-    pageSize: 25,
+    pageSize: AGENT_SUGGESTIONS,
     search,
   });
-  return useSkillV11Query({
-    parts: ["library-agents", params],
-    params,
-    enabled,
-    load: async (config) => {
-      const { data } = await axios.get(
-        apiEndpoints.agentDefinitions.list,
-        config,
-      );
-      return (data.results || []).map(mapConnectedAgent);
-    },
-  });
+  const parts = ["library-agents", params];
+  return useSkillV11Query({ parts, params, enabled, load: readAgentPage });
 }
 export function useSkill(id) {
   return useSkillsQuery(

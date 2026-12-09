@@ -28,8 +28,8 @@ test('SKILLS-E2E-004: a developer finds skills by a SKILL.md frontmatter value i
     steps: [
       'publish two skills whose SKILL.md metadata.owner is payments and support',
       'open the Skills library and see both skills',
-      'open Filter, pick the property Owner (metadata.owner), keep equals, enter payments, and see only the payments skill',
-      'remove the Owner chip with its × and see both skills again',
+      'open Filter, choose the property Owner (metadata.owner), leave the operator on equals, type payments, and see only the payments skill',
+      'delete the Owner chip with its × and see both skills listed again',
       'search for frontmatter.metadata.owner:support and see only the support skill',
     ],
     backendChecks: [
@@ -107,19 +107,20 @@ test('SKILLS-E2E-004: a developer finds skills by a SKILL.md frontmatter value i
         .toEqual([paymentsName, supportName].sort());
     }, { timeout: UI_READY });
 
-    // SkillsLibraryView.jsx + libraryFilters.js: the shared Filter panel (src/components/filter),
-    // whose frontmatter properties are named "fm:<key>"; its chip row is Tracing's FilterChips.
+    // libraryFilters.js gives each frontmatter key a Filter panel property with the id "fm:<key>",
+    // and the chip that FilterChips (shared with Tracing) draws for it carries that id as its column.
     const ownerChip = page.locator(`[data-filter-chip-column="fm:${KEY}"]`);
 
     await test.step('Filter by metadata.owner equals payments', async () => {
+      // With no filter set the trigger is named "Filter" alone; a count joins the name once one is.
       await page.getByRole('button', { name: 'Filter', exact: true }).click();
-      // FilterPanel.test.jsx: the row's "Property" button opens the property list.
+      // The panel opens on one empty row whose property picker is a "Property" button (FilterPanel.test.jsx).
       await page.getByRole('button', { name: 'Property', exact: true }).click();
       await page.locator(`[data-filter-property-option="fm:${KEY}"]`).click();
-      // A text property starts on "equals", which the library sends as frontmatter_op=equals.
-      // The open panel hides the page, so its operator is the only "equals" combobox in view.
+      // A text property starts on the operator shown as "equals", sent as frontmatter_op=equals.
+      // Show reads "All skills" and the agent picker holds no text, so only the row's operator matches.
       await expect(page.getByRole('combobox').filter({ hasText: /^equals$/ })).toBeVisible({ timeout: UI_READY });
-      // A row without a value sends no frontmatter params, so only the value fetches.
+      // Until the row has a value the library sends no frontmatter params, so typing the value is what fetches.
       const responsePromise = page.waitForResponse(response => isList(response) &&
         sentBody(response).frontmatter_value === 'payments', { timeout: UI_READY });
       await page.getByPlaceholder('Enter text...').fill('payments');
@@ -131,23 +132,26 @@ test('SKILLS-E2E-004: a developer finds skills by a SKILL.md frontmatter value i
         .toEqual([KEY, 'equals', 'payments']);
       const body = (await response.json()) as Envelope<Library>;
       expect(ids(body.result)).toEqual([paymentsId]);
-      // Escape closes the panel and keeps its row, so the table and chips can be read again.
+      // Escape shuts the panel and leaves its row applied; once the panel's value box is gone the
+      // table and the chips row are in view again.
       await page.keyboard.press('Escape');
+      await expect(page.getByPlaceholder('Enter text...')).toBeHidden({ timeout: UI_READY });
+      // The trigger, now named with its filter count, reports the panel as closed.
       await expect(page.getByRole('button', { name: /^Filter/ })).toHaveAttribute('aria-expanded', 'false');
       await expect(listed).toHaveText([paymentsName], { timeout: UI_READY });
+      await expect(ownerChip).toHaveCount(1);
       await expect(ownerChip).toContainText('Owner');
       await expect(ownerChip).toContainText('payments');
     }, { timeout: UI_READY });
 
-    await test.step('Clear the frontmatter filter with its chip', async () => {
+    await test.step('Clear the frontmatter filter from its chip', async () => {
       // Search and the frontmatter filter combine, so the filter must be gone before the search term.
-      // The unfiltered list may come from cache, so this reads the rows rather than waiting for a request.
+      // The × drops the whole frontmatter_* triple from the page URL. The unfiltered answer can come
+      // from the query cache, so the rows are polled rather than a request awaited.
       await ownerChip.locator('.MuiChip-deleteIcon').click();
       await expect(ownerChip).toHaveCount(0);
-      await expect.poll(() => {
-        const url = new URL(page.url()).searchParams;
-        return ['frontmatter_key', 'frontmatter_op', 'frontmatter_value'].filter(key => url.has(key));
-      }, { timeout: UI_READY }).toEqual([]);
+      await expect.poll(() => [...new URL(page.url()).searchParams.keys()].filter(name => name.startsWith('frontmatter_')),
+        { timeout: UI_READY }).toEqual([]);
       await expect.poll(async () => (await listed.allTextContents()).sort(), { timeout: UI_READY })
         .toEqual([paymentsName, supportName].sort());
     }, { timeout: UI_READY });

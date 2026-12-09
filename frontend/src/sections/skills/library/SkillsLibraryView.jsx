@@ -38,10 +38,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { typography } from "src/theme/typography";
 import { usePreviewState } from "src/sections/skills/components/SkillsStatePreview";
-import {
-  FRONTMATTER_KEY_PATTERN,
-  LIMITS,
-} from "src/sections/skills/constants";
+import { FRONTMATTER_KEY_PATTERN, LIMITS } from "src/sections/skills/constants";
 import NewSkillDialog from "./NewSkillDialog";
 import ImportSkillsDialog from "./ImportSkillsDialog";
 import LibraryEmptyState from "./LibraryEmptyState";
@@ -75,7 +72,7 @@ import { useSkillTracesEnabled } from "../runtime/skillTracesFlag";
 // The list serializer's `runtime` field (SKILL-TRACES §6.6 Library): `loaded_7d` and the
 // latest production move. The cell reads either casing; without the field it shows "—".
 const libraryRuntime = (skill) => skill.runtime ?? null;
-// Mirrors the server's search tokens, frontmatter.<key>:<value>, so too many can be named under the search box.
+// Mirrors the server's search tokens, frontmatter.<key>:<value>, so too many can be named on the search field.
 const FRONTMATTER_TERM = new RegExp(
   `(?<!\\S)frontmatter\\.([A-Za-z0-9_.-]{1,${LIMITS.MAX_FRONTMATTER_KEY}}):(\\S{1,${LIMITS.MAX_FRONTMATTER_VALUE}})(?!\\S)`,
   "g",
@@ -85,47 +82,76 @@ const countFrontmatterTerms = (search) =>
     FRONTMATTER_KEY_PATTERN.test(key),
   ).length;
 
-// The search box waits for a pause in typing, like the other lists.
+// Typing applies after the same pause as the product's other list searches.
 const SEARCH_DELAY_MS = 500;
-// First load: DataTable's skeleton rows, in a box this many rows tall.
-const SKELETON_ROWS = 8;
-// The `sort` values a header shows, and the column that shows each.
-const SORT_COLUMNS = { name: "name", updated: "updatedAt", created: null };
+// The table box is this many rows tall while DataTable shows its first-load
+// skeleton.
+const FIRST_LOAD_ROWS = 8;
+// Header sorting: the column a `sort` value marks, and back again. Only Name
+// and Updated sort; `created` still works from a link but marks no header.
+const COLUMN_FOR_SORT = new Map([
+  ["name", "name"],
+  ["updated", "updatedAt"],
+]);
+const SORT_FOR_COLUMN = new Map(
+  [...COLUMN_FOR_SORT].map(([sort, column]) => [column, sort]),
+);
+// Show and Used by share a width; below sm they split their row.
+const TOOLBAR_SELECT_SX = {
+  width: { sm: 200 },
+  flex: { xs: 1, sm: "none" },
+  minWidth: 0,
+};
+// The offer under the box reads as a quiet s3 line until hovered.
+const FILE_SEARCH_OFFER_SX = {
+  typography: "s3",
+  color: "text.secondary",
+  minWidth: 0,
+  maxWidth: 1,
+  px: 0.5,
+  justifyContent: "flex-start",
+  textAlign: "left",
+  overflowWrap: "anywhere",
+  "&:hover": { color: "text.primary" },
+};
 
-// A file-text match takes up to two s3 lines under the description in the table.
+// A file-text match takes up to this many s3 lines under the description, and
+// table rows grow to fit them whenever the page has a match.
 const MATCH_LINES = 2;
 const MATCH_ROW_HEIGHT =
   ROW_HEIGHT.twoLine + MATCH_LINES * parseInt(typography.s3.lineHeight, 10);
+const CLAMPED_MATCH_SX = {
+  display: "-webkit-box",
+  WebkitBoxOrient: "vertical",
+  WebkitLineClamp: MATCH_LINES,
+  overflow: "hidden",
+  overflowWrap: "anywhere",
+};
+const NOT_IN_PRODUCTION_NOTE = " · latest, not in production yet";
 
-// A file-text search row's match: the file, its version and the masked
-// snippet, rendered as plain text. File search reads each skill's latest
-// version, so a match from a version that is not in production says so.
-// ph-no-capture keeps the file text out of PostHog autocapture and replay.
+// The first file-text match as one plain line: the file, the version it was
+// found in and the server's masked snippet. File search reads each skill's
+// latest version, so a match from a version production doesn't serve says so.
+function matchLine(skill) {
+  const [match] = skill.contentMatches ?? [];
+  if (!match) return "";
+  const live = skill.labels?.find((item) => item.name === "production");
+  const note = live?.version === match.version ? "" : NOT_IN_PRODUCTION_NOTE;
+  return `${match.path} (v${match.version}${note}): ${match.snippet}`;
+}
+
+// Text only, never markup. ph-no-capture keeps file contents out of PostHog
+// autocapture and session replay. The table clamps it; the phone card wraps.
 function ContentMatch({ skill, wrap = false }) {
-  const match = skill.contentMatches?.[0];
-  if (!match) return null;
-  const production = skill.labels?.find((item) => item.name === "production");
-  const note =
-    production?.version === match.version
-      ? ""
-      : " · latest, not in production yet";
+  const line = matchLine(skill);
+  if (!line) return null;
   return (
     <Typography
       className="ph-no-capture"
       variant="s3"
-      sx={
-        wrap
-          ? { gridColumn: 1, overflowWrap: "anywhere" }
-          : {
-              display: "-webkit-box",
-              WebkitBoxOrient: "vertical",
-              WebkitLineClamp: MATCH_LINES,
-              overflow: "hidden",
-              overflowWrap: "anywhere",
-            }
-      }
+      sx={wrap ? { gridColumn: 1, overflowWrap: "anywhere" } : CLAMPED_MATCH_SX}
     >
-      {`${match.path} (v${match.version}${note}): ${match.snippet}`}
+      {line}
     </Typography>
   );
 }
@@ -134,36 +160,36 @@ ContentMatch.propTypes = {
   wrap: PropTypes.bool,
 };
 
-// File-text search leaves out skills whose files it did not search, for any
-// reason. The notice gives the count only, never a file or a reason.
-const contentWithheldNotice = (count) =>
-  count === 1
-    ? "Files in 1 skill weren't searched."
-    : `Files in ${count} skills weren't searched.`;
+// The list answer counts the skills whose files file-text search left out,
+// whatever the reason; the notice gives that count and nothing more.
+function skippedFilesCopy(count) {
+  const skills = count === 1 ? "1 skill" : `${count} skills`;
+  return `Files in ${skills} weren't searched.`;
+}
 
-// The API's answers when a request would read more than it allows.
-const FILE_SEARCH_TOO_BROAD = "content_search_too_large";
-const RUNTIME_TOO_BROAD = [
-  "runtime_read_too_large",
-  "runtime_read_budget_exceeded",
-];
-const errorCopy = (code) => {
-  if (code === FILE_SEARCH_TOO_BROAD)
-    return {
+// Error codes for a request the API refuses as too broad. Sending it again
+// would fail the same way, so these ask for a narrower list instead of Retry.
+const NARROW_TO_CHECK = {
+  title: "Too many skills to check at once.",
+  detail: "Pick an agent or add a filter, then try again.",
+};
+const TOO_BROAD = new Map([
+  [
+    "content_search_too_large",
+    {
       title: "Too many skills to search inside files.",
       detail: "Pick an agent or add a filter, then search again.",
-    };
-  if (RUNTIME_TOO_BROAD.includes(code))
-    return {
-      title: "Too many skills to check at once.",
-      detail: "Pick an agent or add a filter, then try again.",
-    };
-  return {
-    title: "Couldn't load skills.",
-    detail: "Your library is still saved. Try loading it again.",
-    retry: true,
-  };
+    },
+  ],
+  ["runtime_read_too_large", NARROW_TO_CHECK],
+  ["runtime_read_budget_exceeded", NARROW_TO_CHECK],
+]);
+const LOAD_FAILED = {
+  title: "Couldn't load skills.",
+  detail: "Your library is still saved. Try loading it again.",
+  retry: true,
 };
+const describeFailure = (code) => TOO_BROAD.get(code) ?? LOAD_FAILED;
 
 // Below sm each skill is a stacked card: name and menu, description, then one quiet facts line.
 function SkillCard({ skill, onOpen, traces = false }) {
@@ -264,15 +290,16 @@ SkillCard.propTypes = {
   traces: PropTypes.bool,
 };
 
-// Another workspace or user starts a fresh library: the search text and the
-// file-text phrase, which live only in memory, the agent name and any open
-// dialog never carry over.
+// The library remounts under a new key whenever the organization, workspace
+// or user changes. What it holds only in memory (the search text, the file
+// phrase, the agent's name, an open dialog) therefore never follows anyone
+// into another scope.
 export default function SkillsLibraryView() {
-  const { canWrite, scopeKey } = useSkillsAccess();
-  return <ScopedLibrary key={scopeKey} canWrite={canWrite} />;
+  const access = useSkillsAccess();
+  return <ScopedLibrary key={access.scopeKey} canWrite={access.canWrite} />;
 }
 
-function ScopedLibrary({ canWrite }) {
+function ScopedLibrary({ canWrite = false }) {
   const navigate = useNavigate();
   const phone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
   const traces = useSkillTracesEnabled();
@@ -300,8 +327,9 @@ function ScopedLibrary({ canWrite }) {
       });
   }, [location, navigate]);
 
-  // One URL change per user action: the router's functional update is not
-  // queued, so two calls in one event would overwrite each other.
+  // Writes one user action to the URL in a single update. The router does not
+  // queue functional updates, so a second call in the same event would lose
+  // the first call's changes.
   const changeParams = (changes, resetPage = true) => {
     setParams(
       (previous) => {
@@ -317,19 +345,21 @@ function ScopedLibrary({ canWrite }) {
     );
   };
 
-  // The URL is the source of truth for the filters, sort and paging: the
-  // request, the Show select, the agent picker, the panel rows and the chips
-  // are all read from it. Text typed into the search box never goes in it.
+  // Filters, sort and paging are kept in the URL, and every control that shows
+  // them reads them back from it: the request, Show, the agent picker, the
+  // panel rows and the chips can never disagree. Text typed into the search
+  // box never goes in it.
   const paramsKey = params.toString();
   const filters = useMemo(
     () => readFilters(new URLSearchParams(paramsKey), { traces }),
     [paramsKey, traces],
   );
-  const sortParam = params.get("sort");
-  const sort = ["updated", "name", "created"].includes(sortParam)
-    ? sortParam
+  const sort = ["updated", "name", "created"].includes(params.get("sort"))
+    ? params.get("sort")
     : "updated";
   const order = params.get("order") === "asc" ? "asc" : "desc";
+  // Set only by an explicit `sort`; the default order marks no header.
+  const sortedColumn = COLUMN_FOR_SORT.get(params.get("sort"));
   const parsedPage = Number(params.get("page") || 1);
   const page =
     Number.isSafeInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
@@ -339,19 +369,20 @@ function ScopedLibrary({ canWrite }) {
   const pageSize = [10, 25, 50, 100].includes(requestedPageSize)
     ? requestedPageSize
     : LIMITS.DEFAULT_PAGE_SIZE;
-  // The submitted file-text phrase, held in memory only. Until it is
-  // submitted, the typed text is a name search: after the pause it is sent
-  // as `search`, like any other name search.
-  const [content, setContent] = useState("");
-  // The agent last picked, or named once suggestions found it, so its name
-  // outlives the suggestions.
+
+  // The file-text phrase once it has been submitted. It stays in memory and is
+  // never written to the URL.
+  const [filePhrase, setFilePhrase] = useState("");
+  // The agent picked in the picker, or a linked agent once the picker has
+  // found its name. The agent chip takes its name from here.
   const [chosenAgent, setChosenAgent] = useState(null);
   const [filterOpen, setFilterOpen] = useState(false);
 
-  // The box's text and the name search it last applied. Like the file phrase,
-  // and like the search boxes on the other lists, they live in memory only
-  // and travel in the request body, never in the URL. An old link's ?search=
-  // fills the box once and is then removed from the address.
+  // The box shows exactly what was typed, and `search` is the trimmed text it
+  // last applied after a pause. Like the file phrase, and like the search
+  // boxes on the other lists, both live in memory only and travel in the
+  // request body, never in the URL. An old link's ?search= fills the box once
+  // and is then removed from the address.
   const [term, setTerm] = useState(() => params.get("search") || "");
   const [search, setSearch] = useState(() => term.trim());
   const [phraseInvalid, setPhraseInvalid] = useState(false);
@@ -366,24 +397,29 @@ function ScopedLibrary({ canWrite }) {
     if (debouncedTerm === search) return;
     setSearch(debouncedTerm);
     if (params.has("page")) changeParams({ page: null });
-    // Runs on the paused value only; changeParams is rebuilt every render.
+    // Only a new paused value may apply; changeParams is rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedTerm]);
+
   const fileSearch = contentSearchEnabled();
   const typed = termSize(term);
-  // File text is searched on request only, never as you type: the term moves
-  // into the in-memory phrase, and the name search it replaces is dropped,
+  // Files are searched on request only, never while typing. The text leaves
+  // the box for the in-memory phrase, and the name search it was is dropped,
   // since the two would narrow each other.
   const searchInsideFiles = () => {
-    if (!validContentSearch(term)) {
-      setPhraseInvalid(true);
-      return;
-    }
-    setContent(term.trim());
-    setPhraseInvalid(false);
+    const valid = validContentSearch(term);
+    setPhraseInvalid(!valid);
+    if (!valid) return;
+    setFilePhrase(term.trim());
     setTerm("");
     setSearch("");
     changeParams({ page: null });
+  };
+  // Enter submits the text as a file phrase while file search is on.
+  const submitOnEnter = (event) => {
+    if (event.key !== "Enter" || !fileSearch || !term.trim()) return;
+    event.preventDefault();
+    searchInsideFiles();
   };
 
   const query = useSkillsList({
@@ -392,7 +428,7 @@ function ScopedLibrary({ canWrite }) {
     order,
     page,
     pageSize,
-    ...filterRequest(filters, content),
+    ...filterRequest(filters, filePhrase),
   });
   const statePreview = usePreviewState();
   const previewState =
@@ -407,17 +443,15 @@ function ScopedLibrary({ canWrite }) {
     errorData?.errors?.page ??
     errorData?.detail?.page ??
     errorData?.details?.page;
-  // Previous rows stand in while the next request loads, so an empty page
-  // is judged only on the answer for this page.
+  // While an earlier answer stands in for this one (placeholder data), its
+  // rows say nothing about this page, so only a real answer is out of range.
+  const answered = !query.isError && !query.isPlaceholderData;
   const outOfRange =
     !previewState &&
     page > 1 &&
     (status === 404 ||
       ([400, 422].includes(status) && Boolean(pageError)) ||
-      (!query.isError &&
-        !query.isPlaceholderData &&
-        query.data?.count > 0 &&
-        !query.data.results?.length));
+      (answered && query.data?.count > 0 && !query.data.results?.length));
   // The server rejects more frontmatter search terms than it allows; retrying the same search cannot help.
   const tooManyTerms =
     countFrontmatterTerms(search) > LIMITS.MAX_FRONTMATTER_TERMS;
@@ -430,7 +464,8 @@ function ScopedLibrary({ canWrite }) {
     !outOfRange &&
     !searchRejected &&
     (previewState === "error" || (!previewState && query.isError));
-  const failure = errorCopy(previewState ? undefined : errorData?.code);
+  const failure = describeFailure(!previewState && errorData?.code);
+  // No server rows show while loading or under an empty-state preview.
   const catalogueRows =
     loading || ["empty", "filtered-empty"].includes(previewState)
       ? []
@@ -453,156 +488,175 @@ function ScopedLibrary({ canWrite }) {
     ? 0
     : query.data?.count || 0;
   const stats = previewState === "empty" ? { total: 0 } : query.data?.stats;
-  const contentWithheld = previewState
-    ? 0
-    : query.data?.contentSearchWithheld || 0;
-  // One loader per wait: the rows already shown are dimmed, not replaced.
+  // Skills whose files the file-text search skipped; a preview has none.
+  const skippedFiles =
+    (!previewState && query.data?.contentSearchWithheld) || 0;
+  // A refetch only dims the rows on screen: one loader per wait.
   const refreshing = !previewState && !loading && query.isFetching;
-  // An empty previous answer standing in for the next one says nothing about
-  // it, so the table waits on its skeleton instead of an empty state whose
-  // copy already reads from the new search and filters.
+  // An empty earlier answer standing in for the next one says nothing about
+  // it, so the table keeps its skeleton instead of an empty state whose copy
+  // would already describe the new search and filters.
   const waiting =
     loading ||
     (!previewState && query.isPlaceholderData && catalogueRows.length === 0);
-  const rowHeight = rows.some((skill) => skill.contentMatches?.length)
+  const tableRowHeight = rows.some((skill) => skill.contentMatches?.length)
     ? MATCH_ROW_HEIGHT
     : ROW_HEIGHT.twoLine;
   const filtered =
     previewState === "filtered-empty" ||
-    Boolean(search || content) ||
+    Boolean(search || filePhrase) ||
     hasFilters(filters);
   const firstRun = !loading && !failed && stats?.total === 0 && !filtered;
 
   const presets = showPresets(traces);
   const show = showValue(filters, { traces });
-  const showLabel = (value) =>
-    [...presets, CUSTOM_SHOW].find((item) => item.value === value)?.label ??
-    "";
-  const frontmatterKey = filters.frontmatter?.key ?? "";
+  const showLabels = new Map(
+    [...presets, CUSTOM_SHOW].map((item) => [item.value, item.label]),
+  );
+  // The panel offers the URL's own frontmatter key and label even when they
+  // are not built in, so a shared link always has a row to show them.
+  const urlKey = filters.frontmatter?.key ?? "";
+  const urlLabel = filters.label;
   const fields = useMemo(
-    () => filterFields({ traces, frontmatterKey, label: filters.label }),
-    [traces, frontmatterKey, filters.label],
+    () => filterFields({ traces, frontmatterKey: urlKey, label: urlLabel }),
+    [traces, urlKey, urlLabel],
   );
   const panelRows = useMemo(() => filtersToRows(filters), [filters]);
+  // The chosen agent's name, for as long as the URL still names that agent.
   const agentName =
-    filters.agentId && chosenAgent?.id === filters.agentId
-      ? chosenAgent.name
-      : "";
+    chosenAgent && chosenAgent.id === filters.agentId ? chosenAgent.name : "";
   const chips = useMemo(
-    () => filterChips(filters, { content }),
-    [filters, content],
+    () => filterChips(filters, { content: filePhrase }),
+    [filters, filePhrase],
   );
-  const chipLabels = useMemo(
-    () => ({
+  const chipLabels = useMemo(() => {
+    if (!filters.agentId) return CHIP_VALUE_LABELS;
+    const agentChip = agentLabel(filters.agentId, agentName);
+    return {
       ...CHIP_VALUE_LABELS,
-      ...(filters.agentId
-        ? {
-            used_by_agent_id: {
-              [filters.agentId]: agentLabel(filters.agentId, agentName),
-            },
-          }
-        : {}),
-    }),
-    [filters.agentId, agentName],
-  );
-  // Only an explicit sort shows on a header: the default (recently updated)
-  // shows none, so a click on Updated can still reach oldest first.
-  const sortColumn = sortParam === sort ? SORT_COLUMNS[sort] : undefined;
+      used_by_agent_id: { [filters.agentId]: agentChip },
+    };
+  }, [filters.agentId, agentName]);
+  // With no `sort` in the URL no header is marked, though the list is newest
+  // update first; a first click on Updated can then still ask for oldest.
   const sorting = useMemo(
-    () => (sortColumn ? [{ id: sortColumn, desc: order === "desc" }] : []),
-    [sortColumn, order],
+    () => (sortedColumn ? [{ id: sortedColumn, desc: order === "desc" }] : []),
+    [sortedColumn, order],
   );
   const empty = noResultsCopy({
     search,
     filters,
-    content,
+    content: filePhrase,
     show,
     agentName,
   });
 
-  // The empty state's Clear filters: the box, every filter, the file phrase,
-  // the agent and a state preview.
-  const clearFilters = () => {
-    setContent("");
+  // The phrase and the agent's name live in memory beside the URL params.
+  const forgetHeldFilters = () => {
+    setFilePhrase("");
     setChosenAgent(null);
-    setPhraseInvalid(false);
+  };
+  // The empty state's Clear filters empties everything: the box, the name
+  // search, the filters, the phrase, the agent and any state preview.
+  const clearSearchAndFilters = () => {
+    forgetHeldFilters();
     setTerm("");
     setSearch("");
-    changeParams({ state: null, ...clearedFilterParams() });
+    setPhraseInvalid(false);
+    changeParams({ ...clearedFilterParams(), state: null });
   };
-  // The chips row's Clear: every filter, the file phrase and the agent. The
-  // search box keeps its text.
+  // The chips row's Clear removes every filter, the phrase and the agent, and
+  // leaves the text in the box alone.
   const clearChips = () => {
-    setContent("");
-    setChosenAgent(null);
+    forgetHeldFilters();
     changeParams(clearedFilterParams());
   };
+  // Removing any chip starts again from page 1.
   const removeChip = (index) => {
-    const chip = chips[index];
-    if (!chip) return;
-    if (chip.key === "content") setContent("");
-    if (chip.key === "agent") setChosenAgent(null);
-    // A changed filter set starts from the first page.
-    changeParams(chipRemovalParams(chip.key));
-  };
-  // A chip opens the panel at the Filter button; the agent and file chips go
-  // to the control that set them.
-  const clickChip = (index) => {
     const key = chips[index]?.key;
-    if (key === "content") searchRef.current?.focus();
-    else if (key === "agent") agentRef.current?.focus();
-    else setFilterOpen(true);
+    if (!key) return;
+    if (key === "content") setFilePhrase("");
+    else if (key === "agent") setChosenAgent(null);
+    changeParams(chipRemovalParams(key));
   };
-  const changeSorting = ([first]) =>
-    changeParams(
-      first
-        ? {
-            sort: first.id === SORT_COLUMNS.name ? "name" : "updated",
-            order: first.desc ? "desc" : "asc",
-          }
-        : { sort: null, order: null },
-    );
+  // A chip leads back to what set it: the box for the phrase, the picker for
+  // the agent, and the Filter panel for everything else.
+  const clickChip = (index) => {
+    switch (chips[index]?.key) {
+      case "content":
+        searchRef.current?.focus();
+        break;
+      case "agent":
+        agentRef.current?.focus();
+        break;
+      default:
+        setFilterOpen(true);
+    }
+  };
+  // Show writes its entry's params; "Custom" only names a mix no entry has.
+  const pickShow = (value) => {
+    if (value !== CUSTOM_SHOW.value) changeParams(presetParams(value));
+  };
+  const pickAgent = (agent) => {
+    setChosenAgent(agent);
+    changeParams({ used_by_agent_id: agent ? agent.id : null });
+  };
+  const changeSorting = ([first]) => {
+    if (!first) {
+      changeParams({ sort: null, order: null });
+      return;
+    }
+    changeParams({
+      sort: SORT_FOR_COLUMN.get(first.id) ?? "updated",
+      order: first.desc ? "desc" : "asc",
+    });
+  };
+  const retryLoad = () => {
+    changeParams({ state: null }, false);
+    query.refetch();
+  };
   // The name travels with the link so the detail page can keep its breadcrumb if it can't load.
   const openSkill = (skill) =>
     navigate(paths.dashboard.skills.detail(skill.id), {
       state: { skillName: skill.name },
     });
 
-  const underBox = tooManyTerms ? (
-    <Typography variant="s3" color="error.main">
-      {`Use up to ${LIMITS.MAX_FRONTMATTER_TERMS} frontmatter terms.`}
-    </Typography>
-  ) : phraseInvalid ? (
-    <Typography variant="s3" color="error.main">
-      {`Enter ${LIMITS.MIN_CONTENT_QUERY}–${LIMITS.MAX_CONTENT_QUERY} characters without control characters.`}
-    </Typography>
-  ) : fileSearch && typed >= LIMITS.MIN_CONTENT_QUERY ? (
-    // ph-no-capture keeps the phrase out of PostHog autocapture and replay.
-    <Button
-      size="small"
-      color="inherit"
-      className="ph-no-capture"
-      startIcon={<Iconify icon="solar:magnifer-linear" width={14} />}
-      onClick={searchInsideFiles}
-      sx={{
-        typography: "s3",
-        color: "text.secondary",
-        minWidth: 0,
-        maxWidth: 1,
-        px: 0.5,
-        justifyContent: "flex-start",
-        overflowWrap: "anywhere",
-        textAlign: "left",
-        "&:hover": { color: "text.primary" },
-      }}
-    >
-      {`Search inside files for "${term.trim()}"`}
-    </Button>
-  ) : fileSearch && typed > 0 ? (
-    <Typography variant="s3" color="text.secondary">
-      {`Type ${LIMITS.MIN_CONTENT_QUERY} or more characters to search inside files too.`}
-    </Typography>
-  ) : null;
+  // At most one line sits under the box, the most pressing first.
+  let searchHint = null;
+  if (tooManyTerms) {
+    searchHint = (
+      <Typography variant="s3" color="error.main">
+        {`Use up to ${LIMITS.MAX_FRONTMATTER_TERMS} frontmatter terms.`}
+      </Typography>
+    );
+  } else if (phraseInvalid) {
+    searchHint = (
+      <Typography variant="s3" color="error.main">
+        {`Enter ${LIMITS.MIN_CONTENT_QUERY}–${LIMITS.MAX_CONTENT_QUERY} characters without control characters.`}
+      </Typography>
+    );
+  } else if (fileSearch && typed >= LIMITS.MIN_CONTENT_QUERY) {
+    // The offer repeats the phrase; ph-no-capture keeps it out of PostHog
+    // autocapture and replay.
+    searchHint = (
+      <Button
+        size="small"
+        color="inherit"
+        className="ph-no-capture"
+        startIcon={<Iconify icon="solar:magnifer-linear" width={14} />}
+        onClick={searchInsideFiles}
+        sx={FILE_SEARCH_OFFER_SX}
+      >
+        {`Search inside files for "${term.trim()}"`}
+      </Button>
+    );
+  } else if (fileSearch && typed > 0) {
+    searchHint = (
+      <Typography variant="s3" color="text.secondary">
+        {`Type ${LIMITS.MIN_CONTENT_QUERY} or more characters to search inside files too.`}
+      </Typography>
+    );
+  }
 
   const columns = [
     {
@@ -741,7 +795,7 @@ function ScopedLibrary({ canWrite }) {
         column.accessorKey !== "tags" ||
         rows.some((skill) => skill.tags?.length),
     )
-    // Only Name and Updated sort, on the server, from their headers.
+    // Name and Updated sort on the server from their headers; nothing else sorts.
     .map((column) => ({ enableSorting: false, ...column }));
 
   return (
@@ -794,7 +848,8 @@ function ScopedLibrary({ canWrite }) {
       )}
       {!firstRun && (
         <Stack spacing={0.5} sx={{ minWidth: 0 }}>
-          {/* Search, then Show, Used by and Filter. Below sm the box takes its own row. */}
+          {/* One row: the box, then Show, Used by and Filter. Below sm the box
+              wraps onto a row of its own and the other three share the next. */}
           <ListToolbar useFlexGap sx={{ flexWrap: "wrap", rowGap: 1 }}>
             {/* The box holds private text: a name search, or a file phrase before
                 it is submitted. ph-no-capture keeps it out of PostHog autocapture
@@ -808,18 +863,13 @@ function ScopedLibrary({ canWrite }) {
               error={tooManyTerms || phraseInvalid}
               inputProps={{
                 "aria-label": "Search skills",
-                "aria-describedby": underBox ? searchHintId : undefined,
+                "aria-describedby": searchHint ? searchHintId : undefined,
               }}
               onChange={(event) => {
-                setTerm(event.target.value);
                 setPhraseInvalid(false);
+                setTerm(event.target.value);
               }}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || !fileSearch || !term.trim())
-                  return;
-                event.preventDefault();
-                searchInsideFiles();
-              }}
+              onKeyDown={submitOnEnter}
               sx={{ width: { xs: 1, sm: 280 }, minWidth: 0 }}
             />
             <Stack
@@ -833,19 +883,12 @@ function ScopedLibrary({ canWrite }) {
                 select
                 size="small"
                 value={show}
-                onChange={(event) => {
-                  if (event.target.value !== CUSTOM_SHOW.value)
-                    changeParams(presetParams(event.target.value));
-                }}
+                onChange={(event) => pickShow(event.target.value)}
                 SelectProps={{
                   inputProps: { "aria-label": "Show" },
-                  renderValue: showLabel,
+                  renderValue: (value) => showLabels.get(value) ?? "",
                 }}
-                sx={{
-                  width: { sm: 200 },
-                  flex: { xs: 1, sm: "none" },
-                  minWidth: 0,
-                }}
+                sx={TOOLBAR_SELECT_SX}
               >
                 {presets.map((preset) => (
                   <MenuItem key={preset.value} value={preset.value}>
@@ -861,7 +904,7 @@ function ScopedLibrary({ canWrite }) {
                     )}
                   </MenuItem>
                 ))}
-                {/* Shown only while the filters match no option. */}
+                {/* Listed only while the filters match no entry above. */}
                 {show === CUSTOM_SHOW.value && (
                   <MenuItem value={CUSTOM_SHOW.value} disabled>
                     {CUSTOM_SHOW.label}
@@ -873,35 +916,31 @@ function ScopedLibrary({ canWrite }) {
                 chosen={chosenAgent}
                 inputRef={agentRef}
                 onNameKnown={setChosenAgent}
-                onChange={(agent) => {
-                  setChosenAgent(agent);
-                  changeParams({ used_by_agent_id: agent?.id ?? null });
-                }}
-                sx={{
-                  width: { sm: 200 },
-                  flex: { xs: 1, sm: "none" },
-                  minWidth: 0,
-                }}
+                onChange={pickAgent}
+                sx={TOOLBAR_SELECT_SX}
               />
               <FilterButton
                 fields={fields}
                 value={panelRows}
-                onChange={(next) => changeParams(rowsToParams(next, { traces }))}
+                onChange={(nextRows) =>
+                  changeParams(rowsToParams(nextRows, { traces }))
+                }
                 open={filterOpen}
                 onOpenChange={setFilterOpen}
                 showAi={false}
               />
             </Stack>
           </ListToolbar>
-          {underBox && (
+          {searchHint && (
             <Box id={searchHintId} sx={{ display: "flex", minWidth: 0 }}>
-              {underBox}
+              {searchHint}
             </Box>
           )}
         </Stack>
       )}
       {!firstRun && chips.length > 0 && (
-        // ph-no-capture keeps the file phrase and filter values out of PostHog autocapture and replay.
+        // Chips repeat the phrase and filter values: no PostHog autocapture
+        // or replay of them.
         <Box className="ph-no-capture" sx={{ minWidth: 0 }}>
           <FilterChips
             extraFilters={chips}
@@ -913,10 +952,10 @@ function ScopedLibrary({ canWrite }) {
           />
         </Box>
       )}
-      {/* Above the results, so it also explains a search with no matches. */}
-      {!waiting && !failed && contentWithheld > 0 && (
-        <Typography variant="s3" color="text.secondary" role="status">
-          {contentWithheldNotice(contentWithheld)}
+      {/* Above the results, since it can be what explains an empty list. */}
+      {!waiting && !failed && skippedFiles > 0 && (
+        <Typography role="status" variant="s3" color="text.secondary">
+          {skippedFilesCopy(skippedFiles)}
         </Typography>
       )}
       {outOfRange ? (
@@ -937,14 +976,7 @@ function ScopedLibrary({ canWrite }) {
         <ErrorState
           title={failure.title}
           detail={failure.detail}
-          onRetry={
-            failure.retry
-              ? () => {
-                  changeParams({ state: null }, false);
-                  query.refetch();
-                }
-              : undefined
-          }
+          onRetry={failure.retry ? retryLoad : undefined}
         />
       ) : firstRun ? (
         <LibraryEmptyState
@@ -982,52 +1014,53 @@ function ScopedLibrary({ canWrite }) {
               {line}
             </Box>
           ))}
-          onClearFilters={clearFilters}
+          onClearFilters={clearSearchAndFilters}
         />
       ) : (
         <Box sx={{ minWidth: 0 }}>
-          {phone ? (
-            waiting ? (
-              <ContentSkeleton variant="rows" rows={6} label="Loading skills" />
-            ) : (
-              <Stack
-                component="ul"
-                aria-label="Skills"
-                aria-busy={refreshing || undefined}
-                sx={{
-                  listStyle: "none",
-                  m: 0,
-                  p: 0,
-                  opacity: refreshing ? 0.5 : 1,
-                }}
-              >
-                {rows.map((skill) => (
-                  <SkillCard
-                    key={skill.id}
-                    skill={skill}
-                    onOpen={openSkill}
-                    traces={traces}
-                  />
-                ))}
-              </Stack>
-            )
-          ) : (
+          {phone && waiting && (
+            <ContentSkeleton variant="rows" rows={6} label="Loading skills" />
+          )}
+          {phone && !waiting && (
+            <Stack
+              component="ul"
+              aria-label="Skills"
+              aria-busy={refreshing || undefined}
+              sx={{
+                listStyle: "none",
+                m: 0,
+                p: 0,
+                opacity: refreshing ? 0.5 : 1,
+              }}
+            >
+              {rows.map((skill) => (
+                <SkillCard
+                  key={skill.id}
+                  skill={skill}
+                  onOpen={openSkill}
+                  traces={traces}
+                />
+              ))}
+            </Stack>
+          )}
+          {!phone && (
+            // First load: DataTable's skeleton rows under the real headers. A
+            // refetch dims the rows already shown instead.
             <Box
               sx={{
                 height:
-                  (waiting ? SKELETON_ROWS : rows.length) * rowHeight +
+                  (waiting ? FIRST_LOAD_ROWS : rows.length) * tableRowHeight +
                   TABLE_HEADER_HEIGHT.default,
                 "& .MuiDataGrid-row:last-child .MuiDataGrid-cell": {
                   borderBottom: 0,
                 },
               }}
             >
-              {/* First load: skeleton rows under the real headers. A refetch dims the rows shown. */}
               <DataTable
                 columns={columns}
                 data={rows}
                 rowCount={count}
-                rowHeight={rowHeight}
+                rowHeight={tableRowHeight}
                 isLoading={waiting || refreshing}
                 sorting={sorting}
                 onSortingChange={changeSorting}
@@ -1077,4 +1110,6 @@ function ScopedLibrary({ canWrite }) {
     </Stack>
   );
 }
-ScopedLibrary.propTypes = { canWrite: PropTypes.bool };
+ScopedLibrary.propTypes = {
+  canWrite: PropTypes.bool,
+};

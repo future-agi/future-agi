@@ -132,26 +132,17 @@ export const mapSkill = (value) =>
           : {}),
       }
     : null;
-// A library row from a file-text search carries one match: the file, its
-// version and a masked snippet. Nothing else from the match is kept.
+// A library row found by a file-text search shows one match: the file, its
+// version and the masked snippet. The rest of that match, and any further
+// match, is dropped.
 export const mapSkillLibraryRow = (value) => {
-  const [match] = Array.isArray(value.content_matches)
-    ? value.content_matches
-    : [];
-  return {
-    ...mapSkill(value),
-    ...(match
-      ? {
-          contentMatches: [
-            {
-              path: match.path,
-              version: match.version,
-              snippet: match.snippet,
-            },
-          ],
-        }
-      : {}),
-  };
+  const skill = mapSkill(value);
+  const first = Array.isArray(value.content_matches)
+    ? value.content_matches[0]
+    : undefined;
+  if (!first) return skill;
+  const { path, version, snippet } = first;
+  return { ...skill, contentMatches: [{ path, version, snippet }] };
 };
 export const mapPage = (value, mapper) => ({
   results: (value.results || []).map(mapper),
@@ -170,13 +161,13 @@ export const mapPage = (value, mapper) => ({
       }
     : {}),
 });
-// With content_search the server also counts the skills it could not search
-// by file text; without it the field is absent.
+// Only a file-text search reports how many skills it left out of the search;
+// every other list page has no contentSearchWithheld.
+const withheldFromSearch = (count) =>
+  Number.isInteger(count) ? { contentSearchWithheld: count } : {};
 export const mapSkillLibraryPage = (value) => ({
-  ...mapPage(value, mapSkillLibraryRow),
-  ...(Number.isInteger(value.content_search_withheld)
-    ? { contentSearchWithheld: value.content_search_withheld }
-    : {}),
+  ...withheldFromSearch(value.content_search_withheld),
+  ...mapPage(value, (row) => mapSkillLibraryRow(row)),
 });
 export const mapDraft = (value) =>
   value

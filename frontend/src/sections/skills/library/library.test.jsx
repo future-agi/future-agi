@@ -13,7 +13,8 @@ import { setSkillTracesOverride } from "../runtime/skillTracesFlag";
 const api = vi.hoisted(() => ({
   isViewer: false, canAdmin: true, restoreReady: false, canArchive: true, list: vi.fn(), templates: vi.fn(), create: vi.fn(), archive: vi.fn(),
   assistEnabled: true, canMove: true, preview: vi.fn(), importSkills: vi.fn(), download: vi.fn(), refetch: vi.fn(), limits: vi.fn(),
-  agents: vi.fn(), scopeKey: "scope-a",
+  // The organization, workspace and user the library belongs to, and the Used by picker's suggestions.
+  scopeKey: "scope-a", agents: vi.fn(),
 }));
 const AGENT_ID = "00000000-1111-2222-3333-444444444444";
 vi.mock("src/api/skills/runtime", () => ({ useLibraryRuntime: () => ({ data: { rows: [] }, isPending: false, isError: false, fetchStatus: 'idle' }) }));
@@ -21,7 +22,7 @@ vi.mock("src/api/skills", () => ({
   // The generated contract decides whether the archive confirm promises a way back.
   archivedSkillsReady: () => api.restoreReady,
   useSkillsList: api.list,
-  useLibraryAgents: (...args) => api.agents(...args),
+  useLibraryAgents: (search, open) => api.agents(search, open),
   useSkill: () => ({ data: { ...skill, labels: skill.labels.map((label) => ({ ...label, canMove: api.canMove })), protectedLabelNames: ["production"], permissions: { canArchive: api.canArchive, canManageLabelProtection: api.canMove }, releaseRevision: 3 } }),
   useSkillTemplates: api.templates,
   useCreateSkill: () => ({ mutateAsync: api.create, isPending: false }),
@@ -33,7 +34,7 @@ vi.mock("src/api/skills", () => ({
   getSkillErrorCode: (error) => error.code,
 }));
 vi.mock("../utils/access", () => ({ useSkillsAccess: () => ({ ready: true, isViewer: api.isViewer, canWrite: !api.isViewer, canAdmin: api.canAdmin, scopeKey: api.scopeKey }) }));
-// Partial: the shared Filter panel reaches the app snackbar, which styles notistack's MaterialDesignContent.
+// Only the toast is replaced. The Filter panel's imports reach the app snackbar, whose styles wrap notistack's own components.
 vi.mock("notistack", async (importOriginal) => ({ ...(await importOriginal()), enqueueSnackbar: vi.fn() }));
 // CTX5 rewrites the restore dialog's own copy in parallel, so this lane tests the view against a stand-in.
 // The stand-in runs the real operation hook, so the retained key and retry behave as they do in the dialog.
@@ -78,9 +79,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.isViewer = false; api.canAdmin = true; api.restoreReady = false; api.canArchive = true;
   api.canMove = true; api.assistEnabled = true; api.scopeKey = "scope-a";
-  // Like the real hook: no suggestions until the list opens.
-  api.agents.mockImplementation((_search, enabled) => ({
-    data: enabled ? [{ id: AGENT_ID, name: "Reader" }] : undefined, isFetching: false, isError: false,
+  // As with the real hook, suggestions arrive only once the picker asks for them.
+  api.agents.mockImplementation((_search, open) => ({
+    data: open ? [{ id: AGENT_ID, name: "Reader" }] : undefined,
+    isFetching: false,
+    isError: false,
   }));
   api.list.mockReturnValue(listResult());
   api.templates.mockReturnValue({ data: templates, isPending: false, isError: false, refetch: vi.fn() });
@@ -91,7 +94,10 @@ beforeEach(() => {
   api.limits.mockReturnValue({ data: undefined });
 });
 
-// The shared Filter panel reads through React Query even while closed.
+// An answer with no rows; the workspace stats still come back.
+const emptyPage = (more = {}) => listResult({ results: [], count: 0, ...more });
+
+// FilterButton's panel runs React Query hooks even while it is closed.
 const libraryUi = () => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <SkillsLibraryView />
@@ -104,14 +110,17 @@ const url = () => new URLSearchParams(window.location.search);
 const searchBox = () => screen.getByRole("textbox", { name: "Search skills" });
 const chip = (column) => document.querySelector(`[data-filter-chip-column="${column}"]`);
 const removeChip = (column) => fireEvent.click(chip(column).querySelector(".MuiChip-deleteIcon"));
-// The open panel is a modal that hides the page, so the trigger is found hidden or not.
+// The open panel is modal and hides the rest of the page from the accessibility tree.
 const filterButton = () => screen.getByRole("button", { name: /^Filter/, hidden: true });
-// Escape from inside the panel closes it, keeps its rows and applies what is pending.
+// Escape inside the panel closes it and applies anything still pending.
 const closePanel = (inside) => fireEvent.keyDown(inside, { key: "Escape" });
 const pickProperty = (id) => {
   fireEvent.click(screen.getByRole("button", { name: "Property" }));
   fireEvent.click(document.querySelector(`[data-filter-property-option="${id}"]`));
 };
+// Below sm: every max-width media query matches, as on a phone.
+const phoneScreen = () =>
+  vi.stubGlobal("matchMedia", (query) => ({ matches: /max-width/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
 
 function renderCreate() {
   return renderWithRouter(<NewSkillDialog open onClose={vi.fn()} />, { route: "/dashboard/skills" });
@@ -193,11 +202,12 @@ describe("Skills library", () => {
     expect(screen.getByRole("combobox", { name: "Show" })).toHaveTextContent("All skills");
     expect(screen.getByRole("combobox", { name: "Used by agent" })).toHaveAttribute("placeholder", "Any agent");
     expect(filterButton()).toHaveTextContent(/^Filter$/);
-    for (const name of ["Tag", "Label", "Frontmatter key", "Match", "Value", "Sort", "Search file text"])
-      expect(screen.queryByRole("textbox", { name }) || screen.queryByRole("combobox", { name })).toBeNull();
-    for (const name of ["More filters", "Search files", "Clear filters"])
-      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
-    expect(screen.queryByText("Updating…")).not.toBeInTheDocument();
+    // None of the old per-field controls, the second filter row or its buttons.
+    const field = (name) => screen.queryByRole("textbox", { name }) ?? screen.queryByRole("combobox", { name });
+    for (const name of ["Tag", "Label", "Frontmatter key", "Match", "Value", "Sort", "Search file text"]) expect(field(name)).toBeNull();
+    for (const name of ["More filters", "Search files", "Clear filters"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    // No badge while rows load, and no chips row while nothing is set.
+    expect(screen.queryByText("Updating…")).toBeNull();
     expect(chip("tag")).toBeNull();
   });
 
@@ -211,12 +221,14 @@ describe("Skills library", () => {
 
   it.each(["loading", "error", "empty"])("allows the %s state through the URL", (state) => {
     renderLibrary(`?state=${state}`);
-    const text = { loading: "Loading", error: "Couldn't load skills.", empty: "Give your agents a shared library" };
-    // Loading: DataTable's skeleton rows under the real headers, the only loader.
     if (state === "loading") {
-      expect(screen.getByLabelText(text[state])).toBeInTheDocument();
+      // The only loader: DataTable's skeleton rows, under the real column headers.
+      expect(screen.getByLabelText("Loading")).toBeInTheDocument();
       expect(screen.getByText("Name", { selector: ".MuiDataGrid-columnHeaderTitle" })).toBeInTheDocument();
-    } else expect(screen.getByText(text[state])).toBeInTheDocument();
+    } else {
+      const copy = { error: "Couldn't load skills.", empty: "Give your agents a shared library" };
+      expect(screen.getByText(copy[state])).toBeInTheDocument();
+    }
     expect(screen.queryByRole("link", { name: "support-policy" })).not.toBeInTheDocument();
   });
 
@@ -224,7 +236,7 @@ describe("Skills library", () => {
     renderLibrary("?tag=support&label=staging&sort=name&order=asc&page=4&page_size=50&keep=yes");
     expect(api.list).toHaveBeenLastCalledWith({ search: "", tag: "support", label: "staging", sort: "name", order: "asc", page: 4, pageSize: 50 });
     fireEvent.change(searchBox(), { target: { value: "refund " } });
-    // Nothing is sent while typing.
+    // Typing alone sends nothing.
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ search: "", page: 4 }));
     await waitFor(() =>
       expect(api.list).toHaveBeenLastCalledWith({ search: "refund", tag: "support", label: "staging", sort: "name", order: "asc", page: 1, pageSize: 50 }),
@@ -259,16 +271,17 @@ describe("Skills library", () => {
       return listResult({ results: matches.slice((page - 1) * pageSize, page * pageSize), count: matches.length, totalPages: Math.ceil(matches.length / pageSize) });
     });
     renderLibrary("?search=skill&keep=yes");
+    // The one finance skill is the 26th, past the first page.
     expect(screen.queryByRole("link", { name: "skill-25" })).not.toBeInTheDocument();
     fireEvent.click(filterButton());
     pickProperty("tag");
-    const value = screen.getByPlaceholderText("Enter text...");
-    fireEvent.change(value, { target: { value: "finance" } });
-    // Rows apply on their own after a short pause; there is no Apply button.
+    const tagValue = screen.getByPlaceholderText("Enter text...");
+    fireEvent.change(tagValue, { target: { value: "finance" } });
+    // The panel has no Apply button: a complete row applies by itself after a short pause.
     await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "finance", search: "skill", page: 1 })));
     expect(url().get("tag")).toBe("finance");
     expect(url().get("keep")).toBe("yes");
-    closePanel(value);
+    closePanel(tagValue);
     await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
     expect(screen.getByRole("link", { name: "skill-25" })).toBeInTheDocument();
     expect(chip("tag")).toHaveTextContent(/Tag\s*=\s*finance/);
@@ -280,10 +293,11 @@ describe("Skills library", () => {
     expect(chip("tag")).toHaveTextContent(/Tag\s*=\s*support/);
     expect(chip("label")).toHaveTextContent(/Label\s*=\s*staging/);
     removeChip("tag");
-    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "", label: "staging", search: "policy", usedByAgentId: AGENT_ID, page: 1 }));
+    expect(chip("tag")).toBeNull();
     expect(url().get("tag")).toBeNull();
     expect(url().get("keep")).toBe("yes");
-    expect(chip("tag")).toBeNull();
+    // Sent again from page 1, with the label, the search and the agent unchanged.
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tag: "", label: "staging", search: "policy", usedByAgentId: AGENT_ID, page: 1 }));
   });
 
   it("clears every filter, the agent and the file phrase from the chips row, and keeps the search box", () => {
@@ -303,8 +317,9 @@ describe("Skills library", () => {
     renderLibrary("?tag=support");
     fireEvent.click(chip("tag"));
     expect(filterButton()).toHaveAttribute("aria-expanded", "true");
-    // The panel's rows come from the URL.
-    closePanel(await screen.findByDisplayValue("support"));
+    // The panel's Tag row holds the tag from the URL.
+    const tagValue = await screen.findByDisplayValue("support");
+    closePanel(tagValue);
     await waitFor(() => expect(filterButton()).toHaveAttribute("aria-expanded", "false"));
     expect(url().get("tag")).toBe("support");
     fireEvent.click(await screen.findByRole("button", { name: "Add filter" }));
@@ -313,14 +328,15 @@ describe("Skills library", () => {
 
   it("sorts from the Name and Updated headers and shows no sort for the default order", () => {
     renderLibrary("?page=2");
-    const header = (name) => screen.getByText(name, { selector: ".MuiDataGrid-columnHeaderTitle" }).closest('[role="columnheader"]');
-    expect(header("Updated")).not.toHaveAttribute("aria-sort", "descending");
-    expect(screen.queryByRole("combobox", { name: "Sort" })).not.toBeInTheDocument();
-    fireEvent.click(header("Name"));
+    const columnHeader = (title) => screen.getByText(title, { selector: ".MuiDataGrid-columnHeaderTitle" }).closest('[role="columnheader"]');
+    // Newest update first is the default; it marks no header, and no Sort select is left.
+    expect(columnHeader("Updated")).not.toHaveAttribute("aria-sort", "descending");
+    expect(screen.queryByRole("combobox", { name: "Sort" })).toBeNull();
+    fireEvent.click(columnHeader("Name"));
     expect(url().get("sort")).toBe("name");
     expect(url().get("order")).toBe("asc");
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "name", order: "asc", page: 1 }));
-    expect(header("Name")).toHaveAttribute("aria-sort", "ascending");
+    expect(columnHeader("Name")).toHaveAttribute("aria-sort", "ascending");
   });
 
   it("normalizes malformed pagination and moves between server pages", () => {
@@ -411,27 +427,31 @@ describe("Skills library", () => {
   });
 
   it("sends a frontmatter filter from the URL, names it as a chip and clears all three params with its ×", () => {
-    api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+    api.list.mockReturnValue(emptyPage());
     renderLibrary("?frontmatter_key=metadata.owner&frontmatter_op=contains&frontmatter_value=ali&page=3&keep=yes");
     expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ frontmatterKey: "metadata.owner", frontmatterOp: "contains", frontmatterValue: "ali", page: 3 }));
     expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*contains\s*ali/);
     expect(screen.getByText("No skills match your filters")).toBeInTheDocument();
     removeChip("fm:metadata.owner");
-    for (const key of ["frontmatter_key", "frontmatter_op", "frontmatter_value", "page"]) expect(url().get(key)).toBeNull();
+    // The key, operator and value go together, and the list starts again from page 1.
+    for (const name of ["frontmatter_key", "frontmatter_op", "frontmatter_value", "page"]) expect(url().has(name)).toBe(false);
     expect(url().get("keep")).toBe("yes");
-    expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
+    expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterKey");
   });
 
   it("reads a missing owner as Owner is null and sends is_not_set without a value", () => {
+    // A presence match takes no value, so the one left in the link is dropped.
     renderLibrary("?frontmatter_key=metadata.owner&frontmatter_op=is_not_set&frontmatter_value=old");
-    expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterKey: "metadata.owner", frontmatterOp: "is_not_set" });
-    expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterValue");
+    const request = api.list.mock.lastCall[0];
+    expect(request).toMatchObject({ frontmatterKey: "metadata.owner", frontmatterOp: "is_not_set" });
+    expect(request).not.toHaveProperty("frontmatterValue");
     expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*is null/);
   });
 
   it.each(["bad key", "1", "-1", "1_0", "metadata..owner"])("neither sends nor shows the invalid frontmatter key %j", (key) => {
     renderLibrary(`?frontmatter_key=${encodeURIComponent(key)}&frontmatter_value=alice`);
     expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
+    // No chip names it, and Filter counts nothing.
     expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
     expect(filterButton()).toHaveTextContent(/^Filter$/);
   });
@@ -448,6 +468,7 @@ describe("Skills library", () => {
   it("waits for a value before sending a frontmatter match", () => {
     renderLibrary("?frontmatter_key=metadata.owner");
     expect(api.list.mock.calls.at(-1)[0]).not.toHaveProperty("frontmatterKey");
+    // A chip would claim a filter that was never sent.
     expect(chip("fm:metadata.owner")).toBeNull();
   });
 
@@ -456,9 +477,9 @@ describe("Skills library", () => {
     expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterKey: "team.lead", frontmatterOp: "starts_with", frontmatterValue: "Ops" });
     expect(chip("fm:team.lead")).toHaveTextContent(/Frontmatter: team\.lead\s*starts with\s*Ops/);
     fireEvent.click(filterButton());
-    const row = (await screen.findByDisplayValue("Ops")).closest(".MuiStack-root");
-    expect(within(row).getByText("Frontmatter: team.lead")).toBeInTheDocument();
-    expect(within(row).getByRole("combobox")).toHaveTextContent("starts with");
+    const panelRow = (await screen.findByDisplayValue("Ops")).closest(".MuiStack-root");
+    expect(within(panelRow).getByText("Frontmatter: team.lead")).toBeInTheDocument();
+    expect(within(panelRow).getByRole("combobox")).toHaveTextContent("starts with");
   });
 
   describe("file text search from the search box", () => {
@@ -467,33 +488,36 @@ describe("Skills library", () => {
 
     it("hints below 3 characters, then searches inside files on request and keeps the phrase out of the URL", () => {
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
-      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+      api.list.mockReturnValue(emptyPage());
       renderLibrary("?page=3&sort=name&page_size=50");
       fireEvent.change(searchBox(), { target: { value: "ab" } });
       expect(screen.getByText("Type 3 or more characters to search inside files too.")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /Search inside files/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Search inside files/ })).toBeNull();
       fireEvent.change(searchBox(), { target: { value: " handoff " } });
       fireEvent.click(screen.getByRole("button", { name: 'Search inside files for "handoff"' }));
-      // Sent without the name search it replaces, from page 1, as the term was never applied as you typed.
+      // The phrase takes the place of the name search it was typed as, from page 1.
       expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff", search: "", page: 1 });
       expect(searchBox()).toHaveValue("");
       expect(window.location.search).toBe("?sort=name&page_size=50");
       expect(fileChip()).toHaveTextContent(/File text\s*contains\s*handoff/);
+      // The chip repeats the phrase, so PostHog neither captures nor replays it.
       expect(fileChip().closest(".ph-no-capture")).not.toBeNull();
       expect(screen.getByText("File text search looks in each skill's latest published version.")).toBeInTheDocument();
       removeChip("content_search");
-      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
       expect(fileChip()).toBeNull();
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
     });
 
     it("searches inside files on Enter and refuses an invalid phrase", () => {
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
       renderLibrary();
+      // One character over the limit.
       fireEvent.change(searchBox(), { target: { value: "x".repeat(129) } });
       fireEvent.keyDown(searchBox(), { key: "Enter" });
-      expect(screen.getByText("Enter 3–128 characters without control characters.")).toBeInTheDocument();
       expect(searchBox()).toHaveAttribute("aria-invalid", "true");
+      expect(screen.getByText("Enter 3–128 characters without control characters.")).toBeInTheDocument();
       expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
+      // Editing clears the error, and Enter then submits the new text.
       fireEvent.change(searchBox(), { target: { value: "refund window" } });
       expect(searchBox()).not.toHaveAttribute("aria-invalid", "true");
       fireEvent.keyDown(searchBox(), { key: "Enter" });
@@ -511,7 +535,7 @@ describe("Skills library", () => {
     });
 
     it("keeps the no-results title, which repeats the name search, out of PostHog with file search off", () => {
-      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+      api.list.mockReturnValue(emptyPage());
       renderLibrary("?search=missing");
       const title = screen.getByText('No skills match "missing"');
       expect(title.closest(".ph-no-capture")).not.toBeNull();
@@ -520,7 +544,7 @@ describe("Skills library", () => {
 
     it("sends the typed text as a name search after the pause, never in the URL, then searches inside files when submitted", async () => {
       vi.stubEnv("VITE_SKILL_CONTENT_SEARCH", "on");
-      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+      api.list.mockReturnValue(emptyPage());
       renderLibrary("?sort=name&page_size=50");
       fireEvent.change(searchBox(), { target: { value: "handoff" } });
       // Until it is submitted, the text is a name search like any other: sent as `search`, never in the URL.
@@ -554,18 +578,20 @@ describe("Skills library", () => {
       fireEvent.change(searchBox(), { target: { value: "handoff" } });
       fireEvent.keyDown(searchBox(), { key: "Enter" });
       expect(api.list.mock.lastCall[0]).toMatchObject({ contentSearch: "handoff" });
+      // Another scope remounts the library, and the phrase lived only in memory.
       api.scopeKey = "scope-b";
       view.rerender(libraryUi());
-      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
       expect(fileChip()).toBeNull();
+      expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
     });
 
     it("offers file search only when the build turns it on", () => {
       renderLibrary();
       fireEvent.change(searchBox(), { target: { value: "handoff" } });
+      // Neither the offer nor the hint shows, and Enter sends no phrase.
+      expect(screen.queryByRole("button", { name: /Search inside files/ })).toBeNull();
+      expect(screen.queryByText(/search inside files too/)).toBeNull();
       fireEvent.keyDown(searchBox(), { key: "Enter" });
-      expect(screen.queryByRole("button", { name: /Search inside files/ })).not.toBeInTheDocument();
-      expect(screen.queryByText(/search inside files too/)).not.toBeInTheDocument();
       expect(api.list.mock.lastCall[0]).not.toHaveProperty("contentSearch");
     });
   });
@@ -573,9 +599,9 @@ describe("Skills library", () => {
   describe("Show", () => {
     afterEach(() => setSkillTracesOverride(null));
     const show = () => screen.getByRole("combobox", { name: "Show" });
-    const choose = (name) => {
+    const choose = (option) => {
       fireEvent.mouseDown(show());
-      fireEvent.click(screen.getByRole("option", { name }));
+      fireEvent.click(screen.getByRole("option", { name: option }));
     };
 
     it("sets a preset's params, clears the other presets and keeps tag, agent and search", () => {
@@ -583,29 +609,33 @@ describe("Skills library", () => {
       renderLibrary(`?search=policy&tag=finance&used_by_agent_id=${AGENT_ID}&latest_test_failed=true&page=2`);
       expect(show()).toHaveTextContent("Latest test failed");
       choose("Worse since the last production change");
-      expect(api.list.mock.lastCall[0]).toMatchObject({ label: "production", regressedAfterLastLabelMove: true, tag: "finance", search: "policy", usedByAgentId: AGENT_ID, page: 1 });
-      expect(api.list.mock.lastCall[0]).not.toHaveProperty("latestTestFailed");
-      expect(url().get("regressed_after_last_label_move")).toBe("true");
+      const worse = api.list.mock.lastCall[0];
+      expect(worse).toMatchObject({ label: "production", regressedAfterLastLabelMove: true, tag: "finance", search: "policy", usedByAgentId: AGENT_ID, page: 1 });
+      expect(worse).not.toHaveProperty("latestTestFailed");
       expect(url().get("label")).toBe("production");
+      expect(url().get("regressed_after_last_label_move")).toBe("true");
       expect(url().get("latest_test_failed")).toBeNull();
+      // A preset's own params are its link; there is no show param.
       expect(url().has("show")).toBe(false);
-      // The regression chip stands in for the production label.
+      // The regression chip stands in for the production label it brings with it.
       expect(chip("last_production_change")).toHaveTextContent(/Last production change\s*=\s*Made it worse/);
       expect(chip("label")).toBeNull();
       choose(/^Fetched, not loaded \(7 days\)/);
-      expect(api.list.mock.lastCall[0]).toMatchObject({ noRuntimeLoadDays: 7, label: "" });
-      expect(api.list.mock.lastCall[0]).not.toHaveProperty("regressedAfterLastLabelMove");
+      const notLoaded = api.list.mock.lastCall[0];
+      expect(notLoaded).toMatchObject({ noRuntimeLoadDays: 7, label: "" });
+      expect(notLoaded).not.toHaveProperty("regressedAfterLastLabelMove");
       expect(chip("not_loaded_days")).toHaveTextContent(/Fetched, not loaded \(days\)\s*=\s*7/);
       choose("All skills");
-      for (const key of ["label", "latest_test_failed", "regressed_after_last_label_move", "no_runtime_load_days"]) expect(url().get(key)).toBeNull();
+      for (const name of ["label", "latest_test_failed", "regressed_after_last_label_move", "no_runtime_load_days"]) expect(url().get(name)).toBeNull();
       expect(url().get("tag")).toBe("finance");
     });
 
     it("reads In production from label=production and shows Custom for what no option matches", () => {
-      const view = renderLibrary("?label=production");
+      const production = renderLibrary("?label=production");
       expect(show()).toHaveTextContent("In production");
       expect(chip("label")).toHaveTextContent(/Label\s*=\s*production/);
-      view.unmount();
+      production.unmount();
+      // Staging matches no option, so Show reads Custom, which can't be picked.
       renderLibrary("?label=staging");
       expect(show()).toHaveTextContent("Custom");
       fireEvent.mouseDown(show());
@@ -613,38 +643,68 @@ describe("Skills library", () => {
     });
 
     it("offers the load-based options only while skill traces are on", () => {
+      const offered = () => screen.getAllByRole("option").map((option) => option.textContent);
       setSkillTracesOverride(false);
+      const off = renderLibrary();
+      fireEvent.mouseDown(show());
+      expect(offered()).toEqual(["All skills", "In production", "Latest test failed"]);
+      off.unmount();
+      setSkillTracesOverride(true);
       renderLibrary();
       fireEvent.mouseDown(show());
-      expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["All skills", "In production", "Latest test failed"]);
+      // The days option carries a second line saying which apps it counts.
+      expect(offered()).toEqual(["All skills", "In production", "Latest test failed", "Worse since the last production change", "Fetched, not loaded (7 days)Only apps that can report loads"]);
+    });
+
+    it("neither sends nor shows a link's load and regression params while skill traces are off", () => {
+      setSkillTracesOverride(false);
+      renderLibrary("?regressed_after_last_label_move=true&no_runtime_load_days=7");
+      const request = api.list.mock.lastCall[0];
+      expect(request).not.toHaveProperty("noRuntimeLoadDays");
+      expect(request).not.toHaveProperty("regressedAfterLastLabelMove");
+      // No chip, no count on Filter, and Show stays on All skills.
+      expect(document.querySelector("[data-filter-chip-column]")).toBeNull();
+      expect(filterButton()).toHaveTextContent(/^Filter$/);
+      expect(show()).toHaveTextContent("All skills");
     });
 
     it.each([
       ["latest_test_failed=true", "No skill's latest test failed."],
       ["regressed_after_last_label_move=true&label=production", "No skill got worse after its last production change."],
       ["no_runtime_load_days=7", "Every skill fetched by an app that reports loads was loaded in the last 7 days."],
-    ])("says what an empty %s means", (search, title) => {
+    ])("says what an empty %s means", (link, title) => {
       setSkillTracesOverride(true);
-      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
-      renderLibrary(`?${search}`);
+      api.list.mockReturnValue(emptyPage());
+      renderLibrary(`?${link}`);
       expect(screen.getByText(title)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Clear filters/i })).toBeInTheDocument();
+    });
+
+    it("waits on the skeleton, not an empty state, while an empty previous answer stands in", () => {
+      setSkillTracesOverride(true);
+      api.list.mockReturnValue({ ...emptyPage(), isFetching: true, isPlaceholderData: true });
+      renderLibrary("?regressed_after_last_label_move=true&label=production");
+      // That empty answer was for an earlier request, so nothing yet says this one is empty.
+      expect(screen.queryByText("No skill got worse after its last production change.")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Clear filters/i })).toBeNull();
+      expect(screen.getByLabelText("Loading")).toBeInTheDocument();
     });
   });
 
   describe("Used by agent", () => {
     const picker = () => screen.getByRole("combobox", { name: "Used by agent" });
+    const openList = () => fireEvent.keyDown(picker(), { key: "ArrowDown" });
 
     it("asks for agent suggestions only once the list opens", () => {
       renderLibrary();
       expect(api.agents).toHaveBeenLastCalledWith("", false);
-      fireEvent.keyDown(picker(), { key: "ArrowDown" });
+      openList();
       expect(api.agents).toHaveBeenLastCalledWith("", true);
     });
 
     it("sends a picked agent from page 1 and names it in a chip that focuses the picker", () => {
       renderLibrary("?page=2");
-      fireEvent.keyDown(picker(), { key: "ArrowDown" });
+      openList();
       fireEvent.click(screen.getByRole("option", { name: "Reader" }));
       expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID, page: 1 });
       expect(url().get("used_by_agent_id")).toBe(AGENT_ID);
@@ -664,22 +724,24 @@ describe("Skills library", () => {
     });
 
     it("keeps a linked agent's name, and the text being typed, when a new search has no results yet", async () => {
-      // Like the real hook: a new search key has no data until it loads.
-      api.agents.mockImplementation((search, enabled) => ({
-        data: enabled && search === "" ? [{ id: AGENT_ID, name: "Reader" }] : undefined,
-        isFetching: enabled && search !== "", isError: false,
+      // As with the real hook, a search the server hasn't answered yet has no data.
+      api.agents.mockImplementation((search, open) => ({
+        data: open && search === "" ? [{ id: AGENT_ID, name: "Reader" }] : undefined,
+        isFetching: open && search !== "",
+        isError: false,
       }));
       renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
       expect(picker()).toHaveValue("Reader");
       fireEvent.change(picker(), { target: { value: "Wri" } });
       await waitFor(() => expect(api.agents).toHaveBeenLastCalledWith("Wri", true));
       expect(picker()).toHaveValue("Wri");
+      // Typing alone changes no filter: the request and the chip still name Reader.
       expect(api.list.mock.lastCall[0]).toMatchObject({ usedByAgentId: AGENT_ID });
       expect(chip("used_by_agent_id")).toHaveTextContent(/Used by\s*=\s*Reader/);
     });
 
     it("says an agent alone uses no skills yet", () => {
-      api.list.mockReturnValue(listResult({ results: [], count: 0 }));
+      api.list.mockReturnValue(emptyPage());
       renderLibrary(`?used_by_agent_id=${AGENT_ID}`);
       expect(screen.getByText("Reader doesn't use any skills yet.")).toBeInTheDocument();
     });
@@ -692,55 +754,47 @@ describe("Skills library", () => {
     });
   });
 
-  it('ignores runtime deep links when tracing controls are off', () => {
-    renderLibrary('?no_runtime_load_days=7&regressed_after_last_label_move=true');
-    expect(api.list.mock.lastCall[0]).not.toHaveProperty('regressedAfterLastLabelMove');
-    expect(api.list.mock.lastCall[0]).not.toHaveProperty('noRuntimeLoadDays');
-    // Neither sent nor shown: no chip, no count, and Show stays on All skills.
-    expect(document.querySelector('[data-filter-chip-column]')).toBeNull();
-    expect(filterButton()).toHaveTextContent(/^Filter$/);
-    expect(screen.getByRole('combobox', { name: 'Show' })).toHaveTextContent('All skills');
-  });
+  describe("file matches and unsearched files", () => {
+    afterEach(() => vi.unstubAllGlobals());
+    // The library over a single list answer.
+    const showAnswer = (data, search = "") => {
+      api.list.mockReturnValue(listResult(data));
+      return renderLibrary(search);
+    };
 
-  it.each([false, true])('renders a content match as text and says when it is not the production version (mobile=%s)', (mobile) => {
-    if (mobile) vi.stubGlobal('matchMedia', (media) => ({ matches: /max-width/.test(media), media, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
-    try {
-      api.list.mockReturnValue(listResult({ results: [
-        { ...skill, contentMatches: [{ path: 'guide.md', version: 2, snippet: '<b>handoff</b>' }] },
-        { ...skill, id: 'skill-2', name: 'shift-notes', contentMatches: [{ path: 'SKILL.md', version: 3, snippet: 'owner: handoff-team' }] },
-      ], count: 2 }));
-      renderLibrary();
-      // Production is v2, so only the v3 match says it comes from a newer version.
-      const inProduction = screen.getByText('guide.md (v2): <b>handoff</b>');
-      expect(inProduction).toHaveClass('ph-no-capture');
-      expect(screen.getByText('SKILL.md (v3 · latest, not in production yet): owner: handoff-team')).toHaveClass('ph-no-capture');
-    } finally { vi.unstubAllGlobals(); }
-  });
+    it.each([false, true])("renders a content match as text and says when it is not the production version (mobile=%s)", (mobile) => {
+      if (mobile) phoneScreen();
+      showAnswer({
+        count: 2,
+        results: [
+          { ...skill, contentMatches: [{ path: "guide.md", version: 2, snippet: "<b>handoff</b>" }] },
+          { ...skill, id: "skill-2", name: "shift-notes", contentMatches: [{ path: "SKILL.md", version: 3, snippet: "owner: handoff-team" }] },
+        ],
+      });
+      // Production serves v2, so only the v3 match is called newer. Markup in a snippet stays plain text.
+      const served = screen.getByText("guide.md (v2): <b>handoff</b>");
+      const newer = screen.getByText("SKILL.md (v3 · latest, not in production yet): owner: handoff-team");
+      // File contents stay out of PostHog autocapture and replay.
+      for (const line of [served, newer]) expect(line).toHaveClass("ph-no-capture");
+    });
 
-  it("says when skills were left out of file-text search", () => {
-    api.list.mockReturnValue(
-      listResult({ results: [], count: 0, contentSearchWithheld: 2 }),
-    );
-    renderLibrary("?tag=support");
-    const notice = screen.getByText("Files in 2 skills weren't searched.");
-    expect(notice).toHaveAttribute("role", "status");
-    // Above the empty result, which it helps explain.
-    const empty = screen.getByText("No skills match your filters");
-    expect(notice.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
+    it("says how many skills' files went unsearched, above the empty result it can explain", () => {
+      showAnswer({ results: [], count: 0, contentSearchWithheld: 2 }, "?tag=support");
+      const unsearched = screen.getByText("Files in 2 skills weren't searched.");
+      expect(unsearched).toHaveAttribute("role", "status");
+      const noMatches = screen.getByText("No skills match your filters");
+      expect(unsearched.compareDocumentPosition(noMatches)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
 
-  it("says when one skill was left out of file-text search", () => {
-    api.list.mockReturnValue(
-      listResult({ results: [skill], count: 1, contentSearchWithheld: 1 }),
-    );
-    renderLibrary();
-    expect(screen.getByText("Files in 1 skill weren't searched.")).toBeInTheDocument();
-  });
+    it("counts one unsearched skill in the singular", () => {
+      showAnswer({ contentSearchWithheld: 1 });
+      expect(screen.getByText("Files in 1 skill weren't searched.")).toBeInTheDocument();
+    });
 
-  it.each([0, undefined])("shows no withheld notice for %s", (withheld) => {
-    api.list.mockReturnValue(listResult({ contentSearchWithheld: withheld }));
-    renderLibrary();
-    expect(screen.queryByText(/weren't searched/)).not.toBeInTheDocument();
+    it.each([[0], [undefined]])("shows no unsearched-files notice when the count is %s", (count) => {
+      showAnswer({ contentSearchWithheld: count });
+      expect(screen.queryByText(/weren't searched/)).toBeNull();
+    });
   });
 
   it.each([
@@ -752,51 +806,40 @@ describe("Skills library", () => {
     renderLibrary();
     expect(screen.getByText(title)).toBeInTheDocument();
     expect(screen.getByText(detail)).toBeInTheDocument();
-    // The same request would be refused again, so there is no Retry.
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Couldn't load skills.")).not.toBeInTheDocument();
-    expect(screen.queryByText("No skills match your filters")).not.toBeInTheDocument();
-    expect(screen.queryByText(/weren't searched/)).not.toBeInTheDocument();
+    // The API would refuse the same request again, so there is no Retry.
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    for (const text of ["Couldn't load skills.", "No skills match your filters"]) expect(screen.queryByText(text)).toBeNull();
+    expect(screen.queryByText(/weren't searched/)).toBeNull();
   });
 
   it("keeps the rows on screen, dimmed, while the next request loads", () => {
-    // Page 1's rows stand in while page 2 loads.
+    // The first page's answer stands in while the second page loads.
     api.list.mockReturnValue({ ...listResult({ count: 30, totalPages: 2 }), isFetching: true, isPlaceholderData: true });
     renderLibrary("?page=2");
     expect(screen.getByRole("link", { name: "support-policy" })).toBeInTheDocument();
     expect(screen.getByLabelText("Loading")).toBeInTheDocument();
-    expect(screen.queryByText("Updating…")).not.toBeInTheDocument();
-    // A previous answer is not judged as an empty page.
-    expect(screen.queryByText("This page is no longer available")).not.toBeInTheDocument();
-  });
-
-  it("waits on the skeleton, not an empty state, while an empty previous answer stands in", () => {
-    setSkillTracesOverride(true);
-    try {
-      api.list.mockReturnValue({ ...listResult({ results: [], count: 0 }), isFetching: true, isPlaceholderData: true });
-      renderLibrary("?regressed_after_last_label_move=true&label=production");
-      expect(screen.queryByText("No skill got worse after its last production change.")).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /Clear filters/i })).not.toBeInTheDocument();
-      expect(screen.getByLabelText("Loading")).toBeInTheDocument();
-    } finally { setSkillTracesOverride(null); }
+    expect(screen.queryByText("Updating…")).toBeNull();
+    // An answer for another page can't show that this page is gone.
+    expect(screen.queryByText("This page is no longer available")).toBeNull();
   });
 
   it("sends Owner is not null from the panel as is_set, with no value", async () => {
     renderLibrary("?frontmatter_key=metadata.owner&frontmatter_value=old&keep=yes");
     fireEvent.click(filterButton());
-    const row = (await screen.findByDisplayValue("old")).closest(".MuiStack-root");
-    expect(within(row).getByText("Owner (metadata.owner)")).toBeInTheDocument();
-    fireEvent.mouseDown(within(row).getByRole("combobox"));
+    const ownerRow = (await screen.findByDisplayValue("old")).closest(".MuiStack-root");
+    expect(within(ownerRow).getByText("Owner (metadata.owner)")).toBeInTheDocument();
+    fireEvent.mouseDown(within(ownerRow).getByRole("combobox"));
     fireEvent.click(screen.getByRole("option", { name: "is not null" }));
-    // A presence check takes no value, so the row drops its text box.
-    expect(within(row).queryByPlaceholderText("Enter text...")).not.toBeInTheDocument();
+    // A presence check takes no value, so the row loses its text box.
+    expect(within(ownerRow).queryByPlaceholderText("Enter text...")).toBeNull();
     await waitFor(() => expect(url().get("frontmatter_op")).toBe("is_set"));
     expect(url().get("frontmatter_key")).toBe("metadata.owner");
     expect(url().get("frontmatter_value")).toBeNull();
     expect(url().get("keep")).toBe("yes");
-    expect(api.list.mock.lastCall[0]).toMatchObject({ frontmatterKey: "metadata.owner", frontmatterOp: "is_set" });
-    expect(api.list.mock.lastCall[0]).not.toHaveProperty("frontmatterValue");
-    // The chip reads from the URL, so it already says what was sent.
+    const request = api.list.mock.lastCall[0];
+    expect(request).toMatchObject({ frontmatterKey: "metadata.owner", frontmatterOp: "is_set" });
+    expect(request).not.toHaveProperty("frontmatterValue");
+    // Chips are read back from the URL, so this one names what was sent.
     expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*is not null/);
   });
 });

@@ -1,9 +1,9 @@
-// Removes sign-in parameters, private file searches and the Skills library's
-// search text from Sentry URL fields. It does not rewrite other strings or DOM
-// content; normal diagnostics and the Replay text/media masking are unchanged.
+// Normalizes sign-in callback URLs and drops the Skills library's file-text
+// search and search box text in the Sentry URL fields listed below. It does
+// not rewrite other strings or DOM content; normal diagnostics and the Replay
+// text/media masking are unchanged.
 const FILTERED = "[Filtered protocol URL]";
-const PRIVATE_URL_KEYS = new Set([
-  "content_search",
+const CAPABILITY_KEYS = new Set([
   "saml_code",
   "oauth_code",
   "sso_token",
@@ -13,6 +13,10 @@ const PRIVATE_URL_KEYS = new Set([
   "samlrequest",
   "relaystate",
 ]);
+// The library's file-text search (useSkillsList contentSearch). The user types
+// it and it can quote private file content, so like a capability parameter it
+// is dropped on every path.
+const FILE_SEARCH_KEY = "content_search";
 const CALLBACK_KEYS = new Set(["c", "code", "state"]);
 const URL_FIELDS = [
   "url",
@@ -35,7 +39,8 @@ const URL_FIELDS = [
   "code.filepath",
 ];
 const MARKER =
-  /[?#&](?:content_search|saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate)=/i;
+  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate)=/i;
+const FILE_SEARCH_MARKER = /[?#&]content_search=/i;
 // Capability parameter names are recognized on any path. Error text can carry
 // them percent-encoded (`?%73aml_code=`), so also scan one decoding level, the
 // same level URLSearchParams applies to structured URL fields. Ordinary
@@ -44,8 +49,11 @@ const decodeOnce = (value) =>
   value.replace(/%[0-9a-f]{2}/gi, (escape) =>
     String.fromCharCode(parseInt(escape.slice(1), 16)),
   );
+const hasMarker = (pattern, value) =>
+  pattern.test(value) ||
+  (value.includes("%") && pattern.test(decodeOnce(value)));
 const hasCapabilityMarker = (value) =>
-  MARKER.test(value) || (value.includes("%") && MARKER.test(decodeOnce(value)));
+  hasMarker(MARKER, value) || hasMarker(FILE_SEARCH_MARKER, value);
 const BASE = "https://protocol-url.invalid/";
 const isCallbackPath = (pathname) =>
   pathname === "/saml2_auth" || pathname.includes("/saml2_auth/");
@@ -122,9 +130,10 @@ export function scrubProtocolUrl(value) {
   const callback = isCallbackPath(pathname);
   const library = isLibraryPath(pathname);
   const secretKey = (key) =>
-    PRIVATE_URL_KEYS.has(key.toLowerCase()) ||
-    (callback && CALLBACK_KEYS.has(key.toLowerCase())) ||
-    (library && key.toLowerCase() === LIBRARY_SEARCH_KEY);
+    CAPABILITY_KEYS.has(key.toLowerCase()) ||
+    key.toLowerCase() === FILE_SEARCH_KEY ||
+    (library && key.toLowerCase() === LIBRARY_SEARCH_KEY) ||
+    (callback && CALLBACK_KEYS.has(key.toLowerCase()));
   let changed = false;
   for (const key of Array.from(parsed.searchParams.keys())) {
     if (secretKey(key)) {
@@ -148,22 +157,42 @@ export function scrubProtocolUrl(value) {
   return prefix + result;
 }
 
-// Whether a standalone query, given as a string, key/value pairs or a
-// dictionary, holds the parameter `name` (lower case).
-function queryHasKey(query, name) {
-  if (typeof query === "string")
-    return new RegExp(`[?#&]${name}=`, "i").test(decodeOnce(`?${query}`));
-  const keys = Array.isArray(query)
-    ? query.map((pair) => pair?.[0])
-    : Object.keys(query ?? {});
-  return keys.some((key) => typeof key === "string" && key.toLowerCase() === name);
+// Sentry can record a request's query apart from its URL: as text in
+// url.query, http.query or query_string, or as [key, value] pairs or a
+// dictionary in query_string.
+const QUERY_FIELDS = [
+  "url.query",
+  "http.query",
+  "query_string",
+  "http.query_params",
+];
+
+// Whether such a query holds the parameter `key` (lower case). Text is read
+// the way error text is, one decoding level deep, so the key counts even
+// inside another parameter's value.
+function queryHasKey(query, key) {
+  if (typeof query === "string") {
+    return hasMarker(new RegExp(`[?#&]${key}=`, "i"), `?${query}`);
+  }
+  let names = [];
+  if (Array.isArray(query)) {
+    names = query.map((entry) => entry?.[0]);
+  } else if (query && typeof query === "object") {
+    names = Object.keys(query);
+  }
+  return names.some(
+    (name) => typeof name === "string" && name.toLowerCase() === key,
+  );
 }
 
 // Whether a URL field, with or without a leading HTTP method, points at the
 // library page or the library list API.
 function isLibraryUrl(value) {
   if (typeof value !== "string") return false;
-  const raw = value.replace(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i, "");
+  const raw = value.replace(
+    /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i,
+    "",
+  );
   try {
     return isLibraryPath(decodeURIComponent(new URL(raw, BASE).pathname));
   } catch {
@@ -174,40 +203,35 @@ function isLibraryUrl(value) {
 function urlsIn(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
   const result = { ...data };
-  let privateUrl = false;
+  // Once a URL field loses a parameter, a query recorded beside that URL holds
+  // the same parameter, so the query is dropped as well. Beside a library URL
+  // a query that names `search` is dropped too, even when the URL has none.
+  let urlScrubbed = false;
   let libraryUrl = false;
-  for (const key of URL_FIELDS) {
-    if (key in result) {
-      result[key] = scrubProtocolUrl(data[key]);
-      privateUrl ||= result[key] !== data[key];
-      libraryUrl ||= isLibraryUrl(data[key]);
-    }
+  for (const field of URL_FIELDS) {
+    if (!(field in result)) continue;
+    result[field] = scrubProtocolUrl(data[field]);
+    if (result[field] !== data[field]) urlScrubbed = true;
+    if (isLibraryUrl(data[field])) libraryUrl = true;
   }
-  // HTTP spans can split the query from url.full; Sentry request events may
-  // represent it as a string, key/value pairs or a dictionary instead.
-  for (const key of ["url.query", "http.query", "query_string", "http.query_params"]) {
-    if (
-      key in result &&
-      (privateUrl ||
-        queryHasKey(result[key], "content_search") ||
-        (libraryUrl && queryHasKey(result[key], LIBRARY_SEARCH_KEY)))
-    ) {
-      delete result[key];
-    }
-  }
-  delete result.content_search;
+  const dropQuery = (field) =>
+    field in result &&
+    (urlScrubbed ||
+      queryHasKey(result[field], FILE_SEARCH_KEY) ||
+      (libraryUrl && queryHasKey(result[field], LIBRARY_SEARCH_KEY)));
+  for (const field of QUERY_FIELDS.filter(dropQuery)) delete result[field];
+  delete result[FILE_SEARCH_KEY];
   return result;
 }
 
 export function scrubSamlBreadcrumb(breadcrumb) {
   if (!breadcrumb || typeof breadcrumb !== "object") return breadcrumb;
-  return {
-    ...breadcrumb,
-    ...(typeof breadcrumb.message === "string"
-      ? { message: scrubProtocolUrl(breadcrumb.message) }
-      : {}),
-    data: urlsIn(breadcrumb.data),
-  };
+  const safe = { ...breadcrumb, data: urlsIn(breadcrumb.data) };
+  // Console and network breadcrumbs can name a request URL in their message.
+  if (typeof safe.message === "string") {
+    safe.message = scrubProtocolUrl(safe.message);
+  }
+  return safe;
 }
 
 export function scrubSamlSpan(span) {
