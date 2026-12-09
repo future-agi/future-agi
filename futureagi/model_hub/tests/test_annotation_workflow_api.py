@@ -178,6 +178,43 @@ def _create_score_for_item(item, label, annotator, organization, value="positive
     )
 
 
+def _create_workspace_viewer_user(organization, workspace, *, email_prefix):
+    """Create a read-only workspace user with real org/workspace memberships."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    viewer = User.objects.create_user(
+        email=f"{email_prefix}-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Workspace Viewer",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=viewer,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER_VIEW_ONLY,
+            "level": Level.VIEWER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=viewer,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_VIEWER,
+            "level": Level.WORKSPACE_VIEWER,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    return viewer
+
+
 def _create_workspace_admin_user(organization, workspace, *, email_prefix):
     """Create a workspace admin who is NOT an org admin (org role = Member).
 
