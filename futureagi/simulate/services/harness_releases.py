@@ -1303,6 +1303,11 @@ def _declared_slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "agent"
 
 
+def _tool_parameters(tool: Mapping[str, Any]) -> dict[str, Any]:
+    params = tool.get("parameters")
+    return dict(params) if isinstance(params, Mapping) else dict(_EMPTY_TOOL_PARAMETERS)
+
+
 def declared_agent_profile(config: Mapping[str, Any]) -> dict[str, Any]:
     """Normalize a declared (`mcp_client`) agent config identically to ALK
     `fi.alk.harness.adaptation.declared.declared_profile`."""
@@ -1316,11 +1321,7 @@ def declared_agent_profile(config: Mapping[str, Any]) -> dict[str, Any]:
         {
             "name": str(tool["name"]),
             "description": str(tool.get("description") or ""),
-            "parameters": dict(
-                tool.get("parameters")
-                if isinstance(tool.get("parameters"), Mapping)
-                else _EMPTY_TOOL_PARAMETERS
-            ),
+            "parameters": _tool_parameters(tool),
         }
         for tool in (body.get("tools") or [])
         if isinstance(tool, Mapping) and tool.get("name")
@@ -2838,10 +2839,12 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
         label = f"Our agent ({config.get('model')})"
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
-    env_manifest = environment.manifest if isinstance(environment.manifest, dict) else {}
+    env_manifest = (
+        environment.manifest if isinstance(environment.manifest, dict) else {}
+    )
     benchmark_name = str(env_manifest.get("benchmark_name") or "").strip()
-    is_benchmark_env = (
-        env_manifest.get("source") == "public_benchmark" or bool(benchmark_name)
+    is_benchmark_env = env_manifest.get("source") == "public_benchmark" or bool(
+        benchmark_name
     )
     if is_benchmark_env:
         agent_display = (

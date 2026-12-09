@@ -113,6 +113,7 @@ def suite_splits(
         catalogue = sub_goal_catalogue(raw_sub_goals)
         has_catalogue = has_sub_goal_catalogue(raw_sub_goals)
         from simulate.services.harness_releases import scenario_document_path
+
         tasks = []
         for entry in manifest.get("scenarios") or []:
             body = read(scenario_document_path(entry))

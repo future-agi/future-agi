@@ -120,9 +120,11 @@ export default function LivePill({ env, building }) {
         <StatusBadge
           status={pulsing ? "building" : key}
           role={
-            isFailed || isCancelled || isNeedsAgent
-              ? "neutral"
-              : STATUS_META[key].role
+            isNeedsAgent
+              ? undefined
+              : isFailed || isCancelled
+                ? "neutral"
+                : STATUS_META[key].role
           }
           label={label}
           variant="badge"

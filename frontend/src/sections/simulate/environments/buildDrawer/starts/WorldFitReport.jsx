@@ -304,14 +304,7 @@ export default function WorldFitReport({
           )}
         </Stack>
         {hasRows && (
-          <Box
-            sx={{
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: 1,
-              p: 1.5,
-            }}
-          >
+          <Box sx={{ pt: 0.5 }}>
             <Typography sx={{ ...T12, color: "text.secondary", mb: 1 }}>
               Benchmark tools provided by the locked world — matched
               automatically by name.
@@ -322,13 +315,12 @@ export default function WorldFitReport({
                   key={row.world}
                   component="span"
                   sx={{
-                    ...T12,
-                    fontFamily: "monospace",
-                    px: 1,
+                    typography: "code_sm",
+                    px: 0.75,
                     py: 0.25,
-                    borderRadius: 0.75,
-                    bgcolor: "action.hover",
-                    color: "text.primary",
+                    borderRadius: "4px",
+                    bgcolor: "action.selected",
+                    color: "text.secondary",
                   }}
                 >
                   {row.world}

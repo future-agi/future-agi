@@ -13,6 +13,7 @@ import {
   uploadTitleFor,
 } from "src/sections/agent-playground/connect/uploadKind";
 import ConnectSection from "../ConnectSection";
+import { PANEL_SX } from "../drawerStyles";
 
 export const READY_CONNECT_PARAM = "connectReady";
 
@@ -99,15 +100,7 @@ export default function ReadyAgentConnectSidebar({
   returnParams.delete("github");
   const common = { onConnected: connected, onBusyChange: handleBusyChange };
   return (
-    <Stack
-      sx={{
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: 1,
-        bgcolor: "background.paper",
-        overflow: "hidden",
-      }}
-    >
+    <Stack sx={{ ...PANEL_SX, overflow: "hidden" }}>
       <Stack
         direction="row"
         alignItems="center"
@@ -130,7 +123,7 @@ export default function ReadyAgentConnectSidebar({
             Back
           </Button>
         )}
-        <Typography sx={{ typography: "m2", fontWeight: 600, flex: 1 }}>
+        <Typography sx={{ typography: "s1", fontWeight: 500, flex: 1 }}>
           {opened?.id === "upload"
             ? uploadTitleFor(uploadKind)
             : opened?.name || "Connect a new agent"}

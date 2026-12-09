@@ -41,6 +41,7 @@ import {
 } from "../../parallelism.constants";
 import {
   BENCHMARK_COPY,
+  humanizeCategoryLabel,
   isBenchmarkAwaitingAgent,
   isUnconnectedBenchmarkEnv,
 } from "../../benchmarks/benchmarkCopy";
@@ -98,7 +99,7 @@ import useApprovedDesign from "./useApprovedDesign";
  * side drawer overlaid on this tab (the user never leaves Overview); a locked
  * template env keeps "Fork to edit" instead.
  */
-const BENCHMARK_DRAWER_WIDTH = { xs: "100vw", md: 760 };
+const BENCHMARK_DRAWER_WIDTH = { xs: "100vw", md: 960 };
 
 // Map a real §6 contract.dependency ({name, kind, what, used_by}) to the shape
 // DependsOnCard renders ({name, kind, provides, usedBy}).
@@ -484,7 +485,14 @@ export default function OverviewPanel({
             env (template, fork) carries sample values for them, so they show
             for a backed env only. */}
         {backedWorld && env.domain ? (
-          <Fact label={OVERVIEW_COPY.facts.domain} value={env.domain} />
+          <Fact
+            label={OVERVIEW_COPY.facts.domain}
+            value={
+              env.benchmarkRelease
+                ? humanizeCategoryLabel(env.domain)
+                : env.domain
+            }
+          />
         ) : null}
         {/* A call has a direction; a chat doesn't, whatever the contract says. */}
         {backedWorld && surface?.id === "voice" && env.callDirection ? (

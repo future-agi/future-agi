@@ -3036,30 +3036,34 @@ class HostedHarnessProvider:
                 return Response(
                     serialize_job(composition), status=status.HTTP_202_ACCEPTED
                 )
-            resolved = resolve_adaptation_agent(
+            resolved_secrets = resolve_adaptation_agent(
                 organization,
                 agent_version,
                 agent=agent,
                 credential_values=data.get("credential_values"),
             )
+            secret_values = resolved_secrets.secret_values
             payload = adaptation_payload(
                 organization,
                 suite=suite,
                 # Re-validated as a hosted job agent; the request serializer only shapes it.
-                agent=resolved.agent,
+                agent=resolved_secrets.agent,
                 agent_version=agent_version,
                 name=data["name"],
                 parallelism=data.get("parallelism"),
                 # Checked and completed here, so the design the person reviewed, the one the
                 # job stores and the one the binding is held to are the same map.
                 pairing=resolved_pairing(
-                    suite, agent_version, data.get("pairing"), agent=resolved.read
+                    suite,
+                    agent_version,
+                    data.get("pairing"),
+                    agent=resolved_secrets.read,
                 ),
                 mode=data.get("mode", "review"),
-                secret_values=resolved.secret_values,
+                secret_values=secret_values,
                 target=target,
-                source=resolved.source,
-                code_agent=resolved.code_agent,
+                source=resolved_secrets.source,
+                code_agent=resolved_secrets.code_agent,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)

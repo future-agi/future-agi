@@ -1348,9 +1348,7 @@ class TestBenchmarkAdaptationSecurityAndParity:
         )
         assert harness_releases._manifest_release_name("gsm8k-v1") == "gsm8k_v1"
         assert harness_releases._manifest_release_name("retail_world") == "retail_world"
-        assert (
-            harness_releases._manifest_release_name("123-bench") == "env_123_bench"
-        )
+        assert harness_releases._manifest_release_name("123-bench") == "env_123_bench"
 
     def test_zero_tool_agent_fits_and_adapts_on_benchmark_with_world_tools(
         self, auth_client, organization, workspace, user, storage, monkeypatch

@@ -409,10 +409,7 @@ def _release_source_kind(release: dict[str, Any], manifest: dict[str, Any]) -> s
     raw_source = catalogue.get("source_kind") or metadata.get("source_kind")
     if raw_source in SOURCE_LABELS:
         return str(raw_source)
-    if (
-        release.get("benchmark_release")
-        or manifest.get("source") == "public_benchmark"
-    ):
+    if release.get("benchmark_release") or manifest.get("source") == "public_benchmark":
         return "public_benchmark"
     return "futureagi"
 
@@ -494,9 +491,7 @@ def _serialize_release_entry(
 
     benchmark_release = release.get("benchmark_release") or {}
     benchmark_name = str(
-        benchmark_release.get("benchmark_name")
-        or manifest.get("benchmark_name")
-        or ""
+        benchmark_release.get("benchmark_name") or manifest.get("benchmark_name") or ""
     ).strip()
 
     source_kind = _release_source_kind(release, manifest)

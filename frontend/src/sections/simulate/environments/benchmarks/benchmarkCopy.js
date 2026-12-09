@@ -115,7 +115,7 @@ export function humanizeCategoryLabel(value) {
   if (typeof value !== "string") return value;
   const trimmed = value.trim();
   if (!trimmed) return value;
-  if (!/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(trimmed)) {
+  if (!/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(trimmed)) {
     return trimmed;
   }
   const words = trimmed.split("_").filter(Boolean);

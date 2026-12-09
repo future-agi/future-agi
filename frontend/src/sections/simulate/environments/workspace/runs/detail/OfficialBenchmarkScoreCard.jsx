@@ -4,12 +4,12 @@ import {
   Alert,
   Box,
   ButtonBase,
-  Chip,
   Collapse,
   Stack,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import GraderDeterminismCallout from "../../../benchmarks/GraderDeterminismCallout";
 import {
   BENCHMARK_COPY,
@@ -94,7 +94,7 @@ export default function OfficialBenchmarkScoreCard({
       sx={{
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 1.5,
+        borderRadius: "8px",
         bgcolor: "background.paper",
         overflow: "hidden",
         ...sx,
@@ -137,21 +137,17 @@ export default function OfficialBenchmarkScoreCard({
         >
           <Typography
             component="span"
-            sx={{ typography: "s2", fontWeight: 600, color: "text.primary" }}
+            sx={{ typography: "s1", fontWeight: 500, color: "text.primary" }}
           >
             {BENCHMARK_COPY.officialScoreTitle}
           </Typography>
           {officialScore.releaseId && (
-            <Chip
-              size="small"
-              variant="outlined"
-              label={officialScore.releaseId}
-              sx={{
-                height: 22,
-                fontFamily: "ui-monospace, Menlo, monospace",
-                "& .MuiChip-label": { px: 0.75, typography: "s3" },
-              }}
-            />
+            <Typography
+              component="span"
+              sx={{ typography: "code_sm", color: "text.tertiary" }}
+            >
+              {officialScore.releaseId}
+            </Typography>
           )}
           {benchmarkLine && (
             <Typography
@@ -161,15 +157,7 @@ export default function OfficialBenchmarkScoreCard({
               {benchmarkLine}
             </Typography>
           )}
-          {isPartial && (
-            <Chip
-              size="small"
-              color="warning"
-              variant="outlined"
-              label="Partial"
-              sx={{ height: 22 }}
-            />
-          )}
+          {isPartial && <StatusBadge status="partial" size="sm" />}
         </Stack>
 
         <Stack
@@ -347,9 +335,7 @@ export default function OfficialBenchmarkScoreCard({
             repeats={officialScore.repeats ?? release?.repeats}
           />
 
-          <Typography
-            sx={{ typography: "s3", color: "text.tertiary", lineHeight: 1.4 }}
-          >
+          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
             {officialScore.note || BENCHMARK_COPY.officialScoreNote}
           </Typography>
         </Stack>
