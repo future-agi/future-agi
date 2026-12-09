@@ -2,6 +2,7 @@ import binascii
 import ipaddress
 import os
 from datetime import timedelta
+from functools import partial
 
 import requests
 import structlog
@@ -12,6 +13,7 @@ from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -23,6 +25,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from accounts import key_cache
 from accounts.authentication import (
     _CACHE_UNAVAILABLE_ERRORS,
     _cache_transport_category,
@@ -1378,6 +1381,124 @@ def resend_invitation_emails(request):
     return Response(responses, status=status.HTTP_200_OK)
 
 
+def _account_deletion_error(
+    actor: User, target: User, organization: Organization
+) -> str | None:
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+
+    # The caller holds both account locks. Take invite locks before membership
+    # locks, in the same order as organization role changes.
+    target_levels: list[int] = list(
+        OrganizationInvite.objects.select_for_update()
+        .filter(
+            organization=organization,
+            target_email__iexact=target.email,
+            status=InviteStatus.PENDING,
+        )
+        .order_by("pk")
+        .values_list("level", flat=True)
+    )
+    # Rank and organization scope are decided from the same locked history,
+    # including rows that can be restored in place.
+    actor_membership = Q(user=actor, organization=organization, deleted=False)
+    rows = (
+        OrganizationMembership.all_objects.select_for_update()
+        .filter(actor_membership | Q(user=target))
+        .order_by("pk")
+    )
+    actor_level = 0
+    has_local_history = False
+    has_other_membership = False
+    for row in rows:
+        if row.user_id == actor.pk:
+            if row.is_active:
+                actor_level = row.level_or_legacy
+        elif row.organization_id == organization.pk:
+            has_local_history = True
+            if not row.deleted:
+                target_levels.append(row.level_or_legacy)
+        elif not row.deleted:
+            has_other_membership = True
+
+    if not has_local_history and target.organization_role:
+        legacy_level = Level.ORG_STRING_TO_LEVEL.get(target.organization_role)
+        if legacy_level is not None:
+            target_levels.append(legacy_level)
+
+    if (
+        actor_level < Level.ADMIN
+        or not target_levels
+        or min(target_levels) <= 0
+        or (actor_level < Level.OWNER and actor_level <= max(target_levels))
+    ):
+        return "You cannot delete a user at or above your own level."
+    if has_other_membership or _account_has_deletion_dependents(target):
+        return "This account cannot be deleted from this organization."
+    return None
+
+
+def _account_has_deletion_dependents(target: User) -> bool:
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import Workspace, WorkspaceMembership
+
+    # Check dependents on the same database that holds the target's row lock.
+    db = target._state.db
+    if User.objects.using(db).filter(invited_by=target).exclude(pk=target.pk).exists():
+        return True
+    if (
+        OrganizationMembership.all_objects.using(db)
+        .filter(invited_by=target)
+        .exclude(user=target)
+        .exists()
+    ):
+        return True
+    if Workspace._base_manager.using(db).filter(created_by=target).exists():
+        return True
+    return (
+        WorkspaceMembership._base_manager.using(db)
+        .filter(invited_by=target)
+        .exclude(user=target)
+        .exists()
+    )
+
+
+@transaction.atomic
+def _delete_organization_user(
+    actor_id: str, user_id: str, organization: Organization
+) -> str | None:
+    rows = (
+        User.objects.select_for_update()
+        .filter(Q(pk=actor_id) | Q(pk=user_id, organization=organization))
+        .order_by("pk")
+    )
+    accounts = {str(row.pk): row for row in rows}
+    actor = accounts.get(actor_id)
+    if actor is None or not actor.is_active:
+        return IsOrganizationAdmin.message
+    target = accounts.get(user_id)
+    if target is None:
+        return "User does not exist."
+    error = _account_deletion_error(actor, target, organization)
+    if error:
+        return error
+
+    # Account deletion includes keys in every workspace, whether held directly
+    # by the user or minted on their authority.
+    keys = list(
+        OrgApiKey._base_manager.select_for_update()
+        .filter(Q(user=target) | Q(minted_by=target))
+        .order_by("pk")
+        .values_list("api_key", "secret_key")
+    )
+    clear_user_redis_cache(user_id)
+    target.delete()
+    for api_key, secret_key in keys:
+        revoke = partial(key_cache.publish_key_revocation, api_key, secret_key)
+        transaction.on_commit(revoke)
+    return None
+
+
 @swagger_auto_schema(
     method="delete",
     request_body=UserIdsRequestSerializer,
@@ -1398,55 +1519,28 @@ def resend_invitation_emails(request):
     reject_unknown_fields=True,
 )
 def delete_users(request):
-    from accounts.models.organization_membership import OrganizationMembership
-    from tfc.constants.levels import Level
-    from tfc.permissions.utils import get_org_membership
-
     user_ids = [str(user_id) for user_id in request.validated_data.get("user_ids", [])]
     responses = []
 
     # Validate that user is not trying to delete themselves
+    actor_id = str(request.user.pk)
     for user_id in user_ids:
-        if user_id == str(request.user.id):
+        if user_id == actor_id:
             return _gm.bad_request("Cannot delete your own account. Please try again.")
 
     organization = getattr(request, "organization", None) or request.user.organization
-    actor_membership = get_org_membership(request.user)
-    actor_level = actor_membership.level_or_legacy if actor_membership else 0
+    if organization is None:
+        return _gm.forbidden_response(IsOrganizationAdmin.message)
 
     for user_id in user_ids:
         try:
-            # Only allow deleting users from the same organization
-            user = User.objects.get(pk=user_id, organization=organization)
-
-            # Level check: actor must be strictly above target's level
-            # (Owners can delete other Owners)
-            try:
-                target_membership = OrganizationMembership.objects.get(
-                    user=user, organization=organization, is_active=True
-                )
-                target_level = target_membership.level_or_legacy
-            except OrganizationMembership.DoesNotExist:
-                target_level = 0  # no membership — actor can manage
-
-            if actor_level < Level.OWNER and actor_level <= target_level:
+            error = _delete_organization_user(actor_id, user_id, organization)
+            if error:
+                responses.append({"user_id": user_id, "error": error})
+            else:
                 responses.append(
-                    {
-                        "user_id": user_id,
-                        "error": "You cannot delete a user at or above your own level.",
-                    }
+                    {"user_id": user_id, "message": "User deleted successfully."}
                 )
-                continue
-
-            # Clear Redis cache for immediate logout before deleting user
-            clear_user_redis_cache(user_id)
-
-            user.delete()
-            responses.append(
-                {"user_id": user_id, "message": "User deleted successfully."}
-            )
-        except User.DoesNotExist:
-            responses.append({"user_id": user_id, "error": "User does not exist."})
         except Exception:
             logger.exception("Failed to delete user_id=%s", user_id)
             responses.append({"user_id": user_id, "error": "Failed to delete user."})
