@@ -8,7 +8,6 @@ from typing import Any, List
 
 import Levenshtein
 import numpy as np
-import requests
 from jinja2.sandbox import SandboxedEnvironment
 
 from agentic_eval.core_evals.fi_evals.grounded.similarity import CosineSimilarity
@@ -24,6 +23,7 @@ from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
 from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
 from common.utils.link_format import _evaluate_links
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
 
 def _standardize_url(url):
@@ -174,17 +174,24 @@ def calculate_rouge(reference, hypothesis):
         reference (str): The reference sentence.
         hypothesis (str): The generated sentence.
     Returns:
-        dict: ROUGE scores (precision, recall, fmeasure for each metric).
+        dict: ``result`` is the ROUGE-1 F-measure as a float; ``reason`` gives
+        ROUGE-1 precision, recall and F-measure.
     """
 
     from rouge_score import rouge_scorer  # lazy
     scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
     scores = scorer.score(reference, hypothesis)
 
-    # Parse rouge1 score and store as string
-    rouge1_score = f"ROUGE-1: P={scores['rouge1'].precision:.3f}, R={scores['rouge1'].recall:.3f}, F={scores['rouge1'].fmeasure:.3f}"
-    score = f'{scores["rouge1"].fmeasure:.3f}'
-    return {"result": score, "reason": f"ROUGE score: {rouge1_score}"}
+    # Numeric result, so a zero score counts as a failure; only the
+    # explanation is rounded.
+    rouge1 = scores["rouge1"]
+    return {
+        "result": rouge1.fmeasure,
+        "reason": (
+            f"ROUGE score: ROUGE-1: P={rouge1.precision:.3f}, "
+            f"R={rouge1.recall:.3f}, F={rouge1.fmeasure:.3f}"
+        ),
+    }
 
 def _pil_to_uint8_tensor(img, size: int = 299):
     """
@@ -1338,6 +1345,9 @@ def no_invalid_links(text, **kwargs):
     return {"result": bool(result["score"]), "reason": result["reason"]}
 
 
+API_CALL_TIMEOUT_SECONDS = 30
+
+
 def api_call(
     url: str,
     response: str,
@@ -1375,11 +1385,28 @@ def api_call(
         payload["expected_response"] = expected_response
     # Check the status code and set the reason accordingly
     try:
-        api_response = requests.post(url, json=payload, headers=headers)
+        request_headers = {
+            str(name): str(value)
+            for name, value in headers.items()
+            if value is not None
+        }
+        if not any(name.lower() == "content-type" for name in request_headers):
+            request_headers["Content-Type"] = "application/json"
+        # The URL comes from the eval's configuration: the request goes only to
+        # a public address, follows no redirect and gives up after a timeout.
+        api_response = safe_fetch(
+            url,
+            method="POST",
+            timeout=API_CALL_TIMEOUT_SECONDS,
+            headers=request_headers,
+            body=json.dumps(payload).encode("utf-8"),
+            follow_redirects=False,
+        )
         if api_response.status_code == 200:
             # Success
-            result = api_response.json().get("result")
-            reason = api_response.json().get("reason")
+            body = json.loads(api_response.content)
+            result = body.get("result")
+            reason = body.get("reason")
         elif api_response.status_code == 400:
             # Bad Request
             result = False
@@ -1398,6 +1425,15 @@ def api_call(
             # Other error codes
             result = False
             reason = f"An error occurred: {api_response.status_code}"
+    except HostNotResolved:
+        result = False
+        reason = "API Request Exception: the URL's host could not be resolved."
+    except SsrfBlocked:
+        result = False
+        reason = (
+            "API Request Exception: the URL points to an address that an "
+            "evaluation cannot call."
+        )
     except Exception as e:
         # Handle any exceptions that occur during the API call
         result = False
@@ -3728,9 +3764,53 @@ def calculate_log_loss(output, expected, **kwargs):
     return {"result": score, "reason": f"Log Loss={loss:.4f}, score={score:.4f}"}
 
 
-def calculate_mean_average_precision(reference, hypothesis, **kwargs):
+def _ap_at_k(ground_truth, retrieved, k):
+    """AP@k crediting each relevant item once, over min(k, distinct relevant)."""
+    gt_set = {str(x) for x in ground_truth}
+    top = list(retrieved)[:k]
+    hits = 0
+    sum_prec = 0.0
+    seen = set()
+    for rank, item in enumerate(top, 1):
+        key = str(item)
+        if key in gt_set and key not in seen:
+            seen.add(key)
+            hits += 1
+            sum_prec += hits / rank
+    ap = sum_prec / min(k, len(gt_set)) if gt_set else 0.0
+    return ap, hits, len(top)
+
+
+def _map_at_k(ground_truth, retrieved, k):
+    """MAP@k for one ranked list, or per query for equal-length lists of lists."""
+
+    def nested(items):
+        return len(items) > 0 and all(isinstance(i, list | tuple | set) for i in items)
+
+    if nested(ground_truth) and nested(retrieved):
+        if len(ground_truth) != len(retrieved):
+            raise ValueError("MAP requires equal number of queries")
+        pairs = zip(ground_truth, retrieved, strict=True)
+        aps = [_ap_at_k(gt, ret, k)[0] for gt, ret in pairs]
+        score = sum(aps) / len(aps)
+        reason = f"MAP@{k}: {score:.4f} across {len(aps)} queries"
+        return {"result": score, "reason": reason}
+    if not ground_truth:
+        return {"result": 0.0, "reason": "Empty ground truth"}
+    ap, hits, top_n = _ap_at_k(ground_truth, retrieved, k)
+    reason = (
+        f"MAP@{k}: {ap:.4f} ({hits} relevant in top {top_n} of "
+        f"{len(retrieved)} retrieved)"
+    )
+    return {"result": ap, "reason": reason}
+
+
+def calculate_mean_average_precision(reference, hypothesis, k=None, **kwargs):
     """Compute Mean Average Precision for retrieval."""
     reference, hypothesis = _parse_reference_and_hypothesis(reference, hypothesis)
+    cutoff = _parse_k(k, None)
+    if cutoff is not None:
+        return _map_at_k(reference, hypothesis, cutoff)
     ground_truth, retrieved = reference, hypothesis
     is_nested_ref = len(ground_truth) > 0 and all(isinstance(i, (list, tuple, set)) for i in ground_truth)
     is_nested_hyp = len(retrieved) > 0 and all(isinstance(i, (list, tuple, set)) for i in retrieved)
@@ -3836,6 +3916,39 @@ def calculate_word_info_preserved(reference, hypothesis, **kwargs):
     return {"result": wip, "reason": f"WIP: {wip:.4f}"}
 
 
+def _context_noise(retrieved, kwargs):
+    """Opt-in 1 - lexical noise sensitivity; None when noise_score is unset/False."""
+    from collections import Counter
+
+    flag = kwargs.get("noise_score")
+    if flag is not None and not isinstance(flag, bool):
+        raise ValueError("noise_score must be a boolean")
+    if not flag:
+        return None
+    for name in ("response", "reference_answer"):
+        if kwargs.get(name) is None:
+            raise ValueError(f"noise_score=True needs the '{name}' input")
+
+    def tokens(value):
+        items = value if isinstance(value, list) else [value]
+        text = "\n".join(str(x) for x in items).lower()
+        return Counter(re.findall(r"\b\w+\b", text))
+
+    out = tokens(kwargs["response"])
+    ctx = tokens(retrieved)
+    exp = tokens(kwargs["reference_answer"])
+    noise = sum(min(n, ctx[t]) for t, n in out.items() if t in ctx and t not in exp)
+    total = sum(out.values())
+    sensitivity = noise / total if total else 0.0
+    score = 1.0 - sensitivity
+    reason = (
+        f"Noise score: {score:.4f} (sensitivity={sensitivity:.4f}; "
+        f"{noise}/{total} response tokens appear in retrieved contexts but not "
+        "in reference_answer; lexical, not causal)"
+    )
+    return {"result": score, "reason": reason}
+
+
 def non_llm_context_precision(output, expected, **kwargs):
     """Non-LLM context precision: what fraction of retrieved contexts match reference contexts."""
     def _parse(val):
@@ -3849,6 +3962,9 @@ def non_llm_context_precision(output, expected, **kwargs):
         return [str(val)]
     retrieved = _parse(output)
     reference = _parse(expected)
+    noise = _context_noise(retrieved, kwargs)
+    if noise is not None:
+        return noise
     if not retrieved:
         return {"result": 0.0, "reason": "No retrieved contexts"}
     ref_set = set(str(r).lower().strip() for r in reference)

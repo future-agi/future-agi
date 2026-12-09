@@ -108,44 +108,86 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     return Q(**{workspace_field: workspace})
 
 
-@primary_required
-@transaction.atomic
-def _soft_delete_project_version_tree(project_versions):
-    now = timezone.now()
-    deleted_ids = []
-    for project_version in project_versions:
-        project_id = project_version.project_id
-        spans = project_version.observation_spans.filter(project_id=project_id)
-        selected = (
-            spans.select_for_update()
-            .order_by("pk")
-            .values_list("pk", "trace_id")
-            .iterator(chunk_size=_VERSION_SPAN_BATCH_SIZE)
-        )
-        while sources := list(islice(selected, _VERSION_SPAN_BATCH_SIZE)):
-            retire_instant_tasks_for_spans(project_version.project, sources)
-            span_ids = [span_id for span_id, _ in sources]
-            # Only a configured result has a project owner to check.
-            soft_delete_eval_results(
-                EvalLogger.objects.filter(
-                    custom_eval_config__project_id=project_id,
-                    observation_span_id__in=span_ids,
-                    trace_id=F("observation_span__trace_id"),
-                )
+def _retire_version_only_span_evaluations(project_version, retired_trace_ids):
+    """Retire Instant span copies and configured eval results of version spans.
+
+    A span's version FK is independent of its trace's, so the trace tree does
+    not reach spans whose trace is outside the deleted versions' trace set.
+    The caller holds the project fence inside a transaction on "default".
+    """
+    project_id = project_version.project_id
+    spans = ObservationSpan.no_workspace_objects.using("default").filter(
+        project_version_id=project_version.id, project_id=project_id
+    )
+    if retired_trace_ids:
+        # The trace tree already retired the derived state of these spans.
+        spans = spans.exclude(trace_id__in=retired_trace_ids)
+    selected = (
+        spans.select_for_update(no_key=True)
+        .order_by("pk")
+        .values_list("pk", "trace_id")
+        .iterator(chunk_size=_VERSION_SPAN_BATCH_SIZE)
+    )
+    while sources := list(islice(selected, _VERSION_SPAN_BATCH_SIZE)):
+        # Instant tasks are tombstoned under their lock before the eval sweep,
+        # matching the trace tree's ordering.
+        retire_instant_tasks_for_spans(project_version.project, sources)
+        # Only a configured result has a project owner to check.
+        soft_delete_eval_results(
+            EvalLogger.no_workspace_objects.filter(
+                custom_eval_config__project_id=project_id,
+                observation_span_id__in=[span_id for span_id, _ in sources],
+                trace_id=F("observation_span__trace_id"),
             )
-            spans.filter(pk__in=span_ids).update(deleted=True, deleted_at=now)
-
-        project_version.traces.filter(project_id=project_id).update(
-            deleted=True, deleted_at=now
-        )
-        project_version.winner_version.filter(project_id=project_id).update(
-            deleted=True, deleted_at=now
         )
 
-        project_version.deleted = True
-        project_version.deleted_at = now
-        project_version.save(update_fields=["deleted", "deleted_at", "updated_at"])
-        deleted_ids.append(str(project_version.id))
+
+@primary_required
+def _soft_delete_project_version_tree(project_versions):
+    from tracer.views.trace import _soft_delete_trace_tree
+
+    project_versions = list(project_versions)
+    if not project_versions:
+        return []
+
+    with transaction.atomic(using="default"):
+        # Bulk requests must acquire every project fence before any child lock.
+        list(
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk__in={version.project_id for version in project_versions})
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        traces = list(
+            Trace.no_workspace_objects.using("default")
+            .filter(project_version_id__in=[version.id for version in project_versions])
+            .only("id", "project_id", "session_id")
+            .order_by()
+        )
+        # Reuse retirement-before-eval-sweep ordering and the same transaction;
+        # capture trace/session lineage before the source rows are tombstoned.
+        _soft_delete_trace_tree(traces)
+        retired_trace_ids = [trace.id for trace in traces]
+
+        now = timezone.now()
+        deleted_ids = []
+        for project_version in project_versions:
+            project_version.winner_version.update(deleted=True, deleted_at=now)
+            # Spans outside the trace set keep derived evaluation state until
+            # it is retired here, before their tombstone below.
+            _retire_version_only_span_evaluations(project_version, retired_trace_ids)
+            # Span and trace version FKs are independently nullable. Preserve
+            # the direct version cascade even for spans outside its trace set.
+            # Spans of another project keep their own lifecycle.
+            project_version.observation_spans.filter(
+                project_id=project_version.project_id
+            ).update(deleted=True, deleted_at=now)
+
+            project_version.deleted = True
+            project_version.deleted_at = now
+            project_version.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            deleted_ids.append(str(project_version.id))
 
     return deleted_ids
 

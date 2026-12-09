@@ -238,6 +238,27 @@ describe("WorkspacePanels", () => {
     expect(screen.queryByText(/World & tools opens/)).toBeNull();
   });
 
+  it("keeps the waiting Scenarios search placeholder single-line and clipped so it cannot overlap the build status", () => {
+    renderPanels({
+      tab: "scenarios",
+      tabWaits: {
+        scenarios: { phase: "Writing and checking scenarios", now: true },
+      },
+    });
+    expect(
+      screen.getByText(
+        "Writing and checking scenarios… Scenarios opens once it's written.",
+      ),
+    ).toBeInTheDocument();
+    const placeholder = screen.getByText(
+      "Search scenarios by name, task or use case…",
+    );
+    expect(placeholder).toHaveClass("MuiTypography-noWrap");
+    const searchBox = placeholder.parentElement;
+    expect(getComputedStyle(searchBox).overflow).toBe("hidden");
+    expect(getComputedStyle(searchBox).minWidth).toMatch(/^0(px)?$/);
+  });
+
   it("opens a group on its first view the build has written", async () => {
     const user = userEvent.setup();
     const onTabChange = vi.fn();
