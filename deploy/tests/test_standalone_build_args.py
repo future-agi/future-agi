@@ -24,7 +24,8 @@ class BuildArgTests(unittest.TestCase):
             self.assertEqual(images["future-agi"], ["IMAGE_VARIANT"])
             if not powershell:
                 self.assertEqual(
-                    images["frontend"], ["VITE_SKILL_TRACES", "VITE_INSIGHTS_HUB"]
+                    images["frontend"],
+                    ["VITE_SKILL_TRACES", "VITE_INSIGHTS_HUB", "VITE_TOPICS_TAB"],
                 )
             self.assertEqual(
                 set(images["standalone"]),
@@ -52,6 +53,7 @@ class BuildArgTests(unittest.TestCase):
                     **os.environ,
                     "VITE_SKILL_TRACES": "on",
                     "VITE_INSIGHTS_HUB": "on",
+                    "VITE_TOPICS_TAB": "on",
                 },
                 cwd=ROOT,
                 text=True,
@@ -65,6 +67,8 @@ class BuildArgTests(unittest.TestCase):
                         "VITE_SKILL_TRACES=on",
                         "--build-arg",
                         "VITE_INSIGHTS_HUB=on",
+                        "--build-arg",
+                        "VITE_TOPICS_TAB=on",
                         "frontend",
                     ]
                 ],

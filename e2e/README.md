@@ -236,6 +236,12 @@ set the separate `VITE_SKILL_TRACES` flag), `bin/install --from-source` and prod
 keep the Dockerfile default, `off`. With the flag on, hand-off links still open the Observe
 Insights and Ask pages, so the existing Observe flows keep their URLs.
 
+**The Topics tab build flag.** The same E2E builds also set `VITE_TOPICS_TAB=on`. Once the hub's
+Topics tab and pages land, this flag turns them on, and the Topics flows in `flows/insights-hub/`
+run in the ordinary suite with it on. The `frontend-insights-hub` layer cache is warmed with both flags on, the flag set of
+those builds. Everything else (the Skills cohorts, `bin/install --from-source`, production builds)
+keeps the Dockerfile default, `off`.
+
 **Which one to use when.**
 
 - _Frontend iteration_: author and debug specs in **attach mode** against your dev stack — hot
