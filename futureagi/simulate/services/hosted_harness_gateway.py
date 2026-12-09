@@ -4683,7 +4683,9 @@ class HostedHarnessGateway:
                 f"sha256:{commit_sha}" if len(commit_sha) == 64 else commit_sha
             )
         attempt.save(update_fields=["source_digest", "bundle_digest", "updated_at"])
-        ttl_seconds = _execution_ttl_seconds(payload["runtime"], self.client.name)
+        ttl_seconds = _execution_ttl_seconds(
+            attempt.job.payload["runtime"], self.client.name
+        )
         # E2B can combine domain and CIDR rules, which keeps LiveKit/WebRTC UDP media bounded.
         # Daytona deliberately ignores CIDRs to preserve its established domain-only behavior.
         unrestricted = bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False))

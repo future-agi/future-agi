@@ -1295,7 +1295,7 @@ class TestRunPlan:
             "held_back": 0,
             "trials": 1,
             "calls": 1,
-            "max_executions": 1000,
+            "max_executions": 4000,
             "cost": {
                 "available": False,
                 "reason": "billing_off",
@@ -1308,6 +1308,17 @@ class TestRunPlan:
                 "max_allowed": None,
             },
         }
+
+    def test_run_plan_reports_the_configured_cap(
+        self, auth_client, user, workspace, storage, settings
+    ):
+        settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 321
+        environment = _environment(user, workspace, "pk-plan-cap", storage)
+
+        response = self._plan(auth_client, environment)
+
+        assert response.status_code == 200, response.content
+        assert response.json()["max_executions"] == 321
 
     def test_a_pick_writes_nothing(
         self, auth_client, user, workspace, storage, settings
@@ -1376,7 +1387,7 @@ class TestRunPlan:
             "held_back": 0,
             "trials": 1,
             "calls": 1,
-            "max_executions": 1000,
+            "max_executions": 4000,
             "cost": {
                 "available": False,
                 "reason": "billing_off",
