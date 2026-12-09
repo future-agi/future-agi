@@ -6,11 +6,12 @@ the row's own metadata, to a simulation call whose run keeps no recordings,
 the recordings of every span of the trace and the call's own are left out of
 the row under any key. A row whose trace has no span in the trace store, in
 an organization that has a simulation call, cannot be decided and is served
-with no URL at all. The trace row list reads the spans of its page under a
-wall of its own: each statement goes to the store with what is left of it as
-its server-side cap, none is sent once the wall has run out, and a page whose
-gate fails or ends past the wall is unavailable (503), as is a trace
-comparison whose gate fails.
+with no URL at all. The trace row list decides the traces of its page by
+every span of each, with the evidence read (a size probe, then the evidence
+statement), under a wall of its own: each statement goes to the store with
+its own settings and what is left of the wall as its server-side cap, none is
+sent once the wall has run out, and a page whose gate fails or ends past the
+wall is unavailable (503), as is a trace comparison whose gate fails.
 
 The trace detail serves a withheld trace without recordings in every part
 of each span entry, its eval scores, annotations and eval rollup included,
@@ -45,8 +46,10 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
     STEREO_URL,
 )
 from simulate.utils import recording_visibility
+from tracer.services import simulation_recordings
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
+from tracer.services.simulation_recordings import span_call_links
 from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
 from tracer.tests.test_simulation_call_recordings import (
     ALL_URLS,
@@ -88,10 +91,29 @@ def _docs_row():
     }
 
 
+def _evidence_element(attributes):
+    """What the evidence statement extracts from a span of ``attributes``, as
+    one element of its trace's ``evidence``: its links and its provider call
+    id, as the link resolver reads them; ``None`` where it names neither. No
+    span these tests store carries a simulation mark."""
+    links, provider_call_id = span_call_links(attributes)
+    if not links and not provider_call_id:
+        return None
+    return (tuple(sorted(links)), provider_call_id or "", 0, (), 0, (), (), (), "")
+
+
 class _TraceStore:
-    """The trace store the trace responses read the spans of their traces
-    from: each trace's spans by trace id, and the keyword arguments of every
-    statement sent. ``error``, when set, is raised for every statement."""
+    """The trace store the trace responses decide the traces of their rows
+    from, with the evidence read: each trace's spans by trace id, and every
+    statement sent to it (``sql``, ``params``, ``settings``, ``timeout_ms``).
+
+    It answers the size probe with the number of spans of each trace listed,
+    and the evidence statement with what the spans of each trace listed name
+    (``_evidence_element``); a trace it holds no span of has no row in
+    either. It stands in for the store's client, so each statement is sent
+    as ``evidence_execute`` sends it. ``error``, when set, is raised for every
+    statement.
+    """
 
     def __init__(self, monkeypatch):
         self.spans: dict[str, list[dict]] = {}
@@ -99,30 +121,78 @@ class _TraceStore:
         self.error: Exception | None = None
         store = self
 
-        class _Service:
-            def execute_ch_query(self, query, params, **kwargs):
-                store.calls.append(kwargs)
+        class _Client:
+            def execute_read(self, query, params=None, timeout_ms=None, settings=None):
+                store.calls.append(
+                    {
+                        "sql": query,
+                        "params": params,
+                        "settings": settings,
+                        "timeout_ms": timeout_ms,
+                    }
+                )
                 if store.error is not None:
                     raise store.error
-                return SimpleNamespace(
-                    data=[
-                        {
-                            "trace_id": trace_id,
-                            "attrs_string": attributes,
-                            "attrs_number": {},
-                            "attrs_bool": {},
-                            "attributes_extra": "{}",
-                            "metadata": "{}",
-                        }
-                        for trace_id in params["tids"]
-                        for attributes in store.spans.get(str(trace_id), ())
-                    ]
-                )
+                rows = store.answer(query, params or {})
+                columns = [(name, "String") for name in (rows[0] if rows else {})]
+                return [tuple(row.values()) for row in rows], columns, 0.0
 
-        monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", _Service)
+        monkeypatch.setattr(
+            "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+            _Client,
+        )
 
     def add(self, trace_id, *spans):
         self.spans[str(trace_id)] = list(spans)
+
+    @staticmethod
+    def kind(sql):
+        """``probe`` or ``evidence``: which statement of the evidence read
+        ``sql`` is, read without the ``SETTINGS`` clause it is sent with."""
+        statement = sql.rpartition("\nSETTINGS ")[0] or sql
+        if statement == simulation_recordings.probe_statement():
+            return "probe"
+        cap = simulation_recordings.EVIDENCE_CAP
+        if statement == simulation_recordings.evidence_statement(cap):
+            return "evidence"
+        raise AssertionError("the trace store answers no other statement")
+
+    def statements(self):
+        """The kind of each statement sent, in the order sent."""
+        return [self.kind(sent["sql"]) for sent in self.calls]
+
+    def answer(self, sql, params):
+        """The rows of ``sql`` over the traces ``params`` list."""
+        held = [
+            (project_id, trace_id)
+            for project_id, trace_id in params["ev_pairs"]
+            if self.spans.get(trace_id)
+        ]
+        if self.kind(sql) == "probe":
+            return [
+                {
+                    "ev_project_id": project_id,
+                    "ev_trace_id": trace_id,
+                    "ev_rows": len(self.spans[trace_id]),
+                }
+                for project_id, trace_id in held
+            ]
+        rows = []
+        for project_id, trace_id in held:
+            found = [
+                element
+                for attributes in self.spans[trace_id]
+                if (element := _evidence_element(attributes)) is not None
+            ]
+            rows.append(
+                {
+                    "ev_project_id": project_id,
+                    "ev_trace_id": trace_id,
+                    "evidence_rows": len(found),
+                    "evidence": list(dict.fromkeys(found)),
+                }
+            )
+        return rows
 
 
 @pytest.fixture
@@ -277,11 +347,21 @@ def test_the_trace_row_list_sends_each_trace_read_with_a_server_cap(
     rows = _trace_rows(auth_client, observe_project)
 
     assert_no_recording(rows["linked"])
-    assert store.calls
+    # The size probe, then the evidence statement, for the page's one trace.
+    assert store.statements() == ["probe", "evidence"]
+    probe, evidence = store.calls
+    # Each with its own settings, merged with none of the list's, in its own
+    # SETTINGS clause too.
+    assert probe["settings"] == simulation_recordings.probe_statement_settings(1)
+    assert evidence["settings"] == simulation_recordings.evidence_statement_settings(1)
     for sent in store.calls:
-        cap = sent["server_execution_cap_ms"]
+        _, clause, settings_text = sent["sql"].rpartition("\nSETTINGS ")
+        assert clause
+        assert "max_result_rows = 1" in settings_text
+        cap = sent["timeout_ms"]
         assert isinstance(cap, int)
         assert 0 < cap <= trace_views.TRACE_LIST_ENRICHMENT_TIMEOUT_MS
+        assert cap <= trace_views.TRACE_ROW_RECORDING_GATE_WALL_MS
 
 
 def test_the_trace_row_list_is_unavailable_where_its_gate_runs_out_of_time(
@@ -350,7 +430,10 @@ def test_the_trace_row_list_is_unavailable_where_its_gate_ends_past_its_wall(
     response = _trace_list_response(auth_client, observe_project)
 
     assert_unavailable(response)
-    assert len(store.calls) == 1
+    # The evidence read of the page's one trace: its size probe, then its
+    # evidence statement.
+    assert len(store.calls) == 2
+    assert store.statements() == ["probe", "evidence"]
 
 
 # --- Trace comparison ------------------------------------------------------------

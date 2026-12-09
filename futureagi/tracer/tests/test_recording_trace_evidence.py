@@ -705,6 +705,177 @@ def test_a_value_the_store_cannot_parse_is_decided_by_the_link_reader(
     assert found == expected
 
 
+# Text the store rejects as JSON that holds no ``{`` but does hold a link
+# token: such text cannot decode to an object in Python either, so neither
+# the store nor the link resolver finds anything in it.
+_UNPARSABLE_WITHOUT_AN_OBJECT = {
+    "metadata-text": {"strings": {"metadata": f"call_execution_id={CALL} NaN"}},
+    "metadata-array-with-nan": {
+        "strings": {"metadata": f'[NaN, "call_execution_id", "{CALL}"]'}
+    },
+    "eval-attributes-text": {
+        "strings": {"eval_attributes": f"fi.simulator.call_execution_id: {CALL}"}
+    },
+    "raw-log-text": {
+        "strings": {"raw_log": f"id={PROVIDER} call_execution_id={CALL} NaN"}
+    },
+    "extra-text": {"extra": f"fi.simulator.call_execution_id {CALL} NaN"},
+    "extra-array-with-nan": {
+        "extra": f'[NaN, "fi.simulator.call_execution_id", "{CALL}"]'
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "columns",
+    list(_UNPARSABLE_WITHOUT_AN_OBJECT.values()),
+    ids=list(_UNPARSABLE_WITHOUT_AN_OBJECT),
+)
+def test_unparsable_text_without_an_object_serves_nothing_the_reader_acts_on(
+    store, columns
+):
+    elements, expected = _seed_vector(store, columns)
+
+    assert expected == (frozenset(), None, False, frozenset())
+    assert elements == ()
+
+
+# --- The settings each statement reaches the server with ------------------------
+
+
+class _Driver:
+    """The native driver behind the trace store's client: records each
+    statement as it is sent and answers the probe and evidence statements
+    for one trace."""
+
+    def __init__(self, project, trace):
+        self.project = project
+        self.trace = trace
+        self.sent: list[tuple[str, dict, dict]] = []
+
+    def execute(self, query, params, *, with_column_types, settings):
+        self.sent.append((query, params, settings))
+        if "AS ev_rows" in query:
+            columns = [("ev_project_id", "String"), ("ev_trace_id", "String")]
+            return [(self.project, self.trace, 3)], [*columns, ("ev_rows", "UInt64")]
+        columns = [
+            ("ev_project_id", "String"),
+            ("ev_trace_id", "String"),
+            ("evidence_rows", "UInt64"),
+            ("evidence", "Array(String)"),
+        ]
+        return [(self.project, self.trace, 0, [])], columns
+
+
+def _clause(statement):
+    """The statement's text before its own ``SETTINGS`` clause, and the
+    settings that clause names, as sent."""
+    text, clause = statement.rsplit("\nSETTINGS ", 1)
+    named = {}
+    for part in clause.split(", "):
+        name, value = part.split(" = ")
+        named[name] = value.strip("'") if value.startswith("'") else int(value)
+    return text, named
+
+
+def test_each_statement_reaches_the_server_with_its_own_settings(monkeypatch):
+    from django.conf import settings as django_settings
+
+    from tracer.services.clickhouse.client import ClickHouseClient
+
+    project, trace = _trace()
+    driver = _Driver(project, trace)
+    ceiling_ms = django_settings.CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS
+    client = ClickHouseClient(
+        host="trace-store.test",
+        port=9000,
+        user="reader",
+        password="",
+        database="tracer",
+        server_enforced_readonly=False,
+        read_timeout_ceiling_ms=ceiling_ms,
+    )
+    monkeypatch.setattr(client, "_get_client", lambda: driver)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+        lambda: client,
+    )
+    key = trace_evidence_key(project, trace)
+    own = {
+        "max_threads": 1,
+        "max_bytes_to_read": simulation_recordings.EVIDENCE_MAX_BYTES_TO_READ,
+        "max_memory_usage": simulation_recordings.EVIDENCE_MAX_MEMORY_USAGE,
+        "max_result_bytes": simulation_recordings.EVIDENCE_MAX_RESULT_BYTES,
+        "max_result_rows": 1,
+        "read_overflow_mode": "throw",
+        "result_overflow_mode": "throw",
+        "allow_simdjson": 1,
+        "short_circuit_function_evaluation": "force_enable",
+    }
+
+    evidence = read_trace_evidence(
+        [key],
+        execute=simulation_recordings.evidence_execute,
+        deadline=ReadDeadline.start(WALL_MS),
+    )
+    # A probe with its own read cap, as the session list sends one.
+    simulation_recordings.evidence_execute(
+        probe_statement(),
+        {"ev_projects": (project,), "ev_traces": (trace,), "ev_pairs": (key,)},
+        simulation_recordings.probe_statement_settings(
+            1, max_rows_to_read=simulation_recordings.EVIDENCE_PROBE_READ_ROWS
+        ),
+        WALL_MS,
+    )
+
+    assert evidence.elements == {key: ()}
+    cap = simulation_recordings.EVIDENCE_CAP
+    expected = [
+        (probe_statement(), own),
+        (evidence_statement(cap), own),
+        (
+            probe_statement(),
+            {
+                **own,
+                "max_rows_to_read": simulation_recordings.EVIDENCE_PROBE_READ_ROWS,
+            },
+        ),
+    ]
+    assert len(driver.sent) == len(expected)
+    for (query, params, sent_settings), (statement, settings) in zip(
+        driver.sent, expected, strict=True
+    ):
+        text, named = _clause(query)
+        # The statement as built, its keys still bound parameters, and every
+        # setting of its own sent verbatim, the read cap included.
+        assert text == statement
+        assert "%(ev_pairs)s" in text
+        assert key in params["ev_pairs"]
+        assert named == settings
+        # The guarded read's own protections still reach the server.
+        assert sent_settings["readonly"] == 2
+        assert 0 < sent_settings["max_execution_time"] <= WALL_MS / 1000
+
+
+def test_a_statement_with_settings_of_its_own_is_not_sent(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+        lambda: sent.append("client"),
+    )
+
+    for statement, settings in (
+        (f"{probe_statement()}\nSETTINGS max_threads = 8", {"max_threads": 1}),
+        (probe_statement(), {"max_threads": 1, "readonly": 0}),
+        (probe_statement(), {"max_threads": 1, "max_execution_time": 600}),
+        (probe_statement(), {"max_threads": "1; DROP"}),
+    ):
+        with pytest.raises(ValueError):
+            simulation_recordings.evidence_execute(statement, {}, settings, WALL_MS)
+
+    assert sent == []
+
+
 def test_unknown_organization_withholds_a_trace_with_any_evidence(store):
     project, trace = _trace()
     store.insert(

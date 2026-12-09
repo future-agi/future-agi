@@ -2756,6 +2756,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.simulation_recordings": {
+        "_KEY_FILTER": filed(
+            BY_ID_ALONE,
+            why=(
+                "recording evidence of the (project, trace) keys of a page its "
+                "caller already read; the project only narrows the read"
+            ),
+        ),
+    },
     "tracer.services.users_list_manager": {
         "_users_attr_enrichment_query": _SESSION_OR_USER,
     },

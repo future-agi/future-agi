@@ -1050,25 +1050,84 @@ def probe_statement_settings(
     return settings
 
 
+# Settings the read path keeps itself, which a statement's own clause never
+# carries: the read-only mode and the statement's time limit.
+_READ_PATH_SETTINGS = frozenset({"readonly", "max_execution_time"})
+
+
+def _setting_word(text: str) -> bool:
+    """Whether ``text`` is a setting name or a word value: lower-case ASCII
+    letters and underscores only."""
+    return (
+        bool(text)
+        and text.isascii()
+        and text == text.lower()
+        and text.replace("_", "").isalpha()
+    )
+
+
+def _settings_clause(settings: Mapping[str, Any]) -> str:
+    """``settings`` as a statement's own ``SETTINGS`` clause, each verbatim.
+
+    Only setting names and whole-number or word values are written, so the
+    clause holds nothing a caller typed; anything else, and the read path's
+    own read-only mode or time limit, raises."""
+    parts: list[str] = []
+    for name, raw in settings.items():
+        if not isinstance(name, str) or not _setting_word(name):
+            raise ValueError("unexpected evidence setting")
+        if name in _READ_PATH_SETTINGS:
+            raise ValueError("evidence setting kept by the read path")
+        value = int(raw) if isinstance(raw, bool) else raw
+        if isinstance(value, int):
+            parts.append(f"{name} = {value}")
+        elif isinstance(value, str) and _setting_word(value):
+            parts.append(f"{name} = '{value}'")
+        else:
+            raise ValueError("unexpected evidence setting value")
+    if not parts:
+        raise ValueError("evidence statement without settings")
+    return "SETTINGS " + ", ".join(parts)
+
+
+@lru_cache(maxsize=64)
+def _holds_settings_clause(sql: str) -> bool:
+    """Whether ``sql`` holds a top-level ``SETTINGS`` clause of its own.
+    Asked once per statement text: the statements are built from a few
+    templates, and the scan reads every character."""
+    from tracer.services.clickhouse.server_readonly import without_query_settings
+
+    return without_query_settings(sql) != sql
+
+
 def evidence_execute(
     sql: str, params: dict[str, Any], settings: dict[str, Any], timeout_ms: int
 ) -> list[dict[str, Any]]:
     """Run one probe or evidence statement on the trace store.
 
     Outside the application read policy, which drops a statement's own read
-    and result caps (``application_read_settings``): ``settings`` reach the
-    server as given, each under the client's ceiling, and ``timeout_ms`` is
-    the statement's ``max_execution_time``. Returns its rows as dicts.
+    and result caps (``application_read_settings``), on the client's guarded
+    read: its admission and transport wall, ``readonly`` 2, and
+    ``timeout_ms`` as the statement's ``max_execution_time``, under the
+    client's ceiling. That read drops ``max_rows_to_read`` and holds every
+    other cap to the client's own ceiling, so ``settings`` also travel
+    verbatim in the statement's own ``SETTINGS`` clause
+    (``_settings_clause``), which the server applies over them. Keys stay
+    bound parameters. A statement that holds a clause of its own is
+    refused. Returns its rows as dicts.
     """
     from tracer.services.clickhouse.application_read_policy import (
         application_read_context,
     )
     from tracer.services.clickhouse.v2.query_service import get_v2_query_client
 
+    if _holds_settings_clause(sql):
+        raise ValueError("evidence statement holds its own settings")
+    statement = f"{sql}\n{_settings_clause(settings)}"
     client = get_v2_query_client()
     with application_read_context(False):
         rows, columns, _ = client.execute_read(
-            sql, params, timeout_ms=timeout_ms, settings=settings
+            statement, params, timeout_ms=timeout_ms, settings=settings
         )
     names = [column[0] if isinstance(column, tuple) else column for column in columns]
     return [dict(zip(names, row, strict=False)) for row in rows]

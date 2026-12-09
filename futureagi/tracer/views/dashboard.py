@@ -175,6 +175,9 @@ from tracer.services.exact_aggregation_cache import (
     read_or_schedule_exact_snapshot,
 )
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.simulation_recordings import (
+    request_organization as recording_organization,
+)
 from tracer.utils.helper import get_annotation_labels_by_project
 from tracer.utils.property_registry import (
     names_a_stored_definition,
@@ -5079,6 +5082,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             )
                             selector = AttributeReadSelector(
                                 typed_only=True,
+                                organization=recording_organization(request),
                                 json_attribute_mode="arrays",
                                 wall_timeout_ms=filter_value_deadline.remaining_ms(
                                     ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS
@@ -5317,6 +5321,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         if value_selector is None:
                             value_selector = AttributeReadSelector(
                                 typed_only=True,
+                                organization=recording_organization(request),
                                 json_attribute_mode="arrays",
                                 wall_timeout_ms=filter_value_deadline.remaining_ms(
                                     ATTRIBUTE_PROPERTY_PICKER_WALL_TIMEOUT_MS
@@ -5429,6 +5434,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
                     selector = AttributeReadSelector(
                         typed_only=True,
+                        organization=recording_organization(request),
                         json_attribute_mode="arrays",
                         now=datetime.now(UTC),
                         wall_timeout_ms=filter_value_deadline.remaining_ms(

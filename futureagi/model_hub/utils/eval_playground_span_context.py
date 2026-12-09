@@ -275,6 +275,7 @@ class TraceSpanEvidence:
 
 
 def read_trace_spans(
+    # Unread: kept so callers that hand over the trace store's reader need no change.
     reader: Any,
     trace_id,
     project_id,
