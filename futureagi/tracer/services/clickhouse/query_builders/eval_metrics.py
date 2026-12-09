@@ -26,7 +26,11 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_completed_predicate,
     eval_logger_source,
 )
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder, _parse_dt
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    _parse_dt,
+    _utc_isoformat,
+)
 
 # Eval output type constants (mirrors EvalOutputType from Django models)
 SCORE = "SCORE"
@@ -379,7 +383,7 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
                 timestamp = _parse_dt(timestamp)
             if timestamp is None:
                 continue
-            bucket = self._normalize_timestamp(timestamp, self.interval).isoformat()
+            bucket = _utc_isoformat(self._normalize_timestamp(timestamp, self.interval))
             if value is None:
                 null_buckets.add(bucket)
             else:

@@ -91,7 +91,7 @@ class ShardRetryTest(unittest.TestCase):
             textwrap.dedent(block.group(1)),
         )
 
-    def run_step(self, **case):
+    def run_step(self, env=None, **case):
         temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         bin_dir, work, runner = temp / "bin", temp / "work", temp / "runner"
         for path in (bin_dir, work, runner):
@@ -122,6 +122,7 @@ class ShardRetryTest(unittest.TestCase):
             "SUITE_SPLITS": "2",
             "DB_KEY": "db",
             "PYTHONPATH": ".ci",
+            **(env or {}),
         }
         # The runner's own shell: bash --noprofile --norc -eo pipefail {0}.
         result = subprocess.run(
@@ -149,6 +150,22 @@ class ShardRetryTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(calls), 1)
         self.assertIsNone(flaky)
+
+    def test_pytest_workers_run_only_the_first_pass(self):
+        for workers, expected in (("", []), ("0", []), ("4", ["-n", "4"])):
+            with self.subTest(workers=workers):
+                result, calls, _flaky, summary = self.run_step(
+                    env={"WORKERS": workers}, first=1, failed=1, retry=0
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                first, retry = calls
+                at = first.index("-n") if "-n" in first else len(first)
+                self.assertEqual(first[at : at + 2], expected)
+                if expected:
+                    self.assertEqual(first[at + 2], "--max-worker-restart=0")
+                    self.assertIn("Pytest workers: 4\n", summary)
+                self.assertEqual(retry[retry.index("-n") + 1], "0")
+                self.assertEqual(retry.count("-n"), 1)
 
     def test_failed_tests_that_pass_on_retry_pass_the_shard_and_are_recorded(self):
         for failed in (1, 10):
@@ -615,6 +632,14 @@ class QueueRunnerTest(unittest.TestCase):
                 # The backend shards' off-pool guard also runs on any
                 # self-hosted runner: a check of where it runs, not a request.
                 text = text.replace("runner.environment == 'self-hosted'", "")
+                # A YAML comment requests nothing. devflow-train.yml documents its
+                # runner variable in comments; that variable never applies to a
+                # pull request (test_devflow_train.py RunnerChoice pins the guard).
+                text = "\n".join(
+                    line
+                    for line in text.splitlines()
+                    if not line.lstrip().startswith("#")
+                )
                 # A runner label, not prose (release notes mention self-hosted installs).
                 self.assertNotRegex(
                     text,

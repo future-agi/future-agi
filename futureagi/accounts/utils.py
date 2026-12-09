@@ -10,7 +10,6 @@ import requests
 import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
-from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import close_old_connections, transaction
@@ -22,6 +21,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from slack_sdk import WebhookClient
 
 from accounts.disposable_domains import DISPOSABLE_EMAIL_DOMAINS
+from accounts.invite_tokens import invite_token_generator
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
@@ -42,6 +42,9 @@ from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
 from tfc.utils.parse_errors import parse_serialized_errors
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -584,6 +587,29 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     return first_signup(signup_data, telemetry_source=telemetry_source)
 
 
+def workspace_invite_has_deactivated_account(emails: list[str]) -> bool:
+    """Check invitees under account locks held by the caller's write transaction."""
+    if not emails:
+        return False
+
+    # Match User.save's lock order. Both locks last until the invite transaction ends.
+    with cooperative_pg_response_writer():
+        accounts = (
+            User.objects.select_for_update(no_key=True)
+            .alias(email_lower=Lower("email"))
+            .filter(email_lower__in=[email.lower() for email in emails])
+            .order_by("pk")
+        )
+        for account in accounts:
+            if account.is_deactivated:
+                logger.info(
+                    "workspace_invite_refused_deactivated_account",
+                    user_id=str(account.id),
+                )
+                return True
+    return False
+
+
 def persist_pending_org_invite(
     organization,
     target_email,
@@ -651,7 +677,7 @@ def build_invite_accept_link(user):
     the API so an admin can share it manually when SMTP isn't configured.
     """
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = default_token_generator.make_token(user)
+    token = invite_token_generator.make_token(user)
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept/{uid}/{token}"
 
 
@@ -690,7 +716,11 @@ def build_password_reset_link(uidb64, token):
 
 
 def send_invite_email(email, organization, inviter):
-    """Send invite email to the target user."""
+    """Send invite email to the target user.
+
+    Log lines name the account and organization by id, never the address.
+    """
+    existing = None
     try:
         org_name = organization.display_name or organization.name
 
@@ -711,7 +741,11 @@ def send_invite_email(email, organization, inviter):
             extra_context = {"invite_link": build_invite_accept_link(existing)}
         else:
             # No user record yet; email will be sent once the user signs up.
-            logger.info("invite_email_skipped_no_user", email=email)
+            logger.info(
+                "invite_email_skipped_no_user",
+                user_id="unknown account",
+                organization_id=str(organization.id),
+            )
             return
 
         email_helper(
@@ -726,8 +760,15 @@ def send_invite_email(email, organization, inviter):
             },
             [email],
         )
-    except Exception:
-        logger.exception("invite_email_failed", email=email)
+    except Exception as e:  # noqa: BLE001 - mail send boundary; class only
+        # Mail errors often repeat the recipient address, so log the failure
+        # class only, without the exception text or traceback.
+        logger.error(
+            "invite_email_failed",
+            user_id=str(existing.id) if existing else "unknown account",
+            organization_id=str(getattr(organization, "id", "")),
+            error_type=type(e).__name__,
+        )
 
 
 def send_signup_email(generated_password, user_email, user_name):

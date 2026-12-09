@@ -1,19 +1,25 @@
 import { Box, Avatar, Typography } from "@mui/material";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import PageHeader from "src/components/page-header";
 import ApiKeyBar from "./ApiKeyBar";
-import { DataTable, DataTablePagination } from "src/components/data-table";
+// Direct paths: the data-table barrel also re-exports VoiceCallsGrid.
+import DataTable from "src/components/data-table/DataTable";
+import DataTablePagination from "src/components/data-table/DataTablePagination";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
 import Image from "src/components/image";
-import CreateApiKey from "./CreateApiKey";
+import lazyWithRetry from "src/utils/lazyWithRetry";
 import ActionMenu from "./ActionMenu";
 import SecretKeyRenderer from "./SecretKeyRenderer";
 import KeyExpiryStatus, { KeyStatusChip } from "./KeyExpiryStatus";
 import stringAvatar from "src/utils/stringAvatar";
 import { ROW_HEIGHT } from "src/theme/sizes";
+
+// The create dialog (and its date picker) loads the first time it is opened,
+// so it is not part of the Keys page's first load.
+const CreateApiKey = lazyWithRetry(() => import("./CreateApiKey"));
 
 export default function DevKeysView() {
   const queryClient = useQueryClient();
@@ -23,6 +29,13 @@ export default function DevKeysView() {
   const [sorting, setSorting] = useState([{ id: "created_at", desc: true }]);
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
   const [openCreateApiKey, setOpenCreateApiKey] = useState(false);
+  // Stays true after the first open so the dialog keeps its close transition.
+  const [createApiKeyMounted, setCreateApiKeyMounted] = useState(false);
+
+  const handleCreateClick = useCallback(() => {
+    setCreateApiKeyMounted(true);
+    setOpenCreateApiKey(true);
+  }, []);
 
   const sortBy = sorting[0]?.id || "created_at";
   const sortOrder = sorting[0]?.desc ? "desc" : "asc";
@@ -194,7 +207,7 @@ export default function DevKeysView() {
       <ApiKeyBar
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
-        handleCreateClick={() => setOpenCreateApiKey(true)}
+        handleCreateClick={handleCreateClick}
       />
       {hasData ? (
         <>
@@ -256,11 +269,15 @@ export default function DevKeysView() {
           </Box>
         </Box>
       )}
-      <CreateApiKey
-        open={openCreateApiKey}
-        onClose={() => setOpenCreateApiKey(false)}
-        refreshGrid={() => handleRefresh()}
-      />
+      {createApiKeyMounted && (
+        <Suspense fallback={null}>
+          <CreateApiKey
+            open={openCreateApiKey}
+            onClose={() => setOpenCreateApiKey(false)}
+            refreshGrid={() => handleRefresh()}
+          />
+        </Suspense>
+      )}
     </Box>
   );
 }

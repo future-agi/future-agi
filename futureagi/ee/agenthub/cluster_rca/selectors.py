@@ -7,16 +7,19 @@ so there is no write service.)
 Scope classes:
   [explicit]   — takes ``project_id`` and filters on it.
   [transitive] — scoped via ``cluster_uuid`` / ``trace_uuids`` only. ErrorClusterTraces
-                 and EvalLogger have NO direct project FK, so they
-                 are tenant-safe ONLY when the caller passes a project-validated
-                 ``cluster_uuid`` (the agent validates ownership in
-                 ``resolve_cluster_context`` / ``__init__``). An unvalidated id leaks
-                 across tenants.
+                 has NO direct project FK, so it stays within one project ONLY
+                 when the caller passes a project-validated ``cluster_uuid`` (the
+                 agent validates ownership in ``resolve_cluster_context`` /
+                 ``__init__``). An unvalidated id reads across projects.
+                 EvalLogger has no project FK either, and trace / session ids
+                 repeat across projects, so its selectors take a ``scope_q``
+                 built by ``eval_rows_for_project_q`` (project-bound).
 
 ``select_related`` / ``.only(...)`` are part of each selector's CONTRACT — callers read
 related attrs (``i.scan_result.trace_id``, ``er.custom_eval_config.name`` …); dropping
 them regresses to N+1 / deferred-field queries. All reads filter ``deleted=False`` and
-read FK *columns* (``*_id``), never PG ``Trace`` joins (collector traces have no PG row).
+read FK *columns* (``*_id``), never PG ``Trace`` joins (collector traces have no PG row;
+the eval project guard only tests for a PG row with an ``Exists`` subquery).
 """
 
 from __future__ import annotations
@@ -32,12 +35,14 @@ from ee.agenthub.cluster_rca.types import CountBucket
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project_version import ProjectVersion
+from tracer.models.trace import Trace
 from tracer.models.trace_error_analysis import ErrorClusterTraces, TraceErrorGroup
 from tracer.models.trace_investigation import (
     TraceInvestigationFinding,
     TraceInvestigationGroupingStatus,
     TraceInvestigationSource,
 )
+from tracer.models.trace_session import TraceSession
 
 
 @dataclass(frozen=True)
@@ -364,12 +369,55 @@ def get_scan_issue_for_read(
     return _as_issue(finding) if finding is not None else None
 
 
-# ── EvalLogger (eval results — no project FK; transitive via scope_q) ─────────
+# ── EvalLogger (eval results — no project FK; scope_q from eval_rows_for_project_q)
+
+
+def _project_eval_rows_q(project_id: str, target_fk: str, target_model) -> Q:
+    """Eval rows of ``project_id`` on a target (trace or session) id.
+
+    - the eval's config belongs to ``project_id`` (an eval runs its own
+      project's config over that project's data), and the PG target row for
+      the id, when one exists, is ``project_id``'s. Collector traces and
+      sessions have no PG row, so its absence does not exclude the eval;
+    - an eval with no config is kept only when the PG target row exists and
+      is ``project_id``'s.
+    """
+    pg_row = target_model._base_manager.filter(pk=OuterRef(target_fk))
+    owns_pg_row = Q(Exists(pg_row.filter(project_id=project_id)))
+    no_pg_row = ~Q(Exists(pg_row))
+    own_config = Q(custom_eval_config__project_id=project_id)
+    no_config = Q(custom_eval_config__isnull=True)
+    return (own_config & (owns_pg_row | no_pg_row)) | (no_config & owns_pg_row)
+
+
+def eval_rows_for_project_q(
+    project_id: str, trace_ids: list[str], session_ids: list[str] | None = None
+) -> Q:
+    """[explicit] EvalLogger filter: ``project_id``'s eval rows on ``trace_ids``
+    (span/trace targets) and, when given, on ``session_ids`` (session targets).
+
+    Trace and session ids are unique only within a project: another project
+    can hold the same id, with its own eval rows on it. A cluster's member ids
+    therefore do not scope an eval read on their own; every row also has to
+    belong to ``project_id`` (see ``_project_eval_rows_q``). This is the
+    ``scope_q`` the eval selectors below take.
+
+    ``ValueError`` without a project."""
+    if not project_id or not str(project_id).strip():
+        raise ValueError("project_id is required for an eval read")
+    q = Q(trace_id__in=list(trace_ids)) & _project_eval_rows_q(
+        project_id, "trace_id", Trace
+    )
+    if session_ids:
+        q |= Q(trace_session_id__in=list(session_ids)) & _project_eval_rows_q(
+            project_id, "trace_session_id", TraceSession
+        )
+    return q
 
 
 def count_cluster_eval_metrics(scope_q: Q) -> list[CountBucket]:
     """[transitive] DISTINCT eval-row counts grouped by eval-config name, scoped by
-    ``scope_q`` (trace OR session — see the agent's _eval_scope_q)."""
+    ``scope_q`` (``eval_rows_for_project_q``, via the agent's _eval_scope_q)."""
     rows = (
         EvalLogger.objects.filter(scope_q, deleted=False)
         .values("custom_eval_config__name")
@@ -404,15 +452,19 @@ def list_cluster_eval_results(
     return rows, total
 
 
-def trace_eval_results(trace_uuid: str) -> list[EvalLogger]:
-    """[per-trace, UNSCOPED] Eval rows for ONE trace. Filters ``EvalLogger`` by
-    ``trace_id`` ALONE — no project/cluster guard of its own. Tenant-safe ONLY
-    because its sole caller, ``ClusterAnalysisAgent._read_trace``, gates on a
-    project-scoped CH spans read first (``_spans_for_trace`` → NOT_FOUND for a
-    trace outside ``self.project_id``), so it never reaches this for a foreign
-    trace. select_related('custom_eval_config')."""
+def trace_eval_results(project_id: str, trace_uuid: str) -> list[EvalLogger]:
+    """[explicit] ``project_id``'s eval rows for ONE trace.
+
+    The spans read that ``_read_trace`` runs first does not scope this read: it
+    only proves ``project_id`` has some span under the trace id, and another
+    project can hold the same id with its own eval rows on it. The read carries
+    its own project guard, ``eval_rows_for_project_q``.
+
+    ``ValueError`` without a project. select_related('custom_eval_config')."""
     return list(
-        EvalLogger.objects.filter(trace_id=trace_uuid, deleted=False)
+        EvalLogger.objects.filter(
+            eval_rows_for_project_q(project_id, [trace_uuid]), deleted=False
+        )
         .select_related("custom_eval_config")
         .only(
             "id",

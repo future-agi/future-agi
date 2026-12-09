@@ -8,7 +8,6 @@ from typing import Any, List
 
 import Levenshtein
 import numpy as np
-import requests
 from jinja2.sandbox import SandboxedEnvironment
 
 from agentic_eval.core_evals.fi_evals.grounded.similarity import CosineSimilarity
@@ -24,6 +23,7 @@ from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
 from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
 from common.utils.link_format import _evaluate_links
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
 
 def _standardize_url(url):
@@ -174,17 +174,24 @@ def calculate_rouge(reference, hypothesis):
         reference (str): The reference sentence.
         hypothesis (str): The generated sentence.
     Returns:
-        dict: ROUGE scores (precision, recall, fmeasure for each metric).
+        dict: ``result`` is the ROUGE-1 F-measure as a float; ``reason`` gives
+        ROUGE-1 precision, recall and F-measure.
     """
 
     from rouge_score import rouge_scorer  # lazy
     scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
     scores = scorer.score(reference, hypothesis)
 
-    # Parse rouge1 score and store as string
-    rouge1_score = f"ROUGE-1: P={scores['rouge1'].precision:.3f}, R={scores['rouge1'].recall:.3f}, F={scores['rouge1'].fmeasure:.3f}"
-    score = f'{scores["rouge1"].fmeasure:.3f}'
-    return {"result": score, "reason": f"ROUGE score: {rouge1_score}"}
+    # Numeric result, so a zero score counts as a failure; only the
+    # explanation is rounded.
+    rouge1 = scores["rouge1"]
+    return {
+        "result": rouge1.fmeasure,
+        "reason": (
+            f"ROUGE score: ROUGE-1: P={rouge1.precision:.3f}, "
+            f"R={rouge1.recall:.3f}, F={rouge1.fmeasure:.3f}"
+        ),
+    }
 
 def _pil_to_uint8_tensor(img, size: int = 299):
     """
@@ -1338,6 +1345,9 @@ def no_invalid_links(text, **kwargs):
     return {"result": bool(result["score"]), "reason": result["reason"]}
 
 
+API_CALL_TIMEOUT_SECONDS = 30
+
+
 def api_call(
     url: str,
     response: str,
@@ -1375,11 +1385,28 @@ def api_call(
         payload["expected_response"] = expected_response
     # Check the status code and set the reason accordingly
     try:
-        api_response = requests.post(url, json=payload, headers=headers)
+        request_headers = {
+            str(name): str(value)
+            for name, value in headers.items()
+            if value is not None
+        }
+        if not any(name.lower() == "content-type" for name in request_headers):
+            request_headers["Content-Type"] = "application/json"
+        # The URL comes from the eval's configuration: the request goes only to
+        # a public address, follows no redirect and gives up after a timeout.
+        api_response = safe_fetch(
+            url,
+            method="POST",
+            timeout=API_CALL_TIMEOUT_SECONDS,
+            headers=request_headers,
+            body=json.dumps(payload).encode("utf-8"),
+            follow_redirects=False,
+        )
         if api_response.status_code == 200:
             # Success
-            result = api_response.json().get("result")
-            reason = api_response.json().get("reason")
+            body = json.loads(api_response.content)
+            result = body.get("result")
+            reason = body.get("reason")
         elif api_response.status_code == 400:
             # Bad Request
             result = False
@@ -1398,6 +1425,15 @@ def api_call(
             # Other error codes
             result = False
             reason = f"An error occurred: {api_response.status_code}"
+    except HostNotResolved:
+        result = False
+        reason = "API Request Exception: the URL's host could not be resolved."
+    except SsrfBlocked:
+        result = False
+        reason = (
+            "API Request Exception: the URL points to an address that an "
+            "evaluation cannot call."
+        )
     except Exception as e:
         # Handle any exceptions that occur during the API call
         result = False

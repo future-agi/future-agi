@@ -227,6 +227,25 @@ class FutureAGIRefreshToken(RefreshToken):
     access_expires_at: int | None = None
 
 
+def _store_token_pair(
+    access: FutureAGIAccessToken, refresh: FutureAGIRefreshToken
+) -> None:
+    refresh_key = f"{REFRESH_PREFIX}{refresh.token}"
+    cache.set(refresh_key, refresh.model_dump(mode="json"), REFRESH_TTL)
+
+    # Start the registration's timeout after the grant's. Touch rather than
+    # rewriting client credentials or changing the first account's owner claim.
+    ttl = max(CLIENT_TTL, REFRESH_TTL)
+    if not cache.touch(f"{CLIENT_PREFIX}{refresh.client_id}", ttl):
+        cache.delete(refresh_key)
+        raise TokenError(error="invalid_grant", error_description="Client expired")
+    cache.touch(f"{CLIENT_META_PREFIX}{refresh.client_id}", ttl)
+    cache.touch(f"{CLIENT_OWNER_PREFIX}{refresh.client_id}", ttl)
+    cache.set(
+        f"{ACCESS_PREFIX}{access.token}", access.model_dump(mode="json"), ACCESS_TTL
+    )
+
+
 def _without_disallowed_redirect_uris(
     client: OAuthClientInformationFull,
 ) -> OAuthClientInformationFull:
@@ -501,6 +520,7 @@ class FutureAGIOAuthProvider:
             user_id=authorization_code.user_id,
             org_id=authorization_code.organization_id,
             client_id=authorization_code.client_id,
+            scope=authorization_code.scopes,
         )
 
         # Store access token metadata in cache. Each record names the other
@@ -516,11 +536,6 @@ class FutureAGIOAuthProvider:
             workspace_id=authorization_code.workspace_id,
             refresh_token_hash=_refresh_token_hash(refresh_token_str),
         )
-        await sync_to_async(cache.set)(
-            f"{ACCESS_PREFIX}{access_token_str}",
-            access_data.model_dump(mode="json"),
-            ACCESS_TTL,
-        )
 
         # Store refresh token metadata in cache
         refresh_data = FutureAGIRefreshToken(
@@ -533,11 +548,7 @@ class FutureAGIOAuthProvider:
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
         )
-        await sync_to_async(cache.set)(
-            f"{REFRESH_PREFIX}{refresh_token_str}",
-            refresh_data.model_dump(mode="json"),
-            REFRESH_TTL,
-        )
+        await sync_to_async(_store_token_pair)(access_data, refresh_data)
 
         logger.info(
             "oauth_code_exchanged",
@@ -676,6 +687,7 @@ class FutureAGIOAuthProvider:
             user_id=refresh_token.user_id,
             org_id=refresh_token.organization_id,
             client_id=refresh_token.client_id,
+            scope=effective_scopes,
         )
 
         # Store new access token, paired with the new refresh token
@@ -689,11 +701,6 @@ class FutureAGIOAuthProvider:
             workspace_id=refresh_token.workspace_id,
             refresh_token_hash=_refresh_token_hash(new_refresh_str),
         )
-        await sync_to_async(cache.set)(
-            f"{ACCESS_PREFIX}{access_token_str}",
-            access_data.model_dump(mode="json"),
-            ACCESS_TTL,
-        )
 
         # Store new refresh token
         new_refresh_data = FutureAGIRefreshToken(
@@ -706,11 +713,7 @@ class FutureAGIOAuthProvider:
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
         )
-        await sync_to_async(cache.set)(
-            f"{REFRESH_PREFIX}{new_refresh_str}",
-            new_refresh_data.model_dump(mode="json"),
-            REFRESH_TTL,
-        )
+        await sync_to_async(_store_token_pair)(access_data, new_refresh_data)
 
         logger.info(
             "oauth_refresh_exchanged",
