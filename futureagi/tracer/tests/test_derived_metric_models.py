@@ -16,7 +16,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from tfc.tests.app_rollback import detach_apps, unapply_app_from
+from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
 from tracer.models.derived_metric import (
     LEDGER_CHUNK_MAX_KEYS,
     MAX_FENCING_EPOCH,
@@ -308,8 +308,8 @@ def test_migration_rolls_back_to_0125_and_forward():
         assert "user_rule" not in columns("tracer_derivedmetricversion")
 
         executor.loader.build_graph()
-        step_state, state = detach_apps(state), None
-        state = executor.migrate(current, state=step_state)
+        step_state, state = state, None
+        state = migrate_from_state(executor, current, step_state)
         assert new_tables <= set(connection.introspection.table_names())
         assert "active_version_id" in columns("tracer_derivedmetric")
         assert {"kind", "level", "user_rule", "group_dims"} <= columns(
@@ -317,7 +317,7 @@ def test_migration_rolls_back_to_0125_and_forward():
         )
     finally:
         executor.loader.build_graph()
-        executor.migrate(restore_targets, state=detach_apps(state))
+        migrate_from_state(executor, restore_targets, state)
 
 
 # --- generation, epoch and sequence allocation --------------------------------

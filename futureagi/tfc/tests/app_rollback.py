@@ -31,13 +31,27 @@ def unapply_app_from(
 
 
 def detach_apps(state: ProjectState | None) -> ProjectState | None:
-    """Drop cached ``StateApps`` before mutating ``state`` in another migration.
+    """Drop cached ``StateApps`` from ``state`` so the next ``.apps`` renders fresh.
 
-    Django's ``MigrationExecutor._migrate_all_backwards`` drops ``state.apps``
-    before mutating ``state`` so the next ``migrate(..., state=...)`` renders a
-    fresh, consistent ``StateApps`` registry rather than partially reloading
-    already-rendered model classes (which can break FK ``related_model`` checks).
+    Django's ``MigrationExecutor._migrate_all_forwards`` renders ``state.apps``
+    before applying each migration and mutates it in place via
+    ``StateApps.reload_models``. Complex migrations can leave FK
+    ``related_model`` pointers referencing a pre-reload model class, so clearing
+    ``apps`` guarantees a fresh, consistent registry (matching
+    ``executor.loader.project_state(targets).apps``) without replaying the full
+    migration graph.
     """
     if state is not None:
         state.__dict__.pop("apps", None)
     return state
+
+
+def migrate_from_state(
+    executor: MigrationExecutor,
+    targets: list[tuple[str, str]],
+    state: ProjectState | None,
+) -> ProjectState:
+    """Apply ``targets`` from ``state`` and detach incremental ``StateApps``."""
+    result = executor.migrate(targets, state=detach_apps(state))
+    result.__dict__.pop("apps", None)
+    return result

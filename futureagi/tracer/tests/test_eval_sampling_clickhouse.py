@@ -2853,39 +2853,40 @@ def scalar_twins(observe_project, ch_seed):
     return observe_project, ids
 
 
-_SCALAR_TWIN_CASES = [
-    ("exists", []),
-    ("missing", []),
-    *(
-        (op, [v])
-        for op in ("in", "not_in")
-        for v in (
-            "",
-            "null",
-            "42",
-            "42.0",
-            True,
-            False,
-            0,
-            42,
-            3.0,
-            "<tag>&",
-            "é",
-            1e-7,
-        )
-    ),
-    *((op, [v]) for op in ("gt", "gte", "lt", "lte") for v in (-1, 0, 3, 42)),
-    ("in", [True, "007", 12.75]),
-    ("not_in", [42, "42.0"]),
-]
-
-
+@pytest.mark.parametrize(
+    "op,values",
+    [
+        ("exists", []),
+        ("missing", []),
+        *(
+            (op, [v])
+            for op in ("in", "not_in")
+            for v in (
+                "",
+                "null",
+                "42",
+                "42.0",
+                True,
+                False,
+                0,
+                42,
+                3.0,
+                "<tag>&",
+                "é",
+                1e-7,
+            )
+        ),
+        *((op, [v]) for op in ("gt", "gte", "lt", "lte") for v in (-1, 0, 3, 42)),
+        ("in", [True, "007", 12.75]),
+        ("not_in", [42, "42.0"]),
+    ],
+)
 def test_python_and_go_scalar_encodings_match_legacy_typed_readers(
-    scalar_twins, subtests
+    scalar_twins, op, values
 ):
     project, ids = scalar_twins
 
-    def query(key, op, values, live=False):
+    def query(key, live=False):
         return _overflow_query(
             project,
             marked=key != "typed_twin",
@@ -2904,36 +2905,29 @@ def test_python_and_go_scalar_encodings_match_legacy_typed_readers(
             ],
         )
 
-    # All 44 operator cases read the same seeded spans; compute the full
-    # unit list once and run every case as a named subtest against it.
-    typed = sorted(_rows(query("typed_twin", "exists", []).current_rows(ids)))
+    typed = sorted(_rows(query("typed_twin").current_rows(ids)))
     assert len(typed) == len(ids)
     units = sorted({unit for _, unit in typed})
 
-    for op, values in _SCALAR_TWIN_CASES:
-        with subtests.test(op=op, values=values):
+    def results(key):
+        return [
+            sorted(_rows(statement))
+            for statement in (
+                query(key).members(),
+                query(key).preview(),
+                query(key).rows(unit_ids=units),
+                query(key, live=True).live_member_decisions(units),
+                query(key).current_rows(ids),
+            )
+        ]
 
-            def results(key, *, _op=op, _values=values):
-                return [
-                    sorted(_rows(statement))
-                    for statement in (
-                        query(key, _op, _values).members(),
-                        query(key, _op, _values).preview(),
-                        query(key, _op, _values).rows(unit_ids=units),
-                        query(key, _op, _values, live=True).live_member_decisions(
-                            units
-                        ),
-                        query(key, _op, _values).current_rows(ids),
-                    )
-                ]
-
-            expected = results("typed_twin")
-            assert expected[-1] == typed
-            # Also require complete page expansion: all units were supplied, not just
-            # those returned by a potentially wrong overflow predicate/physical seed.
-            assert [(r[0], r[1]) for r in expected[2]] == typed
-            for key in ("input.value.py", "input.value.go"):
-                assert results(key) == expected, (key, op, values)
+    expected = results("typed_twin")
+    assert expected[-1] == typed
+    # Also require complete page expansion: all units were supplied, not just
+    # those returned by a potentially wrong overflow predicate/physical seed.
+    assert [(r[0], r[1]) for r in expected[2]] == typed
+    for key in ("input.value.py", "input.value.go"):
+        assert results(key) == expected, (key, op, values)
 
 
 @pytest.mark.parametrize("mixed", [False, True])

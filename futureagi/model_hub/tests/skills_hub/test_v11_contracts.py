@@ -53,7 +53,7 @@ from model_hub.services.skills_hub.v11.suites import (
     validate_json_schema,
 )
 from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
-from tfc.tests.app_rollback import detach_apps, unapply_app_from
+from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
 
 pytestmark = pytest.mark.django_db
 DIGEST = "sha256:" + "a" * 64
@@ -778,7 +778,7 @@ def test_migration_reverses_and_preserves_legacy_policy(organization, workspace)
         )
     finally:
         executor.loader.build_graph()
-        executor.migrate(current_targets, state=detach_apps(state))
+        migrate_from_state(executor, current_targets, state)
     assert "model_hub_hubskilljob" in connection.introspection.table_names()
     assert HubSkill.no_workspace_objects.get(pk=legacy.pk).protected_label_names == []
     fresh = HubSkill.no_workspace_objects.create(

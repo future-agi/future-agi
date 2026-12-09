@@ -262,18 +262,20 @@ REGION_US = _leaf("region", "us", "SPAN_ATTRIBUTE")
 TIER_STD = _leaf("tier", "std", "SPAN_ATTRIBUTE")
 
 
-_R_CASES = [
-    ("one-raw", [ENV_PRODUCTION], False),
-    # The raw estimate cannot answer (stopped at its cap): the answered
-    # native leaf is walked, never the static raw-first choice.
-    ("raw-estimate-stopped", [ENV_PRODUCTION], True),
-    # Three raw values on every span: the native leaf is still costed.
-    ("three-raw", [ENV_PRODUCTION, REGION_US, TIER_STD], False),
-]
-
-
-def _check_dense_raw_value_and_rare_error_walk_the_error_leaf(
-    ch_client, raw_leaves, stop_raw
+@pytest.mark.parametrize(
+    ("raw_leaves", "stop_raw"),
+    [
+        ([ENV_PRODUCTION], False),
+        # The raw estimate cannot answer (stopped at its cap): the answered
+        # native leaf is walked, never the static raw-first choice.
+        ([ENV_PRODUCTION], True),
+        # Three raw values on every span: the native leaf is still costed.
+        ([ENV_PRODUCTION, REGION_US, TIER_STD], False),
+    ],
+    ids=["one-raw", "raw-estimate-stopped", "three-raw"],
+)
+def test_a_dense_raw_value_and_a_rare_error_walk_the_error_leaf(
+    ch_client, worlds, raw_leaves, stop_raw
 ):
     window_start = R_END - timedelta(days=30)
     filters = [_date(window_start, R_END), STATUS_ERROR, *raw_leaves]
@@ -360,13 +362,14 @@ def _check_dense_raw_value_and_rare_error_walk_the_error_leaf(
     assert set(names) == graph
 
 
-_U_CASES = [
-    ("status", STATUS_ERROR),
-    ("model", _leaf("model", "gpt-4o", "SYSTEM_METRIC")),
-]
-
-
-def _check_user_less_twelve_month_scope_is_empty_and_complete(ch_client, leaf):
+@pytest.mark.parametrize(
+    "leaf",
+    [STATUS_ERROR, _leaf("model", "gpt-4o", "SYSTEM_METRIC")],
+    ids=["status", "model"],
+)
+def test_a_user_less_twelve_month_scope_is_empty_and_complete_in_three_statements(
+    ch_client, worlds, leaf
+):
     # Production refused MUD's tail estimate (408 marks over the 1M-row
     # target); here the target sits below any estimate, so the estimate is
     # refused whatever this host's parts look like.
@@ -390,20 +393,6 @@ def _check_user_less_twelve_month_scope_is_empty_and_complete(ch_client, leaf):
     # Boundary granules through the end-user projection, never the tail.
     assert read_bytes < 64 * 1024 * 1024, read_bytes
     assert read_rows < 300_000, read_rows
-
-
-def test_witness_choice_and_user_less_scope_on_large_worlds(
-    ch_client, worlds, subtests
-):
-    """Run all 5 R/U witness-choice and user-less checks on one ``worlds`` seed."""
-    for case_id, raw_leaves, stop_raw in _R_CASES:
-        with subtests.test(msg="dense-raw-rare-error", case=case_id):
-            _check_dense_raw_value_and_rare_error_walk_the_error_leaf(
-                ch_client, raw_leaves, stop_raw
-            )
-    for case_id, leaf in _U_CASES:
-        with subtests.test(msg="user-less-12m", case=case_id):
-            _check_user_less_twelve_month_scope_is_empty_and_complete(ch_client, leaf)
 
 
 # P: every eligible witness walks exactly (review round 5, forced parity).
@@ -543,7 +532,10 @@ def _no_choice(*args, **kwargs):
     raise AssertionError("a continuation never costs witnesses")
 
 
-def _check_every_eligible_witness_walks_exactly_once_in_its_order(
+@pytest.mark.parametrize(
+    ("combo", "walked"), P_CASES, ids=[f"{c}-{w}" for c, w in P_CASES]
+)
+def test_every_eligible_witness_walks_exactly_once_in_its_order(
     ch_client, p_world, combo, walked
 ):
     leaves = P_COMBOS[combo]
@@ -592,9 +584,8 @@ def _check_every_eligible_witness_walks_exactly_once_in_its_order(
     assert names == expected
 
 
-def _check_the_costed_choice_is_exact_whichever_leaf_it_walks(
-    ch_client, p_world, combo
-):
+@pytest.mark.parametrize("combo", list(P_COMBOS))
+def test_the_costed_choice_is_exact_whichever_leaf_it_walks(ch_client, p_world, combo):
     leaves = P_COMBOS[combo]
     names: list[str] = []
     with (
@@ -622,17 +613,3 @@ def _check_the_costed_choice_is_exact_whichever_leaf_it_walks(
     assert len(names) == len(set(names)), "a user was published twice"
     assert set(names) == graph
     assert names == expected
-
-
-def test_forced_and_costed_witness_parity_on_p_world(ch_client, p_world, subtests):
-    """Run all 14 forced and costed witness parity checks on one ``p_world`` seed."""
-    for combo, walked in P_CASES:
-        with subtests.test(msg="forced-witness", combo=combo, walked=walked):
-            _check_every_eligible_witness_walks_exactly_once_in_its_order(
-                ch_client, p_world, combo, walked
-            )
-    for combo in P_COMBOS:
-        with subtests.test(msg="costed-choice", combo=combo):
-            _check_the_costed_choice_is_exact_whichever_leaf_it_walks(
-                ch_client, p_world, combo
-            )

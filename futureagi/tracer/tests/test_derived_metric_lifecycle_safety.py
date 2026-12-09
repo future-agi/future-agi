@@ -11,7 +11,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.db.models.deletion import Collector
 from django.utils import timezone
 
-from tfc.tests.app_rollback import detach_apps, unapply_app_from
+from tfc.tests.app_rollback import detach_apps, migrate_from_state, unapply_app_from
 from tracer.models.derived_metric import (
     DerivedMetric,
     DerivedMetricRun,
@@ -160,8 +160,8 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
             trace_type="observe",
         )
         executor.loader.build_graph()
-        step_state, state = detach_apps(state), None
-        state = executor.migrate(base, state=step_state)
+        step_state, state = state, None
+        state = migrate_from_state(executor, base, step_state)
         base_state = state.clone()
         historical = state.apps
         Metric = historical.get_model("tracer", "DerivedMetric")
@@ -257,8 +257,8 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
         )
 
         executor.loader.build_graph()
-        step_state, state = detach_apps(state), None
-        state = executor.migrate(target, state=step_state)
+        step_state, state = state, None
+        state = migrate_from_state(executor, target, step_state)
         current = state.apps
         NewErasure = current.get_model("tracer", "MetricErasureRequest")
         NewAttempt = current.get_model("tracer", "MetricRefreshAttempt")
@@ -284,8 +284,10 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
 
         executor.loader.build_graph()
         state = None
-        state = executor.unapply_migration(
-            base_state.clone(), executor.loader.get_migration(*target[0])
+        state = detach_apps(
+            executor.unapply_migration(
+                base_state.clone(), executor.loader.get_migration(*target[0])
+            )
         )
         assert (
             historical.get_model("tracer", "MetricErasureRequest")
@@ -296,8 +298,8 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
             .exists()
         )
         executor.loader.build_graph()
-        step_state, state = detach_apps(state), None
-        state = executor.migrate(target, state=step_state)
+        step_state, state = state, None
+        state = migrate_from_state(executor, target, step_state)
         NewErasure = state.apps.get_model(
             "tracer",
             "MetricErasureRequest",
@@ -305,7 +307,7 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
         assert NewErasure.objects.get(scope_kind="project").project_key == project.id
     finally:
         executor.loader.build_graph()
-        executor.migrate(restore_targets, state=detach_apps(state))
+        migrate_from_state(executor, restore_targets, state)
 
 
 @pytest.mark.django_db(transaction=True)

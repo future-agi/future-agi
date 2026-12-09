@@ -12,7 +12,7 @@ from accounts.demo_seeding import (
 )
 from accounts.models.demo_seed import DemoSeedRequest, DemoTracePublication
 from accounts.utils import first_signup
-from tfc.tests.app_rollback import detach_apps, unapply_app_from
+from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -321,8 +321,8 @@ def test_legacy_reseed_works_before_publication_table_exists(signup):
         trace_ids = identities(user)
         assert len(trace_ids) == 2
         executor.loader.build_graph()
-        step_state, state = detach_apps(state), None
-        state = executor.migrate([new], state=step_state)
+        step_state, state = state, None
+        state = migrate_from_state(executor, [new], step_state)
         assert (
             set(DemoTracePublication.objects.values_list("trace_id", flat=True))
             == trace_ids
@@ -337,7 +337,7 @@ def test_legacy_reseed_works_before_publication_table_exists(signup):
     finally:
         # Re-apply the accounts range; the app's leaf is in it.
         executor.loader.build_graph()
-        executor.migrate(current_targets, state=detach_apps(state))
+        migrate_from_state(executor, current_targets, state)
         executor.loader.build_graph()
         assert not executor.migration_plan(current_targets)
         assert current_tables <= set(connection.introspection.table_names())
@@ -382,7 +382,7 @@ def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(signup)
         assert not Dataset.objects.filter(pk=broken.pk, deleted=False).exists()
     finally:
         executor.loader.build_graph()
-        executor.migrate(current_targets, state=detach_apps(state))
+        migrate_from_state(executor, current_targets, state)
 
 
 @pytest.mark.django_db(transaction=True)

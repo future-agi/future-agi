@@ -464,7 +464,10 @@ CASES = [
 ]
 
 
-def _check_actual_user_rows_and_scoped_csv(users_cost_client, method, specs, expected):
+@pytest.mark.integration
+@pytest.mark.parametrize("method", ["build_candidate_page_query", "build"])
+@pytest.mark.parametrize("specs,expected", CASES)
+def test_actual_user_rows_and_scoped_csv(users_cost_client, method, specs, expected):
     client = users_cost_client
     project, organization, user, outside = uuid4(), uuid4(), uuid4(), uuid4()
     _seed_user(client, project, organization, user)
@@ -518,14 +521,16 @@ def _check_actual_user_rows_and_scoped_csv(users_cost_client, method, specs, exp
     ]
 
 
-_LATEST_WINNER_CASES = [
-    (UNKNOWN, KNOWN, 0, _coverage("complete", 1.25, 2, 0)),
-    (KNOWN, UNKNOWN, 0, _coverage("partial", 1.25, 1, 1)),
-    (KNOWN, UNKNOWN, 1, _coverage("complete", 1.25, 1, 0)),
-]
-
-
-def _check_latest_winner_tombstone_and_partition_merge(
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "old,new,deleted,expected",
+    [
+        (UNKNOWN, KNOWN, 0, _coverage("complete", 1.25, 2, 0)),
+        (KNOWN, UNKNOWN, 0, _coverage("partial", 1.25, 1, 1)),
+        (KNOWN, UNKNOWN, 1, _coverage("complete", 1.25, 1, 0)),
+    ],
+)
+def test_latest_winner_tombstone_and_partition_merge(
     users_cost_client, old, new, deleted, expected
 ):
     client = users_cost_client
@@ -553,7 +558,9 @@ def _check_latest_winner_tombstone_and_partition_merge(
     assert payload["table"][0]["cost_coverage"] == expected
 
 
-def _check_complete_price_filter_count_and_sort_before_paging(
+@pytest.mark.integration
+@pytest.mark.parametrize("direction", ["asc", "desc"])
+def test_complete_price_filter_count_and_sort_before_paging(
     users_cost_client, direction
 ):
     client = users_cost_client
@@ -641,9 +648,9 @@ def test_csv_is_bounded_and_legacy_cells_are_unchanged(coverage):
         assert cells[17] == coverage["status"]
 
 
-def _check_equal_version_usage_and_coverage_never_mix_winners(
-    users_cost_client, method
-):
+@pytest.mark.integration
+@pytest.mark.parametrize("method", ["build_candidate_page_query", "build"])
+def test_equal_version_usage_and_coverage_never_mix_winners(users_cost_client, method):
     client = users_cost_client
     project, organization, user, trace = uuid4(), uuid4(), uuid4(), str(uuid4())
     _seed_user(client, project, organization, user)
@@ -665,7 +672,10 @@ def _check_equal_version_usage_and_coverage_never_mix_winners(
     ]
 
 
-def _check_newer_owner_and_timestamp_corrections_remove_old_unknown(
+@pytest.mark.integration
+@pytest.mark.parametrize("method", ["build_candidate_page_query", "build"])
+@pytest.mark.parametrize("correction", ["cleared-owner", "outside-window"])
+def test_newer_owner_and_timestamp_corrections_remove_old_unknown(
     users_cost_client, method, correction
 ):
     client = users_cost_client
@@ -718,7 +728,8 @@ def _check_newer_owner_and_timestamp_corrections_remove_old_unknown(
     assert result["table"][0]["cost_coverage"] == _coverage("complete", 1.25, 1, 0)
 
 
-def _check_alias_membership_keeps_coverage_and_foreign_org_is_empty(users_cost_client):
+@pytest.mark.integration
+def test_alias_membership_keeps_coverage_and_foreign_org_is_empty(users_cost_client):
     client = users_cost_client
     project, organization = uuid4(), uuid4()
     survivor, alias = sorted([uuid4(), uuid4()], key=str)
@@ -757,18 +768,20 @@ def test_half_present_internal_companion_is_not_treated_as_legacy(count_field):
         UserListQueryBuilder.format_rows([{"total_cost": 0, count_field: 1}])
 
 
-_BOUNDED_COMPAT_CASES = [
-    (2, 0, None),
-    (1, 1, None),
-    (1, 2, None),
-    (3, 0, None),
-    (1, 10, None),
-    (0, 0, None),
-    (None, None, 2),
-]
-
-
-def _check_bounded_compatibility_rows_keep_types_nulls_order_and_count(
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "limit,offset,max_rows",
+    [
+        (2, 0, None),
+        (1, 1, None),
+        (1, 2, None),
+        (3, 0, None),
+        (1, 10, None),
+        (0, 0, None),
+        (None, None, 2),
+    ],
+)
+def test_bounded_compatibility_rows_keep_types_nulls_order_and_count(
     users_cost_client, limit, offset, max_rows
 ):
     client = users_cost_client
@@ -845,7 +858,9 @@ def _check_bounded_compatibility_rows_keep_types_nulls_order_and_count(
             assert row["user_id_type"] == "email"
 
 
-def _check_nonzero_session_state_survives_singleton_usage_projection(
+@pytest.mark.integration
+@pytest.mark.parametrize("include_num_sessions", [False, True])
+def test_nonzero_session_state_survives_singleton_usage_projection(
     users_cost_client, include_num_sessions
 ):
     client = users_cost_client
@@ -875,7 +890,9 @@ def _check_nonzero_session_state_survives_singleton_usage_projection(
     assert raw[0]["num_sessions"] == row["num_sessions"]
 
 
-def _check_exact_user_compatibility_retains_empty_and_unknown_rows(
+@pytest.mark.integration
+@pytest.mark.parametrize("present", [False, True])
+def test_exact_user_compatibility_retains_empty_and_unknown_rows(
     users_cost_client, present
 ):
     client = users_cost_client
@@ -904,60 +921,3 @@ def _check_exact_user_compatibility_retains_empty_and_unknown_rows(
     result = builder.format_rows(rows)["table"][0]
     assert result["user_id"] == "unknown"
     assert result["cost_coverage"] == _coverage("unknown", 0, 0, 1)
-
-
-@pytest.mark.integration
-def test_users_native_cost_coverage_clickhouse_suite(users_cost_client, subtests):
-    """Run all 63 ClickHouse cost-coverage integration cases on one owned DB."""
-    for method in ("build_candidate_page_query", "build"):
-        for case in CASES:
-            specs, expected = case.values
-            with subtests.test(msg="actual-rows-csv", method=method, case=case.id):
-                _check_actual_user_rows_and_scoped_csv(
-                    users_cost_client, method, specs, expected
-                )
-    for idx, (old, new, deleted, expected) in enumerate(_LATEST_WINNER_CASES):
-        with subtests.test(msg="latest-winner", case=idx, deleted=deleted):
-            _check_latest_winner_tombstone_and_partition_merge(
-                users_cost_client, old, new, deleted, expected
-            )
-    for direction in ("asc", "desc"):
-        with subtests.test(msg="price-filter-sort", direction=direction):
-            _check_complete_price_filter_count_and_sort_before_paging(
-                users_cost_client, direction
-            )
-    for method in ("build_candidate_page_query", "build"):
-        with subtests.test(msg="equal-version", method=method):
-            _check_equal_version_usage_and_coverage_never_mix_winners(
-                users_cost_client, method
-            )
-        for correction in ("cleared-owner", "outside-window"):
-            with subtests.test(
-                msg="owner-ts-correction", method=method, correction=correction
-            ):
-                _check_newer_owner_and_timestamp_corrections_remove_old_unknown(
-                    users_cost_client, method, correction
-                )
-    with subtests.test(msg="alias-membership-foreign-org"):
-        _check_alias_membership_keeps_coverage_and_foreign_org_is_empty(
-            users_cost_client
-        )
-    for limit, offset, max_rows in _BOUNDED_COMPAT_CASES:
-        with subtests.test(
-            msg="bounded-compat", limit=limit, offset=offset, max_rows=max_rows
-        ):
-            _check_bounded_compatibility_rows_keep_types_nulls_order_and_count(
-                users_cost_client, limit, offset, max_rows
-            )
-    for include_num_sessions in (False, True):
-        with subtests.test(
-            msg="session-state", include_num_sessions=include_num_sessions
-        ):
-            _check_nonzero_session_state_survives_singleton_usage_projection(
-                users_cost_client, include_num_sessions
-            )
-    for present in (False, True):
-        with subtests.test(msg="exact-user-compat", present=present):
-            _check_exact_user_compatibility_retains_empty_and_unknown_rows(
-                users_cost_client, present
-            )
