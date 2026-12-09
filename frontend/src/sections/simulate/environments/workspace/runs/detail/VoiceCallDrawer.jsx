@@ -225,6 +225,8 @@ export default function VoiceCallDrawer({
                   padded={false}
                   loading={trialLogLoading}
                   error={trialLogError}
+                  onRetry={trialLogQuery?.refetch}
+                  retrying={Boolean(trialLogQuery?.isFetching)}
                   onDownload={trialLog ? downloadTrialLog : undefined}
                   onLoadMore={loadMoreTrialLog}
                   loadingMore={trialLogLoadingMore}

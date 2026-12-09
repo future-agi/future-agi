@@ -491,7 +491,7 @@ export default function PanelHostedPlatform({ platformByType, onBusyChange, draf
       )}
       <RuntimePreflight
         status={build.status}
-        canRun={canEdit && canGo && !(build.parallelismEnabled && isParallelismOverLimit(build.parallelismInput))}
+        canRun={canEdit && canGo && !(build.parallelismEnabled !== false && isParallelismOverLimit(build.parallelismInput))}
         blockedReason={!canEdit ? WORKSPACE_COPY.viewer.create : preflightBlockedReason}
         onRun={() => build.runPreflight(buildSource())}
         result={build.result}
