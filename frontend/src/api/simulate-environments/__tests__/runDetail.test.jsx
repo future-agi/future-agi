@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import {
   enrichTurns,
   computeCallMetrics,
@@ -2254,6 +2258,117 @@ describe("useCallTraces", () => {
       endpoints.runResultsV3.traces("exec-1"),
       { params: { call_execution_id: "call-b" } },
     );
+  });
+
+  describe("reading again", () => {
+    const unavailable = { statusCode: 503, result: "Service unavailable" };
+    const rowsOf = (...traceIds) => ({
+      data: {
+        project_id: "hidden-project",
+        traces: traceIds.map((id) => ({ trace_id: id, name: "book_ride" })),
+      },
+    });
+    const traceIdsOf = (result) =>
+      result.current.traces.map((trace) => trace.traceId);
+
+    it("reads the same call again from refetch after a failed read, and shows its rows", async () => {
+      const request = [
+        endpoints.runResultsV3.traces("exec-1"),
+        { params: { call_execution_id: "call-1" } },
+      ];
+      let answerRetry;
+      axios.get.mockRejectedValueOnce(unavailable).mockReturnValueOnce(
+        new Promise((resolve) => {
+          answerRetry = () => resolve(rowsOf("trace-1"));
+        }),
+      );
+      const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+        wrapper: makeWrapper(),
+      });
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.traces).toEqual([]);
+
+      act(() => {
+        result.current.refetch();
+      });
+      // In flight with no rows, after a failure: the Traces panel draws this as loading, not as an empty result.
+      await waitFor(() => expect(result.current.isFetching).toBe(true));
+      expect(result.current.traces).toEqual([]);
+      expect(result.current.isLoading || result.current.isError).toBe(true);
+
+      await act(async () => answerRetry());
+      await waitFor(() => expect(traceIdsOf(result)).toEqual(["trace-1"]));
+      expect(result.current.isError).toBe(false);
+      expect(result.current.projectId).toBe("hidden-project");
+      expect(axios.get.mock.calls).toEqual([request, request]);
+    });
+
+    it("is loading only until the call has a result, and keeps that result while it reads again", async () => {
+      let answerSecond;
+      axios.get
+        .mockResolvedValueOnce(rowsOf("trace-first"))
+        .mockReturnValueOnce(
+          new Promise((resolve) => {
+            answerSecond = () => resolve(rowsOf("trace-second"));
+          }),
+        );
+      const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+        wrapper: makeWrapper(),
+      });
+      expect(result.current.isLoading).toBe(true);
+      expect(result.current.isFetching).toBe(true);
+
+      await waitFor(() => expect(result.current.isFetching).toBe(false));
+      expect(result.current.isLoading).toBe(false);
+      expect(traceIdsOf(result)).toEqual(["trace-first"]);
+
+      act(() => {
+        result.current.refetch();
+      });
+      await waitFor(() => expect(result.current.isFetching).toBe(true));
+      expect(result.current.isLoading).toBe(false);
+      expect(traceIdsOf(result)).toEqual(["trace-first"]);
+
+      await act(async () => answerSecond());
+      await waitFor(() =>
+        expect(traceIdsOf(result)).toEqual(["trace-second"]),
+      );
+      expect(result.current.isFetching).toBe(false);
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    it("keeps the rows it has when a read again fails, and leaves that failure to the app's error toast", async () => {
+      // Stands in for the app's QueryCache handler, which toasts a failed read unless the query's
+      // meta.errorHandled says its caller reports the failure itself.
+      const onError = vi.fn();
+      const client = new QueryClient({
+        queryCache: new QueryCache({ onError }),
+        defaultOptions: { queries: { retry: false } },
+      });
+      const Wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      Wrapper.propTypes = { children: PropTypes.node };
+      axios.get
+        .mockResolvedValueOnce(rowsOf("trace-1"))
+        .mockRejectedValueOnce(unavailable);
+      const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() => expect(traceIdsOf(result)).toEqual(["trace-1"]));
+      expect(onError).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await result.current.refetch();
+      });
+
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(traceIdsOf(result)).toEqual(["trace-1"]);
+      expect(onError).toHaveBeenCalledTimes(1);
+      const [error, query] = onError.mock.calls[0];
+      expect(error).toBe(unavailable);
+      expect(query.meta?.errorHandled).toBeFalsy();
+    });
   });
 
   it("stays idle without a run or a call", () => {
