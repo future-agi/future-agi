@@ -992,6 +992,7 @@ class TestPreflight:
         scan = {
             "api_keys": [],
             "detected_connectors": ["livekit"],
+            "optional_api_keys": [],
             "required_files": [],
             "scanned_files": 7,
         }
@@ -1187,7 +1188,11 @@ class TestPreflight:
             _a1(environment),
             environment,
             source={"kind": "remote", "endpoint": "https://agent.example.test/talk"},
-            agent_payload={"connector": "livekit", "mode": "connect_only"},
+            agent_payload={
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {"agent_name": "front-desk", "target_system_prompt": "Help."},
+            },
             trigger="push",
         )
         assert _side(a2).source_kind == "livekit"

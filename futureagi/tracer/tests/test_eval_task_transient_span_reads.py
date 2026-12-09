@@ -31,7 +31,7 @@ class _FailingReader:
     def get(self, _span_id, *, project_id=None):
         raise TimeoutError(f"CH timeout for {project_id}")
 
-    def get_trace_row(self, _trace_id, *, project_id=None):
+    def get_trace_row(self, _trace_id, *, project_id):
         raise TimeoutError(f"CH trace timeout for {project_id}")
 
     def list_by_trace(self, _trace_id, *, include_heavy, project_id=None):
@@ -50,7 +50,7 @@ class _MissingReader(_FailingReader):
     def get(self, _span_id, *, project_id=None):
         return None
 
-    def get_trace_row(self, _trace_id, *, project_id=None):
+    def get_trace_row(self, _trace_id, *, project_id):
         return None
 
 

@@ -196,9 +196,10 @@ func TestGeminiToolPolicyDropped(t *testing.T) {
 }
 
 func TestGeminiToolPolicyInvalidChoice(t *testing.T) {
-	for _, tc := range []struct{ name, choice string }{
-		{"undeclared", `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"missing"}]}}`},
-		{"malformed", `{"type":"allowed_tools","allowed_tools":{"tools":"bad"}}`},
+	for _, tc := range []struct{ name, choice, detail string }{
+		{"undeclared", `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"missing"}]}}`, "allowed_tools"},
+		{"malformed", `{"type":"allowed_tools","allowed_tools":{"tools":"bad"}}`, "allowed_tools"},
+		{"misspelled", `"atuo"`, "tool_choice"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -206,7 +207,10 @@ func TestGeminiToolPolicyInvalidChoice(t *testing.T) {
 			defer server.Close()
 			p := newTestProvider(t, server.URL)
 			req := basicRequest()
-			req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "tool_a"}}}
+			strict := true
+			req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{
+				Name: "tool_a", Strict: &strict, Parameters: json.RawMessage(`{"type":"object","properties":{"n":{"type":"string","enum":["one"]}},"required":["n"]}`),
+			}}}
 			req.ToolChoice = json.RawMessage(tc.choice)
 			_, err := p.ChatCompletion(context.Background(), req)
 			chunks, errs := p.StreamChatCompletion(context.Background(), req)
@@ -214,8 +218,8 @@ func TestGeminiToolPolicyInvalidChoice(t *testing.T) {
 				t.Fatal("unexpected streaming chunk")
 			}
 			for _, got := range []error{err, <-errs} {
-				if apiErr, ok := got.(*models.APIError); !ok || apiErr.Status != http.StatusBadRequest || apiErr.Code != "invalid_tool_choice" || !strings.Contains(apiErr.Message, "allowed_tools") {
-					t.Errorf("error = %v, want 400 invalid_tool_choice naming allowed_tools", got)
+				if apiErr, ok := got.(*models.APIError); !ok || apiErr.Status != http.StatusBadRequest || apiErr.Code != "invalid_tool_choice" || !strings.Contains(apiErr.Message, tc.detail) {
+					t.Errorf("error = %v, want 400 invalid_tool_choice mentioning %q", got, tc.detail)
 				}
 			}
 			if calls.Load() != 0 {

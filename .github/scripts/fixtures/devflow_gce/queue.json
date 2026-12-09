@@ -1,0 +1,30 @@
+{
+  "_comment": "CONSTRUCTED in the shape of the REST runs and jobs listings (trimmed to the fields devflow reads): no merge group has run on the GCE pool yet. Three merge groups of PRs 10, 11 and 12, each routed to the GCE pool (the watchdog's 'Shards run on the GCE pool' step succeeded), each failing 'backend / pytest shard 3' in its GCE shard run only, and each losing the pool runner of 'backend / pytest shard 2' mid-shard (spot preemption: GitHub failed the job with 'Run shard' unfinished and no step failed; never a base failure). Replace with recorded listings from the first canary groups.",
+  "queue_runs": [
+    {"id": 1, "run_attempt": 1, "head_sha": "1111111111111111111111111111111111111111", "head_branch": "gh-readonly-queue/dev/pr-10-dddddddddddddddddddddddddddddddddddddddd", "path": ".github/workflows/backend-queue-ci.yml", "created_at": "2026-11-26T11:00:00Z", "updated_at": "2026-11-26T11:50:00Z", "status": "completed", "conclusion": "failure"},
+    {"id": 2, "run_attempt": 1, "head_sha": "2222222222222222222222222222222222222222", "head_branch": "gh-readonly-queue/dev/pr-11-dddddddddddddddddddddddddddddddddddddddd", "path": ".github/workflows/backend-queue-ci.yml", "created_at": "2026-11-26T11:10:00Z", "updated_at": "2026-11-26T11:55:00Z", "status": "completed", "conclusion": "failure"},
+    {"id": 3, "run_attempt": 2, "head_sha": "3333333333333333333333333333333333333333", "head_branch": "gh-readonly-queue/dev/pr-12-dddddddddddddddddddddddddddddddddddddddd", "path": ".github/workflows/backend-queue-ci.yml", "created_at": "2026-11-26T11:20:00Z", "updated_at": "2026-11-26T11:58:00Z", "status": "completed", "conclusion": "failure"}
+  ],
+  "queue_jobs": [
+    {"name": "Route backend shards", "status": "completed", "conclusion": "success", "completed_at": "2026-11-26T11:01:00Z"},
+    {"name": "backend / changes", "status": "completed", "conclusion": "success", "completed_at": "2026-11-26T11:02:00Z"},
+    {"name": "backend / plan", "status": "completed", "conclusion": "success", "completed_at": "2026-11-26T11:12:00Z"},
+    {"name": "backend / GCE shards", "status": "completed", "conclusion": "success", "completed_at": "2026-11-26T11:16:00Z", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout@v4", "conclusion": "success"}, {"name": "Decide where the shards run (any doubt runs them hosted)", "conclusion": "success"}, {"name": "Shards run on the GCE pool", "conclusion": "success"}, {"name": "Complete job", "conclusion": "success"}]},
+    {"name": "backend / GCE shard results", "status": "completed", "conclusion": "success", "completed_at": "2026-11-26T11:45:00Z"},
+    {"name": "backend / Backend Tests Pass", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-26T11:48:00Z"},
+    {"name": "Backend Tests Pass", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-26T11:49:00Z"}
+  ],
+  "gce_runs": [
+    {"id": 201, "name": "Backend GCE shards", "display_title": "Backend GCE shards for run 1 attempt 1", "path": ".github/workflows/backend-queue-gce.yml", "event": "workflow_dispatch", "head_sha": "1111111111111111111111111111111111111111"},
+    {"id": 202, "name": "Backend GCE shards", "display_title": "Backend GCE shards for run 2 attempt 1", "path": ".github/workflows/backend-queue-gce.yml", "event": "workflow_dispatch", "head_sha": "2222222222222222222222222222222222222222"},
+    {"id": 203, "name": "Backend GCE shards", "display_title": "Backend GCE shards for run 3 attempt 1", "path": ".github/workflows/backend-queue-gce.yml", "event": "workflow_dispatch", "head_sha": "3333333333333333333333333333333333333333"},
+    {"id": 204, "name": "Backend GCE shards", "display_title": "Backend GCE shards for run 3 attempt 2", "path": ".github/workflows/backend-queue-gce.yml", "event": "workflow_dispatch", "head_sha": "3333333333333333333333333333333333333333"}
+  ],
+  "gce_jobs": [
+    {"name": "relay", "status": "completed", "conclusion": "success", "completed_at": "2026-11-26T11:14:00Z"},
+    {"name": "pickup", "status": "completed", "conclusion": "success", "completed_at": "2026-11-26T11:16:00Z"},
+    {"name": "backend / pytest shard 1", "status": "completed", "conclusion": "success", "completed_at": "2026-11-26T11:40:00Z"},
+    {"name": "backend / pytest shard 2", "status": "completed", "conclusion": "failure", "runner_name": "fagi-11-82", "completed_at": "2026-11-26T11:41:00Z", "steps": [{"name": "Set up job", "status": "completed", "conclusion": "success"}, {"name": "Run shard", "status": "in_progress", "conclusion": null}, {"name": "Upload JUnit results", "status": "queued", "conclusion": null}]},
+    {"name": "backend / pytest shard 3", "status": "completed", "conclusion": "failure", "completed_at": "2026-11-26T11:42:00Z"}
+  ]
+}

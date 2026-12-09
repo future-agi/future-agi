@@ -9,6 +9,7 @@ import structlog
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from tfc.logging.feed_stages import FeedStages
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -45,6 +46,39 @@ class FeedListView(ErrorFeedLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    _stages: FeedStages | None = None
+
+    def dispatch(self, request, *args, **kwargs):
+        self._stages = FeedStages.begin(request)
+        if self._stages is None:
+            return super().dispatch(request, *args, **kwargs)
+        response = failure = None
+        try:
+            response = super().dispatch(request, *args, **kwargs)
+            return response
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            try:
+                self._stages.finish(response, failure)
+            except Exception:  # noqa: BLE001, S110
+                # Fail open for business, closed for fields; no recursive Sentry/log sink.
+                pass  # A partial write must not replace a dispatch result or failure.
+
+    def handle_exception(self, exc):
+        if self._stages is not None:
+            self._stages.move()
+            if self._stages.outcome != "not_admitted":
+                self._stages.outcome = "error"
+        return super().handle_exception(exc)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        # Validation and permission refusals may not have reached get().
+        if self._stages is not None:
+            self._stages.move()
+        return super().finalize_response(request, response, *args, **kwargs)
+
     @validated_request(
         query_serializer=FeedListQuerySerializer,
         responses={200: FeedListApiResponseSerializer, **ERROR_RESPONSES},
@@ -56,16 +90,25 @@ class FeedListView(ErrorFeedLicenseRequired, APIView):
             request, str(requested_project_id) if requested_project_id else None
         )
         if project_ids is None:
+            if self._stages is not None:
+                self._stages.move()
             return self._gm.forbidden_response("Access denied to this project")
         # An empty list is only a denial when the request has no established
         # organization; a valid scope with zero projects lists as empty
         # (TH-8209). The service handles an empty id list without reads.
         if not project_ids and not is_authorized_empty_feed_scope(request):
+            if self._stages is not None:
+                self._stages.move()
             return self._gm.forbidden_response(NO_ORGANIZATION_MESSAGE)
 
+        stages = self._stages
+        if stages is not None:
+            stages.move()
+            stages.outcome = "error"
         try:
             result = feed_service.list_feed_issues(
                 project_ids=project_ids,
+                stages=stages,
                 search=params.get("search") or None,
                 status=params.get("status"),
                 severity=params.get("severity"),
@@ -79,11 +122,19 @@ class FeedListView(ErrorFeedLicenseRequired, APIView):
                 offset=params.get("offset", 0),
             )
         except Exception:
+            if stages is not None:
+                stages.outcome = "error"
             logger.exception("feed_list_failed")
             return self._gm.bad_request("Failed to fetch feed issues")
 
-        data = FeedListResponseSerializer(result).data
-        return self._gm.success_response(data)
+        if stages is not None:
+            stages.move("response")
+        try:
+            data = FeedListResponseSerializer(result).data
+            return self._gm.success_response(data)
+        finally:
+            if stages is not None:
+                stages.move()
 
 
 class FeedStatsView(ErrorFeedLicenseRequired, APIView):

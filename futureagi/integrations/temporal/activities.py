@@ -201,6 +201,9 @@ def sync_integration_connection(connection_id: str):
     total_traces_fetched = 0
     total_traces_created = 0
     total_traces_updated = 0
+    # Traces of which nothing was written: every span id is held by another
+    # project.  Counted as neither created nor updated.
+    total_traces_skipped = 0
     total_spans = 0
     total_scores = 0
     failed_trace_ids: list = []  # Track rate-limited traces for retry
@@ -334,7 +337,9 @@ def sync_integration_connection(connection_id: str):
                     )
 
                     total_traces_fetched += 1
-                    if created:
+                    if created is None:
+                        total_traces_skipped += 1
+                    elif created:
                         total_traces_created += 1
                     else:
                         total_traces_updated += 1
@@ -397,7 +402,9 @@ def sync_integration_connection(connection_id: str):
                         source_project_id=full_trace.get("projectId"),
                     )
                     total_traces_fetched += 1
-                    if created:
+                    if created is None:
+                        total_traces_skipped += 1
+                    elif created:
                         total_traces_created += 1
                     else:
                         total_traces_updated += 1
@@ -543,6 +550,7 @@ def sync_integration_connection(connection_id: str):
             "sync_complete",
             connection_id=connection_id,
             traces=total_traces_fetched,
+            traces_skipped=total_traces_skipped,
             spans=total_spans,
             scores=total_scores,
             redaction_failed=redaction_failed,

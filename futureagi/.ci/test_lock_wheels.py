@@ -8,11 +8,13 @@ import io
 import itertools
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
 import urllib.error
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "futureagi/.ci/lock_wheels.py"
@@ -348,6 +350,42 @@ class WorkflowWiringTest(unittest.TestCase):
             self.environment.index("setup.sh"), self.environment.index(self.ACTION)
         )
 
+    def test_every_sync_of_the_ml_extra_takes_the_run_built_wheel(self):
+        skip = " ".join(f"--no-install-package {name}" for name in lock_wheels.BUILT)
+        takes = self.ACTION + '        with:\n          built: "true"\n'
+        selecting = []
+        for name, job in self.jobs.items():
+            for command in syncs(job):
+                if "--all-extras" not in command and "--extra ml" not in command:
+                    continue
+                selecting.append(name)
+                with self.subTest(job=name, command=command):
+                    self.assertIn(skip, command)
+                    self.assertIn(takes, job)
+                    self.assertLess(job.index(command), job.index(takes))
+        self.assertEqual(selecting, ["saml-multiworker"])
+        # agentic-eval syncs without the ml extra: its install skips the wheel.
+        self.assertNotIn('built: "true"', self.jobs["agentic-eval"])
+        (command,) = syncs(self.setup)
+        self.assertIn(skip, command)
+        self.assertIn("lock-wheels\n      with:\n        # ", self.environment)
+        self.assertIn('        built: "true"\n', self.environment)
+        # Only the plan job builds, and only it keys its cache with --build.
+        plan = self.jobs["plan"]
+        self.assertIn("lock_wheels.py key --build futureagi/uv.lock", plan)
+        self.assertIn("lock_wheels.py fetch --build futureagi/uv.lock", plan)
+        for name, job in self.jobs.items():
+            if name != "plan":
+                self.assertNotIn("--build", job)
+        self.assertIn(
+            "SKIP_BUILT: ${{ inputs.built != 'true' && '--skip-built' || '' }}",
+            self.install,
+        )
+        self.assertIn(
+            "REQUIRE_BUILT: ${{ inputs.built == 'true' && '--require-built' || '' }}",
+            self.install,
+        )
+
     def test_a_failed_lock_check_regenerates_the_files_as_a_pr_artifact(self):
         job = self.jobs["slim-smoke"]
         steps = job.split("\n      - ")
@@ -411,8 +449,8 @@ class WorkflowWiringTest(unittest.TestCase):
 
     def test_the_install_is_offline_hash_checked_and_never_resyncs(self):
         self.assertIn("--offline --no-deps --require-hashes", self.install)
-        self.assertIn("lock_wheels.py requirements uv.lock", self.install)
-        self.assertIn("lock_wheels.py check uv.lock", self.install)
+        self.assertIn("lock_wheels.py requirements $SKIP_BUILT uv.lock", self.install)
+        self.assertIn("lock_wheels.py check $REQUIRE_BUILT uv.lock", self.install)
         self.assertIn('echo "UV_NO_SYNC=true" >> "$GITHUB_ENV"', self.install)
         self.assertNotIn("lock_wheels.py fetch", self.install)
         self.assertNotIn("github.com", self.install.split("runs:", 1)[1])
@@ -461,9 +499,12 @@ class ImageWiringTest(unittest.TestCase):
             fetch.index("lock_wheels.py fetch"), fetch.index("name: e2e-lock-wheels\n")
         )
         self.assertIn("key: ${{ steps.lock-wheels.outputs.key }}", fetch)
-        self.assertNotIn("\n    needs:", fetch)  # beside changes, not after it
+        # Beside changes, not after it: only the runner pool choice comes first.
+        self.assertIn("\n    needs: queue-pool\n", fetch)
+        self.assertEqual(fetch.count("\n    needs:"), 1)
         shard = self.e2e["e2e"]
-        self.assertIn("\n    needs: [changes, lock-wheels]\n", shard)
+        # queue-forks: the cache login's fork answer, not the wheels' path.
+        self.assertIn("\n    needs: [changes, lock-wheels, queue-forks]\n", shard)
         # Required only when the plan has a Distributed stack.
         self.assertIn("needs.lock-wheels.result == 'success'", shard)
         self.assertIn(
@@ -502,6 +543,245 @@ class ImageWiringTest(unittest.TestCase):
         self.assertEqual(len(refs), 4)
         for ref in refs:
             self.assertRegex(ref, r"^[0-9a-f]{40}$")
+
+
+BUILT_NAME = "hdbscan"
+SDIST = b"synthetic sdist bytes\n"
+SDIST_DIGEST = hashlib.sha256(SDIST).hexdigest()
+SDIST_URL = "https://files.pythonhosted.org/packages/0c/22/hdbscan-0.8.41.tar.gz"
+
+
+def built_lock_text(*, url=SDIST_URL, digest="sha256:" + SDIST_DIGEST, source=REGISTRY):
+    sdist = f'{{ url = "{url}", hash = "{digest}" }}'
+    entry = package(BUILT_NAME, "0.8.41", source) + f"sdist = {sdist}\n"
+    return lock_text() + entry
+
+
+def wheel_bytes(name=BUILT_NAME, version="0.8.41"):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as wheel:
+        metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n\nbody\n"
+        wheel.writestr("hdbscan-0.8.41.dist-info/METADATA", metadata)
+    return stream.getvalue()
+
+
+class Builder:
+    """Stands in for pip: writes `body` under `name` and records each call."""
+
+    def __init__(self, body=None, name=None, error=None):
+        self.body, self.name, self.error, self.calls = body, name, error, []
+
+    def __call__(self, sdist, out):
+        self.calls.append(sdist.read_bytes())
+        if self.error:
+            raise self.error
+        out.mkdir(parents=True)
+        name = self.name or f"hdbscan-0.8.41-{lock_wheels.wheel_tag()}.whl"
+        (out / name).write_bytes(self.body if self.body is not None else wheel_bytes())
+
+
+class BuiltTest(unittest.TestCase):
+    """hdbscan has no wheel for the runners: the plan job builds it once."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = pathlib.Path(self.tmp.name)
+        self.cache, self.out = self.dir / "cache", self.dir / "out"
+        self.items = [lock_wheels.built(built_lock_text(), BUILT_NAME)]
+        self.wheel = f"hdbscan-0.8.41-{lock_wheels.wheel_tag()}.whl"
+
+    def build(self, builder, opener=None):
+        lock_wheels.build(
+            self.items,
+            self.cache,
+            self.out,
+            builder=builder,
+            opener=opener or Opener(SDIST),
+            sleep=lambda _: None,
+            clock=lambda: 0.0,
+        )
+
+    def test_the_lock_pins_a_pypi_sdist_by_hash(self):
+        (item,) = self.items
+        self.assertEqual((item.url, item.sha256), (SDIST_URL, SDIST_DIGEST))
+        self.assertEqual(item.filename, "hdbscan-0.8.41.tar.gz")
+        for label, text in {
+            "no sdist hash": built_lock_text(digest="md5:" + SDIST_DIGEST[:32]),
+            "another host": built_lock_text(url=SDIST_URL.replace("files.", "evil.")),
+            "another file": built_lock_text(url=SDIST_URL.replace("0.8.41", "0.8.40")),
+            "a URL source": built_lock_text(source=f'{{ url = "{SDIST_URL}" }}'),
+            "absent": lock_text(),
+        }.items():
+            with self.subTest(label), self.assertRaises(lock_wheels.LockError):
+                lock_wheels.built(text, BUILT_NAME)
+
+    def test_the_built_key_is_its_own_and_moves_with_the_sdist_and_interpreter(self):
+        urls = [lock_wheels.locked(lock_text(), NAME)]
+        plain = lock_wheels.key(urls)
+        first = lock_wheels.key(urls, self.items)
+        other = lock_wheels.built(
+            built_lock_text(digest="sha256:" + "0" * 64), BUILT_NAME
+        )
+        self.assertRegex(first, r"^backend-lock-wheels-built-v1-[0-9a-f]{64}$")
+        self.assertNotEqual(first, plain)
+        self.assertNotEqual(first, lock_wheels.key(urls, [other]))
+        real = lock_wheels.wheel_tag
+        self.addCleanup(setattr, lock_wheels, "wheel_tag", real)
+        lock_wheels.wheel_tag = lambda: "cp313-cp313-linux_aarch64"
+        self.assertNotEqual(first, lock_wheels.key(urls, self.items))
+
+    def test_a_cold_build_checks_the_sdist_then_stages_one_wheel(self):
+        builder = Builder()
+        opener = Opener(SDIST)
+        self.build(builder, opener)
+        self.assertEqual(opener.calls, [(SDIST_URL, lock_wheels.READ_TIMEOUT_SECONDS)])
+        self.assertEqual(builder.calls, [SDIST])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), [self.wheel])
+        self.assertEqual(sorted(p.name for p in self.cache.iterdir()), [self.wheel])
+
+    def test_a_warm_cache_is_used_without_network_or_build(self):
+        self.cache.mkdir()
+        (self.cache / self.wheel).write_bytes(wheel_bytes())
+        builder, opener = Builder(), Opener(SDIST)
+        self.build(builder, opener)
+        self.assertEqual((opener.calls, builder.calls), ([], []))
+        self.assertEqual((self.out / self.wheel).read_bytes(), wheel_bytes())
+
+    def test_a_cache_copy_of_another_version_is_rebuilt(self):
+        self.cache.mkdir()
+        for body in (b"not a zip", wheel_bytes(version="0.8.40")):
+            with self.subTest(body=body[:9]):
+                (self.cache / self.wheel).write_bytes(body)
+                builder = Builder()
+                self.build(builder)
+                self.assertEqual(len(builder.calls), 1)
+                self.assertEqual((self.cache / self.wheel).read_bytes(), wheel_bytes())
+                for path in self.out.iterdir():
+                    path.unlink()
+
+    def test_an_sdist_that_differs_from_the_lock_is_never_built(self):
+        builder = Builder()
+        with self.assertRaises(lock_wheels.WheelError):
+            self.build(builder, Opener(b"tampered sdist"))
+        self.assertEqual(builder.calls, [])
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_a_failed_or_unexpected_build_stages_nothing(self):
+        for builder in (
+            Builder(error=subprocess.CalledProcessError(1, "pip")),
+            Builder(name="hdbscan-0.8.41-cp39-cp39-win_amd64.whl"),
+            Builder(body=wheel_bytes(name="other")),
+        ):
+            with self.subTest(builder=builder.name or builder.error):
+                with self.assertRaises(lock_wheels.WheelError):
+                    self.build(builder)
+                self.assertEqual(list(self.cache.iterdir()), [])
+                self.assertFalse(self.out.exists() and any(self.out.iterdir()))
+
+    def test_consumers_pin_the_staged_bytes_or_find_none(self):
+        urls = [lock_wheels.locked(lock_text(), NAME)]
+        (self.dir / urls[0].filename).write_bytes(WHEEL)
+        # A run whose plan did not build: only the URL wheel.
+        text = lock_wheels.requirements(urls, self.dir, self.items)
+        self.assertNotIn(BUILT_NAME, text)
+        body = wheel_bytes()
+        (self.dir / self.wheel).write_bytes(body)
+        text = lock_wheels.requirements(urls, self.dir, self.items)
+        digest = hashlib.sha256(body).hexdigest()
+        uri = (self.dir / self.wheel).resolve().as_uri()
+        self.assertIn(f"{BUILT_NAME} @ {uri} --hash=sha256:{digest}\n", text)
+        self.assertNotIn(BUILT_NAME, lock_wheels.requirements(urls, self.dir, ()))
+
+    def test_a_staged_wheel_for_another_interpreter_or_version_fails(self):
+        urls = [lock_wheels.locked(lock_text(), NAME)]
+        (self.dir / urls[0].filename).write_bytes(WHEEL)
+        for name, body in (
+            ("hdbscan-0.8.41-cp39-cp39-win_amd64.whl", wheel_bytes()),
+            (self.wheel, wheel_bytes(version="0.8.40")),
+        ):
+            with self.subTest(name=name):
+                for path in self.dir.glob("hdbscan-*"):
+                    path.unlink()
+                (self.dir / name).write_bytes(body)
+                with self.assertRaises(lock_wheels.WheelError):
+                    lock_wheels.requirements(urls, self.dir, self.items)
+
+    def test_the_installed_package_must_import_at_the_locked_version(self):
+        python = self.dir / "python"
+        cases = (
+            ("echo 0.8.41", False, None),
+            ("echo 0.8.41", True, None),
+            ("exit 0", False, None),  # not part of this job's sync
+            ("exit 0", True, lock_wheels.WheelError),  # skipped, never installed
+            ("echo 0.8.40", False, lock_wheels.WheelError),
+            ("echo ImportError >&2; exit 1", False, lock_wheels.WheelError),
+        )
+        for body, required, error in cases:
+            with self.subTest(body=body, required=required):
+                python.write_text(f"#!/bin/sh\n{body}\n")
+                python.chmod(0o755)
+                if error is None:
+                    lock_wheels.check_built(self.items, str(python), required=required)
+                else:
+                    with self.assertRaises(error):
+                        lock_wheels.check_built(
+                            self.items, str(python), required=required
+                        )
+
+    def test_a_package_setup_sh_skipped_is_required_without_the_flag(self):
+        # The GCE shard workflow calls `check` with no flag after setup.sh.
+        python = self.dir / "venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.write_text("#!/bin/sh\nexit 0\n")  # hdbscan absent
+        python.chmod(0o755)
+        lock_wheels.check_built(self.items, str(python), required=False)
+        (self.dir / "venv" / lock_wheels.SKIPPED_MARKER).write_text("hdbscan\n")
+        with self.assertRaises(lock_wheels.WheelError):
+            lock_wheels.check_built(self.items, str(python), required=False)
+
+    def test_a_built_package_gone_from_the_lock_is_no_longer_checked(self):
+        lock = self.dir / "uv.lock"
+        lock.write_text(lock_text())
+        self.assertEqual(lock_wheels.built_all(lock), [])
+        lock.write_text(built_lock_text())
+        self.assertEqual([i.name for i in lock_wheels.built_all(lock)], [BUILT_NAME])
+
+    def test_the_gce_shard_calls_install_the_built_wheel_unchanged(self):
+        # ci-runner-workflows backend-shards.yml inlines these exact calls
+        # after the candidate's setup.sh, which skips hdbscan.
+        lock = self.dir / "uv.lock"
+        lock.write_text(built_lock_text())
+        urls = lock_wheels.locked_all(lock)
+        staged = self.dir / "lock-wheels"
+        staged.mkdir()
+        (staged / urls[0].filename).write_bytes(WHEEL)
+        (staged / self.wheel).write_bytes(wheel_bytes())
+        req = self.dir / "lock-wheels.txt"
+        self.assertEqual(
+            lock_wheels.main(["requirements", str(lock), str(staged), str(req)]), 0
+        )
+        lines = req.read_text().splitlines()
+        self.assertEqual([line.split(" @ ")[0] for line in lines], [NAME, BUILT_NAME])
+        python = self.dir / "python"
+        python.write_text(
+            '#!/bin/sh\ncase "$4" in hdbscan) echo 0.8.41 ;; *) echo 3.8.0 ;; esac\n'
+        )
+        python.chmod(0o755)
+        self.assertEqual(lock_wheels.main(["check", str(lock), str(python)]), 0)
+
+    def test_the_real_lock_has_no_runner_wheel_for_a_built_package(self):
+        # Fails once hdbscan ships a manylinux wheel: then drop it from BUILT,
+        # and from the --no-install-package lists.
+        text = (ROOT / "futureagi/uv.lock").read_text()
+        lock = tomllib.loads(text)
+        for name in lock_wheels.BUILT:
+            with self.subTest(name):
+                item = lock_wheels.built(text, name)
+                (entry,) = [p for p in lock["package"] if p["name"] == name]
+                tags = [w["url"].rsplit("/", 1)[1] for w in entry.get("wheels", [])]
+                linux = [t for t in tags if "linux" in t and "x86_64" in t]
+                self.assertEqual(linux, [], f"{item.name} now has a Linux wheel")
 
 
 if __name__ == "__main__":

@@ -43,6 +43,7 @@ import {
   useEnvironmentVersions,
 } from "src/api/simulate-environments/versions";
 import { refreshReadiness } from "src/api/simulate-environments/readiness";
+import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import { CreditExhaustionBanner } from "src/components/CreditExhaustionBanner";
 import { LoadingScreen } from "src/components/loading-screen";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
@@ -235,7 +236,22 @@ export default function EnvironmentWorkspace() {
     (["reading", "awaiting_approval"].includes(designReviewStatus) ||
       (designReviewStatus === "approved" &&
         SOURCE_REVIEW_STAGES.includes(jobStage)));
-  const sourcedReady = sourcedReview && designReviewStatus !== "reading";
+  const approvedSources = sourcedReview && designReviewStatus === "approved";
+  const {
+    data: approvedSourceReview,
+    isError: approvedSourceError,
+    errorUpdateCount: approvedSourceErrorCount,
+  } = useEnvironmentSourceReview(approvedSources ? reviewId : null);
+  const addingSources =
+    approvedSources &&
+    !approvedSourceError &&
+    (approvedSourceReview
+      ? ["accepting", "accepted"].includes(approvedSourceReview.state) ||
+        (approvedSourceReview.state === "ready" &&
+          !approvedSourceReview.acceptance_error)
+      : approvedSourceErrorCount === 0);
+  const sourcedReady =
+    sourcedReview && designReviewStatus !== "reading" && !addingSources;
   const reviewStage =
     !sourcedReview &&
     (SOURCE_REVIEW_STAGES.includes(jobStage) ||
@@ -256,19 +272,33 @@ export default function EnvironmentWorkspace() {
   const changesReviewOpen = searchParams.has("reviewChanges");
   const runMutation = useMutation({
     meta: { errorHandled: true },
-    mutationFn: async ({ ids, trials, picks, seed, split }) => {
-      // Run-all names no scenarios, so a suite past 1,000 can start; a composition
+    mutationFn: async ({
+      ids,
+      trials,
+      picks,
+      seed,
+      split,
+      exclude,
+      maxCredits,
+      rerun,
+    }) => {
+      // Run-all names no scenarios (or only the left-out ones), so a suite past 1,000 can start; a composition
       // with unscorable cases names the rest instead. Run-all of a split sends no
       // keys: the server runs the split's.
+      const leftOut = new Set(exclude || []);
       const scenarioIds =
-        ids === undefined && !split && unscorable.size
+        ids === undefined && !split && !rerun && unscorable.size
           ? (
               await resolveScenarioSelection(env.id, {
                 mode: "all",
                 pick: runnableScenarioKey,
               })
-            ).filter((key) => key && !unscorable.has(key))
+            ).filter((key) => key && !unscorable.has(key) && !leftOut.has(key))
           : ids;
+      const excludeIds =
+        scenarioIds === undefined && !split && leftOut.size
+          ? [...leftOut]
+          : undefined;
       const selection = JSON.stringify([
         env.id,
         scenarioIds ?? null,
@@ -278,6 +308,9 @@ export default function EnvironmentWorkspace() {
         picks?.suite ?? null,
         seed ?? null,
         split ?? null,
+        excludeIds ?? null,
+        maxCredits ?? null,
+        rerun ?? null,
       ]);
       if (pendingSubmission.current?.selection !== selection) {
         pendingSubmission.current = {
@@ -293,6 +326,9 @@ export default function EnvironmentWorkspace() {
         picks,
         seed,
         split,
+        excludeIds,
+        maxCredits,
+        rerun,
       );
     },
     onSuccess: (run) => {
@@ -305,6 +341,7 @@ export default function EnvironmentWorkspace() {
           run.run_test_id,
           run.test_execution_id,
         ),
+        run.job_id ? { state: { harnessJobId: run.job_id } } : undefined,
       );
     },
     onError: (error, { picks }) => {
@@ -333,7 +370,14 @@ export default function EnvironmentWorkspace() {
       : null;
   // With versioning on, a run first asks which versions to use; a re-run
   // pre-selects the versions it ran with.
-  const startRun = (ids, trials = 1, { initialPicks, seed } = {}) => {
+  // The open plan's scenarios, as ticked in its list or in the scenarios table; both read them from here.
+  const setRunPlanKeys = (ids, exclude) =>
+    setRunDialog((open) => open && { ...open, ids, exclude });
+  const startRun = (
+    ids,
+    trials = 1,
+    { initialPicks, seed, exclude, maxCredits, rerun } = {},
+  ) => {
     const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
@@ -344,14 +388,33 @@ export default function EnvironmentWorkspace() {
       runRequests.current += 1;
       setRunDialog({
         ids,
+        exclude,
         trials: effectiveTrials,
         initialPicks,
         seed,
+        maxCredits,
+        rerun,
         request: runRequests.current,
       });
       return;
     }
-    runMutation.mutate({ ids, trials: effectiveTrials, seed });
+    runMutation.mutate({
+      ids,
+      trials: effectiveTrials,
+      seed,
+      exclude,
+      maxCredits,
+      rerun,
+    });
+  };
+  // The table's Run with a plan already open only changes its scenarios; a re-run (with its own picks) starts anew.
+  const startRunFromTab = (ids, trials, options = {}) => {
+    if (runDialog && !options.initialPicks) {
+      setRunPlanKeys(ids, options.exclude);
+      openRunPlan();
+      return;
+    }
+    startRun(ids, trials, options);
   };
   // Opens the run plan, or expands it when collapsed; never starts a run.
   const openRunPlan = () => {
@@ -363,8 +426,11 @@ export default function EnvironmentWorkspace() {
     const request = runRequests.current;
     setRunDialog((open) => open && { ...open, request, collapsed: false });
   };
-  // Only one drawer shows at a time: the run plan waits as its tab.
+  // Only one drawer shows at a time: the run plan waits as its tab, and comes back when the review closes if the
+  // review folded it.
+  const [reviewFoldedPlan, setReviewFoldedPlan] = useState(false);
   const openReview = () => {
+    setReviewFoldedPlan(Boolean(runDialog && !runDialog.collapsed));
     setRunDialog((open) => open && { ...open, collapsed: true });
     setSearchParams(
       (current) => {
@@ -375,6 +441,16 @@ export default function EnvironmentWorkspace() {
       { replace: true },
     );
   };
+  // The review closes from its own drawer: on that close, bring back the plan it folded.
+  const reviewWasOpen = useRef(changesReviewOpen);
+  useEffect(() => {
+    const closed = reviewWasOpen.current && !changesReviewOpen;
+    reviewWasOpen.current = changesReviewOpen;
+    if (!closed) return;
+    if (reviewFoldedPlan)
+      setRunDialog((open) => open && { ...open, collapsed: false });
+    setReviewFoldedPlan(false);
+  }, [changesReviewOpen, reviewFoldedPlan]);
   const fixChat = useFixInChat(env?.id, {
     enabled: planned,
     turns: chat.turns,
@@ -387,16 +463,36 @@ export default function EnvironmentWorkspace() {
     <RunDialog
       key={JSON.stringify([runDialog.initialPicks, runDialog.seed])}
       open
-      env={env}
+      env={composition ? { ...env, composition } : env}
       scenarioIds={runDialog.ids}
+      excludeIds={runDialog.exclude}
+      unscorableKeys={[...unscorable]}
       trials={runDialog.trials || 1}
+      // The detail the Evaluations tab reads, so an evaluation added from the plan shows in it at once.
+      evaluations={
+        backed ? evalDetailQuery.data?.evaluations?.selected : envState?.evals
+      }
+      onScenarioIdsChange={setRunPlanKeys}
+      onTrialsChange={(trials) =>
+        setRunDialog((open) => open && { ...open, trials })
+      }
       initialPicks={runDialog.initialPicks}
       initialSeed={runDialog.seed}
+      initialMaxCredits={runDialog.maxCredits}
       onClose={() => setRunDialog(null)}
       onOpenAgentVersions={() => {
         setRunDialog(null);
         setTab("overview", { [AGENT_VERSIONS_PARAM]: "open" });
       }}
+      // The Contract tab lists each worker with its tools; the plan folds to its edge tab, picks kept.
+      onViewWorkers={
+        executionMatch
+          ? undefined
+          : () => {
+              setTab("contract");
+              setRunDialog((open) => open && { ...open, collapsed: true });
+            }
+      }
       // The run page has no builder chat; the workspace page does.
       onGoToChat={
         executionMatch
@@ -410,14 +506,26 @@ export default function EnvironmentWorkspace() {
       onCollapsedChange={(collapsed) =>
         setRunDialog((open) => open && { ...open, collapsed })
       }
-      onSubmit={(_overrides, ids, resolved, seed, split, submittedTrials) =>
+      onSubmit={(
+        _overrides,
+        ids,
+        resolved,
+        seed,
+        split,
+        exclude,
+        submittedTrials,
+        maxCredits,
+      ) =>
         runMutation.mutate({
           ids,
+          exclude,
           trials: lockedRepeats ?? submittedTrials ?? runDialog.trials,
           // Pin what the user reviewed, even if the server defaults move.
           picks: resolved,
           seed,
           split,
+          maxCredits,
+          rerun: runDialog.rerun,
         })
       }
       submitting={runMutation.isPending}
@@ -629,7 +737,10 @@ export default function EnvironmentWorkspace() {
     return <LoadingScreen />;
   }
 
-  if ((env?.awaitingApproval && !design && !reviewStage) || sourcedReady) {
+  if (
+    (env?.awaitingApproval && !design && !reviewStage && !addingSources) ||
+    sourcedReady
+  ) {
     return (
       <Box
         sx={{
@@ -870,6 +981,7 @@ export default function EnvironmentWorkspace() {
               envState,
               backed,
               onStartRun: startRun,
+              trialsInPlan: planned,
               runStarting: runMutation.isPending,
               creditBanner,
             }}
@@ -894,15 +1006,19 @@ export default function EnvironmentWorkspace() {
     navigate(paths.dashboard.simulate.environments.detail(fork.env.id));
   };
 
-  // A backed env's run gate reads the server scenario count, not the seeded
-  // client list, which keeps the count from first load.
+  // A backed env's run gate reads the server scenario count minus unscorable cases,
+  // not the seeded client list, which keeps the count from first load.
+  const runnableScenarioCount =
+    backedScenarioCount != null
+      ? Math.max(0, backedScenarioCount - unscorable.size)
+      : null;
   const runnable =
     roleCanRun &&
     canRunHeader(
       source,
       env,
-      backedScenarioCount != null
-        ? !!envState.agent && backedScenarioCount > 0
+      runnableScenarioCount != null
+        ? !!envState.agent && runnableScenarioCount > 0
         : canRun,
     );
   const runReason = (reason) =>
@@ -1077,7 +1193,9 @@ export default function EnvironmentWorkspace() {
         locked={locked}
         backed={source === "harness"}
         onFork={onFork}
-        onStartRun={startRun}
+        // Where runs go through the plan, Run brings back an open plan as it was left instead of starting it over.
+        onStartRun={planned ? openRunPlan : startRun}
+        trialsInPlan={planned}
         onOpenBuildLog={backed ? () => openBuildLogs(null) : undefined}
         buildLogMeta={
           displayEnv?.defaultVersion?.label ||
@@ -1190,6 +1308,7 @@ export default function EnvironmentWorkspace() {
               stopping={chat.stopping}
               frozen={!envLive || chat.frozen}
               frozenReason={!envLive ? CONSOLE_COPY.frozen : chat.frozenReason}
+              emptyMessage={!envLive ? CONSOLE_COPY.emptyBuilding : undefined}
               answerWithOptions={chat.answerWithOptions}
               onCollapse={collapse}
               collapseRef={collapseRef}
@@ -1235,8 +1354,15 @@ export default function EnvironmentWorkspace() {
               contractChat={contractChat}
               contractScenarios={contractScenarios}
               tabWaits={waitsByTab}
-              onStartRun={startRun}
+              onStartRun={startRunFromTab}
               runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
+              runPlan={
+                runDialog
+                  ? { keys: runDialog.ids, exclude: runDialog.exclude }
+                  : null
+              }
+              trialsInPlan={planned}
+              onRunPlanKeysChange={setRunPlanKeys}
               canRun={runnable && !runMutation.isPending}
               runBlockedReason={runReason(
                 blockedReason(
