@@ -3,6 +3,7 @@ one asked to run its measurable cases."""
 
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from rest_framework.test import APIClient
@@ -40,6 +41,7 @@ from simulate.services.hosted_sandbox import (
     SandboxNotFoundError,
     SandboxProviderError,
 )
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_conversation import BASE, _headers, _payload
 from tfc.utils.evaluation_denials import EvaluationDenied
 
@@ -1798,8 +1800,6 @@ def test_a_canonical_binding_is_held_to_the_record_too(tmp_path, monkeypatch, sa
 
 
 def test_the_verified_record_is_read_from_its_own_path_never_the_output():
-    import json
-
     from simulate.services import hosted_harness_gateway
     from simulate.services.harness_releases import (
         ADAPTATION_OUTPUT,
@@ -1809,17 +1809,13 @@ def test_the_verified_record_is_read_from_its_own_path_never_the_output():
     record = {"schema_version": "futureagi.adaptation-verified.v1"}
     asked = []
 
-    class Files:
-        def download_file(self, path, timeout):
-            asked.append(path)
-            if path != ADAPTATION_VERIFIED:
-                raise FileNotFoundError(path)
-            return json.dumps(record).encode()
-
-    sandbox = type("Sandbox", (), {"fs": Files()})()
+    files = {ADAPTATION_VERIFIED: record}
+    sandbox = SimpleNamespace(
+        process=SimpleNamespace(exec=reading_exec(files, reads=asked))
+    )
 
     assert hosted_harness_gateway._read_verified(sandbox, ADAPTATION_VERIFIED) == record
-    assert asked == [ADAPTATION_VERIFIED]
+    assert [read.path for read in asked] == [ADAPTATION_VERIFIED]
     assert not ADAPTATION_VERIFIED.startswith(ADAPTATION_OUTPUT.rsplit("/", 1)[0] + "/")
     # A sandbox that left none, or something unreadable, verified nothing.
     assert hosted_harness_gateway._read_verified(sandbox, "/work/missing.json") is None
@@ -1852,13 +1848,8 @@ def test_a_record_the_provider_could_not_read_is_raised_to_be_read_again():
 
 
 def _holding(found):
-    class Files:
-        def download_file(self, path, timeout):
-            if isinstance(found, Exception):
-                raise found
-            return found
-
-    return type("Sandbox", (), {"fs": Files()})()
+    files = {"/work/r": found}
+    return SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
 
 
 def test_the_fit_waits_one_short_budget_for_the_model_retry_included(monkeypatch):
