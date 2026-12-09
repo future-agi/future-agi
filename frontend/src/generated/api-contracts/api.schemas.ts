@@ -11453,7 +11453,7 @@ export interface EvalGroupApi {
   readonly updated_at?: string;
   description?: string;
   readonly created_by?: string;
-  is_sample?: boolean;
+  readonly is_sample?: boolean;
 }
 
 export type EvalPlayGroundApiConfig = { [key: string]: unknown };

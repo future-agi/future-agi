@@ -152665,7 +152665,8 @@
                 },
                 "is_sample": {
                     "title": "Is sample",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "readOnly": true
                 }
             }
         },
