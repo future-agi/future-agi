@@ -105,6 +105,15 @@ interface RunningEpoch {
 const hasRun = (env: AgentEnvironment) => !!env.last_run;
 // Built: its build finished. One that failed or is still building can't run yet.
 const isBuilt = (env: AgentEnvironment) => env.status === "completed";
+const BUILDING_STATUSES = new Set([
+  "building",
+  "running",
+  "pending",
+  "queued",
+  "initializing",
+]);
+const isBuilding = (env: AgentEnvironment) => BUILDING_STATUSES.has(env.status);
+const isBuildFailed = (env: AgentEnvironment) => env.status === "failed";
 
 // Every environment of the agent, the first built first: that one is its main
 // environment. The list answers newest first, so it is read to the last page.
@@ -490,7 +499,13 @@ export default function NewEpochDrawer({
           >
             {pickable.map((env) => (
               <MenuItem key={env.id} value={env.id} sx={{ typography: "s1" }}>
-                {hasRun(env) ? env.name : `${env.name} · no run yet`}
+                {hasRun(env)
+                  ? env.name
+                  : isBuilding(env)
+                    ? `${env.name} · still building`
+                    : isBuildFailed(env)
+                      ? `${env.name} · build failed`
+                      : `${env.name} · no run yet`}
               </MenuItem>
             ))}
           </TextField>
@@ -560,6 +575,24 @@ export default function NewEpochDrawer({
       </Stack>
     );
     action = primary("Build environment", () => setBuilding(true));
+  } else if (!sourceRunId && isBuilding(environment)) {
+    body = (
+      <Note testId="new-epoch-building">
+        {`${environment.name} is still building. Wait for the build to finish, then run a simulation there before starting an epoch.`}
+      </Note>
+    );
+    action = primary("Open environment", () =>
+      go(paths.dashboard.simulate.environments.detail(environment.id)),
+    );
+  } else if (!sourceRunId && isBuildFailed(environment)) {
+    body = (
+      <Note testId="new-epoch-build-failed">
+        {`${environment.name} failed to build. Open the environment to finish building it before starting an epoch.`}
+      </Note>
+    );
+    action = primary("Open environment", () =>
+      go(paths.dashboard.simulate.environments.detail(environment.id)),
+    );
   } else if (!sourceRunId) {
     body = (
       <Note testId="new-epoch-no-run">

@@ -452,35 +452,37 @@ export default function BuilderConsole({
         >
           <Stack spacing={3}>
             {(turns || []).length === 0 && !busy ? (
-              <Stack
-                alignItems="center"
-                spacing={1}
-                sx={{ py: 6, opacity: 0.7 }}
-              >
-                <Box
-                  sx={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: "50%",
-                    display: "grid",
-                    placeItems: "center",
-                    bgcolor: "action.selected",
-                    color: "text.secondary",
-                  }}
+              emptyMessage === null ? null : (
+                <Stack
+                  alignItems="center"
+                  spacing={1}
+                  sx={{ py: 6, opacity: 0.7 }}
                 >
-                  <Iconify icon="solar:chat-round-line-linear" width={17} />
-                </Box>
-                <Typography
-                  sx={{
-                    typography: "s1",
-                    color: "text.secondary",
-                    textAlign: "center",
-                    maxWidth: 320,
-                  }}
-                >
-                  {emptyMessage || CONSOLE_COPY.empty}
-                </Typography>
-              </Stack>
+                  <Box
+                    sx={{
+                      width: 36,
+                      height: 36,
+                      borderRadius: "50%",
+                      display: "grid",
+                      placeItems: "center",
+                      bgcolor: "action.selected",
+                      color: "text.secondary",
+                    }}
+                  >
+                    <Iconify icon="solar:chat-round-line-linear" width={17} />
+                  </Box>
+                  <Typography
+                    sx={{
+                      typography: "s1",
+                      color: "text.secondary",
+                      textAlign: "center",
+                      maxWidth: 320,
+                    }}
+                  >
+                    {emptyMessage || CONSOLE_COPY.empty}
+                  </Typography>
+                </Stack>
+              )
             ) : (
               (turns || []).map((turn) =>
                 turn.role === "history" ? (

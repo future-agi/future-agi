@@ -740,4 +740,65 @@ describe("NewEpochDrawer", () => {
     ).toBeNull();
     expect(runEpoch()).toBeDisabled();
   });
+
+  it("shows a 'still building' state instead of 'has no run yet' when an environment is building", async () => {
+    environments[BOOKING.id] = [
+      env(
+        "env-building",
+        "Fresh build line",
+        "2026-11-12T00:00:00Z",
+        null,
+        true,
+        "building",
+      ),
+      env(
+        "env-unrun",
+        "Idle line",
+        "2026-11-13T00:00:00Z",
+        null,
+        true,
+        "completed",
+      ),
+    ];
+    const user = userEvent.setup();
+    show();
+    await pick(user, BOOKING.name);
+
+    const picker = await screen.findByRole("combobox", { name: "Environment" });
+    await user.click(picker);
+    const menu = within(screen.getByRole("listbox"));
+    await user.click(
+      menu.getByRole("option", { name: "Fresh build line · still building" }),
+    );
+
+    expect(await screen.findByTestId("new-epoch-building")).toHaveTextContent(
+      "Fresh build line is still building.",
+    );
+    expect(screen.queryByTestId("new-epoch-no-run")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Run Epoch" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Open environment" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a build-failed state instead of 'has no run yet' when the only environment failed to build", async () => {
+    environments[BOOKING.id] = [
+      env(
+        "env-failed",
+        "Broken build line",
+        "2026-11-12T00:00:00Z",
+        null,
+        true,
+        "failed",
+      ),
+    ];
+    const user = userEvent.setup();
+    show();
+    await pick(user, BOOKING.name);
+
+    expect(
+      await screen.findByTestId("new-epoch-build-failed"),
+    ).toHaveTextContent("Broken build line failed to build.");
+    expect(screen.queryByTestId("new-epoch-no-run")).toBeNull();
+  });
 });

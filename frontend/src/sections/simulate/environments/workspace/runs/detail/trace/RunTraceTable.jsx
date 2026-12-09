@@ -41,6 +41,7 @@ import {
 
 import SectionCard from "../../../../components/SectionCard";
 import EmptyState from "../../../../components/EmptyState";
+import { humanizeIdentifier } from "../../../humanizeKey";
 import EvalColumnActions from "../EvalColumnActions";
 import useSelection from "../../../scenarios/useSelection";
 import TraceTable from "./TraceTable";
@@ -331,7 +332,7 @@ function TraceRowsSkeleton({
                     noWrap
                     sx={{ typography: "s2", fontWeight: "fontWeightMedium" }}
                   >
-                    {e.name}
+                    {humanizeIdentifier(e.name)}
                   </Typography>
                   {/* The room the eval's ⋮ menu button takes. */}
                   {evalMenus && e.group === "Evaluations" && (
@@ -419,6 +420,7 @@ export default function RunTraceTable({
   rerunDisabledReason = null,
   onTickableChange,
   onLoadErrorChange,
+  fallbackAgentType = null,
 }) {
   const [groupBy, setGroupBy] = useState("goal");
   // The eval column whose ⋮ menu is open: { evalId, name, anchorEl } or null.
@@ -697,7 +699,7 @@ export default function RunTraceTable({
     measureBox();
   }, [bannerShown, measureBox]);
 
-  const chatRun = isChatRun(agentType, tasks);
+  const chatRun = isChatRun(agentType ?? fallbackAgentType, tasks);
   const shownColumns = useMemo(
     () =>
       chatRun
@@ -1260,4 +1262,5 @@ RunTraceTable.propTypes = {
   onTickableChange: PropTypes.func,
   // Told the calls request's error, or null once it loads or the table unmounts.
   onLoadErrorChange: PropTypes.func,
+  fallbackAgentType: PropTypes.string,
 };

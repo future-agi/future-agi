@@ -16,20 +16,19 @@ export function formatProfileSlug(workspaceName?: string | null): string {
 
 export function buildSettingsCommands(workspaceName?: string | null): string {
   const profile = formatProfileSlug(workspaceName);
-  const target = "production";
-  const source = profile === "production" ? "staging" : profile;
 
-  return `# What would change in the ${profile} workspace — nothing is applied
+  return `# Example CLI workflow (replace <placeholders> with your workspace and plan IDs)
+# 1. Preview what would change in ${profile} — nothing is applied
 fagi settings plan --profile ${profile} -f ${SETTINGS_FILE_NAME}
 
-# Apply that reviewed plan
-fagi settings apply --profile ${profile} --plan plan-7f3a9c21
+# 2. Apply a reviewed plan to ${profile}
+fagi settings apply --profile ${profile} --plan <plan-id>
 
-# Copy the approved settings from ${source} to ${target}
-fagi settings promote --from ${source} --to ${target}
+# 3. Promote last-applied settings into ${profile} (matches "Promote from…")
+fagi settings promote --from <source-workspace> --to ${profile}
 
-# Undo a change, where it can be undone
-fagi settings rollback --profile ${target} --plan plan-4b18e09a`;
+# 4. Roll back an applied plan in ${profile}, where reversible
+fagi settings rollback --profile ${profile} --plan <plan-id>`;
 }
 
 export const SETTINGS_YAML_SAMPLE = `# ${SETTINGS_FILE_NAME}

@@ -68,7 +68,7 @@ test(
       browserChecks: [
         'Usage & Billing renders the Simulation limits card and saves Max credits per run = 130',
         'the new environment\'s Run dialog reads "Can\'t estimate · no earlier metered run of this environment" and prefills Stop at with 130 (max 130)',
-        'the history environment\'s Run dialog reads "≈ 90–150 credits", "Covers ~5 of 6 calls" at 130, refuses 200 with "Cannot exceed the workspace maximum of 130 credits per run." while disabling Run, and reads "Covers ~4 of 6 calls" at 100',
+        'the history environment\'s Run dialog reads "≈ 90–150 credits", "Covers ~5 of 6 scenarios" at 130, refuses 200 with "Cannot exceed the workspace maximum of 130 credits per run." while disabling Run, and reads "Covers ~4 of 6 scenarios" at 100',
         'the stopped run header reads "124 credits · final", the Cost drawer shows Simulation (96), Evaluating (28), Finalized (120), Adjusted · late usage (+4), Not started (2 calls · limit reached · not charged), and Not counted toward the limit',
         'the Stopped at limit banner reads "Stopped at limit · 2 calls not started, not charged" with "Raise limit and continue", and the results table renders "Not started" with zero raw "usage_exhausted" codes',
       ],
@@ -152,7 +152,7 @@ test(
       });
       const stopAt = dialog.getByRole('textbox', { name: 'Stop at credits' });
       await expect(stopAt).toHaveValue('130', { timeout: UI_READY });
-      await expect(dialog.getByTestId('run-cost-covers')).toHaveText('Covers ~5 of 6 calls');
+      await expect(dialog.getByTestId('run-cost-covers')).toHaveText('Covers ~5 of 6 scenarios');
 
       const runButton = dialog.getByRole('button', { name: RUN_ACTION });
 
@@ -166,7 +166,7 @@ test(
       // Lowering below the workspace max re-enables Run and sends max_credits: 100.
       await stopAt.fill('100');
       await expect(dialog.getByTestId('run-cost-error')).toBeHidden();
-      await expect(dialog.getByTestId('run-cost-covers')).toHaveText('Covers ~4 of 6 calls');
+      await expect(dialog.getByTestId('run-cost-covers')).toHaveText('Covers ~4 of 6 scenarios');
       await expect(runButton).toBeEnabled({ timeout: UI_READY });
 
       const sent: { method: string; path: string; body: unknown }[] = [];

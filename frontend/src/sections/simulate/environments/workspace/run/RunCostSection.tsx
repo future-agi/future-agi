@@ -15,11 +15,29 @@ import {
   validateRunMaxCredits,
 } from "./runCostValidation";
 
-const STOP_AT_TOOLTIP =
+const STOP_AT_TOOLTIP_VOICE =
   "Credits used at list rates (simulation + platform evaluations, before your monthly free tier). New calls stop once billed spend plus held pending evaluations reaches this limit. Running calls finish.";
 
-const OPTION_A_LIMIT_NOTE =
+const STOP_AT_TOOLTIP_CHAT =
+  "Credits used at list rates (simulation + platform evaluations, before your monthly free tier). New scenarios stop once billed spend plus held pending evaluations reaches this limit. Running scenarios finish.";
+
+const OPTION_A_LIMIT_NOTE_VOICE =
   "At the limit, new calls stop while running calls finish. Pending evaluations count toward the limit at list rates.";
+
+const OPTION_A_LIMIT_NOTE_CHAT =
+  "At the limit, new scenarios stop while running scenarios finish. Pending evaluations count toward the limit at list rates.";
+
+function formatAssumptions(assumptions: string[], voice?: boolean): string {
+  const joined = assumptions.join(" ");
+  if (voice !== false) return joined;
+  return joined
+    .replace(
+      /\band voice-platform minutes aren't included\b/gi,
+      "isn't included",
+    )
+    .replace(/\s+and voice-platform minutes\b/gi, "")
+    .replace(/\bper-call\b/gi, "per-scenario");
+}
 
 export interface RunCostSectionProps {
   cost: HarnessRunCostEstimateApi | null | undefined;
@@ -57,6 +75,12 @@ export default function RunCostSection({
     ? null
     : validation.value ?? cost.max_allowed ?? null;
 
+  const isChat = voice === false;
+  const stopAtTooltip = isChat ? STOP_AT_TOOLTIP_CHAT : STOP_AT_TOOLTIP_VOICE;
+  const limitNote = isChat
+    ? OPTION_A_LIMIT_NOTE_CHAT
+    : OPTION_A_LIMIT_NOTE_VOICE;
+
   let coversText: string | null = null;
   if (
     cost.available &&
@@ -75,7 +99,14 @@ export default function RunCostSection({
         0,
         Math.min(calls, Math.floor(effectiveLimit / cost.per_call_high)),
       );
-      coversText = `Covers ~${covered.toLocaleString("en-US")} of ${calls.toLocaleString("en-US")} ${calls === 1 ? "call" : "calls"}`;
+      const unit = isChat
+        ? calls === 1
+          ? "scenario"
+          : "scenarios"
+        : calls === 1
+          ? "call"
+          : "calls";
+      coversText = `Covers ~${covered.toLocaleString("en-US")} of ${calls.toLocaleString("en-US")} ${unit}`;
     }
   }
 
@@ -121,7 +152,7 @@ export default function RunCostSection({
             data-testid="run-cost-assumptions"
             sx={{ typography: "s3", color: "text.secondary" }}
           >
-            {cost.assumptions.join(" ")}
+            {formatAssumptions(cost.assumptions, voice)}
           </Typography>
         )}
 
@@ -154,7 +185,7 @@ export default function RunCostSection({
           >
             Stop at
           </Typography>
-          <Tooltip arrow title={STOP_AT_TOOLTIP}>
+          <Tooltip arrow title={stopAtTooltip}>
             <Box
               component="span"
               tabIndex={0}
@@ -249,7 +280,7 @@ export default function RunCostSection({
           data-testid="run-cost-limit-note"
           sx={{ typography: "s3", color: "text.tertiary" }}
         >
-          {OPTION_A_LIMIT_NOTE}
+          {limitNote}
         </Typography>
       )}
     </Stack>

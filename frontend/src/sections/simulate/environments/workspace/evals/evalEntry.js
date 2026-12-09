@@ -61,15 +61,16 @@ export const sourceLabel = (entry) => {
 // simulation run, not one eval run — "0.5 credits per run" there would
 // misread as 0.5 credits total. In run mode the chip instead reads "0.5
 // credits per call graded" / "… + judge tokens".
-export const costLabel = (entry, runMode = false) => {
+export const costLabel = (entry, runMode = false, { voice = true } = {}) => {
   const credits = entry?.credits_per_run;
   if (!Number.isFinite(credits)) return null;
   const suffix = entry?.charges_judge_tokens ? " + judge tokens" : "";
   // The noun has to agree in number with whatever the API sent ("1 credit",
   // not "1 credits").
   const noun = credits === 1 ? "credit" : "credits";
+  const unit = voice ? "call" : "scenario";
   return runMode
-    ? `${credits} ${noun} per call graded${suffix}`
+    ? `${credits} ${noun} per ${unit} graded${suffix}`
     : `${credits} ${noun} per run${suffix}`;
 };
 

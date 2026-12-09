@@ -393,6 +393,7 @@ export default function LogViewer({
   compact = false,
   maxHeight = null,
   emptyText = null,
+  finished = false,
   loading = false,
   error = null,
   onDownload = null,
@@ -471,7 +472,7 @@ export default function LogViewer({
 
   /* The slowest finished step reads first: its time is bold. Only when one
      step stands out; a tie bolds nothing. */
-  const finished = rawSteps.filter(
+  const finishedSteps = rawSteps.filter(
     (s) =>
       (s.status === "done" ||
         s.status === "warning" ||
@@ -482,9 +483,11 @@ export default function LogViewer({
   /* The slowest step and its share say something only with steps to compare
      and known durations. */
   const showShare =
-    rawSteps.length > 2 && finished.length > 0 && effectiveTotalMs > 0;
-  const maxMs = Math.max(0, ...finished.map((s) => s.ms || 0));
-  const atMax = finished.filter((s) => formatSpan(s.ms) === formatSpan(maxMs));
+    rawSteps.length > 2 && finishedSteps.length > 0 && effectiveTotalMs > 0;
+  const maxMs = Math.max(0, ...finishedSteps.map((s) => s.ms || 0));
+  const atMax = finishedSteps.filter(
+    (s) => formatSpan(s.ms) === formatSpan(maxMs),
+  );
   const computedSlowestId = atMax.length === 1 ? atMax[0].id : null;
   const slowestId =
     !filtering && log?.slowestStepId ? log.slowestStepId : computedSlowestId;
@@ -578,10 +581,16 @@ export default function LogViewer({
     log.available === false ||
     ((log.steps?.length || 0) === 0 && !log.live)
   ) {
+    const reasonText =
+      finished && log?.unavailableReason === "not_started"
+        ? null
+        : unavailableMessage(log?.unavailableReason);
     const unavailableText =
-      unavailableMessage(log?.unavailableReason) ||
+      reasonText ||
       emptyText ||
-      "No log for this yet.";
+      (finished
+        ? "No sandbox logs were recorded for this run."
+        : "No log for this yet.");
     return (
       <Typography sx={{ typography: "s2", color: "text.tertiary", p: 2 }}>
         {unavailableText}
@@ -644,7 +653,8 @@ export default function LogViewer({
       ? Math.max(0, now - sb.startedAt)
       : sb?.startedAt != null && sb?.endedAt != null
         ? Math.max(0, sb.endedAt - sb.startedAt)
-        : log.totalDurationMs ?? (typeof log.span === "number" ? log.span : null);
+        : log.totalDurationMs ??
+          (typeof log.span === "number" ? log.span : null);
 
   return (
     <Stack spacing={1.5} sx={{ minWidth: 0 }}>
@@ -1080,6 +1090,7 @@ LogViewer.propTypes = {
   compact: PropTypes.bool,
   maxHeight: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   emptyText: PropTypes.string,
+  finished: PropTypes.bool,
   loading: PropTypes.bool,
   error: PropTypes.oneOfType([PropTypes.object, PropTypes.string]),
   onDownload: PropTypes.func,

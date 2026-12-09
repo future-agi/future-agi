@@ -29,6 +29,7 @@ import {
   UnscoredEval,
 } from "./traceCells";
 import TraceCheckLines from "./TraceCheckLines";
+import { humanizeIdentifier } from "../../../humanizeKey";
 
 // One call's cells, shared by the run's calls table and the run compare table
 // so a call reads the same on both.
@@ -202,9 +203,9 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             fontWeight: "fontWeightSemiBold",
             maxWidth: 300,
           }}
-          title={t.scenario}
+          title={humanizeIdentifier(t.scenario)}
         >
-          {t.scenario}
+          {humanizeIdentifier(t.scenario)}
         </Typography>
         {t.critical && (
           <CustomTooltip
@@ -256,7 +257,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         <CustomTooltip
           show
           arrow
-          title={`${t.requiredEvalsFailed.join(", ")}. ${REQUIRED_EVAL_COPY.tip}`}
+          title={`${t.requiredEvalsFailed.map(humanizeIdentifier).join(", ")}. ${REQUIRED_EVAL_COPY.tip}`}
         >
           <Stack direction="row" alignItems="center" spacing={0.5}>
             <Iconify

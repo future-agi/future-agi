@@ -24,6 +24,7 @@ import {
 } from "src/pages/dashboard/harness/harnessShared";
 import SectionCard from "../../../components/SectionCard";
 import { bindingModeLabel } from "../../composition/composition.helpers";
+import { humanizeIdentifier } from "../../humanizeKey";
 
 // The run report of a composition run (environment-releases.md §7.7): run mode, comparability
 // with a chosen earlier run, coverage, pass^1 / pass^k per use case and per scenario, and
@@ -378,7 +379,9 @@ export default function RunReport({ env, executionId, live = false }) {
                   noWrap
                   title={row.scenario_key}
                 >
-                  {displayText(row.name || row.scenario_key)}
+                  {humanizeIdentifier(
+                    displayText(row.name || row.scenario_key),
+                  )}
                 </Typography>
               </Cell>
               <Cell>
