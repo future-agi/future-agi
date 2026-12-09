@@ -275,3 +275,57 @@ test('replan-resolved re-plans only surfaced local conflicts and returns one com
   assert.deepEqual(packet.units.map((unit) => [unit.kind, unit.repository_ids]), [['group', ['1001', '1002', '1004']], ['held', ['1003']]]);
   assert.equal(packet.decisions.find((row) => row.binding_id === binding(4)).plan_digest, 'sha256:p4');
 });
+
+test('ContextRollout validates concurrency and forwards it to batch()', () => {
+  assert.equal(new ContextRollout({ hub: async () => null, executor: {} }).batch().concurrency, 4);
+  assert.equal(new ContextRollout({ hub: async () => null, executor: {}, concurrency: 6 }).batch().concurrency, 6);
+  for (const concurrency of [0, 17, 1.5, '4']) {
+    assert.throws(() => new ContextRollout({ hub: async () => null, executor: {}, concurrency }), /invalid_concurrency/);
+  }
+});
+
+test('loadCheck probes distinct checkouts concurrently in order, keeps shared checkouts sequential, and propagates abort', async () => {
+  const host = { executable: '/x', sha256: sha(1) };
+  let active = 0; let most = 0;
+  const timedProbe = async ({ project, signal }) => {
+    active += 1; most = Math.max(most, active);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, project === '/p1' ? 120 : 40));
+      signal?.throwIfAborted();
+      if (project === '/p3') throw new Error('native_preimage_changed');
+      return { source: 'model_boundary', discovery: 'observed', delivery: 'observed', requests: [{}], process_events: [] };
+    } finally {
+      active -= 1;
+    }
+  };
+  const distinctTargets = ['1', '2', '3', '4', '5'].map((id) => ({ repository_id: id, project: `/p${id}`, expected_instructions: 'a' }));
+  const rollout = new ContextRollout({ hub: async () => null, concurrency: 3 });
+  const receipts = await rollout.loadCheck({ host, targets: distinctTargets, probe: timedProbe });
+  assert.ok(most > 1 && most <= 3, `probes at once: ${most}`);
+  assert.deepEqual(receipts.map((row) => [row.repository_id, row.delivery]),
+    [['1', 'observed'], ['2', 'observed'], ['3', 'not_observed'], ['4', 'observed'], ['5', 'observed']]);
+  assert.equal(receipts[2].error, 'native_preimage_changed');
+
+  // Shared checkouts must stay sequential even when concurrency > 1.
+  active = 0; most = 0;
+  const sharedTargets = [
+    { repository_id: '1', project: '/shared', expected_instructions: 'a' },
+    { repository_id: '2', project: '/other', expected_instructions: 'a' },
+    { repository_id: '3', project: '/shared', expected_instructions: 'a' },
+  ];
+  const sharedReceipts = await rollout.loadCheck({ host, targets: sharedTargets, probe: timedProbe });
+  assert.equal(most, 1);
+  assert.deepEqual(sharedReceipts.map((row) => row.repository_id), ['1', '2', '3']);
+
+  // An aborted signal propagates instead of turning into a not_observed receipt.
+  const controller = new AbortController();
+  const aborting = new ContextRollout({ hub: async () => null, concurrency: 3, signal: controller.signal });
+  await assert.rejects(aborting.loadCheck({
+    host,
+    targets: distinctTargets,
+    probe: async ({ project }) => {
+      if (project === '/p1') controller.abort(new Error('cancelled'));
+      throw new Error('aborted_probe');
+    },
+  }), /cancelled|aborted_probe/);
+});

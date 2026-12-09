@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { CampaignBatch, lockedVersion } from './context-campaign-batch.mjs';
+import { CampaignBatch, DEFAULT_CONCURRENCY, inOrder, limiter, lockedVersion } from './context-campaign-batch.mjs';
 import { probeCodexLoad } from './context-load-probe.mjs';
 
 const ROOT = '/model-hub/skills/contexts/';
@@ -87,13 +87,16 @@ export function ownershipPacket(inventory) {
  * refuses if anything changed or if the acknowledged exceptions differ.
  */
 export class ContextRollout {
-  constructor({ hub, executor, python, env = process.env, signal }) {
+  constructor({ hub, executor, python, env = process.env, signal, concurrency = DEFAULT_CONCURRENCY }) {
     need(typeof hub === 'function', 'rollout_transport_required');
+    need(Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 16, 'invalid_concurrency');
     this.hub = hub; this.executor = executor; this.python = python; this.env = { ...env }; this.signal = signal;
+    this.concurrency = concurrency;
   }
 
   batch() {
-    return new CampaignBatch({ hub: this.hub, executor: this.executor, python: this.python, env: this.env, signal: this.signal });
+    return new CampaignBatch({ hub: this.hub, executor: this.executor, python: this.python, env: this.env,
+      signal: this.signal, concurrency: this.concurrency });
   }
 
   // ---- Releases: create/edit, then one review and one approval per release ----
@@ -220,20 +223,26 @@ export class ContextRollout {
     return { merged, installed };
   }
 
-  /** One load check over every installed checkout; each target gets its own model-boundary receipt. */
+  /**
+   * One load check over every installed checkout; each target gets its own
+   * model-boundary receipt. Distinct checkouts run up to `concurrency` at once
+   * while preserving target order; shared checkouts stay sequential.
+   */
   async loadCheck({ host, targets, probe = probeCodexLoad }) {
     need(host?.executable && host.sha256, 'native_host_pin_required');
     const receipts = [];
-    for (const row of targets) {
+    const distinct = new Set(targets.map((row) => row.project)).size === targets.length;
+    const check = async (row) => {
       this.signal?.throwIfAborted();
       try {
-        receipts.push({ repository_id: row.repository_id, ...(await probe({ executable: host.executable, executableSha256: host.sha256,
-          expectedVersion: host.version ?? null, project: row.project, expectedInstructions: row.expected_instructions, signal: this.signal })) });
+        return { repository_id: row.repository_id, ...(await probe({ executable: host.executable, executableSha256: host.sha256,
+          expectedVersion: host.version ?? null, project: row.project, expectedInstructions: row.expected_instructions, signal: this.signal })) };
       } catch (error) {
         if (this.signal?.aborted) throw error;
-        receipts.push({ repository_id: row.repository_id, source: 'model_boundary', discovery: 'not_observed', delivery: 'not_observed', error: error.message });
+        return { repository_id: row.repository_id, source: 'model_boundary', discovery: 'not_observed', delivery: 'not_observed', error: error.message };
       }
-    }
+    };
+    await inOrder(limiter(distinct ? this.concurrency : 1), targets.map((row) => () => check(row)), (receipt) => { receipts.push(receipt); });
     return receipts;
   }
 
