@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 
 import pytest
@@ -461,12 +462,18 @@ class TestCompositeDuplicateAPI:
             else "pass_fail",
         )
         expected_fragment = ""
+        expected_reason = ""
+        missing_remedy = (
+            "no longer exists or cannot be used. "
+            "Edit and save this composite to remove it, then duplicate again."
+        )
 
         if case == "deleted_child":
             child = _make_user_child(organization, workspace, prefix="gone-child")
             CompositeEvalChild.objects.create(parent=source, child=child, order=0)
             EvalTemplate.all_objects.filter(pk=child.pk).update(deleted=True)
             expected_fragment = child.name
+            expected_reason = missing_remedy
         elif case == "other_org_child":
             other_org = Organization.objects.create(
                 name=f"Other Org {uuid.uuid4().hex[:6]}"
@@ -481,6 +488,7 @@ class TestCompositeDuplicateAPI:
             child = _make_user_child(other_org, other_ws, prefix="foreign-org-child")
             CompositeEvalChild.objects.create(parent=source, child=child, order=0)
             expected_fragment = child.name
+            expected_reason = missing_remedy
         elif case == "other_workspace_child":
             sibling_ws = Workspace.objects.create(
                 name=f"Sibling WS {uuid.uuid4().hex[:6]}",
@@ -494,18 +502,21 @@ class TestCompositeDuplicateAPI:
             )
             CompositeEvalChild.objects.create(parent=source, child=child, order=0)
             expected_fragment = child.name
+            expected_reason = missing_remedy
         elif case == "nested_composite_child":
             nested = _make_composite(
                 organization, workspace, prefix="nested-comp-child"
             )
             CompositeEvalChild.objects.create(parent=source, child=nested, order=0)
             expected_fragment = nested.name
+            expected_reason = "cannot contain other composite evaluators."
         elif case == "axis_mismatched_child":
             child = _make_user_child(
                 organization, workspace, prefix="llm-not-code", eval_type="llm"
             )
             CompositeEvalChild.objects.create(parent=source, child=child, order=0)
             expected_fragment = child.name
+            expected_reason = "This composite only accepts Code evals."
         elif case == "invalid_axis":
             child = _make_user_child(organization, workspace, prefix="bad-axis-child")
             CompositeEvalChild.objects.create(parent=source, child=child, order=0)
@@ -513,6 +524,7 @@ class TestCompositeDuplicateAPI:
                 composite_child_axis="bogus_axis"
             )
             expected_fragment = "bogus_axis"
+            expected_reason = "is not supported."
         elif case == "invalid_aggregation_function":
             child = _make_user_child(organization, workspace, prefix="bad-agg-child")
             CompositeEvalChild.objects.create(parent=source, child=child, order=0)
@@ -520,6 +532,7 @@ class TestCompositeDuplicateAPI:
                 aggregation_function="bogus_fn"
             )
             expected_fragment = "bogus_fn"
+            expected_reason = "is not a known function."
         elif case == "deleted_pinned_version":
             child = _make_user_child(organization, workspace, prefix="del-pin-child")
             ver = _make_child_version(
@@ -530,6 +543,7 @@ class TestCompositeDuplicateAPI:
             )
             EvalTemplateVersion.all_objects.filter(pk=ver.pk).update(deleted=True)
             expected_fragment = child.name
+            expected_reason = "has a pinned version that no longer exists."
         elif case == "mismatched_pinned_version":
             child_a = _make_user_child(organization, workspace, prefix="pin-child-a")
             child_b = _make_user_child(organization, workspace, prefix="pin-child-b")
@@ -540,6 +554,7 @@ class TestCompositeDuplicateAPI:
                 parent=source, child=child_a, order=0, pinned_version=ver_b
             )
             expected_fragment = child_a.name
+            expected_reason = "has a pinned version that no longer exists."
         elif case == "non_dict_child_config":
             child = _make_user_child(organization, workspace, prefix="bad-cfg-child")
             link = CompositeEvalChild.objects.create(
@@ -549,6 +564,7 @@ class TestCompositeDuplicateAPI:
                 config=["not-a-dict"]
             )
             expected_fragment = child.name
+            expected_reason = "has an invalid configuration."
         elif case == "non_finite_weight":
             child = _make_user_child(organization, workspace, prefix="nan-wt-child")
             link = CompositeEvalChild.objects.create(
@@ -558,6 +574,7 @@ class TestCompositeDuplicateAPI:
                 weight=float("nan")
             )
             expected_fragment = child.name
+            expected_reason = "has an invalid weight."
 
         counts_before = _row_counts()
         resp = auth_client.post(
@@ -571,6 +588,7 @@ class TestCompositeDuplicateAPI:
         assert resp.status_code == 400, resp.data
         msg = _assert_user_refusal_text(resp)
         assert expected_fragment in msg, f"{expected_fragment!r} not in {msg!r}"
+        assert expected_reason in msg, f"{expected_reason!r} not in {msg!r}"
         assert _row_counts() == counts_before
 
     @pytest.mark.parametrize("fail_target", ["create_version", "bulk_create"])
@@ -862,6 +880,93 @@ class TestCompositeDuplicateAPI:
         assert bad_name_resp.status_code == 400, bad_name_resp.data
         assert _row_counts() == counts_before
 
+    def test_duplicate_composite_copies_live_links_over_stale_default_and_preserves_pinned_system_child(
+        self, auth_client, organization, workspace, user
+    ):
+        stale_child = _make_user_child(organization, workspace, prefix="stale-ver-c")
+        live_user_child = _make_user_child(
+            organization, workspace, prefix="live-user-c"
+        )
+        system_child = _make_system_child(prefix="pinned-sys-c")
+        system_child_v1 = _make_child_version(
+            system_child,
+            user=user,
+            organization=None,
+            workspace=None,
+            criteria="sys-v1",
+        )
+
+        source = _make_composite(
+            organization,
+            workspace,
+            prefix="live-over-default",
+            description="Live composite description",
+        )
+        stale_link = CompositeEvalChild.objects.create(
+            parent=source, child=stale_child, order=0, weight=1.0
+        )
+        # Default version records stale_child while live links have moved on.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=source,
+            prompt_messages=[],
+            config_snapshot=composite_versions.composite_version_snapshot(
+                source, [stale_link]
+            ),
+            criteria="Stale default version criteria",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            make_default=True,
+        )
+        CompositeEvalChild.objects.filter(pk=stale_link.pk).update(deleted=True)
+        CompositeEvalChild.objects.create(
+            parent=source, child=live_user_child, order=0, weight=1.25
+        )
+        CompositeEvalChild.objects.create(
+            parent=source,
+            child=system_child,
+            order=1,
+            weight=2.75,
+            pinned_version=system_child_v1,
+        )
+
+        resp = auth_client.post(
+            DUPLICATE_URL,
+            {
+                "eval_template_id": str(source.id),
+                "name": f"live-sys-clone-{uuid.uuid4().hex[:8]}",
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.data
+        clone = EvalTemplate.no_workspace_objects.get(
+            id=resp.data["result"]["eval_template_id"]
+        )
+        clone_links = list(
+            CompositeEvalChild.objects.filter(parent=clone, deleted=False).order_by(
+                "order", "id"
+            )
+        )
+        assert [
+            (link.order, link.child_id, link.weight, link.pinned_version_id)
+            for link in clone_links
+        ] == [
+            (0, live_user_child.id, 1.25, None),
+            (1, system_child.id, 2.75, system_child_v1.id),
+        ]
+        v1 = EvalTemplateVersion.objects.get(eval_template=clone, deleted=False)
+        assert v1.version_number == 1
+        assert v1.is_default is True
+        assert v1.criteria == "Live composite description"
+        assert [c["child_id"] for c in v1.config_snapshot["children"]] == [
+            str(live_user_child.id),
+            str(system_child.id),
+        ]
+        assert v1.config_snapshot["children"][1]["pinned_version_id"] == str(
+            system_child_v1.id
+        )
+
     def test_pin_duplicate_single_eval_unchanged_and_zero_extra_queries(
         self, auth_client, organization, workspace
     ):
@@ -886,7 +991,21 @@ class TestCompositeDuplicateAPI:
         assert clone.template_type == "single"
         assert clone.config == single.config
         assert CompositeEvalChild.all_objects.filter(parent=clone).count() == 0
-        assert not any("for update" in q["sql"].lower() for q in ctx.captured_queries)
+
+        sqls = [q["sql"].lower() for q in ctx.captured_queries]
+        assert not any("for update" in sql for sql in sqls)
+        assert not any(CompositeEvalChild._meta.db_table.lower() in sql for sql in sqls)
+        assert not any(
+            EvalTemplateVersion._meta.db_table.lower() in sql for sql in sqls
+        )
+        # Single-eval path performs only auth/workspace lookup + template fetch +
+        # duplicate-name check + full_clean/insert (no composite/version queries).
+        non_savepoint = [
+            sql
+            for sql in sqls
+            if not sql.lstrip().startswith(("savepoint", "release savepoint"))
+        ]
+        assert len(non_savepoint) <= 12, non_savepoint
 
 
 @pytest.mark.integration
@@ -913,6 +1032,7 @@ def test_duplicate_composite_serializes_against_concurrent_patch(
     holding = threading.Event()
     release = threading.Event()
     dup_done = threading.Event()
+    holder_pid: list[int] = []
     holder_errors: list[BaseException] = []
     dup_result: dict[str, object] = {}
 
@@ -922,6 +1042,9 @@ def test_duplicate_composite_serializes_against_concurrent_patch(
                 locked = EvalTemplate.no_workspace_objects.select_for_update(
                     of=("self",)
                 ).get(pk=source.pk)
+                with connection.cursor() as cur:
+                    cur.execute("SELECT pg_backend_pid()")
+                    holder_pid.append(int(cur.fetchone()[0]))
                 holding.set()
                 assert release.wait(timeout=10.0), "release signal timed out"
                 CompositeEvalChild.objects.filter(parent=locked, deleted=False).update(
@@ -970,10 +1093,30 @@ def test_duplicate_composite_serializes_against_concurrent_patch(
     holder_thread.start()
     try:
         assert holding.wait(timeout=10.0), "holder failed to acquire FOR UPDATE lock"
+        assert holder_pid, "holder failed to record pg_backend_pid"
         dup_thread.start()
-        # Duplicate MUST block while the source parent row lock is held.
-        assert not dup_done.wait(timeout=1.0), (
-            "Duplicate did not block on source parent SELECT FOR UPDATE"
+        # Deterministically observe Thread 2 blocked directly on Thread 1's Postgres lock.
+        saw_lock_wait = False
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and not dup_done.is_set():
+            with connection.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT 1
+                      FROM pg_stat_activity
+                     WHERE datname = current_database()
+                       AND wait_event_type = 'Lock'
+                       AND %s = ANY(pg_blocking_pids(pid))
+                     LIMIT 1
+                    """,
+                    [holder_pid[0]],
+                )
+                if cur.fetchone() is not None:
+                    saw_lock_wait = True
+                    break
+            time.sleep(0.05)
+        assert saw_lock_wait and not dup_done.is_set(), (
+            "Duplicate did not block on source parent SELECT FOR UPDATE in pg_stat_activity"
         )
     finally:
         release.set()

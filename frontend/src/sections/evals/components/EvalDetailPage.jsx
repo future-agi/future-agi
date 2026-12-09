@@ -1890,6 +1890,7 @@ const EvalDetailPage = () => {
               >
                 <Box sx={{ flex: 1, overflow: "auto", minHeight: 0 }}>
                   <TestPlayground
+                    key={evalId}
                     ref={testPlaygroundRef}
                     templateId={evalId}
                     model={model}

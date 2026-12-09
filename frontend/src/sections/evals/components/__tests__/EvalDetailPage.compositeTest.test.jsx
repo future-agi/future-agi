@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   run: vi.fn(),
   notify: vi.fn(),
   playground: {},
+  playgroundMounts: 0,
   panel: {},
   evalId: "composite-1",
 }));
@@ -91,6 +92,9 @@ vi.mock("../TestPlayground", () => {
     function TestPlaygroundStub(props, ref) {
       const { onReadyChange, onTestResult, onVersionSelect } = props;
       mocks.playground = props;
+      useEffect(() => {
+        mocks.playgroundMounts += 1;
+      }, []);
       useEffect(() => {
         onReadyChange(true);
       }, [onReadyChange]);
@@ -218,6 +222,7 @@ const versionsAfterSave = () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.playground = {};
+  mocks.playgroundMounts = 0;
   mocks.panel = {};
   mocks.evalId = "composite-1";
   window.history.replaceState({}, "", "/");
@@ -271,6 +276,12 @@ afterEach(() => vi.unstubAllGlobals());
 
 const runComposite = () =>
   screen.getByRole("button", { name: "Run Composite" });
+
+const openMoreMenuButton = () =>
+  screen.queryByRole("button", { name: "More actions" }) ??
+  document
+    .querySelector('[data-icon="solar:menu-dots-bold"]')
+    .closest("button");
 
 describe("EvalDetailPage: a composite's Test and Save", () => {
   it("runs a Test with no unsaved change without saving the composite", async () => {
@@ -531,9 +542,11 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
         mocks.versions = { versions: [nextVersion] };
         callbacks?.onSuccess?.({ eval_template_id: nextId });
       });
-      await user.click(screen.getByRole("button", { name: "More actions" }));
+      await user.click(openMoreMenuButton());
       await user.click(screen.getByText("Duplicate"));
     };
+
+    const mountsBeforeDuplicate = mocks.playgroundMounts;
 
     // Case 1: navigating from default V2 to a duplicated V1 clone via Duplicate onSuccess.
     await triggerDuplicateTo("composite-2", "Support quality copy", cloneV1);
@@ -542,6 +555,7 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
     expect(screen.queryByText("V2")).not.toBeInTheDocument();
     expect(window.location.search).toBe("?v=1");
     expect(screen.queryByText("Test completed")).not.toBeInTheDocument();
+    expect(mocks.playgroundMounts).toBeGreaterThan(mountsBeforeDuplicate);
 
     // Case 2: viewing a non-default older version banner on composite-2, then duplicating to composite-3.
     await user.click(screen.getByRole("button", { name: "View V1" }));
@@ -579,7 +593,7 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
     render(<EvalDetailPage />);
     await waitFor(() => expect(runComposite()).toBeEnabled());
 
-    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(openMoreMenuButton());
     await user.click(screen.getByText("Duplicate"));
 
     expect(mocks.duplicate).toHaveBeenCalledTimes(1);

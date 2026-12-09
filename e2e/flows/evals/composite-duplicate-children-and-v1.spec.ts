@@ -219,6 +219,17 @@ test('EVAL-E2E-026: duplicating a V2 composite clones its children, pins and wei
       r => new URL(r.url()).pathname === DUPLICATE_TEMPLATE && r.request().method() === 'POST',
       { timeout: UI_READY },
     );
+    const cloneCompositeLoaded = page.waitForResponse(
+      r => {
+        const pathname = new URL(r.url()).pathname;
+        return r.request().method() === 'GET'
+          && pathname.startsWith('/model-hub/eval-templates/')
+          && pathname.endsWith('/composite/')
+          && pathname !== templatePath(sourceId, 'composite/')
+          && r.status() === 200;
+      },
+      { timeout: UI_READY },
+    );
     await duplicateItem.click();
     const response = await duplicated;
     const body = await response.json() as DuplicateResult;
@@ -233,6 +244,8 @@ test('EVAL-E2E-026: duplicating a V2 composite clones its children, pins and wei
 
     await expect(page).toHaveURL(new RegExp(`/dashboard/evaluations/${newId}(?:\\?.*)?$`), { timeout: UI_READY });
     await expect(page).not.toHaveURL(/[?&]v=2(&|$)/, { timeout: UI_READY });
+    const cloneCompResponse = await cloneCompositeLoaded;
+    expect(new URL(cloneCompResponse.url()).pathname).toBe(templatePath(newId, 'composite/'));
 
     await expect(headerMeta.getByText('V1', { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(headerMeta.getByText('V2', { exact: true })).toHaveCount(0, { timeout: UI_READY });
