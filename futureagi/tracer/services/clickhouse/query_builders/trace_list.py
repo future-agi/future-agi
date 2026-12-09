@@ -5310,12 +5310,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # span history. Safe here: this builder always binds
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
-            **({"root_row_metrics": True} if root_row_metrics else {}),
-            **(
-                {"span_version_scope": True}
-                if root_row_metrics and self.project_version_id
-                else {}
-            ),
+            root_row_metrics=bool(root_row_metrics),
+            span_version_scope=bool(root_row_metrics and self.project_version_id),
         )
         extra_where, extra_params = fb.translate(self.filters)
         self.params.update(extra_params)
@@ -5750,12 +5746,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # span history. Safe here: this builder always binds
             # %(start_date)s before translate(). See filters.py.
             span_date_scope=True,
-            **({"root_row_metrics": True} if root_row_metrics else {}),
-            **(
-                {"span_version_scope": True}
-                if root_row_metrics and self.project_version_id
-                else {}
-            ),
+            root_row_metrics=bool(root_row_metrics),
+            span_version_scope=bool(root_row_metrics and self.project_version_id),
         )
         extra_where, extra_params = fb.translate(self.filters)
         # Counts can be requested before a page has populated self.params.
