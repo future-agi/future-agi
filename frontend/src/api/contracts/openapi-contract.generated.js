@@ -116694,15 +116694,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 200,
         },
         event_types: {
-          description:
-            "Defaults to skill.label.moved. Supported: skill.archived, skill.label.moved, skill.release_request.executed, skill.restored, skill.version.created",
+          description: "Defaults to every supported type: skill.label.moved",
           type: "array",
           items: {
             type: "string",
             maxLength: 64,
             minLength: 1,
           },
-          maxItems: 9,
+          maxItems: 5,
         },
       },
     },
