@@ -366,6 +366,9 @@ class DjangoAPIExecutor:
             if (
                 method in {"GET", "HEAD", "OPTIONS"}
                 and not tool.annotations["readOnlyHint"]
+                # This view checks write access itself, only where it would
+                # create the first draft, so viewers can open saved templates.
+                and tool.name != "get_prompt_template"
                 and request.workspace
                 and not authentication._can_write_to_workspace(
                     context.user, request.workspace
@@ -398,7 +401,17 @@ class DjangoAPIExecutor:
         try:
             return bounded_response(result)
         except ResponseTooLargeError as exc:
-            if not tool.annotations["readOnlyHint"] and not read_detail:
+            # Opening a prompt template writes only when this call created its
+            # first draft; opening any existing version is a read.
+            opened_without_insert = (
+                tool.name == "get_prompt_template"
+                and getattr(response, "created_first_draft", False) is not True
+            )
+            if (
+                not tool.annotations["readOnlyHint"]
+                and not read_detail
+                and not opened_without_insert
+            ):
                 return _oversized_write_receipt(tool, result, response.status_code)
             raise APIExecutionError(str(exc), status_code=413) from exc
 

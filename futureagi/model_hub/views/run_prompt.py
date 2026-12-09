@@ -30,6 +30,7 @@ from model_hub.serializers.decision_models import (
     ModelListQuerySerializer,
     ModelListResponseSerializer,
 )
+from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -403,6 +404,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                 api_key = ApiKey.no_workspace_objects.filter(**lookup).first()
                 if api_key is None:
                     api_key = ApiKey(**lookup)
+                else:
+                    # A replaced key starts healthy.
+                    for field, value in cleared_auth_state().items():
+                        setattr(api_key, field, value)
                 api_key.config_json = validated_data.get("config_json") or None
                 api_key.key = None if api_key.config_json else validated_data.get("key")
                 api_key.user = request.user
@@ -441,7 +446,11 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         # here nor by the save signals that fill an empty workspace.
         if serializer.instance.workspace_id is None:
             serializer.instance.disable_auto_workspace_assignment = True
-        serializer.save()
+        if replaces_saved_key(self.request.data):
+            # A replaced key starts healthy; a metadata-only edit keeps state.
+            serializer.save(**cleared_auth_state())
+        else:
+            serializer.save()
 
     def _update_provider_key(self, request, *, partial):
         instance = self.get_object()
