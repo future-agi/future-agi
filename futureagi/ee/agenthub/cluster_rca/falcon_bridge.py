@@ -428,9 +428,20 @@ async def run_cluster_rca(
     stream_ended = threading.Event()
 
     def _await_step_check(step_checked: threading.Event) -> bool:
-        """Only an acknowledged start frame releases a step for dispatch."""
+        """Only an acknowledged start frame releases a step for dispatch.
+
+        Another check on the socket can find access ended while that frame is
+        being sent, after the frame's own check passed, so the worker reads
+        the run's access itself before it releases the step. A refusal, or a
+        read that fails, ends the run.
+        """
         while not stop_event.is_set():
             if step_checked.is_set():
+                if access_refused is not None:
+                    close_old_connections()
+                if _access_has_ended(access_ended, access_refused):
+                    stop_event.set()
+                    break
                 return True
             if stream_ended.is_set() or loop.is_closed() or not loop.is_running():
                 access_ended.set()
@@ -586,11 +597,6 @@ async def run_cluster_rca(
                     cluster_id=cluster_uuid,
                 )
             else:
-                # Frames kept back for the workspace check go out only while
-                # the run's access has not ended.
-                if not access_ended.is_set():
-                    for event in pending_events:
-                        loop.call_soon_threadsafe(events_q.put_nowait, event)
                 # Persist from the thread so the result outlives a consumer
                 # coroutine cancelled mid-run by an explicit Stop.
                 #
@@ -610,6 +616,16 @@ async def run_cluster_rca(
                 # it to write — is a diagnosis and persists as it always has.
                 try:
                     close_old_connections()
+                    # Frames kept back for the workspace check go out only
+                    # while the run's access has not ended, read afresh here
+                    # (see _access_has_ended): access that ended after the
+                    # check above keeps them off the socket and out of the
+                    # replay buffer.
+                    if pending_events and not _access_has_ended(
+                        access_ended, access_refused
+                    ):
+                        for event in pending_events:
+                            loop.call_soon_threadsafe(events_q.put_nowait, event)
                     persist_run_result(
                         cluster_uuid,
                         result,
@@ -634,7 +650,12 @@ async def run_cluster_rca(
             )
             return result
         finally:
-            loop.call_soon_threadsafe(events_q.put_nowait, _DONE)
+            # The thread's database connection ends with the run (CONN_MAX_AGE
+            # is 0); the coroutine hears that the run is done either way.
+            try:
+                close_old_connections()
+            finally:
+                loop.call_soon_threadsafe(events_q.put_nowait, _DONE)
 
     fut = loop.run_in_executor(None, run_agent)
 

@@ -547,6 +547,21 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             task.cancel()
         return True
 
+    @staticmethod
+    def _tell_worker_access_ended(task):
+        """Tell a cluster-analysis run's worker thread that access ended.
+
+        The run's task goes on until the socket ends it; its worker runs no
+        further step and stores nothing from now on.
+        """
+        # Marked first, so a worker that finds the run ended also finds why.
+        rca_access_ended = getattr(task, "_rca_access_ended", None)
+        if rca_access_ended is not None:
+            rca_access_ended.set()
+        rca_stop_event = getattr(task, "_rca_stop_event", None)
+        if rca_stop_event is not None:
+            rca_stop_event.set()
+
     async def _cancel_agent_task(self, task=None):
         task = self._agent_task if task is None else task
         if not self._request_agent_cancel(task):
@@ -603,8 +618,14 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             return False
         if allowed:
             return True
-        # Recorded before any await, so a run's worker thread finds it at once.
+        # Recorded before any await, so a run's worker thread finds it at once
+        # whenever it reads the run's access: as a step is released, before
+        # frames kept back go out, and before each write. Each run's worker is
+        # also told before the close below is awaited, so one waiting for its
+        # step's check does not run that step.
         self._workspace_closed = True
+        for task in list(self._agent_runs):
+            self._tell_worker_access_ended(task)
         logger.info(
             "falcon_ai_workspace_access_ended",
             user_id=str(self.user.id) if self.user else None,

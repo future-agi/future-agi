@@ -408,7 +408,8 @@ class TestRunWhoseAccessEndedStoresNothing:
         - "refused_while_stopping": the consumer stops every run of the
           socket while the run is still unwinding from the user's Stop.
         - "refused_before_stop": the workspace check records a refusal and the
-          socket's close is still awaited, so the run is not yet asked to stop.
+          socket's close is still awaited; the run's worker is told, while the
+          run's task is not yet asked to end.
         - "already_stopping": a run already stopping for another reason is
           then marked as stopped because access ended.
         - None: no stop.
@@ -467,11 +468,13 @@ class TestRunWhoseAccessEndedStoresNothing:
             running["check"] = asyncio.ensure_future(consumer._ensure_workspace())
             running["release"] = release
             await closing.wait()
-            # Recorded, while the run has not been asked to stop yet.
+            # Recorded, and the run's worker told, while the run's task has
+            # not been asked to end yet.
             assert consumer._workspace_closed
             assert not task.done()
-            assert not task._rca_stop_event.is_set()
-            assert not task._rca_access_ended.is_set()
+            assert not task.cancelling()
+            assert task._rca_access_ended.is_set()
+            assert task._rca_stop_event.is_set()
 
         async def mark_stopping_run(task):
             task.cancel()
@@ -565,7 +568,7 @@ class TestRunWhoseAccessEndedStoresNothing:
             ("access_ended", True),
             ("explicit_then_refused", True),
             ("refused_while_stopping", True),
-            # The worker records its own refusal before billing.
+            # The socket tells the worker before it awaits its close.
             ("refused_before_stop", True),
             ("already_stopping", True),
         ],
@@ -1352,3 +1355,360 @@ class TestHeldTerminalStepThroughTheConsumer:
         assert run["ended"], "the run did not end"
         assert run["returned"]["cost_usd"] == 0.0
         assert NEW_DIAGNOSIS in run["returned"]["content"]
+
+
+class TestClusterAnalysisTurnThroughTheConsumer:
+    """The consumer's own chat turn runs the bridge, as a turn with the
+    cluster-rca skill does.
+
+    ``FalconAIConsumer._run_agent`` sends each frame on the socket and appends
+    it to the replay buffer, and the bridge gets the workspace check the
+    consumer's agent loop passes it, so frames that carry the diagnosis are
+    kept back until the run ends. The worker reads the run's access before
+    those frames go out and as each step is released, and its own database
+    connection ends with the run.
+    """
+
+    _worker = TestRunClusterRcaPersistsThroughTheWorker
+
+    def _drive(
+        self,
+        cluster,
+        consumer,
+        last_turn,
+        *,
+        workspace_check=None,
+        on_frame=None,
+        after_run=None,
+        worker_bills=None,
+    ):
+        """Run one turn through ``consumer._run_agent``, the real bridge and
+        its worker thread.
+
+        Only the analysis agent, the transport and the replay buffer are
+        stand-ins: in the worker thread the agent's ``run`` calls
+        ``last_turn`` with the agent's arguments and returns what that
+        returns. ``workspace_check`` replaces the check the bridge gets from
+        the agent loop. ``on_frame`` is awaited with each frame as it is
+        delivered, and ``after_run`` once the run has ended, both inside the
+        event loop. The worker's bills are appended to ``worker_bills`` when
+        given.
+
+        Returns the types of the frames delivered and of those appended to
+        the replay buffer, the stream statuses, the worker's bills as
+        ``(cost_usd, details)`` pairs, the clusters posted to a linked issue,
+        the saved answers and the conversation.
+        """
+        import asyncio
+        import uuid
+        from types import SimpleNamespace as _NS
+        from unittest.mock import AsyncMock
+
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+        from ee.falcon_ai.tests.test_run_access import _saved_answers
+        from ee.falcon_ai.tests.test_workspace_memories import _conversation
+
+        conversation = _conversation(
+            consumer.user, consumer.organization, consumer.workspace
+        )
+        worker_bills = [] if worker_bills is None else worker_bills
+        delivered: list[str] = []
+        posted: list[str] = []
+        running: dict = {}
+
+        class StandInAnalysis:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+
+            def run(self):
+                return last_turn(self.kwargs)
+
+        async def analyse(**kwargs):
+            return await _fb.run_cluster_rca(
+                tool_context=_NS(
+                    organization=consumer.organization, workspace=consumer.workspace
+                ),
+                context_info={
+                    "entity_type": "error_cluster",
+                    "entity_id": cluster.cluster_id,
+                },
+                user_message="/cluster-rca",
+                send_callback=kwargs["send_callback"],
+                # As the consumer's agent loop passes it.
+                workspace_check=workspace_check or consumer._workspace_still_allowed,
+            )
+
+        async def deliver(frame, **kwargs):
+            delivered.append(frame["type"])
+            if on_frame is not None:
+                await on_frame(frame)
+
+        async def main():
+            task = consumer._start_agent_run(
+                consumer._run_agent(str(conversation.id), "/cluster-rca", "general")
+            )
+            # A bounded wait: the run has to end by itself.
+            for _ in range(1000):
+                if task.done():
+                    break
+                await asyncio.sleep(0.01)
+            running["ended"] = task.done()
+            if after_run is not None:
+                await after_run()
+
+        def resolve(*args, **kwargs):
+            return str(cluster.id), str(cluster.project_id), 12
+
+        def bill(organization, cost_usd, **details):
+            worker_bills.append((cost_usd, details))
+
+        def no_consumer_bill(*args, **kwargs):
+            # The run hands back no cost; the worker bills it.
+            return None
+
+        consumer._emit_chat_usage = no_consumer_bill
+        consumer._emit_chat_usage_from_cost = no_consumer_bill
+        with (
+            patch.object(_fb, "_resolve_cluster", resolve),
+            patch.object(_fb, "_bill_cost_from_thread", bill),
+            patch(
+                "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent", StandInAnalysis
+            ),
+            patch(
+                "tracer.utils.feed.post_rca_comment_to_linked_issue",
+                lambda cluster_pk: posted.append(cluster_pk) or True,
+            ),
+            patch(
+                "ee.falcon_ai.consumers.check_usage",
+                return_value=_NS(allowed=True, reason=""),
+            ),
+            patch("ee.falcon_ai.consumers.StreamBuffer") as stream_buffer,
+            patch("ee.falcon_ai.consumers.AgentLoop") as agent_loop,
+            patch(
+                "channels.generic.websocket.AsyncJsonWebsocketConsumer.send_json",
+                AsyncMock(side_effect=deliver),
+            ),
+        ):
+            agent = agent_loop.return_value
+            agent.run = analyse
+            agent.partial_content = ""
+            agent.model_used = "cluster-rca"
+            agent.assistant_message_id = str(uuid.uuid4())
+            agent.partial_tool_calls = []
+            agent.mode = "cluster_rca"
+            agent.total_input_tokens = agent.total_output_tokens = 0
+            agent.llm_client = _NS(_gateway_cost=0)
+            # asyncio.run waits for the worker thread before it returns.
+            asyncio.run(main())
+
+        assert running["ended"], "the run did not end"
+        buffer = stream_buffer.return_value
+        return _NS(
+            delivered=delivered,
+            buffered=[c.args[0]["type"] for c in buffer.append_event.call_args_list],
+            statuses=[c.args[0] for c in buffer.set_status.call_args_list],
+            worker_bills=worker_bills,
+            posted=posted,
+            answers=_saved_answers(conversation),
+            conversation=conversation,
+        )
+
+    @pytest.mark.django_db(transaction=True)
+    def test_access_ended_after_the_persist_check_keeps_the_frames_back(self):
+        """The workspace check right before the persist passes, and the user's
+        workspace access ends just after it. No check of the socket runs in
+        between, so only the worker's own reads can find it. The diagnosis
+        frame kept back for that check reaches neither the socket nor the
+        replay buffer, and nothing is stored or posted.
+
+        The diagnosis comes with no step before it, as a forced synthesis
+        does: the consumer checks a step's start frame as it sends it.
+        """
+        from asgiref.sync import sync_to_async
+
+        from ee.falcon_ai.tests.test_run_access import _end_access
+
+        cluster = self._worker._cluster()
+        before = (cluster.rca_at, cluster.rca_trace)
+        workspace = cluster.project.workspace
+        consumer = _member_socket(cluster)
+        socket_check = consumer._workspace_still_allowed
+        checks: list[bool] = []
+
+        async def access_ends_once_checked():
+            allowed = await socket_check()
+            checks.append(allowed)
+            await sync_to_async(_end_access)(
+                "workspace_access_removed",
+                consumer.user,
+                consumer.organization,
+                workspace,
+            )
+            return allowed
+
+        def last_turn(kwargs):
+            kwargs["on_event"](
+                "synthesis", {"synthesis": NEW_DIAGNOSIS, "confidence": "H"}
+            )
+            return _authored_result()
+
+        turn = self._drive(
+            cluster, consumer, last_turn, workspace_check=access_ends_once_checked
+        )
+
+        # The check right before the persist ran once, and passed.
+        assert checks == [True]
+        assert turn.delivered == [], "a diagnosis frame reached the socket"
+        assert turn.buffered == [], "a diagnosis frame reached the replay buffer"
+        cluster.refresh_from_db()
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert (cluster.rca_at, cluster.rca_trace) == before
+        assert turn.posted == []
+        assert turn.answers == []
+        assert turn.statuses[-1] == "cancelled"
+        details = {"source_id": str(turn.conversation.id), "stopped": True}
+        assert turn.worker_bills == [(0.25, details)]
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("refusal", ["workspace", "sign_in"])
+    def test_refusal_while_a_step_check_waits_skips_the_step(self, refusal):
+        """A step's start frame has passed its own check and is being sent
+        when another check on the socket finds access ended. That check
+        records the refusal and awaits the socket's close before the runs
+        end, and the frame is sent meanwhile. The step does not run.
+
+        - "workspace": the workspace check, which tells each run's worker
+          before it awaits the close.
+        - "sign_in": a refused sign-in, which does not, so only the worker's
+          own read as the step is released finds the refusal.
+        """
+        import asyncio
+
+        from asgiref.sync import sync_to_async
+
+        from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE
+        from ee.falcon_ai.tests.test_run_access import _end_access
+
+        cluster = self._worker._cluster()
+        before = (cluster.rca_at, cluster.rca_trace)
+        workspace = cluster.project.workspace
+        consumer = _member_socket(cluster)
+        released: list = []
+        ran: list[str] = []
+        running: dict = {}
+
+        async def refused_while_the_frame_is_sent(frame):
+            if frame["type"] != "rca_step_start":
+                return
+            task = asyncio.current_task()
+            closing = asyncio.Event()
+            release = asyncio.Event()
+
+            async def slow_close(code=None):
+                running["close_code"] = code
+                closing.set()
+                await release.wait()
+
+            consumer.close = slow_close
+            running["release"] = release
+            if refusal == "workspace":
+                await sync_to_async(_end_access)(
+                    "workspace_access_removed",
+                    consumer.user,
+                    consumer.organization,
+                    workspace,
+                )
+                check = consumer._ensure_workspace()
+            else:
+                check = consumer._guard._revoke("token_inactive")
+            running["check"] = asyncio.ensure_future(check)
+            await closing.wait()
+            # Recorded on the socket while its close is awaited; the run's
+            # task has not been asked to end.
+            running["recorded"] = (
+                consumer._access_refused(),
+                task._rca_access_ended.is_set(),
+                task._rca_stop_event.is_set(),
+                bool(task.cancelling()),
+            )
+
+        def last_turn(kwargs):
+            # Runs in the worker thread. A step that is not kept back waits
+            # for its start frame's check.
+            allowed = kwargs["on_event"]("tool_call", {"tool": "list", "args": {}})
+            released.append(allowed)
+            if allowed:
+                ran.append("list")
+            return _authored_result()
+
+        async def close_completes():
+            running["release"].set()
+            await running["check"]
+
+        turn = self._drive(
+            cluster,
+            consumer,
+            last_turn,
+            on_frame=refused_while_the_frame_is_sent,
+            after_run=close_completes,
+        )
+
+        assert released == [False]
+        assert ran == [], "a step ran after the refusal"
+        told = refusal == "workspace"
+        assert running["recorded"] == (True, told, told, False)
+        codes = {"workspace": WORKSPACE_ACCESS_CLOSE_CODE, "sign_in": 4001}
+        assert running["close_code"] == codes[refusal]
+        assert turn.delivered == ["rca_step_start"]
+        cluster.refresh_from_db()
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert (cluster.rca_at, cluster.rca_trace) == before
+        assert turn.posted == []
+        assert turn.answers == []
+        assert turn.statuses[-1] == "cancelled"
+        details = {"source_id": str(turn.conversation.id), "stopped": True}
+        assert turn.worker_bills == [(0.25, details)]
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize("close", ["closes", "fails"])
+    def test_worker_database_connection_ends_with_the_run(self, close):
+        """The worker reads the run's access and stores the diagnosis on a
+        database connection of its own thread; that connection is closed as
+        the run ends. Should closing it fail, the run still ends."""
+        from django.db import DatabaseError, close_old_connections, connections
+
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+
+        cluster = self._worker._cluster()
+        consumer = _member_socket(cluster)
+        worker_bills: list[tuple] = []
+        worker_db: list = []
+
+        def close_or_fail():
+            # The worker bills just before it returns, so only the close as
+            # the run ends comes after it.
+            if close == "fails" and worker_bills:
+                raise DatabaseError("synthetic close failure")
+            close_old_connections()
+
+        def last_turn(kwargs):
+            # The handler's connection for the worker thread.
+            worker_db.append(connections["default"])
+            on_event = kwargs["on_event"]
+            if on_event("tool_call", {"tool": "submit_synthesis", "args": {}}):
+                on_event("synthesis", {"synthesis": NEW_DIAGNOSIS, "confidence": "H"})
+            return _authored_result()
+
+        with patch.object(_fb, "close_old_connections", close_or_fail):
+            turn = self._drive(cluster, consumer, last_turn, worker_bills=worker_bills)
+
+        # Stored and billed once before the run ended, either way.
+        cluster.refresh_from_db()
+        assert cluster.rca_synthesis == NEW_DIAGNOSIS
+        assert turn.posted == [str(cluster.id)]
+        details = {"source_id": str(turn.conversation.id), "stopped": False}
+        assert turn.worker_bills == [(0.25, details)]
+        if close == "closes":
+            assert turn.delivered[-1] == "done"
+            [db] = worker_db
+            assert db.connection is None, "the worker's connection stayed open"

@@ -1620,7 +1620,8 @@ def test_worker_check_outage_withholds_answer_even_if_socket_is_healthy(
         _conclude(kwargs)
         return _analysis_result(cluster)
 
-    # The worker's pre-write read alone fails. A later socket check would pass.
+    # The worker's own read of the run's access alone fails, as the step is
+    # released, so no write follows. A later socket check would pass.
     with patch.object(
         consumer, "_detached_access_allowed_now", side_effect=OperationalError
     ) as read:
@@ -1723,7 +1724,8 @@ def _checked_cluster_analysis(
         assert NEW_DIAGNOSIS in saved[0]
         assert "cancelled" not in statuses
     else:
-        # The worker read access afresh right before its write.
+        # The worker's fresh read found the change before anything was
+        # written.
         assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
         assert cluster.rca_at == before_at
         assert posted == []
