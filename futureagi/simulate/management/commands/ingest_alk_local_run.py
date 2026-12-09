@@ -592,7 +592,7 @@ def _infer_env_name(bundle: LoadedBundle, explicit_name: str | None) -> str:
     return fallback[:255]
 
 
-def _infer_surface(bundle: LoadedBundle, explicit_surface: str | None) -> str:
+def _infer_surface(bundle: LoadedBundle, explicit_surface: str | None) -> str | None:
     if explicit_surface:
         return explicit_surface.strip().lower()
     needs: set[str] = set()
@@ -621,12 +621,18 @@ def _infer_surface(bundle: LoadedBundle, explicit_surface: str | None) -> str:
     has_desktop = bool(
         {"desktop", "computer"} & needs or "desktop" in scenario_surfaces
     )
-    has_browser = bool("browser" in needs or "browser" in scenario_surfaces)
+    has_browser = bool(
+        "browser" in needs
+        or "browser" in scenario_surfaces
+        or bool(_extract_simulated_sites(bundle))
+    )
     if has_desktop and has_browser:
         return "hybrid"
     if has_desktop:
         return "desktop"
-    return "browser"
+    if has_browser:
+        return "browser"
+    return None
 
 
 def _extract_simulated_sites(bundle: LoadedBundle) -> list[dict[str, Any]]:
@@ -684,7 +690,7 @@ def _build_env_payload(
     bundle: LoadedBundle,
     *,
     env_name: str,
-    surface: str,
+    surface: str | None,
     max_artifact_bytes: int,
 ) -> dict[str, Any]:
     manifest_meta = (
@@ -700,9 +706,10 @@ def _build_env_payload(
     metadata: dict[str, Any] = {
         "name": env_name,
         "agent_name": env_name,
-        "surface": surface,
         "local_alk_ingest": True,
     }
+    if surface is not None:
+        metadata["surface"] = surface
     if surface == "desktop":
         metadata["surface_works_by"] = "screen"
         metadata["desktop_environment"] = True
@@ -710,7 +717,7 @@ def _build_env_payload(
         metadata["surface_works_by"] = "screen"
         metadata["desktop_environment"] = True
         metadata["browser_local_world"] = True
-    else:
+    elif surface == "browser":
         metadata["surface_works_by"] = "page"
         metadata["browser_local_world"] = True
 
@@ -732,11 +739,12 @@ def _build_env_payload(
     if isinstance(allowed_sites, list) and allowed_sites:
         metadata["browser_allowed_sites"] = allowed_sites
 
-    # Validate surface metadata strictly via Platform's canonical validator.
-    try:
-        validate_surface_metadata(metadata)
-    except SurfaceValidationError as exc:
-        raise CommandError(f"Invalid surface metadata from bundle: {exc}") from exc
+    # Validate surface metadata strictly via Platform's canonical validator when a visual surface applies.
+    if surface is not None:
+        try:
+            validate_surface_metadata(metadata)
+        except SurfaceValidationError as exc:
+            raise CommandError(f"Invalid surface metadata from bundle: {exc}") from exc
 
     payload: dict[str, Any] = {
         "scenario_count": len(bundle.scenarios),

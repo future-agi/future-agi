@@ -756,3 +756,46 @@ def test_ingest_rejects_corrupt_artifact_sha256_and_unknown_scenario(
             "--workspace",
             str(workspace.id),
         )
+
+
+def test_infer_surface_returns_none_for_chat_only_bundle(tmp_path: Path) -> None:
+    from simulate.management.commands.ingest_alk_local_run import (
+        LoadedBundle,
+        _build_env_payload,
+        _infer_surface,
+    )
+
+    chat_bundle = LoadedBundle(
+        bundle_dir=tmp_path,
+        authoring_dir=tmp_path,
+        manifest={"name": "chat-only-agent", "metadata": {"generic_harness": "v1"}},
+        scenarios=({"scenario_key": "s-1"},),
+        contract={"agent": "chat_only", "modality": "chat", "environment_needs": None, "surface": None},
+        environment=None,
+        sub_goals=None,
+        actors=None,
+        coverage=None,
+        build_yield=None,
+        certification=None,
+        repair_history=None,
+        action_certification=None,
+        source_model=None,
+        tool_certification=None,
+        build_output=None,
+        cua_certification=None,
+        procedural_coverage=None,
+        archive_bytes=b"",
+        bundle_digest="sha256:" + "0" * 64,
+    )
+    surface = _infer_surface(chat_bundle, None)
+    assert surface is None
+    payload = _build_env_payload(
+        chat_bundle,
+        env_name="chat-only-agent",
+        surface=surface,
+        max_artifact_bytes=1024,
+    )
+    assert "surface" not in payload["metadata"]
+    assert "browser_local_world" not in payload["metadata"]
+    assert "desktop_environment" not in payload["metadata"]
+
