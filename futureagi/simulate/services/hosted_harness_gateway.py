@@ -552,8 +552,25 @@ def _ask_harness_to_build(
     caller's locks."""
     from simulate.services.hosted_harness_conversation import send_to_harness
 
-    content = f"Build the test environment for this agent, with {job.scenario_count} scenarios."
-    if focus := (job.payload.get("metadata") or {}).get("test_focus"):
+    payload = job.payload or {}
+    source = payload.get("source") or {}
+    if isinstance(source, Mapping) and source.get("kind") == "website":
+        website = (
+            source.get("website") if isinstance(source.get("website"), Mapping) else {}
+        )
+        url_gym_req = (payload.get("metadata") or {}).get("url_gym_request")
+        url_gym_req = url_gym_req if isinstance(url_gym_req, Mapping) else {}
+        target_url = str(
+            website.get("url") or source.get("url") or url_gym_req.get("url") or ""
+        ).strip()
+        target_label = target_url or "the target website"
+        content = (
+            f"Capture and build a sealed URL-to-Gym environment for {target_label}, "
+            f"with {job.scenario_count} scenarios."
+        )
+    else:
+        content = f"Build the test environment for this agent, with {job.scenario_count} scenarios."
+    if focus := (payload.get("metadata") or {}).get("test_focus"):
         content += f"\nRequested testing focus:\n{focus}"
     send_to_harness(
         job,
@@ -3967,7 +3984,11 @@ _CODE_SOURCE_KINDS = frozenset({"archive", "github"})
 
 
 def _authoring_egress_domains(
-    simulator_env: Mapping[str, str], connector: str, *, provider_profile: bool
+    simulator_env: Mapping[str, str],
+    connector: str,
+    *,
+    provider_profile: bool,
+    job: Any = None,
 ) -> list[str]:
     """What authoring reaches: the source host, AgentCC and package indexes.
 
@@ -4004,6 +4025,17 @@ def _authoring_egress_domains(
         }.get(connector)
         if provider_domain and provider_domain not in allowed_domains:
             allowed_domains.insert(0, provider_domain)
+    if job is not None:
+        from simulate.services import url_gym
+
+        allowed_domains = list(
+            dict.fromkeys(
+                [
+                    *sorted(_normalize_egress_domains(url_gym.authoring_egress(job))),
+                    *allowed_domains,
+                ]
+            )
+        )
     return allowed_domains
 
 
@@ -4357,7 +4389,10 @@ class HostedHarnessGateway:
         simulator_env = _platform_simulator_material()
 
         allowed_domains = _authoring_egress_domains(
-            simulator_env, connector, provider_profile=bool(authoring_target_secrets)
+            simulator_env,
+            connector,
+            provider_profile=bool(authoring_target_secrets),
+            job=job,
         )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
@@ -4810,7 +4845,16 @@ class HostedHarnessGateway:
                 [
                     *allowed_domains,
                     *_authoring_egress_domains(
-                        simulator_env, "", provider_profile=False
+                        simulator_env, "", provider_profile=False, job=job
+                    ),
+                ]
+            )
+        if release is None and (payload.get("source") or {}).get("kind") == "website":
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False, job=job
                     ),
                 ]
             )
@@ -6148,7 +6192,9 @@ class HostedHarnessGateway:
             platform_host,
             browser_sites=browser_sites,
         )
-        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
+        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS | {
+            "website"
+        }:
             # The builder installs and starts the agent's own code here to check the environment
             # it builds, so a job with code reaches the package indexes and source hosts authoring
             # does. A provider, phone or remote agent's chat keeps its own list.
@@ -6156,7 +6202,7 @@ class HostedHarnessGateway:
                 [
                     *allowed_domains,
                     *_authoring_egress_domains(
-                        simulator_env, "", provider_profile=False
+                        simulator_env, "", provider_profile=False, job=job
                     ),
                 ]
             )
@@ -6748,6 +6794,9 @@ class HostedHarnessGateway:
                     continue
                 return {
                     "understand": "understanding_agent",
+                    "capturing_site": "capturing_site",
+                    "classifying_site": "classifying_site",
+                    "compiling_replay": "compiling_replay",
                     "environment": "generating_environment",
                     "scenarios": "generating_scenarios",
                 }.get(str((item.get("payload") or {}).get("stage") or ""), "")
@@ -6796,6 +6845,20 @@ class HostedHarnessGateway:
         cua_certification = _json(
             "/work/authoring/generic-harness/cua-certification.json"
         )
+        from simulate.services import url_gym
+
+        def _url_gym_reader(
+            path: str = "/work/authoring/generic-harness/url-gym-provenance.json",
+        ):
+            if path.startswith("/"):
+                return _json(path)
+            rel = path.lstrip("/")
+            doc = _json(f"/work/authoring/{rel}")
+            if doc is None and "/" not in rel:
+                doc = _json(f"/work/authoring/generic-harness/{rel}")
+            return doc
+
+        url_gym_provenance = url_gym.sync_provenance(job, _url_gym_reader)
         procedural_coverage = _json(
             "/work/authoring/generic-harness/procedural-coverage.json"
         )
@@ -6924,6 +6987,7 @@ class HostedHarnessGateway:
             tool_certification=tool_certification,
             cua_certification=cua_certification,
             procedural_coverage=procedural_coverage,
+            url_gym_provenance=url_gym_provenance,
         )
         activities = _activity_events()
         if activities:
@@ -6955,6 +7019,9 @@ class HostedHarnessGateway:
             "admitted",
             "acquiring_source",
             "understanding_agent",
+            "capturing_site",
+            "classifying_site",
+            "compiling_replay",
             "generating_environment",
             "generating_scenarios",
         }:
@@ -9301,6 +9368,9 @@ def prepare_dispatch_payload(
             *(str(name).upper() for name in secrets_map),
         }
     )
+    from simulate.services import url_gym
+
+    metadata.update(url_gym.dispatch_metadata(job if job is not None else payload))
     dispatched["metadata"] = metadata
     config = dict(agent.get("config") or {})
     connector = str(agent.get("connector") or "").lower()
@@ -9687,6 +9757,7 @@ def authoring_stage_outputs(
     tool_certification: Any = None,
     cua_certification: Mapping[str, Any] | None = None,
     procedural_coverage: Mapping[str, Any] | None = None,
+    url_gym_provenance: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Build the complete, secret-safe snapshots shown by the hosted-run UI."""
     outputs: list[dict[str, Any]] = []
@@ -9934,6 +10005,53 @@ def authoring_stage_outputs(
                 "data": _secret_safe(dict(procedural_coverage)),
             }
         )
+    if isinstance(url_gym_provenance, Mapping):
+        from simulate.constants.url_gym import URL_GYM_PROVENANCE_STAGE_OUTPUT_ID
+
+        if url_gym_provenance.get("kind") == "url_gym_provenance" and isinstance(
+            url_gym_provenance.get("data"), Mapping
+        ):
+            outputs.append(
+                {
+                    "id": str(
+                        url_gym_provenance.get("id")
+                        or URL_GYM_PROVENANCE_STAGE_OUTPUT_ID
+                    ),
+                    "kind": "url_gym_provenance",
+                    "title": str(
+                        url_gym_provenance.get("title") or "URL-to-Gym provenance"
+                    ),
+                    "summary": str(url_gym_provenance.get("summary") or ""),
+                    "data": _secret_safe(dict(url_gym_provenance["data"])),
+                }
+            )
+        else:
+            track = str(url_gym_provenance.get("track") or "unknown")
+            target_url = str(url_gym_provenance.get("target_url") or "")
+            target_host = _hostname_from_url(target_url) or ""
+            raw_origins = url_gym_provenance.get("origins")
+            origins_count = url_gym_provenance.get("origins_count")
+            if origins_count is None:
+                if isinstance(raw_origins, (list, tuple)):
+                    origins_count = len(raw_origins)
+                elif isinstance(raw_origins, int) and not isinstance(raw_origins, bool):
+                    origins_count = raw_origins
+                else:
+                    origins_count = 0
+            summary_parts = [track]
+            if target_host:
+                summary_parts.append(target_host)
+            if origins_count:
+                summary_parts.append(f"{origins_count} origins")
+            outputs.append(
+                {
+                    "id": URL_GYM_PROVENANCE_STAGE_OUTPUT_ID,
+                    "kind": "url_gym_provenance",
+                    "title": "URL-to-Gym provenance",
+                    "summary": " · ".join(summary_parts),
+                    "data": _secret_safe(dict(url_gym_provenance)),
+                }
+            )
     return outputs
 
 
@@ -9975,6 +10093,8 @@ def authoring_stage_outputs_from_archive(
     body: bytes, *, scenario_limit: int | None = None
 ) -> list[dict[str, Any]]:
     """Read only the bounded JSON snapshots from a sealed authoring archive."""
+    from simulate.constants.url_gym import URL_GYM_PROVENANCE_FILENAME
+
     documents: dict[str, Any] = {}
     scenario_documents: list[dict[str, Any]] = []
     wanted = {
@@ -9992,6 +10112,7 @@ def authoring_stage_outputs_from_archive(
         "tool-certification.json",
         "cua-certification.json",
         "procedural-coverage.json",
+        URL_GYM_PROVENANCE_FILENAME,
         "build.json",
     }
     with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
@@ -10008,6 +10129,7 @@ def authoring_stage_outputs_from_archive(
                 "tool-certification.json": {("generic-harness", name), (name,)},
                 "cua-certification.json": {("generic-harness", name), (name,)},
                 "procedural-coverage.json": {("generic-harness", name), (name,)},
+                URL_GYM_PROVENANCE_FILENAME: {("generic-harness", name), (name,)},
                 "build.json": {("artifacts", name), (name,)},
             }
             if (
@@ -10057,6 +10179,7 @@ def authoring_stage_outputs_from_archive(
         build_output=documents.get("build.json"),
         cua_certification=documents.get("cua-certification.json"),
         procedural_coverage=documents.get("procedural-coverage.json"),
+        url_gym_provenance=documents.get(URL_GYM_PROVENANCE_FILENAME),
     )
 
 

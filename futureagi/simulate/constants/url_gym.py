@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from django.db import models
 
+from simulate.constants.remote_browser import (
+    PROVIDER_EGRESS_DOMAINS,
+    RemoteBrowserProvider,
+)
+
 
 class UrlGymMode(models.TextChoices):
     AUTO = "auto", "Auto"
@@ -26,8 +31,18 @@ class CaptureWritePolicy(models.TextChoices):
 MAX_URL_GYM_EXTRA_ORIGINS = 10
 MIN_URL_GYM_MAX_STATES = 5
 MAX_URL_GYM_MAX_STATES = 50
+URL_GYM_DEFAULT_MAX_STATES = MAX_URL_GYM_MAX_STATES
 MAX_URL_GYM_OPENAPI_BYTES = 1_048_576
+URL_GYM_MAX_URL_LENGTH = 2048
 URL_GYM_PROVENANCE_FILENAME = "url-gym-provenance.json"
+URL_GYM_PROVENANCE_STAGE_OUTPUT_ID = "00000000-0000-0000-0000-00000000000d"
+
+# Default cloud browser provider API/WSS domains used when a website build
+# does not explicitly pin a single remote_browser provider block yet.
+URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS: frozenset[str] = (
+    PROVIDER_EGRESS_DOMAINS[RemoteBrowserProvider.STEEL]
+    | PROVIDER_EGRESS_DOMAINS[RemoteBrowserProvider.BROWSERBASE]
+)
 
 __all__ = [
     "CaptureWritePolicy",
@@ -35,7 +50,11 @@ __all__ = [
     "MAX_URL_GYM_MAX_STATES",
     "MAX_URL_GYM_OPENAPI_BYTES",
     "MIN_URL_GYM_MAX_STATES",
+    "URL_GYM_DEFAULT_MAX_STATES",
+    "URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS",
+    "URL_GYM_MAX_URL_LENGTH",
     "URL_GYM_PROVENANCE_FILENAME",
+    "URL_GYM_PROVENANCE_STAGE_OUTPUT_ID",
     "UrlGymMode",
     "UrlGymTrack",
 ]

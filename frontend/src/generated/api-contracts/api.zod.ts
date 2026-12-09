@@ -95789,6 +95789,26 @@ export const simulateApiHarnessJobsCreateBodySourceSubfolderRegExp = new RegExp(
   "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
 );
 
+export const simulateApiHarnessJobsCreateBodySourceWebsiteUrlMax = 2048;
+
+export const simulateApiHarnessJobsCreateBodySourceWebsiteModeDefault = `auto`;
+export const simulateApiHarnessJobsCreateBodySourceWebsiteAuthSecretAliasMax = 255;
+
+export const simulateApiHarnessJobsCreateBodySourceWebsiteOpenapiSpecMax = 1048576;
+
+export const simulateApiHarnessJobsCreateBodySourceWebsiteExtraOriginsItemMax = 255;
+
+export const simulateApiHarnessJobsCreateBodySourceWebsiteExtraOriginsDefault =
+  [];
+export const simulateApiHarnessJobsCreateBodySourceWebsiteExtraOriginsMax = 10;
+
+export const simulateApiHarnessJobsCreateBodySourceWebsiteMaxStatesDefault = 50;
+export const simulateApiHarnessJobsCreateBodySourceWebsiteMaxStatesMin = 5;
+export const simulateApiHarnessJobsCreateBodySourceWebsiteMaxStatesMax = 50;
+
+export const simulateApiHarnessJobsCreateBodySourceWebsiteCaptureWritePolicyDefault = `block`;
+export const simulateApiHarnessJobsCreateBodySourceWebsiteTargetIsTestTenantDefault =
+  false;
 export const simulateApiHarnessJobsCreateBodySourceVisibilityDefault = `public`;
 export const simulateApiHarnessJobsCreateBodySourceEnvironmentValuesMaxOne = 65536;
 
@@ -95929,7 +95949,14 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
   run_id: zod.string().uuid().optional(),
   source: zod
     .object({
-      kind: zod.enum(["github", "archive", "bundle", "remote", "provider"]),
+      kind: zod.enum([
+        "github",
+        "archive",
+        "bundle",
+        "remote",
+        "provider",
+        "website",
+      ]),
       repository: zod
         .string()
         .min(1)
@@ -95963,6 +95990,61 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
       archive_artifact_id: zod.string().uuid().optional(),
       bundle_artifact_id: zod.string().uuid().optional(),
       endpoint: zod.string().url().min(1).optional(),
+      website: zod
+        .object({
+          url: zod
+            .string()
+            .url()
+            .min(1)
+            .max(simulateApiHarnessJobsCreateBodySourceWebsiteUrlMax),
+          mode: zod
+            .enum(["auto", "replay", "hybrid", "clone"])
+            .default(simulateApiHarnessJobsCreateBodySourceWebsiteModeDefault),
+          auth_secret_alias: zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessJobsCreateBodySourceWebsiteAuthSecretAliasMax,
+            )
+            .optional(),
+          openapi_spec: zod
+            .string()
+            .min(1)
+            .max(simulateApiHarnessJobsCreateBodySourceWebsiteOpenapiSpecMax)
+            .optional(),
+          extra_origins: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsCreateBodySourceWebsiteExtraOriginsItemMax,
+                ),
+            )
+            .max(simulateApiHarnessJobsCreateBodySourceWebsiteExtraOriginsMax)
+            .default(
+              simulateApiHarnessJobsCreateBodySourceWebsiteExtraOriginsDefault,
+            ),
+          max_states: zod
+            .number()
+            .min(simulateApiHarnessJobsCreateBodySourceWebsiteMaxStatesMin)
+            .max(simulateApiHarnessJobsCreateBodySourceWebsiteMaxStatesMax)
+            .default(
+              simulateApiHarnessJobsCreateBodySourceWebsiteMaxStatesDefault,
+            ),
+          capture_write_policy: zod
+            .enum(["block", "sandbox_tenant"])
+            .default(
+              simulateApiHarnessJobsCreateBodySourceWebsiteCaptureWritePolicyDefault,
+            ),
+          authorization_attested: zod.boolean(),
+          target_is_test_tenant: zod
+            .boolean()
+            .default(
+              simulateApiHarnessJobsCreateBodySourceWebsiteTargetIsTestTenantDefault,
+            ),
+        })
+        .optional(),
       visibility: zod
         .enum(["public", "private"])
         .default(simulateApiHarnessJobsCreateBodySourceVisibilityDefault),
@@ -96249,6 +96331,26 @@ export const simulateApiHarnessJobsPreflightBodySourceSubfolderRegExp =
     "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
   );
 
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteUrlMax = 2048;
+
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteModeDefault = `auto`;
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteAuthSecretAliasMax = 255;
+
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteOpenapiSpecMax = 1048576;
+
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteExtraOriginsItemMax = 255;
+
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteExtraOriginsDefault =
+  [];
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteExtraOriginsMax = 10;
+
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteMaxStatesDefault = 50;
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteMaxStatesMin = 5;
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteMaxStatesMax = 50;
+
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteCaptureWritePolicyDefault = `block`;
+export const simulateApiHarnessJobsPreflightBodySourceWebsiteTargetIsTestTenantDefault =
+  false;
 export const simulateApiHarnessJobsPreflightBodySourceVisibilityDefault = `public`;
 export const simulateApiHarnessJobsPreflightBodySourceEnvironmentValuesMaxOne = 65536;
 
@@ -96389,7 +96491,14 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
   run_id: zod.string().uuid().optional(),
   source: zod
     .object({
-      kind: zod.enum(["github", "archive", "bundle", "remote", "provider"]),
+      kind: zod.enum([
+        "github",
+        "archive",
+        "bundle",
+        "remote",
+        "provider",
+        "website",
+      ]),
       repository: zod
         .string()
         .min(1)
@@ -96423,6 +96532,65 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
       archive_artifact_id: zod.string().uuid().optional(),
       bundle_artifact_id: zod.string().uuid().optional(),
       endpoint: zod.string().url().min(1).optional(),
+      website: zod
+        .object({
+          url: zod
+            .string()
+            .url()
+            .min(1)
+            .max(simulateApiHarnessJobsPreflightBodySourceWebsiteUrlMax),
+          mode: zod
+            .enum(["auto", "replay", "hybrid", "clone"])
+            .default(
+              simulateApiHarnessJobsPreflightBodySourceWebsiteModeDefault,
+            ),
+          auth_secret_alias: zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessJobsPreflightBodySourceWebsiteAuthSecretAliasMax,
+            )
+            .optional(),
+          openapi_spec: zod
+            .string()
+            .min(1)
+            .max(simulateApiHarnessJobsPreflightBodySourceWebsiteOpenapiSpecMax)
+            .optional(),
+          extra_origins: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessJobsPreflightBodySourceWebsiteExtraOriginsItemMax,
+                ),
+            )
+            .max(
+              simulateApiHarnessJobsPreflightBodySourceWebsiteExtraOriginsMax,
+            )
+            .default(
+              simulateApiHarnessJobsPreflightBodySourceWebsiteExtraOriginsDefault,
+            ),
+          max_states: zod
+            .number()
+            .min(simulateApiHarnessJobsPreflightBodySourceWebsiteMaxStatesMin)
+            .max(simulateApiHarnessJobsPreflightBodySourceWebsiteMaxStatesMax)
+            .default(
+              simulateApiHarnessJobsPreflightBodySourceWebsiteMaxStatesDefault,
+            ),
+          capture_write_policy: zod
+            .enum(["block", "sandbox_tenant"])
+            .default(
+              simulateApiHarnessJobsPreflightBodySourceWebsiteCaptureWritePolicyDefault,
+            ),
+          authorization_attested: zod.boolean(),
+          target_is_test_tenant: zod
+            .boolean()
+            .default(
+              simulateApiHarnessJobsPreflightBodySourceWebsiteTargetIsTestTenantDefault,
+            ),
+        })
+        .optional(),
       visibility: zod
         .enum(["public", "private"])
         .default(simulateApiHarnessJobsPreflightBodySourceVisibilityDefault),
