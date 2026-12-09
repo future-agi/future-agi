@@ -405,8 +405,8 @@ class TestKpiEvalRows:
     """Tests for the KPI evaluation rows (kpi_eval_rows)."""
 
     def test_pass_fail_aggregation(self, eval_call_executions, test_execution):
-        """A config-less verdict key averages Passed=100, Failed=0. It has no
-        template, so it is listed as a score row."""
+        """A config-less verdict key averages Passed=100, Failed=0. Its stored
+        type names the Pass/Fail family."""
         calls, metric_id_1, metric_id_2 = eval_call_executions
 
         rows = _rows(test_execution)
@@ -415,7 +415,7 @@ class TestKpiEvalRows:
         assert len(pass_fail_rows) == 1
         pf = pass_fail_rows[0]
         # metric_name and family
-        assert (pf[1], pf[2]) == ("Quality Check", "score")
+        assert (pf[1], pf[2]) == ("Quality Check", "Pass/Fail")
         # avg_value: (100 + 0) / 2 = 50.0
         assert float(pf[3]) == 50.0
 
@@ -424,22 +424,22 @@ class TestKpiEvalRows:
         [
             (
                 ((" pass_fail ", "Passed"), ("\tPASS/FAIL\n", "Failed")),
-                ("score", 50, None, 0),
+                [("Pass/Fail", 50, None, 0)],
             ),
-            (((" PERCENTAGE ", 0.25), ("SCORE", 0.75)), ("score", 50, None, 0)),
+            (((" PERCENTAGE ", 0.25), ("SCORE", 0.75)), [("score", 50, None, 0)]),
             (
                 ((" deterministic ", "yes"), ("CHOICES", "yes")),
-                ("score", 100, None, 0),
+                # "yes" is graded as a pass, so the choices key lists its
+                # average beside its label.
+                [("choices", 100, None, 0), ("choices", None, "yes", 2)],
             ),
         ],
     )
     def test_output_type_aliases_aggregate_together(
         self, test_execution, scenario, outputs, expected
     ):
-        """A key with no live config is graded by the config-less rule whatever
-        its stored type is spelled, so the spellings share one row. It has no
-        template, so it is a score row unless a measured cell is typed
-        "choices"."""
+        """A key with no live config reads its stored type trimmed and in any
+        case, through one alias table, so the spellings share one family."""
         metric_id = str(uuid.uuid4())
         for output_type, output in outputs:
             CallExecution.objects.create(
@@ -455,7 +455,9 @@ class TestKpiEvalRows:
                 },
             )
 
-        assert _rows(test_execution) == [(metric_id, "Quality", *expected)]
+        assert _rows(test_execution) == [
+            (metric_id, "Quality", *row) for row in expected
+        ]
 
     def test_score_aggregation(self, eval_call_executions, test_execution):
         """Test score metric averages (value * 100)."""
@@ -827,7 +829,8 @@ class TestKpiEvalRows:
     def test_fully_errored_pass_fail_emits_zero_row(self, test_execution, scenario):
         """A config-less verdict key where every entry errored still shows up
         as a scalar row with NULL avg, so the handler renders a 0% bar instead
-        of dropping the metric. It has no template, so it is a score row."""
+        of dropping the metric. No measured cell names a type, so it is a score
+        row."""
         metric_id = str(uuid.uuid4())
 
         for i in range(2):

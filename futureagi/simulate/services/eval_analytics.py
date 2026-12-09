@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import structlog
 from django.core.exceptions import EmptyResultSet
 from django.db import connections
 from django.db.models import (
@@ -44,9 +45,22 @@ from simulate.utils.eval_summary import (
     derive_kpi_output_type,
 )
 
+logger = structlog.get_logger(__name__)
+
 PASS_FAIL = "Pass/Fail"
 SCORE = "score"
 CHOICES = "choices"
+# The family each stored output_type spelling names, read trimmed and in any
+# case. Only a key with no live config reads it; a live config's family comes
+# from its template.
+_OUTPUT_TYPES = {
+    "pass/fail": PASS_FAIL,
+    "pass_fail": PASS_FAIL,
+    "score": SCORE,
+    "percentage": SCORE,
+    "choices": CHOICES,
+    "deterministic": CHOICES,
+}
 # A KPI average is a mean times 100, so it never needs more than 3 whole digits.
 KPI_DECIMAL = DecimalField(max_digits=12, decimal_places=6)
 
@@ -71,6 +85,13 @@ def summary_family(template: Any) -> str:
     if output == "choices":
         return CHOICES
     return SCORE
+
+
+def _normalize_output_type(value: Any) -> str | None:
+    """The family a stored ``output_type`` names, or None when it names none."""
+    if not isinstance(value, str):
+        return None
+    return _OUTPUT_TYPES.get(value.strip().lower())
 
 
 def _label_text(value: Any) -> str | None:
@@ -118,6 +139,9 @@ class BindingFigures:
     ``present`` is reported only; it is never a denominator or a weight.
     ``graded`` counts the cells with a score, ``mean`` is their unrounded
     average and ``kpi_mean`` is that average times 100, rounded to 1 in SQL.
+    For a binding with no live config, ``stored_families`` counts its measured
+    cells by the family their stored ``output_type`` names, and
+    ``unknown_types`` counts its cells whose stored ``output_type`` names none.
     """
 
     present: int = 0
@@ -129,7 +153,8 @@ class BindingFigures:
     kpi_mean: float | None = None
     not_applicable: int = 0
     inconclusive: int = 0
-    choices_typed: int = 0
+    stored_families: Counter[str] = field(default_factory=Counter)
+    unknown_types: int = 0
     scores: list[float] = field(default_factory=list)
     labelled: int = 0
     label_cells: Counter[str] = field(default_factory=Counter)
@@ -159,13 +184,16 @@ def binding_figures(
     *,
     scores: bool = False,
     labels: bool = False,
+    stored_types: bool = False,
 ) -> list[BindingFigures]:
     """Each binding's figures over ``calls``, in one aggregate read.
 
     With ``scores`` the graded cells' scores are read once, for percentiles.
     With ``labels`` the outputs of measured cells are read once and passed
     through ``selected_labels``: ``label_cells`` counts the cells holding a
-    label at least once, ``label_selections`` counts every occurrence.
+    label at least once, ``label_selections`` counts every occurrence. With
+    ``stored_types`` the stored ``output_type`` of each binding with no live
+    config is read in the same pass and named through ``_OUTPUT_TYPES``.
     """
     from simulate.services.run_results_v3_queries import cell_expressions
 
@@ -201,20 +229,19 @@ def binding_figures(
             "id",
             filter=measured_q & Q(Exact(output_text, Value(INCONCLUSIVE_OUTPUT))),
         )
-        aggregates[prefix + "choices_typed"] = Count(
-            "id",
-            filter=measured_q
-            & Q(Exact(_cell_text(eval_id, "output_type"), Value(CHOICES))),
-        )
+        typed = stored_types and config is None
         if scores:
             reads[prefix + "score"] = score
-        if labels:
+        if labels or typed:
             reads[prefix + "measured"] = ExpressionWrapper(
                 measured_q, output_field=BooleanField()
             )
+        if labels:
             reads[prefix + "output"] = KeyTransform(
                 "output", KeyTransform(eval_id, F("eval_outputs"))
             )
+        if typed:
+            reads[prefix + "output_type"] = _cell_text(eval_id, "output_type")
 
     values = calls.aggregate(**aggregates)
     for index, figure in enumerate(figures):
@@ -228,7 +255,6 @@ def binding_figures(
         figure.kpi_mean = values[prefix + "kpi_mean"]
         figure.not_applicable = values[prefix + "not_applicable"] or 0
         figure.inconclusive = values[prefix + "inconclusive"] or 0
-        figure.choices_typed = values[prefix + "choices_typed"] or 0
 
     if not reads:
         return figures
@@ -240,7 +266,16 @@ def binding_figures(
             prefix = f"binding_{index}_"
             if scores and read[prefix + "score"] is not None:
                 figure.scores.append(read[prefix + "score"])
-            if not labels or not read[prefix + "measured"]:
+            measured = read.get(prefix + "measured")
+            # Absent or null: the cell stores no type, so nothing is named.
+            stored = read.get(prefix + "output_type")
+            if stored is not None:
+                family = _normalize_output_type(stored)
+                if family is None:
+                    figure.unknown_types += 1
+                elif measured:
+                    figure.stored_families[family] += 1
+            if not labels or not measured:
                 continue
             selection = selected_labels(read[prefix + "output"])
             if selection:
@@ -322,6 +357,20 @@ def admitted_bindings(calls: QuerySet, live_evals: Mapping[str, Any]) -> list[Bi
     return bindings
 
 
+def _config_less_family(figure: BindingFigures) -> str:
+    """The family of a key with no live config.
+
+    Such a key has no template, so the stored types of its measured cells,
+    named through ``_OUTPUT_TYPES``, are the only types it declares: choices
+    when one names choices, else Pass/Fail when one names Pass/Fail, else score.
+    """
+    if figure.stored_families[CHOICES]:
+        return CHOICES
+    if figure.stored_families[PASS_FAIL]:
+        return PASS_FAIL
+    return SCORE
+
+
 def kpi_eval_rows(execution: Any, calls: QuerySet) -> list[tuple[Any, ...]]:
     """The KPI evaluation rows both KPI views parse, one binding at a time.
 
@@ -330,19 +379,33 @@ def kpi_eval_rows(execution: Any, calls: QuerySet) -> list[tuple[Any, ...]]:
     binding has an average row when a cell is graded and one row per label
     counting every selection, or one empty row when it has neither, so its
     chart stays listed.
+
+    Only calls of the execution's own organization and workspace are read,
+    whatever ``calls`` holds. Which of those count, soft-deleted calls
+    included, is the caller's choice of manager.
     """
+    run_test = execution.run_test
+    calls = calls.filter(
+        test_execution__run_test__organization_id=run_test.organization_id,
+        test_execution__run_test__workspace_id=run_test.workspace_id,
+    )
     live_evals = live_eval_specs(execution.run_test_id)
     bindings = admitted_bindings(calls, live_evals)
-    figures = binding_figures(calls, bindings, labels=True)
+    figures = binding_figures(calls, bindings, labels=True, stored_types=True)
     rows: list[tuple[Any, ...]] = []
     for (key, config, _spec), figure in zip(bindings, figures, strict=True):
         name = binding_name(key, config, calls)
         if config is not None:
             family = summary_family(config.eval_template)
         else:
-            # A config-less key has no template: the stored type of its
-            # measured cells is the only type it declares.
-            family = CHOICES if figure.choices_typed else SCORE
+            family = _config_less_family(figure)
+            if figure.unknown_types:
+                # A stored type the table does not name decides nothing.
+                logger.warning(
+                    "unknown_eval_output_type",
+                    eval_key=key,
+                    unknown_cells=figure.unknown_types,
+                )
         if family != CHOICES:
             rows.append((key, name, family, figure.kpi_mean, None, 0))
             continue

@@ -18,10 +18,12 @@ from structlog.testing import capture_logs
 
 from accounts.models import OrgApiKey
 from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import CallExecution, Scenarios, SimulateEvalConfig, TestExecution
 from simulate.models.run_test import RunTest
 from simulate.serializers.response.run_test_evals import EvalSummaryResponseSerializer
+from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.run_results_v3_queries import build_run_analytics
 from simulate.services.run_results_v3_scan import _EvalScore
 from simulate.services.run_results_v3_scoring import (
@@ -261,8 +263,8 @@ def test_every_stored_shape_grades_like_run_results(
                 assert key not in kpis and key not in sdk, key
             else:
                 assert kpis[key] is None, key
-                # SDK eval_averages reports an unmeasured scalar as 0.
-                assert sdk[key] == 0, key
+                # SDK eval_averages reports an unmeasured scalar as None.
+                assert sdk[key] is None, key
             assert key not in aggregate, key
         else:
             for value in (kpis[key], sdk[key], aggregate[key]):
@@ -278,7 +280,7 @@ def test_every_stored_shape_grades_like_run_results(
             continue
         mean = oracle[key]["average_score"]
         if mean is None:
-            assert kpis[field] is None and sdk[field] == 0, field
+            assert kpis[field] is None and sdk[field] is None, field
             assert field not in aggregate, field
         else:
             for value in (kpis[field], sdk[field], aggregate[field]):
@@ -331,7 +333,7 @@ def test_raw_verdict_follows_threshold_validity(
         assert binding["output"] == {}
         assert template["total_avg"] is None
         assert kpis[key] is None
-        assert sdk[key] == 0
+        assert sdk[key] is None
         assert key not in aggregate
         assert aggregate["total_calls"] == 2
         assert SYSTEM_METRICS <= set(aggregate)
@@ -922,6 +924,62 @@ def test_kpi_response_reads_one_population(
     assert (total, average) == (1, 100.0)
 
 
+@pytest.mark.django_db
+def test_soft_deleted_and_other_workspace_calls_count_as_in_run_results(
+    auth_client, sdk_client, run, organization, user
+):
+    execution, scenario = run
+    config = _config(
+        execution,
+        organization,
+        "Gate",
+        output_type_normalized="pass_fail",
+        pass_threshold=0.5,
+    )
+    eval_id = str(config.id)
+    _passed, _failed, removed = _calls(
+        execution,
+        scenario,
+        {eval_id: _cell("Passed", "Pass/Fail")},
+        {eval_id: _cell("Failed", "Pass/Fail")},
+        {eval_id: _cell("Failed", "Pass/Fail")},
+    )
+    CallExecution.all_objects.filter(pk=removed.pk).update(deleted=True)
+    # A run in another workspace of the same organization stores verdicts
+    # under the same key.
+    other_workspace = Workspace.no_workspace_objects.create(
+        name="Other parity workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    other_run_test = RunTest.no_workspace_objects.create(
+        name="Other run", organization=organization, workspace=other_workspace
+    )
+    other = TestExecution.no_workspace_objects.create(
+        run_test=other_run_test, status=TestExecution.ExecutionStatus.COMPLETED
+    )
+    passed = {eval_id: _cell("Passed", "Pass/Fail")}
+    _calls(other, scenario, passed, passed, passed)
+
+    figures = _run_results(execution)[eval_id]
+    # Run results read neither the soft-deleted call nor the other run's calls.
+    # Counting the soft-deleted call would give 33.3, the other run's calls
+    # 80.0, and both 66.7.
+    assert (figures["passed"], figures["failed"]) == (1, 1)
+    mean = figures["average_score"]
+    _assert_percent(_kpis(auth_client, execution)["avg_gate"], mean, 1, "kpi")
+    sdk = _sdk(sdk_client, execution)["eval_averages"]
+    _assert_percent(sdk["avg_gate"], mean, 1, "sdk")
+    # Handed the calls of both runs, the KPI rows still read only this run's
+    # organization and workspace.
+    both_runs = CallExecution.objects.filter(test_execution__in=[execution, other])
+    rows = kpi_eval_rows(execution, both_runs)
+    assert [row[:3] for row in rows] == [(eval_id, "Gate", "Pass/Fail")]
+    _assert_percent(float(rows[0][3]), mean, 1, "rows")
+
+
 # --- T16 -------------------------------------------------------------------
 
 
@@ -964,9 +1022,9 @@ def test_config_less_keys_take_family_from_measured_cells_and_one_name(
     _assert_percent(kpis["avg_new_name"], _scan_mean(execution, "renamed-key"), 1, "b")
     assert "avg_old_name" not in kpis and "avg_old_name" not in sdk
     assert "avg_old_name" not in aggregate
-    # (c) Both keys are listed as score family.
+    # (c) Both keys are listed, each with one scalar row.
     assert kpis["avg_metric_typed-x"] is None
-    assert sdk["avg_metric_typed-x"] == 0
+    assert sdk["avg_metric_typed-x"] is None
     assert "avg_metric_typed-x" not in aggregate
     assert SYSTEM_METRICS <= set(aggregate)
     assert _scan_mean(execution, "typed-pass") == 1.0
