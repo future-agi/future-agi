@@ -1,6 +1,7 @@
 """Public address shared by MCP discovery, transport and client setup."""
 
 import os
+from urllib.parse import urlsplit
 
 from django.conf import settings
 
@@ -21,3 +22,17 @@ def mcp_public_url() -> str:
         return override.rstrip("/")
     url: str = getattr(settings, "MCP_SERVER_HOST", None) or sdk_api_url()
     return url
+
+
+def absolute_mcp_public_url() -> str | None:
+    """The MCP public URL when it is an absolute ``http(s)://host`` address.
+
+    OAuth discovery and its challenge need one. A relative or empty address,
+    such as ``/api`` when the UI and the API share one origin, leaves MCP OAuth
+    unconfigured; it is never filled in from a request.
+    """
+    url = mcp_public_url()
+    parts = urlsplit(url)
+    if parts.scheme in {"http", "https"} and parts.hostname:
+        return url
+    return None

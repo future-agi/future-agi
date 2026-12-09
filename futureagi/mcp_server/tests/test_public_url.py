@@ -123,6 +123,53 @@ async def test_oauth_routes_unavailable_for_non_loopback_http(settings, monkeypa
             assert response.json()["error"] == "temporarily_unavailable"
 
 
+@pytest.mark.parametrize(
+    "api_public_url, oauth_status, challenge",
+    [
+        ("/api", 503, "Bearer"),
+        ("", 503, "Bearer"),
+        (
+            "https://api.example.test",
+            200,
+            'Bearer resource_metadata="https://api.example.test'
+            '/.well-known/oauth-protected-resource/mcp"',
+        ),
+    ],
+    ids=["single-origin", "blank", "absolute"],
+)
+async def test_oauth_needs_an_absolute_public_url(
+    settings, monkeypatch, api_public_url, oauth_status, challenge
+):
+    """A relative or empty public URL leaves MCP OAuth unconfigured (503, and a
+    challenge with no resource metadata); an absolute one still serves."""
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = api_public_url
+    settings.MCP_SERVER_HOST = None
+    monkeypatch.delenv("MCP_SERVER_BASE_URL", raising=False)
+    for cached in ("_oauth_app", "_streamable_app", "_session_manager"):
+        monkeypatch.setattr(mcp_app, cached, None)
+    assert mcp_public_url() == api_public_url
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=mcp_app.get_mcp_oauth_app()),
+        base_url="http://localhost",
+    ) as oauth:
+        for path in (
+            "/.well-known/oauth-protected-resource/mcp",
+            "/.well-known/oauth-authorization-server",
+        ):
+            response = await oauth.get(path)
+            assert response.status_code == oauth_status, path
+            if oauth_status == 503:
+                assert response.json()["error"] == "temporarily_unavailable"
+
+    mcp_app.get_mcp_streamable_app()
+    async with mcp_app._session_manager.run():
+        unauthenticated = await _post_initialize(None, {"Host": "localhost"})
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.headers["WWW-Authenticate"] == challenge
+
+
 async def test_transport_allows_only_configured_public_host_and_origin(
     settings, monkeypatch, user, workspace
 ):

@@ -32,7 +32,7 @@ from mcp_server.api_executor import (
     executor,
 )
 from mcp_server.generated_registry import registry
-from mcp_server.public_url import mcp_public_url
+from mcp_server.public_url import absolute_mcp_public_url, mcp_public_url
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -533,8 +533,27 @@ def get_mcp_oauth_app():
         from mcp_server.constants import TOOL_GROUPS
         from mcp_server.oauth_provider import FutureAGIOAuthProvider
 
-        base_url = mcp_public_url()
-        issuer_url = AnyHttpUrl(base_url)
+        base_url = absolute_mcp_public_url()
+        issuer_url: AnyHttpUrl | None = None
+        if base_url is not None:
+            try:
+                issuer_url = AnyHttpUrl(base_url)
+            except ValueError:
+                issuer_url = None
+        if issuer_url is None:
+            logger.warning(
+                "MCP OAuth sign-in is unavailable: the MCP public URL "
+                "(MCP_SERVER_BASE_URL, else MCP_SERVER_HOST, else the API's "
+                "public URL) is not an absolute http(s) address."
+            )
+            _oauth_app = JSONResponse(
+                {
+                    "error": "temporarily_unavailable",
+                    "error_description": "MCP OAuth requires an absolute public URL.",
+                },
+                status_code=503,
+            )
+            return _oauth_app
         if issuer_url.scheme == "http" and issuer_url.host not in {
             "localhost",
             "127.0.0.1",
@@ -649,9 +668,13 @@ async def _mcp_streamable_with_auth(scope, receive, send):
 
     method = scope.get("method", "GET")
 
-    # Build WWW-Authenticate header for 401 responses (RFC 9728)
-    resource_metadata = f"{mcp_public_url()}/.well-known/oauth-protected-resource/mcp"
-    www_auth = f'Bearer resource_metadata="{resource_metadata}"'
+    # Build WWW-Authenticate header for 401 responses (RFC 9728). Without an
+    # absolute public URL there is no resource metadata to point clients at.
+    www_auth = "Bearer"
+    public_url = absolute_mcp_public_url()
+    if public_url:
+        resource_metadata = f"{public_url}/.well-known/oauth-protected-resource/mcp"
+        www_auth = f'Bearer resource_metadata="{resource_metadata}"'
 
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
     context = None
