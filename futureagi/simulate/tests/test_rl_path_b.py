@@ -2185,3 +2185,71 @@ def test_policy_model_persists_forwards_and_exposes_declared_model(
     gateway.launch(run, endpoint_base_url="https://platform.example.com")
     job_doc = json.loads(client.sandbox.fs.uploads["/work/job.json"])
     assert job_doc["metadata"]["policy_endpoint"]["model"] == "Qwen/Qwen2.5-3B-Instruct"
+
+
+def test_hosted_agent_evaluation_accepts_policy_without_unpack_error(
+    trainer, chat_agent, started, settings
+):
+    """hosted_agent blind evaluation unpacks rl_runs._policy's 4-tuple and returns 202."""
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+
+    response = trainer.post(
+        f"{BASE}/evaluations",
+        json.dumps(
+            {
+                "env_name": ENV,
+                "checkpoint_id": "ckpt-path-b",
+                "mode": "hosted_agent",
+                "policy": {
+                    "base_url": POLICY["base_url"],
+                    "api_key": POLICY["api_key"],
+                },
+                "trials": 1,
+            }
+        ),
+        content_type="application/json",
+    )
+
+    assert response.status_code == 202, response.content
+    assert response.json()["mode"] == "hosted_agent"
+
+
+def test_live_e2b_source_chat_lock_starts_run_with_certify_enabled_and_world_ir(
+    settings, storage, user, workspace, started
+):
+    """_create_source_chat_lock certifies cleanly and ships generic-harness/world-ir.json."""
+    from simulate.services.harness_environment import environment_name
+    from simulate.services.harness_versioning import archives, assembly
+    from simulate.tests.test_rl_path_b_live_e2b import _create_source_chat_lock
+
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+
+    lock, _uploaded = _create_source_chat_lock(user, workspace)
+    client = _Client()
+    key = _key(workspace.organization, workspace, user, "rl_trainer")
+    client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+
+    resp = client.post(
+        f"{BASE}/runs",
+        json.dumps(
+            {
+                "env_name": environment_name(lock.environment),
+                "policy": POLICY,
+                "trials": 1,
+            }
+        ),
+        content_type="application/json",
+    )
+    assert resp.status_code == 201, resp.content
+
+    run = HostedHarnessJob.no_workspace_objects.get(id=resp.json()["run_id"])
+    assert run.payload["source"]["kind"] == "archive"
+    assert run.payload["source"]["archive_artifact_id"]
+    assembled = assembly.prepare_launch(run)
+    assert assembled is not None and assembled.outcome == "hit"
+    run.refresh_from_db()
+    archive_key = run.payload["metadata"]["authoring_object_key"]
+    tree = archives.read_archive(archives.get_archive(archive_key))
+    assert "generic-harness/world-ir.json" in tree
+    assert "world.sqlite" in tree

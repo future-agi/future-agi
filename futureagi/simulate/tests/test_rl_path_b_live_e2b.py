@@ -8,12 +8,15 @@ mock/forwarding OpenAI trainer endpoint.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -21,6 +24,7 @@ import urllib.request
 import uuid
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -28,6 +32,8 @@ from django.core.servers.basehttp import ThreadedWSGIServer
 from django.db import connection
 
 from simulate.models import (
+    HarnessAgentVersionRuntime,
+    HarnessAssembledBundle,
     HarnessLockedVersion,
     HostedHarnessAttempt,
     HostedHarnessJob,
@@ -37,7 +43,7 @@ from simulate.models import (
 from simulate.models.harness_versioning import HashKind
 from simulate.services import rl_runs
 from simulate.services.harness_environment import environment_name
-from simulate.services.harness_versioning import archives
+from simulate.services.harness_versioning import archives, assembly
 from simulate.services.harness_versioning.backfill import backfill_environment
 from simulate.services.harness_versioning.locked_versions import lock_version
 from simulate.services.hosted_harness_gateway import (
@@ -47,7 +53,8 @@ from simulate.services.hosted_harness_gateway import (
     store_source_archive,
 )
 from simulate.tests.harness_validation import prove_pair
-from simulate.tests.test_harness_amend_archive import _run_environment
+from simulate.tests.test_harness_amend_archive import NAMES, _run_environment
+from simulate.tests.test_harness_readiness import _built
 from simulate.tests.test_harness_versioning_backfill import (
     _agent_version,
     _definition,
@@ -420,15 +427,110 @@ def path_b_runner(monkeypatch):
     return cancel_events, threads
 
 
+_LIVE_CONTRACT: dict[str, Any] = {
+    "agent": "support",
+    "modality": "text",
+    "tools": [],
+    "data_store": {"kind": "sqlite"},
+}
+_LIVE_CHECKS: dict[str, str] = {
+    "static": "passed",
+    "processes": "passed",
+    "chat_ingress": "passed",
+    "schema_and_seed": "passed",
+    "tool_contract": "0/0",
+    "action_behavior": "0/0",
+    "reset_equivalence": "passed",
+    "world_isolation": "passed",
+}
+
+
+def _source_model_json(source_digest: str) -> str:
+    raw: dict[str, Any] = {
+        "schema_version": "futureagi.source-model.v2",
+        "source_digest": source_digest,
+        "engine": "sqlite",
+        "engine_version": None,
+        "tables": [],
+        "processes": [],
+        "interfaces": [],
+        "actions": [],
+        "configuration_names": [],
+        "migrations": [],
+        "seeds": [],
+        "evidence": [],
+        "unsupported": [],
+    }
+    encoded = json.dumps(raw, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    raw["fingerprint"] = "sha256:" + hashlib.sha256(encoded).hexdigest()
+    return json.dumps(raw, indent=2) + "\n"
+
+
+def _world_ir_json(source_model_fingerprint: str) -> str:
+    raw: dict[str, Any] = {
+        "schema_version": "futureagi.world-ir.v1",
+        "source_model_fingerprint": source_model_fingerprint,
+        "tables": [],
+    }
+    encoded = json.dumps(
+        raw,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    raw["fingerprint"] = "sha256:" + hashlib.sha256(encoded).hexdigest()
+    return json.dumps(raw, indent=2) + "\n"
+
+
+def _empty_world_sqlite() -> bytes:
+    with tempfile.NamedTemporaryFile(suffix=".sqlite") as handle:
+        with sqlite3.connect(handle.name) as db:
+            db.execute("PRAGMA user_version = 1")
+            db.execute("create table orders(id int);")
+        return Path(handle.name).read_bytes()
+
+
+def _live_authoring(names: list[str], source_digest: str) -> bytes:
+    source_model = _source_model_json(source_digest)
+    source_model_fingerprint = json.loads(source_model)["fingerprint"]
+    extra = {
+        "world.sqlite": _empty_world_sqlite(),
+        "generic-harness/source-model.json": source_model,
+        "generic-harness/world-ir.json": _world_ir_json(source_model_fingerprint),
+        "environment-bundle/certificate.json": json.dumps({"checks": _LIVE_CHECKS}),
+    }
+    return _authoring(names=names, contract=_LIVE_CONTRACT, **extra)
+
+
 def _create_source_chat_lock(user, workspace) -> tuple[HarnessLockedVersion, list[str]]:
+    stored = store_source_archive(
+        workspace.organization,
+        [io.BytesIO(_AGENT_PY.encode())],
+        ["agent.py"],
+        "path-b-live",
+    )
+    source_digest = "sha256:" + hashlib.sha256(_AGENT_PY.encode()).hexdigest()
+
     environment = _run_environment(user, workspace, "path-b-live")
     environment.refresh_from_db()
-    body = _authoring()
+    payload = dict(environment.payload)
+    payload["source"] = {"kind": "archive", "archive_artifact_id": stored["source_id"]}
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    environment.payload = payload
+    environment.stage_outputs = [
+        *(environment.stage_outputs or []),
+        {"kind": "contract", "data": {"modality": "text"}},
+    ]
+    environment.save(update_fields=["payload", "stage_outputs", "updated_at"])
+
+    body = _live_authoring(list(NAMES[:2]), source_digest)
     authoring_key = environment.payload["metadata"]["authoring_object_key"]
     archives.put_archive(authoring_key, body)
     _with_metadata(environment, authoring_revision=authoring_content_digest(body))
+
     definition = _definition(user, workspace)
-    _agent_version(definition)
+    agent_version = _agent_version(definition)
     RunTest.objects.filter(id=environment.run_test_id).update(
         agent_definition=definition, agent_version=None
     )
@@ -439,7 +541,7 @@ def _create_source_chat_lock(user, workspace) -> tuple[HarnessLockedVersion, lis
     suite = _suite(environment, _scenarios(20))
     archives.put_archive(
         suite.archive_object_key,
-        _authoring(names=[f"s{i}" for i in range(20)]),
+        _live_authoring([f"s{i}" for i in range(20)], source_digest),
     )
     lock_version(
         environment,
@@ -451,26 +553,51 @@ def _create_source_chat_lock(user, workspace) -> tuple[HarnessLockedVersion, lis
     for version in (lock.environment_version, lock.suite_version):
         version.hash_kind = HashKind.TREE_V1
         version.save(update_fields=["hash_kind"])
+
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=agent_version.id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    _built(environment, checks=_LIVE_CHECKS, actions=[], contract=_LIVE_CONTRACT)
+
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+        agent_version_id=agent_version.id
+    )
+    bundle_key = (
+        f"harness-bundles/{environment.organization_id}/{environment.id}/"
+        f"{uuid.uuid4().hex}.tar.gz"
+    )
+    archives.put_archive(
+        bundle_key,
+        archives.pack_archive(
+            {
+                assembly.SEALED_MANIFEST: json.dumps({"files": []}).encode(),
+                assembly.CERTIFICATE: json.dumps({"checks": _LIVE_CHECKS}).encode(),
+            }
+        ),
+    )
+    HarnessAssembledBundle._base_manager.update_or_create(
+        job_id=environment.id,
+        assembly_key=assembly.bundle_key(
+            runtime, lock.environment_version, lock.suite_version
+        ),
+        defaults={
+            "organization_id": environment.organization_id,
+            "agent_version_id": agent_version.id,
+            "environment_version_id": lock.environment_version_id,
+            "suite_version_id": lock.suite_version_id,
+            "state": HarnessAssembledBundle.State.READY,
+            "object_key": bundle_key,
+            "certificate": {"checks": _LIVE_CHECKS},
+            "warnings": [],
+            "error": None,
+        },
+    )
     prove_pair(environment, lock.environment_version, lock.suite_version)
 
-    stored = store_source_archive(
-        workspace.organization,
-        [io.BytesIO(_AGENT_PY.encode())],
-        ["agent.py"],
-        "path-b-live",
-    )
-    payload = dict(environment.payload)
-    payload["source"] = {"kind": "archive", "archive_artifact_id": stored["source_id"]}
-    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
-    environment.payload = payload
-    environment.stage_outputs = [
-        *(environment.stage_outputs or []),
-        {"kind": "contract", "data": {"modality": "text"}},
-    ]
-    environment.save(update_fields=["payload", "stage_outputs", "updated_at"])
     uploaded_keys = [
         authoring_key,
         suite.archive_object_key,
+        bundle_key,
         _source_object_key(workspace.organization_id, stored["source_id"]),
     ]
     return lock, uploaded_keys
