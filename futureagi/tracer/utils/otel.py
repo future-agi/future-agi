@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import uuid
 from datetime import datetime
@@ -22,6 +23,8 @@ from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_mapping import require_mapping_paths
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.model_price_key import claude_price_key
 from tfc.utils.storage import upload_audio_to_s3, upload_image_to_s3, upload_video_to_s3
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import ObservationSpan, UserIdType
@@ -32,6 +35,7 @@ from tracer.services.simulation_project import (
     ReservedProjectNameError,
     agent_id_in_simulation_project_name,
 )
+from tracer.utils.content_attributes import content_attribute
 from tracer.utils.helper import (
     get_default_project_version_config,
     get_default_trace_config,
@@ -43,6 +47,7 @@ from tracer.utils.normalization import (
 )
 from tracer.utils.normalization.details import store_details
 from tracer.utils.semantic_conventions import (
+    AttributeAliases,
     AttributeRegistry,
     detect_semconv,
     get_attribute,
@@ -629,6 +634,17 @@ class FiLLMProviderValues(Enum):
     VERTEXAI = "vertexai"
 
 
+def _finite_json_float(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError("JSON number is not finite")
+    return number
+
+
+def _reject_json_constant(text: str):
+    raise ValueError(f"JSON constant {text} is not finite")
+
+
 class AttributeDecoder:
     @staticmethod
     def get_nested_value(attributes: dict[str, Any], key: str) -> Any:
@@ -715,11 +731,17 @@ class AttributeDecoder:
             # Handle strings that might be JSON
             if isinstance(data, str):
                 try:
-                    parsed = json.loads(data)
+                    # A number that is not finite ("1e309", "NaN") cannot be
+                    # stored in a JSON column: such a string stays a string.
+                    parsed = json.loads(
+                        data,
+                        parse_float=_finite_json_float,
+                        parse_constant=_reject_json_constant,
+                    )
                     return AttributeDecoder.parse_nested_json(
                         parsed
                     )  # Recursively parse the result
-                except json.JSONDecodeError:
+                except ValueError:
                     return data  # Return original string if not valid JSON
 
             # Return other types as-is
@@ -772,6 +794,38 @@ def get_user_id_type(user_id_type: str | None) -> str | None:
             return UserIdType.UUID.value
         case _:
             return UserIdType.CUSTOM.value
+
+
+def is_no_session(value: Any) -> bool:
+    """Return True when a ``session.id`` value means "no session".
+
+    Every writer that turns ``session.id`` into a session (session row,
+    grouping key, deterministic session id, trace session column) shares this
+    rule, and the collector applies the same one (``normalization.NoSession``):
+    an absent value, the empty string, the number 0 (int or float, including
+    -0.0), ``False``, empty bytes and a list or mapping (which cannot name a
+    session) are no session. Every other value is a session, including the
+    strings ``"0"`` and ``"false"``. The rule applies to newly ingested spans
+    only; stored rows are not regrouped.
+    """
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value == ""
+    if isinstance(value, (bool, int, float)):
+        return value == 0
+    if isinstance(value, (bytes, bytearray)):
+        return len(value) == 0
+    if isinstance(value, (list, tuple, dict)):
+        logger.warning("session_id_not_scalar", value_type=type(value).__name__)
+        return True
+    return False
+
+
+def session_name_from_attributes(attributes: dict[str, Any]) -> Any:
+    """Return the span's ``session.id`` value, or None when it has no session."""
+    value = attributes.get(SpanAttributes.SESSION_ID)
+    return None if is_no_session(value) else value
 
 
 class ResourceLimitError(Exception):
@@ -853,34 +907,15 @@ def convert_otel_span_to_observation_span(
         trace_id = otel_span.get("trace_id")
         span_id = otel_span.get("span_id")
         latency = otel_span.get("latency")
-        session_name = attributes.get(SpanAttributes.SESSION_ID)
+        session_name = session_name_from_attributes(attributes)
 
         attributes[SpanAttributes.RESPONSE] = decoder.parse_json_string(
             attributes.get("fi.llm.output")
             or attributes.get(SpanAttributes.OUTPUT_VALUE, "")
         )
 
-        # Process input value
-        input_val = attributes.get("fi.llm.input", None) or attributes.get(
-            SpanAttributes.INPUT_VALUE, None
-        )
-        if input_val in [None, "", "[]", []]:
-            if attributes.get(SpanAttributes.RAW_INPUT) is not None:
-                input_val = attributes.get(SpanAttributes.RAW_INPUT, None)
-        if input_val in [None, "", "[]", []]:
-            input_val = attributes.get("gen_ai.input.messages")
-        input_val = decoder.parse_nested_json(input_val) if input_val else None
-
-        # Process output value
-        output_val = attributes.get("fi.llm.output", None) or attributes.get(
-            SpanAttributes.OUTPUT_VALUE, None
-        )
-        if output_val in [None, "", "[]", []]:
-            if attributes.get(SpanAttributes.RAW_OUTPUT) is not None:
-                output_val = attributes.get(SpanAttributes.RAW_OUTPUT, None)
-        if output_val in [None, "", "[]", []]:
-            output_val = attributes.get("gen_ai.output.messages")
-        output_val = decoder.parse_nested_json(output_val) if output_val else None
+        input_val = content_attribute(attributes, "input", decoder.parse_nested_json)
+        output_val = content_attribute(attributes, "output", decoder.parse_nested_json)
 
         end_user = None
         if attributes.get(SpanAttributes.USER_ID):
@@ -924,6 +959,7 @@ def convert_otel_span_to_observation_span(
             model=model,
             organization_id=organization_id,
             project_type=project.trace_type,
+            workspace=getattr(project, "workspace", None),
         )
         user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
             "llm.cost.prompt"
@@ -948,6 +984,7 @@ def convert_otel_span_to_observation_span(
                 model=model,
                 organization_id=organization_id,
                 project_type=project.trace_type,
+                workspace=getattr(project, "workspace", None),
             )
 
         # Use AttributeRegistry for provider (supports multiple conventions)
@@ -1003,6 +1040,10 @@ def convert_otel_span_to_observation_span(
             "span_attributes": parsed_attributes,
             "eval_attributes": parsed_attributes,  # Deprecated: same as span_attributes
             "eval_status": StatusType.NOT_STARTED.value,
+            # A reported amount (zero included) or an estimate. With no price
+            # this is 0, as in the batch writer, and a qualified span's
+            # fi.cost.kind reads "unknown".
+            "cost": cost,
             "resource_attributes": resource_attributes,
             "semconv_source": semconv_source,
         }
@@ -1595,29 +1636,8 @@ def _convert_single_span(
         attachment_binding.stage(otel_span, project, organization_id, timezone.now())
 
     # Process Input/Output
-    input_val = attributes.get("fi.llm.input") or attributes.get(
-        SpanAttributes.INPUT_VALUE
-    )
-    if (
-        input_val in [None, "", "[]", []]
-        and attributes.get(SpanAttributes.RAW_INPUT) is not None
-    ):
-        input_val = attributes.get(SpanAttributes.RAW_INPUT)
-    if input_val in [None, "", "[]", []]:
-        input_val = attributes.get("gen_ai.input.messages")
-    input_val = DECODER.parse_nested_json(input_val) if input_val else None
-
-    output_val = attributes.get("fi.llm.output") or attributes.get(
-        SpanAttributes.OUTPUT_VALUE
-    )
-    if (
-        output_val in [None, "", "[]", []]
-        and attributes.get(SpanAttributes.RAW_OUTPUT) is not None
-    ):
-        output_val = attributes.get(SpanAttributes.RAW_OUTPUT)
-    if output_val in [None, "", "[]", []]:
-        output_val = attributes.get("gen_ai.output.messages")
-    output_val = DECODER.parse_nested_json(output_val) if output_val else None
+    input_val = content_attribute(attributes, "input", DECODER.parse_nested_json)
+    output_val = content_attribute(attributes, "output", DECODER.parse_nested_json)
 
     # Prepare End User data
     end_user = None
@@ -1666,6 +1686,7 @@ def _convert_single_span(
         model=model,
         organization_id=organization_id,
         project_type=project.trace_type,
+        workspace=getattr(project, "workspace", None),
     )
     user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
         "llm.cost.prompt"
@@ -1690,6 +1711,7 @@ def _convert_single_span(
             model=model,
             organization_id=organization_id,
             project_type=project.trace_type,
+            workspace=getattr(project, "workspace", None),
         )
 
     # Use AttributeRegistry for provider (supports multiple conventions)
@@ -1758,7 +1780,7 @@ def _convert_single_span(
         "project": project,
         "project_version": project_version,
         "eval_tags": project_version.eval_tags if project_version else [],
-        "session_name": attributes.get(SpanAttributes.SESSION_ID),
+        "session_name": session_name_from_attributes(attributes),
         "project_type": project_type if project_type else "experiment",
     }
 
@@ -1814,6 +1836,78 @@ def bulk_convert_otel_spans_to_observation_spans(
         ) from e
 
 
+def _finite_float(value) -> float | None:
+    # A bool is not an amount: float(True) would read as a $1.00 charge.
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+# The cost a sender charged, in USD (OpenRouter Broadcast). Read only when no
+# gen_ai.cost.* / llm.cost.* key holds a usable amount, as in the collector.
+_SENDER_COST_TOTAL_KEYS = ("gen_ai.usage.total_cost",)
+_SENDER_COST_INPUT_KEYS = ("gen_ai.usage.input_cost",)
+_SENDER_COST_OUTPUT_KEYS = ("gen_ai.usage.output_cost",)
+
+# Separately billed cache/reasoning units: a qualified span that reports any
+# of them without a billed amount has an unknown price (see
+# calculate_cost_with_availability), so adapters must keep them on the span.
+DETAILED_USAGE_KEYS = (
+    "gen_ai.usage.cache_read_tokens",
+    "gen_ai.usage.cache_write_tokens",
+    "gen_ai.usage.cache_read.input_tokens",
+    "gen_ai.usage.cache_write.input_tokens",
+    "gen_ai.usage.output_tokens.reasoning",
+    "gen_ai.usage.reasoning.output_tokens",
+)
+
+
+def _alias_values(attributes: dict, key: str):
+    """The flat value of key, then its nested-dict value."""
+    if key in attributes:
+        yield attributes[key]
+    current: Any = attributes
+    for part in key.split("."):
+        if not isinstance(current, dict):
+            return
+        current = current.get(part)
+        if current is None:
+            return
+    yield current
+
+
+def _first_finite_cost(attributes: dict, keys) -> float | None:
+    """The first finite, nonnegative charge. Within one alias an unusable flat
+    value does not hide a usable nested one."""
+    for key in keys:
+        for value in _alias_values(attributes, key):
+            number = _finite_float(value)
+            if number is not None and number >= 0:
+                return number
+    return None
+
+
+def _reported_cost(
+    attributes: dict, total_keys, input_keys, output_keys
+) -> float | None:
+    """Prefer a usable total, then the finite sum of usable components.
+    None when no key of the set holds a usable amount; an explicit 0 is kept.
+    """
+    total = _first_finite_cost(attributes, total_keys)
+    if total is not None:
+        return total
+    cost_in = _first_finite_cost(attributes, input_keys)
+    cost_out = _first_finite_cost(attributes, output_keys)
+    if cost_in is None and cost_out is None:
+        return None
+    summed = (cost_in or 0.0) + (cost_out or 0.0)
+    return summed if math.isfinite(summed) else None
+
+
 def calculate_cost(
     attributes: dict,
     prompt_tokens: int | None,
@@ -1822,71 +1916,171 @@ def calculate_cost(
     organization_id: str | None = None,
     *,
     project_type: str = "",
+    workspace: Workspace | None = None,
 ):
     """
     Calculates cost for a span. Checks user-provided cost attributes first
     (gen_ai.cost.total, gen_ai.cost.input, gen_ai.cost.output and their
     OpenInference equivalents), then falls back to token-based calculation.
     """
+    return calculate_cost_with_availability(
+        attributes,
+        prompt_tokens,
+        completion_tokens,
+        model,
+        organization_id,
+        project_type=project_type,
+        workspace=workspace,
+    )[0]
+
+
+def calculate_cost_with_availability(
+    attributes: dict,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    model: str | None,
+    organization_id: str | None = None,
+    *,
+    project_type: str = "",
+    workspace: Workspace | None = None,
+) -> tuple[float, bool]:
+    """calculate_cost, plus whether a price is known: a reported amount (an
+    explicit zero included) or a finite token estimate at a configured rate.
+    The zero returned when no price is available is not a price. For a
+    qualified span fi.cost.kind names the source of the amount returned,
+    whatever label the span arrived with.
+
+    ``workspace`` is the span's own project workspace, as stored: only a custom
+    rate visible from it applies.
+    """
     if attributes.get("fi.usage.contribution") == "none":
         attributes["fi.cost.kind"] = "unknown"
-        return 0
+        return 0, False
 
     # Producer qualification enables cost provenance, not immutable admission.
     track_cost = bool(attributes.get("fi.normalization.profile"))
 
-    # Check user-provided cost attributes (uses AttributeRegistry aliasing
-    # to support gen_ai.cost.* and llm.cost.* conventions automatically)
-    user_cost_total = get_attribute(attributes, "cost_total")
-    user_cost_input = get_attribute(attributes, "cost_input")
-    user_cost_output = get_attribute(attributes, "cost_output")
-
-    if user_cost_total is not None:
-        try:
-            value = float(user_cost_total)
+    # A user-provided gen_ai.cost.* / llm.cost.* amount wins, then a sender's
+    # billed gen_ai.usage.*_cost. Malformed, non-finite, negative or boolean
+    # values, and component sums that overflow, count as absent.
+    for keys in (
+        (
+            AttributeAliases.COST_TOTAL,
+            AttributeAliases.COST_INPUT,
+            AttributeAliases.COST_OUTPUT,
+        ),
+        (
+            _SENDER_COST_TOTAL_KEYS,
+            _SENDER_COST_INPUT_KEYS,
+            _SENDER_COST_OUTPUT_KEYS,
+        ),
+    ):
+        reported = _reported_cost(attributes, *keys)
+        if reported is not None:
             if track_cost:
-                attributes.setdefault("fi.cost.kind", "provider_reported")
-            return value
-        except (ValueError, TypeError):
-            return 0
-
-    if user_cost_input is not None or user_cost_output is not None:
-        try:
-            value = float(user_cost_input or 0) + float(user_cost_output or 0)
-            if track_cost:
-                attributes.setdefault("fi.cost.kind", "provider_reported")
-            return value
-        except (ValueError, TypeError):
-            return 0
+                attributes["fi.cost.kind"] = "provider_reported"
+            return reported, True
 
     # Cache/reasoning units may have different billing rates. A two-count
     # fallback is not a valid estimate for a qualified producer that reports
     # these units without a billed USD amount. Keep usage, but mark coverage
     # unknown rather than writing a manufactured monetary total.
-    detailed_usage = (
-        "gen_ai.usage.cache_read_tokens",
-        "gen_ai.usage.cache_write_tokens",
-        "gen_ai.usage.cache_read.input_tokens",
-        "gen_ai.usage.cache_write.input_tokens",
-        "gen_ai.usage.output_tokens.reasoning",
-        "gen_ai.usage.reasoning.output_tokens",
-    )
-    if track_cost and any(key in attributes for key in detailed_usage):
+    if track_cost and any(key in attributes for key in DETAILED_USAGE_KEYS):
         attributes["fi.cost.kind"] = "unknown"
-        return 0
+        return 0, False
 
-    # Legacy tables cannot distinguish a missing price from a free model.
-    # Never promote that ambiguous zero into a verified provider charge.
     value = calculate_cost_from_tokens(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
         model=model,
         organization_id=organization_id,
         project_type=project_type,
+        workspace=workspace,
+        unavailable=None,
     )
+    # A finite rate can still overflow (a huge rate times many tokens): an
+    # estimate that is not a finite amount is no price.
+    if value is not None and not math.isfinite(value):
+        value = None
     if track_cost:
-        attributes.setdefault("fi.cost.kind", "estimated" if value else "unknown")
-    return value
+        attributes["fi.cost.kind"] = "estimated" if value is not None else "unknown"
+    return (0, False) if value is None else (value, True)
+
+
+def _in_organization(workspace, organization_id) -> bool:
+    try:
+        expected = uuid.UUID(str(organization_id))
+        return uuid.UUID(str(workspace.organization_id)) == expected
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
+    """The organization's rate for ``model`` as visible from ``workspace``.
+
+    The query and both hit and miss cache entries use the workspace's
+    visibility scope, so one workspace's rate or miss never prices another
+    workspace's span. Without a workspace in the organization nothing is read.
+    A cache failure is a miss and never stops pricing.
+    """
+    if organization_id is None or workspace is None:
+        return None
+    if not _in_organization(workspace, organization_id):
+        return None
+    cache_key = f"custom_model_pricing:v2:{organization_id}:{workspace.pk}:{model}"
+    custom_pricing: dict | None
+    try:
+        custom_pricing = cache.get(cache_key)
+    except Exception as e:  # noqa: BLE001 - a cache outage never stops pricing
+        logger.warning("custom_model_pricing_cache_read_failed", error=str(e))
+        custom_pricing = None
+    if custom_pricing is None:
+        try:
+            # Read only the two rates: building the model would decrypt its
+            # saved credentials, which pricing never needs.
+            rates = (
+                CustomAIModel.no_workspace_objects.filter(
+                    workspace_scope_q(CustomAIModel, workspace),
+                    organization_id=organization_id,
+                    user_model_id=model,
+                )
+                .values("input_token_cost", "output_token_cost")
+                .get()
+            )
+            custom_pricing = {
+                "input_cost": float(rates["input_token_cost"] or 0),
+                "output_cost": float(rates["output_token_cost"] or 0),
+            }
+        except CustomAIModel.DoesNotExist:
+            custom_pricing = {"not_found": True}
+        try:
+            cache.set(cache_key, custom_pricing, 86400)  # 24 hours
+        except Exception as e:  # noqa: BLE001 - a cache outage never stops pricing
+            logger.warning("custom_model_pricing_cache_write_failed", error=str(e))
+    if custom_pricing.get("not_found"):
+        return None
+    return custom_pricing
+
+
+def _catalogue_key(model: str) -> str | None:
+    """The exact catalogue key, else the name with its Claude version dashed."""
+    if model_cost.get(model):
+        return model
+    price_key = claude_price_key(model)
+    if price_key != model and model_cost.get(price_key):
+        return price_key
+    return None
+
+
+def _provider_prefixed_key(model: str) -> str | None:
+    """The bare Claude key of a "provider/model" name, if it is that provider's."""
+    if "claude-" not in model:
+        return None
+    provider, _, bare = claude_price_key(model).partition("/")
+    entry = model_cost.get(bare) if provider and bare else None
+    if isinstance(entry, dict) and entry.get("litellm_provider") == provider:
+        return bare
+    return None
 
 
 def calculate_cost_from_tokens(
@@ -1896,80 +2090,38 @@ def calculate_cost_from_tokens(
     organization_id: str | None = None,
     *,
     project_type: str = "",
+    workspace: Workspace | None = None,
+    unavailable: float | None = 0.0,
 ):
     """
     Calculates the cost of a model call based on the number of prompt and completion tokens.
+
+    ``workspace`` is the span's project workspace: only a custom rate visible
+    from it applies. Returns ``unavailable`` when usage or pricing is missing.
     """
     prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else 0
     completion_tokens = int(completion_tokens) if completion_tokens is not None else 0
-    cost = 0
-    if model and (prompt_tokens > 0 or completion_tokens > 0):
-        model_cost_obj = model_cost.get(model)
-        if model_cost_obj:
-            prompt_tokens_cost_usd_dollar, completion_tokens_cost_usd_dollar = (
-                cost_per_token(
-                    model=model,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                )
-            )
-            cost = prompt_tokens_cost_usd_dollar + completion_tokens_cost_usd_dollar
-        else:
-            if organization_id is not None:
-                cache_key = f"custom_model_pricing:{organization_id}:{model}"
-                custom_pricing = cache.get(cache_key)
-                if custom_pricing is None:
-                    try:
-                        custom_model = CustomAIModel.objects.get(
-                            organization_id=organization_id, user_model_id=model
-                        )
-                        input_cost = (
-                            custom_model.input_token_cost
-                            if custom_model.input_token_cost is not None
-                            else 0.0
-                        )
-                        output_cost = (
-                            custom_model.output_token_cost
-                            if custom_model.output_token_cost is not None
-                            else 0.0
-                        )
+    if not model or (prompt_tokens <= 0 and completion_tokens <= 0):
+        return unavailable
 
-                        # Ensure costs are floats for consistent calculations
-                        if not isinstance(input_cost, float):
-                            input_cost = float(input_cost)
+    custom_pricing = _custom_model_pricing(organization_id, workspace, model)
+    if custom_pricing is not None:
+        # The UI quotes prices per million. Preserve legacy units outside Observe
+        # only for names the catalogue does not price.
+        catalogued = isinstance(model, str) and _catalogue_key(model) is not None
+        unit = 1_000_000 if project_type == "observe" or catalogued else 1_000
+        return prompt_tokens * (custom_pricing["input_cost"] / unit) + (
+            completion_tokens * (custom_pricing["output_cost"] / unit)
+        )
 
-                        if not isinstance(output_cost, float):
-                            output_cost = float(output_cost)
-
-                        custom_pricing = {
-                            "input_cost": input_cost,
-                            "output_cost": output_cost,
-                        }
-                        cache.set(cache_key, custom_pricing, 86400)  # 24 hours
-                    except CustomAIModel.DoesNotExist:
-                        logger.warning(
-                            f"Custom model pricing not found for org_id={organization_id}, model={model}"
-                        )
-                        cache.set(cache_key, {"not_found": True}, 86400)  # 24 hours
-                        cost = 0
-                        return cost
-
-                if custom_pricing.get("not_found"):
-                    cost = 0
-                else:
-                    # input_cost/output_cost are entered in the UI as price per
-                    # million tokens ("Input/Output Token Cost Per Million
-                    # Tokens"). Keep the existing unit outside Observe.
-                    unit = 1_000_000 if project_type == "observe" else 1_000
-                    prompt_tokens_cost_usd_dollar = prompt_tokens * (
-                        custom_pricing["input_cost"] / unit
-                    )
-                    completion_tokens_cost_usd_dollar = completion_tokens * (
-                        custom_pricing["output_cost"] / unit
-                    )
-                    cost = (
-                        prompt_tokens_cost_usd_dollar
-                        + completion_tokens_cost_usd_dollar
-                    )
-
-    return cost
+    if not isinstance(model, str):
+        return unavailable
+    price_key = _catalogue_key(model) or _provider_prefixed_key(model)
+    if price_key is None:
+        return unavailable
+    input_cost, output_cost = cost_per_token(
+        model=price_key,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+    )
+    return input_cost + output_cost

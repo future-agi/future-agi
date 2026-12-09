@@ -107,7 +107,7 @@ class TestEvalLoaderChHydration:
         trace = Trace.objects.create(project=project, name="t")
         span = _ch_only_span(project, trace)
         with pytest.raises(ObservationSpan.DoesNotExist):
-            get_observation_span(span.id)
+            get_observation_span(span.id, project_id=str(project.id))
 
     def test_ch_span_read_without_project_refuses_before_reading(self, project):
         # A span id is not unique across tenants: the CH path refuses an

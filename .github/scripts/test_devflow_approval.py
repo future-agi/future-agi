@@ -182,6 +182,36 @@ class DecideTests(unittest.TestCase):
                 case.pr[key] = value
                 self.check(case, "skip", reason)
 
+    def test_a_batch_train_rollup_is_skipped_and_its_approval_kept(self):
+        # The approver App's approval of a rollup (devflow_train.py
+        # approve-rollup) carries no devflow verdict: a wait here would
+        # withdraw it. Only the train App's authorship marks a rollup.
+        case = Case()
+        case.reviews.append({**review(), "id": 9, "user": {"login": APPROVER}, "state": "APPROVED", "body": "ok"})
+        case.pr["user"] = {"login": "futureagi-devflow-train[bot]", "type": "Bot"}
+        case.pr["head"]["ref"] = "chore/devflow-train-20261207-1-2-3"
+        case.pr["labels"].append({"name": "devflow:rollup"})
+        out = self.check(case, "skip", "rollup")
+        self.assertEqual(out["withdraw"], [])
+
+    def test_a_writer_cannot_dress_a_pull_request_as_a_rollup(self):
+        # The label and the branch prefix are any writer's to set: with them,
+        # needs-human must still withdraw the approver App's approval.
+        for user in (
+            {"login": "author", "type": "User"},
+            {"login": "futureagi-devflow-train", "type": "User"},  # a person renamed to it
+            {"login": "futureagi-devflow-train[bot]", "type": "User"},
+            {"login": "other-app[bot]", "type": "Bot"},
+        ):
+            with self.subTest(user=user):
+                case = Case()
+                case.reviews.append({**review(), "id": 9, "user": {"login": APPROVER}, "state": "APPROVED", "body": "ok"})
+                case.pr["user"] = user
+                case.pr["head"]["ref"] = "chore/devflow-train-20261207-1-2-3"
+                case.pr["labels"] += [{"name": "devflow:rollup"}, {"name": "needs-human"}]
+                out = self.check(case, "wait", "needs-human")
+                self.assertEqual(out["withdraw"], [9])
+
     def test_draft_retarget_needs_human_and_hold_wait(self):
         for change, reason in [
             (lambda pr: pr.update(draft=True), "draft"),
@@ -657,7 +687,15 @@ class WorkflowTests(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             if "DEVFLOW_APPROVER_PRIVATE_KEY" in path.read_text():
                 with self.subTest(path=path.name):
-                    self.assertIn(path.name, {"admin-pr-approval.yml", "devflow-approval-sweep.yml", "reviewer-assigner.yml"})
+                    self.assertIn(
+                        path.name,
+                        {"admin-pr-approval.yml", "devflow-approval-sweep.yml", "reviewer-assigner.yml", "devflow-train.yml"},
+                    )
+        # The batch train reads it only in its approve job: a dispatch on dev.
+        train = (WORKFLOWS / "devflow-train.yml").read_text()
+        before, approve = train.split("\n  approve:\n", 1)
+        self.assertNotIn("DEVFLOW_APPROVER_PRIVATE_KEY", before)
+        self.assertIn("github.ref == 'refs/heads/dev'", approve.split("runs-on:", 1)[0])
 
     def test_3a_the_default_mode_approves_admins_only(self):
         admin, devflow = job(APPROVAL, "admin"), job(APPROVAL, "devflow")

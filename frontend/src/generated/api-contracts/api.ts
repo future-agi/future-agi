@@ -278,28 +278,6 @@ import type {
   AskLaunchResponseApi,
   AskListResponseApi,
   AssignItemsApi,
-  AttachmentBootstrapRequestApi,
-  AttachmentBootstrapResponseApi,
-  AttachmentCompleteRequestApi,
-  AttachmentEmptyRequestApi,
-  AttachmentErrorApi,
-  AttachmentImportRequestApi,
-  AttachmentImportResponseApi,
-  AttachmentImportStatusResponseApi,
-  AttachmentLinkRequestApi,
-  AttachmentOccurrenceApi,
-  AttachmentOccurrencePageApi,
-  AttachmentProviderRegistrationRequestApi,
-  AttachmentProviderRegistrationResponseApi,
-  AttachmentRecordingManifestApi,
-  AttachmentRecordingPreviewApi,
-  AttachmentResolveRequestApi,
-  AttachmentResolveResponseApi,
-  AttachmentSourceEnvelopeRequestApi,
-  AttachmentSourceEnvelopeResponseApi,
-  AttachmentStatusResponseApi,
-  AttachmentUploadRequestApi,
-  AttachmentUploadResponseApi,
   AutoReloadSettingsRequestApi,
   AutoReloadSettingsResponseApi,
   AutoReloadUpdateResponseApi,
@@ -471,7 +449,6 @@ import type {
   DeepAnalysisApiResponseApi,
   DeepAnalysisBodyApi,
   DeepAnalysisDispatchApiResponseApi,
-  DeleteAttachmentOccurrenceParams,
   DeleteEvalConfigResponseApi,
   DeleteEvalTemplateApi,
   DeleteUserApi,
@@ -666,6 +643,7 @@ import type {
   GatewayMCPGuardrailsUpdateRequestApi,
   GatewayMCPServerRemoveRequestApi,
   GatewayMCPServerUpdateRequestApi,
+  GatewayMCPServerUpdateResponseApi,
   GatewayMCPStatusResponseApi,
   GatewayMCPToolTestRequestApi,
   GatewayMCPToolTestResponseApi,
@@ -733,6 +711,11 @@ import type {
   HarnessCapabilityRecheckResponseApi,
   HarnessCapabilitySelectionApi,
   HarnessCapabilitySelectionReportApi,
+  HarnessCatalogueAddLinkRequestApi,
+  HarnessCatalogueAddLinkResponseApi,
+  HarnessCatalogueInterestRequestApi,
+  HarnessCatalogueInterestResponseApi,
+  HarnessCatalogueListResponseApi,
   HarnessCertifiedPairingPageApi,
   HarnessChooseSplitApi,
   HarnessCompareRunsApi,
@@ -785,6 +768,11 @@ import type {
   HarnessHistoryResponseApi,
   HarnessHostedAgentRequestApi,
   HarnessHostedAgentResponseApi,
+  HarnessImageWorldInspectRequestApi,
+  HarnessImageWorldListResponseApi,
+  HarnessImageWorldPublishRequestApi,
+  HarnessImageWorldResponseApi,
+  HarnessImageWorldReviewRequestApi,
   HarnessIngressRequestApi,
   HarnessIngressResponseApi,
   HarnessJobActionApi,
@@ -936,6 +924,7 @@ import type {
   InviteCreateResponseApi,
   InviteResendApi,
   IssuedLicenseResponseApi,
+  JudgeAgreementResponseApi,
   KnowledgeBaseApi,
   KnowledgeBaseCreateApi,
   KnowledgeBaseEmbeddingModelsResponseApi,
@@ -962,7 +951,6 @@ import type {
   LicenseActionRequestApi,
   LicenseGrantApi,
   LinearTeamsResponseApi,
-  ListAttachmentOccurrencesParams,
   LiteLLMModelVoicesResponseApi,
   LitellmApi,
   LiveKitCallConfigResponseApi,
@@ -1071,6 +1059,7 @@ import type {
   ModelHubEvalGroupsList200,
   ModelHubEvalGroupsListParams,
   ModelHubEvalGroupsReadParams,
+  ModelHubEvalTemplatesJudgeAgreementListParams,
   ModelHubEvalTemplatesUsageListParams,
   ModelHubExperimentDetailList200,
   ModelHubExperimentDetailListParams,
@@ -1150,6 +1139,7 @@ import type {
   ModelHubSkillsContextsConsumersListParams,
   ModelHubSkillsContextsCredentialsListParams,
   ModelHubSkillsContextsDraftCheckpointsListParams,
+  ModelHubSkillsContextsDraftDeleteParams,
   ModelHubSkillsContextsDraftFilesListParams,
   ModelHubSkillsContextsListParams,
   ModelHubSkillsContextsResolveListParams,
@@ -1350,8 +1340,6 @@ import type {
   QuickAnalysisApi,
   QuickAnalysisResponseApi,
   RBACMessageResponseApi,
-  ReadAttachmentRecordingPreviewParams,
-  ReadRecordingManifestParams,
   RecordTraceNotificationsRequestApi,
   RecordTraceNotificationsResponseApi,
   RecoveryCodesRegenerateApi,
@@ -1369,6 +1357,8 @@ import type {
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
   ReviewItemRequestApi,
+  RlEvaluationApi,
+  RlEvaluationRequestApi,
   RlRunApi,
   RlRunEpisodesApi,
   RlRunRequestApi,
@@ -1411,6 +1401,7 @@ import type {
   SDKEvalTemplateResponseApi,
   SDKEvaluationDenialResponseApi,
   SDKEvaluationFailedResponseApi,
+  SDKEvaluationServerErrorResponseApi,
   SDKGetEvalsResponseApi,
   SDKSimulationAnalyticsResponseApi,
   SDKSimulationMetricsResponseApi,
@@ -1561,6 +1552,7 @@ import type {
   SimulateApiHarnessJobsScenariosParams,
   SimulateApiHarnessJobsSecretFileUploadBody,
   SimulateApiHarnessJobsSourceUploadBody,
+  SimulateApiHarnessReleasesCatalogueParams,
   SimulateApiLivekitWebhookCreateBody,
   SimulateApiPersonasFieldOptions200,
   SimulateApiPersonasFieldOptionsParams,
@@ -2054,6 +2046,7 @@ import type {
   TracerUserAlertsListParams,
   TracerUserAlertsMetricOptionsParams,
   TracerUsersListParams,
+  TracerWhyEventsListParams,
   TracesTabApiResponseApi,
   TrendsTabApiResponseApi,
   TrialRoutesResponseApi,
@@ -2154,6 +2147,11 @@ import type {
   WebAuthnCredentialApi,
   WebhookIngestResponseApi,
   WebhookLogsRequestApi,
+  WhyChangePointsRequestApi,
+  WhyChangePointsResponseApi,
+  WhyEventsResponseApi,
+  WhySeriesRequestApi,
+  WhySeriesResponseApi,
   WorkspaceConfigPlansListParams,
   WorkspaceConfigStateResponseApi,
   WorkspaceCreateRequestApi,
@@ -9764,9 +9762,14 @@ export type agentPlaygroundGraphsFromTraceCreateResponse500 = {
   status: 500;
 };
 
+export type agentPlaygroundGraphsFromTraceCreateResponse503 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 503;
+};
+
 export type agentPlaygroundGraphsFromTraceCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 404 | 500 | 503>;
 };
 
 export type agentPlaygroundGraphsFromTraceCreateResponseSuccess =
@@ -9777,6 +9780,7 @@ export type agentPlaygroundGraphsFromTraceCreateResponseError = (
   | agentPlaygroundGraphsFromTraceCreateResponse400
   | agentPlaygroundGraphsFromTraceCreateResponse404
   | agentPlaygroundGraphsFromTraceCreateResponse500
+  | agentPlaygroundGraphsFromTraceCreateResponse503
   | agentPlaygroundGraphsFromTraceCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -14716,8 +14720,7 @@ export const getAgentccGatewaysTestMcpToolUrl = (id: string) => {
 };
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * Org-saved servers have no runtime connection for tool testing yet.
  */
 export const agentccGatewaysTestMcpTool = async (
   id: string,
@@ -15004,7 +15007,7 @@ export const agentccGatewaysUpdateMcpGuardrails = async (
 };
 
 export type agentccGatewaysUpdateMcpServerResponse200 = {
-  data: GatewayMutationResponseApi;
+  data: GatewayMCPServerUpdateResponseApi;
   status: 200;
 };
 
@@ -17004,7 +17007,7 @@ export const getAgentccRequestLogsMetadataValuesUrl = () => {
 };
 
 /**
- * Application, service and custom tag values seen in recent requests.
+ * Provider, model, application, service and custom tags seen in recent requests.
  */
 export const agentccRequestLogsMetadataValues = async (
   options?: RequestInit,
@@ -19335,7 +19338,9 @@ export const getApiDeploymentInfoListUrl = () => {
 };
 
 /**
- * Public deployment mode and host update status capability for the frontend.
+ * Public deployment mode, host update status capability and, off Future AGI
+Cloud, the URLs SDKs send API calls and spans to (``sdk_urls``): the first
+run screen shows them before anyone has signed in.
  */
 export const apiDeploymentInfoList = async (
   options?: RequestInit,
@@ -21677,6 +21682,69 @@ export const healthList = async (
   options?: RequestInit,
 ): Promise<healthListResponse> => {
   return apiMutator<healthListResponse>(getHealthListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type healthAuthListResponse200 = {
+  data: HealthCheckResponseApi;
+  status: 200;
+};
+
+export type healthAuthListResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type healthAuthListResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type healthAuthListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 500 | 503>;
+};
+
+export type healthAuthListResponseSuccess = healthAuthListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type healthAuthListResponseError = (
+  | healthAuthListResponse500
+  | healthAuthListResponse503
+  | healthAuthListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type healthAuthListResponse =
+  | healthAuthListResponseSuccess
+  | healthAuthListResponseError;
+
+export const getHealthAuthListUrl = () => {
+  return `/health/auth/`;
+};
+
+/**
+ * The request passes through the same middleware and the same default
+authentication classes as the sign-up POST. It checks that the cache
+returns this request's freshly written marker, that the database answers
+and is neither a standby in recovery nor read-only, and that token
+encryption works. No credentials, no reCAPTCHA, no user lookup and no
+database writes.
+
+Returns 200 with the ``auth-stack-ok`` marker when every probe passes,
+and 503 with a fixed body when any fails. Which probe failed is logged,
+never returned. The path does not end in ``login/``, ``token/`` or
+``signup/``, so the sign-in IP limits never count or block it.
+ * @summary ``GET /health/auth/``: whether sign-in and sign-up can work, for uptime
+checks.
+ */
+export const healthAuthList = async (
+  options?: RequestInit,
+): Promise<healthAuthListResponse> => {
+  return apiMutator<healthAuthListResponse>(getHealthAuthListUrl(), {
     ...options,
     method: "GET",
   });
@@ -40511,6 +40579,104 @@ export const modelHubEvalTemplatesGroundTruthUploadCreate = async (
   );
 };
 
+export type modelHubEvalTemplatesJudgeAgreementListResponse200 = {
+  data: JudgeAgreementResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponseSuccess =
+  modelHubEvalTemplatesJudgeAgreementListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesJudgeAgreementListResponseError = (
+  | modelHubEvalTemplatesJudgeAgreementListResponse400
+  | modelHubEvalTemplatesJudgeAgreementListResponse403
+  | modelHubEvalTemplatesJudgeAgreementListResponse404
+  | modelHubEvalTemplatesJudgeAgreementListResponse409
+  | modelHubEvalTemplatesJudgeAgreementListResponse500
+  | modelHubEvalTemplatesJudgeAgreementListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesJudgeAgreementListResponse =
+  | modelHubEvalTemplatesJudgeAgreementListResponseSuccess
+  | modelHubEvalTemplatesJudgeAgreementListResponseError;
+
+export const getModelHubEvalTemplatesJudgeAgreementListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesJudgeAgreementListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/judge-agreement/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/judge-agreement/`;
+};
+
+/**
+ * Read-only agreement between judge results (dataset/experiment eval cells)
+and human feedback. Only rows people chose to review are compared, so this
+is not overall judge accuracy. The headline uses "pre" pairs: the judge
+result was written at or before the feedback.
+ * @summary GET /model-hub/eval-templates/<id>/judge-agreement/
+ */
+export const modelHubEvalTemplatesJudgeAgreementList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesJudgeAgreementListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesJudgeAgreementListResponse> => {
+  return apiMutator<modelHubEvalTemplatesJudgeAgreementListResponse>(
+    getModelHubEvalTemplatesJudgeAgreementListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubEvalTemplatesUpdateUpdateResponse200 = {
   data: EvalTemplateUpdateResponseApi;
   status: 200;
@@ -40571,6 +40737,7 @@ export const getModelHubEvalTemplatesUpdateUpdateUrl = (templateId: string) => {
 
 /**
  * Update an eval template. Only user-owned templates can be updated.
+Composite evaluators return 400 and must use PATCH /model-hub/eval-templates/<id>/composite/.
  * @summary PUT /model-hub/eval-templates/<id>/update/
  */
 export const modelHubEvalTemplatesUpdateUpdate = async (
@@ -60100,22 +60267,42 @@ export type modelHubSkillsContextsDraftDeleteResponse =
   | modelHubSkillsContextsDraftDeleteResponseSuccess
   | modelHubSkillsContextsDraftDeleteResponseError;
 
-export const getModelHubSkillsContextsDraftDeleteUrl = (contextId: string) => {
-  return `/model-hub/skills/contexts/${contextId}/draft/`;
+export const getModelHubSkillsContextsDraftDeleteUrl = (
+  contextId: string,
+  params: ModelHubSkillsContextsDraftDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/skills/contexts/${contextId}/draft/?${stringifiedParams}`
+    : `/model-hub/skills/contexts/${contextId}/draft/`;
 };
 
 export const modelHubSkillsContextsDraftDelete = async (
   contextId: string,
-  skillsContextRevisionApi: SkillsContextRevisionApi,
+  skillsHubEmptyRequestApi: SkillsHubEmptyRequestApi,
+  params: ModelHubSkillsContextsDraftDeleteParams,
   options?: RequestInit,
 ): Promise<modelHubSkillsContextsDraftDeleteResponse> => {
   return apiMutator<modelHubSkillsContextsDraftDeleteResponse>(
-    getModelHubSkillsContextsDraftDeleteUrl(contextId),
+    getModelHubSkillsContextsDraftDeleteUrl(contextId, params),
     {
       ...options,
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(skillsContextRevisionApi),
+      body: JSON.stringify(skillsHubEmptyRequestApi),
     },
   );
 };
@@ -75964,6 +76151,9 @@ export const getModelHubUpdateEvalTemplateCreateUrl = () => {
   return `/model-hub/update-eval-template/`;
 };
 
+/**
+ * Update a single eval template; composite evaluators return 400 and must use PATCH /model-hub/eval-templates/{template_id}/composite/.
+ */
 export const modelHubUpdateEvalTemplateCreate = async (
   updateEvalTemplateApi: UpdateEvalTemplateApi,
   options?: RequestInit,
@@ -77426,19 +77616,29 @@ export type sdkApiV1NewEvalCreateResponse402 = {
   status: 402;
 };
 
+export type sdkApiV1NewEvalCreateResponse409 = {
+  data: SDKErrorResponseApi;
+  status: 409;
+};
+
 export type sdkApiV1NewEvalCreateResponse429 = {
   data: SDKEvaluationDenialResponseApi;
   status: 429;
 };
 
 export type sdkApiV1NewEvalCreateResponse500 = {
-  data: SDKErrorResponseApi;
+  data: SDKEvaluationServerErrorResponseApi;
   status: 500;
+};
+
+export type sdkApiV1NewEvalCreateResponse503 = {
+  data: SDKErrorResponseApi;
+  status: 503;
 };
 
 export type sdkApiV1NewEvalCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 429 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 409 | 429 | 500 | 503>;
 };
 
 export type sdkApiV1NewEvalCreateResponseSuccess =
@@ -77448,8 +77648,10 @@ export type sdkApiV1NewEvalCreateResponseSuccess =
 export type sdkApiV1NewEvalCreateResponseError = (
   | sdkApiV1NewEvalCreateResponse400
   | sdkApiV1NewEvalCreateResponse402
+  | sdkApiV1NewEvalCreateResponse409
   | sdkApiV1NewEvalCreateResponse429
   | sdkApiV1NewEvalCreateResponse500
+  | sdkApiV1NewEvalCreateResponse503
   | sdkApiV1NewEvalCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -91289,6 +91491,427 @@ export const simulateApiHarnessHostedAgentsCreate = async (
   );
 };
 
+export type simulateApiHarnessImageWorldsListResponse200 = {
+  data: HarnessImageWorldListResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsListResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsListResponseSuccess =
+  simulateApiHarnessImageWorldsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsListResponseError = (
+  | simulateApiHarnessImageWorldsListResponse503
+  | simulateApiHarnessImageWorldsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsListResponse =
+  | simulateApiHarnessImageWorldsListResponseSuccess
+  | simulateApiHarnessImageWorldsListResponseError;
+
+export const getSimulateApiHarnessImageWorldsListUrl = () => {
+  return `/simulate/api/harness-image-worlds/`;
+};
+
+export const simulateApiHarnessImageWorldsList = async (
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsListResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsListResponse>(
+    getSimulateApiHarnessImageWorldsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse201 = {
+  data: HarnessImageWorldResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 409 | 422 | 502 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponseSuccess =
+  simulateApiHarnessImageWorldsInspectResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsInspectResponseError = (
+  | simulateApiHarnessImageWorldsInspectResponse400
+  | simulateApiHarnessImageWorldsInspectResponse403
+  | simulateApiHarnessImageWorldsInspectResponse409
+  | simulateApiHarnessImageWorldsInspectResponse422
+  | simulateApiHarnessImageWorldsInspectResponse502
+  | simulateApiHarnessImageWorldsInspectResponse503
+  | simulateApiHarnessImageWorldsInspectResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsInspectResponse =
+  | simulateApiHarnessImageWorldsInspectResponseSuccess
+  | simulateApiHarnessImageWorldsInspectResponseError;
+
+export const getSimulateApiHarnessImageWorldsInspectUrl = () => {
+  return `/simulate/api/harness-image-worlds/inspect/`;
+};
+
+export const simulateApiHarnessImageWorldsInspect = async (
+  harnessImageWorldInspectRequestApi: HarnessImageWorldInspectRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsInspectResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsInspectResponse>(
+    getSimulateApiHarnessImageWorldsInspectUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldInspectRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsReadResponse200 = {
+  data: HarnessImageWorldResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsReadResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsReadResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsReadResponseSuccess =
+  simulateApiHarnessImageWorldsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsReadResponseError = (
+  | simulateApiHarnessImageWorldsReadResponse404
+  | simulateApiHarnessImageWorldsReadResponse503
+  | simulateApiHarnessImageWorldsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsReadResponse =
+  | simulateApiHarnessImageWorldsReadResponseSuccess
+  | simulateApiHarnessImageWorldsReadResponseError;
+
+export const getSimulateApiHarnessImageWorldsReadUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/`;
+};
+
+export const simulateApiHarnessImageWorldsRead = async (
+  id: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsReadResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsReadResponse>(
+    getSimulateApiHarnessImageWorldsReadUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsProveResponse200 = {
+  data: HarnessImageWorldResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsProveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404 | 409 | 422 | 502 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsProveResponseSuccess =
+  simulateApiHarnessImageWorldsProveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsProveResponseError = (
+  | simulateApiHarnessImageWorldsProveResponse403
+  | simulateApiHarnessImageWorldsProveResponse404
+  | simulateApiHarnessImageWorldsProveResponse409
+  | simulateApiHarnessImageWorldsProveResponse422
+  | simulateApiHarnessImageWorldsProveResponse502
+  | simulateApiHarnessImageWorldsProveResponse503
+  | simulateApiHarnessImageWorldsProveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsProveResponse =
+  | simulateApiHarnessImageWorldsProveResponseSuccess
+  | simulateApiHarnessImageWorldsProveResponseError;
+
+export const getSimulateApiHarnessImageWorldsProveUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/prove/`;
+};
+
+export const simulateApiHarnessImageWorldsProve = async (
+  id: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsProveResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsProveResponse>(
+    getSimulateApiHarnessImageWorldsProveUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse201 = {
+  data: HarnessImageWorldResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse422 = {
+  data: ApiTextErrorResponseApi;
+  status: 422;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse502 = {
+  data: ApiTextErrorResponseApi;
+  status: 502;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    201 | 400 | 403 | 404 | 409 | 422 | 502 | 503
+  >;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponseSuccess =
+  simulateApiHarnessImageWorldsPublishResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsPublishResponseError = (
+  | simulateApiHarnessImageWorldsPublishResponse400
+  | simulateApiHarnessImageWorldsPublishResponse403
+  | simulateApiHarnessImageWorldsPublishResponse404
+  | simulateApiHarnessImageWorldsPublishResponse409
+  | simulateApiHarnessImageWorldsPublishResponse422
+  | simulateApiHarnessImageWorldsPublishResponse502
+  | simulateApiHarnessImageWorldsPublishResponse503
+  | simulateApiHarnessImageWorldsPublishResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsPublishResponse =
+  | simulateApiHarnessImageWorldsPublishResponseSuccess
+  | simulateApiHarnessImageWorldsPublishResponseError;
+
+export const getSimulateApiHarnessImageWorldsPublishUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/publish/`;
+};
+
+export const simulateApiHarnessImageWorldsPublish = async (
+  id: string,
+  harnessImageWorldPublishRequestApi: HarnessImageWorldPublishRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsPublishResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsPublishResponse>(
+    getSimulateApiHarnessImageWorldsPublishUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldPublishRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse200 = {
+  data: HarnessImageWorldResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse503 = {
+  data: ApiTextErrorResponseApi;
+  status: 503;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponseSuccess =
+  simulateApiHarnessImageWorldsReviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessImageWorldsReviewResponseError = (
+  | simulateApiHarnessImageWorldsReviewResponse400
+  | simulateApiHarnessImageWorldsReviewResponse403
+  | simulateApiHarnessImageWorldsReviewResponse404
+  | simulateApiHarnessImageWorldsReviewResponse409
+  | simulateApiHarnessImageWorldsReviewResponse503
+  | simulateApiHarnessImageWorldsReviewResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessImageWorldsReviewResponse =
+  | simulateApiHarnessImageWorldsReviewResponseSuccess
+  | simulateApiHarnessImageWorldsReviewResponseError;
+
+export const getSimulateApiHarnessImageWorldsReviewUrl = (id: string) => {
+  return `/simulate/api/harness-image-worlds/${id}/review/`;
+};
+
+export const simulateApiHarnessImageWorldsReview = async (
+  id: string,
+  harnessImageWorldReviewRequestApi: HarnessImageWorldReviewRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessImageWorldsReviewResponse> => {
+  return apiMutator<simulateApiHarnessImageWorldsReviewResponse>(
+    getSimulateApiHarnessImageWorldsReviewUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessImageWorldReviewRequestApi),
+    },
+  );
+};
+
 export type simulateApiHarnessJobsListResponse200 = {
   data: HarnessJobReadApi[];
   status: 200;
@@ -92395,6 +93018,217 @@ export const simulateApiHarnessReleasesList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesCatalogueResponse200 = {
+  data: HarnessCatalogueListResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponseSuccess =
+  simulateApiHarnessReleasesCatalogueResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesCatalogueResponseError = (
+  | simulateApiHarnessReleasesCatalogueResponse400
+  | simulateApiHarnessReleasesCatalogueResponse404
+  | simulateApiHarnessReleasesCatalogueResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesCatalogueResponse =
+  | simulateApiHarnessReleasesCatalogueResponseSuccess
+  | simulateApiHarnessReleasesCatalogueResponseError;
+
+export const getSimulateApiHarnessReleasesCatalogueUrl = (
+  params?: SimulateApiHarnessReleasesCatalogueParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-releases/catalogue/?${stringifiedParams}`
+    : `/simulate/api/harness-releases/catalogue/`;
+};
+
+/**
+ * List the unified environment catalogue with 7 facets, search, and sort.
+ */
+export const simulateApiHarnessReleasesCatalogue = async (
+  params?: SimulateApiHarnessReleasesCatalogueParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesCatalogueResponse> => {
+  return apiMutator<simulateApiHarnessReleasesCatalogueResponse>(
+    getSimulateApiHarnessReleasesCatalogueUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse200 = {
+  data: HarnessCatalogueInterestResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponseSuccess =
+  simulateApiHarnessReleasesCatalogueInterestResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesCatalogueInterestResponseError = (
+  | simulateApiHarnessReleasesCatalogueInterestResponse400
+  | simulateApiHarnessReleasesCatalogueInterestResponse403
+  | simulateApiHarnessReleasesCatalogueInterestResponse404
+  | simulateApiHarnessReleasesCatalogueInterestResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesCatalogueInterestResponse =
+  | simulateApiHarnessReleasesCatalogueInterestResponseSuccess
+  | simulateApiHarnessReleasesCatalogueInterestResponseError;
+
+export const getSimulateApiHarnessReleasesCatalogueInterestUrl = () => {
+  return `/simulate/api/harness-releases/catalogue/interest/`;
+};
+
+/**
+ * Record demand for a catalogue environment.
+ */
+export const simulateApiHarnessReleasesCatalogueInterest = async (
+  harnessCatalogueInterestRequestApi: HarnessCatalogueInterestRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesCatalogueInterestResponse> => {
+  return apiMutator<simulateApiHarnessReleasesCatalogueInterestResponse>(
+    getSimulateApiHarnessReleasesCatalogueInterestUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessCatalogueInterestRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse200 = {
+  data: HarnessCatalogueAddLinkResponseApi;
+  status: 200;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse201 = {
+  data: HarnessCatalogueAddLinkResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 404>;
+  };
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseSuccess =
+  (
+    | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse200
+    | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse201
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseError = (
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse400
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse403
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse404
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse =
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseSuccess
+  | simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponseError;
+
+export const getSimulateApiHarnessReleasesCatalogueOpenEnvironmentsUrl = () => {
+  return `/simulate/api/harness-releases/catalogue/open-environments/`;
+};
+
+/**
+ * Add an OpenReward or GitHub environment link to this workspace's catalogue.
+ */
+export const simulateApiHarnessReleasesCatalogueOpenEnvironments = async (
+  harnessCatalogueAddLinkRequestApi: HarnessCatalogueAddLinkRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse> => {
+  return apiMutator<simulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse>(
+    getSimulateApiHarnessReleasesCatalogueOpenEnvironmentsUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessCatalogueAddLinkRequestApi),
     },
   );
 };
@@ -95341,6 +96175,101 @@ export const simulateApiPersonasDuplicate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(personaDuplicateRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlV1EvaluationsCreateResponse200 = {
+  data: RlEvaluationApi;
+  status: 200;
+};
+
+export type simulateApiRlV1EvaluationsCreateResponse202 = {
+  data: RlEvaluationApi;
+  status: 202;
+};
+
+export type simulateApiRlV1EvaluationsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 202>;
+};
+
+export type simulateApiRlV1EvaluationsCreateResponseSuccess = (
+  | simulateApiRlV1EvaluationsCreateResponse200
+  | simulateApiRlV1EvaluationsCreateResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateApiRlV1EvaluationsCreateResponseError =
+  simulateApiRlV1EvaluationsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1EvaluationsCreateResponse =
+  | simulateApiRlV1EvaluationsCreateResponseSuccess
+  | simulateApiRlV1EvaluationsCreateResponseError;
+
+export const getSimulateApiRlV1EvaluationsCreateUrl = () => {
+  return `/simulate/api/rl/v1/evaluations/`;
+};
+
+/**
+ * Start a blind evaluation of a checkpoint on the environment's whole test split.
+ */
+export const simulateApiRlV1EvaluationsCreate = async (
+  rlEvaluationRequestApi: RlEvaluationRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiRlV1EvaluationsCreateResponse> => {
+  return apiMutator<simulateApiRlV1EvaluationsCreateResponse>(
+    getSimulateApiRlV1EvaluationsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(rlEvaluationRequestApi),
+    },
+  );
+};
+
+export type simulateApiRlV1EvaluationsReadResponse200 = {
+  data: RlEvaluationApi;
+  status: 200;
+};
+
+export type simulateApiRlV1EvaluationsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiRlV1EvaluationsReadResponseSuccess =
+  simulateApiRlV1EvaluationsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiRlV1EvaluationsReadResponseError =
+  simulateApiRlV1EvaluationsReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiRlV1EvaluationsReadResponse =
+  | simulateApiRlV1EvaluationsReadResponseSuccess
+  | simulateApiRlV1EvaluationsReadResponseError;
+
+export const getSimulateApiRlV1EvaluationsReadUrl = (evaluationId: string) => {
+  return `/simulate/api/rl/v1/evaluations/${evaluationId}/`;
+};
+
+/**
+ * An evaluation's counts and range; never a task.
+ */
+export const simulateApiRlV1EvaluationsRead = async (
+  evaluationId: string,
+  options?: RequestInit,
+): Promise<simulateApiRlV1EvaluationsReadResponse> => {
+  return apiMutator<simulateApiRlV1EvaluationsReadResponse>(
+    getSimulateApiRlV1EvaluationsReadUrl(evaluationId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -100149,8 +101078,7 @@ export const getSimulateTestExecutionsEvalExplanationSummaryListUrl = (
 };
 
 /**
- * Fetch the evaluation explanation summary from the database.
-If not present, trigger async calculation and return empty response.
+ * Return the stored summary and its status; write and queue nothing.
  */
 export const simulateTestExecutionsEvalExplanationSummaryList = async (
   testExecutionId: string,
@@ -100177,16 +101105,28 @@ export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse404
     status: 404;
   };
 
+export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse409 =
+  {
+    data: ApiTextErrorResponseApi;
+    status: 409;
+  };
+
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse500 =
   {
     data: ApiTextErrorResponseApi;
     status: 500;
   };
 
+export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse503 =
+  {
+    data: ApiTextErrorResponseApi;
+    status: 503;
+  };
+
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+    status: Exclude<HTTPStatusCodes, 200 | 404 | 409 | 500 | 503>;
   };
 
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseSuccess =
@@ -100196,7 +101136,9 @@ export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseSuc
 export type simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseError =
   (
     | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse404
+    | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse409
     | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse500
+    | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponse503
     | simulateTestExecutionsEvalExplanationSummaryRefreshCreateResponseDefault
   ) & {
     headers: ApiResponseHeaders;
@@ -118998,8 +119940,11 @@ export const getTracerTraceAgentGraphUrl = (
 };
 
 /**
- * ``path_edges`` remains an empty compatibility field until telemetry
-records authoritative chronological execution transitions.
+ * ``edges`` are parent-to-child topology transitions. ``path_edges`` link
+adjacent children of one parent, ordered by start time, when the first
+ended at or before the next started. They are marked ``observed_start_order``:
+observed sibling order, not recorded causality, and they carry no usage
+metrics.
  * @summary Return one cached exact Agent Graph.
  */
 export const tracerTraceAgentGraph = async (
@@ -119062,8 +120007,11 @@ export const getTracerTraceAgentGraphCreateUrl = () => {
 };
 
 /**
- * ``path_edges`` remains an empty compatibility field until telemetry
-records authoritative chronological execution transitions.
+ * ``edges`` are parent-to-child topology transitions. ``path_edges`` link
+adjacent children of one parent, ordered by start time, when the first
+ended at or before the next started. They are marked ``observed_start_order``:
+observed sibling order, not recorded causality, and they carry no usage
+metrics.
  * @summary Return one cached exact Agent Graph.
  */
 export const tracerTraceAgentGraphCreate = async (
@@ -121949,319 +122897,6 @@ export const tracerUsersGetCodeExampleList = async (
   );
 };
 
-export type exchangeAttachmentMediaSessionResponse204 = {
-  data: string;
-  status: 204;
-};
-
-export type exchangeAttachmentMediaSessionResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type exchangeAttachmentMediaSessionResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type exchangeAttachmentMediaSessionResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type exchangeAttachmentMediaSessionResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type exchangeAttachmentMediaSessionResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type exchangeAttachmentMediaSessionResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type exchangeAttachmentMediaSessionResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type exchangeAttachmentMediaSessionResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    204 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type exchangeAttachmentMediaSessionResponseSuccess =
-  exchangeAttachmentMediaSessionResponse204 & {
-    headers: ApiResponseHeaders;
-  };
-export type exchangeAttachmentMediaSessionResponseError = (
-  | exchangeAttachmentMediaSessionResponse400
-  | exchangeAttachmentMediaSessionResponse401
-  | exchangeAttachmentMediaSessionResponse403
-  | exchangeAttachmentMediaSessionResponse404
-  | exchangeAttachmentMediaSessionResponse409
-  | exchangeAttachmentMediaSessionResponse413
-  | exchangeAttachmentMediaSessionResponse429
-  | exchangeAttachmentMediaSessionResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type exchangeAttachmentMediaSessionResponse =
-  | exchangeAttachmentMediaSessionResponseSuccess
-  | exchangeAttachmentMediaSessionResponseError;
-
-export const getExchangeAttachmentMediaSessionUrl = () => {
-  return `/tracer/v1/attachment-media-sessions`;
-};
-
-export const exchangeAttachmentMediaSession = async (
-  attachmentEmptyRequestApi: AttachmentEmptyRequestApi,
-  options?: RequestInit,
-): Promise<exchangeAttachmentMediaSessionResponse> => {
-  return apiMutator<exchangeAttachmentMediaSessionResponse>(
-    getExchangeAttachmentMediaSessionUrl(),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentEmptyRequestApi),
-    },
-  );
-};
-
-export type getAttachmentMediaResponse200 = {
-  data: Blob;
-  status: 200;
-};
-
-export type getAttachmentMediaResponse206 = {
-  data: Blob;
-  status: 206;
-};
-
-export type getAttachmentMediaResponse304 = {
-  data: void;
-  status: 304;
-};
-
-export type getAttachmentMediaResponse404 = {
-  data: void;
-  status: 404;
-};
-
-export type getAttachmentMediaResponse416 = {
-  data: void;
-  status: 416;
-};
-
-export type getAttachmentMediaResponse429 = {
-  data: void;
-  status: 429;
-};
-
-export type getAttachmentMediaResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 206 | 304 | 404 | 416 | 429>;
-};
-
-export type getAttachmentMediaResponseSuccess = (
-  | getAttachmentMediaResponse200
-  | getAttachmentMediaResponse206
-) & {
-  headers: ApiResponseHeaders;
-};
-export type getAttachmentMediaResponseError = (
-  | getAttachmentMediaResponse304
-  | getAttachmentMediaResponse404
-  | getAttachmentMediaResponse416
-  | getAttachmentMediaResponse429
-  | getAttachmentMediaResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type getAttachmentMediaResponse =
-  | getAttachmentMediaResponseSuccess
-  | getAttachmentMediaResponseError;
-
-export const getGetAttachmentMediaUrl = (
-  mediaSessionId: string,
-  occurrenceId: string,
-  grantId: string,
-) => {
-  return `/tracer/v1/attachment-media/${mediaSessionId}/${occurrenceId}/${grantId}`;
-};
-
-/**
- * Cookie-authenticated byte gateway. Errors carry no body.
- */
-export const getAttachmentMedia = async (
-  mediaSessionId: string,
-  occurrenceId: string,
-  grantId: string,
-  options?: RequestInit,
-): Promise<getAttachmentMediaResponse> => {
-  return apiMutator<getAttachmentMediaResponse>(
-    getGetAttachmentMediaUrl(mediaSessionId, occurrenceId, grantId),
-    {
-      ...options,
-      method: "GET",
-      responseType: "blob",
-    },
-  );
-};
-
-export type bootstrapAttachmentSessionResponse200 = {
-  data: AttachmentBootstrapResponseApi;
-  status: 200;
-};
-
-export type bootstrapAttachmentSessionResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type bootstrapAttachmentSessionResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type bootstrapAttachmentSessionResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type bootstrapAttachmentSessionResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type bootstrapAttachmentSessionResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type bootstrapAttachmentSessionResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type bootstrapAttachmentSessionResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type bootstrapAttachmentSessionResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type bootstrapAttachmentSessionResponseSuccess =
-  bootstrapAttachmentSessionResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type bootstrapAttachmentSessionResponseError = (
-  | bootstrapAttachmentSessionResponse400
-  | bootstrapAttachmentSessionResponse401
-  | bootstrapAttachmentSessionResponse403
-  | bootstrapAttachmentSessionResponse404
-  | bootstrapAttachmentSessionResponse409
-  | bootstrapAttachmentSessionResponse413
-  | bootstrapAttachmentSessionResponse429
-  | bootstrapAttachmentSessionResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type bootstrapAttachmentSessionResponse =
-  | bootstrapAttachmentSessionResponseSuccess
-  | bootstrapAttachmentSessionResponseError;
-
-export const getBootstrapAttachmentSessionUrl = () => {
-  return `/tracer/v1/attachment-sessions`;
-};
-
-export const bootstrapAttachmentSession = async (
-  attachmentBootstrapRequestApi: AttachmentBootstrapRequestApi,
-  idempotencyKey: string,
-  options?: RequestInit,
-): Promise<bootstrapAttachmentSessionResponse> => {
-  if (typeof idempotencyKey !== "string" || !idempotencyKey.trim()) {
-    throw new TypeError("Idempotency-Key is required");
-  }
-  const headers = new Headers(options?.headers);
-  headers.set("Content-Type", "application/json");
-  headers.set("Idempotency-Key", idempotencyKey);
-  return apiMutator<bootstrapAttachmentSessionResponse>(
-    getBootstrapAttachmentSessionUrl(),
-    {
-      ...options,
-      method: "POST",
-      headers,
-      body: JSON.stringify(attachmentBootstrapRequestApi),
-    },
-  );
-};
-
-export type tracerV1AttachmentsProvidersLivekitEventsCreateResponse204 = {
-  data: void;
-  status: 204;
-};
-
-export type tracerV1AttachmentsProvidersLivekitEventsCreateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
-};
-
-export type tracerV1AttachmentsProvidersLivekitEventsCreateResponseSuccess =
-  tracerV1AttachmentsProvidersLivekitEventsCreateResponse204 & {
-    headers: ApiResponseHeaders;
-  };
-export type tracerV1AttachmentsProvidersLivekitEventsCreateResponseError =
-  tracerV1AttachmentsProvidersLivekitEventsCreateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type tracerV1AttachmentsProvidersLivekitEventsCreateResponse =
-  | tracerV1AttachmentsProvidersLivekitEventsCreateResponseSuccess
-  | tracerV1AttachmentsProvidersLivekitEventsCreateResponseError;
-
-export const getTracerV1AttachmentsProvidersLivekitEventsCreateUrl = () => {
-  return `/tracer/v1/attachments/providers/livekit/events`;
-};
-
-/**
- * Signed LiveKit provider JSON (at most 65536 original bytes). The Authorization JWT signature and SHA-256 body claim are verified before strict JSON decoding; never normalize or reserialize the body. Only matching registered egress events advance recording state.
- */
-export const tracerV1AttachmentsProvidersLivekitEventsCreate = async (
-  tracerV1AttachmentsProvidersLivekitEventsCreateBody: Blob,
-  options?: RequestInit,
-): Promise<tracerV1AttachmentsProvidersLivekitEventsCreateResponse> => {
-  return apiMutator<tracerV1AttachmentsProvidersLivekitEventsCreateResponse>(
-    getTracerV1AttachmentsProvidersLivekitEventsCreateUrl(),
-    {
-      ...options,
-      method: "POST",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        ...options?.headers,
-      },
-      body: JSON.stringify(tracerV1AttachmentsProvidersLivekitEventsCreateBody),
-    },
-  );
-};
-
 export type tracerV1HealthListResponse200 = {
   data: OTLPHealthResponseApi;
   status: 200;
@@ -122308,268 +122943,138 @@ export const tracerV1HealthList = async (
   });
 };
 
-export type importAttachmentResponse202 = {
-  data: AttachmentImportResponseApi;
-  status: 202;
+export type tracerWhyChangePointsCreateResponse200 = {
+  data: WhyChangePointsResponseApi;
+  status: 200;
 };
 
-export type importAttachmentResponse400 = {
-  data: AttachmentErrorApi;
+export type tracerWhyChangePointsCreateResponse400 = {
+  data: ApiErrorResponseApi;
   status: 400;
 };
 
-export type importAttachmentResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
+export type tracerWhyChangePointsCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
 };
 
-export type importAttachmentResponse403 = {
-  data: AttachmentErrorApi;
+export type tracerWhyChangePointsCreateResponse403 = {
+  data: ApiErrorResponseApi;
   status: 403;
 };
 
-export type importAttachmentResponse404 = {
-  data: AttachmentErrorApi;
+export type tracerWhyChangePointsCreateResponse404 = {
+  data: ApiErrorResponseApi;
   status: 404;
 };
 
-export type importAttachmentResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
+export type tracerWhyChangePointsCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
 };
 
-export type importAttachmentResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type importAttachmentResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type importAttachmentResponseDefault = {
+export type tracerWhyChangePointsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    202 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
 };
 
-export type importAttachmentResponseSuccess = importAttachmentResponse202 & {
-  headers: ApiResponseHeaders;
-};
-export type importAttachmentResponseError = (
-  | importAttachmentResponse400
-  | importAttachmentResponse401
-  | importAttachmentResponse403
-  | importAttachmentResponse404
-  | importAttachmentResponse409
-  | importAttachmentResponse413
-  | importAttachmentResponse429
-  | importAttachmentResponseDefault
+export type tracerWhyChangePointsCreateResponseSuccess =
+  tracerWhyChangePointsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerWhyChangePointsCreateResponseError = (
+  | tracerWhyChangePointsCreateResponse400
+  | tracerWhyChangePointsCreateResponse402
+  | tracerWhyChangePointsCreateResponse403
+  | tracerWhyChangePointsCreateResponse404
+  | tracerWhyChangePointsCreateResponse503
+  | tracerWhyChangePointsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
 
-export type importAttachmentResponse =
-  | importAttachmentResponseSuccess
-  | importAttachmentResponseError;
+export type tracerWhyChangePointsCreateResponse =
+  | tracerWhyChangePointsCreateResponseSuccess
+  | tracerWhyChangePointsCreateResponseError;
 
-export const getImportAttachmentUrl = (projectId: string) => {
-  return `/tracer/v1/projects/${projectId}/attachments/imports`;
+export const getTracerWhyChangePointsCreateUrl = () => {
+  return `/tracer/why/change-points/`;
 };
 
 /**
- * A write capability never reaches this route (``principal.identity``
-accepts app sessions and API keys only). The source is an opaque
-envelope or a registered provider output: no URL, path or credential
-is ever in the body. Admission (scope ``allow_import`` plus deny-wins
-privacy, exact policy and deletion generation, atomic reservations)
-runs before any byte is read; the worker does the transfer.
-
-Both canonical forms use metadata-only source resolution before owner
-capacity reservation. They share the same original-identity checks.
- * @summary Admit a completed-recording import with ORIGINAL credentials only.
+ * When a series started to change, by how much, and its normal band.
  */
-export const importAttachment = async (
-  projectId: string,
-  attachmentImportRequestApi: AttachmentImportRequestApi,
+export const tracerWhyChangePointsCreate = async (
+  whyChangePointsRequestApi: WhyChangePointsRequestApi,
   options?: RequestInit,
-): Promise<importAttachmentResponse> => {
-  return apiMutator<importAttachmentResponse>(
-    getImportAttachmentUrl(projectId),
+): Promise<tracerWhyChangePointsCreateResponse> => {
+  return apiMutator<tracerWhyChangePointsCreateResponse>(
+    getTracerWhyChangePointsCreateUrl(),
     {
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentImportRequestApi),
+      body: JSON.stringify(whyChangePointsRequestApi),
     },
   );
 };
 
-export type getAttachmentImportStatusResponse200 = {
-  data: AttachmentImportStatusResponseApi;
+export type tracerWhyEventsListResponse200 = {
+  data: WhyEventsResponseApi;
   status: 200;
 };
 
-export type getAttachmentImportStatusResponse400 = {
-  data: AttachmentErrorApi;
+export type tracerWhyEventsListResponse400 = {
+  data: ApiErrorResponseApi;
   status: 400;
 };
 
-export type getAttachmentImportStatusResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
+export type tracerWhyEventsListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
 };
 
-export type getAttachmentImportStatusResponse403 = {
-  data: AttachmentErrorApi;
+export type tracerWhyEventsListResponse403 = {
+  data: ApiErrorResponseApi;
   status: 403;
 };
 
-export type getAttachmentImportStatusResponse404 = {
-  data: AttachmentErrorApi;
+export type tracerWhyEventsListResponse404 = {
+  data: ApiErrorResponseApi;
   status: 404;
 };
 
-export type getAttachmentImportStatusResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
+export type tracerWhyEventsListResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
 };
 
-export type getAttachmentImportStatusResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type getAttachmentImportStatusResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type getAttachmentImportStatusResponseDefault = {
+export type tracerWhyEventsListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
 };
 
-export type getAttachmentImportStatusResponseSuccess =
-  getAttachmentImportStatusResponse200 & {
+export type tracerWhyEventsListResponseSuccess =
+  tracerWhyEventsListResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type getAttachmentImportStatusResponseError = (
-  | getAttachmentImportStatusResponse400
-  | getAttachmentImportStatusResponse401
-  | getAttachmentImportStatusResponse403
-  | getAttachmentImportStatusResponse404
-  | getAttachmentImportStatusResponse409
-  | getAttachmentImportStatusResponse413
-  | getAttachmentImportStatusResponse429
-  | getAttachmentImportStatusResponseDefault
+export type tracerWhyEventsListResponseError = (
+  | tracerWhyEventsListResponse400
+  | tracerWhyEventsListResponse402
+  | tracerWhyEventsListResponse403
+  | tracerWhyEventsListResponse404
+  | tracerWhyEventsListResponse503
+  | tracerWhyEventsListResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
 
-export type getAttachmentImportStatusResponse =
-  | getAttachmentImportStatusResponseSuccess
-  | getAttachmentImportStatusResponseError;
+export type tracerWhyEventsListResponse =
+  | tracerWhyEventsListResponseSuccess
+  | tracerWhyEventsListResponseError;
 
-export const getGetAttachmentImportStatusUrl = (
-  projectId: string,
-  jobId: string,
-) => {
-  return `/tracer/v1/projects/${projectId}/attachments/imports/${jobId}/status`;
-};
-
-export const getAttachmentImportStatus = async (
-  projectId: string,
-  jobId: string,
-  options?: RequestInit,
-): Promise<getAttachmentImportStatusResponse> => {
-  return apiMutator<getAttachmentImportStatusResponse>(
-    getGetAttachmentImportStatusUrl(projectId, jobId),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
-};
-
-export type listAttachmentOccurrencesResponse200 = {
-  data: AttachmentOccurrencePageApi;
-  status: 200;
-};
-
-export type listAttachmentOccurrencesResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type listAttachmentOccurrencesResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type listAttachmentOccurrencesResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type listAttachmentOccurrencesResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type listAttachmentOccurrencesResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type listAttachmentOccurrencesResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type listAttachmentOccurrencesResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type listAttachmentOccurrencesResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type listAttachmentOccurrencesResponseSuccess =
-  listAttachmentOccurrencesResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type listAttachmentOccurrencesResponseError = (
-  | listAttachmentOccurrencesResponse400
-  | listAttachmentOccurrencesResponse401
-  | listAttachmentOccurrencesResponse403
-  | listAttachmentOccurrencesResponse404
-  | listAttachmentOccurrencesResponse409
-  | listAttachmentOccurrencesResponse413
-  | listAttachmentOccurrencesResponse429
-  | listAttachmentOccurrencesResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type listAttachmentOccurrencesResponse =
-  | listAttachmentOccurrencesResponseSuccess
-  | listAttachmentOccurrencesResponseError;
-
-export const getListAttachmentOccurrencesUrl = (
-  projectId: string,
-  params: ListAttachmentOccurrencesParams,
+export const getTracerWhyEventsListUrl = (
+  params: TracerWhyEventsListParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -122586,325 +123091,19 @@ export const getListAttachmentOccurrencesUrl = (
   const stringifiedParams = normalizedParams.toString();
 
   return stringifiedParams.length > 0
-    ? `/tracer/v1/projects/${projectId}/attachments/occurrences?${stringifiedParams}`
-    : `/tracer/v1/projects/${projectId}/attachments/occurrences`;
-};
-
-export const listAttachmentOccurrences = async (
-  projectId: string,
-  params: ListAttachmentOccurrencesParams,
-  options?: RequestInit,
-): Promise<listAttachmentOccurrencesResponse> => {
-  return apiMutator<listAttachmentOccurrencesResponse>(
-    getListAttachmentOccurrencesUrl(projectId, params),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
-};
-
-export type linkAttachmentOccurrenceResponse201 = {
-  data: AttachmentOccurrenceApi;
-  status: 201;
-};
-
-export type linkAttachmentOccurrenceResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type linkAttachmentOccurrenceResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type linkAttachmentOccurrenceResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type linkAttachmentOccurrenceResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type linkAttachmentOccurrenceResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type linkAttachmentOccurrenceResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type linkAttachmentOccurrenceResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type linkAttachmentOccurrenceResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    201 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type linkAttachmentOccurrenceResponseSuccess =
-  linkAttachmentOccurrenceResponse201 & {
-    headers: ApiResponseHeaders;
-  };
-export type linkAttachmentOccurrenceResponseError = (
-  | linkAttachmentOccurrenceResponse400
-  | linkAttachmentOccurrenceResponse401
-  | linkAttachmentOccurrenceResponse403
-  | linkAttachmentOccurrenceResponse404
-  | linkAttachmentOccurrenceResponse409
-  | linkAttachmentOccurrenceResponse413
-  | linkAttachmentOccurrenceResponse429
-  | linkAttachmentOccurrenceResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type linkAttachmentOccurrenceResponse =
-  | linkAttachmentOccurrenceResponseSuccess
-  | linkAttachmentOccurrenceResponseError;
-
-export const getLinkAttachmentOccurrenceUrl = (projectId: string) => {
-  return `/tracer/v1/projects/${projectId}/attachments/occurrences`;
-};
-
-export const linkAttachmentOccurrence = async (
-  projectId: string,
-  attachmentLinkRequestApi: AttachmentLinkRequestApi,
-  options?: RequestInit,
-): Promise<linkAttachmentOccurrenceResponse> => {
-  return apiMutator<linkAttachmentOccurrenceResponse>(
-    getLinkAttachmentOccurrenceUrl(projectId),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentLinkRequestApi),
-    },
-  );
-};
-
-export type deleteAttachmentOccurrenceResponse204 = {
-  data: string;
-  status: 204;
-};
-
-export type deleteAttachmentOccurrenceResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type deleteAttachmentOccurrenceResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type deleteAttachmentOccurrenceResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type deleteAttachmentOccurrenceResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type deleteAttachmentOccurrenceResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type deleteAttachmentOccurrenceResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type deleteAttachmentOccurrenceResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type deleteAttachmentOccurrenceResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    204 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type deleteAttachmentOccurrenceResponseSuccess =
-  deleteAttachmentOccurrenceResponse204 & {
-    headers: ApiResponseHeaders;
-  };
-export type deleteAttachmentOccurrenceResponseError = (
-  | deleteAttachmentOccurrenceResponse400
-  | deleteAttachmentOccurrenceResponse401
-  | deleteAttachmentOccurrenceResponse403
-  | deleteAttachmentOccurrenceResponse404
-  | deleteAttachmentOccurrenceResponse409
-  | deleteAttachmentOccurrenceResponse413
-  | deleteAttachmentOccurrenceResponse429
-  | deleteAttachmentOccurrenceResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type deleteAttachmentOccurrenceResponse =
-  | deleteAttachmentOccurrenceResponseSuccess
-  | deleteAttachmentOccurrenceResponseError;
-
-export const getDeleteAttachmentOccurrenceUrl = (
-  projectId: string,
-  occurrenceId: string,
-  params: DeleteAttachmentOccurrenceParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value
-        .filter((item) => item !== undefined && item !== null)
-        .forEach((item) => normalizedParams.append(key, item.toString()));
-    } else if (value !== undefined && value !== null) {
-      normalizedParams.append(key, value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/tracer/v1/projects/${projectId}/attachments/occurrences/${occurrenceId}?${stringifiedParams}`
-    : `/tracer/v1/projects/${projectId}/attachments/occurrences/${occurrenceId}`;
-};
-
-export const deleteAttachmentOccurrence = async (
-  projectId: string,
-  occurrenceId: string,
-  params: DeleteAttachmentOccurrenceParams,
-  options?: RequestInit,
-): Promise<deleteAttachmentOccurrenceResponse> => {
-  return apiMutator<deleteAttachmentOccurrenceResponse>(
-    getDeleteAttachmentOccurrenceUrl(projectId, occurrenceId, params),
-    {
-      ...options,
-      method: "DELETE",
-    },
-  );
-};
-
-export type readAttachmentRecordingPreviewResponse200 = {
-  data: AttachmentRecordingPreviewApi;
-  status: 200;
-};
-
-export type readAttachmentRecordingPreviewResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type readAttachmentRecordingPreviewResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type readAttachmentRecordingPreviewResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type readAttachmentRecordingPreviewResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type readAttachmentRecordingPreviewResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type readAttachmentRecordingPreviewResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type readAttachmentRecordingPreviewResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type readAttachmentRecordingPreviewResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type readAttachmentRecordingPreviewResponseSuccess =
-  readAttachmentRecordingPreviewResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type readAttachmentRecordingPreviewResponseError = (
-  | readAttachmentRecordingPreviewResponse400
-  | readAttachmentRecordingPreviewResponse401
-  | readAttachmentRecordingPreviewResponse403
-  | readAttachmentRecordingPreviewResponse404
-  | readAttachmentRecordingPreviewResponse409
-  | readAttachmentRecordingPreviewResponse413
-  | readAttachmentRecordingPreviewResponse429
-  | readAttachmentRecordingPreviewResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type readAttachmentRecordingPreviewResponse =
-  | readAttachmentRecordingPreviewResponseSuccess
-  | readAttachmentRecordingPreviewResponseError;
-
-export const getReadAttachmentRecordingPreviewUrl = (
-  projectId: string,
-  occurrenceId: string,
-  params: ReadAttachmentRecordingPreviewParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value
-        .filter((item) => item !== undefined && item !== null)
-        .forEach((item) => normalizedParams.append(key, item.toString()));
-    } else if (value !== undefined && value !== null) {
-      normalizedParams.append(key, value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/tracer/v1/projects/${projectId}/attachments/occurrences/${occurrenceId}/recording-preview?${stringifiedParams}`
-    : `/tracer/v1/projects/${projectId}/attachments/occurrences/${occurrenceId}/recording-preview`;
+    ? `/tracer/why/events/?${stringifiedParams}`
+    : `/tracer/why/events/`;
 };
 
 /**
- * Lazy app projection for one authorized recording; never returns byte grants.
+ * Prompt and model changes in a window, and which lanes were checked.
  */
-export const readAttachmentRecordingPreview = async (
-  projectId: string,
-  occurrenceId: string,
-  params: ReadAttachmentRecordingPreviewParams,
+export const tracerWhyEventsList = async (
+  params: TracerWhyEventsListParams,
   options?: RequestInit,
-): Promise<readAttachmentRecordingPreviewResponse> => {
-  return apiMutator<readAttachmentRecordingPreviewResponse>(
-    getReadAttachmentRecordingPreviewUrl(projectId, occurrenceId, params),
+): Promise<tracerWhyEventsListResponse> => {
+  return apiMutator<tracerWhyEventsListResponse>(
+    getTracerWhyEventsListUrl(params),
     {
       ...options,
       method: "GET",
@@ -122912,897 +123111,78 @@ export const readAttachmentRecordingPreview = async (
   );
 };
 
-export type tracerV1ProjectsAttachmentsProviderRecordingsCreateResponse201 = {
-  data: AttachmentProviderRegistrationResponseApi;
-  status: 201;
+export type tracerWhySeriesCreateResponse200 = {
+  data: WhySeriesResponseApi;
+  status: 200;
 };
 
-export type tracerV1ProjectsAttachmentsProviderRecordingsCreateResponseDefault =
-  {
-    data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 201>;
-  };
+export type tracerWhySeriesCreateResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
 
-export type tracerV1ProjectsAttachmentsProviderRecordingsCreateResponseSuccess =
-  tracerV1ProjectsAttachmentsProviderRecordingsCreateResponse201 & {
+export type tracerWhySeriesCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type tracerWhySeriesCreateResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerWhySeriesCreateResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerWhySeriesCreateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerWhySeriesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 503>;
+};
+
+export type tracerWhySeriesCreateResponseSuccess =
+  tracerWhySeriesCreateResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerV1ProjectsAttachmentsProviderRecordingsCreateResponseError =
-  tracerV1ProjectsAttachmentsProviderRecordingsCreateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerWhySeriesCreateResponseError = (
+  | tracerWhySeriesCreateResponse400
+  | tracerWhySeriesCreateResponse402
+  | tracerWhySeriesCreateResponse403
+  | tracerWhySeriesCreateResponse404
+  | tracerWhySeriesCreateResponse503
+  | tracerWhySeriesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
-export type tracerV1ProjectsAttachmentsProviderRecordingsCreateResponse =
-  | tracerV1ProjectsAttachmentsProviderRecordingsCreateResponseSuccess
-  | tracerV1ProjectsAttachmentsProviderRecordingsCreateResponseError;
+export type tracerWhySeriesCreateResponse =
+  | tracerWhySeriesCreateResponseSuccess
+  | tracerWhySeriesCreateResponseError;
 
-export const getTracerV1ProjectsAttachmentsProviderRecordingsCreateUrl = (
-  projectId: string,
-) => {
-  return `/tracer/v1/projects/${projectId}/attachments/provider-recordings`;
+export const getTracerWhySeriesCreateUrl = () => {
+  return `/tracer/why/series/`;
 };
 
 /**
- * Product control route; not an addition to F01 import payloads.
+ * A project metric as hourly or daily points over a window.
  */
-export const tracerV1ProjectsAttachmentsProviderRecordingsCreate = async (
-  projectId: string,
-  attachmentProviderRegistrationRequestApi: AttachmentProviderRegistrationRequestApi,
+export const tracerWhySeriesCreate = async (
+  whySeriesRequestApi: WhySeriesRequestApi,
   options?: RequestInit,
-): Promise<tracerV1ProjectsAttachmentsProviderRecordingsCreateResponse> => {
-  return apiMutator<tracerV1ProjectsAttachmentsProviderRecordingsCreateResponse>(
-    getTracerV1ProjectsAttachmentsProviderRecordingsCreateUrl(projectId),
+): Promise<tracerWhySeriesCreateResponse> => {
+  return apiMutator<tracerWhySeriesCreateResponse>(
+    getTracerWhySeriesCreateUrl(),
     {
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentProviderRegistrationRequestApi),
-    },
-  );
-};
-
-export type tracerV1ProjectsAttachmentsProviderRecordingsReadResponse200 = {
-  data: AttachmentProviderRegistrationResponseApi;
-  status: 200;
-};
-
-export type tracerV1ProjectsAttachmentsProviderRecordingsReadResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
-};
-
-export type tracerV1ProjectsAttachmentsProviderRecordingsReadResponseSuccess =
-  tracerV1ProjectsAttachmentsProviderRecordingsReadResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type tracerV1ProjectsAttachmentsProviderRecordingsReadResponseError =
-  tracerV1ProjectsAttachmentsProviderRecordingsReadResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type tracerV1ProjectsAttachmentsProviderRecordingsReadResponse =
-  | tracerV1ProjectsAttachmentsProviderRecordingsReadResponseSuccess
-  | tracerV1ProjectsAttachmentsProviderRecordingsReadResponseError;
-
-export const getTracerV1ProjectsAttachmentsProviderRecordingsReadUrl = (
-  projectId: string,
-  registeredOutputId: string,
-) => {
-  return `/tracer/v1/projects/${projectId}/attachments/provider-recordings/${registeredOutputId}`;
-};
-
-export const tracerV1ProjectsAttachmentsProviderRecordingsRead = async (
-  projectId: string,
-  registeredOutputId: string,
-  options?: RequestInit,
-): Promise<tracerV1ProjectsAttachmentsProviderRecordingsReadResponse> => {
-  return apiMutator<tracerV1ProjectsAttachmentsProviderRecordingsReadResponse>(
-    getTracerV1ProjectsAttachmentsProviderRecordingsReadUrl(
-      projectId,
-      registeredOutputId,
-    ),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
-};
-
-export type readRecordingManifestResponse200 = {
-  data: AttachmentRecordingManifestApi;
-  status: 200;
-};
-
-export type readRecordingManifestResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type readRecordingManifestResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type readRecordingManifestResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type readRecordingManifestResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type readRecordingManifestResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type readRecordingManifestResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type readRecordingManifestResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type readRecordingManifestResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type readRecordingManifestResponseSuccess =
-  readRecordingManifestResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type readRecordingManifestResponseError = (
-  | readRecordingManifestResponse400
-  | readRecordingManifestResponse401
-  | readRecordingManifestResponse403
-  | readRecordingManifestResponse404
-  | readRecordingManifestResponse409
-  | readRecordingManifestResponse413
-  | readRecordingManifestResponse429
-  | readRecordingManifestResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type readRecordingManifestResponse =
-  | readRecordingManifestResponseSuccess
-  | readRecordingManifestResponseError;
-
-export const getReadRecordingManifestUrl = (
-  projectId: string,
-  recordingId: string,
-  params: ReadRecordingManifestParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value
-        .filter((item) => item !== undefined && item !== null)
-        .forEach((item) => normalizedParams.append(key, item.toString()));
-    } else if (value !== undefined && value !== null) {
-      normalizedParams.append(key, value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/tracer/v1/projects/${projectId}/attachments/recordings/${recordingId}/manifest?${stringifiedParams}`
-    : `/tracer/v1/projects/${projectId}/attachments/recordings/${recordingId}/manifest`;
-};
-
-export const readRecordingManifest = async (
-  projectId: string,
-  recordingId: string,
-  params: ReadRecordingManifestParams,
-  options?: RequestInit,
-): Promise<readRecordingManifestResponse> => {
-  return apiMutator<readRecordingManifestResponse>(
-    getReadRecordingManifestUrl(projectId, recordingId, params),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
-};
-
-export type updateRecordingManifestResponse204 = {
-  data: string;
-  status: 204;
-};
-
-export type updateRecordingManifestResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type updateRecordingManifestResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type updateRecordingManifestResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type updateRecordingManifestResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type updateRecordingManifestResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type updateRecordingManifestResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type updateRecordingManifestResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type updateRecordingManifestResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    204 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type updateRecordingManifestResponseSuccess =
-  updateRecordingManifestResponse204 & {
-    headers: ApiResponseHeaders;
-  };
-export type updateRecordingManifestResponseError = (
-  | updateRecordingManifestResponse400
-  | updateRecordingManifestResponse401
-  | updateRecordingManifestResponse403
-  | updateRecordingManifestResponse404
-  | updateRecordingManifestResponse409
-  | updateRecordingManifestResponse413
-  | updateRecordingManifestResponse429
-  | updateRecordingManifestResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type updateRecordingManifestResponse =
-  | updateRecordingManifestResponseSuccess
-  | updateRecordingManifestResponseError;
-
-export const getUpdateRecordingManifestUrl = (
-  projectId: string,
-  recordingId: string,
-) => {
-  return `/tracer/v1/projects/${projectId}/attachments/recordings/${recordingId}/manifest`;
-};
-
-export const updateRecordingManifest = async (
-  projectId: string,
-  recordingId: string,
-  attachmentRecordingManifestApi: AttachmentRecordingManifestApi,
-  options?: RequestInit,
-): Promise<updateRecordingManifestResponse> => {
-  return apiMutator<updateRecordingManifestResponse>(
-    getUpdateRecordingManifestUrl(projectId, recordingId),
-    {
-      ...options,
-      method: "PUT",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentRecordingManifestApi),
-    },
-  );
-};
-
-export type resolveAttachmentOccurrencesResponse200 = {
-  data: AttachmentResolveResponseApi;
-  status: 200;
-};
-
-export type resolveAttachmentOccurrencesResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type resolveAttachmentOccurrencesResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type resolveAttachmentOccurrencesResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type resolveAttachmentOccurrencesResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type resolveAttachmentOccurrencesResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type resolveAttachmentOccurrencesResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type resolveAttachmentOccurrencesResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type resolveAttachmentOccurrencesResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type resolveAttachmentOccurrencesResponseSuccess =
-  resolveAttachmentOccurrencesResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type resolveAttachmentOccurrencesResponseError = (
-  | resolveAttachmentOccurrencesResponse400
-  | resolveAttachmentOccurrencesResponse401
-  | resolveAttachmentOccurrencesResponse403
-  | resolveAttachmentOccurrencesResponse404
-  | resolveAttachmentOccurrencesResponse409
-  | resolveAttachmentOccurrencesResponse413
-  | resolveAttachmentOccurrencesResponse429
-  | resolveAttachmentOccurrencesResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type resolveAttachmentOccurrencesResponse =
-  | resolveAttachmentOccurrencesResponseSuccess
-  | resolveAttachmentOccurrencesResponseError;
-
-export const getResolveAttachmentOccurrencesUrl = (projectId: string) => {
-  return `/tracer/v1/projects/${projectId}/attachments/resolve`;
-};
-
-export const resolveAttachmentOccurrences = async (
-  projectId: string,
-  attachmentResolveRequestApi: AttachmentResolveRequestApi,
-  options?: RequestInit,
-): Promise<resolveAttachmentOccurrencesResponse> => {
-  return apiMutator<resolveAttachmentOccurrencesResponse>(
-    getResolveAttachmentOccurrencesUrl(projectId),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentResolveRequestApi),
-    },
-  );
-};
-
-export type tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponse200 = {
-  data: AttachmentSourceEnvelopeResponseApi;
-  status: 200;
-};
-
-export type tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
-};
-
-export type tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseSuccess =
-  tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseError =
-  tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponse =
-  | tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseSuccess
-  | tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseError;
-
-export const getTracerV1ProjectsAttachmentsSourceEnvelopesCreateUrl = (
-  projectId: string,
-) => {
-  return `/tracer/v1/projects/${projectId}/attachments/source-envelopes`;
-};
-
-/**
- * Resolve a registered source to its sealed reference; never accept a URL.
- */
-export const tracerV1ProjectsAttachmentsSourceEnvelopesCreate = async (
-  projectId: string,
-  attachmentSourceEnvelopeRequestApi: AttachmentSourceEnvelopeRequestApi,
-  options?: RequestInit,
-): Promise<tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponse> => {
-  return apiMutator<tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponse>(
-    getTracerV1ProjectsAttachmentsSourceEnvelopesCreateUrl(projectId),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentSourceEnvelopeRequestApi),
-    },
-  );
-};
-
-export type initializeAttachmentUploadResponse201 = {
-  data: AttachmentUploadResponseApi;
-  status: 201;
-};
-
-export type initializeAttachmentUploadResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type initializeAttachmentUploadResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type initializeAttachmentUploadResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type initializeAttachmentUploadResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type initializeAttachmentUploadResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type initializeAttachmentUploadResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type initializeAttachmentUploadResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type initializeAttachmentUploadResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    201 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type initializeAttachmentUploadResponseSuccess =
-  initializeAttachmentUploadResponse201 & {
-    headers: ApiResponseHeaders;
-  };
-export type initializeAttachmentUploadResponseError = (
-  | initializeAttachmentUploadResponse400
-  | initializeAttachmentUploadResponse401
-  | initializeAttachmentUploadResponse403
-  | initializeAttachmentUploadResponse404
-  | initializeAttachmentUploadResponse409
-  | initializeAttachmentUploadResponse413
-  | initializeAttachmentUploadResponse429
-  | initializeAttachmentUploadResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type initializeAttachmentUploadResponse =
-  | initializeAttachmentUploadResponseSuccess
-  | initializeAttachmentUploadResponseError;
-
-export const getInitializeAttachmentUploadUrl = (projectId: string) => {
-  return `/tracer/v1/projects/${projectId}/attachments/uploads`;
-};
-
-export const initializeAttachmentUpload = async (
-  projectId: string,
-  attachmentUploadRequestApi: AttachmentUploadRequestApi,
-  options?: RequestInit,
-): Promise<initializeAttachmentUploadResponse> => {
-  return apiMutator<initializeAttachmentUploadResponse>(
-    getInitializeAttachmentUploadUrl(projectId),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentUploadRequestApi),
-    },
-  );
-};
-
-export type abortAttachmentUploadResponse200 = {
-  data: AttachmentStatusResponseApi;
-  status: 200;
-};
-
-export type abortAttachmentUploadResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type abortAttachmentUploadResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type abortAttachmentUploadResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type abortAttachmentUploadResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type abortAttachmentUploadResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type abortAttachmentUploadResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type abortAttachmentUploadResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type abortAttachmentUploadResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type abortAttachmentUploadResponseSuccess =
-  abortAttachmentUploadResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type abortAttachmentUploadResponseError = (
-  | abortAttachmentUploadResponse400
-  | abortAttachmentUploadResponse401
-  | abortAttachmentUploadResponse403
-  | abortAttachmentUploadResponse404
-  | abortAttachmentUploadResponse409
-  | abortAttachmentUploadResponse413
-  | abortAttachmentUploadResponse429
-  | abortAttachmentUploadResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type abortAttachmentUploadResponse =
-  | abortAttachmentUploadResponseSuccess
-  | abortAttachmentUploadResponseError;
-
-export const getAbortAttachmentUploadUrl = (
-  projectId: string,
-  uploadId: string,
-) => {
-  return `/tracer/v1/projects/${projectId}/attachments/uploads/${uploadId}/abort`;
-};
-
-export const abortAttachmentUpload = async (
-  projectId: string,
-  uploadId: string,
-  attachmentCompleteRequestApi: AttachmentCompleteRequestApi,
-  options?: RequestInit,
-): Promise<abortAttachmentUploadResponse> => {
-  return apiMutator<abortAttachmentUploadResponse>(
-    getAbortAttachmentUploadUrl(projectId, uploadId),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentCompleteRequestApi),
-    },
-  );
-};
-
-export type completeAttachmentUploadResponse202 = {
-  data: AttachmentStatusResponseApi;
-  status: 202;
-};
-
-export type completeAttachmentUploadResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type completeAttachmentUploadResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type completeAttachmentUploadResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type completeAttachmentUploadResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type completeAttachmentUploadResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type completeAttachmentUploadResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type completeAttachmentUploadResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type completeAttachmentUploadResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    202 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type completeAttachmentUploadResponseSuccess =
-  completeAttachmentUploadResponse202 & {
-    headers: ApiResponseHeaders;
-  };
-export type completeAttachmentUploadResponseError = (
-  | completeAttachmentUploadResponse400
-  | completeAttachmentUploadResponse401
-  | completeAttachmentUploadResponse403
-  | completeAttachmentUploadResponse404
-  | completeAttachmentUploadResponse409
-  | completeAttachmentUploadResponse413
-  | completeAttachmentUploadResponse429
-  | completeAttachmentUploadResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type completeAttachmentUploadResponse =
-  | completeAttachmentUploadResponseSuccess
-  | completeAttachmentUploadResponseError;
-
-export const getCompleteAttachmentUploadUrl = (
-  projectId: string,
-  uploadId: string,
-) => {
-  return `/tracer/v1/projects/${projectId}/attachments/uploads/${uploadId}/complete`;
-};
-
-export const completeAttachmentUpload = async (
-  projectId: string,
-  uploadId: string,
-  attachmentCompleteRequestApi: AttachmentCompleteRequestApi,
-  options?: RequestInit,
-): Promise<completeAttachmentUploadResponse> => {
-  return apiMutator<completeAttachmentUploadResponse>(
-    getCompleteAttachmentUploadUrl(projectId, uploadId),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(attachmentCompleteRequestApi),
-    },
-  );
-};
-
-export type streamAttachmentContentResponse200 = {
-  data: AttachmentStatusResponseApi;
-  status: 200;
-};
-
-export type streamAttachmentContentResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type streamAttachmentContentResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type streamAttachmentContentResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type streamAttachmentContentResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type streamAttachmentContentResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type streamAttachmentContentResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type streamAttachmentContentResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type streamAttachmentContentResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type streamAttachmentContentResponseSuccess =
-  streamAttachmentContentResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type streamAttachmentContentResponseError = (
-  | streamAttachmentContentResponse400
-  | streamAttachmentContentResponse401
-  | streamAttachmentContentResponse403
-  | streamAttachmentContentResponse404
-  | streamAttachmentContentResponse409
-  | streamAttachmentContentResponse413
-  | streamAttachmentContentResponse429
-  | streamAttachmentContentResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type streamAttachmentContentResponse =
-  | streamAttachmentContentResponseSuccess
-  | streamAttachmentContentResponseError;
-
-export const getStreamAttachmentContentUrl = (
-  projectId: string,
-  uploadId: string,
-) => {
-  return `/tracer/v1/projects/${projectId}/attachments/uploads/${uploadId}/content`;
-};
-
-export const streamAttachmentContent = async (
-  projectId: string,
-  uploadId: string,
-  streamAttachmentContentBody: Blob,
-  options?: RequestInit,
-): Promise<streamAttachmentContentResponse> => {
-  return apiMutator<streamAttachmentContentResponse>(
-    getStreamAttachmentContentUrl(projectId, uploadId),
-    {
-      ...options,
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/octet-stream",
-        ...options?.headers,
-      },
-      body: streamAttachmentContentBody,
-    },
-  );
-};
-
-export type attachmentUploadStatusResponse200 = {
-  data: AttachmentStatusResponseApi;
-  status: 200;
-};
-
-export type attachmentUploadStatusResponse400 = {
-  data: AttachmentErrorApi;
-  status: 400;
-};
-
-export type attachmentUploadStatusResponse401 = {
-  data: AttachmentErrorApi;
-  status: 401;
-};
-
-export type attachmentUploadStatusResponse403 = {
-  data: AttachmentErrorApi;
-  status: 403;
-};
-
-export type attachmentUploadStatusResponse404 = {
-  data: AttachmentErrorApi;
-  status: 404;
-};
-
-export type attachmentUploadStatusResponse409 = {
-  data: AttachmentErrorApi;
-  status: 409;
-};
-
-export type attachmentUploadStatusResponse413 = {
-  data: AttachmentErrorApi;
-  status: 413;
-};
-
-export type attachmentUploadStatusResponse429 = {
-  data: AttachmentErrorApi;
-  status: 429;
-};
-
-export type attachmentUploadStatusResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 401 | 403 | 404 | 409 | 413 | 429
-  >;
-};
-
-export type attachmentUploadStatusResponseSuccess =
-  attachmentUploadStatusResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type attachmentUploadStatusResponseError = (
-  | attachmentUploadStatusResponse400
-  | attachmentUploadStatusResponse401
-  | attachmentUploadStatusResponse403
-  | attachmentUploadStatusResponse404
-  | attachmentUploadStatusResponse409
-  | attachmentUploadStatusResponse413
-  | attachmentUploadStatusResponse429
-  | attachmentUploadStatusResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type attachmentUploadStatusResponse =
-  | attachmentUploadStatusResponseSuccess
-  | attachmentUploadStatusResponseError;
-
-export const getAttachmentUploadStatusUrl = (
-  projectId: string,
-  uploadId: string,
-) => {
-  return `/tracer/v1/projects/${projectId}/attachments/uploads/${uploadId}/status`;
-};
-
-export const attachmentUploadStatus = async (
-  projectId: string,
-  uploadId: string,
-  options?: RequestInit,
-): Promise<attachmentUploadStatusResponse> => {
-  return apiMutator<attachmentUploadStatusResponse>(
-    getAttachmentUploadStatusUrl(projectId, uploadId),
-    {
-      ...options,
-      method: "GET",
+      body: JSON.stringify(whySeriesRequestApi),
     },
   );
 };

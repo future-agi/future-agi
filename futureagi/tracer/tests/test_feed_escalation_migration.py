@@ -8,26 +8,8 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
+from tfc.tests.app_rollback import unapply_app_from
 from tracer.tests.test_feed_escalation_policy import T
-
-
-def _unapply_feed_escalation(executor):
-    """Return tracer to its 0116 shape for the Error Feed escalation branch only.
-
-    Unapplies 0117_feed_escalation_policy and everything that depends on it, in
-    the order Django's own backwards migration uses. Other branches after 0116
-    stay applied: none of them changes the tables this test writes through the
-    0116 models, and some (the attachment fences) are irreversible by design.
-    """
-    graph = executor.loader.graph
-    applied = executor.loader.applied_migrations
-    plan = [
-        (graph.nodes[key], True)
-        for key in graph.backwards_plan(("tracer", "0117_feed_escalation_policy"))
-        if key in applied
-    ]
-    assert plan, "the Error Feed escalation branch is not applied"
-    executor.migrate([], plan=plan)
 
 
 @pytest.mark.integration
@@ -57,7 +39,8 @@ def test_upgrade_keeps_legacy_statuses_and_automation_adopts_open_issues(
         workspace_id=observe_project.workspace_id,
     )
     execution = TestExecution.no_workspace_objects.create(run_test=run)
-    _unapply_feed_escalation(executor)
+    # 0117 and the tracer migrations built on it; no other app depends on them.
+    unapply_app_from(executor, ("tracer", "0117_feed_escalation_policy"))
     try:
         old_apps = executor.loader.project_state(
             [("tracer", "0116_error_feed_alert_models")]

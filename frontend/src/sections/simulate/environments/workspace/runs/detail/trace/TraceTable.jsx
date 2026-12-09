@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Box,
   Checkbox,
+  Fade,
   Stack,
   Typography,
   Table,
@@ -14,6 +15,7 @@ import {
   tableCellClasses,
   tableHeadClasses,
   tableRowClasses,
+  useMediaQuery,
 } from "@mui/material";
 
 import {
@@ -163,8 +165,13 @@ export default function TraceTable({
   }, [groupView, groups, setGroupView]);
   // The open call's row must be visible: expand its group once per call, then
   // bring the row into view.
+  // A scenario row stays the open row while any of its trials is open.
+  const isActive = (row) =>
+    !!activeCallId &&
+    (row.id === activeCallId ||
+      !!row.trials?.some((trial) => trial.callId === activeCallId));
   const activeGroupLabel = activeCallId
-    ? groups.find((g) => g.rows.some((row) => row.id === activeCallId))?.label
+    ? groups.find((g) => g.rows.some(isActive))?.label
     : undefined;
   useEffect(() => {
     if (!activeGroupLabel || expandedForRef.current === activeCallId) return;
@@ -182,8 +189,9 @@ export default function TraceTable({
     activeRowRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [activeCallId, activeGroupLabel, activeGroupCollapsed]);
 
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const renderRow = (t) => {
-    const active = t.id === activeCallId;
+    const active = isActive(t);
     return (
       <TableRow
         key={t.id}
@@ -345,7 +353,17 @@ export default function TraceTable({
                         }
                       }
                     />
-                    {isOpen(g.label) && g.rows.map(renderRow)}
+                    {g.rows.map((t) => (
+                      <Fade
+                        key={t.id}
+                        in={isOpen(g.label)}
+                        appear={false}
+                        timeout={reduceMotion ? 0 : undefined}
+                        unmountOnExit
+                      >
+                        {renderRow(t)}
+                      </Fade>
+                    ))}
                   </React.Fragment>
                 ))}
           </TableBody>

@@ -88,6 +88,11 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
         scheme, hostname = "", None
     if scheme != "https" or not hostname:
         raise _refuse("policy_invalid", "policy.base_url must be an https:// URL.")
+    if target.username is not None or target.password is not None or target.query:
+        raise _refuse(
+            "policy_invalid",
+            "policy.base_url must not include credentials or query parameters.",
+        )
     from simulate.services.hosted_harness_gateway import _validate_egress_host
 
     try:
@@ -97,7 +102,7 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
     except (HostedHarnessError, ValueError) as exc:
         raise _refuse(
             "policy_endpoint_private",
-            "policy.base_url must be a public host: the sandbox reaches only public"
+            "policy.base_url must be a public host: your environment reaches only public"
             " HTTPS endpoints, never a private network.",
         ) from exc
     return base_url.rstrip("/"), api_key
@@ -160,9 +165,10 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
             # environment from the catalogue does not give us.
             raise _refuse(
                 "environment_not_runnable",
-                f"{env_name!r} is a ready environment. Training sessions can use it, but runs"
-                " need an environment you locked: start the run on one of your"
-                " organization's locked environments.",
+                f"{env_name!r} is a ready environment. Training sessions and policy_only"
+                " evaluations can use it, but a run or a hosted_agent evaluation plays your"
+                " environment's own agent, so it needs an environment you locked: use one of"
+                " your organization's locked environments.",
                 422,
             )
         raise not_found
@@ -323,19 +329,37 @@ def policy_launch(job: HostedHarnessJob) -> tuple[str, str] | None:
 
 
 def forget_ended_policy_keys() -> int:
-    """Delete the stored trainer keys of path-B runs that have ended, as a terminal run
-    never launches again. Returns how many were deleted."""
+    """Delete the stored trainer keys of path-B runs and test evaluations that have ended, as a
+    terminal run never launches again. Returns how many were deleted."""
+    from simulate.models import RlEvaluation
 
     stored = HostedHarnessSecret.no_workspace_objects.filter(
         name__startswith=_POLICY_SECRET_PREFIX
     )
-    ended = HostedHarnessJob.no_workspace_objects.filter(
-        state__in=TERMINAL_JOB_STATES,
-        payload__metadata__policy_endpoint__secret__in=list(
-            stored.values_list("name", flat=True)
-        ),
-    ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
-    deleted, _ = stored.filter(name__in=list(ended)).delete()
+    stored_names = list(stored.values_list("name", flat=True))
+    if not stored_names:
+        return 0
+    ended_jobs = list(
+        HostedHarnessJob.no_workspace_objects.filter(
+            state__in=TERMINAL_JOB_STATES,
+            payload__metadata__policy_endpoint__secret__in=stored_names,
+        ).values_list("payload__metadata__policy_endpoint__secret", flat=True)
+    )
+    ended_evals = list(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(
+                RlEvaluation.State.COMPLETED,
+                RlEvaluation.State.FAILED,
+                RlEvaluation.State.CANCELED,
+            ),
+            policy_secret__in=stored_names,
+        ).values_list("policy_secret", flat=True)
+    )
+    deleted, _ = stored.filter(name__in=ended_jobs + ended_evals).delete()
+    if ended_evals:
+        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
+            policy_secret=""
+        )
     return deleted
 
 
@@ -516,6 +540,17 @@ def _path_b_runs():
     )
 
 
+def _stoppable_runs():
+    """Path B's train runs and the test runs of blind evaluations: both are stopped when the
+    key that started them is revoked or their lock is unlocked."""
+    from django.db.models import Q
+
+    return HostedHarnessJob.no_workspace_objects.filter(
+        Q(split=TaskSplit.TRAIN, payload__metadata__has_key="policy_endpoint")
+        | Q(split=TaskSplit.TEST, payload__metadata__has_key="rl_test_eval")
+    )
+
+
 def stop_runs() -> dict[str, int]:
     """Stop live "train my model" runs whose key was disabled or deleted, or whose environment
     was unlocked: their episodes end cancelled, not scored. The sweep calls this with the
@@ -528,7 +563,7 @@ def stop_runs() -> dict[str, int]:
     )
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
-    live = _path_b_runs().exclude(state__in=TERMINAL_JOB_STATES)
+    live = _stoppable_runs().exclude(state__in=TERMINAL_JOB_STATES)
     unlocked = list(live.filter(locked_version__unlocked_at__isnull=False))
     unlocked_ids = {run.id for run in unlocked}
     key_ids = {

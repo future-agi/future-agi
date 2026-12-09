@@ -20,6 +20,7 @@ type Profile struct {
 	Operations         map[string]string `json:"operations"`
 	SessionFallback    string            `json:"session_fallback"`
 	SessionPresence    bool              `json:"session_presence"`
+	ContentPresence    bool              `json:"content_presence"`
 	SummaryOperations  []string          `json:"summary_operations"`
 	TimingNames        []string          `json:"timing_names"`
 	TimingPrefixes     []string          `json:"timing_prefixes"`

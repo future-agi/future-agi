@@ -209,6 +209,38 @@ func TestPendingChargeLeavesTheCredentialBehind(t *testing.T) {
 	}
 }
 
+// A finished run is charged with the attribution of the call that started
+// it, never with the video lifecycle's keys, whatever its stored charge holds:
+// the run's spend is recorded as usual.
+func TestRestoredRunChargeDropsServerOwnedVideoKeys(t *testing.T) {
+	videoKeys := []string{models.MetadataVideoID, models.MetadataVideoSettlement, models.MetadataVideoCostUSD, models.MetadataVideoGlobalScopes, models.MetadataVideoWire, "model_alias", "rbac_team"}
+	metadata := map[string]string{"auth_key_name": "creator"}
+	for _, key := range videoKeys {
+		metadata[key] = "0"
+	}
+	metadata[models.MetadataVideoSettlement] = models.VideoSettlementDirect
+	metadata["model_alias"] = "discount-gpt-4o"
+	metadata["rbac_team"] = "finance"
+
+	h := &Handlers{runCharges: newMemoryRunCharges()}
+	ctx := context.Background()
+	h.runCharges.Put(ctx, "run_1", pendingCharge{Model: "gpt-4o", Metadata: metadata})
+
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	if !h.observeRun(ctx, rc, []byte(runCompleted), false) {
+		t.Fatal("the finished run was not charged")
+	}
+	for _, key := range videoKeys {
+		if value, kept := rc.Metadata[key]; kept {
+			t.Errorf("the run's charge carries %s=%q from its stored charge", key, value)
+		}
+	}
+	if rc.Metadata["auth_key_name"] != "creator" {
+		t.Errorf("the run's charge lost the starter's attribution: %v", rc.Metadata)
+	}
+}
+
 func TestRunChargeStoresHandBackOnce(t *testing.T) {
 	stores := map[string]runChargeStore{"memory": newMemoryRunCharges()}
 	addr := os.Getenv("TEST_REDIS_ADDR")

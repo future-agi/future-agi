@@ -61,7 +61,10 @@ services:
           "peerdb-temporal:7233",
         ]
   backend:
-    networks: [default, link-public]
+    # Here the executor is on link-public instead of the base file's executor
+    # network; !override keeps each caller's membership exact (managed-mock
+    # attests it), as on the workers below.
+    networks: !override [default, link-public]
     depends_on:
       mock-google:
         condition: service_healthy
@@ -132,7 +135,7 @@ services:
       INSTANT_EVAL_CONFIRM_ROWS: "3"
   worker:
     # Async code evals use the same isolated executor as the playground.
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     # Keep the worker mount-free for the managed-mock attestation as well.
     volumes: !reset []
@@ -171,13 +174,13 @@ services:
   # Keep explicit queue workers connected too when a profile selects them.
   # Their base YAML anchor is expanded before this overlay is merged.
   worker-default:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       METRICS_ENABLED: "1"
   worker-tasks-s:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -186,7 +189,7 @@ services:
       metrics-schema-bootstrap:
         condition: service_completed_successfully
   worker-tasks-l:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -195,13 +198,13 @@ services:
       metrics-schema-bootstrap:
         condition: service_completed_successfully
   worker-tasks-xl:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       METRICS_ENABLED: "1"
   worker-exact-aggregation:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     volumes: !reset []
     environment:
@@ -218,17 +221,17 @@ services:
       metrics-schema-bootstrap:
         condition: service_completed_successfully
   worker-trace-ingestion:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   worker-agent-compass:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   worker-simulation-runner:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -236,7 +239,7 @@ services:
     extends:
       file: ./docker-compose.distributed.yml
       service: worker
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     volumes: !reset []
     environment:
@@ -271,7 +274,7 @@ services:
       - "127.0.0.1:28084:8080"
     restart: "no"
   worker-sql-workbench:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     volumes: !reset []
     environment:
@@ -405,8 +408,11 @@ services:
 
   # Dedicated executor selection/fallback policy reuses the executor harness.
   # Its only networks are internal: no default route to real destinations.
+  # !override drops the base file's executor network instead of adding to it.
   code-executor:
-    networks: [link-public, link-private]
+    networks: !override
+      link-public: {}
+      link-private: {}
     extra_hosts:
       - "allowed.example:11.23.0.10"
       - "worker-allowed.example:11.23.0.11"
