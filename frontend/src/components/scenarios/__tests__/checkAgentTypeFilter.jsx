@@ -8,7 +8,8 @@ import {
 } from "@testing-library/react";
 import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, expect, vi } from "vitest";
+import { afterEach, beforeAll, expect, vi } from "vitest";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
 import axios from "src/utils/axios";
 
 vi.mock("src/auth/hooks", () => ({
@@ -27,6 +28,10 @@ vi.mock("src/components/data-table", async () => ({
     await import("src/components/data-table/DataTablePagination")
   ).default,
 }));
+
+// Requests go through the real axios client, whose contract check would
+// otherwise load the contract on the first request and delay it.
+beforeAll(() => loadOpenApiContract());
 
 const originalAdapter = axios.defaults.adapter;
 afterEach(() => {
