@@ -56,10 +56,11 @@ def structural_findings(
 ) -> StructuralFinding | None:
     """What the environment version's contract alone shows tool routing cannot do.
 
-    A tool the build recorded as unreachable, or a service-backed tool naming no
-    service, cannot be routed to the test world, unless the build certified it as
-    watched inside the agent (``watched``, from ``watched_in_run``). A tool calling an
-    API someone else runs is production-only, by the rule the Tools card reads.
+    A tool the build recorded as unreachable, or a service-backed tool naming neither
+    a service nor an endpoint, cannot be routed to the test world, unless the build
+    certified it as watched inside the agent (``watched``, from ``watched_in_run``). A
+    tool calling an API someone else runs is production-only, by the rule the Tools
+    card reads.
     """
     contract = contract or {}
     unroutable = sorted(
@@ -68,7 +69,11 @@ def structural_findings(
         if isinstance(entry, Mapping)
         and (
             (entry.get("mode") == "unreachable" and entry.get("tool") not in watched)
-            or (entry.get("mode") == "service" and not entry.get("service"))
+            or (
+                entry.get("mode") == "service"
+                and not entry.get("service")
+                and not entry.get("endpoint")
+            )
         )
     )
     if unroutable:
