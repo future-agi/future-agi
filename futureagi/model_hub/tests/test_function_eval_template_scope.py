@@ -213,3 +213,59 @@ def test_create_copies_system_function_template(auth_client, organization, works
     assert created.owner == OwnerChoices.USER.value
     assert created.config["fixture_marker"] == marker
     assert created.config["function_eval"] is True
+
+
+def test_eval_test_answers_404_for_function_template_of_sibling_workspace(
+    auth_client, organization, workspace, sibling_workspace
+):
+    source, _ = function_template(
+        "sibling-workspace-test-function",
+        organization=organization,
+        workspace=sibling_workspace,
+    )
+    payload = {
+        "name": "sibling-scope-test-run",
+        "template_type": "Function",
+        "template_id": str(source.id),
+        "eval_type_id": "Contains",
+        "model": "",
+        "output_type": "Pass/Fail",
+        "required_keys": ["text"],
+        "input_data_types": {"text": "text"},
+        "config": {
+            "mapping": {"text": "hello"},
+            "config": {"keywords": ["hello"]},
+        },
+    }
+
+    with patch("model_hub.views.separate_evals.run_eval_func") as run_eval:
+        response = auth_client.post(TEST_URL, payload, format="json")
+
+    assert_not_found(response, source)
+    run_eval.assert_not_called()
+
+
+def test_caller_without_a_workspace_cannot_use_another_organizations_template(
+    user, organization, other_org_workspace
+):
+    """With no current workspace the organization's templates and the
+    built-in ones are visible, never another organization's."""
+    from rest_framework.test import APIClient
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+    source, marker = function_template(
+        "other-org-no-workspace-function",
+        organization=other_org_workspace.organization,
+        workspace=other_org_workspace,
+    )
+
+    response = client.post(
+        CREATE_URL, create_payload("no-workspace-copy", source.id), format="json"
+    )
+
+    assert_not_found(response, source)
+    assert not EvalTemplate.no_workspace_objects.filter(
+        name="no-workspace-copy"
+    ).exists()
+    assert stored_with(marker) == [source.id]
