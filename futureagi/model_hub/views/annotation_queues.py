@@ -1864,7 +1864,7 @@ def _serialize_eval_log(log):
 
 
 # Item ids keyed by owner (project id, organization id), then by span or trace id.
-_ItemIdsByOwner = dict[tuple[object, object], dict[str, list[object]]]
+_ItemIdsByOwner = dict[tuple[uuid.UUID, uuid.UUID], dict[str, list[object]]]
 
 
 def _eval_metrics_for_queue_items(items):
