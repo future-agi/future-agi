@@ -5,10 +5,13 @@ own sign-in only.
 A user's API key pair, the organization's system key, or a request forced in
 for the user with no sign-in (the way a connected app's call reaches the API)
 is refused with ``api_key_not_allowed`` before the view runs, and changes
-nothing; on the passkey and authenticator app routes an API key may be turned
+nothing; on the passkey and authenticator app routes an API key is turned
 away first by their own check, with ``api_key_session``. The same request
-from the user's signed-in session gets past the check; the view may still
-answer it with its own 400.
+from the user's signed-in session reaches the view, which answers with the
+status each case names.
+
+The two-factor status, the count of unused recovery codes and the passkey
+list are read-only metadata and stay outside the sign-in check on purpose.
 """
 
 from collections.abc import Callable
@@ -81,6 +84,11 @@ class Case:
     setup: Callable | None = None
     # A module the endpoint needs; the case is skipped without it.
     needs: str | None = None
+    # What the view answers the user's own signed-in session.
+    allowed: int = status.HTTP_200_OK
+    # A passkey or authenticator app route, where an API key is turned away
+    # first with ``api_key_session``.
+    factor: bool = False
 
 
 def _key_client(user, workspace):
@@ -212,41 +220,78 @@ def _approval_pending(account):
 
 
 CASES = {
-    "totp-setup": Case("post", "/accounts/2fa/totp/setup/", None, _second_factor),
+    # The account already has a confirmed authenticator app.
+    "totp-setup": Case(
+        "post",
+        "/accounts/2fa/totp/setup/",
+        None,
+        _second_factor,
+        allowed=status.HTTP_400_BAD_REQUEST,
+        factor=True,
+    ),
     "totp-confirm": Case(
-        "post", "/accounts/2fa/totp/confirm/", _current_code, _second_factor
+        "post",
+        "/accounts/2fa/totp/confirm/",
+        _current_code,
+        _second_factor,
+        allowed=status.HTTP_400_BAD_REQUEST,
+        factor=True,
     ),
     "totp-disable": Case(
-        "delete", "/accounts/2fa/totp/", _current_code, _second_factor
+        "delete", "/accounts/2fa/totp/", _current_code, _second_factor, factor=True
     ),
     "recovery-codes-regenerate": Case(
         "post",
         "/accounts/2fa/recovery-codes/regenerate/",
         _current_code,
         _recovery_codes,
+        factor=True,
     ),
     "passkey-register-options": Case(
-        "post", PASSKEY_REGISTER_OPTIONS_URL, None, _registration_challenge
+        "post",
+        PASSKEY_REGISTER_OPTIONS_URL,
+        None,
+        _registration_challenge,
+        factor=True,
     ),
+    # No registration challenge is on file for this request.
     "passkey-register-verify": Case(
-        "post", PASSKEY_REGISTER_VERIFY_URL, PASSKEY_REGISTER_BODY, _passkeys
+        "post",
+        PASSKEY_REGISTER_VERIFY_URL,
+        PASSKEY_REGISTER_BODY,
+        _passkeys,
+        allowed=status.HTTP_400_BAD_REQUEST,
+        factor=True,
     ),
     "passkey-rename": Case(
-        "patch", "/accounts/passkeys/{passkey}/", {"name": "Renamed"}, _passkeys
+        "patch",
+        "/accounts/passkeys/{passkey}/",
+        {"name": "Renamed"},
+        _passkeys,
+        factor=True,
     ),
-    "passkey-delete": Case("delete", "/accounts/passkeys/{passkey}/", None, _passkeys),
+    "passkey-delete": Case(
+        "delete",
+        "/accounts/passkeys/{passkey}/",
+        None,
+        _passkeys,
+        allowed=status.HTTP_204_NO_CONTENT,
+        factor=True,
+    ),
     "two-factor-policy-update": Case(
         "put",
         POLICY_URL,
         {"require_2fa": True, "require_2fa_grace_period_days": 10},
         _policy,
     ),
+    # The organization already has its one identity provider.
     "idp-upload": Case(
         "post",
         IDP_URL,
         {"name": "synthetic-idp", "identity_type": "2", "is_enabled": "true"},
         _idps,
         format="multipart",
+        allowed=status.HTTP_400_BAD_REQUEST,
     ),
     "idp-update": Case(
         "put",
@@ -357,10 +402,9 @@ def test_only_the_users_own_sign_in_gets_past_the_check(
     if case.setup:
         case.setup(account)
     before = case.snapshot(account)
+    key_codes = KEY_REFUSED_CODES if case.factor else (REFUSED_CODE,)
 
-    _assert_refused(
-        _send(_key_client(user, workspace), case, account), KEY_REFUSED_CODES
-    )
+    _assert_refused(_send(_key_client(user, workspace), case, account), key_codes)
     assert case.snapshot(account) == before
 
     # auth_client signs in with force_authenticate: no token, as a connected
@@ -371,15 +415,50 @@ def test_only_the_users_own_sign_in_gets_past_the_check(
     system_key_client = _system_key_client(account)
     before = case.snapshot(account)
 
-    _assert_refused(_send(system_key_client, case, account), KEY_REFUSED_CODES)
+    _assert_refused(_send(system_key_client, case, account), key_codes)
     assert case.snapshot(account) == before
 
     allowed = _send(signed_in_client, case, account)
 
-    assert allowed.status_code not in (
-        status.HTTP_401_UNAUTHORIZED,
-        status.HTTP_403_FORBIDDEN,
-    ), allowed.content
+    assert allowed.status_code == case.allowed, allowed.content
+    if case.allowed == status.HTTP_400_BAD_REQUEST:
+        # The view's own check answered, and nothing changed.
+        assert case.snapshot(account) == before
+    else:
+        # The view ran and did its work: a stub installer was called, a row
+        # or a challenge changed.
+        assert case.snapshot(account) != before
+
+
+def test_the_read_routes_answer_a_request_with_no_sign_in(account, auth_client):
+    """The two-factor status, the recovery code count and the passkey list are
+    read-only metadata: a request forced in for the user, with no sign-in and
+    no API key, reads them, while every write on the same resources is turned
+    away."""
+    status_response = auth_client.get("/accounts/2fa/status/")
+    count_response = auth_client.get("/accounts/2fa/recovery-codes/")
+    list_response = auth_client.get("/accounts/passkeys/")
+
+    assert status_response.status_code == status.HTTP_200_OK, status_response.content
+    assert count_response.status_code == status.HTTP_200_OK, count_response.content
+    assert list_response.status_code == status.HTTP_200_OK, list_response.content
+    assert [row["id"] for row in list_response.json()] == [str(account.passkey.id)]
+
+    for case in CASES.values():
+        if not case.factor:
+            continue
+        before = case.snapshot(account)
+        _assert_refused(_send(auth_client, case, account))
+        assert case.snapshot(account) == before
+
+
+def test_a_member_reads_identity_providers_with_an_api_key(account, user, workspace):
+    """Reading the identity providers stays outside the sign-in check, unlike
+    the upload, update and delete above."""
+    response = _key_client(user, workspace).get(IDP_URL)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert str(account.idp.id) in response.content.decode()
 
 
 def test_an_api_key_cannot_register_a_passkey(account, user, workspace):
