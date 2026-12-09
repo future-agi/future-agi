@@ -330,11 +330,17 @@ class RepoIntegrityTest(unittest.TestCase):
 
 @unittest.skipUnless(HAS_PYTEST, "requires pytest in the active Python environment")
 class PytestPluginIntegrationTest(unittest.TestCase):
-    def _run_pytest(self, cwd: pathlib.Path, *args: str) -> subprocess.CompletedProcess:
+    def _clean_env(self, **extra: str) -> dict[str, str]:
         env = {
-            **os.environ,
-            "PYTHONPATH": str(CI_DIR),
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("DJANGO_SETTINGS_MODULE", "PYTEST_ADDOPTS")
         }
+        env["PYTHONPATH"] = str(CI_DIR)
+        env.update(extra)
+        return env
+
+    def _run_pytest(self, cwd: pathlib.Path, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             [
                 sys.executable,
@@ -344,11 +350,13 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                 "addopts=",
                 "--noconftest",
                 "-p",
+                "no:django",
+                "-p",
                 "collected_ids",
                 *args,
             ],
             cwd=cwd,
-            env=env,
+            env=self._clean_env(),
             capture_output=True,
             text=True,
             timeout=60,
@@ -464,11 +472,7 @@ class PytestPluginIntegrationTest(unittest.TestCase):
             for group in (1, 2):
                 art = root / f"collected-ids-main-{group}"
                 art.mkdir()
-                env = {
-                    **os.environ,
-                    "PYTHONPATH": str(CI_DIR),
-                    "EXPECT_GROUP": str(group),
-                }
+                env = self._clean_env(EXPECT_GROUP=str(group))
                 proc = subprocess.run(
                     [
                         sys.executable,
@@ -477,6 +481,8 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                         "-o",
                         "addopts=",
                         "--noconftest",
+                        "-p",
+                        "no:django",
                         "-p",
                         "collected_ids",
                         "-v",
@@ -571,7 +577,7 @@ class PytestPluginIntegrationTest(unittest.TestCase):
             plan_path.write_bytes(shard_plan.canonical_bytes(plan))
             self.assertEqual(plan["shards"]["1"], ["app/tests/test_kept.py"])
 
-            env = {**os.environ, "PYTHONPATH": str(CI_DIR)}
+            env = self._clean_env()
             main_proc = subprocess.run(
                 [
                     sys.executable,
@@ -579,6 +585,8 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                     "pytest",
                     "-o",
                     "addopts=",
+                    "-p",
+                    "no:django",
                     "-p",
                     "collected_ids",
                     "-q",
@@ -604,6 +612,8 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                     "pytest",
                     "-o",
                     "addopts=",
+                    "-p",
+                    "no:django",
                     "-p",
                     "collected_ids",
                     "-q",
@@ -662,8 +672,6 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            base_env = {**os.environ, "PYTHONPATH": str(CI_DIR)}
-
             # 1. No --ci-suite and no positional args with main -m -> auto-infers main.
             main_ids = root / "main-ids.txt"
             main_proc = subprocess.run(
@@ -674,6 +682,8 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                     "-o",
                     "addopts=",
                     "-p",
+                    "no:django",
+                    "-p",
                     "collected_ids",
                     "-q",
                     "-m",
@@ -681,7 +691,7 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                     f"--ci-collected-ids={main_ids}",
                 ],
                 cwd=root,
-                env={**base_env, "FAIL_ON_METRIC_IMPORT": "1"},
+                env=self._clean_env(FAIL_ON_METRIC_IMPORT="1"),
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -708,6 +718,8 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                     "-o",
                     "addopts=",
                     "-p",
+                    "no:django",
+                    "-p",
                     "collected_ids",
                     "-q",
                     "-m",
@@ -715,7 +727,7 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                     f"--ci-collected-ids={metrics_ids}",
                 ],
                 cwd=root,
-                env={**base_env, "FAIL_ON_MAIN_IMPORT": "1"},
+                env=self._clean_env(FAIL_ON_MAIN_IMPORT="1"),
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -754,6 +766,8 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                     "-o",
                     "addopts=",
                     "-p",
+                    "no:django",
+                    "-p",
                     "collected_ids",
                     "-q",
                     "-m",
@@ -761,7 +775,7 @@ class PytestPluginIntegrationTest(unittest.TestCase):
                     f"@{failed_file}",
                 ],
                 cwd=root,
-                env=base_env,
+                env=self._clean_env(),
                 capture_output=True,
                 text=True,
                 timeout=60,

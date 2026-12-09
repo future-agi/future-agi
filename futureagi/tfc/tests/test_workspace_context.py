@@ -4,7 +4,10 @@ These tests verify thread isolation, get/set/clear behavior,
 and middleware cleanup.
 """
 
+import importlib
+import sys
 import threading
+import uuid
 from types import SimpleNamespace
 
 from tfc.middleware.workspace_context import (
@@ -287,3 +290,41 @@ class TestThreadIsolation:
 
         assert results["A"] == "ws-a", "Thread A should still have its workspace"
         assert results["B"] is None, "Thread B should have cleared its workspace"
+
+
+def test_lazy_module_and_urlconf_imports_clear_and_restore_workspace_context(
+    tmp_path, monkeypatch
+):
+    """Lazy URLconf and direct view imports never bake active workspace into querysets."""
+    from django.urls.resolvers import RegexPattern, URLResolver
+
+    from accounts.models.workspace import Workspace
+
+    urlconf_name = f"_tmp_urlconf_ctx_{uuid.uuid4().hex}"
+    direct_name = f"_tmp_direct_ctx_{uuid.uuid4().hex}"
+    body = (
+        "from model_hub.models.annotation_queues import AnnotationQueue\n"
+        "from tfc.middleware.workspace_context import get_current_workspace\n"
+        "SEEN_WORKSPACE = get_current_workspace()\n"
+        "CLASS_QUERYSET = AnnotationQueue.objects.all()\n"
+        "urlpatterns = []\n"
+    )
+    (tmp_path / f"{urlconf_name}.py").write_text(body, encoding="utf-8")
+    (tmp_path / f"{direct_name}.py").write_text(body, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    ws = Workspace(id=uuid.uuid4(), organization_id=uuid.uuid4(), is_default=False)
+    set_workspace_context(workspace=ws, organization="org-live", user="user-live")
+    try:
+        urlconf_mod = URLResolver(RegexPattern(r"^/"), urlconf_name).urlconf_module
+        direct_mod = importlib.import_module(direct_name)
+        for mod in (urlconf_mod, direct_mod):
+            assert mod.SEEN_WORKSPACE is None
+            assert str(ws.id) not in str(mod.CLASS_QUERYSET.query)
+        assert get_current_workspace() is ws
+        assert get_current_organization() == "org-live"
+        assert get_current_user() == "user-live"
+    finally:
+        clear_workspace_context()
+        sys.modules.pop(urlconf_name, None)
+        sys.modules.pop(direct_name, None)

@@ -984,6 +984,7 @@ from accounts.models.workspace import Workspace
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
+    restored_workspace_context,
     set_workspace_context,
 )
 
@@ -1138,6 +1139,34 @@ class WorkspaceAwareAPIClient(APIClient):
             APIView.initial = _original_apiview_initial
             _WORKSPACE_INITIAL_PATCH_ACTIVE = False
         self._patcher = None
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _isolate_module_import_workspace_context():
+    """Execute lazy module imports with an empty workspace context.
+
+    Production clears thread-local workspace context in
+    ``WorkspaceContextMiddleware.process_request`` before URL resolution.
+    ``tfc.settings.test`` omits that middleware while the ``user``/``workspace``
+    fixtures bind a workspace context; a plain ``APIClient`` request or a
+    function-local ``from <app>.views... import ...`` can then trigger the first
+    import of a view module defining class-level ``queryset = Model.objects.all()``
+    while a test workspace is active, permanently baking that dead workspace
+    filter into ViewSet class attributes for the rest of the worker process.
+    """
+    from importlib.machinery import SourceFileLoader
+
+    original = SourceFileLoader.exec_module
+
+    def _clean_exec_module(self, module):
+        with restored_workspace_context(workspace=None, organization=None, user=None):
+            return original(self, module)
+
+    SourceFileLoader.exec_module = _clean_exec_module
+    try:
+        yield
+    finally:
+        SourceFileLoader.exec_module = original
 
 
 @pytest.fixture(autouse=True)
