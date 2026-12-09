@@ -253,6 +253,20 @@ def regrade_mapping(config: SimulateEvalConfig) -> dict[str, str] | None:
     return {key: _SUITE_EVAL_REGRADE_SOURCES[key] for key in keys}
 
 
+def _run_test_owners() -> QuerySet[HostedHarnessJob]:
+    """Every harness job that can own a run test, deleted ones included.
+
+    The run test and its runs outlive their environment: deleting an
+    environment hides its job, not the run test, which stays on the run-test
+    page. For the artifact level a run test's recordings are read at, it is a
+    harness run test, at its job's level, for as long as it exists, so deleting
+    the environment never makes its recordings readable. ``_base_manager`` is
+    the plain manager: no soft-delete filter and, like ``no_workspace_objects``,
+    no workspace filter.
+    """
+    return HostedHarnessJob._base_manager.all()
+
+
 def is_harness_run_test(run_test_id) -> bool:
     """Whether a harness environment owns this run test.
 
@@ -270,21 +284,70 @@ def harness_artifact_level(run_test_id) -> str | None:
     """The artifact level a recording eval of this run test is checked against.
 
     For the run-test page's routes, which know the run test but not the
-    environment. Every harness job on it is asked and a level that keeps no
-    recordings wins, so a recording eval is refused if any of them would have
-    nothing to grade. ``None`` when no harness job owns the run test, which
-    ``recordings_kept`` reads as kept.
+    environment. Every harness job on it is asked, deleted ones included
+    (``_run_test_owners``), and a level that keeps no recordings wins, so a
+    recording eval is refused if any of them would have nothing to grade.
+    ``None`` only when no harness job ever owned the run test, which
+    ``recordings_kept`` reads as kept. A missing id is ``None`` without a
+    query, which would otherwise match every job that has no run test yet.
     """
+    if not run_test_id:
+        return None
     levels = list(
-        HostedHarnessJob.no_workspace_objects.filter(run_test_id=run_test_id)
+        _run_test_owners()
+        .filter(run_test_id=run_test_id)
         .order_by("artifact_level")
         .values_list("artifact_level", flat=True)
         .distinct()
     )
+    return _strictest_level(levels)
+
+
+def _strictest_level(levels: list[str]) -> str | None:
+    """The level ``harness_artifact_level`` answers from a run test's job levels.
+
+    ``levels`` are sorted. The first that keeps no recordings wins, else the
+    first; ``None`` when there are none.
+    """
     for level in levels:
         if not recordings_kept(level):
             return level
     return levels[0] if levels else None
+
+
+def harness_artifact_levels(run_test_ids) -> dict:
+    """``harness_artifact_level`` for each of ``run_test_ids``, in one query.
+
+    For a list page whose rows belong to several run tests. Every id asked
+    for is in the result; one no harness job owns maps to ``None``, as
+    ``harness_artifact_level`` answers it. A missing id is left out.
+    """
+    ids = {run_test_id for run_test_id in run_test_ids if run_test_id}
+    if not ids:
+        return {}
+    by_run_test: dict = {}
+    for run_test_id, level in (
+        _run_test_owners()
+        .filter(run_test_id__in=ids)
+        .order_by("run_test_id", "artifact_level")
+        .values_list("run_test_id", "artifact_level")
+        .distinct()
+    ):
+        by_run_test.setdefault(run_test_id, []).append(level)
+    # Keys as asked for, so a string id and a UUID id both find their level.
+    return {
+        run_test_id: _strictest_level(
+            by_run_test.get(run_test_id) or by_run_test.get(_as_uuid(run_test_id)) or []
+        )
+        for run_test_id in ids
+    }
+
+
+def _as_uuid(value):
+    try:
+        return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def harness_run_test_ids(run_test_ids) -> set:

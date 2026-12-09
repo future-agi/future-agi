@@ -517,6 +517,8 @@ class User(AbstractBaseUser, PermissionsMixin):
 
 
 class OrgApiKey(BaseModel):
+    disable_auto_workspace_assignment = False
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=100, default="system_org_key")
     api_key = models.CharField(max_length=255, unique=True)
