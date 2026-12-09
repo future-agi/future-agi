@@ -214,6 +214,12 @@ ADOPT_MARKER = re.compile(r"<!--\s*devflow-train:adopted\s+pr=(\d+)\s+sha=([0-9a
 CLASH_MARKER = re.compile(
     r"<!--\s*devflow-train:migration-clash\s+pr=(\d+)\s+sha=([0-9a-f]{40})\s*-->"
 )
+# Singleton split child closed while dev was red: not proved guilty (no
+# train:red), but quarantined to solo on this head so it cannot poison another
+# large batch if it is a repeat offender.
+SUSPECT_MARKER = re.compile(
+    r"<!--\s*devflow-train:suspect\s+pr=(\d+)\s+sha=([0-9a-f]{40})\s*-->"
+)
 # The outcome of a culprit prediction (culprit_step), on the train:red
 # comment of the member that bisection isolated.
 CULPRIT_MARKER = re.compile(
@@ -887,6 +893,7 @@ def member_view(node: dict, required: list, train_login: str | None = None) -> d
     _, solo = marker(node, SOLO_MARKER, train_login)
     _, clash = marker(node, CLASH_MARKER, train_login)
     _, adopted = marker(node, ADOPT_MARKER, train_login)
+    _, suspect = marker(node, SUSPECT_MARKER, train_login)
     return {
         "number": node["number"],
         "id": node.get("id"),
@@ -929,6 +936,8 @@ def member_view(node: dict, required: list, train_login: str | None = None) -> d
         "clash_sha": clash[0] if clash else None,
         # The head the train last took out of the merge queue (adoptable).
         "adopted_sha": adopted[0] if adopted else None,
+        # Singleton split child closed on base-red: quarantined to solo on this head.
+        "suspect_sha": suspect[0] if suspect else None,
         # The train's solo markers on this head (solo_retry bounds re-sends),
         # and the newest queue event: (type, reason, createdAt, actor type).
         "solo_sends": solo_sends(node, train_login),
@@ -1023,6 +1032,8 @@ def exclusion(
     owned = code_owned(m["files"], cfg.codeowners)
     if owned:
         return Alone(f"code-owned path, goes alone ({owned})")
+    if m.get("suspect_sha") == m["head_sha"]:
+        return Alone("red in a split rollup before base-red: goes alone on this head")
     if tier == "high":
         return Alone("review tier high: goes alone")
     return None
@@ -2102,7 +2113,13 @@ def culprit_backtest(reader, train_login: str, since: str, required: list, signa
     }
 
 
-def stale_members(manifest: dict, live: dict, cfg: Config, in_queue: bool = False) -> list:
+def stale_members(
+    manifest: dict,
+    live: dict,
+    cfg: Config,
+    in_queue: bool = False,
+    adoptable_prs: frozenset | set = frozenset(),
+) -> list:
     """Members that moved since the rollup was built, or that no longer pass
     every admission rule (a red check, a lost approval or verdict, a hold
     label, enqueued alone). A member whose checks are only running, or whose
@@ -2110,7 +2127,13 @@ def stale_members(manifest: dict, live: dict, cfg: Config, in_queue: bool = Fals
 
     In the queue only a moved head, a lost approval or a hold label counts:
     landing then would ignore a withdrawn approval. A member's check state
-    does not: the queue's run on the union decides."""
+    does not: the queue's run on the union decides.
+
+    Pre-queue, auto-merge alone (without queue entry) does not drop a member
+    already riding a rollup, and when adoption is active a member manually
+    queued behind the active build round (`adoptable_prs`) stays in the rollup
+    so execute() can dequeue its duplicate solo entry in place instead of
+    rebuilding the whole batch. Hold labels stay immediate and fail-closed."""
     stale = []
     for member in manifest["members"]:
         m = live.get(member["pr"])
@@ -2121,7 +2144,9 @@ def stale_members(manifest: dict, live: dict, cfg: Config, in_queue: bool = Fals
             if not approved(m, cfg) or m["labels"] & set(HOLD_LABELS):
                 stale.append(member["pr"])
             continue
-        reason = exclusion(m, cfg, {})
+        adopt = bool(m["in_queue"] and m["number"] in adoptable_prs)
+        check_m = {**m, "auto_merge": False} if (not m["in_queue"] or adopt) else m
+        reason = exclusion(check_m, cfg, {}, adopt=adopt)
         if reason and not (waits_on_checks(m, reason) or reason.startswith(UNKNOWN_MERGE)):
             stale.append(member["pr"])
     return stale
@@ -2156,17 +2181,20 @@ def red_outside_required(runs: list) -> dict:
 
 def nonrequired_step(rollup: dict, red: dict | None) -> dict:
     """A rollup whose required checks are green while another check is not.
-    {"wait": why} holds it while that check runs or is unread; else it
-    enqueues, with "alert" (the check names) when one is red. `red` is
-    GitHub.red_outside_required for its head. A red that is not required
-    blames no member and holds nothing: GitHub needs only the required
-    checks, and a re-run of one was red again 21 times of 21 (7 Dec 2026)."""
+
+    Never stalls enqueue while a non-required workflow is still running: GitHub
+    gates the merge queue only on required checks, and waiting exposed green
+    rollups to stale-member drops and base-red closes. If a non-required check
+    has already failed on this head, wait only when `red` has not been read yet;
+    once read, return {"alert": ...} so execute posts one notice while still
+    enqueueing immediately."""
+    if rollup["rollup_state"] in ROLLUP_PENDING:
+        return {}
     if red is None:
         return {"wait": "a check that is not required is not green: it blames no member"}
-    if rollup["rollup_state"] in ROLLUP_PENDING or red["running"]:
-        return {"wait": "a check that is not required is still running"}
-    if not red["failed"] and red["own_red"]:
-        # Only the train's own plan run (a label on the rollup) is red.
+    if red["failed"]:
+        return {"alert": ", ".join(red["checks"]) or "a check outside GitHub Actions"}
+    if red["own_red"] or red["running"]:
         return {}
     return {"alert": ", ".join(red["checks"]) or "a check outside GitHub Actions"}
 
@@ -2193,6 +2221,7 @@ def rollup_action(
     now: float | None = None,
     nonrequired: dict | None = None,
     dev_red_then: list | None = None,
+    adoptable_prs: frozenset | set = frozenset(),
 ) -> dict:
     """What one tick does with one open rollup pull request.
 
@@ -2217,7 +2246,7 @@ def rollup_action(
             "drop": [],
             "why": "rollup head is not the one the train built",
         }
-    stale = stale_members(manifest, live, cfg, rollup["in_queue"])
+    stale = stale_members(manifest, live, cfg, rollup["in_queue"], adoptable_prs)
     if stale:
         return {"action": "rebuild", "drop": stale}
     if rollup["in_queue"]:
@@ -2257,7 +2286,11 @@ def rollup_action(
     signal = red_signal(rollup, now)
     held = manifest.get("held")
     if paused and (signal or held):
-        return {"action": "close-red", "signal": signal or "held"}
+        act: dict = {"action": "close-red", "signal": signal or "held"}
+        if len(manifest["members"]) == 1 and manifest.get("parent") is not None:
+            sole = manifest["members"][0]
+            act["suspect"] = {"pr": sole["pr"], "sha": sole["head_sha"]}
+        return act
     if held:
         # Never ensure: auto-merge stays as the red left it.
         if dev_red:
@@ -2478,9 +2511,19 @@ def plan(
         rollup["unmergeable_since"] = (data.get("unmergeable_since") or {}).get(rollup["number"])
         rollup["stalled"] = (data.get("stalled") or {}).get(rollup["number"])
 
-    actions, reserved, evicted, held, solo = [], {}, {}, {}, []
+    actions, reserved, evicted, held, solo, suspects = [], {}, {}, {}, [], {}
     solo_reds: list = []
     on_dev = dev_claims(data)
+    adoptable_pos = (
+        dict(adoptable(repo))
+        if cfg.adopt_queued and not data.get("adopt_paused") and not (paused or no_queue or wrong_method)
+        else {}
+    )
+    adoptable_in_rollup = frozenset(
+        pr
+        for pr in adoptable_pos
+        if (m := live.get(pr)) is not None and m["adopted_sha"] != m["head_sha"]
+    )
     # Rollups whose split halves are open: execute opens the halves, then
     # closes the parent, so a failure in between (or a second loop) left
     # the parent open; splitting it again would open each half twice.
@@ -2490,7 +2533,7 @@ def plan(
         act = rollup_action(
             rollup, live, failures.get(number), cfg, bool(paused), dev_red.get(number),
             no_queue or wrong_method, now, (data.get("nonrequired_red") or {}).get(number),
-            (dev_red_then or {}).get(number),
+            (dev_red_then or {}).get(number), adoptable_in_rollup,
         )
         if act["action"] == "split" and rollup["manifest"].get("id") in split_parents:
             act = {"action": "rebuild", "drop": [], "signal": act.get("signal"),
@@ -2510,6 +2553,22 @@ def plan(
                     "drop": clashed,
                     "why": "a member's migration number is on dev now",
                 }
+        if (
+            not rollup["in_queue"]
+            and act["action"] in ("wait", "enqueue", "retry", "hold")
+            and adoptable_in_rollup
+        ):
+            dupes = [
+                {
+                    **solo_entry(live[member["pr"]], "adopted"),
+                    "position": adoptable_pos[member["pr"]],
+                    "queue": len(queue),
+                }
+                for member in rollup["manifest"]["members"]
+                if member["pr"] in adoptable_in_rollup and live[member["pr"]]["in_queue"]
+            ]
+            if dupes:
+                act["dequeue_members"] = dupes
         act["rollup"] = number
         actions.append(act)
         # A released rollup's members get train:hold this tick: never re-batched.
@@ -2520,6 +2579,12 @@ def plan(
                     held[member["pr"]] = number
         elif act["action"] == "evict":
             evicted[act["pr"]] = act["sha"]
+        elif act["action"] == "close-red" and act.get("suspect"):
+            s = act["suspect"]
+            if (live.get(s["pr"]) or {}).get("suspect_sha") == s["sha"]:
+                act.pop("suspect")
+            else:
+                suspects[s["pr"]] = s["sha"]
     # In the queue (or entering it this tick) a rollup holds no slot.
     kept = [
         (a, r)
@@ -2533,6 +2598,8 @@ def plan(
 
     labels, excluded, eligible, clashes = [], {}, [], []
     for m in admitted:
+        if m["number"] in suspects:
+            m["suspect_sha"] = suspects[m["number"]]
         if m["number"] in evicted:
             # This tick labels it red; it must not ride the next batch.
             m["labels"] = m["labels"] | {RED_LABEL}
@@ -4152,6 +4219,31 @@ class Live:
             except WRITE_ERRORS as err:
                 print(f"::warning title=train adopted #{e['pr']}::{err}", flush=True)
 
+    def dequeue_from_rollup(self, rollup: dict, entries: list) -> bool:
+        """Dequeue duplicate solo merge-queue entries for members already riding
+        an open pre-queue rollup, without closing the rollup. Returns True when
+        every still-queued entry dequeued cleanly."""
+        if self.adoption_paused():
+            return False
+        try:
+            fresh = self.still_queued(entries)
+        except WRITE_ERRORS as err:
+            print(f"::warning title=train adoption::queue not read again: {err}", flush=True)
+            return False
+        all_ok = True
+        for e in entries:
+            if e["pr"] not in fresh:
+                continue
+            if self.dequeue(e):
+                e["done"] = f"rollup #{rollup['number']}"
+                try:
+                    self.adopted(e, rollup["number"])
+                except WRITE_ERRORS as err:
+                    print(f"::warning title=train adopted #{e['pr']}::{err}", flush=True)
+            else:
+                all_ok = False
+        return all_ok
+
     def adopted(self, entry: dict, rollup: int):
         self.comment(
             entry["pr"],
@@ -4684,6 +4776,21 @@ class Live:
             f" Failing run: {links or 'see the merge queue'}.\n\n<!-- devflow-train:red pr={pr} sha={sha} -->",
         )
 
+    def suspect(self, pr: int, sha: str, rollup: int, base_issues: list):
+        """Record a singleton split child that went red while dev was red.
+
+        No train:red label (dev may have caused the failure), only a hidden
+        marker so this head goes to the merge queue alone once dev recovers
+        instead of poisoning another large batch. Clears on a new head push."""
+        refs = ", ".join(f"#{n}" for n in base_issues) or "dev"
+        self.comment(
+            pr,
+            f"Rollup #{rollup} (isolated to this pull request at `{sha[:12]}`) was red while"
+            f" the base was red ({refs}). It is not marked red, so it will go to the merge"
+            " queue alone on this head once dev is fixed rather than re-entering a shared batch."
+            f"\n\n<!-- devflow-train:suspect pr={pr} sha={sha} -->",
+        )
+
     def evict(self, pr: int, sha: str, rollup: int, runs: list):
         self.label(pr, RED_LABEL)
         links = ", ".join(r["html_url"] for r in runs if r.get("html_url"))
@@ -4855,10 +4962,18 @@ def execute(result: dict, live: Live, red_runs: dict):
     # still fails at the end, so the loop's failure count holds.
     failed: list = []
     unsettled: set = set()
+    open_split_halves = {
+        (r["manifest"].get("parent"), frozenset(m["pr"] for m in r["manifest"]["members"]))
+        for r in rollups.values()
+        if r["manifest"].get("parent")
+    }
     for act in result["rollup_actions"]:
         rollup = rollups[act["rollup"]]
         kind = act["action"]
         try:
+            if act.get("dequeue_members"):
+                if not live.dequeue_from_rollup(rollup, act["dequeue_members"]) and kind == "enqueue":
+                    continue
             if kind == "enqueue":
                 if act.get("why"):
                     print(f"train: rollup #{rollup['number']}: {act['why']}", flush=True)
@@ -4883,6 +4998,13 @@ def execute(result: dict, live: Live, red_runs: dict):
             elif kind == "hold" and act.get("new"):
                 live.hold(rollup, act["jobs"])
             elif kind == "close-red":
+                if act.get("suspect"):
+                    s = act["suspect"]
+                    if s["pr"] in members:
+                        try:
+                            live.suspect(s["pr"], s["sha"], rollup["number"], result["paused_by"])
+                        except WRITE_ERRORS as err:
+                            print(f"::warning title=train suspect #{s['pr']}::{err}", flush=True)
                 live.close(
                     rollup,
                     f"Closed by the batch train: red ({act['signal']}) while the base is red "
@@ -4911,10 +5033,15 @@ def execute(result: dict, live: Live, red_runs: dict):
                     " take it again.",
                 )
             elif kind == "split":
+                parent_id = rollup["manifest"]["id"]
                 for half in act["halves"]:
+                    key = (parent_id, frozenset(half))
+                    if key in open_split_halves:
+                        continue
                     chosen = [members[pr] for pr in half if pr in members]
                     if chosen:
-                        live.open_rollup(chosen, parent=rollup["manifest"]["id"])
+                        live.open_rollup(chosen, parent=parent_id)
+                        open_split_halves.add(key)
                 live.close(
                     rollup,
                     f"Closed by the batch train: red ({act['signal']}), split into {act['halves']}.",

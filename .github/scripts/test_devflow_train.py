@@ -4732,17 +4732,34 @@ class Adoption(unittest.TestCase):
         self.assertEqual(opened, [[1, 2, 3, 120, 119]])
         self.assertEqual(self.names(app), [], "nothing dequeued")
         self.assertFalse([c for c in app.calls if c[0] != "GET"], "no write after the rollup")
-        # The next tick drops the queued members: the rollup closes, and they
-        # stay queued with no label and no marker, adoptable again.
+        # The next tick finishes dequeueing the adoptable queued members in
+        # place instead of closing and wasting rollup #80; when a member is not
+        # adoptable (e.g., adoption off or at the front of the queue), the
+        # rollup still closes cleanly with no train:stale on queued members.
         nxt = self.payload()
         nxt["repository"]["rollups"]["nodes"] = [
             rollup_node(80, [(n, sha(n)) for n in (1, 2, 3, 120, 119)])
         ]
         planned = train.plan(nxt, REQUIRED, self.config())
         act = planned["rollup_actions"][0]
-        self.assertEqual((act["action"], sorted(act["drop"])), ("rebuild", [119, 120]))
+        self.assertEqual(act["action"], "enqueue")
+        self.assertEqual(sorted(e["pr"] for e in act["dequeue_members"]), [119, 120])
         app = FakeGitHub({})
-        train.execute({**planned, "batches": [], "adopt": []}, train.Live("o/r", app, Queued([]), self.config()), {})
+        train.execute({**planned, "batches": [], "adopt": []}, train.Live("o/r", app, Queued([120, 119]), self.config()), {})
+        self.assertEqual(
+            self.names(app),
+            [
+                ("dequeuePullRequest", "PR_120"),
+                ("dequeuePullRequest", "PR_119"),
+                ("enqueuePullRequest", "PR_80"),
+            ],
+        )
+        # With adoption off, the queued members drop and #80 closes with no label.
+        off_plan = train.plan(nxt, REQUIRED, cfg(adopt_queued=False))
+        off_act = off_plan["rollup_actions"][0]
+        self.assertEqual((off_act["action"], sorted(off_act["drop"])), ("rebuild", [119, 120]))
+        app = FakeGitHub({})
+        train.execute({**off_plan, "batches": [], "adopt": []}, train.Live("o/r", app, Queued([]), cfg(adopt_queued=False)), {})
         self.assertIn(("PATCH", "repos/o/r/pulls/80", {"state": "closed"}), app.calls)
         self.assertFalse([c for c in app.calls if "/labels" in c[1]], "no train:stale on a queued member")
         self.assertEqual([a["pr"] for a in train.plan(self.payload(), REQUIRED, self.config())["adopt"]], [120, 119])
@@ -5134,9 +5151,13 @@ class ReviewFixes(unittest.TestCase):
         self.assertNotIn("retry_nonrequired", act)
         self.assertIn("Rollup #70: enqueue", train.summary({**first, "mode": "dark"}))
         self.assertIn("Frontend CI / Frontend Develop Pass", train.summary({**first, "mode": "dark"}))
-        # Still running: it waits for the run to finish, then names it.
+        # Still running another non-required workflow: enqueues immediately with
+        # the already-failed non-required check named (never stalls behind it).
         running = self.nonrequired(self.red_rollup(), self.red(running=True))["rollup_actions"][0]
-        self.assertEqual(running, {"action": "wait", "why": "a check that is not required is still running", "rollup": 70})
+        self.assertEqual(
+            (running["action"], running["nonrequired_alert"]),
+            ("enqueue", "Frontend CI / Frontend Develop Pass"),
+        )
         unapproved = self.nonrequired(self.red_rollup(approved=False), self.red())["rollup_actions"][0]
         self.assertEqual(unapproved, {"action": "wait", "why": "an approval of the rollup head", "rollup": 70})
         again = self.nonrequired(self.red_rollup(nonrequired_alerted=True), self.red())["rollup_actions"][0]
@@ -5191,13 +5212,14 @@ class ReviewFixes(unittest.TestCase):
         body = [c[2]["body"] for c in app.calls if c[:2] == ("PATCH", "repos/o/r/pulls/70")][-1]
         self.assertIn('"nonrequired_alerted": true', body)
 
-    # 6b: enqueue with expectedHeadOid, only once the rollup's own checks are green
+    # 6b: enqueue with expectedHeadOid once required checks are green (never
+    # stalled on a running non-required check)
     def test_enqueue_only_when_approved_and_every_check_is_green(self):
         pending = rollup_node(70, self.MEMBERS, checks=green()[:2] + [run("Python Lint Pass", status="IN_PROGRESS")])
         self.assertEqual(self.action(pending)["action"], "wait")
         other = rollup_node(70, self.MEMBERS)
         other["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = "PENDING"
-        self.assertEqual(self.action(other)["action"], "wait")
+        self.assertEqual(self.action(other)["action"], "enqueue")
         result = self.plan([pr_node(1), pr_node(2)], [rollup_node(70, self.MEMBERS)])
         self.assertEqual(result["rollup_actions"][0]["action"], "enqueue")
         app = FakeGitHub({})
@@ -6399,6 +6421,199 @@ class CulpritLog(unittest.TestCase):
         self.assertEqual(train.backtest_verdict({"predicted": 2}, {1}, set()), "unresolved", "two can be red")
         skipped = train.culprit_backtest(Reader("t", "o/r"), APP, "2026-12-06", REQUIRED, [], budget=0)
         self.assertEqual({r["verdict"] for r in skipped["rows"]}, {"skipped: REST budget"})
+
+
+class AntiChurnAndSafetyFixes(unittest.TestCase):
+    """Commit 1: stale_members self-sabotage, duplicate split guard, base-red
+    singleton suspect quarantine, and immediate enqueue over running
+    non-required checks."""
+
+    def test_auto_merge_on_pre_queue_rollup_member_does_not_rebuild(self):
+        rollup = rollup_node(70, [(1, sha(1)), (2, sha(2))])
+        prs = [pr_node(1, autoMergeRequest={"enabledAt": "2026-12-09T10:00:00Z"}), pr_node(2)]
+        out = train.plan(data(prs, [rollup]), REQUIRED, cfg())
+        self.assertEqual(out["rollup_actions"], [{"action": "enqueue", "rollup": 70}])
+
+    def test_train_hold_remains_immediate_and_fail_closed(self):
+        for in_q in (False, True):
+            with self.subTest(in_queue=in_q):
+                rollup = rollup_node(70, [(1, sha(1)), (2, sha(2))], in_queue=in_q)
+                prs = [
+                    pr_node(1, labels=(train.HOLD_LABEL,), autoMergeRequest={"enabledAt": "x"}),
+                    pr_node(2),
+                ]
+                out = train.plan(
+                    data(prs, [rollup], queue=[70] if in_q else []),
+                    REQUIRED,
+                    cfg(adopt_queued=True),
+                )
+                self.assertEqual(
+                    out["rollup_actions"],
+                    [{"action": "rebuild", "drop": [1], "rollup": 70}],
+                )
+
+    def test_manually_queued_member_behind_active_round_is_dequeued_in_place(self):
+        # Queue has build=2 -> floor=4; PR #105 sits at position 5 (adoptable).
+        # Rollup #70 already holds #105 and #2: keep #70 open and dequeue #105
+        # instead of closing #70 and rebuilding from scratch.
+        queue_entries = [
+            {
+                "position": i,
+                "state": "AWAITING_CHECKS" if i <= 2 else "QUEUED",
+                "jump": False,
+                "solo": False,
+                "pullRequest": {"number": 100 + i, "headRefOid": sha(100 + i)},
+            }
+            for i in range(1, 6)
+        ]
+        rollup = rollup_node(70, [(105, sha(105)), (2, sha(2))])
+        pr105 = pr_node(105, isInMergeQueue=True, autoMergeRequest={"enabledAt": "x"})
+        payload = data([pr105, pr_node(2)], [rollup])
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = queue_entries
+        payload["repository"]["mergeQueue"]["configuration"] = {
+            "mergeMethod": "MERGE",
+            "maximumEntriesToBuild": 2,
+        }
+        out = train.plan(payload, REQUIRED, cfg(adopt_queued=True))
+        act = out["rollup_actions"][0]
+        self.assertEqual(act["action"], "enqueue")
+        self.assertEqual([e["pr"] for e in act["dequeue_members"]], [105])
+
+        # Front of queue (position 1 <= floor) or jump=True or 2nd manual enqueue
+        # (adopted_sha == head_sha) still rebuilds cleanly.
+        for label, mutate in (
+            ("front_of_queue", lambda p, n: p["repository"]["mergeQueue"]["entries"]["nodes"][0].update(
+                {"pullRequest": {"number": 105, "headRefOid": sha(105)}}
+            ) or p["repository"]["mergeQueue"]["entries"]["nodes"].pop()),
+            ("jump", lambda p, n: p["repository"]["mergeQueue"]["entries"]["nodes"][4].update({"jump": True})),
+            ("already_adopted_once", lambda p, n: n["comments"]["nodes"].append({
+                "body": f"<!-- devflow-train:adopted pr=105 sha={sha(105)} -->",
+                "author": {"__typename": "Bot", "login": APP},
+            })),
+        ):
+            with self.subTest(label):
+                p2 = data(
+                    [pr_node(105, isInMergeQueue=True), pr_node(2)],
+                    [rollup_node(70, [(105, sha(105)), (2, sha(2))])],
+                )
+                p2["repository"]["mergeQueue"]["entries"]["nodes"] = [dict(e) for e in queue_entries]
+                p2["repository"]["mergeQueue"]["configuration"] = {
+                    "mergeMethod": "MERGE",
+                    "maximumEntriesToBuild": 2,
+                }
+                mutate(p2, p2["repository"]["admitted"]["nodes"][0])
+                out2 = train.plan(p2, REQUIRED, cfg(adopt_queued=True))
+                self.assertEqual(
+                    out2["rollup_actions"][0],
+                    {"action": "rebuild", "drop": [105], "rollup": 70},
+                )
+
+    def test_execute_split_skips_already_open_half_and_avoids_duplicate_children(self):
+        # Reproduces the #7649 -> #7657/#7659 duplicate-split race: half [5366, 6061]
+        # already opened for parent r7649 before a retry calls execute() on split.
+        parent = rollup_node(7649, [(n, sha(n)) for n in (5366, 6061, 7163, 7302)])
+        existing_half = rollup_node(7657, [(5366, sha(5366)), (6061, sha(6061))])
+        m = train.parse_manifest(existing_half["body"])
+        m["parent"] = "r7649"
+        existing_half["body"] = train.render_manifest(m)
+
+        opened = []
+
+        class SpyLive(train.Live):
+            def open_rollup(self, members, parent=None):
+                opened.append(([x["number"] for x in members], parent))
+                return {"opened": 7660}
+
+            def close(self, rollup, reason):
+                opened.append(("closed", rollup["number"]))
+
+        members_map = {n: view(pr_node(n)) for n in (5366, 6061, 7163, 7302)}
+        rollups_map = {
+            7649: train.rollup_view(parent, cfg(), REQUIRED),
+            7657: train.rollup_view(existing_half, cfg(), REQUIRED),
+        }
+        result = {
+            "rollup_actions": [
+                {
+                    "action": "split",
+                    "rollup": 7649,
+                    "signal": "checks",
+                    "halves": [[5366, 6061], [7163, 7302]],
+                }
+            ],
+            "label_changes": [],
+            "migration_clashes": [],
+            "solo": [],
+            "batches": [],
+            "paused_by": [],
+            "_members": members_map,
+            "_rollups": rollups_map,
+        }
+        train.execute(result, SpyLive("o/r", FakeGitHub({}), FakeGitHub({}), cfg()), {})
+        self.assertEqual(opened, [([7163, 7302], "r7649"), ("closed", 7649)])
+
+    def test_base_red_on_singleton_split_child_quarantines_head_until_new_push(self):
+        # Singleton split child (parent != None) closed by base-red posts hidden
+        # suspect marker (NO train:red label); non-split and multi-member do not.
+        red_checks = [run("Backend Tests Pass", "FAILURE")] + green()[1:]
+        child = rollup_node(7535, [(7305, sha(7305))], checks=red_checks)
+        m = train.parse_manifest(child["body"])
+        m["parent"] = "r7524"
+        child["body"] = train.render_manifest(m)
+
+        multi_child = rollup_node(7528, [(5749, sha(5749)), (6143, sha(6143))], checks=red_checks)
+        mm = train.parse_manifest(multi_child["body"])
+        mm["parent"] = "r7502"
+        multi_child["body"] = train.render_manifest(mm)
+
+        prs = [pr_node(7305), pr_node(5749), pr_node(6143)]
+        planned = train.plan(
+            data(prs, [child, multi_child], base_red=[7540]),
+            REQUIRED,
+            cfg(),
+            {7535: "test", 7528: "test"},
+        )
+        acts = {a["rollup"]: a for a in planned["rollup_actions"]}
+        self.assertEqual(acts[7535]["suspect"], {"pr": 7305, "sha": sha(7305)})
+        self.assertNotIn("suspect", acts[7528])
+
+        app = FakeGitHub({})
+        train.execute(planned, train.Live("o/r", app, FakeGitHub({}), cfg()), {})
+        suspect_comments = [
+            c[2]["body"] for c in app.calls if c[:2] == ("POST", "repos/o/r/issues/7305/comments")
+        ]
+        self.assertEqual(len(suspect_comments), 1)
+        self.assertIn(f"<!-- devflow-train:suspect pr=7305 sha={sha(7305)} -->", suspect_comments[0])
+        self.assertFalse([c for c in app.calls if "/labels" in c[1]], "no train:red label on base-red")
+
+        # Once dev recovers, #7305 on the same head goes Alone (never poisons a batch).
+        quarantined = pr_node(7305)
+        quarantined["comments"]["nodes"].append({
+            "body": suspect_comments[0],
+            "author": {"__typename": "Bot", "login": APP},
+        })
+        recovered = train.plan(
+            data([quarantined, pr_node(1), pr_node(2), pr_node(3)]),
+            REQUIRED,
+            cfg(min_batch=3),
+        )
+        self.assertEqual(recovered["batches"], [[1, 2, 3]])
+        self.assertEqual([s["pr"] for s in recovered["solo"]], [7305])
+        self.assertIn("split rollup before base-red", recovered["excluded"][7305])
+
+        # Pushing a new head clears the suspect quarantine automatically.
+        pushed = pr_node(7305, head=sha(73051))
+        pushed["comments"]["nodes"].append({
+            "body": suspect_comments[0],
+            "author": {"__typename": "Bot", "login": APP},
+        })
+        rebatched = train.plan(
+            data([pushed, pr_node(1), pr_node(2)]),
+            REQUIRED,
+            cfg(min_batch=3),
+        )
+        self.assertEqual(rebatched["batches"], [[1, 2, 7305]])
+        self.assertEqual(rebatched["solo"], [])
 
 
 if __name__ == "__main__":
