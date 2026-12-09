@@ -15,11 +15,14 @@ import (
 // but a GenAI request has no reason to come near this.
 const maxJSONDepth = 128
 
+// The errors CheckUniqueKeys returns, for errors.Is. A repeated key's error
+// also names where the key repeats; the others are exactly these, and carry
+// nothing from the body.
 var (
-	errRepeatedKey   = errors.New("request repeats a JSON key")
-	errInvalidJSON   = errors.New("request body is not valid JSON")
-	errTrailingData  = errors.New("request body has data after its JSON value")
-	errNestedTooDeep = errors.New("request JSON is nested too deeply")
+	ErrRepeatedKey   = errors.New("request repeats a JSON key")
+	ErrInvalidJSON   = errors.New("request body is not valid JSON")
+	ErrTrailingData  = errors.New("request body has data after its JSON value")
+	ErrNestedTooDeep = errors.New("request JSON is nested too deeply")
 )
 
 // CheckUniqueKeys returns an error unless body is exactly one JSON value in
@@ -28,9 +31,9 @@ var (
 // its plain spelling, and without regard to case, because encoding/json
 // matches a struct field by its name in any case.
 //
-// encoding/json keeps the last value of a repeated key, and a provider reading
-// the same bytes may keep the first. Without a repeated key the gateway and the
-// provider read the same values.
+// encoding/json keeps the last value of a repeated key, and another reader of
+// the same bytes may keep the first. Without a repeated key, no key is read two
+// ways by the gateway.
 func CheckUniqueKeys(body []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	// Numbers are kept as written: a literal outside float64's range is still
@@ -42,7 +45,7 @@ func CheckUniqueKeys(body []byte) error {
 	// A Decoder reads a stream of values, so a second value is a token here,
 	// not an error.
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errTrailingData
+		return ErrTrailingData
 	}
 	return nil
 }
@@ -63,7 +66,7 @@ func (e repeatedKeyError) Error() string {
 	return "request repeats the JSON key " + e.path
 }
 
-func (e repeatedKeyError) Is(target error) bool { return target == errRepeatedKey }
+func (e repeatedKeyError) Is(target error) bool { return target == ErrRepeatedKey }
 
 // Bounds on the path a repeated-key error reports: one key and the whole path.
 const (
@@ -94,16 +97,19 @@ func pathKey(key string) string {
 	return "[" + strconv.Quote(key) + "]"
 }
 
-// formatPath joins path segments, without a leading dot, keeping the end of a
-// path longer than maxPathBytes.
+// pathCutMarker starts a reported path whose beginning was cut off.
+const pathCutMarker = "…"
+
+// formatPath joins path segments, without a leading dot. A path longer than
+// maxPathBytes keeps its end, after pathCutMarker, in maxPathBytes in all.
 func formatPath(path []string) string {
 	s := strings.TrimPrefix(strings.Join(path, ""), ".")
 	if len(s) > maxPathBytes {
-		cut := len(s) - maxPathBytes
+		cut := len(s) - (maxPathBytes - len(pathCutMarker))
 		for cut < len(s) && !utf8.RuneStart(s[cut]) {
 			cut++
 		}
-		s = "…" + s[cut:]
+		s = pathCutMarker + s[cut:]
 	}
 	return s
 }
@@ -113,14 +119,14 @@ func formatPath(path []string) string {
 func checkUniqueKeysValue(dec *json.Decoder, depth int, path []string) error {
 	tok, err := dec.Token()
 	if err != nil {
-		return errInvalidJSON
+		return ErrInvalidJSON
 	}
 	delim, ok := tok.(json.Delim)
 	if !ok {
 		return nil // a string, number, boolean or null
 	}
 	if depth >= maxJSONDepth {
-		return errNestedTooDeep
+		return ErrNestedTooDeep
 	}
 	var end json.Delim
 	switch delim {
@@ -130,11 +136,11 @@ func checkUniqueKeysValue(dec *json.Decoder, depth int, path []string) error {
 		for dec.More() {
 			tok, err := dec.Token()
 			if err != nil {
-				return errInvalidJSON
+				return ErrInvalidJSON
 			}
 			key, ok := tok.(string)
 			if !ok {
-				return errInvalidJSON
+				return ErrInvalidJSON
 			}
 			keyPath := append(path, pathKey(key))
 			folded := foldKey(key)
@@ -154,12 +160,12 @@ func checkUniqueKeysValue(dec *json.Decoder, depth int, path []string) error {
 			}
 		}
 	default:
-		return errInvalidJSON // a closing delimiter where a value belongs
+		return ErrInvalidJSON // a closing delimiter where a value belongs
 	}
 	// More is also false at the end of the input, so the closing delimiter is
 	// read, not assumed.
 	if tok, err := dec.Token(); err != nil || tok != end {
-		return errInvalidJSON
+		return ErrInvalidJSON
 	}
 	return nil
 }

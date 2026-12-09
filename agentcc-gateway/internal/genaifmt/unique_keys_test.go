@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // unicodeEscaped spells every character of s as a JSON unicode escape: a
@@ -52,33 +53,33 @@ func TestCheckUniqueKeysRefuses(t *testing.T) {
 		name, body string
 		want       error
 	}{
-		{"repeat at top level", `{"contents":[],"contents":[]}`, errRepeatedKey},
-		{"repeat differing only in case", `{"contents":[],"Contents":[]}`, errRepeatedKey},
-		{"repeat differing only in case inside a part", `{"contents":[{"parts":[{"text":"a","TEXT":"b"}]}]}`, errRepeatedKey},
-		{"repeat folded from the Kelvin sign", `{"kind":1,"` + string(rune(0x212A)) + `ind":2}`, errRepeatedKey},
-		{"repeat inside a part", `{"contents":[{"role":"user","parts":[{"text":"a","text":"b"}]}]}`, errRepeatedKey},
-		{"repeat in a later array element", `[{"a":1},{"b":1,"b":2}]`, errRepeatedKey},
-		{"repeat after a nested value", `{"a":{"b":1},"c":[{"d":2}],"a":{"b":1}}`, errRepeatedKey},
-		{"repeat deep in function arguments", `{"args":{"x":[[{"k":1,"k":2}]]}}`, errRepeatedKey},
-		{"repeat spelled with an escape", `{"a":1,"` + unicodeEscaped("a") + `":2}`, errRepeatedKey},
-		{"field repeat spelled with an escape", `{"contents":[],"` + unicodeEscaped("c") + `ontents":[]}`, errRepeatedKey},
-		{"empty body", ``, errInvalidJSON},
-		{"truncated object", `{"a":1`, errInvalidJSON},
-		{"truncated array", `[1,2`, errInvalidJSON},
-		{"truncated after a key", `{"a"`, errInvalidJSON},
-		{"missing value", `{"a":}`, errInvalidJSON},
-		{"missing colon", `{"a" 1}`, errInvalidJSON},
-		{"key that is not a string", `{1:2}`, errInvalidJSON},
-		{"trailing comma in an object", `{"a":1,}`, errInvalidJSON},
-		{"trailing comma in an array", `[1,]`, errInvalidJSON},
-		{"mismatched closing delimiter", `{"a":1]`, errInvalidJSON},
-		{"bad literal", `{"a":tru}`, errInvalidJSON},
-		{"second document", `{}{}`, errTrailingData},
-		{"second document with a repeat", `{"a":1}{"a":1,"a":2}`, errTrailingData},
-		{"trailing text", `{"a":1} x`, errTrailingData},
-		{"trailing closing delimiter", `{"a":1}]`, errTrailingData},
-		{"arrays nested past the bound", strings.Repeat("[", maxJSONDepth+1) + strings.Repeat("]", maxJSONDepth+1), errNestedTooDeep},
-		{"objects nested past the bound", strings.Repeat(`{"a":`, maxJSONDepth+1) + "1" + strings.Repeat("}", maxJSONDepth+1), errNestedTooDeep},
+		{"repeat at top level", `{"contents":[],"contents":[]}`, ErrRepeatedKey},
+		{"repeat differing only in case", `{"contents":[],"Contents":[]}`, ErrRepeatedKey},
+		{"repeat differing only in case inside a part", `{"contents":[{"parts":[{"text":"a","TEXT":"b"}]}]}`, ErrRepeatedKey},
+		{"repeat folded from the Kelvin sign", `{"kind":1,"` + string(rune(0x212A)) + `ind":2}`, ErrRepeatedKey},
+		{"repeat inside a part", `{"contents":[{"role":"user","parts":[{"text":"a","text":"b"}]}]}`, ErrRepeatedKey},
+		{"repeat in a later array element", `[{"a":1},{"b":1,"b":2}]`, ErrRepeatedKey},
+		{"repeat after a nested value", `{"a":{"b":1},"c":[{"d":2}],"a":{"b":1}}`, ErrRepeatedKey},
+		{"repeat deep in function arguments", `{"args":{"x":[[{"k":1,"k":2}]]}}`, ErrRepeatedKey},
+		{"repeat spelled with an escape", `{"a":1,"` + unicodeEscaped("a") + `":2}`, ErrRepeatedKey},
+		{"field repeat spelled with an escape", `{"contents":[],"` + unicodeEscaped("c") + `ontents":[]}`, ErrRepeatedKey},
+		{"empty body", ``, ErrInvalidJSON},
+		{"truncated object", `{"a":1`, ErrInvalidJSON},
+		{"truncated array", `[1,2`, ErrInvalidJSON},
+		{"truncated after a key", `{"a"`, ErrInvalidJSON},
+		{"missing value", `{"a":}`, ErrInvalidJSON},
+		{"missing colon", `{"a" 1}`, ErrInvalidJSON},
+		{"key that is not a string", `{1:2}`, ErrInvalidJSON},
+		{"trailing comma in an object", `{"a":1,}`, ErrInvalidJSON},
+		{"trailing comma in an array", `[1,]`, ErrInvalidJSON},
+		{"mismatched closing delimiter", `{"a":1]`, ErrInvalidJSON},
+		{"bad literal", `{"a":tru}`, ErrInvalidJSON},
+		{"second document", `{}{}`, ErrTrailingData},
+		{"second document with a repeat", `{"a":1}{"a":1,"a":2}`, ErrTrailingData},
+		{"trailing text", `{"a":1} x`, ErrTrailingData},
+		{"trailing closing delimiter", `{"a":1}]`, ErrTrailingData},
+		{"arrays nested past the bound", strings.Repeat("[", maxJSONDepth+1) + strings.Repeat("]", maxJSONDepth+1), ErrNestedTooDeep},
+		{"objects nested past the bound", strings.Repeat(`{"a":`, maxJSONDepth+1) + "1" + strings.Repeat("}", maxJSONDepth+1), ErrNestedTooDeep},
 	} {
 		if err := CheckUniqueKeys([]byte(tc.body)); !errors.Is(err, tc.want) {
 			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
@@ -98,12 +99,72 @@ func TestRepeatedKeyErrorNamesThePath(t *testing.T) {
 		{"long key cut short", `{"` + strings.Repeat("k", 100) + `":1,"` + strings.Repeat("K", 100) + `":2}`, `request repeats the JSON key ["` + strings.Repeat("K", 64) + `…"]`},
 	} {
 		err := CheckUniqueKeys([]byte(tc.body))
-		if !errors.Is(err, errRepeatedKey) || err.Error() != tc.want {
+		if !errors.Is(err, ErrRepeatedKey) || err.Error() != tc.want {
 			t.Errorf("%s: got %v, want %q", tc.name, err, tc.want)
 		}
 	}
 	err := CheckUniqueKeys([]byte(`{"q":"value-one-not-reported","q":"value-two-not-reported"}`))
-	if !errors.Is(err, errRepeatedKey) || strings.Contains(err.Error(), "not-reported") {
+	if !errors.Is(err, ErrRepeatedKey) || strings.Contains(err.Error(), "not-reported") {
 		t.Errorf("repeated key error = %v; want the key path only, no value", err)
+	}
+}
+
+// A repeated key's error is its path and nothing else from the body; every
+// other refusal is a fixed message. A value never appears in either.
+func TestCheckUniqueKeysRefusalMessages(t *testing.T) {
+	const marker = "marker-value-not-reported"
+	for _, tc := range []struct{ name, body, want string }{
+		{"repeated key", `{"q":"` + marker + `-1","q":"` + marker + `-2"}`, "request repeats the JSON key q"},
+		{"repeated key in a part", `{"contents":[{"parts":[{"text":"` + marker + `","Text":"` + marker + `"}]}]}`, "request repeats the JSON key contents[0].parts[0].Text"},
+		{"truncated after a value", `{"q":"` + marker + `"`, "request body is not valid JSON"},
+		{"bad literal", `{"q":` + marker + `}`, "request body is not valid JSON"},
+		{"trailing data", `{"q":1} "` + marker + `"`, "request body has data after its JSON value"},
+		{"nested too deeply", strings.Repeat(`{"a":`, maxJSONDepth+1) + `"` + marker + `"` + strings.Repeat("}", maxJSONDepth+1), "request JSON is nested too deeply"},
+	} {
+		err := CheckUniqueKeys([]byte(tc.body))
+		if err == nil || err.Error() != tc.want || strings.Contains(err.Error(), marker) {
+			t.Errorf("%s: got %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// A reported path longer than maxPathBytes keeps its end, after the marker,
+// within maxPathBytes in all, and is never cut inside a character.
+func TestFormatPathStaysWithinTheBound(t *testing.T) {
+	exact := []string{"[" + strings.Repeat("0", maxPathBytes-2) + "]"}
+	if got := formatPath(exact); got != exact[0] {
+		t.Errorf("path of exactly %d bytes: got %d bytes, want it unchanged", maxPathBytes, len(got))
+	}
+	over := []string{"[" + strings.Repeat("0", maxPathBytes-1) + "]"}
+	if got := formatPath(over); len(got) != maxPathBytes || !strings.HasPrefix(got, pathCutMarker) || !strings.HasSuffix(got, "0]") {
+		t.Errorf("path one byte over: got %d bytes %q, want %d starting with the marker", len(got), got, maxPathBytes)
+	}
+	for _, r := range []rune{'k', 0xE9, 0x20AC, 0x1F600} { // one to four bytes in UTF-8
+		segment := `["` + string(r) + `"]`
+		var path []string
+		for len(strings.Join(path, "")) <= 2*maxPathBytes {
+			path = append(path, segment)
+		}
+		path = append(path, ".last")
+		got := formatPath(path)
+		if len(got) > maxPathBytes || !strings.HasPrefix(got, pathCutMarker) || !strings.HasSuffix(got, ".last") || !utf8.ValidString(got) {
+			t.Errorf("segment %q: got %d bytes %q; want at most %d, starting with the marker and ending with .last", segment, len(got), got, maxPathBytes)
+		}
+	}
+}
+
+// A repeat deep under long keys reports a path cut to the bound, ending at
+// the repeated key.
+func TestRepeatedKeyErrorPathStaysWithinTheBound(t *testing.T) {
+	key := strings.Repeat("k", maxPathKeyBytes)
+	const levels = 20
+	body := strings.Repeat(`{"`+key+`":`, levels) + `{"q":1,"q":2}` + strings.Repeat("}", levels)
+	err := CheckUniqueKeys([]byte(body))
+	if !errors.Is(err, ErrRepeatedKey) {
+		t.Fatalf("got %v, want a repeated key", err)
+	}
+	path, ok := strings.CutPrefix(err.Error(), "request repeats the JSON key ")
+	if !ok || len(path) > maxPathBytes || !strings.HasPrefix(path, pathCutMarker) || !strings.HasSuffix(path, "."+key+".q") {
+		t.Errorf("got %d bytes %q; want at most %d, starting with the marker and ending with the repeated key", len(path), err.Error(), maxPathBytes)
 	}
 }
