@@ -9,7 +9,7 @@ from collections import deque
 
 def event_window(stream, tail_limit, stage_limit):
     """Return the latest stage line and the complete lines in the trailing window."""
-    recent = deque()
+    recent: deque[bytes] = deque()
     size = 0
     stage = b""
     continuation = False
@@ -37,4 +37,4 @@ if __name__ == "__main__":
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             sys.exit(2)
         stage, tail = event_window(events, int(tail_bytes), int(stage_bytes))
-    print(base64.b64encode(stage + b"\n" + tail).decode("ascii"))
+    sys.stdout.write(base64.b64encode(stage + b"\n" + tail).decode("ascii") + "\n")
