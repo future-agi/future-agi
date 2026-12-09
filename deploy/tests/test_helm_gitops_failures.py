@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import ExitStack, redirect_stdout, suppress
 from pathlib import Path
 from subprocess import CompletedProcess, TimeoutExpired
@@ -29,12 +30,14 @@ class GitOpsFailureTests(unittest.TestCase):
         self.addCleanup(remove_work)
         return fixture
 
-    def no_external_steps(self, fixture):
+    def no_external_steps(
+        self, fixture: acceptance.Fixture, *, start: Callable[[], None] | None = None
+    ) -> ExitStack:
         fixture.artifacts = {"a": {"marker": "a"}}
         stack = ExitStack()
         self.addCleanup(stack.close)
+        stack.enter_context(mock.patch.object(fixture, "start", side_effect=start))
         for name in (
-            "start",
             "select",
             "successful",
             "witnesses",
@@ -48,6 +51,139 @@ class GitOpsFailureTests(unittest.TestCase):
         ):
             stack.enter_context(mock.patch.object(fixture, name))
         return stack
+
+    def controller_install_steps(
+        self, fixture: acceptance.Fixture, *wait_errors: str | TimeoutExpired
+    ) -> mock.Mock:
+        stack = self.no_external_steps(fixture, start=fixture.install_controller)
+        fixture.cluster_attempted = True
+        fixture.controller_ref = "registry.example.invalid/chart"
+        manifest = b"fixture manifest"
+        pin = acceptance.PINS[fixture.controller]
+        stack.enter_context(mock.patch.dict(pin, sha256=acceptance.sha(manifest)))
+        request = acceptance.urllib.request
+        stack.enter_context(
+            mock.patch.object(request, "urlopen", return_value=io.BytesIO(manifest))
+        )
+        outcomes = iter(wait_errors)
+
+        def run(argv: list[str], **kwargs: object) -> CompletedProcess[str]:
+            if "wait" in argv or "rollout" in argv:
+                error = next(outcomes)
+                if isinstance(error, TimeoutExpired):
+                    raise error
+                return CompletedProcess(argv, int(bool(error)), "", error)
+            stdout = '{"items": []}' if argv[0] == "kubectl" and "get" in argv else ""
+            return CompletedProcess(argv, 0, stdout, "")
+
+        commands = mock.Mock(side_effect=run)
+        stack.enter_context(mock.patch.object(acceptance.subprocess, "run", commands))
+        return commands
+
+    def test_argo_install_waits_for_each_resource_until_ready(self) -> None:
+        condition = "timed out waiting for the condition"
+        deployment_timeout = (
+            "Warning: fixture notice\n"
+            f"error: {condition} on deployments/argocd-redis\n"
+            f"{condition} on deployments/argocd-server\n"
+        )
+        deployment = ["wait", "--all", "--for=condition=Available", "deployments"]
+        statefulset = ["rollout", "status", "statefulset/argocd-application-controller"]
+        for outcomes, expected in (
+            (("", ""), [(deployment, 600), (statefulset, 600)]),
+            (
+                (deployment_timeout, "", ""),
+                [(deployment, 600), (deployment, 300), (statefulset, 600)],
+            ),
+            (
+                ("", f"error: {condition}", ""),
+                [(deployment, 600), (statefulset, 600), (statefulset, 300)],
+            ),
+        ):
+            with self.subTest(outcomes=outcomes):
+                fixture = self.fixture()
+                commands = self.controller_install_steps(fixture, *outcomes)
+                with redirect_stdout(io.StringIO()):
+                    self.assertTrue(fixture.exercise())
+                calls = commands.call_args_list
+                self.assertEqual(
+                    [
+                        (call.args[0][3:], call.kwargs["timeout"])
+                        for call in calls
+                        if "wait" in call.args[0] or "rollout" in call.args[0]
+                    ],
+                    [
+                        (["-n", "argocd", *args, f"--timeout={seconds}s"], seconds + 30)
+                        for args, seconds in expected
+                    ],
+                )
+                manifest = str(fixture.work / "argo-install.yaml")
+                self.assertEqual(sum(manifest in call.args[0] for call in calls), 1)
+
+    def test_argo_readiness_timeout_is_reported_before_teardown(self) -> None:
+        condition = "error: timed out waiting for the condition"
+        redis = f"{condition} on deployments/argocd-redis"
+        for outcomes, resource, detail in (
+            ((condition, redis), "deployments", redis),
+            (
+                ("", condition, condition),
+                "statefulset/argocd-application-controller",
+                condition,
+            ),
+            ((TimeoutExpired("kubectl", 630),), "deployments", "command timed out"),
+        ):
+            with self.subTest(outcomes=outcomes):
+                fixture = self.fixture()
+                commands = self.controller_install_steps(fixture, *outcomes)
+                console = io.StringIO()
+                with redirect_stdout(console):
+                    self.assertFalse(fixture.exercise())
+                summary = json.loads((fixture.output / "summary.json").read_text())
+                self.assertEqual(summary["status"], "failed")
+                self.assertEqual(summary["failure_category"], "infra_timeout")
+                self.assertIn(resource, summary["error"])
+                self.assertIn(detail, summary["error"])
+                self.assertIn("FAIL infra_timeout:", console.getvalue())
+                inventory = fixture.output / "controller-argocd-pods.json"
+                self.assertTrue(inventory.is_file())
+                calls = [call.args[0] for call in commands.call_args_list]
+                delete = ["kind", "delete", "cluster", "--name", fixture.cluster]
+                self.assertIn(delete, calls)
+                waits = [cmd for cmd in calls if "wait" in cmd or "rollout" in cmd]
+                self.assertEqual(len(waits), len(outcomes))
+                fixture.select.assert_not_called()
+
+    def test_other_install_errors_stop_at_first_wait(self) -> None:
+        condition = "timed out waiting for the condition on deployments/controller"
+        for controller, stderr in (
+            ("argo", f"{condition}\nError from server (Forbidden)"),
+            ("flux", condition),
+        ):
+            with self.subTest(controller=controller):
+                fixture = self.fixture()
+                fixture.controller = controller
+                commands = self.controller_install_steps(fixture, stderr)
+                with redirect_stdout(io.StringIO()):
+                    self.assertFalse(fixture.exercise())
+                summary = json.loads((fixture.output / "summary.json").read_text())
+                self.assertIsNone(summary["failure_category"])
+                self.assertIn(stderr.splitlines()[-1], summary["error"])
+                waits = [c for c in commands.call_args_list if "wait" in c.args[0]]
+                self.assertEqual(len(waits), 1)
+                fixture.select.assert_not_called()
+
+    def test_application_timeout_keeps_its_own_error(self) -> None:
+        fixture = self.fixture()
+        self.no_external_steps(fixture)
+        error = "timed out waiting for the condition"
+        fixture.successful.side_effect = acceptance.Refused(error)
+        console = io.StringIO()
+        with redirect_stdout(console):
+            self.assertFalse(fixture.exercise())
+        summary = json.loads((fixture.output / "summary.json").read_text())
+        self.assertEqual(summary["error"], error)
+        self.assertIsNone(summary["failure_category"])
+        self.assertNotIn("infra_timeout", console.getvalue())
 
     def test_controller_failure_collects_only_targeted_details(self):
         def status(name, ready):
