@@ -648,9 +648,29 @@ print(json.dumps({'postgres':schema}))
         summary = json.loads((self.output/'interruption-summary.json').read_bytes())
         cases = summary['boundaries']
         self.corpus['interruption_results'] = copy.deepcopy(cases)
-        self.check('interruption_restore', 'fresh_recovery_process', lambda: p.need(
-            all(row['killed_pid'] != row['recovery_pid'] for row in cases), 'recovery reused killed process'))
-        self.check('interruption_restore', 'durable_boundaries', lambda: validate_interruption_results(cases))
+
+        def check_recovery_processes():
+            for row in cases:
+                boundary = row.get('boundary')
+                self.executed_cases.interruption_boundary = (
+                    boundary if boundary in INTERRUPTION_BOUNDARIES else None
+                )
+                p.need(
+                    row['killed_pid'] != row['recovery_pid'],
+                    'recovery reused killed process',
+                )
+
+        self.check(
+            'interruption_restore', 'fresh_recovery_process', check_recovery_processes
+        )
+        # The matrix check has no single boundary. The source checks that follow
+        # run against the final restored state of the validated matrix.
+        self.executed_cases.interruption_boundary = None
+        self.check(
+            'interruption_restore', 'durable_boundaries',
+            lambda: validate_interruption_results(cases),
+        )
+        self.executed_cases.interruption_boundary = cases[-1]['boundary']
         # restore_assertions verifies the restored source exactly once
         # (source_ready) before it compares the binding.
         with self.locks():

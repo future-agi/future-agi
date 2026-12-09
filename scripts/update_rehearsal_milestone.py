@@ -1493,8 +1493,12 @@ print(json.dumps({'exists':get_user_model().objects.filter(email=a['email']).exi
         p = producer()
         original_output=self.output
         results=[]
+        cases = getattr(self, 'executed_cases', None)
         try:
             for boundary in INTERRUPTION_BOUNDARIES:
+                if cases is not None:
+                    # One executed check spans all these independent attempts.
+                    cases.interruption_boundary = boundary
                 # Reserve the complete remaining matrix before starting another
                 # independent attempt; partial boundary coverage is never green.
                 remaining_count = len(INTERRUPTION_BOUNDARIES)-len(results)

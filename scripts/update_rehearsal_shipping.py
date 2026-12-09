@@ -811,8 +811,10 @@ class ProductWitnesses:
         return rows[0]
 
     def assert_absent(self, label):
+        from scripts.update_rehearsal_spool import ObservedSpoolWitnessError
+
         p, n = producer(), self.namespaces[label]
-        absent = self.d.app_python(DJANGO_PREFIX + '''
+        present = self.d.app_python(DJANGO_PREFIX + '''
 from django.contrib.auth import get_user_model
 from accounts.models import Organization, Workspace
 from tracer.models.project import Project
@@ -825,11 +827,28 @@ rows={
 print(json.dumps(rows))
 ''', dict(email=n['account']['email'], organization=n['headers']['X-Organization-Id'],
           workspace=n['headers']['X-Workspace-Id'], namespace=n['namespace']))
-        p.equal(absent, dict(user=False, organization=False, workspace=False, project=False),
-                'target-only relational namespace survived restoration')
-        rows = self.d.clickhouse('SELECT id FROM spans FINAL WHERE trace_id={trace:String} '
-            'AND id={span:String} FORMAT JSONEachRow', params={'trace':n['trace_id'],'span':n['span_id']})
-        p.equal(rows, [], 'target-only collector span survived restoration')
+        relations = ('user', 'organization', 'workspace', 'project')
+        p.need(
+            isinstance(present, dict) and set(present) == set(relations)
+            and all(value in (True, False) for value in present.values()),
+            'invalid relational witness observation',
+        )
+        survivors = [kind for kind in relations if present[kind]]
+        rows = self.d.clickhouse(
+            'SELECT id FROM spans FINAL WHERE trace_id={trace:String} '
+            'AND id={span:String} FORMAT JSONEachRow',
+            params={'trace': n['trace_id'], 'span': n['span_id']},
+        )
+        p.need(isinstance(rows, list), 'invalid collector witness observation')
+        if rows:
+            survivors.append('collector span')
+
+        def record_absence(kind, result):
+            if result == {'absent': False}:
+                survivors.append(kind)
+            else:
+                p.equal(result, {'absent': True}, 'invalid absence observation')
+
         s3 = S3_OPERATION.split("if a['action']=='create':", 1)[0] + '''
 from botocore.exceptions import ClientError
 try:
@@ -841,8 +860,7 @@ else:
     absent=False
 print(json.dumps({'absent':absent}))
 '''
-        p.equal(self.d.app_python(s3, n['object']), {'absent':True},
-                'target-only object survived restoration')
+        record_absence('stored object', self.d.app_python(s3, n['object']))
         temporal = DJANGO_PREFIX + '''
 import asyncio
 from temporalio.service import RPCError, RPCStatusCode
@@ -860,11 +878,30 @@ async def main():
     print(json.dumps({'absent':absent}))
 asyncio.run(main())
 '''
-        p.equal(self.d.app_python(temporal, dict(id=n['namespace'], run_id=n['workflow']['run_id'])),
-                {'absent':True}, 'target-only Temporal workflow survived restoration')
+        workflow = dict(id=n['namespace'], run_id=n['workflow']['run_id'])
+        record_absence('Temporal workflow', self.d.app_python(temporal, workflow))
+
         spool = getattr(self.d, 'spool_witness', None)
-        p.need(spool is not None and spool.assert_absent(label) is True,
-               'target-only shared-file absence was not observed')
+        p.need(spool is not None, 'target-only shared-file absence was not observed')
+        try:
+            spool_absent = spool.assert_absent(label)
+        except ObservedSpoolWitnessError as exc:
+            if exc.safe_detail not in (
+                'target-only observed-catalog record remains in spool',
+                'target-only observed-catalog record remains in index',
+            ):
+                raise
+            spool_absent = False
+        if spool_absent is False:
+            survivors.append('shared-file spool')
+        else:
+            p.need(
+                spool_absent is True, 'target-only shared-file absence was not observed'
+            )
+        p.need(
+            not survivors,
+            'target-only witnesses present after restore: ' + ', '.join(survivors),
+        )
         return True
 
 

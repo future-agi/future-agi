@@ -134,6 +134,9 @@ class SessionTests(unittest.TestCase):
         self.executor.cleanup_verified = True
         self.session.finish()
         self.assertTrue(self.session.shipping_executor_available)
+        diagnostics = json.loads((self.root / 'rows/diagnostics.json').read_bytes())
+        self.assertNotIn('failure', diagnostics)
+        self.assertNotIn('failed_assertion_detail', diagnostics)
         envelope = json.loads((self.root/'rows/evidence.json').read_bytes())
         self.assertEqual(envelope['run_id'], 42)
         self.assertEqual(envelope['candidate_sha256'], p.sha(canonical_json(self.executor.target)))
@@ -186,6 +189,19 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(p.RehearsalError):
             self.session.executed_cases.render('source_snapshot', topology_profile('standalone', ()), {})
         self.assertFalse(self.session.shipping_executor_available)
+
+    def test_non_assertion_exceptions_have_no_latched_detail(self):
+        self.session.prepare_reference(self.executor)
+        for error in (RuntimeError('private-message'), p.RehearsalError('private-text')):
+            with self.subTest(error=type(error)), self.assertRaises(type(error)):
+                self.session.check(
+                    'source_snapshot', 'source_identity', mock.Mock(side_effect=error)
+                )
+            with self.assertRaises(p.ManualRelease) as outer:
+                self.session.executed_cases.complete()
+            failure = p.failure_diagnostics(outer.exception, self.session)
+            self.assertNotIn('failed_assertion_detail', failure)
+            self.assertNotIn('private-', json.dumps(failure))
 
     def test_unknown_duplicate_and_out_of_order_cases_cannot_run(self):
         self.session.prepare_reference(self.executor)
@@ -530,6 +546,33 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(row['reason'], 'suite_failed')
             self.assertEqual(row['milestone_outcome']['failure']['stage'], 'prepare_target')
             self.assertFalse(row['eligible'])
+
+    def test_qualification_files_keep_only_the_fixed_assertion_detail(self):
+        def run(name, args):
+            session = args.qualification
+            session.prepare_reference(SyntheticExecutor())
+            with self.assertRaises(p.RehearsalError):
+                session.check(
+                    'source_snapshot', 'source_identity',
+                    lambda: p.equal('private-observed', 'private-expected', 'x' * 513),
+                )
+            return 2
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            code, _, _ = self.full(root, run)
+            self.assertEqual(code, 2)
+            for name in ('failure.json', 'proof-row.json', 'diagnostics.json'):
+                raw = (root / 'out' / name).read_text()
+                self.assertNotIn('private-observed', raw)
+                self.assertNotIn('private-expected', raw)
+                doc = json.loads(raw)
+                failure = doc['failure'] if name == 'diagnostics.json' else doc
+                self.assertEqual(failure['failed_assertion'], [
+                    'source_snapshot', 'source_identity',
+                ])
+                self.assertEqual(failure['failed_assertion_detail'], 'x' * 512)
+                self.assertNotIn('interruption_boundary', failure)
 
     def test_full_source_signature_failure_does_not_plan_or_start_a_milestone(self):
         with tempfile.TemporaryDirectory() as tmp:
