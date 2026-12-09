@@ -375,7 +375,7 @@
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
       "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
-      "sha256": "380296074028267689938d1834932767fd27a7957da94b2c0d978e1211a77b9b"
+      "sha256": "c23e3a70ea8513b7dc8e2854aa18e97a44297e28b4ea10a84f6046352f8d5525"
     },
     {
       "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
@@ -479,8 +479,8 @@
     },
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
-      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "cbd81841c00b34c74347524d3a0c4c4b7ea909beccdd0be8e071fa9bf9621d91"
+      "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; and after an empty chat_calls list is refused, which adds no statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
+      "sha256": "fffecaf97e17bcd440e06724078290563ce5939265fe6eed6919d9a468e45737"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",

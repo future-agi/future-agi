@@ -320,9 +320,10 @@ class SwitchOrganizationView(APIView):
             ws, created = get_or_create_default_workspace(organization, created_by=user)
             if not created:
                 return ws
-            # Ensure workspace membership
             org_role = user.get_organization_role(organization)
-            ws_role = RoleMapping.get_workspace_role(org_role or "Member")
+            if org_role is None:
+                return ws
+            ws_role = RoleMapping.get_workspace_role(org_role)
             WorkspaceMembership.no_workspace_objects.get_or_create(
                 workspace=ws,
                 user=user,

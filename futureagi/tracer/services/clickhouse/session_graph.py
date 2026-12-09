@@ -24,6 +24,7 @@ from tracer.services.clickhouse.exact_graph_reads import (
     read_exact_session_system_graph,
     session_graph_reads_lean_roots,
     session_graph_root_estimate_sql,
+    session_system_graph_needs_member_usage,
 )
 from tracer.services.clickhouse.graph_dispatch import (
     _GRAPH_SEED_ESTIMATE_QUERY_MS,
@@ -99,7 +100,22 @@ SESSION_SYSTEM_METRICS = frozenset(
 _SESSION_IDENTITY_ONLY_METRICS = frozenset(
     {"traffic", "session_count", "avg_traces_per_session"}
 )
-_SESSION_ROLLUP_METRICS = SESSION_SYSTEM_METRICS - {"avg_traces_per_session"}
+# Only metrics that read the same however many times a span is delivered may
+# be answered from ``spans_per_session``: an outer count() over sessions
+# (traffic, session_count), whether a session holds any error (error_rate),
+# and the session's first and last timestamps (avg_duration). The rollup's
+# cost and token sum states add every physically inserted copy of a span and
+# can never be retracted, so they must never be published; those metrics take
+# the exact snapshot below, which sums the billable usage of every live member
+# span's latest version, as the Sessions list does.
+_SESSION_ROLLUP_METRICS = frozenset(
+    {
+        "traffic",
+        "session_count",
+        "error_rate",
+        "avg_duration",
+    }
+)
 # The inline attempt (estimate plus read) may use at most half of what is left
 # of the request's wall, and never more than this. The browser's first graph
 # request gives up after 30 s (AGGREGATION_REQUEST_TIMEOUT_MS, counted from
@@ -737,11 +753,18 @@ def session_latency_may_inline(
     can carry per-query settings (neither the caps nor the thread pin would
     reach the server otherwise), and the statement is the lean one - the only
     shape the root estimate costs. Pure: no statement, no cache read.
+
+    A total_cost/total_tokens filter adds the member usage pass, which reads
+    every live member span and runs one at a time per project and window on
+    the worker. Such a chart is never inline: it declines here and takes the
+    background path, so the member pass never runs on the request path.
     """
 
     if int(settings.SESSION_GRAPH_INLINE_MAX_ESTIMATED_ROWS) <= 0:
         return False
     if not bool(getattr(analytics, "supports_per_query_read_settings", True)):
+        return False
+    if session_system_graph_needs_member_usage(metric_id="latency", filters=filters):
         return False
     return session_graph_reads_lean_roots(project_id=project_id, filters=filters)
 
@@ -819,6 +842,11 @@ def _inline_session_latency_graph(
     deadline = ReadDeadline.start(inline_wall_ms)
     capped = WallCappedAnalytics(analytics, deadline, floor_ms=floor_ms)
     max_estimated_rows = int(settings.SESSION_GRAPH_INLINE_MAX_ESTIMATED_ROWS)
+    # ``session_latency_may_inline`` already declined every chart with the
+    # member usage pass; refuse it here too, so no caller can run it inline.
+    if session_system_graph_needs_member_usage(metric_id=metric_id, filters=filters):
+        logger.info("session_graph_inline_declined_member_usage")
+        return None
     estimated_rows = _session_graph_root_estimate(
         analytics=capped, project_id=project_id, filters=filters
     )
@@ -892,7 +920,12 @@ def fetch_session_graph_ch(
     organization_id: str | None = None,
     workspace_id: str | None = None,
 ) -> dict[str, Any]:
-    """Dispatch rollups, bounded average-trace samples, or exact snapshots."""
+    """Dispatch rollups, bounded average-trace samples, or exact snapshots.
+
+    Only the delivery-invariant metrics in ``_SESSION_ROLLUP_METRICS`` read the
+    rollup; cost, token and latency graphs are exact snapshots even with no
+    filter.
+    """
 
     if wall_deadline_ms <= 0:
         raise ValueError("session graph wall deadline must be positive")
@@ -908,6 +941,8 @@ def fetch_session_graph_ch(
         # latency graph takes the exact statement below with its empty filter
         # set and publishes the same mean as any filtered one - inline when
         # its root estimate is affordable, else as a background snapshot.
+        # Cost and token graphs never read it either (see
+        # ``_SESSION_ROLLUP_METRICS``): they take the exact snapshot below.
         if (
             metric_id in _SESSION_ROLLUP_METRICS
             and not publishes_latency("session", metric_id)

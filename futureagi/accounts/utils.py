@@ -42,6 +42,9 @@ from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
 from tfc.utils.parse_errors import parse_serialized_errors
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -582,6 +585,29 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     if "telemetry_source" not in inspect.signature(first_signup).parameters:
         return first_signup(signup_data)
     return first_signup(signup_data, telemetry_source=telemetry_source)
+
+
+def workspace_invite_has_deactivated_account(emails: list[str]) -> bool:
+    """Check invitees under account locks held by the caller's write transaction."""
+    if not emails:
+        return False
+
+    # Match User.save's lock order. Both locks last until the invite transaction ends.
+    with cooperative_pg_response_writer():
+        accounts = (
+            User.objects.select_for_update(no_key=True)
+            .alias(email_lower=Lower("email"))
+            .filter(email_lower__in=[email.lower() for email in emails])
+            .order_by("pk")
+        )
+        for account in accounts:
+            if account.is_deactivated:
+                logger.info(
+                    "workspace_invite_refused_deactivated_account",
+                    user_id=str(account.id),
+                )
+                return True
+    return False
 
 
 def persist_pending_org_invite(
