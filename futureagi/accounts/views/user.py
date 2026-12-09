@@ -170,6 +170,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         reject_unknown_fields=True,
     )
     def post(self, request, *args, **kwargs):
+        # Log lines name the account by id, never by address.
+        account_id = "unknown account"
         try:
             validated_data = request.validated_data
             email = validated_data["email"].lower()
@@ -216,6 +218,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 # Query without an is_active filter: a deactivated account is
                 # reported only once its password has been verified.
                 user = User.objects.select_related("organization").get(email=email)
+                account_id = str(user.id)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
                 return self._failed_credentials(email, client_ip)
@@ -229,11 +232,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # password has been verified, so every account answers a wrong
             # password the same way.
             if not user.is_active:
-                logger.warning(
-                    "login_deactivated_user",
-                    email=email,
-                    user_id=str(user.id),
-                )
+                logger.warning("login_deactivated_user", user_id=account_id)
                 return self._gm.bad_request(
                     {
                         "error": "Account deactivated",
@@ -326,7 +325,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # The cache may be what is down, so don't touch the attempt counter.
             logger.exception(
                 "login_infrastructure_unavailable",
-                email=request.data.get("email", "").lower(),
+                user_id=account_id,
                 error_type=type(exc).__name__,
             )
             return self._gm.custom_error_response(
@@ -339,12 +338,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # Previously this returned "Invalid credentials" for every
             # exception, hiding the real cause (TH-3463).
             email = request.data.get("email", "").lower()
-            client_ip = get_auth_peer(request)
-            logger.exception(
-                "login_unexpected_error",
-                email=email,
-                client_ip=client_ip,
-            )
+            logger.exception("login_unexpected_error", user_id=account_id)
 
             return self._gm.bad_request(
                 {

@@ -2433,6 +2433,34 @@ class NginxSecurityHeaders(unittest.TestCase):
         )
 
 
+class NginxAccessLog(unittest.TestCase):
+    """The frontend image logs request paths without their query string."""
+
+    def test_the_frontend_image_logs_paths_without_query_or_referrer(self):
+        text = nginx_config("frontend/nginx.conf")
+        formats = dict(
+            re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text)
+        )
+        servers = nginx_blocks(text, "server")
+        self.assertEqual(len(servers), 1)
+        used = re.findall(r"access_log\s+\S+\s+(\S+);", servers[0])
+        self.assertTrue(used, "the server block names its access log format")
+        forbidden = re.compile(
+            r"\$(?:request|request_uri|args|query_string|http_referer|arg_\w+)\b"
+        )
+        for name in used:
+            self.assertIn(name, formats)
+            self.assertIsNone(forbidden.search(formats[name]), formats[name])
+            self.assertIn("$futureagi_log_uri", formats[name])
+        mapping = nginx_blocks(text, "map")
+        self.assertEqual(len(mapping), 1)
+        for page in ("verify", "invitation/accept", "invitation/set-password"):
+            self.assertIn(page, mapping[0])
+        self.assertIn("/shared/", mapping[0])
+        self.assertEqual(mapping[0].count('"$1:token"'), 2)
+        self.assertIn("default $uri;", mapping[0])
+
+
 class NginxCaching(unittest.TestCase):
     """Standalone and the chart restate frontend/nginx.conf's caching of the SPA
     by hand (deploy/standalone/nginx.conf: "Caching mirrors ...")."""

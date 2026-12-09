@@ -821,6 +821,7 @@ class CodeExecutorNetworkContractTests(unittest.TestCase):
         }
         env.update(
             **PRODUCTION_PINS,
+            BASE_URL="https://api.example.com",
             FRONTEND_URL="https://app.example.com",
             VITE_HOST_API="https://api.example.com",
         )

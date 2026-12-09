@@ -134,24 +134,18 @@ export default function MustPassProtectionBar({
                 }}
               />
               <Box component="span">
-                {`Must-pass ${mustPassSummary.total} · of ${suiteTotal} ${suiteTotal === 1 ? "scenario" : "scenarios"}`}
+                {`Must-pass ${mustPassSummary.total} of ${suiteTotal} ${suiteTotal === 1 ? "scenario" : "scenarios"}`}
               </Box>
             </ButtonBase>
 
             {mustPassSummary.not_protected > 0 && (
-              <ButtonBase
-                onClick={onToggleMustPassFilter}
-                sx={FILTER_LINK_SX}
-              >
+              <ButtonBase onClick={onToggleMustPassFilter} sx={FILTER_LINK_SX}>
                 {`${mustPassSummary.not_protected} not protected`}
               </ButtonBase>
             )}
 
             {mustPassSummary.failing_now > 0 && (
-              <ButtonBase
-                onClick={onToggleMustPassFilter}
-                sx={FILTER_LINK_SX}
-              >
+              <ButtonBase onClick={onToggleMustPassFilter} sx={FILTER_LINK_SX}>
                 {`${mustPassSummary.failing_now} must-pass failing now`}
               </ButtonBase>
             )}
@@ -230,7 +224,12 @@ export default function MustPassProtectionBar({
       </Stack>
 
       {showValidateControls && envId && (
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ ml: "auto" }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{ ml: "auto" }}
+        >
           <ValidateScenariosButton
             envId={envId}
             reproveAll

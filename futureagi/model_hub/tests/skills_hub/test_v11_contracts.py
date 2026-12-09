@@ -53,6 +53,7 @@ from model_hub.services.skills_hub.v11.suites import (
     validate_json_schema,
 )
 from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
+from tfc.tests.app_rollback import unapply_app_from
 
 pytestmark = pytest.mark.django_db
 DIGEST = "sha256:" + "a" * 64
@@ -761,7 +762,9 @@ def test_migration_reverses_and_preserves_legacy_policy(organization, workspace)
     executor = MigrationExecutor(connection)
     current_targets = executor.loader.graph.leaf_nodes()
     try:
-        executor.migrate([("model_hub", "0123_skills_hub")])
+        # model_hub from v11 on. The simulate migrations that depend on it stay
+        # applied: none points at a model_hub table it creates.
+        unapply_app_from(executor, ("model_hub", "0124_skills_hub_v11"))
         tables = connection.introspection.table_names()
         assert "model_hub_hubskilljob" not in tables
         assert "model_hub_hubskill" in tables
