@@ -1,5 +1,6 @@
 from collections import Counter
 from collections.abc import Container
+from typing import Any
 
 import numpy as np
 
@@ -99,7 +100,7 @@ def _build_template_statistics(eval_configs, call_executions):
         scores=True,
         labels=True,
     )
-    template_stats = {}
+    template_stats: dict[str, dict[str, Any]] = {}
     for eval_config, figure in zip(eval_configs, figures, strict=True):
         template = eval_config.eval_template
         stats = template_stats.setdefault(

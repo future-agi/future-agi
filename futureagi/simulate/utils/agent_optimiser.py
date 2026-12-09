@@ -373,7 +373,7 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
         )
         return input_data
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any failure leaves no input
         logger.error(
             "sim_analysis_input_failed",
             test_execution_id=test_execution_id,

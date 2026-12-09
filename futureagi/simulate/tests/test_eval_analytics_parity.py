@@ -8,6 +8,7 @@ for any other key. Label distributions, key names and shapes are display
 contracts and are asserted as literal values.
 """
 
+import json
 from datetime import timedelta
 from itertools import zip_longest
 from typing import Any
@@ -25,7 +26,7 @@ from simulate.models.run_test import RunTest
 from simulate.serializers.response.run_test_evals import EvalSummaryResponseSerializer
 from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.run_results_v3_queries import build_run_analytics
-from simulate.services.run_results_v3_scan import _EvalScore
+from simulate.services.run_results_v3_scan import _EvalScore, _loads
 from simulate.services.run_results_v3_scoring import (
     judge_stored_eval,
     live_eval_specs,
@@ -177,14 +178,16 @@ def _run_results(execution) -> dict[str, dict[str, Any]]:
 
 
 def _scan_mean(execution, key) -> float | None:
-    """The read model's config-less score, scan port, averaged over the cells."""
+    """The read model's config-less score, scan port, averaged over the cells.
+
+    Each call's outputs are read back as the scan reads stored JSON text."""
     score = _EvalScore(key, None)
     values = [
         value
         for eval_outputs in CallExecution.objects.filter(
             test_execution=execution
         ).values_list("eval_outputs", flat=True)
-        if (value := score(eval_outputs)) is not None
+        if (value := score(_loads(json.dumps(eval_outputs)))) is not None
     ]
     return sum(values) / len(values) if values else None
 

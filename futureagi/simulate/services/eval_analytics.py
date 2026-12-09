@@ -62,7 +62,7 @@ _OUTPUT_TYPES = {
     "deterministic": CHOICES,
 }
 # A KPI average is a mean times 100, so it never needs more than 3 whole digits.
-KPI_DECIMAL = DecimalField(max_digits=12, decimal_places=6)
+KPI_DECIMAL: Any = DecimalField(max_digits=12, decimal_places=6)
 
 # (stored key, live config or None, its scoring spec or None)
 Binding = tuple[str, Any, Any]
@@ -76,7 +76,7 @@ def summary_family(template: Any) -> str:
     trimmed. Anything else is a score.
     """
     if getattr(template, "output_type_normalized", None):
-        return derive_kpi_output_type(template)
+        return str(derive_kpi_output_type(template))
     config = getattr(template, "config", None)
     output = str((config if isinstance(config, dict) else {}).get("output") or "")
     output = output.lower()
@@ -313,7 +313,7 @@ def eval_keys(calls: QuerySet, live_evals: Mapping[str, Any]) -> list[str]:
         f"SELECT 1 FROM {quote(SimulateEvalConfig._meta.db_table)} config_row "
         "WHERE config_row.id::text = entry.key AND config_row.deleted = true) "
         "GROUP BY entry.key ORDER BY entry.key"
-    )
+    )  # noqa: S608 - table names from model meta; ids are bound
     with connection.cursor() as cursor:
         cursor.execute(sql, ids_params)
         rows = cursor.fetchall()
