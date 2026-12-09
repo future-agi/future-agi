@@ -1664,13 +1664,11 @@ const TraceDetailDrawerV2 = ({
                 drawerTabs.find((t) => t.id === activeDrawerTab)?.config
                   ?.conversationId
               }
-              onSaved={(viewId) => {
+              onSaved={() =>
                 queryClient.invalidateQueries({
                   queryKey: ["saved-views", projectId],
-                });
-                // Open the saved view, where its analysis can run.
-                if (viewId) setActiveDrawerTab(viewId);
-              }}
+                })
+              }
             />
           ) : isLoading ? (
             <Box

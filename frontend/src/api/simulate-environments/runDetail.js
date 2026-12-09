@@ -176,8 +176,7 @@ export function buildRunStats(kpis, row) {
  * @param {string} runTestId   The run-test id (owns the executions list).
  * @param {string} executionId The execution row to detail.
  * @param {{ envName?: string, callsShown?: boolean }} [opts]  `callsShown`:
- *   the calls table is (or is about to be) mounted unfiltered and feeds this
- *   read. A searched or filtered table doesn't, so pass false for it.
+ *   the calls table is (or is about to be) mounted and feeds this read.
  * @returns {{ identity: ?RunIdentity, stats: RunStats, isLoading: boolean }}
  */
 export function useRunDetail(

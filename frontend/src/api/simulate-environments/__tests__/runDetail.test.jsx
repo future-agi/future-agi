@@ -30,7 +30,7 @@ const {
   withScoringStatus,
   useRunCalls,
 } = await import("../runDetail");
-const { isFilteredCallsQuery, runSummaryKey } = await import("../runCalls");
+const { runSummaryKey } = await import("../runCalls");
 const { RUN_COLORS } = await import(
   "src/sections/simulate/environments/workspace/runs/runs.constants"
 );
@@ -1764,135 +1764,6 @@ describe("useRunDetail fed by the calls table", () => {
     );
   });
 
-  it("keeps the run's scoring state when a filter hides the pending calls", async () => {
-    const { queryClient, wrapper } = setup();
-    let runPending = 3;
-    // The header's own read and the unfiltered table count the whole run; a
-    // filtered page counts only its calls, none of them pending.
-    axios.get.mockImplementation((url, { params }) => {
-      const whole = params.page_size === 1 || params.filters === "{}";
-      return Promise.resolve({
-        data: {
-          ...tablePage(wholeRun()),
-          summary: { total: 12, scoring: { pending: whole ? runPending : 0 } },
-        },
-      });
-    });
-    const seen = [];
-    const { result, rerender } = renderHook(
-      ({ filters }) => {
-        const filtered = Object.keys(filters).length > 0;
-        const header = useRunDetail("rt1", "ex-new", { callsShown: !filtered });
-        if (header.identity) seen.push(header.identity.scoringPending);
-        return { header, table: useRunCalls("ex-new", listQuery(filters)) };
-      },
-      { wrapper, initialProps: { filters: {} } },
-    );
-    await waitFor(() =>
-      expect(result.current.header.identity?.scoringPending).toBe(true),
-    );
-
-    rerender({ filters: { status: ["failed"] } });
-    await waitFor(() =>
-      expect(result.current.table.summary?.scoring?.pending).toBe(0),
-    );
-    await act(() => tick(20));
-    expect(result.current.header.identity.scoringPending).toBe(true);
-    expect(
-      queryClient.getQueryData(runSummaryKey("ex-new")).summary.scoring.pending,
-    ).toBe(3);
-
-    // Grading of the whole run settles; the header's own read sees it.
-    runPending = 0;
-    await waitFor(
-      () => expect(result.current.header.identity.scoringPending).toBe(false),
-      { timeout: 5000 },
-    );
-    expect(callsRequests().some(([, c]) => c.params.page_size === 1)).toBe(
-      true,
-    );
-    const settled = seen.filter((value, i) => i > 0 && seen[i - 1] && !value);
-    expect(settled).toHaveLength(1);
-  });
-
-  it("doesn't feed the header a filtered page kept over while clearing the filter", async () => {
-    const { queryClient, wrapper } = setup();
-    queryClient.setQueryData(runSummaryKey("ex-new"), {
-      execution: wholeRun(),
-      summary: { total: 12, scoring: { pending: 3 } },
-      requestedAt: Date.now() - 10_000,
-    });
-    axios.get.mockImplementation((url, { params }) =>
-      params.filters === "{}"
-        ? new Promise(() => {})
-        : Promise.resolve({
-            data: {
-              ...tablePage(wholeRun(), 3),
-              summary: { total: 3, scoring: { pending: 0 } },
-            },
-          }),
-    );
-    const { result, rerender } = renderHook(
-      ({ filters }) =>
-        useRunCalls("ex-new", { ...listQuery(filters), keepPrevious: true }),
-      { wrapper, initialProps: { filters: { status: ["failed"] } } },
-    );
-    await waitFor(() => expect(result.current.summary?.total).toBe(3));
-
-    rerender({ filters: {} });
-    await act(() => tick(20));
-    expect(result.current.summary.total).toBe(3);
-    expect(
-      queryClient.getQueryData(runSummaryKey("ex-new")).summary.scoring.pending,
-    ).toBe(3);
-  });
-
-  it("has the header read the run again when a filtered page shows grading it missed", async () => {
-    const { queryClient, wrapper } = setup();
-    // A fresh header snapshot of the finished run, taken before another
-    // session started grading it again.
-    queryClient.setQueryData(runSummaryKey("ex-new"), {
-      execution: wholeRun(),
-      summary: { total: 12, scoring: { pending: 0 } },
-      requestedAt: Date.now() - 10_000,
-    });
-    // Every read made from now on sees the run grading.
-    axios.get.mockImplementation((url, { params }) => {
-      const whole = params.page_size === 1;
-      return Promise.resolve({
-        data: {
-          ...tablePage(wholeRun("evaluating")),
-          summary: {
-            total: whole ? 12 : 3,
-            scoring: { pending: whole ? 4 : 1 },
-          },
-        },
-      });
-    });
-    const { result } = renderHook(
-      () => ({
-        header: useRunDetail("rt1", "ex-new", { callsShown: false }),
-        table: useRunCalls("ex-new", listQuery({ status: ["failed"] })),
-      }),
-      { wrapper },
-    );
-    expect(result.current.header.identity.executionStatus).toBe("completed");
-
-    await waitFor(() =>
-      expect(result.current.header.identity.executionStatus).toBe(
-        "evaluating",
-      ),
-    );
-    expect(result.current.header.identity.scoringPending).toBe(true);
-    expect(callsRequests().some(([, c]) => c.params.page_size === 1)).toBe(
-      true,
-    );
-    // The filtered page's counts never stand in for the run's.
-    expect(
-      queryClient.getQueryData(runSummaryKey("ex-new")).summary.total,
-    ).toBe(12);
-  });
-
   it("updates from the table's polls while the run is active", async () => {
     axios.get
       .mockResolvedValueOnce({ data: tablePage(wholeRun("running", 4)) })
@@ -2614,29 +2485,5 @@ describe("useTrialRoutes", () => {
     });
     renderHook(() => useTrialRoutes(null, "s", false), { wrapper: wrapper() });
     expect(axios.get).not.toHaveBeenCalled();
-  });
-});
-
-describe("isFilteredCallsQuery", () => {
-  it("leaves the run's scoring to a scenarios page with only a result chip", () => {
-    const chip = { scenario_result: ["failed"] };
-    expect(isFilteredCallsQuery({ unit: "scenario", filters: chip })).toBe(
-      false,
-    );
-    expect(
-      isFilteredCallsQuery({
-        unit: "scenario",
-        filters: { ...chip, status: ["failed"] },
-      }),
-    ).toBe(true);
-    expect(
-      isFilteredCallsQuery({ unit: "scenario", search: "refund", filters: {} }),
-    ).toBe(true);
-    // A calls page counts scoring over the calls the chip keeps.
-    expect(isFilteredCallsQuery({ filters: chip })).toBe(true);
-    expect(isFilteredCallsQuery({ unit: "scenario", filters: null })).toBe(
-      false,
-    );
-    expect(isFilteredCallsQuery(null)).toBe(false);
   });
 });

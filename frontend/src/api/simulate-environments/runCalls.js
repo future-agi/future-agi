@@ -282,20 +282,6 @@ export const runSummaryKey = (executionId) => [
 ];
 
 /**
- * Whether a calls query narrows the run with a search or a filter. Its
- * `summary` then counts only the matching calls, so it is not the run's.
- * @param {?{ search?: string, filters?: Object, unit?: string }} opts
- */
-export function isFilteredCallsQuery(opts) {
-  if (opts?.search) return true;
-  // On a scenarios page the scenario-result chip picks the scenario rows
-  // only; the server counts scoring over the calls without it.
-  return Object.keys(serverCallFilters(opts?.filters ?? {})).some(
-    (key) => opts?.unit !== "scenario" || key !== "result",
-  );
-}
-
-/**
  * The table's filters as the server reads them: the scenario chips' key is
  * `result` there. Pure.
  * @param {Object} [filters]
@@ -527,50 +513,27 @@ export function useRunCalls(executionId, opts = {}) {
   });
 
   const data = query.data;
-  const { dataUpdatedAt, isPlaceholderData } = query;
-  const filtered = isFilteredCallsQuery(listOpts);
+  const { dataUpdatedAt } = query;
   const queryClient = useQueryClient();
   useEffect(() => {
     if (!data?.execution || data.requestedAt == null) return;
-    // A kept-over page may be a filtered one: it says nothing new.
-    if (isPlaceholderData) return;
     const key = runSummaryKey(executionId);
-    const current = queryClient.getQueryData(key);
-    // Only a snapshot requested later than the header's says anything newer.
-    if (current?.requestedAt >= data.requestedAt) return;
-    if (filtered) {
-      // A searched or filtered page's scoring counts only its own calls, so
-      // it never replaces the header, which reads the run itself meanwhile.
-      // But a newer run status, or grading the header doesn't know of, shows
-      // the header is stale: have it read the run again.
-      const stale =
-        current &&
-        (current.execution?.status !== data.execution.status ||
-          (data.summary?.scoring?.pending > 0 &&
-            !(current.summary?.scoring?.pending > 0)));
-      if (stale) queryClient.invalidateQueries({ queryKey: key, exact: true });
-      return;
-    }
+    const current = queryClient.getQueryData(key)?.requestedAt;
+    // Only a snapshot requested later than the header's replaces it.
+    if (current != null && current >= data.requestedAt) return;
     queryClient.setQueryData(
       key,
       {
         execution: data.execution,
-        // The unfiltered calls table owns this cache entry on the default
-        // tab. Its summary covers the whole run, so the header can observe
+        // The calls table owns this cache entry on the default tab. Preserve
+        // the server's run-level scoring summary so the header can observe
         // pending verdicts and invalidate dependent data when they settle.
         summary: data.summary,
         requestedAt: data.requestedAt,
       },
       { updatedAt: dataUpdatedAt },
     );
-  }, [
-    data,
-    dataUpdatedAt,
-    executionId,
-    filtered,
-    isPlaceholderData,
-    queryClient,
-  ]);
+  }, [data, dataUpdatedAt, executionId, queryClient]);
   const { tasks, columns, count, groups, facets, summary, totalPages } =
     useMemo(() => {
       if (!data) {

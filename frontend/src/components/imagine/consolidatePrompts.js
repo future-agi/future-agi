@@ -81,22 +81,3 @@ export function consolidateAnalysisPrompts(widgets, messages) {
     };
   });
 }
-
-/**
- * Drop the analysis content Falcon wrote for the trace a view was built on.
- * A saved view's analysis widgets are definitions that run on each trace it
- * is opened on, and their config is replaced by that trace's analysis, so
- * only the prompt and layout are saved.
- *
- * @param {Array} widgets - Widget configs about to be saved
- * @returns {Array} - The same widgets without trace-derived analysis content
- */
-export function withoutAnalysisContent(widgets) {
-  if (!widgets?.length) return widgets;
-
-  return widgets.map((widget) =>
-    widget.dynamicAnalysis && widget.type === "markdown"
-      ? { ...widget, config: {} }
-      : widget,
-  );
-}

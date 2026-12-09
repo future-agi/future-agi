@@ -298,14 +298,6 @@ function RunTraceTableStub({
       >
         open c1
       </button>
-      <button
-        type="button"
-        onClick={() =>
-          onQueryChange?.({ ...TABLE_QUERY, filters: { status: ["failed"] } })
-        }
-      >
-        filter calls
-      </button>
     </div>
   );
 }
@@ -1385,19 +1377,6 @@ describe("RunDetail", () => {
         defaultOptions: { queries: { retry: false } },
       });
       const invalidate = vi.spyOn(client, "invalidateQueries");
-      // A filtered calls page that had nothing left to grade and stopped
-      // polling; a call can still join it once the rest of the run is graded.
-      const filteredPage = [
-        "simulation-run-results-v3",
-        "ex1",
-        1,
-        100,
-        "",
-        { status: ["failed"] },
-        "goal",
-        "scenario",
-      ];
-      client.setQueryData(filteredPage, { results: [] });
       // Build a fresh element each call so RunDetail re-renders.
       const tree = () => (
         <ThemeProvider theme={theme}>
@@ -1432,7 +1411,6 @@ describe("RunDetail", () => {
       expect(invalidate).not.toHaveBeenCalledWith({
         queryKey: ["simulation-call-detail-v3"],
       });
-      expect(client.getQueryState(filteredPage).isInvalidated).toBe(false);
 
       useRunDetail.mockReturnValue({
         identity: { ...IDENTITY, executionStatus: to, scoringPending: false },
@@ -1440,7 +1418,6 @@ describe("RunDetail", () => {
         isLoading: false,
       });
       rerender(tree());
-      expect(client.getQueryState(filteredPage).isInvalidated).toBe(true);
       expect(invalidate).toHaveBeenCalledWith({
         queryKey: ["test-execution-detail", "KPIS", "ex1"],
       });
@@ -2179,23 +2156,6 @@ describe("RunDetail", () => {
     await user.click(screen.getByRole("tab", { name: "Evaluate" }));
 
     expect(screen.getByText("evaluate tab")).toBeInTheDocument();
-  });
-
-  it("has the header read the run itself while the calls table is filtered", async () => {
-    const user = userEvent.setup();
-    renderDetail();
-    expect(useRunDetail).toHaveBeenLastCalledWith(
-      "rt1",
-      "ex1",
-      expect.objectContaining({ callsShown: true }),
-    );
-
-    await user.click(screen.getByRole("button", { name: "filter calls" }));
-    expect(useRunDetail).toHaveBeenLastCalledWith(
-      "rt1",
-      "ex1",
-      expect.objectContaining({ callsShown: false }),
-    );
   });
 
   it("marks a call opened from Analytics as not from the table", async () => {

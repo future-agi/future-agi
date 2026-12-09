@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -7,15 +7,30 @@ import WIDGET_REGISTRY from "./widgets";
 /**
  * Renders a single widget from its config.
  * For dynamicAnalysis widgets:
- *   - Shows skeleton loader while waiting (the canvas starts the analysis)
+ *   - Auto-runs analysis on mount when _needsAnalysis is true
+ *   - Shows skeleton loader while waiting
  *   - Shows "Rerun" button in title bar when content is available
- *   - Asks to save an unsaved view that has no content for this trace
  */
 export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
   const needsAnalysis = widget._needsAnalysis;
-  // Without a run handler (an unsaved view) there is no Rerun.
-  const hasDynamicAnalysis = !!widget.dynamicAnalysis && !!onRunAnalysis;
+  const hasDynamicAnalysis = !!widget.dynamicAnalysis;
   const Component = WIDGET_REGISTRY[widget.type];
+  const autoRunRef = useRef(false);
+
+  // Auto-run analysis once when widget needs it
+  useEffect(() => {
+    if (needsAnalysis && !autoRunRef.current) {
+      autoRunRef.current = true;
+      onRunAnalysis?.(widget);
+    }
+  }, [needsAnalysis]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reset auto-run flag when widget no longer needs analysis (for next trace switch)
+  useEffect(() => {
+    if (!needsAnalysis) {
+      autoRunRef.current = false;
+    }
+  }, [needsAnalysis]);
 
   if (!Component) {
     return (
@@ -163,15 +178,6 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
               Analyzing this trace...
             </Typography>
           </Box>
-        ) : widget._analysisNeedsSave ? (
-          <Typography
-            variant="s1"
-            component="p"
-            color="text.secondary"
-            sx={{ p: 1.5 }}
-          >
-            Save this view to run this analysis on the trace.
-          </Typography>
         ) : (
           <Component config={widget.config || {}} traceData={traceData} />
         )}
@@ -187,7 +193,6 @@ WidgetRenderer.propTypes = {
     title: PropTypes.string,
     config: PropTypes.object,
     _needsAnalysis: PropTypes.bool,
-    _analysisNeedsSave: PropTypes.bool,
     dynamicAnalysis: PropTypes.object,
   }).isRequired,
   traceData: PropTypes.object,

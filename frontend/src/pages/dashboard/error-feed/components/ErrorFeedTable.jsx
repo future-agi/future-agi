@@ -562,14 +562,9 @@ export default function ErrorFeedTable({
   } = useErrorFeedStore();
 
   const hasAttributeFilters = useErrorFeedStore(selectHasAttributeFilters);
-  // A time range other than the default, like a picked project, counts as a
-  // filter only when no scanning state explains the empty feed.
-  const hasNonDefaultTimeRange = useErrorFeedStore(
-    (s) => s.timeRange !== useErrorFeedStore.getInitialState().timeRange,
-  );
   const isFiltered =
     hasAttributeFilters ||
-    ((Boolean(selectedProject) || hasNonDefaultTimeRange) &&
+    (Boolean(selectedProject) &&
       (!scanEmptyState || scanEmptyState.kind === SCAN_EMPTY_KIND.CLEAN));
 
   const rows = useMemo(() => rowsProp ?? [], [rowsProp]);
