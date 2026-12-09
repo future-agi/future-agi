@@ -1,3 +1,4 @@
+import { AboutThisImport } from "./ImportExplainer";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -155,6 +156,8 @@ export default function LockReleaseStep({
           {lockFailureMessage}
         </Alert>
       )}
+
+      <AboutThisImport importDetail={importDetail} benchmark={benchmark} />
 
       <TextField
         size="small"

@@ -23,6 +23,7 @@ import {
   splitCountsOf,
   subsetNoticeOf,
 } from "./benchmarkCopy";
+import { ImportScopeSummary } from "./ImportExplainer";
 
 /**
  * Step 2 (Screen 3): Configure pinned upstream revision, repeats, and task scope
@@ -365,6 +366,14 @@ export default function VersionTasksStep({
           </Stack>
         )}
       </Box>
+
+      <ImportScopeSummary
+        benchmark={benchmark}
+        revision={revision}
+        taskSelectionMode={taskSelectionMode}
+        subsetCount={effectiveSubsetCount}
+        subsetLabel={activePreset?.label}
+      />
 
       {benchmark.testOnly && (
         <Stack direction="row" spacing={1} alignItems="center">
