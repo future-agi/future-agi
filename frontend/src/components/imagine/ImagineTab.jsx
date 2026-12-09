@@ -23,7 +23,49 @@ import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import WidgetCanvas from "./WidgetCanvas";
 import ImagineChatPanel from "./ImagineChatPanel";
 import SuggestedPrompts from "./SuggestedPrompts";
-import { consolidateAnalysisPrompts } from "./consolidatePrompts";
+import {
+  consolidateAnalysisPrompts,
+  stripTraceContent,
+} from "./consolidatePrompts";
+
+// Applies one Falcon widget event to a tab's widgets. A widget whose content
+// comes with the event is stamped with the trace and project its request was
+// sent for (`source`); an update that leaves the content in place keeps the
+// content's stamp.
+function applyWidgetEvent(widgets, data, source) {
+  const action = data?.action || "add";
+  const stamp = (widget) => ({ ...widget, _source: source });
+  if (action === "replace_all") {
+    return (data.widgets || (data.widget ? [data.widget] : [])).map(stamp);
+  }
+  const incoming = data?.widget;
+  if (!incoming) return widgets;
+  if (action === "remove") {
+    return widgets.filter((w) => w.id !== incoming.id);
+  }
+  if (action === "update") {
+    return widgets.map((w) => {
+      if (w.id !== incoming.id) return w;
+      const updated = { ...w, ...incoming };
+      return "config" in incoming
+        ? stamp(updated)
+        : { ...updated, _source: w._source };
+    });
+  }
+  // Add, or replace the widget with the same id
+  const next = stamp(incoming);
+  return widgets.some((w) => w.id === next.id)
+    ? widgets.map((w) => (w.id === next.id ? next : w))
+    : [...widgets, next];
+}
+
+// Falcon's messages for this tab's own conversation, or none while Falcon
+// holds another, so a save never folds another view's chat into its prompts.
+function getOwnMessages() {
+  const { currentConversationId, messages } = useFalconStore.getState();
+  const own = useImagineStore.getState().conversationId;
+  return own && own === currentConversationId ? messages : [];
+}
 
 /**
  * Imagine with AI — horizontal split tab inside the trace detail drawer.
@@ -42,8 +84,23 @@ export default function ImagineTab({
   entityType = "trace",
   suggestedPrompts,
 }) {
-  const widgets = useImagineStore((s) => s.widgets);
-  const replaceAll = useImagineStore((s) => s.replaceAll);
+  // Each tab keeps its own widgets, so two drawers open at once never show
+  // each other's. A saved view is known by its id; an unsaved draft by the
+  // reset that started it.
+  const draftId = useImagineStore((s) => s.draftId);
+  const viewKey = savedViewId ?? `draft-${draftId}`;
+  const viewWidgets = () =>
+    (savedViewId
+      ? savedWidgets
+      : useImagineStore.getState().getDraft(draftId)) ?? [];
+  const [widgets, setWidgets] = useState(viewWidgets);
+  const [shownViewKey, setShownViewKey] = useState(viewKey);
+  // Install the opened view's widgets, an empty view's included, in the same
+  // render that opens it, so its analysis never runs on the previous view's.
+  if (shownViewKey !== viewKey) {
+    setShownViewKey(viewKey);
+    setWidgets(viewWidgets());
+  }
   const [chatWidth, setChatWidth] = useState(360);
   const [showChat, setShowChat] = useState(!readOnly);
 
@@ -51,28 +108,25 @@ export default function ImagineTab({
   const { mutate: createSavedView, isPending: isSaving } =
     useCreateSavedView(projectId);
 
-  // Load saved widgets when tab changes (savedViewId changes)
-  const prevViewIdRef = useRef(savedViewId);
+  // An unsaved draft survives its host remounting this tab.
   useEffect(() => {
-    const viewChanged = savedViewId !== prevViewIdRef.current;
-    prevViewIdRef.current = savedViewId;
+    if (!savedViewId) useImagineStore.getState().keepDraft(draftId, widgets);
+  }, [savedViewId, draftId, widgets]);
 
-    if (savedWidgets?.length && (viewChanged || widgets.length === 0)) {
-      replaceAll(savedWidgets);
-    }
-    if (savedConversationId) {
-      useImagineStore.getState().setConversationId(savedConversationId);
-    }
+  // A saved view brings its own conversation, or none, so chatting on it
+  // never continues another view's thread. A draft's is set by reset() and
+  // its chat.
+  useEffect(() => {
     if (savedViewId) {
-      useImagineStore.getState().setSavedViewId(savedViewId);
+      useImagineStore.getState().setConversationId(savedConversationId ?? null);
     }
-  }, [
-    savedViewId,
-    savedWidgets,
-    savedConversationId,
-    widgets.length,
-    replaceAll,
-  ]);
+  }, [savedViewId, savedConversationId]);
+
+  // Falcon's widgets for a request this tab's chat sent, with the trace and
+  // project that request was sent for.
+  const handleWidgetRender = useCallback((data, source) => {
+    setWidgets((prev) => applyWidgetEvent(prev, data, source));
+  }, []);
 
   // Handle prompt chip selection — sends directly to chat
   const handlePromptSelect = useCallback((text) => {
@@ -117,7 +171,7 @@ export default function ImagineTab({
     if (titles.length) {
       return titles.slice(0, 3).join(", ");
     }
-    const messages = useFalconStore.getState().messages;
+    const messages = getOwnMessages();
     const firstUserMsg = messages.find((m) => m.role === "user")?.content;
     if (firstUserMsg) return firstUserMsg;
     return `Imagine View — ${new Date().toLocaleDateString()}`;
@@ -146,8 +200,9 @@ export default function ImagineTab({
       return;
     }
     const name = saveName.trim() || suggestedName;
-    const messages = useFalconStore.getState().messages;
-    const consolidatedWidgets = consolidateAnalysisPrompts(widgets, messages);
+    const consolidatedWidgets = stripTraceContent(
+      consolidateAnalysisPrompts(widgets, getOwnMessages()),
+    );
 
     createSavedView(
       {
@@ -160,10 +215,11 @@ export default function ImagineTab({
         },
       },
       {
-        onSuccess: () => {
+        onSuccess: (res) => {
           enqueueSnackbar("View saved as new tab", { variant: "success" });
           setSaveAnchorEl(null);
-          onSaved?.();
+          // The new view's id, so the host can open it
+          onSaved?.(res?.data?.result?.id);
         },
         onError: () => {
           enqueueSnackbar("Failed to save view", { variant: "error" });
@@ -318,8 +374,9 @@ export default function ImagineTab({
             widgets={widgets}
             traceData={traceData}
             emptyState={emptyState}
-            chatRef={chatRef}
             traceId={traceId}
+            projectId={projectId}
+            savedViewId={savedViewId}
           />
         </Box>
 
@@ -365,11 +422,15 @@ export default function ImagineTab({
 
             {/* Chat panel */}
             <Box sx={{ width: chatWidth, flexShrink: 0, overflow: "hidden" }}>
+              {/* One panel per view: replies to a request from the
+                  previous view never reach this one */}
               <ImagineChatPanel
+                key={viewKey}
                 ref={chatRef}
                 traceId={traceId}
                 projectId={projectId}
                 entityType={entityType}
+                onWidgetRender={handleWidgetRender}
               />
             </Box>
           </>

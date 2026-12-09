@@ -1,53 +1,44 @@
 import { create } from "src/utils/zustand";
 
+// One analysis per saved view, trace and widget: two saved views can ask
+// different questions of the same widget id on the same trace.
+export const analysisKey = (savedViewId, traceId, widgetId) =>
+  `${savedViewId}::${traceId}::${widgetId}`;
+
 const useImagineStore = create((set, get) => ({
-  widgets: [],
   isLoading: false,
   conversationId: null,
-  _savedViewId: null,
+  // Bumped by reset() so an open unsaved Imagine tab starts a new, empty draft.
+  // Each tab keeps its own widgets; see ImagineTab.
+  draftId: 0,
+  // A copy of the unsaved draft's widgets ({ draftId, widgets }), so the same
+  // draft gets them back when its host unmounts and remounts the tab (while
+  // it shows a loading state, say). reset() drops it.
+  draft: null,
 
-  // Analysis cache: { "traceId::widgetId": { content, timestamp } }
-  // Keyed by trace+widget so each trace gets its own analysis
+  // Analysis cache: { "savedViewId::traceId::widgetId": { content, timestamp } }
   analysisCache: {},
-
-  addWidget: (widget) =>
-    set((s) => {
-      const idx = s.widgets.findIndex((w) => w.id === widget.id);
-      if (idx >= 0) {
-        const next = [...s.widgets];
-        next[idx] = widget;
-        return { widgets: next };
-      }
-      return { widgets: [...s.widgets, widget] };
-    }),
-
-  updateWidget: (id, updates) =>
-    set((s) => ({
-      widgets: s.widgets.map((w) => (w.id === id ? { ...w, ...updates } : w)),
-    })),
-
-  removeWidget: (id) =>
-    set((s) => ({
-      widgets: s.widgets.filter((w) => w.id !== id),
-    })),
-
-  replaceAll: (widgets) => set({ widgets }),
-
-  clearWidgets: () => set({ widgets: [] }),
 
   setConversationId: (conversationId) => set({ conversationId }),
 
   setLoading: (isLoading) => set({ isLoading }),
 
+  keepDraft: (draftId, widgets) => set({ draft: { draftId, widgets } }),
+
+  getDraft: (draftId) => {
+    const { draft } = get();
+    return draft?.draftId === draftId ? draft.widgets : null;
+  },
+
   // Analysis cache methods
-  getAnalysis: (traceId, widgetId) => {
-    const key = `${traceId}::${widgetId}`;
+  getAnalysis: (savedViewId, traceId, widgetId) => {
+    const key = analysisKey(savedViewId, traceId, widgetId);
     return get().analysisCache[key]?.content || null;
   },
 
-  setAnalysis: (traceId, widgetId, content) =>
+  setAnalysis: (savedViewId, traceId, widgetId, content) =>
     set((s) => {
-      const key = `${traceId}::${widgetId}`;
+      const key = analysisKey(savedViewId, traceId, widgetId);
       if (content === null) {
         // Clear cache entry (for rerun)
         const next = { ...s.analysisCache };
@@ -62,16 +53,14 @@ const useImagineStore = create((set, get) => ({
       };
     }),
 
-  setSavedViewId: (id) => set({ _savedViewId: id }),
-
   reset: () =>
-    set({
-      widgets: [],
+    set((s) => ({
       isLoading: false,
       conversationId: null,
       analysisCache: {},
-      _savedViewId: null,
-    }),
+      draftId: s.draftId + 1,
+      draft: null,
+    })),
 }));
 
 export default useImagineStore;
