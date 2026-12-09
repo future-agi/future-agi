@@ -191,7 +191,6 @@ function ZoomControls() {
           onClick={control.onClick}
           sx={{
             p: 0.5,
-            borderRadius: 0,
             color: "text.secondary",
             "& + &": { borderLeft: "1px solid", borderColor: "divider" },
           }}
