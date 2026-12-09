@@ -1339,6 +1339,7 @@ class BackendWorkflowTest(unittest.TestCase):
         )[0]
         for line in (
             "LITELLM_MODE: PRODUCTION",
+            'LITELLM_LOCAL_MODEL_COST_MAP: "True"',
             "CH25_DATABASE: test_tfc",
             "CH_DATABASE: test_tfc",
             'PYTHONHASHSEED: "0"',
