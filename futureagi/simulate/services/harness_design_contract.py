@@ -182,7 +182,6 @@ def merge_untestable_rules(
 
 
 def detect_untestable_rules(
-    contract: Mapping[str, Any],
     rules: list[dict[str, Any]],
     unsupported: list[dict[str, Any]],
     *,
@@ -281,7 +280,7 @@ def build_proposal(
             if isinstance(spec, dict) and spec.get("name")
         ],
         "rules": rules,
-        "untestable_rules": detect_untestable_rules(contract, rules, unsupported),
+        "untestable_rules": detect_untestable_rules(rules, unsupported),
         "use_cases": [
             {"id": item_id, "text": text, "source": "agent_reading"}
             for item_id, text in numbered_items(

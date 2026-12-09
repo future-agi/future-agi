@@ -800,7 +800,6 @@ def _merge_untestable_rules(
             explicit_entries.append({**entry, "reason": "; ".join(kept_reasons)})
 
     dynamic_entries = detect_untestable_rules(
-        {},
         kept_rules,
         view.get("unsupported") or [],
         removed_tools=removed_tools,

@@ -2125,7 +2125,7 @@ def _contract_untestable_rules(
             rules_by_id=rules_by_id,
             rules_by_text=rules_by_text,
         )
-    pre = detect_untestable_rules(contract, contract_rules, unsupported_tools(contract))
+    pre = detect_untestable_rules(contract_rules, unsupported_tools(contract))
     return merge_untestable_rules(
         [*pre, *runtime],
         rules_by_id=rules_by_id,
