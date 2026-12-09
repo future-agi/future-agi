@@ -914,6 +914,7 @@ export default function AskRunView({
   run,
   unit,
   scope,
+  back,
   creating,
   launched = false,
   onRunAgain,
@@ -1500,16 +1501,18 @@ export default function AskRunView({
     <Box sx={{ px: 3, pt: 2.5, pb: 4, maxWidth: CONTENT_WIDTH, mx: "auto" }}>
       <Stack spacing={2.5}>
         <Box>
+          {/* Back where the question came from (a topic, in the Insights
+              hub), else to the view its rows are in. */}
           <Link
             component={RouterLink}
-            to={sourceViewLink(projectId, unit)}
+            to={back ? back.href : sourceViewLink(projectId, unit)}
             underline="hover"
             color="text.secondary"
             variant="body2"
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
             <Iconify icon="solar:arrow-left-linear" width={16} />
-            {sourceViewTitle(unit)}
+            {back ? back.label : sourceViewTitle(unit)}
           </Link>
           <Stack
             direction="row"
@@ -2081,6 +2084,13 @@ AskRunView.propTypes = {
   scope: PropTypes.shape({
     label: PropTypes.string,
     filters: PropTypes.array,
+  }),
+  // Where the run's question came from, in the Insights hub only
+  // (observeHandoff.handoffBack); without it, the rows' view.
+  back: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    href: PropTypes.string.isRequired,
+    from: PropTypes.string,
   }),
   creating: PropTypes.bool,
   // Started on this page: the hub says when it finishes, once.

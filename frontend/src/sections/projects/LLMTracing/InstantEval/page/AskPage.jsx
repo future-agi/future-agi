@@ -27,9 +27,11 @@ import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { RECENT_QUESTIONS_KEY } from "src/sections/insights-hub/recentQuestions.js";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { UNITS } from "src/sections/projects/observePopulation";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
   ASK_NEW_PARAM,
   ASK_SEED_PARAM,
+  handoffBack,
   readHandoff,
 } from "src/sections/projects/observeHandoff";
 import {
@@ -150,6 +152,7 @@ function RunPane({
       run={run}
       unit={run.unit || unit}
       scope={launch ? { label: launch.label, filters: launch.filters } : null}
+      back={launch?.back}
       creating={!taskId}
       launched={Boolean(launch)}
       onRunAgain={
@@ -233,6 +236,13 @@ export default function AskPage() {
   const { inHub } = useInsightsHub();
   const previewEmpty = inHub && searchParams.get("state") === "empty";
   const handedOff = useMemo(() => readHandoff(seedKey), [seedKey]);
+  // In the Insights hub a hand-over can say where it came from, with a way
+  // back; the composer and the run it starts show it. Elsewhere, never.
+  const { inHub } = useInsightsHub();
+  const back = useMemo(
+    () => (inHub ? handoffBack(handedOff) : null),
+    [inHub, handedOff],
+  );
   const unit = UNITS[unitParam]
     ? unitParam
     : UNITS[handedOff?.unit]
@@ -475,6 +485,7 @@ export default function AskPage() {
     window,
     datePreset,
     label,
+    back: runBack,
     onNeedsConfirm,
   }) => {
     const startedAt = new Date().toISOString();
@@ -490,6 +501,8 @@ export default function AskPage() {
       window,
       filters,
       label,
+      // The run's page leads back where its question came from.
+      back: runBack || null,
     };
     setPending(shown);
     setStartError(null);
@@ -567,6 +580,7 @@ export default function AskPage() {
   const askFromComposer = (args) =>
     launchRun({
       ...args,
+      back,
       onNeedsConfirm: (held) =>
         setComposerConfirm({ args, rows: held.rows, credits: held.credits }),
     });
@@ -602,6 +616,7 @@ export default function AskPage() {
         window: again.window,
         datePreset: again.datePreset,
         label: again.label,
+        back: launches[runId]?.back,
         onNeedsConfirm: (held) =>
           setRerunConfirm({
             taskId: run.taskId,
@@ -658,6 +673,7 @@ export default function AskPage() {
         projectId={observeId}
         unit={unit}
         seed={handedOff}
+        back={back}
         initialQuestions={carriedQuestions}
         onQuestionsChange={onQuestionsChange}
         scope={scope}

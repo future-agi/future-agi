@@ -124,7 +124,8 @@ test('cold benchmarks disable all external BuildKit imports, without changing th
   }
   // The profiled ordinary suite builds the frontend as E2E CI's ordinary legs do (docker-bake.hcl).
   const frontend = builds.find(step => step.id === 'build-frontend');
-  assert.equal(frontend.with['build-args'], 'VITE_INSIGHTS_HUB=on');
+  assert.deepEqual(frontend.with['build-args'].trim().split('\n'),
+    ['VITE_INSIGHTS_HUB=on', 'VITE_TOPICS_EXPLORE=on']);
   assert.match(frontend.with['cache-from'], /:frontend-insights-hub'/);
 });
 

@@ -1,5 +1,11 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import {
   MemoryRouter,
   Route,
@@ -23,6 +29,10 @@ const state = vi.hoisted(() => ({
   lenses: [],
   sources: {},
   projects: { data: [] },
+  // Features the deployment's license or plan denies.
+  denied: new Set(),
+  // The units a topic's sessions are collected as.
+  rows: [],
 }));
 vi.mock("../topicsApi", () => ({
   useTopicSources: () => ({ sources: state.sources }),
@@ -42,8 +52,26 @@ vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
 }));
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureDenied: (feature) => state.denied.has(feature),
+}));
+vi.mock(
+  "src/sections/projects/Insights/insightsApi",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    collectRunUnits: vi.fn(async () => state.rows),
+  }),
+);
+vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackEvent: vi.fn(),
+}));
 
 import { enqueueSnackbar } from "notistack";
+import { collectRunUnits } from "src/sections/projects/Insights/insightsApi";
+import { readHandoff } from "src/sections/projects/observeHandoff";
+import { Events, trackEvent } from "src/utils/Mixpanel";
 import { saveCsv } from "../topicsCsv";
 import OutcomeBar from "../OutcomeBars";
 import TopicsOverview from "../TopicsOverview";
@@ -131,8 +159,13 @@ beforeEach(() => {
   state.lenses = [];
   state.sources = {};
   state.projects = { data: [] };
+  state.denied = new Set();
+  state.rows = ["u1", "u2", "u3"].map((id) => ({ unit_id: id, time: "t" }));
   vi.mocked(saveCsv).mockReset();
   vi.mocked(enqueueSnackbar).mockReset();
+  vi.mocked(trackEvent).mockClear();
+  vi.mocked(collectRunUnits).mockClear();
+  vi.mocked(collectRunUnits).mockImplementation(async () => state.rows);
   state.query = query({
     source: { config, run },
     overview: topicsOverview("short", config, run),
@@ -1089,5 +1122,150 @@ describe("TopicsOverview toolbar", () => {
     expect(container.querySelectorAll(".MuiButton-contained")).toHaveLength(
       count,
     );
+  });
+});
+
+// Where a hand-off landed: its path and search.
+function Landed() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="landed">{`${pathname}${search}`}</output>;
+}
+
+const renderWithMenu = (search = "?lens=short") =>
+  render(
+    <ThemeProvider theme={theme}>
+      <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
+        <Routes>
+          <Route
+            path={`${HUB}/:observeId/topics`}
+            element={<TopicsOverview />}
+          />
+          <Route
+            path={`${HUB}/:observeId/topics/:lens/:topicId`}
+            element={<TopicProbe />}
+          />
+          <Route path="*" element={<Landed />} />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+const landed = () =>
+  new URL(screen.getByTestId("landed").textContent, "http://x");
+
+const NAME = "Unverified Claims and Fabricated Facts";
+const TOPIC_ID = "a55e9078defc";
+const openMenu = () =>
+  fireEvent.click(screen.getByRole("button", { name: `${NAME} actions` }));
+
+describe("TopicsOverview row menu", () => {
+  beforeEach(() => {
+    state.query = query({
+      source: { config, run },
+      run,
+      overview: topicsOverview("short", config, run),
+    });
+  });
+
+  it("opens beside the row link, never opening the topic itself", () => {
+    renderWithMenu();
+    const button = screen.getByRole("button", { name: `${NAME} actions` });
+    expect(screen.getByRole("link", { name: FIRST })).not.toContainElement(
+      button,
+    );
+    openMenu();
+    expect(screen.queryByText(/^Topic short/)).toBeNull();
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["Open topic", "Explain in Reports", "Check every session"]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open topic" }));
+    expect(screen.getByText(`Topic short/${TOPIC_ID}`)).toBeInTheDocument();
+  });
+
+  it("explains a topic in the hub's Reports over its sessions", async () => {
+    renderWithMenu();
+    openMenu();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Explain in Reports" }),
+    );
+    await waitFor(() =>
+      expect(landed().pathname).toBe(`${HUB}/p1/reports`),
+    );
+    expect(collectRunUnits).toHaveBeenCalledWith(
+      run.id,
+      { category_id: TOPIC_ID },
+      expect.anything(),
+    );
+    expect(landed().searchParams.get("new")).toBe("1");
+    const seed = readHandoff(landed().searchParams.get("seed"));
+    expect(seed).toMatchObject({
+      unit: "sessions",
+      question: `Why do sessions end up in “${NAME}”?`,
+      source: `Topics: ${NAME}`,
+    });
+    expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2", "u3"]);
+    expect(trackEvent).toHaveBeenCalledWith(Events.topicsBridgeClicked, {
+      project_id: "p1",
+      lens: "short",
+      to: "reports",
+      from: "overview",
+    });
+  });
+
+  it("checks a topic's sessions in the hub's Ask", async () => {
+    renderWithMenu();
+    openMenu();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Check every session" }),
+    );
+    await waitFor(() => expect(landed().pathname).toBe(`${HUB}/p1/ask`));
+    const seed = readHandoff(landed().searchParams.get("seed"));
+    expect(seed).toMatchObject({
+      unit: "sessions",
+      source: "Topics",
+      label: `Topic is ${NAME} · 3 sessions`,
+      questions: [
+        { question: `Is this session about “${NAME}”?`, answerType: "yes_no" },
+      ],
+    });
+    expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2", "u3"]);
+    expect(trackEvent).toHaveBeenCalledWith(Events.topicsBridgeClicked, {
+      project_id: "p1",
+      lens: "short",
+      to: "ask",
+      from: "overview",
+    });
+  });
+
+  it("marks Check every session when Instant eval is denied", () => {
+    state.denied = new Set(["instant_eval"]);
+    renderWithMenu();
+    openMenu();
+    expect(
+      within(
+        screen.getByRole("menuitem", { name: /^Check every session/ }),
+      ).getByRole("img", { name: "Enterprise feature" }),
+    ).toBeInTheDocument();
+  });
+
+  it("marks nothing when Instant eval is allowed", () => {
+    renderWithMenu();
+    openMenu();
+    expect(screen.queryByRole("img", { name: "Enterprise feature" })).toBeNull();
+  });
+
+  it("shows a failed collect as a dismissable error and stays", async () => {
+    vi.mocked(collectRunUnits).mockImplementation(async () => {
+      throw new Error("down");
+    });
+    renderWithMenu();
+    openMenu();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Explain in Reports" }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(screen.queryByTestId("landed")).toBeNull();
+    expect(screen.getByText("Where it falls short · 3 topics")).toBeVisible();
+    fireEvent.click(within(alert).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

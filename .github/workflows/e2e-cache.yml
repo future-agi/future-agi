@@ -62,13 +62,14 @@ jobs:
             }
           # :frontend keeps the Dockerfile defaults: release-images.yml and
           # standalone-ci.yml read it too. The E2E ordinary legs build with the
-          # Insights hub on (docker-bake.hcl), so their bundle layer has its own tag.
+          # Insights hub on (docker-bake.hcl), so their bundle layer has its own tag,
+          # warmed with every flag those legs set.
           - { tag: frontend, context: frontend, file: frontend/Dockerfile }
           - {
               tag: frontend-insights-hub,
               context: frontend,
               file: frontend/Dockerfile,
-              args: VITE_INSIGHTS_HUB=on,
+              args: "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_EXPLORE=on",
             }
           - {
               tag: gateway,

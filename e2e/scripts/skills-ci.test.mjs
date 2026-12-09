@@ -87,7 +87,7 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   const frontend = hcl.match(/^target "frontend" \{([\s\S]*?)^\}/m)[1];
   assert.match(
     frontend,
-    /VITE_SKILL_TRACES = VITE_SKILL_TRACES != "" \? VITE_SKILL_TRACES : null/,
+    /VITE_SKILL_TRACES += VITE_SKILL_TRACES != "" \? VITE_SKILL_TRACES : null/,
   );
   // The ordinary leg builds the frontend with the Insights hub through the same bake step, so
   // the hub flows run there. The cohorts and the report job leave it unset (Dockerfile default off).
@@ -97,7 +97,16 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   assert.match(hcl, /^variable "VITE_INSIGHTS_HUB" \{\n {2}default = ""\n\}$/m);
   assert.match(
     frontend,
-    /VITE_INSIGHTS_HUB = VITE_INSIGHTS_HUB != "" \? VITE_INSIGHTS_HUB : null/,
+    /VITE_INSIGHTS_HUB += VITE_INSIGHTS_HUB != "" \? VITE_INSIGHTS_HUB : null/,
+  );
+  // The Topics explore views follow the same path: on for the ordinary leg, unset elsewhere.
+  assert.equal(jobs.e2e.env.VITE_TOPICS_EXPLORE, "on");
+  for (const id of ["skills", "campaign-executor", "report"])
+    assert.equal(jobs[id].env?.VITE_TOPICS_EXPLORE, undefined, id);
+  assert.match(hcl, /^variable "VITE_TOPICS_EXPLORE" \{\n {2}default = ""\n\}$/m);
+  assert.match(
+    frontend,
+    /VITE_TOPICS_EXPLORE += VITE_TOPICS_EXPLORE != "" \? VITE_TOPICS_EXPLORE : null/,
   );
   // Its bundle layer is cached under its own tag, so :frontend keeps the Dockerfile defaults
   // that release-images.yml and standalone-ci.yml read.
@@ -112,9 +121,10 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
     ),
   ).jobs.publish.strategy.matrix.include;
   assert.equal(cacheRows.find((row) => row.tag === "frontend").args, undefined);
+  // The flag-on tag is warmed with every flag the ordinary leg sets, so its bundle layer matches.
   assert.equal(
     cacheRows.find((row) => row.tag === "frontend-insights-hub").args,
-    "VITE_INSIGHTS_HUB=on",
+    "VITE_INSIGHTS_HUB=on\nVITE_TOPICS_EXPLORE=on",
   );
   assert.ok(
     !cohort.some(

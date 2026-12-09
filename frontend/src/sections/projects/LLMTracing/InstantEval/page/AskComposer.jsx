@@ -403,6 +403,7 @@ function ScopeCard({
   scope,
   from,
   startedFrom,
+  back,
   population,
   onScopeChange,
   notice,
@@ -454,6 +455,16 @@ function ScopeCard({
     : population.fallback
       ? `${counted}, the newest in the ${sourceViewTitle(unit)} view`
       : `${counted} in the ${sourceViewTitle(unit)} view`;
+  // In the Insights hub, where a handed-over question came from, with the
+  // way back, in place of the caption.
+  const backLine = back ? (
+    <>
+      {back.from}{" "}
+      <Link component={RouterLink} to={back.href}>
+        {back.label}
+      </Link>
+    </>
+  ) : null;
   return (
     <Section variant="panel" sx={{ p: 2 }}>
       <Stack direction="row" spacing={1.5} alignItems="flex-start">
@@ -504,11 +515,13 @@ function ScopeCard({
                 ? `The server can't count these filters, so Jev reads the newest ${count.toLocaleString()} the view shows.`
                 : population.counting
                   ? `Still counting the ${meta.plural} these filters match; you can start now.`
-                  : fixed
-                    ? "Exactly the rows handed over."
-                    : `Counted with the date range and filters above${
-                        startedFrom ? `, started from ${startedFrom}` : ""
-                      }.`}
+                  : back
+                    ? backLine
+                    : fixed
+                      ? "Exactly the rows handed over."
+                      : `Counted with the date range and filters above${
+                          startedFrom ? `, started from ${startedFrom}` : ""
+                        }.`}
             {fixed && onUseView && (
               <>
                 {" "}
@@ -826,6 +839,12 @@ ScopeCard.propTypes = {
   from: PropTypes.string,
   // Where the date and filters came from ("the Users view").
   startedFrom: PropTypes.string,
+  // The hand-over's way back, in the Insights hub (observeHandoff.handoffBack).
+  back: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    href: PropTypes.string.isRequired,
+    from: PropTypes.string,
+  }),
   population: PropTypes.object.isRequired,
   onScopeChange: PropTypes.func.isRequired,
   notice: PropTypes.node,
@@ -961,6 +980,7 @@ export default function AskComposer({
   projectId,
   unit,
   seed,
+  back,
   initialQuestions,
   onQuestionsChange,
   scope,
@@ -1373,6 +1393,7 @@ export default function AskComposer({
       startedFrom={
         seed ? seed.source || `the ${sourceViewTitle(unit)} view` : undefined
       }
+      back={back || undefined}
       population={population}
       onScopeChange={onScopeChange}
       notice={scopeNotice}
@@ -1841,6 +1862,12 @@ AskComposer.propTypes = {
   projectId: PropTypes.string.isRequired,
   unit: PropTypes.oneOf(["traces", "spans", "sessions", "users"]).isRequired,
   seed: PropTypes.object,
+  // In the Insights hub, where the hand-over came from and the way back.
+  back: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    href: PropTypes.string.isRequired,
+    from: PropTypes.string,
+  }),
   // Question drafts typed for another unit, to start from.
   initialQuestions: PropTypes.array,
   onQuestionsChange: PropTypes.func,

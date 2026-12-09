@@ -327,8 +327,11 @@ jobs:
           context: frontend
           file: frontend/Dockerfile
           # The ordinary suite runs the Insights hub flows, as E2E CI's
-          # ordinary legs do (docker-bake.hcl, VITE_INSIGHTS_HUB).
-          build-args: VITE_INSIGHTS_HUB=on
+          # ordinary legs do (docker-bake.hcl, VITE_INSIGHTS_HUB and
+          # VITE_TOPICS_EXPLORE).
+          build-args: |
+            VITE_INSIGHTS_HUB=on
+            VITE_TOPICS_EXPLORE=on
           load: true
           tags: futureagi/frontend:${{ env.IMAGE_TAG }}
           cache-from: |
