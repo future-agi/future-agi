@@ -808,6 +808,7 @@ One gateway HTTP endpoint, each provider's native protocol preserved — we don'
 | **Anthropic** | Anthropic · AWS Bedrock (Anthropic) | — | native `/messages` round-trip, cache_control blocks, computer-use, file uploads |
 | **Gemini** | Google AI Studio · generative-language API | — | safety settings, grounding, code-execution tool, multi-modal parts |
 | **Vertex AI** | Google Vertex AI | — | SigV4-style SA auth, `/v1beta/models/{action}:{verb}` native routing |
+| **Claude on Vertex AI** (`api_format: vertex_anthropic`) | Anthropic Claude via Google Vertex AI | — | Anthropic Messages over `{base_url}/publishers/anthropic/models/{model}:rawPredict` / `:streamRawPredict`, Google service-account or workload-identity auth, usage and prompt-cache tokens priced like direct Anthropic (example below) |
 | **Bedrock** | AWS Bedrock (all model families: Anthropic, Meta, Cohere, AI21, Mistral, Amazon) | — | SigV4 signing, inference profiles, cross-region invocations |
 | **Cohere** | Cohere · AWS Bedrock (Cohere) | — | command-R family, embed-v3, rerank-3 |
 | **System One** (`systemone`, alias `typesafe`) | TypeSafe (Jev) · Perplexity Decider | any System One endpoint: Microsoft Foundry, Strands, vLLM | `noul` / `choice` / `score` questions and any new type passed through untouched, vendor-reported usage |
@@ -816,6 +817,18 @@ One gateway HTTP endpoint, each provider's native protocol preserved — we don'
 | **Cartesia** (`api_format: cartesia`) | Cartesia | — | streaming Sonic text-to-speech and Ink speech-to-text over Cartesia's own WebSocket API |
 
 Add a new provider with ~30 lines of YAML — no code changes. See [`config.example.yaml`](./config.example.yaml).
+
+**Claude on Vertex AI.** Uses the same Google credentials as the Vertex Gemini providers (`credentials_file`, `service_account_json`, or workload identity on an official Vertex host). The part of the model name after the first `/` is the Vertex model id, so `vertex_ai/claude-haiku-5-5` calls `claude-haiku-5-5`; list `vertex_ai/claude-haiku-5-5@<version>` instead to pin a version. Use a regional `base_url` (`https://{region}-aiplatform.googleapis.com/v1/projects/…/locations/{region}`) when the model isn't served from `global`. An `anthropic-beta` entry in `headers` is sent as the body's `anthropic_beta` list. Native `/v1/messages` calls reach this provider through translation; `count_tokens` is not supported.
+
+```yaml
+providers:
+  vertex_anthropic:
+    base_url: "https://aiplatform.googleapis.com/v1/projects/${GOOGLE_CLOUD_PROJECT}/locations/global"
+    api_format: "vertex_anthropic"
+    credentials_file: "${GOOGLE_APPLICATION_CREDENTIALS}"
+    models:
+      - vertex_ai/claude-haiku-5-5
+```
 
 ### 💾 Cache — 6 exact backends + 4 semantic
 

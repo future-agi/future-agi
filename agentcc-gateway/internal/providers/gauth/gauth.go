@@ -42,6 +42,39 @@ var tokenClient = &http.Client{Timeout: 10 * time.Second}
 // queued behind it on the lock get its result instead of each repeating it.
 const failedExchangeBackoff = time.Second
 
+// VertexEndpoint reports whether base is an official HTTPS Vertex AI endpoint,
+// the only kind that may receive ambient operator credentials.
+func VertexEndpoint(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "aiplatform.googleapis.com" || strings.HasSuffix(host, "-aiplatform.googleapis.com") || VertexMultiRegionHost(host)
+}
+
+// VertexMultiRegionHost reports whether host is a Vertex AI rep endpoint,
+// "aiplatform.<location>.rep.googleapis.com" (the eu and us multi-regions use
+// this form): exactly one [a-z0-9-] label between the fixed prefix and suffix,
+// so a look-alike host such as
+// "aiplatform.eu.rep.googleapis.com.example.invalid" does not match.
+func VertexMultiRegionHost(host string) bool {
+	loc, ok := strings.CutPrefix(host, "aiplatform.")
+	if !ok {
+		return false
+	}
+	loc, ok = strings.CutSuffix(loc, ".rep.googleapis.com")
+	if !ok || loc == "" {
+		return false
+	}
+	for _, r := range loc {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 type serviceAccountKey struct {
 	ClientEmail string `json:"client_email"`
 	PrivateKey  string `json:"private_key"`
