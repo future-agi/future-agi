@@ -23,6 +23,10 @@ export const OVERVIEW_COPY = {
     direction: "Direction",
     source: "Source",
     mode: "Mode",
+    imageDigest: "Image digest",
+    inspected: "Inspected",
+    runtime: "Runtime",
+    reinspectImage: "Re-inspect image",
   },
   capabilities: "Capabilities",
   world: "The world",
@@ -54,6 +58,7 @@ export const OVERVIEW_COPY = {
     `${rows.toLocaleString()} ${rows === 1 ? "row" : "rows"}, rebuilt fresh for every task.`,
   usedBy: (name) => `used by ${Array.isArray(name) ? name.join(", ") : name}`,
   moreNames: (n) => `+${n} more`,
+  showFewer: "Show fewer",
   emptyTable: "Empty",
   startingTitle: "Starting data",
   startingShow: "Show the starting data",
@@ -196,6 +201,12 @@ export const ENV_SHAPE = PropTypes.shape({
         note: PropTypes.string,
       }),
     ),
+  }),
+  containerImage: PropTypes.shape({
+    imageRef: PropTypes.string,
+    digest: PropTypes.string,
+    runtime: PropTypes.string,
+    inspectedAt: PropTypes.string,
   }),
   benchmarkRelease: PropTypes.object,
   upstreamUpdate: PropTypes.object,
@@ -362,6 +373,20 @@ export const LOCK_COPY = {
     `Lock ${label} is kept; its scores stay, but they're no longer a locked comparison. Each scenario keeps its train and test split.`,
   unlockAction: "Unlock versions",
   earlier: "Earlier locks",
+  // An environment built from a ready one: whether its scores compare with every other
+  // lock of that ready environment, or start a new comparison line (a copy or an edit).
+  comparison: (name, comparable) =>
+    comparable
+      ? {
+          badge: "Comparable",
+          role: "success",
+          line: `Same Test scenarios, split and scorer as the ready environment ${name}. Compare runs that cover the same Test cases.`,
+        }
+      : {
+          badge: "Not comparable",
+          role: "warning",
+          line: `Changed content or incomplete Test coverage for ${name}. Scores do not represent the full ready benchmark.`,
+        },
   // An unlocked row says so; a locked one adds nothing.
   earlierLine: (lockedVersion, at) =>
     `Lock ${lockedVersion.label} · ${lockPair(lockedVersion.environmentLabel, lockedVersion.suiteLabel)} · ${at}${lockedVersion.unlockedAt ? " · unlocked" : ""}`,

@@ -429,8 +429,16 @@ class DirectEvaluator:
         """
         from model_hub.views.utils.evals import run_eval_func
         from model_hub.models.evals_metric import EvalTemplate
+        from model_hub.services.optimiser_eval_template import (
+            model_for_optimiser_eval,
+            template_for_optimiser_eval,
+        )
 
-        eval_template = eval_config.eval_template
+        # The template every line below reads: the saved row as of its version
+        # when building from saved versions, else the one held. A failed lookup
+        # is this evaluation's error.
+        optimiser_template = template_for_optimiser_eval(eval_config.eval_template)
+        eval_template = optimiser_template.template
 
         # Skip only when the template is a labeled-choices eval AND no
         # choice_scores mapping is configured — score_eval_output has nothing
@@ -494,12 +502,24 @@ class DirectEvaluator:
             else:
                 updated_mapping[key] = value
 
-        # Try to get template from DB for full run_eval_func support
-        try:
-            db_template = EvalTemplate.objects.get(id=eval_template.id)
-            eval_template_for_runner = db_template
-        except Exception:
+        run_kwargs: dict[str, Any] = {}
+        if optimiser_template.built_from_row:
+            # Already read from the row; not read again.
             eval_template_for_runner = eval_template
+            model = model_for_optimiser_eval(
+                binding_model=getattr(eval_config, "model", None),
+                template=eval_template,
+                fallback_model=self.execution_model,
+            )
+            run_kwargs["resolved_version"] = optimiser_template.version
+        else:
+            # Try to get template from DB for full run_eval_func support
+            try:
+                db_template = EvalTemplate.objects.get(id=eval_template.id)
+                eval_template_for_runner = db_template
+            except Exception:
+                eval_template_for_runner = eval_template
+            model = eval_template.model or self.execution_model
 
         # Prepare config
         config = eval_config.config.copy() if eval_config.config else {}
@@ -522,9 +542,10 @@ class DirectEvaluator:
                 mappings=updated_mapping,
                 template=eval_template_for_runner,
                 org=self.organization,
-                model=eval_template.model or self.execution_model,
+                model=model,
                 workspace=self.workspace,
                 source=self.eval_source,
+                **run_kwargs,
             )
 
             # DEBUG: Log the full eval result

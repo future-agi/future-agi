@@ -108,23 +108,57 @@ describe("task usage bounded query params", () => {
     expect(TASK_USAGE_REQUEST_TIMEOUT_MS).toBe(INTERACTIVE_REQUEST_TIMEOUT_MS);
   });
 
-  it("makes a same-day Custom selection one complete local calendar day", async () => {
+  it("sends a one-day Custom pick's half-open end without adding a day", async () => {
+    // The date picker already ends a one-day pick at the next midnight.
+    // The tab used to pass endInclusive: true, and the hook added a day.
     const wrapper = createQueryWrapper();
+    const dateRange = ["2026-08-12T00:00:00.000Z", "2026-08-13T00:00:00.000Z"];
     renderHook(
       () =>
         useTaskUsageChart("task-1", {
           period: "30d",
-          dateRange: ["2026-08-12T00:00:00Z", "2026-08-12T00:00:00Z"],
+          dateRange,
+          endInclusive: true,
+        }),
+      { wrapper },
+    );
+    renderHook(
+      () =>
+        useTaskUsageLogs("task-1", {
+          period: "30d",
+          dateRange,
+          endInclusive: true,
+        }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    for (const [, options] of mocks.get.mock.calls) {
+      expect(options.params).toMatchObject({
+        start_date: dateRange[0],
+        end_date: dateRange[1],
+      });
+    }
+  });
+
+  it("sends a 366-day leap-year pick as exactly 366 days", async () => {
+    const wrapper = createQueryWrapper();
+    const dateRange = ["2028-01-01T00:00:00.000Z", "2029-01-01T00:00:00.000Z"];
+    renderHook(
+      () =>
+        useTaskUsageChart("task-1", {
+          period: "30d",
+          dateRange,
           endInclusive: true,
         }),
       { wrapper },
     );
 
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
-    expect(mocks.get.mock.calls[0][1].params).toMatchObject({
-      start_date: "2026-08-12T00:00:00.000Z",
-      end_date: "2026-08-13T00:00:00.000Z",
-    });
+    const { params } = mocks.get.mock.calls[0][1];
+    const days =
+      (new Date(params.end_date) - new Date(params.start_date)) / 86_400_000;
+    expect(days).toBe(366);
   });
 
   it("does not send custom bounds for a preset period", async () => {

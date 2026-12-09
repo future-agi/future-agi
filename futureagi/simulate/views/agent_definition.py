@@ -1,7 +1,7 @@
 import json
 import re
 from datetime import datetime
-from typing import cast
+from typing import Any, cast
 
 import requests
 import structlog
@@ -117,7 +117,10 @@ from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    limit_without_workspace,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -387,8 +390,11 @@ class AgentDefinitionView(APIView):
             agents = (
                 filter_agent_rows(
                     annotate_agent_rows(
-                        AgentDefinition.objects.filter(
-                            organization=user_organization,
+                        limit_without_workspace(
+                            AgentDefinition.objects.filter(
+                                organization=user_organization,
+                            ),
+                            request,
                         ),
                         workspace=request_workspace(request),
                     ),
@@ -796,7 +802,7 @@ class AgentDefinitionDetailView(APIView):
         try:
             agent = (
                 annotate_agent_rows(
-                    AgentDefinition.objects.all(),
+                    limit_without_workspace(AgentDefinition.objects.all(), request),
                     workspace=request_workspace(request),
                 )
                 .select_related(
@@ -815,16 +821,19 @@ class AgentDefinitionDetailView(APIView):
             agent_data = AgentDefinitionResponseSerializer(agent).data
 
             # Get version information
-            versions = list(agent.get_version_history())
+            versions = list(agent.get_version_history().defer("configuration_snapshot"))
             active_version = agent.active_version
-            context = version_list_context(
-                versions
-                + (
-                    [active_version]
-                    if active_version is not None and active_version not in versions
-                    else []
-                )
-            )
+            context = {
+                **version_list_context(
+                    versions
+                    + (
+                        [active_version]
+                        if active_version is not None and active_version not in versions
+                        else []
+                    )
+                ),
+                "latest_version_id": versions[0].id if versions else None,
+            }
             versions_data = AgentVersionListResponseSerializer(
                 versions, many=True, context=context
             ).data
@@ -904,7 +913,8 @@ class AgentRunsView(APIView):
         reject_unknown_fields=True,
     )
     def get(self, request, agent_id, *args, **kwargs):
-        agent = AgentDefinition.objects.filter(
+        agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+        agent = agents.filter(
             id=agent_id,
             organization=getattr(request, "organization", None)
             or request.user.organization,
@@ -916,7 +926,7 @@ class AgentRunsView(APIView):
         return Response({"results": runs}, status=status.HTTP_200_OK)
 
 
-class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
+class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = AgentDefinitionResponseSerializer
@@ -1053,14 +1063,19 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
                 vapi_service = VapiService(api_key=api_key)
                 assistant_json = vapi_service.get_assistant(assistant_id=assistant_id)
 
-                model = assistant_json.get("model")
-                messages = model.get("messages")
-                system_object = [
-                    message for message in messages if message.get("role") == "system"
-                ][0]
+                model = assistant_json.get("model") or {}
+                messages = model.get("messages") or []
+                system_object: dict[str, Any] = next(
+                    (
+                        message
+                        for message in messages
+                        if message.get("role") == "system"
+                    ),
+                    {},
+                )
 
                 name = assistant_json.get("name")
-                prompt = system_object.get("content")
+                prompt = system_object.get("content") or ""
 
             elif provider == ProviderChoices.RETELL:
                 from tfc.utils.lazy_extras import load_extra
@@ -1147,9 +1162,26 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixin, ModelViewSet):
         except FeatureUnavailable:
             raise
         except Exception as e:  # noqa: BLE001 - provider boundary, logs the class only
-            logger.error(
-                "fetch_assistant_from_provider_failed", error_type=type(e).__name__
+            provider_status = getattr(e, "status_code", None) or getattr(
+                getattr(e, "response", None), "status_code", None
             )
+            logger.error(
+                "fetch_assistant_from_provider_failed",
+                error_type=type(e).__name__,
+                provider_status=provider_status,
+            )
+            if provider_status == status.HTTP_429_TOO_MANY_REQUESTS:
+                return self._gm.too_many_requests(
+                    "The provider is limiting requests. Please try again shortly."
+                )
+            if (isinstance(provider_status, int) and provider_status >= 500) or (
+                provider_status is None and isinstance(e, requests.RequestException)
+            ):
+                return self._gm.custom_error_response(
+                    status.HTTP_502_BAD_GATEWAY,
+                    "The provider could not be reached. Please try again later.",
+                    code="provider_unavailable",
+                )
             return self._gm.bad_request("Please recheck your API key and assistant ID")
 
 

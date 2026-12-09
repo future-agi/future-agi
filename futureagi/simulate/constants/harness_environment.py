@@ -25,6 +25,7 @@ STATUS_DESIGNING = "designing"
 # overview report it. Canceled reads as failed.
 ADAPTATION_STATES = (
     "checking",
+    "needs_input",
     STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
     "ready",

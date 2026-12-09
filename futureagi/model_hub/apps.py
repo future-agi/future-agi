@@ -64,6 +64,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "seed_ready_environments",
         "purge_sql_results",
         "erase_metric_data",
+        # Cloud receiver only: records one telemetry activation step.
+        "telemetry_record_act_step",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
@@ -332,6 +334,9 @@ class ModelHubConfig(AppConfig):
                     dispatch_uid="model_hub_seed_default_prompt_labels",
                 )
         logger.info("Mutation-free startup; no implicit seed or schema setup")
+        from evaluations.engine.version_switch import log_eval_version_switch_state
+
+        log_eval_version_switch_state()
 
 
 ##################################################

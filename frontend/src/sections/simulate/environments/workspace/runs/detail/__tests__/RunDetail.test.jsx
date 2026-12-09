@@ -57,6 +57,15 @@ vi.mock("src/api/simulate-environments/runCalls", async (importOriginal) => {
 });
 
 const enqueueSnackbar = vi.fn();
+// The run's scenario results, which the Run again menu counts.
+let reliability = null;
+vi.mock(
+  "src/api/simulate-environments/runAnalytics",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    useRunReliability: () => ({ data: reliability }),
+  }),
+);
 vi.mock("notistack", async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -240,6 +249,8 @@ function RunTraceTableStub({
   rerunDisabledReason,
   onRerunScenarios,
   onRerunInRun,
+  onAskCalls,
+  askDisabledReason,
 }) {
   useEffect(() => {
     onQueryChange?.(TABLE_QUERY);
@@ -274,6 +285,12 @@ function RunTraceTableStub({
           rerun ticked
         </button>
       )}
+      {onAskCalls && (
+        <button type="button" onClick={() => onAskCalls(["c2", "c3"])}>
+          ask ticked
+        </button>
+      )}
+      <span>{`ask-off:${askDisabledReason ?? "-"}`}</span>
       {onRerunInRun && <span>rerun-in-run</span>}
       <button
         type="button"
@@ -296,6 +313,8 @@ RunTraceTableStub.propTypes = {
   rerunDisabledReason: PropTypes.string,
   onRerunScenarios: PropTypes.func,
   onRerunInRun: PropTypes.func,
+  onAskCalls: PropTypes.func,
+  askDisabledReason: PropTypes.string,
 };
 vi.mock("../trace/RunTraceTable", () => ({ default: RunTraceTableStub }));
 vi.mock("../CallDrawer", () => ({
@@ -318,7 +337,17 @@ RunAnalyticsStub.propTypes = {
 };
 vi.mock("../RunAnalytics", () => ({ default: RunAnalyticsStub }));
 vi.mock("../evaluate/EvaluateTab", () => ({
-  default: () => <div>evaluate tab</div>,
+  default: ({ askFor, onAskCallsUsed }) => (
+    <div>
+      evaluate tab
+      <span>{`ask-for:${askFor ? askFor.callIds.join(",") : "-"}`}</span>
+      {onAskCallsUsed && (
+        <button type="button" onClick={onAskCallsUsed}>
+          ask used
+        </button>
+      )}
+    </div>
+  ),
 }));
 
 function CallDrawerStub({
@@ -698,7 +727,8 @@ describe("RunDetail", () => {
     });
     renderDetail();
     const user = userEvent.setup();
-    const subLine = screen.getByText(/^agent v2 · env v2/);
+    // It names the scenarios version too: that is what often changes between runs.
+    const subLine = screen.getByText(/^agent v2 · env v2 · scenarios v3/);
     expect(subLine).toHaveAttribute("tabindex", "0");
     // The hover text describes it; it must not replace the visible name.
     expect(subLine).not.toHaveAttribute("aria-label");
@@ -1380,8 +1410,13 @@ describe("RunDetail", () => {
     });
   });
 
-  // Re-running now starts from the calls ticked in the table, so the header
-  // has no whole-run Run again.
+  const runWholeRunAgain = async (user) => {
+    await user.click(screen.getByRole("button", { name: /Run again/ }));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Run the whole run again/ }),
+    );
+  };
+
   it("keeps the table's Re-run off while a run is starting", () => {
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
@@ -1393,29 +1428,46 @@ describe("RunDetail", () => {
     expect(screen.getByText("rerun-off:Starting the run…")).toBeInTheDocument();
   });
 
-  it("renders a compact Run again dropdown on finished non-check runs", async () => {
-    stubTickable = true;
+  it("re-runs the run's failed or flaky scenarios, marked as a re-run of this run", async () => {
     const user = userEvent.setup();
+    const onStartRun = vi.fn();
+    reliability = {
+      rows: [
+        { scenario_key: "scenario-a", verdict: "failed" },
+        { scenario_key: "scenario-b", verdict: "flaky" },
+        { scenario_key: "scenario-c", verdict: "failed" },
+      ],
+    };
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
       stats: STATS,
       isLoading: false,
     });
-    renderDetail({ onStartRun: vi.fn() });
+    renderDetail({ onStartRun });
 
     await user.click(screen.getByRole("button", { name: /Run again/ }));
-    expect(
-      screen.getByRole("menuitem", { name: /Re-run failed/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: /Re-run flaky/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("menuitem", { name: /Re-run all/ }),
-    ).toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: /Re-run 2 failed/ }));
+    expect(onStartRun).toHaveBeenLastCalledWith(
+      ["scenario-a", "scenario-c"],
+      3,
+      expect.objectContaining({
+        rerun: { sourceRunId: "ex1", only: "failed" },
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Run again/ }));
+    await user.click(
+      screen.getByRole("menuitem", { name: /Re-run 1 flaky · 5 trials/ }),
+    );
+    expect(onStartRun).toHaveBeenLastCalledWith(
+      ["scenario-b"],
+      5,
+      expect.objectContaining({ rerun: { sourceRunId: "ex1", only: "flaky" } }),
+    );
+    reliability = null;
   });
 
-  it("re-runs the whole run from the Run again dropdown when no call can be ticked", async () => {
+  it("re-runs the whole run from the header", async () => {
     stubTickable = false;
     const user = userEvent.setup();
     const onStartRun = vi.fn();
@@ -1426,11 +1478,7 @@ describe("RunDetail", () => {
     });
     renderDetail({ onStartRun });
 
-    await user.click(screen.getByRole("button", { name: /Run again/ }));
-    expect(
-      screen.getByRole("menuitem", { name: /Re-run failed/ }),
-    ).toHaveAttribute("aria-disabled", "true");
-    await user.click(screen.getByRole("menuitem", { name: /Re-run all/ }));
+    await runWholeRunAgain(user);
     expect(onStartRun).toHaveBeenCalledWith(["scenario-a", "scenario-b"], 3, {
       initialPicks: {
         agent: undefined,
@@ -1457,8 +1505,7 @@ describe("RunDetail", () => {
     });
     renderDetail({ onStartRun });
 
-    await user.click(screen.getByRole("button", { name: /Run again/ }));
-    await user.click(screen.getByRole("menuitem", { name: /Re-run all/ }));
+    await runWholeRunAgain(user);
     expect(onStartRun).toHaveBeenCalledWith(["scenario-a", "scenario-b"], 3, {
       initialPicks: { agent: "a4", environment: "e1", suite: "s2" },
     });
@@ -1482,8 +1529,7 @@ describe("RunDetail", () => {
     });
     renderDetail({ onStartRun });
 
-    await user.click(screen.getByRole("button", { name: /Run again/ }));
-    await user.click(screen.getByRole("menuitem", { name: /Re-run all/ }));
+    await runWholeRunAgain(user);
     expect(onStartRun.mock.calls[0][2].initialPicks).toMatchObject({
       environment: "e1",
       suite: "s2",
@@ -2649,5 +2695,66 @@ describe("RunDetail header fallback when ordinal is missing", () => {
     renderDetail();
     expect(screen.queryByText(/Run undefined/i)).not.toBeInTheDocument();
     expect(screen.getByText("Desktop Operations CUA Agent")).toBeInTheDocument();
+  });
+});
+
+describe("RunDetail — asking about ticked calls", () => {
+  // C1
+  it("asks about the ticked calls on the Evaluate tab", async () => {
+    const user = userEvent.setup();
+    renderDetail();
+
+    await user.click(screen.getByRole("button", { name: "ask ticked" }));
+
+    expect(screen.getByRole("tab", { name: "Evaluate" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("ask-for:c2,c3")).toBeInTheDocument();
+  });
+
+  // C2
+  it("clears the held calls once an ask on them launches", async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    await user.click(screen.getByRole("button", { name: "ask ticked" }));
+
+    await user.click(screen.getByRole("button", { name: "ask used" }));
+
+    expect(screen.getByText("ask-for:-")).toBeInTheDocument();
+  });
+
+  // C3 (guard: passes on the base). The table gets neither re-run nor asking on a check run.
+  it("a check run hands the table no re-run and no ticked-calls question", () => {
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, fixRun: { id: "check", label: "check" } },
+      stats: STATS,
+    });
+    renderDetail({ onStartRun: vi.fn() });
+
+    expect(screen.queryByRole("button", { name: "rerun ticked" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "ask ticked" })).toBeNull();
+  });
+
+  // C4 (guard: passes on the base)
+  it("a run with no Evaluate tab offers no ticked-calls question", () => {
+    renderDetail({ backed: false });
+
+    expect(screen.queryByRole("button", { name: "ask ticked" })).toBeNull();
+  });
+
+  // C5
+  it("gives the table's question the Evaluate tab's reason, not re-run's", () => {
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, status: "running" },
+      stats: STATS,
+    });
+    renderDetail();
+
+    expect(
+      screen.getByText(
+        "ask-off:Wait for this run to finish before asking about its trials.",
+      ),
+    ).toBeInTheDocument();
   });
 });

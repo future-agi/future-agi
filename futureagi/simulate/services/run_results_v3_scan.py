@@ -30,12 +30,13 @@ from simulate.services.harness_scenarios import (
     authored_candidates,
     member_key,
 )
+from simulate.services.run_reliability_v3 import trial_number
 from simulate.services.run_results_v3 import _row_dimensions
 from simulate.services.run_results_v3_expressions import (
     NUMERIC_JSON_PATTERN,
     NUMERIC_TEXT_PATTERN,
 )
-from simulate.services.run_results_v3_queries import UNGROUPED
+from simulate.services.run_results_v3_queries import UNGROUPED, call_actor_keys
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
     ERRORED_CALL_STATUSES,
@@ -715,6 +716,10 @@ _SCAN_SQL = """
 SELECT ce.id, ce.status, ce.duration_seconds,
   ce.avg_agent_latency_ms::float8, ce.customer_cost_cents::float8,
   ce.avg_stop_time_after_interruption_ms, ce.ai_interruption_count, ce.row_id,
+  ce.scenario_id,
+  NULLIF(ce.call_metadata #>> '{{hosted_harness_receipt,scenario_key}}', ''),
+  ce.call_metadata ->> 'harness_trial_index',
+  (ce.call_metadata #> '{{harness_call_actors,summary}}')::text,
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
   ce.call_metadata #>> '{{hosted_harness_receipt,failure,domain}}',
@@ -925,6 +930,10 @@ def scan_call_values(
                     stop_latency,
                     ai_interruptions,
                     row_id,
+                    scenario_id,
+                    receipt_key,
+                    trial_index,
+                    actors_text,
                     harness_status,
                     failure_domain,
                     hosted,
@@ -995,6 +1004,14 @@ def scan_call_values(
                     "result_persona_name": UNGROUPED,
                     "result_scenario_name": "",
                     "result_situation": "",
+                    # Twin: the same fields in ``_call_values``; change both.
+                    "result_scenario_ref": str(
+                        scenario_key or receipt_key or row_id or scenario_id or call_id
+                    ),
+                    "result_trial_index": trial_number(trial_index),
+                    "result_actors": call_actor_keys(
+                        None if actors_text is None else json.loads(actors_text)
+                    ),
                     "scores": scores,
                 }
                 if scoring:

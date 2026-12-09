@@ -66,6 +66,25 @@ describe("historyTimeline", () => {
     ]);
   });
 
+  it("shows a draft being validated as one row, marked validating", () => {
+    const entries = timelineEntries(
+      toVersions({
+        suite: [
+          v("c", null, "2026-11-03T10:01:00", {
+            status: "candidate",
+            candidate_state: "validating",
+          }),
+          v("d", null, "2026-11-03T10:00:00", { status: "draft" }),
+          v("s", "v1", "2026-11-01T10:00:00"),
+        ],
+      }),
+    );
+    expect(entries.filter((e) => !e.hidden).map((e) => e.badges)).toEqual([
+      ["draft", "validating"],
+      ["latest"],
+    ]);
+  });
+
   it("puts undated versions in an Earlier group after the dated days", () => {
     const entries = timelineEntries(
       toVersions({

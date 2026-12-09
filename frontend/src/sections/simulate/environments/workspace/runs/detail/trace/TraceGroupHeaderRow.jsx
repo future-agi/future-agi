@@ -21,6 +21,7 @@ import {
   pinnedLeftSx,
 } from "./traceTable.constants";
 import { CellSkeleton } from "./traceCells";
+import ScenarioCounts from "../../ScenarioCounts";
 
 const DESC_KEYS = [
   "callDetails",
@@ -267,6 +268,9 @@ export default function TraceGroupHeaderRow({
           {group.label}
         </Typography>
       </TruncTooltip>
+      {group.scenarioOutcomes && (
+        <ScenarioCounts counts={group.scenarioOutcomes} />
+      )}
     </Stack>
   );
 

@@ -22,6 +22,11 @@ from simulate.serializers.harness_source_selection import (
 from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
 )
+from simulate.services.connected_agent_config import (
+    TARGET_SYSTEM_PROMPT_MAX_CHARS,
+    ConnectionFieldError,
+    validate_connection,
+)
 from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.types import UnprovedNext
 from tfc.utils.api_serializers import StrictInputSerializer
@@ -283,9 +288,6 @@ def phone_number_error(value: str) -> str | None:
     return None
 
 
-TARGET_SYSTEM_PROMPT_MAX_CHARS = 65_536
-
-
 class HarnessAgentConfigChangeSerializer(StrictInputSerializer):
     phone_number = serializers.CharField(max_length=512, required=False)
     agent_name = serializers.CharField(max_length=512, required=False)
@@ -491,51 +493,25 @@ class HarnessAgentSerializer(serializers.Serializer):
                 )
             if not has_id:
                 attrs["connector"] = connector = provider_connector = "phone"
-        if connector == "livekit" and mode is not None:
+        if connector == "phone" or (connector == "livekit" and mode is not None):
             if mode != "connect_only":
+                label = "LiveKit" if connector == "livekit" else "phone"
                 raise serializers.ValidationError(
-                    {"mode": "LiveKit targets support connect_only only"}
+                    {"mode": f"{label} targets support connect_only only"}
                 )
-            if not str(config.get("agent_name") or "").strip():
-                raise serializers.ValidationError(
-                    {"config": "agent_name is required for a connected LiveKit agent"}
-                )
-            prompt = str(config.get("target_system_prompt") or "").strip()
-            if not prompt or len(prompt) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
-                raise serializers.ValidationError(
-                    {
-                        "config": "target_system_prompt is required (maximum 65536 characters)"
-                    }
-                )
+            try:
+                validate_connection(connector, config)
+            except ConnectionFieldError as exc:
+                raise serializers.ValidationError({"config": str(exc)}) from exc
+            if connector == "phone":
+                # Dialing policy also checks country-specific national lengths.
+                if error := phone_number_error(config.get("phone_number")):
+                    raise serializers.ValidationError({"config": error})
             return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(
                 {"mode": "provider mode is supported only for Vapi, Retell, and phone"}
             )
-        if connector == "phone":
-            if mode != "connect_only":
-                raise serializers.ValidationError(
-                    {"mode": "phone targets support connect_only only"}
-                )
-            forbidden = {
-                str(name)
-                for name in config
-                if str(name).lower().startswith(("sip_", "livekit_"))
-            }
-            if forbidden:
-                raise serializers.ValidationError(
-                    {"config": "phone dialer and LiveKit settings are platform-owned"}
-                )
-            if error := phone_number_error(config.get("phone_number")):
-                raise serializers.ValidationError({"config": error})
-            prompt = str(config.get("target_system_prompt") or "").strip()
-            if not prompt or len(prompt) > 65536:
-                raise serializers.ValidationError(
-                    {
-                        "config": "target_system_prompt is required (maximum 65536 characters)"
-                    }
-                )
-            return attrs
         if mode == "connect_only":
             target_key = "assistant_id" if provider_connector == "vapi" else "agent_id"
             if not str(config.get(target_key) or "").strip():
@@ -790,6 +766,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
 
     def validate_metadata(self, value):
         reserved = {
+            "admitted_agent_version_id",
             "agent_definition_owner",
             "agent_source_explicit_commit",
             "agent_source_repository_id",
@@ -897,7 +874,13 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             runtime["parallelism"] > runtime["cpu_units"]
         ):
             raise serializers.ValidationError(
-                {"runtime": "voice parallelism must not exceed cpu_units"}
+                {
+                    "runtime": (
+                        f"You can run up to {runtime['cpu_units']} parallel "
+                        "worlds on your current plan. Upgrade your plan to "
+                        "run more."
+                    )
+                }
             )
         if attrs["source"]["kind"] == "remote" and agent["secret_refs"]:
             if connector == CUA_ENDPOINT:
@@ -1309,6 +1292,28 @@ class HarnessRunCreateSerializer(serializers.Serializer):
             "if one is configured; a value above the workspace maximum is refused."
         ),
     )
+    source_run_id = serializers.UUIDField(
+        required=False,
+        help_text=(
+            "Re-run this run of the environment (its test execution or run id) with"
+            " the versions it was pinned to. With `only`, the server picks its"
+            " scenarios; scenario_ids, trials and agent_version_id still win."
+        ),
+    )
+    only = serializers.ChoiceField(
+        choices=("failed", "flaky"),
+        required=False,
+        help_text="The source run's scenarios to re-run, by their result over all trials.",
+    )
+
+    def validate(self, attrs):
+        if ("only" in attrs) != ("source_run_id" in attrs):
+            raise serializers.ValidationError(
+                "source_run_id and only are given together."
+            )
+        # Absent trials re-run the source run's count; the field default cannot tell.
+        attrs["trials_given"] = "trials" in self.initial_data
+        return attrs
 
 
 class HarnessRunPinnedVersionsSerializer(serializers.Serializer):

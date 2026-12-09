@@ -1447,6 +1447,67 @@ def test_a_wrong_site_list_is_refused_at_create(user, workspace, sites, code):
     HARNESS_VERSIONING_ENABLED=False,
 )
 @pytest.mark.parametrize(
+    ("length", "expected_status"), [(255, 202), (256, 400), (300, 400)]
+)
+def test_daytona_create_refuses_an_idempotency_key_too_long_to_store(
+    user, workspace, length, expected_status
+):
+    key = "k" * length
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    class _Job:
+        id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
+        payload = {
+            "retry": {
+                "max_infrastructure_attempts": 2,
+                "initial_backoff_seconds": 1,
+                "max_backoff_seconds": 15,
+            }
+        }
+
+    with (
+        patch(
+            "simulate.services.hosted_harness.create_hosted_job",
+            return_value=(_Job(), True),
+        ) as create,
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+        patch("simulate.services.harness_provider.serialize_job", return_value={}),
+        patch("simulate.services.harness_provider._validate_required_credential_files"),
+        patch("simulate.services.harness_usage.require_harness_run_usage"),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/",
+            _v1_payload(),
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=key,
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == expected_status
+    if expected_status == 202:
+        assert create.call_args.kwargs["idempotency_key"] == key
+        return
+    detail = response.json()["detail"]
+    assert "Idempotency-Key" in detail
+    assert "255" in detail
+    create.assert_not_called()
+    start.assert_not_called()
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        organization=user.organization
+    ).exists()
+
+
+@pytest.mark.django_db
+@override_settings(
+    HARNESS_PROVIDER="daytona",
+    HOSTED_SANDBOX_PROVIDER="daytona",
+    HARNESS_VERSIONING_ENABLED=False,
+)
+@pytest.mark.parametrize(
     "detected, alias, stored",
     [
         pytest.param(["vapi"], "VAPI_API_KEY", "vapi", id="vapi"),
@@ -1871,7 +1932,7 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
     assert by_id["credentials_valid"]["status"] == "skipped"
 
 
-def _preflight_with_api_keys(secret_refs, api_keys, source=None):
+def _preflight_with_api_keys(secret_refs, api_keys, source=None, optional_api_keys=()):
     payload = _v1_payload()
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": secret_refs}
     if source is not None:
@@ -1883,7 +1944,7 @@ def _preflight_with_api_keys(secret_refs, api_keys, source=None):
     )
     with patch(
         "simulate.services.harness_provider._preflight_source_connectors",
-        return_value=([], [], 4, api_keys),
+        return_value=([], [], 4, api_keys, list(optional_api_keys)),
     ):
         response = HostedHarnessProvider().preflight(request)
     return response, {item["id"]: item for item in response.data["checks"]}
@@ -1907,6 +1968,30 @@ def test_preflight_fails_on_an_api_key_the_code_reads_but_was_not_given(settings
         "ANTHROPIC_API_KEY": "missing",
     }
     assert all(item["required"] for item in requirements.values())
+
+
+def test_a_key_read_only_through_getenv_is_listed_as_optional(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {}, [], optional_api_keys=["OPENAI_API_KEY", "WEATHER_API_KEY"]
+    )
+
+    assert by_id["credentials_present"]["status"] == "passed"
+    requirements = [
+        item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    ]
+    assert requirements == [
+        {
+            "environment_name": "OPENAI_API_KEY",
+            "purpose": "API key the agent's code reads",
+            "required": False,
+            "status": "optional",
+        }
+    ]
 
 
 def test_preflight_passes_once_every_api_key_is_given(settings):

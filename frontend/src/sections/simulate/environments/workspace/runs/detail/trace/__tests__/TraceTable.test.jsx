@@ -4,6 +4,12 @@ import { render, screen, fireEvent, within } from "src/utils/test-utils";
 import TraceTable from "../TraceTable";
 import { STATUS_META } from "../../../runs.constants";
 
+// These tests read which groups are open; a group's rows fade in the app.
+vi.mock("@mui/material", async (importOriginal) => ({
+  ...(await importOriginal()),
+  Fade: ({ in: shown, children }) => (shown ? children : null),
+}));
+
 const row = (id) => ({
   id,
   scenario: `Scenario ${id}`,
@@ -637,7 +643,9 @@ describe("TraceTable — eval cells without a score", () => {
 
   it("marks a failed eval with no reason Couldn't score, with a generic tip", async () => {
     renderCell({ evalResults: [{ id: "e1", score: null, status: "failed" }] });
-    expect(await hoverText("Couldn't score")).toHaveTextContent("Evaluation failed");
+    expect(await hoverText("Couldn't score")).toHaveTextContent(
+      "Evaluation failed",
+    );
   });
 
   it("marks a timed-out eval Timed out and shows the server's reason", async () => {
