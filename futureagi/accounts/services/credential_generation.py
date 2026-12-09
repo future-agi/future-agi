@@ -38,7 +38,7 @@ def credential_generation(user_id) -> int:
     return stored or 0
 
 
-def generation_is_current(user_id, generation) -> bool:
+def generation_is_current(user_id, generation: int) -> bool:
     """Whether the user's credential generation still equals ``generation``."""
 
     return credential_generation(user_id) == generation
