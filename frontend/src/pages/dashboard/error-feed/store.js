@@ -173,3 +173,14 @@ export const useErrorFeedApiParams = () => {
     pageSize,
   ]);
 };
+
+export const selectHasAttributeFilters = (state) =>
+  Boolean(
+    state.searchQuery ||
+      state.selectedEnvironment ||
+      state.selectedStatus ||
+      state.selectedSeverity ||
+      state.selectedErrorType ||
+      state.selectedFixLayer ||
+      state.selectedSource,
+  );

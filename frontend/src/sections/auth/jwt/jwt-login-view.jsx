@@ -124,7 +124,9 @@ export default function JwtLoginView() {
     mutationFn: () =>
       axiosInstance.get(endpoints.invite.accept_invitation(uuid, token)),
     onSuccess: (response) => {
+      // Replace the accept step, so Back never returns to a used link.
       navigate(`/auth/jwt/invitation/set-password/${uuid}/${token}`, {
+        replace: true,
         state: {
           email: response.data?.email,
           orgName: response.data?.org_name,
@@ -136,7 +138,9 @@ export default function JwtLoginView() {
       // If user is logged in as different user, redirect to the invite page
       // which has proper UI for handling this case
       if (error?.code === "authenticated_user_mismatch") {
-        navigate(`/auth/jwt/invitation/set-password/${uuid}/${token}`);
+        navigate(`/auth/jwt/invitation/set-password/${uuid}/${token}`, {
+          replace: true,
+        });
         return;
       }
       enqueueSnackbar(

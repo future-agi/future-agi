@@ -447,9 +447,15 @@ export async function fetchObservePage({
       {
         params: {
           ...base,
-          sort_params: JSON.stringify([
-            { column_id: "start_time", direction: "desc" },
-          ]),
+          // list_traces_of_session/ defaults to newest-first (`start_time desc`)
+          // and rejects non-usage sort_params with cursor_mode=true (HTTP 400).
+          ...(session
+            ? {
+                sort_params: JSON.stringify([
+                  { column_id: "start_time", direction: "desc" },
+                ]),
+              }
+            : {}),
           ...(exact ? { allow_sampled: false } : {}),
         },
       },

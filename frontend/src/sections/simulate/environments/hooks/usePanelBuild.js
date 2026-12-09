@@ -8,7 +8,10 @@ import { useBuildEnvironment } from "src/api/simulate-environments/environments"
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { useEnvironmentsStore } from "../store/useEnvironmentsStore";
 import { prepareSourceForBuild } from "./prepareSourceForBuild";
-import { clampParallelism } from "../parallelism.constants";
+import {
+  clampParallelism,
+  isParallelismOverLimit,
+} from "../parallelism.constants";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
 import useBuildSources from "../buildDrawer/forms/shared/useBuildSources";
 import { clearBuildDrafts } from "../buildDrawer/buildDraft";
@@ -349,6 +352,7 @@ export default function usePanelBuild() {
     result: preflight.data,
     readyToSubmit:
       !createRefusal.length &&
+      !(parallelismEnabled && isParallelismOverLimit(parallelismInput)) &&
       preflight.data?.ready_to_submit === true &&
       !!preflight.data?.credentials,
     committing,

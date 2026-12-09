@@ -38,6 +38,7 @@ import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
 import { isWorkEmail } from "src/utils/workEmail";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   useDeploymentMode,
   usePostLoginPath,
@@ -885,7 +886,11 @@ export default function JwtRegisterView() {
   );
 
   return (
-    <Box sx={{ display: "flex", width: "100%", height: "100vh" }}>
+    // Session replay masks text and input values inside this root.
+    <Box
+      className={AUTH_REPLAY_MASK_CLASS}
+      sx={{ display: "flex", width: "100%", height: "100vh" }}
+    >
       <Box
         sx={{
           width: "50%",

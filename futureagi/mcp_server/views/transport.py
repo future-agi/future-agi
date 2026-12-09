@@ -78,9 +78,15 @@ class MCPToolCallView(APIView):
                 status=404,
             )
 
-        # Get or create connection + session
         connection = get_or_create_connection(user, organization, workspace)
-        session = get_or_create_session(connection, session_id)
+        if tool_name not in get_enabled_tools(connection):
+            return Response(
+                build_error_envelope(
+                    f"Tool is disabled: {tool_name}",
+                    status_code=403,
+                ),
+                status=403,
+            )
 
         # Rate limit check
         tier = get_rate_limit_tier(organization)
@@ -97,16 +103,7 @@ class MCPToolCallView(APIView):
                 headers={"Retry-After": str(e.retry_after)},
             )
 
-        # Check tool is enabled
-        enabled_tools = get_enabled_tools(connection)
-        if tool_name not in enabled_tools:
-            return Response(
-                build_error_envelope(
-                    f"Tool is disabled: {tool_name}",
-                    status_code=403,
-                ),
-                status=403,
-            )
+        session = get_or_create_session(connection, session_id)
 
         # Build context and execute through the existing Django API boundary.
         context = MCPRequestContext(

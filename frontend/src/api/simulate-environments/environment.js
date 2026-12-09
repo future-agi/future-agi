@@ -279,6 +279,20 @@ export function harnessJobToEnvironment(item) {
   const job = item?.job || {};
   const status = item?.status || {};
   const world = stageOutputsToWorld(item?.stage_outputs) ?? {};
+  const jobStatus = jobStatusFor(status, job);
+  const writtenScenarios = Array.isArray(item?.scenarios)
+    ? item.scenarios.length
+    : 0;
+  const targetScenarios =
+    typeof job.scenario_count === "number" && job.scenario_count > 0
+      ? job.scenario_count
+      : null;
+  const scenarioCount =
+    jobStatus === ENV_STATUS.BUILDING && targetScenarios != null
+      ? targetScenarios
+      : writtenScenarios > 0
+        ? writtenScenarios
+        : targetScenarios;
 
   const env = {
     id: job.job_id,
@@ -287,7 +301,7 @@ export function harnessJobToEnvironment(item) {
     ),
     name: environmentName(job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
-    status: jobStatusFor(status, job),
+    status: jobStatus,
     buildStatus: buildStatusFor(status.stage),
     awaitingApproval:
       status.stage === AWAITING_APPROVAL_STAGE && !job.metadata?.design,
@@ -314,6 +328,7 @@ export function harnessJobToEnvironment(item) {
     seed: world.seed,
     description: world.description,
     evalPreset: world.evalPreset,
+    ...(scenarioCount != null ? { counts: { scenarios: scenarioCount } } : {}),
     ...(item?.benchmark_release
       ? { benchmarkRelease: benchmarkReleaseFromApi(item.benchmark_release) }
       : {}),
@@ -361,6 +376,9 @@ const withEarlyDetail = (env, detailEnv) => {
   EARLY_DETAIL_FIELDS.forEach((key) => {
     if (detailEnv[key] != null) early[key] = detailEnv[key];
   });
+  if (env.counts == null && detailEnv.counts != null) {
+    early.counts = detailEnv.counts;
+  }
   return { ...env, ...early };
 };
 
