@@ -6,9 +6,16 @@ import {
   POSTHOG_HOST,
 } from "src/config-global";
 import {
+  AUTH_REPLAY_MASK_CLASS,
   isSessionReplayBlockedPath,
+  maskReplayInput,
+  REPLAY_MASK_INPUT_TYPES,
   SESSION_REPLAY_URL_BLOCKLIST,
 } from "src/utils/sessionReplayPolicy";
+import {
+  hasVisitedTokenReplayPath,
+  noteSentryReplayPath,
+} from "src/utils/saml-telemetry-urls";
 import {
   clearOrganizationFlagsPending,
   currentOrganizationGroup,
@@ -21,13 +28,19 @@ let initialized = false;
 let replayBlocked = false;
 
 export const syncPostHogReplay = (pathname) => {
+  // Once a one-time link page was shown, stay off until the next page load.
+  // The path is noted here too (repeat calls are harmless), before any early
+  // return, so the check does not depend on the caller's order.
+  noteSentryReplayPath(pathname);
   if (!initialized || !recordingEnabledByConfig()) return;
-  const blocked = isSessionReplayBlockedPath(pathname);
+  const blocked =
+    isSessionReplayBlockedPath(pathname) || hasVisitedTokenReplayPath();
   if (blocked === replayBlocked) return;
 
-  // A recorder still loading on entry to /auth can start after stop. An active
-  // recorder can also copy the destination href during pushState, before the
-  // React effect calls stop. Both cases require the project replay URL blocklist.
+  // Start and stop need not line up with the recorder script loading or with
+  // pushState, so the masking in session_recording below is what keeps
+  // authentication pages out of replay. A URL blocklist only takes effect
+  // when it is set in the PostHog project's replay settings.
   try {
     if (blocked) posthog.stopSessionRecording();
     else posthog.startSessionRecording();
@@ -60,10 +73,18 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
-        maskInputOptions: {
-          password: true,
-        },
-        // Do not record authentication pages or configured dashboard routes.
+        // maskReplayInput decides per input value as it is recorded: passwords
+        // everywhere and all values on pages replay must not show
+        // (authentication and shared pages) are masked; other values are
+        // recorded as before.
+        maskInputOptions: REPLAY_MASK_INPUT_TYPES,
+        maskInputFn: maskReplayInput,
+        // Text inside authentication page roots, and inside toasts raised on
+        // pages replay must not show, is masked. This is the SDK default
+        // class, so a project-level text mask selector still applies.
+        maskTextClass: AUTH_REPLAY_MASK_CLASS,
+        // Takes effect only when the PostHog project's replay settings set a
+        // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,
       },
       // Capture performance / web vitals

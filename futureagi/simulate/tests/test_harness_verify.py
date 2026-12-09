@@ -60,6 +60,7 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_gateway import (
     FAILURE_CAUSES,
     RUNTIME_VALIDATION_FAILED,
+    FailureCause,
 )
 from simulate.services.run_compare import wilson_interval
 from simulate.services.run_results_v3_scoring import LiveEval, LiveEvals
@@ -1494,6 +1495,7 @@ class TestWhatACodingAgentReads:
             ("agent_exited_before_ready", "agent_exited_before_ready"),
             ("chat_target_timeout", "chat_target_timeout"),
             ("dependency_not_ready_in_time", "dependency_not_ready_in_time"),
+            ("chat_ingress_unsupported", "chat_ingress_unsupported"),
             ("unknown", "unknown"),
             # A guest that wrote free text in the cause: the key reads none of it.
             ("RuntimeError: {hidden} said hi", "unknown"),
@@ -1807,6 +1809,28 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
     ) == (
         "Didn't start in time — a service this run needs wasn't ready within the limit. "
         "Run it again. (cause: dependency_not_ready_in_time)"
+    )
+    chat_ingress_message = coding_agent_failure_message(
+        {**failure, "cause": FailureCause.CHAT_INGRESS_UNSUPPORTED}
+    )
+    assert chat_ingress_message == (
+        f"{CAUSE_WORDS[FailureCause.CHAT_INGRESS_UNSUPPORTED]} "
+        f"(cause: {FailureCause.CHAT_INGRESS_UNSUPPORTED})"
+    )
+    assert "run it again" not in chat_ingress_message.lower()
+    assert "retry" not in chat_ingress_message.lower()
+    assert (
+        person_failure_message(
+            {
+                **failure,
+                "cause": FailureCause.CHAT_INGRESS_UNSUPPORTED,
+                "message": (
+                    f"{RUNTIME_VALIDATION_FAILED}: unsupported_chat_ingress: "
+                    "interactive console REPL detected"
+                ),
+            }
+        )
+        == f"{chat_ingress_message} unsupported_chat_ingress: interactive console REPL detected"
     )
     # Exit 78 with no recorded cause: words only, with a next step and no code.
     assert coding_agent_failure_message({**failure, "cause": "unknown"}) == (

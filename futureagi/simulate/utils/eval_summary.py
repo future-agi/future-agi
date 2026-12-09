@@ -124,7 +124,9 @@ def _calculate_final_template_summaries(template_stats):
 def _calculate_config_stats(eval_config, figure):
     """Calculate statistics for a single evaluation config.
 
-    The family comes from the config's template, never from a stored value.
+    The family comes from the config's template, never from a stored value, so
+    a stored output type the summary does not name never fails it. A binding
+    with nothing graded reports no rate or average rather than zero.
     """
     from simulate.services.eval_analytics import summary_family
 
@@ -254,7 +256,7 @@ def _calculate_template_summary(template, config_stats, figures):
         result["total_avg"] = round(score_sum / graded * 100, 2) if graded else None
     else:
         labelled = sum(figure.labelled for figure in figures)
-        label_cells = Counter()
+        label_cells: Counter[str] = Counter()
         for figure in figures:
             label_cells.update(figure.label_cells)
         result["total_choices_avg"] = (
