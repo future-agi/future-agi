@@ -490,10 +490,12 @@ describe("user-info refusals and the tab's selection", () => {
       vi.spyOn(axiosInstance, "post").mockResolvedValue({
         data: { access: "synthetic-new-access" },
       });
+      const destination = "00000000-0000-4000-8000-00000000d357";
       const config = {
         url: "/accounts/organizations/switch/",
         method: "post",
-        headers: { "X-Organization-Id": "org-destination" },
+        data: { organization_id: destination },
+        headers: { "X-Organization-Id": destination },
         adapter: async (retried) => ({
           data: {},
           status: 200,
