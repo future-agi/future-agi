@@ -1305,6 +1305,20 @@ export default function EnvironmentWorkspace() {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [validatingEarly?.startedAt]);
+  /* Training runs' count and the live dot (header button + sub-tab), on a
+     clock: runs arrive seconds apart after the first key, so tick quickly
+     while more are due and slowly while one is still training. */
+  const [rlNow, setRlNow] = useState(() => Date.now());
+  const rlDue =
+    isRlEnv(env) &&
+    rlRunCountOf(envState, rlNow + 60000) > rlRunCountOf(envState, rlNow);
+  const rlLive = isRlEnv(env) ? rlRunningCountOf(envState, rlNow) : 0;
+  useEffect(() => {
+    if (!rlDue && !rlLive) return undefined;
+    const t = setInterval(() => setRlNow(Date.now()), rlDue ? 2000 : 30000);
+    return () => clearInterval(t);
+  }, [rlDue, rlLive]);
+
   if (!env) {
     /* Still loading the store — a custom-built env lives only in
        myEnvironments, which is empty until hydrate runs. Showing
@@ -1581,8 +1595,6 @@ export default function EnvironmentWorkspace() {
      before it is locked. */
   const rlPatch =
     viewingOlder || (readOnlyEnv && !envState.lockedRelease) ? null : patch;
-  /* Training runs' count and the live dot (header button + sub-tab). */
-  const rlLive = rlTab ? rlRunningCountOf(envState) : 0;
   const visibleTabs = (
     firstBuildOpen
       ? TABS.filter((t) => !UNBUILT_HIDDEN_TABS.includes(t.id))
@@ -1626,7 +1638,7 @@ export default function EnvironmentWorkspace() {
        the manual runs put "2" on the tab above a list of 11. */
     runs: runListCount(env, envState) || null,
     improvements: (envState.optimizations || []).length || null,
-    "rl-training": rlTab ? rlRunCountOf(envState) || null : null,
+    "rl-training": rlTab ? rlRunCountOf(envState, rlNow) || null : null,
   };
   /*
     Setup gaps are shown as amber dots on the rail items that own them
@@ -5112,10 +5124,19 @@ export default function EnvironmentWorkspace() {
               </SegmentedTabs>
               {/* What the two training scores mean, beside the switch. */}
               {activeTab === "rl-training" && (
-                <Stack direction="row" alignItems="center" spacing={1} sx={{ minWidth: 0, flexShrink: 0 }}>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={1}
+                  sx={{ minWidth: 0, flexShrink: 0 }}
+                >
                   <Typography
                     noWrap
-                    sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
+                    sx={{
+                      typography: "s2",
+                      color: "text.secondary",
+                      minWidth: 0,
+                    }}
                   >
                     {`Held-out score uses ${(lockedRelease?.splits?.test || []).length || "the"} scenarios your trainer never sees.`}
                   </Typography>
@@ -5133,7 +5154,10 @@ export default function EnvironmentWorkspace() {
               )}
               {/* Training runs puts its Compare here, on the same row. */}
               {activeTab === "rl-training" && (
-                <Box id="rl-tab-actions" sx={{ ml: "auto !important", flexShrink: 0 }} />
+                <Box
+                  id="rl-tab-actions"
+                  sx={{ ml: "auto !important", flexShrink: 0 }}
+                />
               )}
             </Stack>
           )}

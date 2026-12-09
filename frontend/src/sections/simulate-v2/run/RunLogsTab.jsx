@@ -19,12 +19,12 @@ const HOST_LINE = {
  * The run page's Logs tab: the run sandbox's log, narrowed to one world or
  * one trial when asked. A trial opens its drawer from here.
  */
-export default function RunLogsTab({ run, agent, tasks, onOpenTrial }) {
+export default function RunLogsTab({ run, agent, tasks, tools, onOpenTrial }) {
   const live = run?.status === "running";
   const now = useLogClock(live, 2000);
   const log = useMemo(
-    () => runLogOf({ run, agent, tasks, now }),
-    [run, agent, tasks, now],
+    () => runLogOf({ run, agent, tasks, tools, now }),
+    [run, agent, tasks, tools, now],
   );
   const [world, setWorld] = useState("all");
   const [trial, setTrial] = useState("all");
@@ -139,5 +139,6 @@ RunLogsTab.propTypes = {
   run: PropTypes.object,
   agent: PropTypes.object,
   tasks: PropTypes.array,
+  tools: PropTypes.array,
   onOpenTrial: PropTypes.func,
 };

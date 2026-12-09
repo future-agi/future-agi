@@ -71,7 +71,7 @@ export default function RlTrainingList() {
                 <TableCell sx={{ textAlign: "right" }}>Runs</TableCell>
                 <TableCell sx={{ textAlign: "right" }}>Running</TableCell>
                 <TableCell sx={{ textAlign: "right" }}>
-                  Best test score
+                  Best held-out score
                 </TableCell>
                 <TableCell>Next step</TableCell>
               </TableRow>

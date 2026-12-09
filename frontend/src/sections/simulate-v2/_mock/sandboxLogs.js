@@ -707,22 +707,36 @@ const INFRA_ERRORS = {
     "harness: no reply in 30 s · giving up on this turn",
   ],
 };
-const AGENT_ERRORS = [
-  [
-    "Traceback (most recent call last):",
-    '  File "/work/agent/tools.py", line 88, in issue_refund',
-    "KeyError: 'amount'",
-  ],
-  ["openai.RateLimitError: 429 · retrying in 2 s"],
-  ["TimeoutError: tool lookup_order took longer than 15 s"],
-];
+/* Agent errors name the environment's own tools, so a chat run never logs a
+   voice world's tool. Without a tool list, generic names. */
+const toolNamesOf = (tools) =>
+  (tools || [])
+    .map((t) => (typeof t === "string" ? t : t?.name))
+    .filter(Boolean);
+const agentErrorsOf = (tools) => {
+  const names = toolNamesOf(tools);
+  const write = names[names.length - 1] || "issue_refund";
+  const read = names[0] || "lookup_order";
+  return [
+    [
+      "Traceback (most recent call last):",
+      `  File "/work/agent/tools.py", line 88, in ${write}`,
+      "KeyError: 'amount'",
+    ],
+    ["openai.RateLimitError: 429 · retrying in 2 s"],
+    [`TimeoutError: tool ${read} took longer than 15 s`],
+  ];
+};
 
 /**
  * A run's sandbox: setup (fetch, install, start the agent and the worlds),
  * every trial's lines tagged with its trial and turn, then grading, upload
  * and clean-up. `tasks` are the run page's scenario rows.
  */
-export function runLogOf({ run, agent, tasks = [], now = Date.now() }) {
+export function runLogOf({ run, agent, tasks = [], tools, now = Date.now() }) {
+  const AGENT_ERRORS = agentErrorsOf(
+    tools || agent?.definition?.tools || run?.tools,
+  );
   if (!run) return null;
   const rand = rngOf(`run:${run.id}`);
   const host = agentHostOf(agent);

@@ -20,6 +20,7 @@ import {
 } from "../../_mock/release";
 import { envLabelOf } from "../../_mock/envVersionKinds";
 import {
+  autoTestEndsOf,
   baselineOf,
   previousRunOf,
   testResultsOf,
@@ -100,7 +101,10 @@ export default function RlTrainingView({
   );
   /* A test run ends in seconds: tick while one is going. */
   const [now, setNow] = useState(() => Date.now());
-  const testingCount = Object.keys(testingOf(envState, now)).length;
+  /* Manual test runs, and the automatic one each finished run gets. */
+  const testingCount =
+    Object.keys(testingOf(envState, now)).length +
+    runs.filter((r) => (autoTestEndsOf(r) ?? 0) > now).length;
   useEffect(() => {
     if (!testingCount) return undefined;
     const t = setInterval(() => setNow(Date.now()), 1000);

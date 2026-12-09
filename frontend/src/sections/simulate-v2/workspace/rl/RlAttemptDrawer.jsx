@@ -54,7 +54,11 @@ export default function RlAttemptDrawer({
   const trialLog = useMemo(() => {
     if (!attempt) return null;
     const { run: r, tasks } = attemptLogInputsOf(run, attempt, env);
-    return trialLogOf(runLogOf({ run: r, agent: null, tasks }), attempt.id, 0);
+    return trialLogOf(
+      runLogOf({ run: r, agent: null, tasks, tools: env?.tools }),
+      attempt.id,
+      0,
+    );
   }, [env, run, attempt]);
   return (
     <SideDrawer open={!!attempt} onClose={onClose} width={640}>

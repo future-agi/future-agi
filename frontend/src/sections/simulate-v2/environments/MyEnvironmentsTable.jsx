@@ -80,10 +80,13 @@ const modalityForEnv = (env) => {
   const hay =
     `${env?.name || ""} ${env?.description || ""} ${env?.tagline || ""}`.toLowerCase();
 
-  if (surface === "voice" || /\bvoice|phone|call\b/.test(hay))
-    return MODALITY.voice;
-  if (surface === "browser" || /browser|screen|desktop|computer.use/.test(hay))
-    return MODALITY.computer;
+  /* A stated surface wins; the word scan is only for worlds without one
+     (a chat agent's description can mention phone calls). */
+  if (surface === "voice") return MODALITY.voice;
+  if (surface === "browser" || surface === "computer") return MODALITY.computer;
+  if (surface === "chat") return MODALITY.chat;
+  if (/\bvoice|phone|call\b/.test(hay)) return MODALITY.voice;
+  if (/browser|screen|desktop|computer.use/.test(hay)) return MODALITY.computer;
   return MODALITY.chat;
 };
 

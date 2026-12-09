@@ -1,10 +1,5 @@
 import PropTypes from "prop-types";
-import {
-  Box,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import { rlRunCountOf } from "../../_mock/rlRuns";
@@ -82,7 +77,7 @@ export default function RlTrainingDrawer({
             sx={{ typography: "s2", color: "text.secondary", flex: 1 }}
           >
             {count
-              ? `${count} training run${count === 1 ? "" : "s"} · open one to score it on the test split`
+              ? `${count} training run${count === 1 ? "" : "s"}`
               : "Runs your trainer sends show in Runs › Training runs"}
           </Typography>
           <TextLink onClick={onSeeRuns} sx={{ typography: "s2" }}>

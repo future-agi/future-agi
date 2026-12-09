@@ -178,6 +178,7 @@ export default function CallDrawer({
         run,
         agent: envState?.agent,
         tasks: [scenarioTask],
+        tools: env?.tools,
         now: logNow,
       }),
       scenarioTask.id,
@@ -315,13 +316,17 @@ export default function CallDrawer({
   );
   /* How the run was spent, in the verbs this surface actually has. */
   /* A computer-use agent sent mouse and keyboard, so its tally uses those verbs. */
-  const screenAgent = stage === "browser" && isComputerUseAgent(envState?.agent);
+  const screenAgent =
+    stage === "browser" && isComputerUseAgent(envState?.agent);
   const actionTally = useMemo(() => {
     const counts = {};
     turns.forEach((t) => {
       const verb =
         (screenAgent && t.action ? screenActionOf(t).verb : null) ||
-        t.action || t.tool || t.kind || (t.cmd ? "command" : null);
+        t.action ||
+        t.tool ||
+        t.kind ||
+        (t.cmd ? "command" : null);
       if (verb) counts[verb] = (counts[verb] || 0) + 1;
     });
     return Object.entries(counts)
@@ -983,7 +988,10 @@ export default function CallDrawer({
                 label="Duration"
                 value={`${((task.durationMs || 0) / 1000).toFixed(1)}s`}
               />
-              <Meta label={stage === "browser" ? "Steps" : "Turns"} value={turns.length} />
+              <Meta
+                label={stage === "browser" ? "Steps" : "Turns"}
+                value={turns.length}
+              />
               <Meta label="Provider" value="future-agi-sandbox" />
             </Stack>
           </Box>
@@ -1771,7 +1779,10 @@ function ActionTrace({ task, env, envState, stage, at, onScrub }) {
   };
   const verb = (st) =>
     (screen && st.action ? screenActionOf(st).verb : null) ||
-    st.action || st.tool || st.kind || (st.cmd ? "shell" : "step");
+    st.action ||
+    st.tool ||
+    st.kind ||
+    (st.cmd ? "shell" : "step");
   const note = (st) => {
     const why = st.thought || st.note || st.result || st.out || "";
     if (!screen || !st.target) return why;

@@ -998,6 +998,10 @@ describe("too close to call", () => {
     expect(tooCloseToCall(25, 4)).toBe(false);
     expect(tooCloseToCall(4, 50)).toBe(true);
     expect(tooCloseToCall(5, 50)).toBe(false);
+    /* One scenario of 9 = 11.1 pts; whole-number rates give 11. */
+    expect(tooCloseToCall(11, 9)).toBe(false);
+    expect(tooCloseToCall(-11, 9)).toBe(false);
+    expect(tooCloseToCall(6, 9)).toBe(true);
     expect(tooCloseToCall(0, 4)).toBe(false);
     expect(tooCloseToCall(null, 4)).toBe(false);
   });

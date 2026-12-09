@@ -3276,6 +3276,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                 run={sourceRun}
                 agent={envState?.agent}
                 tasks={tasks}
+                tools={env?.tools}
                 onOpenTrial={(taskId) => {
                   const t = tasks.find((x) => x.id === taskId);
                   if (t) setOpenTask(t);
@@ -4085,6 +4086,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                                 run,
                                 agent: envState?.agent,
                                 tasks: [openTask],
+                                tools: env?.tools,
                               }),
                               openTask.id,
                               trialIdx,

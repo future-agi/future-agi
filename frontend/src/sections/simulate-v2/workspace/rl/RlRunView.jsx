@@ -340,7 +340,7 @@ function LogsTab({ env, run }) {
   const now = useLogClock(live, 2000);
   const log = useMemo(() => {
     const { run: r, tasks } = logInputsOf(run, env);
-    return runLogOf({ run: r, agent: null, tasks, now });
+    return runLogOf({ run: r, agent: null, tasks, tools: env?.tools, now });
   }, [run, env, now]);
   return <LogViewer log={log} maxHeight={560} />;
 }
@@ -351,13 +351,7 @@ LogsTab.propTypes = {
 
 /* One training run: its numbers, its pass rate over time, then scenarios,
    attempts and logs. The way back is the breadcrumb. */
-export default function RlRunView({
-  env,
-  envState,
-  run,
-  runs,
-  onBack,
-}) {
+export default function RlRunView({ env, envState, run, runs, onBack }) {
   const [tab, setTab] = useState("scenarios");
   const bench = benchGraderOf(env);
   const [attempt, setAttempt] = useState(null);

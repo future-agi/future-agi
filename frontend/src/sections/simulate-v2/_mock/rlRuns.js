@@ -789,11 +789,10 @@ export const canScoreOnTest = (run) =>
     agent run (we know how to reach the agent) or a checkpoint whose trainer
     sent model_address with its attempts. */
 export const autoScoresOnTest = (run) =>
-  canScoreOnTest(run) &&
-  (run.way === "agent" || isHttpsAddress(run.address));
+  canScoreOnTest(run) && (run.way === "agent" || isHttpsAddress(run.address));
 
 /* When a run's automatic test run ends (ms), or null. */
-const autoTestEndsOf = (run) =>
+export const autoTestEndsOf = (run) =>
   autoScoresOnTest(run) && run.endedAt
     ? Date.parse(run.endedAt) + TEST_RUN_MS
     : null;
@@ -1019,7 +1018,11 @@ export const closeCallPts = (total) => Math.max(5, total > 0 ? 100 / total : 0);
 /** Is this change smaller than the test split can tell apart? A change of
     nothing is "No change", not a close call. */
 export const tooCloseToCall = (delta, total) =>
-  delta != null && delta !== 0 && Math.abs(delta) < closeCallPts(total);
+  delta != null &&
+  delta !== 0 &&
+  /* Deltas come from whole-number rates (44 − 33 = 11), so a gap of exactly
+     one scenario (11.1 pts of 9) must not read as smaller than one. */
+  Math.abs(delta) < closeCallPts(total) - 0.5;
 
 /**
  * Each run's test-split score against the earlier run of the same way that
