@@ -3093,7 +3093,10 @@ def test_a_trial_s_ending_is_read_from_its_call_its_receipt_and_its_job():
     # Other grading failures (not check_broken) remain infrastructure.
     assert (
         trial_ending(
-            call("completed", {"failure": {"domain": "grading", "code": "benchmark_grading_error"}}),
+            call(
+                "completed",
+                {"failure": {"domain": "grading", "code": "benchmark_grading_error"}},
+            ),
             stopping,
         )
         == "infrastructure"
