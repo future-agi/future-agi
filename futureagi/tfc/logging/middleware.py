@@ -3,7 +3,13 @@
 import structlog
 from django_structlog.middlewares import RequestMiddleware
 
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
+
 from .share_paths import redact_share_path
+
+# Paths whose query carries a credential: SSO callbacks, and the signed
+# tokens in notification unsubscribe and snooze links.
+_QUERY_DROPPED_PREFIXES = ("/saml2_auth/", "/accounts/notifications/")
 
 
 class CallbackRequestMiddleware(RequestMiddleware):
@@ -24,3 +30,12 @@ class CallbackRequestMiddleware(RequestMiddleware):
         if request.path_info.startswith(_QUERY_DROPPED_PREFIXES):
             path = path.partition("?")[0]
         return f"{request.method} {redact_share_path(path)}"
+
+    @classmethod
+    def bind_ip(cls, request):
+        # With AUTH_TRUSTED_PROXY_CIDRS set, request logs carry the same
+        # client address the rate limits use.
+        if trusted_proxies_configured():
+            structlog.contextvars.bind_contextvars(ip=get_client_ip(request)[0])
+            return
+        super().bind_ip(request)

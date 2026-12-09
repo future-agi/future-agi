@@ -222,7 +222,7 @@ def settle_managed_tool_call(
                 event_id=str(event_id),
                 app_id=norm_app,
                 tool_name=norm_tool,
-                charge_state=existing_wallet.charge_state or "settled_wallet",
+                charge_state=getattr(existing_wallet, "charge_state", None) or "settled_wallet",
                 cost_source=effective_cost_source,
                 upstream_cost_micros=upstream_micros,
                 billed_cost_micros=billed_micros,

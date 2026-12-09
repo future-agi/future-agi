@@ -38,6 +38,8 @@ from django.http import HttpRequest, HttpResponse
 
 from tfc.logging.checkout import scrub_checkout_payload
 from tfc.logging.share_paths import redact_share_path, redact_share_payload
+from tfc.utils.client_ip import get_client_ip as resolve_client_ip
+from tfc.utils.client_ip import trusted_proxies_configured
 
 from .context import set_request_context, set_user_context
 
