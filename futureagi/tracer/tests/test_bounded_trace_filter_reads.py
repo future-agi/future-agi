@@ -6573,6 +6573,7 @@ def test_non_observe_span_list_uses_direct_v2_builder_without_dispatch() -> None
     CLICKHOUSE_V2={"QUERY_TYPES_V2_ONLY": "SPAN_LIST"},
 )
 def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
+    from tracer.services.clickhouse.v2 import trace_detail_reads
     from tracer.views.observation_span import (
         SPAN_LIST_CANDIDATE_DEADLINE_MS,
         SPAN_LIST_ENRICHMENT_TIMEOUT_MS,
@@ -6656,6 +6657,12 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
             return_value=bounded,
         ) as bounded_read,
+        # An organization with simulation calls, so the spans of the page's
+        # trace are read for the recording gate.
+        mock.patch(
+            "simulate.utils.recording_visibility.organization_has_calls",
+            return_value=True,
+        ),
     ):
         eval_config.objects.filter.return_value.select_related.return_value = []
         status_name, payload = view._list_spans_clickhouse(
@@ -6680,7 +6687,7 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
     assert payload["table"][0]["_version"] == "1"
     assert payload["table"][0]["observation_type"] == "llm"
     assert payload["table"][0]["service_name"] == "test-service"
-    assert payload["metadata"]["query_count"] == 2
+    assert payload["metadata"]["query_count"] == 3
     assert 0 <= payload["metadata"]["query_elapsed_ms"] < SPAN_LIST_WALL_DEADLINE_MS
     assert (
         bounded_read.call_args.kwargs["deadline_ms"] <= SPAN_LIST_CANDIDATE_DEADLINE_MS
@@ -6688,9 +6695,22 @@ def test_span_list_nonempty_page_content_shares_wall_budget() -> None:
     assert bounded_read.call_args.kwargs.get("retry_wide_read_budget", False) is False
     assert SPAN_LIST_CANDIDATE_DEADLINE_MS <= SPAN_LIST_WALL_DEADLINE_MS
     assert SPAN_LIST_ENRICHMENT_TIMEOUT_MS <= SPAN_LIST_WALL_DEADLINE_MS
-    assert len(analytics.calls) == 1
-    assert 0 < analytics.calls[0][1] <= SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-    assert analytics.calls[0][2] == SPAN_LIST_SINGLE_WORKER_READ_SETTINGS
+    # The page content, and the spans of the page's trace that the recording
+    # gate reads, both under the list's read deadline and read settings.
+    assert len(analytics.calls) == 2
+    for _params, timeout_ms, _settings in analytics.calls:
+        assert 0 < timeout_ms <= SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+    [content] = [call for call in analytics.calls if "tids" not in call[0]]
+    [trace_read] = [call for call in analytics.calls if "tids" in call[0]]
+    assert content[2] == SPAN_LIST_SINGLE_WORKER_READ_SETTINGS
+    assert trace_read[0] == {"tids": ("trace-a",), "pid": PROJECT_ID}
+    # Its own result row limit, for the one trace's bounded spans, over the
+    # list's.
+    assert trace_read[2] == {
+        **SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
+        "use_skip_indexes_if_final": 1,
+        "max_result_rows": trace_detail_reads._MAX_PHYSICAL_SPANS + 1,
+    }
 
 
 @override_settings(

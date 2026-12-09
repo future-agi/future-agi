@@ -70,6 +70,7 @@ import { buildTraceAnnotationSources } from "src/components/voiceAnnotationSourc
 import AddTagsPopover from "./AddTagsPopover";
 import SaveViewPopover from "./SaveViewDialog";
 import { buildPromptConfigFromSpan } from "./promptFromSpan";
+import { getSummaryRootSpanId } from "./traceUsageTotals";
 import { useNavigate } from "react-router";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import ImagineTab from "src/components/imagine/ImagineTab";
@@ -1052,9 +1053,7 @@ const TraceDetailDrawerV2 = ({
   // Auto-select root span when trace data loads (or when trace changes).
   // If caller passed ``initialSpanId`` (e.g. opened from span-grid), prefer
   // that so the drawer lands on the clicked span.
-  const rootSpanId =
-    rawSpans?.find((entry) => !getSpan(entry).parent_span_id)?.observation_span
-      ?.id ?? null;
+  const rootSpanId = getSummaryRootSpanId(rawSpans);
   useEffect(() => {
     setSelectedSpanId(initialSpanId || rootSpanId || null);
   }, [traceId, rootSpanId, initialSpanId]);
@@ -1700,6 +1699,8 @@ const TraceDetailDrawerV2 = ({
                   spans={spans}
                   selectedSpanId={selectedSpanId}
                   onSelectSpan={handleSelectSpan}
+                  traceSummary={summary}
+                  summaryRootSpanId={rootSpanId}
                 />
               </Box>
 
@@ -1721,6 +1722,7 @@ const TraceDetailDrawerV2 = ({
                       spans?.length ? getSpan(spans[0])?.start_time : null
                     }
                     isRootSpan={selectedSpanId === rootSpanId}
+                    traceSummary={summary}
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
@@ -1749,6 +1751,8 @@ const TraceDetailDrawerV2 = ({
                 setVisibleMetrics={setVisibleMetrics}
                 showAgentGraph={showAgentGraph}
                 onRefresh={handleRefresh}
+                traceSummary={summary}
+                summaryRootSpanId={rootSpanId}
               />
 
               {/* Resizable divider with visual handle */}
@@ -1795,6 +1799,7 @@ const TraceDetailDrawerV2 = ({
               <Box
                 sx={{
                   flex: 1,
+                  minWidth: 0,
                   minHeight: 0,
                   overflow: "auto",
                   display: "flex",
@@ -1809,6 +1814,7 @@ const TraceDetailDrawerV2 = ({
                       spans?.length ? getSpan(spans[0])?.start_time : null
                     }
                     isRootSpan={selectedSpanId === rootSpanId}
+                    traceSummary={summary}
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
