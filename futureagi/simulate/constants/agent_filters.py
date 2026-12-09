@@ -3,7 +3,7 @@
 AGENT_SOURCE_VALUES = {
     "github": ("github",),
     "archive": ("archive",),
-    "livekit": ("livekit", "livekit_bridge"),
+    "livekit": ("livekit",),
     "vapi": ("vapi",),
     "retell": ("retell",),
     "bland": ("bland",),

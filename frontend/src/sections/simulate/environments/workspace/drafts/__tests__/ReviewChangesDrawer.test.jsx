@@ -115,6 +115,28 @@ describe("ReviewChangesDrawer", () => {
     });
   });
 
+  it("opens an actors file change on the Actors tab, with no chevron when there's nothing to show", async () => {
+    const onOpenTab = vi.fn();
+    setFlow([
+      change({
+        id: "file:actors",
+        kind: "file",
+        key: "actors.json",
+        patch: [],
+        summary: "Change actors",
+      }),
+    ]);
+    renderDrawer({
+      env: { id: "env-1", versioning: { enabled: true }, actorsTab: "list" },
+      onOpenTab,
+    });
+    expect(
+      screen.queryByRole("button", { name: "Show the change" }),
+    ).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(onOpenTab).toHaveBeenCalledWith("actors", undefined);
+  });
+
   it("sends each decision with the revisions the person saw", async () => {
     const user = userEvent.setup();
     setFlow([change()]);
@@ -432,5 +454,26 @@ describe("ReviewChangesDrawer", () => {
       "true",
     );
     expect(screen.getByRole("button", { name: "Discard all" })).toBeDisabled();
+  });
+
+  it("shows validation warnings for kept_as_written and dropped scenarios before saving", () => {
+    setFlow([change({ decision: "accepted" })], {
+      canSaveValidated: true,
+      validationState: "ready",
+      droppedScenarios: ["refund_dup"],
+      keptAsWrittenScenarios: [
+        {
+          key: "cancel_late",
+          warning: "policy_conflict",
+          warningText:
+            "Kept as written: a model judged its expected outcome may contradict a cited rule.",
+        },
+      ],
+    });
+    renderDrawer();
+
+    const alert = screen.getByTestId("validation-warnings");
+    expect(alert).toHaveTextContent("Dropped during validation: refund_dup");
+    expect(alert).toHaveTextContent("cancel_late: Kept as written");
   });
 });

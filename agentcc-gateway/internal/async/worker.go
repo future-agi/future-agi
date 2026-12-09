@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"strconv"
 	"time"
@@ -159,7 +160,16 @@ func (w *Worker) processJob(jobID string) {
 	})
 
 	if err != nil {
-		slog.Debug("async job failed", "job_id", jobID, "error", err)
+		// Upstream error text stays out of this line; the engine's
+		// provider-failure line records it with secrets removed.
+		var apiErr *models.APIError
+		if errors.As(err, &apiErr) {
+			slog.Debug("async job failed", "job_id", jobID,
+				"code", apiErr.Code, "status", apiErr.Status)
+		} else {
+			slog.Debug("async job failed", "job_id", jobID,
+				"error", models.RedactSecrets(err.Error()))
+		}
 	} else {
 		slog.Debug("async job completed", "job_id", jobID)
 	}
