@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cloneElement } from "react";
-import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 import { CHART_GUIDE } from "../analytics/chartGuide";
 
 const useRunAnalytics = vi.fn();
@@ -293,6 +299,8 @@ describe("RunAnalytics", () => {
       isPending: false,
       isError: false,
     });
+    // jsdom has no layout: Show scrolls to the section it opens.
+    Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -730,7 +738,7 @@ describe("RunAnalytics", () => {
     });
   });
 
-  it("hides only the reliability section behind the details toggle", () => {
+  it("hides only the reliability section behind the details toggle", async () => {
     render(<RunAnalytics executionId="execution-1" />);
     const reliability = () =>
       screen.queryByRole("region", { name: "Reliability across trials" });
@@ -753,14 +761,24 @@ describe("RunAnalytics", () => {
       screen.getByRole("button", { name: "Show detailed analytics" }),
     );
     expect(reliability()).toBeInTheDocument();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
     expect(
       screen.getByRole("heading", { name: "Reliability" }),
     ).toBeInTheDocument();
     expectAlwaysShown();
+    // The section closes itself from where the reader is, and the top button follows.
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(
+      await screen.findByRole("button", { name: "Show detailed analytics" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(reliability()).not.toBeInTheDocument());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show detailed analytics" }),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Hide detailed analytics" }),
     );
-    expect(reliability()).not.toBeInTheDocument();
+    await waitFor(() => expect(reliability()).not.toBeInTheDocument());
     expectAlwaysShown();
   });
 
