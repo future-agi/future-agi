@@ -8,6 +8,7 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.db import DatabaseError
 
 from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.targets import relay_group
@@ -63,6 +64,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                     user_id=str(self.user.id) if self.user else None,
                 )
                 await self.close(code=4002)
+                return
+            if await refuse_marked_socket(self):
                 return
 
             # The per-user group lets membership changes close this socket.
@@ -506,4 +509,5 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         if org_id is None:
             return None
         self.organization_id = str(org_id)
+        await mark_socket(self.scope, self.user, org_id)
         return relay_group(org_id)

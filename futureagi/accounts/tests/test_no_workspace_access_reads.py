@@ -1,11 +1,13 @@
-"""Reads by an organization member who holds no workspace seat.
+"""Reads by an organization member who has no workspace seat.
 
 Authentication resolves no workspace for a member below organization Admin
 with no seat in the organization and marks the request with
-``no_workspace_access``. Such a request reads no workspace rows, through the
-shared viewset mixin or through the request-bound workspace filters, and the
-workspace list answers with an empty list. Organization Admins and Owners with
-no workspace keep reading every workspace, and reads without a request (tasks)
+``no_workspace_access``. Such a request is refused with that code on every
+route off the allowlist in accounts.no_workspace_access, and the workspace
+list answers with an empty list. A marked request on an allowlisted route
+still reads no workspace rows, through the shared viewset mixin or through the
+request-bound workspace filters. Organization Admins and Owners with no
+workspace keep reading every workspace, and reads without a request (tasks)
 are unchanged.
 """
 
@@ -139,7 +141,8 @@ def _workspace(organization, creator, label):
 @pytest.fixture
 def scope(organization, user, workspace):
     """Two workspaces of one organization with a prompt template, a prompt
-    folder and a persona in each, and an organization Admin and Owner."""
+    folder and a persona in each, prompt templates in the default workspace
+    and with no workspace, and an organization Admin and Owner."""
     workspace_a = _workspace(organization, user, "A")
     workspace_b = _workspace(organization, user, "B")
     rows = SimpleNamespace(
@@ -178,13 +181,29 @@ def scope(organization, user, workspace):
         setattr(rows, f"folder_{label}", str(folder.id))
         setattr(rows, f"persona_{label}", str(persona.id))
         setattr(rows, f"base_template_{label}", str(base_template.id))
+    # Prompt templates in the default workspace and with no workspace: a read
+    # that falls back to the default workspace would show them.
+    for label, target in (("default", workspace), ("unassigned", None)):
+        clear_workspace_context()
+        template = PromptTemplate.no_workspace_objects.create(
+            name=f"Synthetic template {label} {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=target,
+            created_by=user,
+        )
+        setattr(rows, f"template_{label}", str(template.id))
     clear_workspace_context()
     yield rows
     clear_workspace_context()
 
 
-def _signed_in_request(user, organization, path="/", query=None):
-    """A GET as authentication leaves it: organization header, no workspace."""
+def _signed_in_request(user, organization, query=None):
+    """A GET as authentication leaves it: organization header, no workspace.
+
+    It goes to the workspace list, a route a member with no seat still
+    reaches, so a marked request gets through and the layers below it are
+    what the test reads."""
+    path = "/accounts/workspace/list/"
     clear_workspace_context()
     request = Request(
         APIRequestFactory().get(
@@ -334,16 +353,14 @@ def test_admin_without_any_workspace_is_not_marked():
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_signed_in_seatless_caller_reads_no_templates_or_folders(scope, level, role):
+def test_seatless_caller_is_refused_templates_and_folders(scope, level, role):
     client = _signed_in_client(_org_user(scope.org, level, role), scope.org)
 
-    templates = client.get("/model-hub/prompt-templates/")
-    folders = client.get("/model-hub/prompt-folders/")
-
-    assert templates.status_code == status.HTTP_200_OK, templates.content
-    assert templates.json()["results"] == []
-    assert folders.status_code == status.HTTP_200_OK, folders.content
-    assert folders.json()["result"] == []
+    for path in ("/model-hub/prompt-templates/", "/model-hub/prompt-folders/"):
+        response = client.get(path)
+        clear_workspace_context()
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert response.json()["code"] == "no_workspace_access", path
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
@@ -398,12 +415,7 @@ def test_request_bound_filters_read_nothing_for_a_seatless_caller(scope, target)
 def test_seatless_caller_lists_no_prompts_with_send_all(scope, level, role):
     seatless = _org_user(scope.org, level, role)
     view = PromptExecutionViewSet()
-    view.request = _signed_in_request(
-        seatless,
-        scope.org,
-        "/model-hub/prompt-executions/",
-        {"send_all": "true"},
-    )
+    view.request = _signed_in_request(seatless, scope.org, {"send_all": "true"})
     view.format_kwarg = None
     view.kwargs = {}
 

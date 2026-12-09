@@ -1,0 +1,99 @@
+"""The routes a member with no workspace seat may still reach.
+
+Authentication marks a request by a member below organization Admin who has
+no seat in a workspace of the organization (``no_workspace_access``, see
+tfc.utils.base_viewset). A marked request reaches only the routes named in
+``NO_WORKSPACE_ALLOWED_URL_NAMES``, matched by resolved URL name; every other
+route answers 403 with the code ``no_workspace_access`` before its view runs.
+A socket of such a member is checked against the same list by the name
+``SOCKET_ROUTE_NAMES`` gives its path. Requests and sockets without the mark
+are never checked.
+"""
+
+from django.urls import Resolver404, resolve
+from rest_framework.exceptions import PermissionDenied
+
+#: The stable error code of the refusal: the 403 body's ``code`` and the close
+#: reason of a refused socket.
+NO_WORKSPACE_ACCESS_CODE = "no_workspace_access"
+
+NO_WORKSPACE_ACCESS_MESSAGE = "Ask an admin to add you to a workspace."
+
+#: Every route a marked request may reach, by resolved URL name (namespace
+#: included). Only exact names match: no prefix and no pattern.
+NO_WORKSPACE_ALLOWED_URL_NAMES = frozenset(
+    {
+        # The workspace switcher's list: 200 with an empty list.
+        "workspace_list",
+        # The start-up user fetch: 200 with no workspace named.
+        "user-info",
+        # The organization list and the organization switch.
+        "organization_selection",
+        "switch_organization",
+        # Accepting an invite (the link check and the join).
+        "accept_invitation_email",
+        # The first-sign-in profile step an accepted invite leads to.
+        "user-onboarding",
+        # The caller's own profile, read and update.
+        "get-user-profile-details",
+        "update-user-full-name",
+        # Signing out.
+        "user-logout",
+        # Health checks.
+        "health-check",
+        "health-auth",
+        # The deployment features the dashboard shell reads on every page.
+        "capabilities",
+    }
+)
+
+#: Socket routes (sockets/routing.py) carry no Django URL name, so each socket
+#: path is named here and checked against the same allowlist. None of these
+#: names is on it.
+SOCKET_ROUTE_NAMES = {
+    "/ws/connect/": "socket-connect",
+    "/ws/graphs/": "socket-graphs",
+    "/ws/prompt-stream/": "socket-prompt-stream",
+    "/ws/simulation-updates/": "socket-simulation-updates",
+    "/ws/falcon-ai/": "socket-falcon-ai",
+}
+
+
+def request_url_name(request):
+    """The resolved URL name of ``request``, namespace included, or None.
+
+    Uses the resolver match Django attached to the request, and otherwise
+    resolves its path. A path that resolves to nothing, or to a pattern with
+    no name, has no name.
+    """
+    match = getattr(request, "resolver_match", None)
+    if match is None:
+        path = getattr(request, "path_info", None) or getattr(request, "path", "")
+        try:
+            match = resolve(path)
+        except Resolver404:
+            return None
+    if not getattr(match, "url_name", None):
+        return None
+    return match.view_name
+
+
+def refuse_without_workspace(request):
+    """Raise the ``no_workspace_access`` 403 unless the route of ``request`` is
+    on ``NO_WORKSPACE_ALLOWED_URL_NAMES``. Called for marked requests only."""
+    if request_url_name(request) not in NO_WORKSPACE_ALLOWED_URL_NAMES:
+        raise PermissionDenied(
+            NO_WORKSPACE_ACCESS_MESSAGE, code=NO_WORKSPACE_ACCESS_CODE
+        )
+
+
+def socket_route_name(scope):
+    """The name ``SOCKET_ROUTE_NAMES`` gives the path of socket ``scope``, or
+    None for any other path."""
+    remainder = scope.get("path", "").removeprefix(scope.get("root_path", ""))
+    return SOCKET_ROUTE_NAMES.get("/" + remainder.lstrip("/"))
+
+
+def socket_allowed_without_workspace(scope):
+    """Whether a marked socket ``scope`` is on an allowlisted route."""
+    return socket_route_name(scope) in NO_WORKSPACE_ALLOWED_URL_NAMES

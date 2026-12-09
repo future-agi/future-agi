@@ -1,0 +1,723 @@
+"""A marked request reaches only the allowlisted routes.
+
+Authentication marks a request by a member below organization Admin who has
+no seat in a workspace of the organization. On every route whose resolved URL
+name is not in ``NO_WORKSPACE_ALLOWED_URL_NAMES`` that request answers 403
+with the code ``no_workspace_access`` before its view runs, whatever its
+method; the allowlisted routes answer as before. Admins, Owners and seated
+members are never marked, and code without a request, as in tasks, never
+authenticates. All data here is synthetic.
+"""
+
+import base64
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from django.urls import (
+    NoReverseMatch,
+    ResolverMatch,
+    URLPattern,
+    URLResolver,
+    get_resolver,
+    reverse,
+)
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
+from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.request import Request
+from rest_framework.test import APIClient, APIRequestFactory
+
+from accounts.authentication import APIKeyAuthentication
+from accounts.models import OrgApiKey
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import (
+    NO_WORKSPACE_ACCESS_CODE,
+    NO_WORKSPACE_ALLOWED_URL_NAMES,
+)
+from accounts.views.organization_selection import SwitchOrganizationView
+from agent_playground.models.graph import Graph
+from model_hub.models.ai_model import AIModel
+from model_hub.models.choices import OwnerChoices
+from model_hub.models.develop_dataset import Dataset
+from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.run_prompt import PromptTemplate
+from simulate.models.scenarios import Scenarios
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    no_workspace_access_bound,
+    set_workspace_context,
+)
+from tracer.models.project import Project
+
+pytestmark = pytest.mark.django_db
+
+PASSWORD = "testpassword123"
+
+SEATLESS = [
+    pytest.param(Level.MEMBER, OrganizationRoles.MEMBER, id="member"),
+    pytest.param(Level.VIEWER, OrganizationRoles.MEMBER_VIEW_ONLY, id="viewer"),
+    # The older stored organization row ("workspace_admin", 8), which reads
+    # as Member: below organization Admin.
+    pytest.param(Level.ADMIN, OrganizationRoles.WORKSPACE_ADMIN, id="sub_admin"),
+]
+
+#: The methods tried on a route whose view does not list its own.
+EVERY_METHOD = ("get", "post", "put", "patch", "delete", "head", "options")
+
+
+def _named_routes():
+    """Every named route of the root URL resolver, simulate, tracer, sdk and
+    the skills hub included, by view name (namespace included), with the
+    resolver match Django attaches to a request for it."""
+    routes = {}
+
+    def walk(patterns, namespaces, app_names):
+        for entry in patterns:
+            if isinstance(entry, URLResolver):
+                walk(
+                    entry.url_patterns,
+                    (namespaces + [entry.namespace]) if entry.namespace else namespaces,
+                    (app_names + [entry.app_name]) if entry.app_name else app_names,
+                )
+            elif isinstance(entry, URLPattern) and entry.name:
+                match = ResolverMatch(
+                    entry.callback,
+                    (),
+                    {},
+                    url_name=entry.name,
+                    app_names=app_names,
+                    namespaces=namespaces,
+                )
+                routes.setdefault(match.view_name, []).append(match)
+
+    walk(get_resolver().url_patterns, [], [])
+    return routes
+
+
+ROUTES = _named_routes()
+
+
+def _route_methods(match):
+    """The HTTP methods the view of ``match`` answers, lowercase: a viewset's
+    mapped actions, a view class's handlers, else every method."""
+    callback = match.func
+    actions = getattr(callback, "actions", None)
+    if isinstance(actions, dict) and actions:
+        return sorted(actions)
+    view_class = getattr(callback, "cls", None) or getattr(callback, "view_class", None)
+    if view_class is not None:
+        methods = [
+            method
+            for method in getattr(view_class, "http_method_names", EVERY_METHOD)
+            if hasattr(view_class, method)
+        ]
+        if methods:
+            return methods
+    return list(EVERY_METHOD)
+
+
+def _route_path(view_name):
+    """The path of a route that takes no arguments, else ``/``; the resolver
+    match, not the path, names the route."""
+    try:
+        return reverse(view_name)
+    except NoReverseMatch:
+        return "/"
+
+
+@pytest.fixture(autouse=True)
+def _ungated(monkeypatch):
+    # Licence gates are not what these tests check.
+    monkeypatch.setattr("tfc.ee_gating.check_ee_feature", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _clean_context():
+    clear_workspace_context()
+    yield
+    clear_workspace_context()
+
+
+def _marker(label):
+    return f"Synthetic {label} {uuid.uuid4().hex[:12]}"
+
+
+def _org_user(organization, level, role, workspaces=()):
+    """Synthetic organization user with seats in ``workspaces`` only."""
+    user = User.objects.create_user(
+        email=f"deny-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password=PASSWORD,
+        name="Synthetic Deny User",
+        organization=organization,
+        organization_role=role,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=user,
+        organization=organization,
+        defaults={"role": role, "level": level, "is_active": True},
+    )
+    for workspace in workspaces:
+        WorkspaceMembership.no_workspace_objects.update_or_create(
+            user=user,
+            workspace=workspace,
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "level": Level.WORKSPACE_MEMBER,
+                "organization_membership": membership,
+                "is_active": True,
+            },
+        )
+    return user
+
+
+@pytest.fixture
+def team(organization, user):
+    """A second, non-default workspace of the organization."""
+    workspace = Workspace.no_workspace_objects.create(
+        name=f"Synthetic team {uuid.uuid4().hex[:8]}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    clear_workspace_context()
+    return workspace
+
+
+@pytest.fixture
+def seatless(organization):
+    return _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+
+
+@pytest.fixture
+def seeded(organization, user, workspace):
+    """One row of each resource the refused routes read, in the
+    organization's default workspace and with no workspace: tracer projects,
+    datasets, prompt templates, eval templates and agent playground graphs.
+    ``names`` and ``ids`` list what none of the refusals may show."""
+    clear_workspace_context()
+    rows = SimpleNamespace(names=[], ids=[], default=SimpleNamespace())
+    for label, target in (("default", workspace), ("unassigned", None)):
+        created = {
+            "project": Project.no_workspace_objects.create(
+                name=_marker(f"project {label}"),
+                organization=organization,
+                workspace=target,
+                model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+                trace_type="observe",
+            ),
+            "dataset": Dataset.no_workspace_objects.create(
+                name=_marker(f"dataset {label}"),
+                organization=organization,
+                workspace=target,
+                user=user,
+            ),
+            "template": PromptTemplate.no_workspace_objects.create(
+                name=_marker(f"template {label}"),
+                organization=organization,
+                workspace=target,
+                created_by=user,
+            ),
+            "eval_template": EvalTemplate.no_workspace_objects.create(
+                name=f"synthetic-{label}-{uuid.uuid4().hex[:12]}",
+                organization=organization,
+                workspace=target,
+                owner=OwnerChoices.USER.value,
+            ),
+            "graph": Graph.no_workspace_objects.create(
+                name=_marker(f"graph {label}"),
+                organization=organization,
+                workspace=target,
+                created_by=user,
+            ),
+        }
+        for kind, row in created.items():
+            rows.names.append(row.name)
+            rows.ids.append(str(row.id))
+            if label == "default":
+                setattr(rows.default, kind, row)
+    clear_workspace_context()
+    return rows
+
+
+def _authenticate(
+    user, organization, match=None, path="/", workspace=None, method="get"
+):
+    """Run the real binding for a request, as authentication does. ``match``
+    is the resolver match Django attaches before the view; without one the
+    path is resolved."""
+    clear_workspace_context()
+    headers = {"HTTP_X_ORGANIZATION_ID": str(organization.id)}
+    if workspace is not None:
+        headers["HTTP_X_WORKSPACE_ID"] = str(workspace.id)
+    http_request = APIRequestFactory().generic(method.upper(), path, **headers)
+    if match is not None:
+        http_request.resolver_match = match
+    request = Request(http_request)
+    APIKeyAuthentication()._set_workspace_context(request, user)
+    return request
+
+
+def _refusal_code(user, organization, match, path, method):
+    """The code of the refusal authentication raises, or None."""
+    try:
+        _authenticate(user, organization, match, path=path, method=method)
+    except PermissionDenied as refused:
+        return refused.get_codes()
+    return None
+
+
+def _signed_in_client(user, organization, workspace=None):
+    """Sign in through /accounts/token/ and send the organization, and the
+    workspace when one is given."""
+    clear_workspace_context()
+    client = APIClient()
+    login = client.post(
+        "/accounts/token/",
+        {"email": user.email, "password": PASSWORD},
+        format="json",
+    )
+    assert login.status_code == status.HTTP_200_OK, login.data
+    headers = {
+        "HTTP_AUTHORIZATION": f"Bearer {login.data['access']}",
+        "HTTP_X_ORGANIZATION_ID": str(organization.id),
+    }
+    if workspace is not None:
+        headers["HTTP_X_WORKSPACE_ID"] = str(workspace.id)
+    client.credentials(**headers)
+    return client
+
+
+def _call(client, method, path, data=None, **extra):
+    """Call through the real authentication. The context it binds is cleared
+    afterwards, as the request-end middleware does."""
+    try:
+        return getattr(client, method)(path, data or {}, format="json", **extra)
+    finally:
+        clear_workspace_context()
+
+
+def _get(client, path, data=None, **extra):
+    try:
+        return client.get(path, data or {}, **extra)
+    finally:
+        clear_workspace_context()
+
+
+def _refused(response, *markers):
+    """Whether ``response`` is the ``no_workspace_access`` 403 and names none
+    of ``markers``."""
+    return (
+        response.status_code == status.HTTP_403_FORBIDDEN
+        and response.json().get("code") == NO_WORKSPACE_ACCESS_CODE
+        and not any(str(marker) in response.content.decode() for marker in markers)
+    )
+
+
+def _result(response):
+    body = response.json()
+    return body.get("result", body)
+
+
+# --- the deny check over every named route and method -----------------------
+
+
+def test_the_resolver_walk_reaches_every_included_app():
+    # One known route of each: simulate (namespaced), tracer, sdk, the skills
+    # hub, model hub and the agent playground.
+    for name in (
+        "simulate:persona-list",
+        "resolve-shared-link",
+        "standalone-eval",
+        "skills-list",
+        "eval-template-usage",
+        "graph-list",
+    ):
+        assert name in ROUTES, name
+
+
+def test_every_allowlisted_name_names_exactly_one_route():
+    for name in NO_WORKSPACE_ALLOWED_URL_NAMES:
+        assert len(ROUTES.get(name, [])) == 1, name
+
+
+@pytest.mark.parametrize("view_name", sorted(ROUTES))
+def test_a_marked_request_reaches_only_allowlisted_routes(
+    organization, seatless, view_name
+):
+    path = _route_path(view_name)
+    allowed = view_name in NO_WORKSPACE_ALLOWED_URL_NAMES
+
+    for match in ROUTES[view_name]:
+        for method in _route_methods(match):
+            code = _refusal_code(seatless, organization, match, path, method)
+            if allowed:
+                # Reached as before; a write still takes the write check.
+                assert code != NO_WORKSPACE_ACCESS_CODE, method
+            else:
+                assert code == NO_WORKSPACE_ACCESS_CODE, method
+                # Refused before the scope is bound: nothing marks the
+                # context either.
+                assert not no_workspace_access_bound(), method
+
+
+def test_an_allowlisted_read_binds_the_mark(organization, seatless):
+    request = _authenticate(seatless, organization, path="/accounts/user-info/")
+
+    assert request.no_workspace_access is True
+    assert request.workspace is None
+    assert no_workspace_access_bound()
+
+
+def test_a_marked_request_to_a_path_with_no_route_is_refused(organization, seatless):
+    for method in EVERY_METHOD:
+        code = _refusal_code(seatless, organization, None, "/no-such-route/", method)
+        assert code == NO_WORKSPACE_ACCESS_CODE, method
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/tracer/project/", "/agent-playground/graphs/", "/simulate/scenarios/"],
+)
+def test_admin_owner_and_seated_members_are_never_marked(
+    organization, user, team, path
+):
+    admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+    seated = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER, (team,))
+
+    for caller, workspace in ((admin, None), (user, None), (seated, team)):
+        request = _authenticate(caller, organization, path=path, workspace=workspace)
+        assert request.no_workspace_access is False, caller.email
+
+
+# --- the wiring through real sign-in ----------------------------------------
+
+
+@pytest.mark.parametrize("level, role", SEATLESS)
+def test_signed_in_seatless_caller_is_refused_and_shown_nothing(
+    organization, seeded, level, role
+):
+    client = _signed_in_client(_org_user(organization, level, role), organization)
+    default = seeded.default
+
+    reads = (
+        "/tracer/project/",
+        "/tracer/project/list_project_ids/",
+        f"/tracer/project/{default.project.id}/",
+        "/model-hub/develops/get-datasets/",
+        "/model-hub/develops/get-datasets-names/",
+        f"/model-hub/develops/{default.dataset.id}/get-dataset-table/",
+        "/model-hub/prompt-templates/",
+        f"/model-hub/prompt-templates/{default.template.id}/",
+        "/agent-playground/graphs/",
+        f"/agent-playground/graphs/{default.graph.id}/",
+        "/simulate/run-tests/",
+        "/accounts/2fa/status/",
+    )
+    for path in reads:
+        response = _get(client, path)
+        assert _refused(response, *seeded.names, *seeded.ids), (path, response.content)
+
+    # The eval template list, names and charts read with POST.
+    posts = (
+        ("/model-hub/eval-templates/list/", {}),
+        ("/model-hub/eval-templates/list-charts/", {"template_ids": []}),
+        ("/model-hub/get-eval-template-names", {}),
+    )
+    for path, body in posts:
+        response = _call(client, "post", path, body)
+        assert _refused(response, *seeded.names, *seeded.ids), (path, response.content)
+
+
+def test_the_owner_reads_the_seeded_rows(organization, user, seeded):
+    """The positive control: the rows the refusals keep back are there."""
+    client = _signed_in_client(user, organization)
+
+    projects = _get(client, "/tracer/project/")
+    datasets = _get(client, "/model-hub/develops/get-datasets/")
+
+    assert projects.status_code == status.HTTP_200_OK, projects.content
+    assert seeded.default.project.name in projects.content.decode()
+    assert datasets.status_code == status.HTTP_200_OK, datasets.content
+    assert seeded.default.dataset.name in datasets.content.decode()
+
+
+def test_breaker_routes_are_refused_to_a_signed_in_seatless_caller(
+    organization, seatless, seeded
+):
+    client = _signed_in_client(seatless, organization)
+    graph = seeded.default.graph.id
+    version, node, execution = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    template = seeded.default.eval_template.id
+
+    paths = {
+        # Agent playground graphs, nodes, executions and dataset rows.
+        "graphs": "/agent-playground/graphs/",
+        "graph": f"/agent-playground/graphs/{graph}/",
+        "versions": f"/agent-playground/graphs/{graph}/versions/",
+        "node": f"/agent-playground/graphs/{graph}/versions/{version}/nodes/{node}/",
+        "executions": f"/agent-playground/graphs/{graph}/executions/",
+        "execution": f"/agent-playground/graphs/{graph}/executions/{execution}/",
+        "node_execution": f"/agent-playground/executions/{execution}/nodes/{node}/",
+        "dataset_rows": f"/agent-playground/graphs/{graph}/dataset/",
+        # Annotation tasks.
+        "annotation_tasks": "/model-hub/annotation-tasks/",
+        "annotation_task": f"/model-hub/annotation-tasks/{uuid.uuid4()}/",
+        # Eval template usage.
+        "eval_template_usage": f"/model-hub/eval-templates/{template}/usage/",
+    }
+    for name, path in paths.items():
+        response = _get(client, path)
+        assert _refused(response, *seeded.names, *seeded.ids), (name, response.content)
+
+
+def test_a_seated_member_still_reaches_the_breaker_routes(organization, team):
+    seated = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER, (team,))
+    client = _signed_in_client(seated, organization, team)
+    # Whatever each view answers, it is its own answer, not the refusal.
+    client.raise_request_exception = False
+
+    for path in (
+        "/agent-playground/graphs/",
+        "/model-hub/annotation-tasks/",
+        f"/model-hub/eval-templates/{uuid.uuid4()}/usage/",
+    ):
+        response = _get(client, path)
+        assert not _refused(response), (path, response.content)
+
+
+def test_a_seatless_members_api_key_is_refused_data_routes(organization, seatless):
+    key = OrgApiKey.objects.create(
+        name="Synthetic seatless key",
+        organization=organization,
+        type="user",
+        user=seatless,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+
+    refused = _get(client, "/tracer/project/")
+    written = _call(client, "post", "/model-hub/eval-templates/list/", {})
+    listed = _get(client, "/accounts/workspace/list/")
+
+    assert _refused(refused), refused.content
+    assert _refused(written), written.content
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    assert listed.json()["results"] == []
+
+
+def test_a_seatless_members_key_over_basic_auth_is_refused(organization, seatless):
+    key = OrgApiKey.objects.create(
+        name="Synthetic seatless basic key",
+        organization=organization,
+        type="user",
+        user=seatless,
+    )
+    pair = base64.b64encode(f"{key.api_key}:{key.secret_key}".encode()).decode()
+
+    response = _get(
+        APIClient(), "/api/public/traces", HTTP_AUTHORIZATION=f"Basic {pair}"
+    )
+
+    assert _refused(response), response.content
+
+
+def test_writes_off_the_allowlist_are_refused_at_the_mark(organization, seatless):
+    client = _signed_in_client(seatless, organization)
+
+    for method in ("post", "put", "patch", "delete"):
+        response = _call(client, method, "/simulate/run-tests/create/", {})
+        assert _refused(response), (method, response.content)
+
+
+# --- the allowlisted routes answer as before --------------------------------
+
+
+@pytest.mark.parametrize("level, role", SEATLESS)
+def test_allowlisted_routes_answer_a_seatless_caller(organization, level, role):
+    seatless = _org_user(organization, level, role)
+    client = _signed_in_client(seatless, organization)
+    client.raise_request_exception = False
+
+    workspaces = _get(client, "/accounts/workspace/list/")
+    user_info = _get(client, "/accounts/user-info/")
+    organizations = _get(client, "/accounts/organizations/")
+    profile = _get(client, "/accounts/get-user-profile-details/")
+    onboarding = _get(client, "/accounts/onboarding/")
+    health = _get(client, "/health/")
+    capabilities = _get(client, "/api/capabilities/")
+
+    assert workspaces.status_code == status.HTTP_200_OK, workspaces.content
+    assert workspaces.json()["results"] == []
+    assert user_info.status_code == status.HTTP_200_OK, user_info.content
+    assert user_info.json()["default_workspace_id"] is None
+    assert organizations.status_code == status.HTTP_200_OK, organizations.content
+    assert profile.status_code == status.HTTP_200_OK, profile.content
+    assert profile.json()["email"] == seatless.email
+    assert onboarding.status_code == status.HTTP_200_OK, onboarding.content
+    assert health.status_code == status.HTTP_200_OK, health.content
+    assert not _refused(capabilities), capabilities.content
+
+
+def test_the_own_profile_update_answers_a_seatless_caller(organization, seatless):
+    client = _signed_in_client(seatless, organization)
+
+    renamed = _call(
+        client,
+        "post",
+        "/accounts/update-user-full-name/",
+        {"name": "Synthetic Renamed"},
+    )
+
+    assert renamed.status_code == status.HTTP_200_OK, renamed.content
+    assert User.objects.get(pk=seatless.pk).name == "Synthetic Renamed"
+
+
+def test_invite_accept_reaches_its_view_for_a_seatless_caller(organization, seatless):
+    client = _signed_in_client(seatless, organization)
+    uidb64 = urlsafe_base64_encode(force_bytes(uuid.uuid4()))
+
+    response = _get(client, f"/accounts/accept-invitation/{uidb64}/synthetic/")
+
+    # The view's own answer for a link that names no account.
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+
+
+# --- the organization switch --------------------------------------------------
+
+
+def _switch(client, organization):
+    return _call(
+        client,
+        "post",
+        "/accounts/organizations/switch/",
+        {"organization_id": str(organization.id)},
+    )
+
+
+def _workspace_selection(user):
+    config = User.objects.get(pk=user.pk).config or {}
+    return config.get("currentWorkspaceId"), config.get("orgWorkspaceMap")
+
+
+@pytest.mark.parametrize("level, role", SEATLESS)
+def test_a_seatless_switch_names_no_default_workspace_and_seats_nobody(
+    organization, user, workspace, level, role
+):
+    # ``user`` (the Owner) brings the organization's default workspace.
+    seatless = _org_user(organization, level, role)
+    client = _signed_in_client(seatless, organization)
+    seats = WorkspaceMembership.no_workspace_objects.count()
+    selection = _workspace_selection(seatless)
+
+    switched = _switch(client, organization)
+    after = _get(client, "/tracer/project/")
+
+    assert switched.status_code == status.HTTP_200_OK, switched.content
+    result = _result(switched)
+    assert "workspace" not in result
+    assert result["workspace_role"] is None
+    assert str(workspace.id) not in switched.content.decode()
+    assert WorkspaceMembership.no_workspace_objects.count() == seats
+    assert _workspace_selection(seatless) == selection
+    # The caller stays marked: the next data read is still refused.
+    assert _refused(after), after.content
+
+
+@pytest.mark.parametrize("level, role", SEATLESS)
+def test_a_seatless_switch_into_an_organization_with_no_workspace_creates_nothing(
+    level, role
+):
+    empty = Organization.objects.create(name=_marker("organization"))
+    seatless = _org_user(empty, level, role)
+    client = _signed_in_client(seatless, empty)
+    seats = WorkspaceMembership.no_workspace_objects.count()
+
+    switched = _switch(client, empty)
+    after = _get(client, "/tracer/project/")
+
+    assert switched.status_code == status.HTTP_200_OK, switched.content
+    assert "workspace" not in _result(switched)
+    assert not Workspace.no_workspace_objects.filter(organization=empty).exists()
+    assert WorkspaceMembership.no_workspace_objects.count() == seats
+    assert _refused(after), after.content
+
+
+def test_an_admin_switch_into_an_organization_with_no_workspace_bootstraps_it():
+    empty = Organization.objects.create(name=_marker("organization"))
+    admin = _org_user(empty, Level.ADMIN, OrganizationRoles.ADMIN)
+
+    workspace = SwitchOrganizationView()._resolve_workspace_for_org(admin, empty)
+
+    assert workspace is not None
+    assert workspace.organization_id == empty.id
+    assert workspace.is_default
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=admin, workspace=workspace, is_active=True
+    ).exists()
+
+
+def test_an_admin_switch_names_the_default_workspace(organization, user, workspace):
+    admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+    client = _signed_in_client(admin, organization)
+
+    switched = _switch(client, organization)
+
+    assert switched.status_code == status.HTTP_200_OK, switched.content
+    assert _result(switched)["workspace"]["id"] == str(workspace.id)
+
+
+# --- Admin, Owner and seated members are unchanged --------------------------
+
+
+SAMPLE_ROUTES = (
+    "/tracer/project/",
+    "/model-hub/develops/get-datasets/",
+    "/simulate/scenarios/",
+)
+
+
+@pytest.mark.parametrize("caller", ["admin", "owner", "seated"])
+def test_admin_owner_and_seated_members_read_as_before(
+    organization, user, team, caller
+):
+    if caller == "admin":
+        admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+        client = _signed_in_client(admin, organization)
+    elif caller == "owner":
+        client = _signed_in_client(user, organization)
+    else:
+        seated = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER, (team,))
+        client = _signed_in_client(seated, organization, team)
+
+    for path in SAMPLE_ROUTES:
+        response = _get(client, path)
+        assert response.status_code == status.HTTP_200_OK, (path, response.content)
+
+
+# --- code without a request -------------------------------------------------
+
+
+def test_a_task_binding_reads_as_before(organization, team):
+    """A Temporal activity binds the organization and no workspace
+    (tracer/utils/eval.py); no authentication runs, so nothing is marked or
+    refused, and the managers read every workspace of the organization."""
+    scenario = Scenarios.no_workspace_objects.create(
+        name=f"Synthetic task scenario {uuid.uuid4().hex[:8]}",
+        source="synthetic",
+        organization=organization,
+        workspace=team,
+    )
+    clear_workspace_context()
+
+    set_workspace_context(workspace=None, organization=organization)
+
+    assert not no_workspace_access_bound()
+    assert Scenarios.objects.filter(id=scenario.id).exists()

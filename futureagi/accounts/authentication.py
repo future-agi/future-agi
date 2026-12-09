@@ -42,6 +42,7 @@ from accounts.models.auth_token import (
 )
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import refuse_without_workspace
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.services.client_usage import record_client_seen
@@ -566,6 +567,13 @@ class APIKeyAuthentication(BaseAuthentication):
         # Check workspace access permissions
         if workspace and not self._user_has_workspace_access(user, workspace):
             raise PermissionDenied("Access denied to this workspace")
+
+        # A marked request reaches only the routes on the allowlist in
+        # accounts.no_workspace_access, by any method; on any other route it
+        # answers 403 with the code ``no_workspace_access`` here, before its
+        # view runs. Writes on an allowlisted route take the write check below.
+        if no_workspace_access:
+            refuse_without_workspace(request)
 
         if _is_workspace_write(request):
             if workspace is None:

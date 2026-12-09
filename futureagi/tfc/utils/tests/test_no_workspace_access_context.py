@@ -112,12 +112,13 @@ def _visible(scenario):
 
 
 def _authenticate(user, organization, workspace=None):
-    """Run the real binding for a GET, as authentication does."""
+    """Run the real binding for a GET, as authentication does, on the
+    workspace list: a route a member with no seat still reaches."""
     clear_workspace_context()
     headers = {"HTTP_X_ORGANIZATION_ID": str(organization.id)}
     if workspace is not None:
         headers["HTTP_X_WORKSPACE_ID"] = str(workspace.id)
-    request = Request(APIRequestFactory().get("/", **headers))
+    request = Request(APIRequestFactory().get("/accounts/workspace/list/", **headers))
     APIKeyAuthentication()._set_workspace_context(request, user)
     return request
 

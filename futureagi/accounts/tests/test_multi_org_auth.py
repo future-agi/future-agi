@@ -657,11 +657,16 @@ class TestGetUserDefaultWorkspace:
     def test_member_of_invited_org_does_not_bootstrap_it(
         self, auth_instance, auth_user, org_invited
     ):
-        request = _make_request(headers={"X-Organization-Id": str(org_invited.id)})
+        # The workspace list is a route a member with no seat still reaches.
+        request = _make_request(
+            headers={"X-Organization-Id": str(org_invited.id)},
+            path="/accounts/workspace/list/",
+        )
         auth_instance._set_workspace_context(request, auth_user)
 
         assert request.organization == org_invited
         assert request.workspace is None
+        assert request.no_workspace_access is True
         assert not Workspace.objects.filter(organization=org_invited).exists()
         assert not WorkspaceMembership.no_workspace_objects.filter(
             user=auth_user, workspace__organization=org_invited

@@ -19,6 +19,7 @@ from accounts.models import OrgApiKey
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from accounts.tests.test_rbac_regressions import (
     _jwt_client,
     _make_workspace_user,
@@ -136,8 +137,11 @@ def test_a_scoped_viewer_with_no_workspace_cannot_write(organization):
     )
     request = _scoped_write(organization)
 
-    with pytest.raises(ViewerReadOnly):
+    # No seat: refused at the mark, before the Viewer write check.
+    with pytest.raises(PermissionDenied) as raised:
         APIKeyAuthentication()._set_workspace_context(request, user)
+
+    assert raised.value.get_codes() == NO_WORKSPACE_ACCESS_CODE
 
 
 def test_a_scoped_member_with_no_workspace_is_told_to_get_one(organization):
@@ -147,6 +151,7 @@ def test_a_scoped_member_with_no_workspace_is_told_to_get_one(organization):
         APIKeyAuthentication()._set_workspace_context(_scoped_write(organization), user)
 
     assert not isinstance(raised.value, ViewerReadOnly)
+    assert raised.value.get_codes() == NO_WORKSPACE_ACCESS_CODE
     assert "add you to a workspace" in str(raised.value.detail)
 
 

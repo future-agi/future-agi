@@ -1,13 +1,16 @@
 """Route by route reads for an organization member with no workspace seat.
 
-Authentication marks a request by a caller below organization Admin who holds
-no seat in a workspace of the organization, and binds that mark into the
-workspace context as well. Every route here then answers that caller with no
-row of any workspace, or with its own not-found answer, whether it reads
-through the model managers, the request-bound filters or a project scope
-helper. A member seated in a workspace still reads that workspace, an
-organization Admin or Owner with no workspace still reads every workspace, and
-reads with no request, as in tasks, are unchanged. All data here is synthetic.
+Authentication marks a request by a caller below organization Admin who has
+no seat in a workspace of the organization. Every data route here answers that
+caller 403 with the code ``no_workspace_access`` before its view runs; only
+the routes on the allowlist in accounts.no_workspace_access answer, each as
+before. The mark is also bound into the workspace context, and a marked
+request reads no row of any workspace through the model managers, the
+request-bound filters or a project scope helper, which the scope tests below
+check with a marked request on an allowlisted route. A member seated in a
+workspace still reads that workspace, an organization Admin or Owner with no
+workspace still reads every workspace, and reads with no request, as in
+tasks, are unchanged. All data here is synthetic.
 
 Routes whose rows come from ClickHouse are checked at the PostgreSQL project
 scope they hand to ClickHouse: the read itself is replaced by a stand-in that
@@ -28,6 +31,7 @@ from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from model_hub.models.ai_model import AIModel
 from model_hub.models.annotation_queues import AnnotationQueue
 from model_hub.models.choices import (
@@ -219,16 +223,53 @@ def _workspace_rows(organization, owner, label):
     return row
 
 
+def _shared_rows(organization, owner, default):
+    """A tracer project, a dataset and a prompt template in the organization's
+    default workspace and with no workspace, by name: rows a caller reading
+    the default workspace would see."""
+    shared = SimpleNamespace(projects=[], datasets=[], templates=[])
+    for label, workspace in (("default", default), ("unassigned", None)):
+        clear_workspace_context()
+        shared.projects.append(
+            Project.no_workspace_objects.create(
+                name=_marker(f"project {label}"),
+                organization=organization,
+                workspace=workspace,
+                model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+                trace_type="observe",
+            ).name
+        )
+        shared.datasets.append(
+            Dataset.no_workspace_objects.create(
+                name=_marker(f"dataset {label}"),
+                organization=organization,
+                workspace=workspace,
+                user=owner,
+            ).name
+        )
+        shared.templates.append(
+            PromptTemplate.no_workspace_objects.create(
+                name=_marker(f"template {label}"),
+                organization=organization,
+                workspace=workspace,
+                created_by=owner,
+            ).name
+        )
+    return shared
+
+
 @pytest.fixture
 def rows(organization, user, workspace):
     """Two workspaces of one organization with every surface's rows, an
     organization Admin with no seat, and a Member seated in workspace ``a``.
-    ``user`` (the Owner) has a seat in the default workspace only."""
+    ``user`` (the Owner) has a seat in the default workspace only, and
+    ``shared`` names rows in the default workspace and with no workspace."""
     clear_workspace_context()
     scope = SimpleNamespace(org=organization, owner=user, default=workspace)
     scope.admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
     scope.a = _workspace_rows(organization, user, "a")
     scope.b = _workspace_rows(organization, user, "b")
+    scope.shared = _shared_rows(organization, user, workspace)
     scope.seated = _org_user(
         organization, Level.MEMBER, OrganizationRoles.MEMBER, (scope.a.workspace,)
     )
@@ -285,8 +326,13 @@ def _unmarked_get(view, path, user, organization, data=None, **view_kwargs):
         clear_workspace_context()
 
 
-def _signed_in_request(user, organization, workspace=None, path="/"):
-    """A GET as authentication leaves it, with its context bound."""
+def _signed_in_request(user, organization, workspace=None):
+    """A GET as authentication leaves it, with its context bound.
+
+    It goes to the workspace list, a route a member with no seat still
+    reaches, so a marked request gets through and the scope it binds is what
+    the test reads."""
+    path = "/accounts/workspace/list/"
     clear_workspace_context()
     headers = {"HTTP_X_ORGANIZATION_ID": str(organization.id)}
     if workspace is not None:
@@ -319,6 +365,16 @@ def _shows(response, *markers):
 def _shows_none(response, *markers):
     body = _text(response)
     return not any(str(marker) in body for marker in markers)
+
+
+def _refused(response, *markers):
+    """Whether ``response`` is the ``no_workspace_access`` 403 and names none
+    of ``markers``."""
+    return (
+        response.status_code == status.HTTP_403_FORBIDDEN
+        and response.json().get("code") == NO_WORKSPACE_ACCESS_CODE
+        and _shows_none(response, *markers)
+    )
 
 
 def _ids(queryset):
@@ -356,21 +412,17 @@ def test_user_info_still_names_a_seated_members_workspace(rows):
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_seatless_caller_reads_no_tracer_project(rows, level, role):
+def test_seatless_caller_is_refused_tracer_projects(rows, level, role):
     client = _seatless_client(rows, level, role)
-    names = (rows.a.project.name, rows.b.project.name)
+    names = (rows.a.project.name, rows.b.project.name, *rows.shared.projects)
 
     listed = _get(client, "/tracer/project/")
     project_ids = _get(client, "/tracer/project/list_project_ids/")
     detail = _get(client, f"/tracer/project/{rows.a.project.id}/")
 
-    assert listed.status_code == status.HTTP_200_OK, listed.content
-    assert listed.json()["result"]["projects"] == []
-    assert _shows_none(listed, *names)
-    assert project_ids.status_code == status.HTTP_200_OK, project_ids.content
-    assert project_ids.json()["result"]["projects"] == []
-    assert detail.status_code == status.HTTP_404_NOT_FOUND, detail.content
-    assert _shows_none(detail, *names)
+    assert _refused(listed, *names), listed.content
+    assert _refused(project_ids, *names), project_ids.content
+    assert _refused(detail, *names), detail.content
 
 
 def test_a_seated_member_reads_their_workspaces_tracer_projects(rows):
@@ -386,7 +438,7 @@ def test_a_seated_member_reads_their_workspaces_tracer_projects(rows):
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_seatless_caller_gets_no_users_code_example_for_a_project(rows, level, role):
+def test_seatless_caller_is_refused_a_users_code_example(rows, level, role):
     client = _seatless_client(rows, level, role)
 
     response = _get(
@@ -395,8 +447,7 @@ def test_seatless_caller_gets_no_users_code_example_for_a_project(rows, level, r
         {"project_id": str(rows.a.project.id)},
     )
 
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
-    assert _shows_none(response, rows.a.project.name)
+    assert _refused(response, rows.a.project.name), response.content
 
 
 def test_a_seated_member_gets_the_users_code_example(rows):
@@ -478,15 +529,16 @@ TRACES_OF_SESSION = "/tracer/trace/list_traces_of_session/"
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_seatless_caller_lists_traces_of_no_project(rows, monkeypatch, level, role):
+def test_seatless_caller_is_refused_traces(rows, monkeypatch, level, role):
     seen = _record_trace_scope(monkeypatch)
     client = _seatless_client(rows, level, role)
 
     # No project_id: the organization-wide mode of the cross-project pages.
     response = _get(client, TRACES_OF_SESSION)
 
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert seen == [set()]
+    assert _refused(response), response.content
+    # Refused before the view: no read was made.
+    assert seen == []
 
 
 def test_traces_of_session_scope_follows_workspace_and_admin_rules(rows, monkeypatch):
@@ -509,16 +561,18 @@ def test_traces_of_session_scope_follows_workspace_and_admin_rules(rows, monkeyp
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_seatless_caller_lists_and_exports_no_users(rows, monkeypatch, level, role):
+def test_seatless_caller_is_refused_users_list_and_export(
+    rows, monkeypatch, level, role
+):
     seen = _record_user_scope(monkeypatch)
     client = _seatless_client(rows, level, role)
 
     listed = _get(client, "/tracer/users/")
     exported = _get(client, "/tracer/users/", {"export": "true"})
 
-    assert listed.status_code == status.HTTP_200_OK, listed.content
-    assert exported.status_code == status.HTTP_200_OK
-    assert seen == [set(), set()]
+    assert _refused(listed), listed.content
+    assert _refused(exported), exported.content
+    assert seen == []
 
 
 def test_users_scope_follows_workspace_and_admin_rules(rows, monkeypatch):
@@ -690,7 +744,7 @@ def test_observe_dataset_project_lookup_follows_the_mark(rows):
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_seatless_caller_reads_no_annotation_label_or_archived_queue(
+def test_seatless_caller_is_refused_annotation_labels_and_archived_queues(
     rows, level, role
 ):
     client = _seatless_client(rows, level, role)
@@ -698,11 +752,8 @@ def test_seatless_caller_reads_no_annotation_label_or_archived_queue(
     labels = _get(client, "/tracer/get-annotation-labels/")
     queues = _get(client, "/model-hub/annotation-queues/", {"archived": "true"})
 
-    assert labels.status_code == status.HTTP_200_OK, labels.content
-    assert labels.json()["result"] == []
-    assert queues.status_code == status.HTTP_200_OK, queues.content
-    assert queues.json()["results"] == []
-    assert _shows_none(queues, rows.a.queue.name, rows.b.queue.name)
+    assert _refused(labels, rows.a.label.name, rows.b.label.name), labels.content
+    assert _refused(queues, rows.a.queue.name, rows.b.queue.name), queues.content
 
 
 def test_labels_and_archived_queues_follow_workspace_and_admin_rules(rows):
@@ -737,9 +788,9 @@ def test_labels_and_archived_queues_follow_workspace_and_admin_rules(rows):
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_seatless_caller_reads_no_dataset_or_knowledge_base(rows, level, role):
+def test_seatless_caller_is_refused_datasets_and_knowledge_bases(rows, level, role):
     client = _seatless_client(rows, level, role)
-    names = (rows.a.dataset.name, rows.b.dataset.name)
+    names = (rows.a.dataset.name, rows.b.dataset.name, *rows.shared.datasets)
 
     listed = _get(client, "/model-hub/develops/get-datasets/")
     named = _get(client, "/model-hub/develops/get-datasets-names/")
@@ -747,15 +798,11 @@ def test_seatless_caller_reads_no_dataset_or_knowledge_base(rows, level, role):
     columns = _get(client, f"/model-hub/dataset/columns/{rows.a.dataset.id}/")
     knowledge = _get(client, "/model-hub/knowledge-base/list/")
 
-    assert listed.status_code == status.HTTP_200_OK, listed.content
-    assert listed.json()["result"]["datasets"] == []
-    assert named.status_code == status.HTTP_200_OK, named.content
-    assert named.json()["result"]["datasets"] == []
-    assert table.status_code == status.HTTP_404_NOT_FOUND, table.content
-    assert _shows_none(table, *names)
-    assert _shows_none(columns, rows.a.column.name)
-    assert knowledge.status_code == status.HTTP_200_OK, knowledge.content
-    assert knowledge.json()["result"]["table_data"] == []
+    assert _refused(listed, *names), listed.content
+    assert _refused(named, *names), named.content
+    assert _refused(table, *names), table.content
+    assert _refused(columns, rows.a.column.name), columns.content
+    assert _refused(knowledge, rows.a.knowledge_base.name), knowledge.content
 
 
 def test_a_seated_member_reads_their_workspaces_datasets(rows):
@@ -844,29 +891,17 @@ def _prompt_paths(row):
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_seatless_caller_reads_no_prompt(rows, level, role):
+def test_seatless_caller_is_refused_prompts(rows, level, role):
     client = _seatless_client(rows, level, role)
-    paths = _prompt_paths(rows.a)
-    content = (rows.a.config_marker, rows.a.version.template_version)
+    content = (
+        rows.a.config_marker,
+        rows.a.version.template_version,
+        *rows.shared.templates,
+    )
 
-    for name in ("get_by_name", "template_labels", "metrics", "span_metrics"):
-        path, data = paths[name]
+    for name, (path, data) in _prompt_paths(rows.a).items():
         response = _get(client, path, data)
-        assert response.status_code == status.HTTP_404_NOT_FOUND, (
-            name,
-            response.content,
-        )
-        assert _shows_none(response, *content), name
-
-    # The run status route answers a template it cannot find with its own
-    # error, a 400, and nothing of the template.
-    path, data = paths["run_status"]
-    run_status = _get(client, path, data)
-    assert run_status.status_code in (
-        status.HTTP_400_BAD_REQUEST,
-        status.HTTP_404_NOT_FOUND,
-    ), run_status.content
-    assert _shows_none(run_status, *content)
+        assert _refused(response, *content), (name, response.content)
 
 
 def test_a_seated_member_reads_their_workspaces_prompt(rows):
@@ -947,7 +982,7 @@ def test_admin_and_owner_without_a_workspace_read_every_prompt(rows, reader):
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_seatless_caller_reads_no_scenario(rows, level, role):
+def test_seatless_caller_is_refused_scenarios(rows, level, role):
     client = _seatless_client(rows, level, role)
     names = (rows.a.scenario.name, rows.b.scenario.name)
     ids = json.dumps([str(rows.a.scenario.id), str(rows.b.scenario.id)])
@@ -956,12 +991,9 @@ def test_seatless_caller_reads_no_scenario(rows, level, role):
     columns = _get(client, "/simulate/scenarios/get-columns/", {"scenarios": ids})
     detail = _get(client, f"/simulate/scenarios/{rows.a.scenario.id}/")
 
-    assert listed.status_code == status.HTTP_200_OK, listed.content
-    assert _shows_none(listed, *names)
-    assert columns.status_code == status.HTTP_200_OK, columns.content
-    assert columns.json()["column_configs"] == []
-    assert detail.status_code != status.HTTP_200_OK, detail.content
-    assert _shows_none(detail, *names)
+    assert _refused(listed, *names), listed.content
+    assert _refused(columns, *names), columns.content
+    assert _refused(detail, *names), detail.content
 
 
 def test_scenarios_follow_workspace_and_admin_rules(rows):
@@ -1009,17 +1041,16 @@ def simulation_rows(rows):
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_seatless_caller_lists_no_run_or_agent(simulation_rows, level, role):
+def test_seatless_caller_is_refused_runs_and_agents(simulation_rows, level, role):
     rows = simulation_rows
     client = _seatless_client(rows, level, role)
 
     runs = _get(client, "/simulate/run-tests/")
     agents = _get(client, "/simulate/agent-definitions/")
 
-    assert runs.status_code == status.HTTP_200_OK, runs.content
-    assert _shows_none(runs, rows.a.run_test.name, rows.b.run_test.name)
-    assert agents.status_code == status.HTTP_200_OK, agents.content
-    assert _shows_none(agents, rows.a.agent.agent_name, rows.b.agent.agent_name)
+    agent_names = (rows.a.agent.agent_name, rows.b.agent.agent_name)
+    assert _refused(runs, rows.a.run_test.name, rows.b.run_test.name), runs.content
+    assert _refused(agents, *agent_names), agents.content
 
 
 def test_a_seated_member_lists_their_workspaces_runs_and_agents(simulation_rows):
@@ -1035,7 +1066,7 @@ def test_a_seated_member_lists_their_workspaces_runs_and_agents(simulation_rows)
     assert _shows_none(agents, rows.b.agent.agent_name)
 
 
-# --- shared links: the link decides, not the viewer -------------------------
+# --- shared links -------------------------------------------------------------
 
 
 def _project_link(rows, access_type):
@@ -1050,7 +1081,9 @@ def _project_link(rows, access_type):
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_a_public_link_opens_the_same_for_a_seatless_session(rows, level, role):
+def test_a_public_link_opens_anonymously_and_refuses_a_seatless_session(
+    rows, level, role
+):
     link = _project_link(rows, AccessType.PUBLIC)
     path = f"/tracer/shared/{link.token}/"
 
@@ -1058,24 +1091,36 @@ def test_a_public_link_opens_the_same_for_a_seatless_session(rows, level, role):
     signed_in = _get(_seatless_client(rows, level, role), path)
 
     assert anonymous.status_code == status.HTTP_200_OK, anonymous.content
-    assert signed_in.status_code == status.HTTP_200_OK, signed_in.content
-    assert signed_in.json() == anonymous.json()
-    assert _shows(signed_in, rows.a.project.id)
+    assert _shows(anonymous, rows.a.project.id)
+    assert _refused(signed_in, rows.a.project.id), signed_in.content
 
 
 @pytest.mark.parametrize("level, role", SEATLESS)
-def test_a_restricted_link_still_checks_its_own_list(rows, level, role):
+def test_a_restricted_link_refuses_a_seatless_session_on_its_list(rows, level, role):
     link = _project_link(rows, AccessType.RESTRICTED)
     path = f"/tracer/shared/{link.token}/"
     seatless = _org_user(rows.org, level, role)
-
-    refused = _get(_signed_in_client(seatless, rows.org), path)
-    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-
     SharedLinkAccess.no_workspace_objects.create(
         shared_link=link, email=seatless.email, granted_by=rows.owner
     )
-    granted = _get(_signed_in_client(seatless, rows.org), path)
+
+    response = _get(_signed_in_client(seatless, rows.org), path)
+
+    assert _refused(response, rows.a.project.id), response.content
+
+
+def test_a_restricted_link_still_checks_its_own_list_for_a_seated_member(rows):
+    link = _project_link(rows, AccessType.RESTRICTED)
+    path = f"/tracer/shared/{link.token}/"
+
+    refused = _get(_signed_in_client(rows.seated, rows.org, rows.a.workspace), path)
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert _shows_none(refused, rows.a.project.id)
+
+    SharedLinkAccess.no_workspace_objects.create(
+        shared_link=link, email=rows.seated.email, granted_by=rows.owner
+    )
+    granted = _get(_signed_in_client(rows.seated, rows.org, rows.a.workspace), path)
     assert granted.status_code == status.HTTP_200_OK, granted.content
     assert _shows(granted, rows.a.project.id)
 
@@ -1116,24 +1161,23 @@ def test_reads_with_no_request_or_mark_are_unchanged(rows):
 
 @pytest.mark.parametrize("level, role", SEATLESS)
 def test_account_paths_still_answer_a_seatless_caller(rows, level, role):
-    """The model managers read nothing for this caller; the account paths it
-    still needs answer as before, each with its own usual answer."""
+    """The allowlisted account paths answer as before, each with its own
+    usual answer; account paths off the allowlist are refused."""
     seatless = _org_user(rows.org, level, role)
     client = _signed_in_client(seatless, rows.org)
 
-    second_factor = _get(client, "/accounts/2fa/status/")
     onboarding = _get(client, "/accounts/onboarding/")
     organizations = _get(client, "/accounts/organizations/")
     workspaces = _get(client, "/accounts/workspace/list/")
+    second_factor = _get(client, "/accounts/2fa/status/")
 
-    assert second_factor.status_code == status.HTTP_200_OK, second_factor.content
-    assert second_factor.json()["two_factor_enabled"] is False
     assert onboarding.status_code == status.HTTP_200_OK, onboarding.content
     assert organizations.status_code == status.HTTP_200_OK, organizations.content
     listed = organizations.json()["result"]["organizations"]
     assert [entry["id"] for entry in listed] == [str(rows.org.id)]
     assert workspaces.status_code == status.HTTP_200_OK, workspaces.content
     assert workspaces.json()["results"] == []
+    assert _refused(second_factor), second_factor.content
 
     try:
         saved = client.post(
@@ -1141,7 +1185,7 @@ def test_account_paths_still_answer_a_seatless_caller(rows, level, role):
             {"role": "Data Scientist", "goals": ["Evaluations"]},
             format="json",
         )
-        # The switch view refuses a workspace without a seat with its own 403.
+        # No seat means no workspace to switch to: refused before the view.
         switched = client.post(
             "/accounts/workspace/switch/",
             {"new_workspace_id": str(rows.a.workspace.id)},
@@ -1150,7 +1194,7 @@ def test_account_paths_still_answer_a_seatless_caller(rows, level, role):
     finally:
         clear_workspace_context()
     assert saved.status_code == status.HTTP_200_OK, saved.content
-    assert switched.status_code == status.HTTP_403_FORBIDDEN, switched.content
+    assert _refused(switched), switched.content
     assert not WorkspaceMembership.no_workspace_objects.filter(
         user=seatless, is_active=True
     ).exists()
