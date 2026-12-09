@@ -933,3 +933,1058 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
     await anonymous.dispose();
   }
 });
+
+// -------------------------------------------------------------------------------------------------
+// FILM: a slow, captioned walkthrough of the attachment surfaces, recorded through this file's video
+// setting. Throwaway (film branch, never merged). It carries no tag and no annotation, so the flow
+// catalog ignores it; it must still end passed, so every scene catches its own failure.
+// -------------------------------------------------------------------------------------------------
+
+type Rgb = [number, number, number];
+type FilmItem = Media & { parentSpanId: string; initOnly?: boolean;
+  recording?: { recording_id: string; segment_index: number } };
+type FilmSeeded = FilmItem & { attachmentId: string; occurrenceId: string };
+type FilmUpload = { session: { capture_session_id: string; correlation_nonce: string }; seeded: FilmSeeded[]; failed: string[] };
+type FilmResult = { scene: string; ok: boolean; atSec: number; error?: string };
+type FilmOptional = {
+  outImage: FilmSeeded | null; outAudio: FilmSeeded | null; outVideo: FilmSeeded | null; fallback: FilmSeeded | null;
+  screensHex: string | null; screens: FilmSeeded[];
+  statesHex: string | null; pendingImage: FilmSeeded | null; pendingClip: FilmSeeded | null; segment: FilmSeeded | null;
+  callCHex: string | null; callCItem: FilmSeeded | null; callDHex: string | null; callDItems: FilmSeeded[];
+  voicemailHex: string | null; voicemail: FilmSeeded | null;
+};
+
+/** The only error allowed to fail the film: a frame showed an off-route page or forbidden text. */
+class FilmGuardTrip extends Error {}
+// Labels of key views plus the run's own identifiers: the actor's "E2E w<N>" name and e2e-... email,
+// the voice flow's e2e-att-* projects, the localhost origin. `\be2e\b` (not a bare `e2e-`) so a dashed
+// hex id that happens to contain "e2e-" mid-group cannot trip it.
+const FILM_FORBIDDEN = /API key|API_KEY|Secret|Environment variables|\be2e\b|@futureagi\.com|localhost|Bearer\s/i;
+const FILM_CAPTION_BANNED = /\b(e2e|test|fixture|localhost|CI)\b/i;
+const FILM_TITLE = 'Media attachments on traces';
+const FILM_SUBTITLE = 'Recordings, images, clips, documents and screenshots, shown where the agent used them.';
+const FILM_FOOT = 'Sample data: calls use synthetic tones and sample transcripts.\n'
+  + 'This screen recording has no sound; playback shows as the moving position and waveform.';
+const FILM_SYSTEM = 'You are a shopping assistant. Answer from the photo and the size chart.';
+const FILM_USER_TEXT = 'Is this jacket available in blue? Photo and size chart attached.';
+const FILM_DESCRIPTION = 'The photo shows an olive jacket. The size chart lists it in navy blue, sizes S to XL.';
+const FILM_REPLY = 'Yes, it comes in navy blue in sizes S to XL.';
+
+function present<T>(value: T | null): value is T { return value !== null; }
+
+/** First line only; ApiError embeds the response body after its path, so keep status and path. */
+function filmErrorLine(e: unknown): string {
+  const line = (e instanceof Error ? e.message : String(e)).split('\n')[0];
+  return line.replace(/^(API \d{3} on \S+?):\s.*$/, '$1').replace(/Bearer\s+\S+/g, 'Bearer [redacted]').slice(0, 300);
+}
+
+const CARD_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+const escCard = (value: string) => value.replace(/[&<>"]/g, c => CARD_ESCAPES[c] ?? c);
+/** The demo title card (e2e/demo/overlay.ts cardHtml), copied so this file stays import-free and strict. */
+function filmCardHtml(title: string, subtitle: string, foot: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escCard(title)}</title><style>
+  html,body{margin:0;height:100%;background:#0f0f17;color:#fff;font-family:Inter,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;text-align:center}
+  .badge{font-size:15px;letter-spacing:2px;text-transform:uppercase;color:#a99bff;font-weight:700}
+  h1{margin:0;font-size:56px;font-weight:700;letter-spacing:-.5px}
+  p{margin:0;font-size:22px;color:#c9c9d6;max-width:900px;line-height:1.5}
+  .foot{position:fixed;left:0;right:0;bottom:40px;text-align:center;font-size:17px;color:#a2a2b8;line-height:1.6}
+  .bar{width:120px;height:4px;border-radius:4px;background:linear-gradient(90deg,#7c5cff,#3fd0c9)}
+  </style></head><body><div class="wrap"><div class="badge">Future AGI</div><h1>${escCard(title)}</h1><div class="bar"></div><p>${escCard(subtitle)}</p></div>
+  <div class="foot">${foot.split('\n').map(escCard).join('<br>')}</div></body></html>`;
+}
+
+/** Init script: the demo cursor ring (overlay.ts overlayInit without its placeholder probe). */
+function filmCursorInit() {
+  const install = () => {
+    if (document.getElementById('__demo_cursor')) return;
+    const style = document.createElement('style');
+    style.textContent = '#__demo_cursor{position:fixed;left:-100px;top:-100px;width:26px;height:26px;margin:-13px 0 0 -13px;'
+      + 'border-radius:50%;background:rgba(124,92,255,.28);border:2px solid rgba(124,92,255,.95);z-index:2147483647;'
+      + 'pointer-events:none;transition:transform .15s ease, background .15s ease;box-shadow:0 0 0 4px rgba(124,92,255,.12)}'
+      + '#__demo_cursor.down{transform:scale(.7);background:rgba(124,92,255,.55)}';
+    document.documentElement.appendChild(style);
+    const cur = document.createElement('div');
+    cur.id = '__demo_cursor';
+    document.documentElement.appendChild(cur);
+    try {
+      const pos = sessionStorage.getItem('__demo_cursor');
+      if (pos) { const xy = JSON.parse(pos) as number[]; cur.style.left = `${xy[0]}px`; cur.style.top = `${xy[1]}px`; }
+    } catch { /* storage unavailable */ }
+    window.addEventListener('mousemove', (e) => {
+      cur.style.left = `${e.clientX}px`; cur.style.top = `${e.clientY}px`;
+      try { sessionStorage.setItem('__demo_cursor', JSON.stringify([e.clientX, e.clientY])); } catch { /* ignore */ }
+    }, true);
+    window.addEventListener('mousedown', () => cur.classList.add('down'), true);
+    window.addEventListener('mouseup', () => cur.classList.remove('down'), true);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install);
+  else install();
+}
+
+/** Init script: a one-line caption band below the product UI; its text survives navigations. */
+function filmCaptionInit() {
+  const install = () => {
+    if (document.getElementById('__film_caption')) return;
+    const band = document.createElement('div');
+    band.id = '__film_caption';
+    band.setAttribute('style', ['position:fixed', 'left:0', 'right:0', 'bottom:0', 'height:52px', 'display:flex',
+      'align-items:center', 'justify-content:center', 'background:rgba(15,15,23,.86)', 'color:#fff',
+      "font:500 19px Inter,-apple-system,'Segoe UI',Roboto,sans-serif", 'z-index:2147483646',
+      'pointer-events:none', 'letter-spacing:.2px'].join(';'));
+    let text = '';
+    try { text = sessionStorage.getItem('__film_caption') || ''; } catch { text = ''; }
+    band.textContent = text;
+    band.style.display = text ? 'flex' : 'none';
+    document.documentElement.appendChild(band);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install);
+  else install();
+}
+
+/** A PNG chunk with its CRC, as png() builds them. */
+const pngChunk = (type: string, body: Buffer) => {
+  const len = Buffer.alloc(4); len.writeUInt32BE(body.length);
+  const typed = Buffer.concat([Buffer.from(type, 'ascii'), body]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(typed) >>> 0);
+  return Buffer.concat([len, typed, crc]);
+};
+
+/** An RGB PNG (filter 0 on every row) painted pixel by pixel. */
+function canvasPng(width: number, height: number, paint: (x: number, y: number) => Rgb): Buffer {
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr.set([8, 2, 0, 0, 0], 8);
+  const stride = 1 + width * 3;
+  const raw = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y += 1) {
+    raw[y * stride] = 0;
+    for (let x = 0; x < width; x += 1) {
+      const [r, g, b] = paint(x, y);
+      const at = y * stride + 1 + x * 3;
+      raw[at] = r; raw[at + 1] = g; raw[at + 2] = b;
+    }
+  }
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(raw)), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
+  const k = Math.max(0, Math.min(1, t));
+  return [clampByte(a[0] + (b[0] - a[0]) * k), clampByte(a[1] + (b[1] - a[1]) * k), clampByte(a[2] + (b[2] - a[2]) * k)];
+}
+const inCircle = (x: number, y: number, cx: number, cy: number, r: number) => (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
+function inRoundRect(x: number, y: number, x0: number, y0: number, x1: number, y1: number, r: number): boolean {
+  if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+  return inCircle(x, y, Math.min(Math.max(x, x0 + r), x1 - r), Math.min(Math.max(y, y0 + r), y1 - r), r);
+}
+
+/** 640x400: an olive jacket on a soft background, with three colour swatches. */
+function productPhoto(x: number, y: number): Rgb {
+  const bg = mixRgb([238, 241, 247], [212, 220, 234], y / 400);
+  if (inCircle(x, y, 470, 362, 15)) return [32, 52, 112];
+  if (inCircle(x, y, 520, 362, 15)) return [168, 48, 52];
+  if (inCircle(x, y, 570, 362, 15)) return [118, 122, 128];
+  if (inCircle(x, y, 320, 80, 30)) return bg;
+  if (x >= 318 && x <= 322 && y >= 104 && y <= 318) return [214, 208, 186];
+  if (inRoundRect(x, y, 230, 80, 410, 330, 26)) return mixRgb([112, 124, 70], [86, 96, 52], (y - 80) / 250);
+  if (inRoundRect(x, y, 176, 96, 236, 300, 20) || inRoundRect(x, y, 404, 96, 464, 300, 20)) return [98, 110, 60];
+  if (inRoundRect(x, y, 220, 336, 420, 346, 5)) return [196, 202, 214];
+  return bg;
+}
+
+/** 800x500: the navy version of the jacket on a warm background, with a price tag. */
+function outputImage(x: number, y: number): Rgb {
+  const bg = mixRgb([251, 245, 234], [238, 224, 204], y / 500);
+  if (inRoundRect(x, y, 560, 60, 700, 110, 12)) return [242, 178, 64];
+  if (inCircle(x, y, 400, 88, 34)) return bg;
+  if (x >= 398 && x <= 402 && y >= 116 && y <= 410) return [196, 200, 214];
+  if (inRoundRect(x, y, 290, 84, 510, 420, 30)) return mixRgb([38, 60, 124], [26, 42, 92], (y - 84) / 336);
+  if (inRoundRect(x, y, 226, 104, 298, 380, 24) || inRoundRect(x, y, 502, 104, 574, 380, 24)) return [32, 52, 108];
+  if (inRoundRect(x, y, 280, 428, 520, 440, 6)) return [214, 200, 180];
+  return bg;
+}
+
+const STEP_ACCENTS: Rgb[] = [[124, 92, 255], [63, 178, 171], [232, 120, 40]];
+const STEP_FOCUS: [number, number, number, number][] = [[56, 116, 254, 324], [76, 48, 884, 84], [486, 346, 684, 554]];
+/** 960x600: a painted store page (not a real site) with an orange box on the step's target. */
+function mockScreen(step: number): (x: number, y: number) => Rgb {
+  const accent = STEP_ACCENTS[step % 3];
+  const [fx0, fy0, fx1, fy1] = STEP_FOCUS[step % 3];
+  return (x: number, y: number): Rgb => {
+    if (x >= fx0 && x <= fx1 && y >= fy0 && y <= fy1 && (x < fx0 + 4 || x > fx1 - 4 || y < fy0 + 4 || y > fy1 - 4))
+      return [255, 140, 0];
+    if (y < 40) {
+      if (inCircle(x, y, 20, 20, 6)) return [255, 95, 87];
+      if (inCircle(x, y, 40, 20, 6)) return [254, 188, 46];
+      if (inCircle(x, y, 60, 20, 6)) return [40, 200, 64];
+      return [36, 36, 46];
+    }
+    if (y < 46) return accent;
+    if (inRoundRect(x, y, 80, 52, 880, 80, 14)) return x < 120 ? accent : [236, 238, 244];
+    for (let col = 0; col < 4; col += 1) {
+      for (let row = 0; row < 2; row += 1) {
+        const x0 = 60 + col * 215, y0 = 120 + row * 230;
+        if (x < x0 || x > x0 + 190 || y < y0 || y > y0 + 200) continue;
+        if (x === x0 || x === x0 + 190 || y === y0 || y === y0 + 200) return [220, 222, 230];
+        if (y < y0 + 120) return mixRgb([226, 232, 244], [200, 210, 230], (col + row) / 4);
+        if (y > y0 + 140 && y < y0 + 150 && x < x0 + 150) return [120, 124, 140];
+        if (y > y0 + 165 && y < y0 + 185 && x > x0 + 110 && x < x0 + 180) return accent;
+        return [255, 255, 255];
+      }
+    }
+    return [248, 248, 251];
+  };
+}
+
+/** 16 kHz mono PCM (header as wav()): a short melody, equal slices per note, 15 ms fades. */
+function toneWav(seconds: number, notes: readonly number[]): Buffer {
+  const rate = 16_000, frames = Math.round(rate * seconds), data = Buffer.alloc(frames * 2);
+  const slice = Math.floor(frames / notes.length), fade = Math.round(rate * 0.015);
+  for (let i = 0; i < frames; i += 1) {
+    const n = Math.min(notes.length - 1, Math.floor(i / slice)), k = i - n * slice;
+    const envelope = Math.max(0, Math.min(1, k / fade, (slice - k) / fade));
+    data.writeInt16LE(Math.round(8000 * envelope * Math.sin(2 * Math.PI * notes[n] * i / rate)), i * 2);
+  }
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + data.length, 4); header.write('WAVE', 8);
+  header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24); header.writeUInt32LE(rate * 2, 28); header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34);
+  header.write('data', 36); header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+const filmRecording = (bytes: Buffer) => ({ bytes, mime: 'audio/ogg', modality: 'audio', direction: 'mixed' as const,
+  purpose: 'conversation_recording' });
+const filmResource = (projectName: string) => ({ attributes: [str('project_name', projectName), str('project_type', 'observe')] });
+const filmNs = (ms: number) => String(BigInt(Math.round(ms)) * 1_000_000n);
+/** A span timed in ms after `base` (epoch ms). */
+function spanAt(traceId: string, spanId: string, name: string, base: number, from: number, to: number,
+  attributes: OtlpKeyValue[], parentSpanId?: string): OtlpSpan {
+  return { traceId, spanId, name, kind: 1, startTimeUnixNano: filmNs(base + from), endTimeUnixNano: filmNs(base + to),
+    ...(parentSpanId ? { parentSpanId } : {}), attributes };
+}
+
+/** A non-asserting upload(): per-item failures are collected as status codes only. Never a response
+ * body, header or the write capability (the init response carries it). `initOnly` skips PUT and complete. */
+async function tryUpload(api: APIRequestContext, actor: TestActor, projectName: string, projectId: string,
+  traceHex: string, items: FilmItem[]): Promise<FilmUpload> {
+  const keys = { 'X-Api-Key': actor.apiKey, 'X-Secret-Key': actor.secretKey };
+  const session = { capture_session_id: randomUUID(), correlation_nonce: randomUUID() };
+  const boot = await api.post(F01.session, {
+    headers: { ...keys, 'Idempotency-Key': randomUUID() },
+    data: { schema_versions: [1], project_name: projectName, project_type: 'observe', ...session },
+  });
+  if (boot.status() !== 200) throw new Error(`boot ${boot.status()}`);
+  const booted = await boot.json() as { scope?: { project_id?: string }; policy?: { version?: string; enabled?: boolean } };
+  const version = booted.policy?.version;
+  if (booted.scope?.project_id !== projectId || booted.policy?.enabled !== true || typeof version !== 'string')
+    throw new Error('boot scope or policy');
+  const seeded: FilmSeeded[] = [], failed: string[] = [];
+  for (const item of items) {
+    const ids = { attachment_id: randomUUID(), occurrence_id: randomUUID() };
+    try {
+      const init = await api.post(F01.uploads(projectId), {
+        headers: { ...keys, 'Idempotency-Key': randomUUID() },
+        data: {
+          schema_version: 1, ...ids,
+          association: { ...session, parent: { trace_id: traceHex, span_id: item.parentSpanId } },
+          policy_version: version, deletion_generation: DELETION_GENERATION,
+          mime_type: item.mime, modality: item.modality, direction: item.direction, source_kind: 'Bytes',
+          purpose: item.purpose, declared_bytes: item.bytes.length,
+          ...(item.placement ? { message_index: item.placement.message_index, part_index: item.placement.part_index } : {}),
+          ...(item.recording ?? {}),
+        },
+      });
+      if (init.status() !== 201) throw new Error(`init ${init.status()}`);
+      const created = await init.json() as { upload_id: string; write_capability: string };
+      if (!item.initOnly) {
+        const bearer = { Authorization: `Bearer ${created.write_capability}` };
+        const put = await api.put(F01.content(projectId, created.upload_id), {
+          headers: { ...bearer, 'Content-Type': 'application/octet-stream' }, data: item.bytes,
+        });
+        if (put.status() !== 200) throw new Error(`put ${put.status()}`);
+        const done = await api.post(F01.complete(projectId, created.upload_id), {
+          headers: { ...bearer, 'Idempotency-Key': randomUUID() },
+          data: { policy_version: version, deletion_generation: DELETION_GENERATION },
+        });
+        if (done.status() !== 202) throw new Error(`complete ${done.status()}`);
+      }
+      seeded.push({ ...item, attachmentId: ids.attachment_id, occurrenceId: ids.occurrence_id });
+    } catch (e) {
+      failed.push(`${item.name}: ${filmErrorLine(e).slice(0, 120)}`);
+    }
+  }
+  return { session, seeded, failed };
+}
+
+test('FILM: trace media attachments walkthrough', async ({ page, actor, probe }, testInfo) => {
+  const filmStartMs = Date.now();
+  // Core seed 90 s + core ready 120 s + optional uploads 60 s + optional ready 90 s + voice projection
+  // 2 x 60 s + peaks 60 s + 12 scenes at up to 90 s each + holds: inside 30 minutes.
+  test.setTimeout(1_800_000);
+  page.setDefaultTimeout(30_000);
+  await page.addInitScript(filmCursorInit);
+  await page.addInitScript(filmCaptionInit);
+
+  const results: FilmResult[] = [];
+  const chapters: { firstAppFrameSec: number | null } = { firstAppFrameSec: null };
+  const sinceStart = () => Math.round((Date.now() - filmStartMs) / 100) / 10;
+  const markFirstFrame = () => { if (chapters.firstAppFrameSec === null) chapters.firstAppFrameSec = sinceStart(); };
+  const appOrigin = new URL(E2E.attachmentsAppUrl).origin;
+
+  // Keyed on what is visible, not only on the URL. A trip blanks the page and fails the film on
+  // purpose: the frame is already recorded, so a person must review the video. Never log the text.
+  // The actor's literal credentials are compared here in Node, never passed into the page: call
+  // arguments could land in the failure trace. Short values are dropped (includes('') is always true).
+  const filmLiterals = [actor.apiKey, actor.secretKey, actor.tokens.access, actor.tokens.refresh, actor.email, actor.password]
+    .filter((v): v is string => typeof v === 'string' && v.length >= 8);
+  const guard = async () => {
+    const url = new URL(page.url());
+    const allowed = url.protocol === 'about:' || (url.origin === appOrigin
+      && /^\/dashboard\/observe\/[0-9a-f-]{36}\/(llm-tracing|voice\/[0-9a-f-]{36})\/?$/.test(url.pathname));
+    // Visible text nodes plus visible input/textarea values and placeholders, caption band excluded.
+    const visibleText = await page.evaluate(() => {
+      const shown = (el: Element) => {
+        const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+        return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && s.visibility !== 'hidden' && s.display !== 'none';
+      };
+      const out: string[] = [];
+      const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const el = n.parentElement, text = n.textContent || '';
+        if (!el || !text.trim() || el.closest('#__film_caption')) continue;
+        if (shown(el)) out.push(text);
+      }
+      for (const el of Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea'))) {
+        if (el.closest('#__film_caption') || !shown(el)) continue;
+        if (el.value) out.push(el.value);
+        if (el.placeholder) out.push(el.placeholder);
+      }
+      return out;
+    }).catch(() => [] as string[]);
+    const visibleHit = visibleText.some(t => FILM_FORBIDDEN.test(t) || filmLiterals.some(v => t.includes(v)));
+    if (!allowed || visibleHit) {
+      await page.setContent(filmCardHtml(FILM_TITLE, '', '')).catch(() => {});
+      testInfo.annotations.push({ type: 'film-guard-tripped', description: allowed ? 'forbidden text visible' : 'off-route page' });
+      throw new FilmGuardTrip('film guard tripped');
+    }
+  };
+
+  // ---- presentation ----
+  let lastCaption = '';
+  const setCaption = async (text: string) => {
+    if (text.length > 92) throw new Error(`caption longer than one line (${text.length})`);
+    if (FILM_CAPTION_BANNED.test(text)) throw new Error('caption wording');
+    lastCaption = text;
+    await page.evaluate((t: string) => {
+      try { sessionStorage.setItem('__film_caption', t); } catch { /* opaque origin */ }
+      const el = document.getElementById('__film_caption');
+      if (el) { el.textContent = t; el.style.display = t ? 'flex' : 'none'; }
+    }, text);
+  };
+  const cardFoot = async (line: string) => {
+    await page.evaluate((text: string) => {
+      const el = document.querySelector<HTMLElement>('.foot');
+      if (el) el.innerText = text;
+    }, `${FILM_FOOT}\n${line}`).catch(() => {});
+  };
+  const hold = async (ms = 2500) => { await guard(); await page.waitForTimeout(ms); };
+  const glide = async (l: Locator, timeout = UI_READY) => {
+    await l.waitFor({ state: 'visible', timeout });
+    await l.evaluate(el => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    await page.waitForTimeout(500);
+    const b = await l.boundingBox();
+    if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 15 });
+    await page.waitForTimeout(350);
+  };
+  // Rests the cursor just left of the text, so it does not cover what the viewer should read.
+  const point = async (l: Locator, timeout = UI_READY) => {
+    await l.waitFor({ state: 'visible', timeout });
+    await l.evaluate(el => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    await page.waitForTimeout(500);
+    const b = await l.boundingBox();
+    if (b) await page.mouse.move(Math.max(4, b.x - 22), b.y + Math.min(b.height / 2, 12), { steps: 15 });
+    await page.waitForTimeout(350);
+  };
+  const clickIt = async (l: Locator, after = 1800, timeout = UI_READY) => { await glide(l, timeout); await l.click(); await hold(after); };
+  const closeZoom = async () => {
+    const close = page.getByRole('button', { name: 'Close image' }).first();
+    if (await close.isVisible().catch(() => false)) await close.click().catch(() => {});
+  };
+  // The full-size dialog has no accessible name (its aria-label goes to the Modal root, not the
+  // role=dialog Paper), so find it by its Close image button. Its img alt is the item label, the same
+  // as the inline thumbnail's, so the img lookup stays scoped to the dialog. The dialog mints its own
+  // grant and shows a Skeleton first: wait until its image has actually decoded.
+  const zoomShown = async (label: string) => {
+    const zoomDialog = page.getByRole('dialog')
+      .filter({ has: page.getByRole('button', { name: 'Close image', exact: true }) });
+    const img = zoomDialog.getByRole('img', { name: label, exact: true });
+    await img.waitFor({ state: 'visible', timeout: 20_000 });
+    await expect.poll(() => img.evaluate((n: HTMLImageElement) => n.complete && n.naturalWidth > 0),
+      { timeout: 20_000 }).toBe(true);
+  };
+
+  // ---- scene bookkeeping: only a guard trip (or a core seed failure) may fail the test ----
+  let current: { traceId: string; span: string | null } | null = null;
+  const scene = async (title: string, body: () => Promise<void>) => {
+    await test.step(title, async () => {
+      const atSec = sinceStart();
+      try {
+        await body();
+        results.push({ scene: title, ok: true, atSec });
+      } catch (e) {
+        if (e instanceof FilmGuardTrip) throw e;
+        // Cut to a neutral card at once: whatever the failure left on screen (a half-loaded drawer, an
+        // error toast, a browser error page naming the origin) must not stay on camera while the next
+        // scene waits on the backend. setContent does not navigate, so the stored caption is still
+        // cleared on the app origin below.
+        await page.setContent(filmCardHtml(FILM_TITLE, '', '')).catch(() => {});
+        current = null;
+        const error = filmErrorLine(e);
+        results.push({ scene: title, ok: false, atSec, error });
+        testInfo.annotations.push({ type: 'film-scene-failed', description: `${title}: ${error}` });
+        await setCaption('').catch(() => {});
+      }
+    });
+  };
+  /** One optional moment inside a scene; a miss skips only this moment. */
+  const beat = async (what: string, body: () => Promise<void>): Promise<boolean> => {
+    try {
+      await body();
+      return true;
+    } catch (e) {
+      if (e instanceof FilmGuardTrip) throw e;
+      testInfo.annotations.push({ type: 'film-beat-skipped', description: `${what}: ${filmErrorLine(e)}` });
+      await closeZoom();
+      // The scene goes on filming, so check what the miss left on screen: a forbidden text or an
+      // off-route page (including a browser error page) fails the film instead of being filmed silently.
+      await guard();
+      return false;
+    }
+  };
+  const prep = async (what: string, body: () => Promise<void>) => {
+    const atSec = sinceStart();
+    try {
+      await body();
+      results.push({ scene: `prep: ${what}`, ok: true, atSec });
+    } catch (e) {
+      if (e instanceof FilmGuardTrip) throw e;
+      const error = filmErrorLine(e);
+      results.push({ scene: `prep: ${what}`, ok: false, atSec, error });
+      testInfo.annotations.push({ type: 'film-prep-failed', description: `${what}: ${error}` });
+    }
+  };
+
+  // ---- data reads ----
+  const occurrenceRows = (projectId: string, ids: readonly string[]): Promise<AttachmentRow[]> =>
+    readAttachmentOccurrences(probe, { organizationId: actor.organizationId, workspaceId: actor.workspaceId, projectId }, ids);
+  const countIn = async (projectId: string, ids: readonly string[], state: string) =>
+    (await occurrenceRows(projectId, ids)).filter(r => r.bound && !r.deleted && r.state === state).length;
+  const gate = async (projectId: string, ids: readonly string[], state: string, timeout: number) => {
+    if (!ids.length) throw new Error('not seeded');
+    await expect.poll(() => countIn(projectId, ids, state), { timeout, intervals: [2000, 5000] }).toBe(ids.length);
+  };
+  const voiceRecording = async (projectId: string, traceId: string) => {
+    const detail = await actor.api.get<VoiceDetail>(VOICE_DETAIL, { trace_id: traceId, project_id: projectId }).catch(() => null);
+    return detail?.result?.recording_attachment ?? null;
+  };
+
+  // ---- UI navigation (only the traces tab and the Voice page are ever opened) ----
+  const tracesTab = (projectId: string) => `${E2E.attachmentsAppUrl}/dashboard/observe/${projectId}/llm-tracing?tab=traces`;
+  const drawerFor = (traceId: string) =>
+    page.locator('.MuiDrawer-paper:visible').filter({ has: page.getByText(traceId, { exact: true }) });
+  const openTrace = async (projectId: string, traceId: string) => {
+    current = null;
+    markFirstFrame();
+    await page.goto(tracesTab(projectId));
+    if (lastCaption) await setCaption(lastCaption);
+    const row = page.locator(`.clean-data-table:visible .ag-row[row-id="${traceId}"] [col-id="trace_name"]`);
+    await row.waitFor({ state: 'visible', timeout: UI_READY });
+    await hold(2000);
+    await clickIt(row, 1500);
+    const drawer = drawerFor(traceId);
+    await drawer.waitFor({ state: 'visible', timeout: UI_READY });
+    // The drawer selects the root itself; clicking a selected span would deselect it.
+    current = { traceId, span: null };
+    return drawer;
+  };
+  const selectSpan = async (drawer: Locator, name: string) => {
+    await clickIt(drawer.getByText(name, { exact: true }).first(), 2000);
+    if (current) current.span = name;
+  };
+  const ensureSpan = async (projectId: string, traceId: string, span: string | null) => {
+    const drawer = current !== null && current.traceId === traceId ? drawerFor(traceId) : await openTrace(projectId, traceId);
+    if (span !== null && (current === null || current.span !== span)) await selectSpan(drawer, span);
+    return drawer;
+  };
+  const openConversation = async (drawer: Locator, timeout = UI_READY) => {
+    await clickIt(drawer.getByRole('button', { name: 'Conversation', exact: true }), 1000, timeout);
+    const panel = drawer.getByRole('region', { name: 'Conversation', exact: true });
+    await panel.waitFor({ state: 'visible', timeout: 30_000 });
+    return panel;
+  };
+
+  const api = await newBackendRequest({ baseURL: E2E.apiUrl });
+  const otlpCfg = { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey };
+  const sendSpans = (projectName: string, scope: string, spans: OtlpSpan[]) => sendOtlpExport(api, otlpCfg,
+    { resourceSpans: [{ resource: filmResource(projectName), scopeSpans: [{ scope: { name: scope }, spans }] }] });
+  try {
+    // S00. The video starts with the page, so the minutes of seeding below show this card.
+    await scene('Title card while sample data is prepared', async () => {
+      await page.setContent(filmCardHtml(FILM_TITLE, FILM_SUBTITLE, FILM_FOOT));
+      await hold(1500);
+    });
+    await cardFoot('Preparing sample calls…');
+
+    // ---- core tier: asserting upload(), so a failure here fails the film by design ----
+    const core = await test.step('film seed: sample calls and a model trace', async () => {
+      const tag = `${testInfo.workerIndex}${Date.now().toString(36).slice(-4)}`;
+      const voiceName = `Acme voice support ${tag}`, shopName = `Acme shopping assistant ${tag}`;
+      const voiceProject = await createProject(actor, voiceName);
+      const shopProject = await createProject(actor, shopName);
+      const lkHex = hex(16), pcHex = hex(16), shopHex = hex(16);
+      const lkRoot = hex(8), lkSession = hex(8), lkLookup = hex(8), pcRoot = hex(8), pcInventory = hex(8);
+      const shopRoot = hex(8), describeSpan = hex(8), composeSpan = hex(8);
+      // Both calls use the 7 s recording so playback is visible; content hashes are not unique keys.
+      const lk = await upload(api, actor, voiceName, voiceProject, lkHex, [
+        { name: 'support-call', ...filmRecording(LIVEKIT_OGG), parentSpanId: lkSession }]);
+      const pc = await upload(api, actor, voiceName, voiceProject, pcHex, [
+        { name: 'store-call', ...filmRecording(LIVEKIT_OGG), parentSpanId: pcRoot }]);
+      const shop = await upload(api, actor, shopName, shopProject, shopHex, [
+        { name: 'product-photo', bytes: canvasPng(640, 400, productPhoto), mime: 'image/png', modality: 'image',
+          direction: 'input', purpose: 'model_input', placement: { message_index: 1, part_index: 1, role: 'user' },
+          parentSpanId: describeSpan },
+        { name: 'turn-audio', bytes: toneWav(3, [523, 659, 784, 1047]), mime: 'audio/wav', modality: 'audio',
+          direction: 'input', purpose: 'turn_recording', parentSpanId: describeSpan },
+        { name: 'size-chart', bytes: pdf(`size-chart-${tag}`), mime: 'application/pdf', modality: 'document',
+          direction: 'input', purpose: 'document', placement: { message_index: 1, part_index: 2, role: 'user' },
+          parentSpanId: describeSpan },
+      ]);
+      const [photo, turnAudio, sizeChart] = shop.seeded;
+
+      const callStart = Date.now() - 10_000, shopStart = Date.now() - 6_000;
+      const lkSessionName = `support-call-${tag}`, pcSessionName = `store-call-${tag}`;
+      await sendSpans(voiceName, 'livekit-agents', [
+        spanAt(lkHex, lkRoot, LIVEKIT_ROOT, callStart, 0, DURATION_MS.livekit, [str(LIVEKIT_JOB_ID, `job-${tag}`),
+          str('session.id', lkSessionName), str('fi.conversation.transcript', JSON.stringify(TURNS.map(({ start, end, ...turn }) => ({
+            ...turn, start_time_seconds: start / 1000, end_time_seconds: end / 1000,
+            timestamp: new Date(callStart + start).toISOString() }))))]),
+        spanAt(lkHex, lkSession, LIVEKIT_SESSION, callStart, 0, DURATION_MS.livekit,
+          [str('session.id', lkSessionName), ...carriers(lk.session, lk.seeded)], lkRoot),
+        spanAt(lkHex, lkLookup, LOOKUP.span, callStart, LOOKUP.start, LOOKUP.end, [str('fi.span.kind', 'TOOL'),
+          str('gen_ai.tool.name', LOOKUP.name), str('lk.function_tool.name', LOOKUP.name), str('lk.function_tool.id', `call_${tag}`),
+          str('session.id', lkSessionName), str('input.value', JSON.stringify({ order_id: 'A-1042' })),
+          str('output.value', JSON.stringify({ status: 'shipped', carrier: 'UPS' }))], lkSession),
+      ]);
+      await sendSpans(voiceName, 'pipecat', [
+        spanAt(pcHex, pcRoot, PIPECAT_ROOT, callStart, 0, DURATION_MS.livekit, [str('fi.span.kind', PIPECAT_KIND),
+          str('gen_ai.span.kind', PIPECAT_KIND), str('session.id', pcSessionName), ...carriers(pc.session, pc.seeded)]),
+        spanAt(pcHex, pcInventory, INVENTORY.name, callStart, INVENTORY.start, INVENTORY.end, [str('fi.span.kind', 'tool'),
+          str('session.id', pcSessionName), str('input.value', JSON.stringify({ sku: 'JKT-NAVY-M' })),
+          str('output.value', JSON.stringify({ in_stock: true, quantity: 12 }))], pcRoot),
+      ]);
+      const messages = JSON.stringify([
+        { role: 'system', content: FILM_SYSTEM },
+        { role: 'user', content: [{ type: 'text', text: FILM_USER_TEXT },
+          { type: 'image_url', image_url: { url: `fi-attachment:${photo.occurrenceId}` } },
+          { type: 'file', file: { file_id: `fi-attachment:${sizeChart.occurrenceId}` } }] },
+      ]);
+      await sendSpans(shopName, 'shopping-assistant', [
+        spanAt(shopHex, shopRoot, 'shopping-assistant', shopStart, 0, 3000, [str('fi.span.kind', 'agent'),
+          str('input.value', FILM_USER_TEXT), str('output.value', FILM_REPLY)]),
+        spanAt(shopHex, describeSpan, 'describe_product', shopStart, 200, 1600, [str('fi.span.kind', 'llm'),
+          str('input.value', messages), str('input.mime_type', 'application/json'), str('output.value', FILM_DESCRIPTION),
+          str('turn.audio', `fi-attachment:${turnAudio.occurrenceId}`), ...carriers(shop.session, shop.seeded)], shopRoot),
+        spanAt(shopHex, composeSpan, 'compose_reply', shopStart, 1700, 2800, [str('fi.span.kind', 'llm'),
+          str('input.value', 'Write a short reply for the customer.'), str('output.value', FILM_REPLY)], shopRoot),
+      ]);
+      return { tag, voiceName, shopName, voiceProject, shopProject, shopHex, describeSpan, composeSpan, lkLookup,
+        lkTraceId: dashed(lkHex), pcTraceId: dashed(pcHex), shopTraceId: dashed(shopHex),
+        lkRec: lk.seeded[0], pcRec: pc.seeded[0], shopSeeded: shop.seeded };
+    });
+    await cardFoot('Processing the sample media…');
+    await test.step('film seed: core media ready', async () => {
+      await expect(async () => {
+        const rows = [
+          ...await occurrenceRows(core.voiceProject, [core.lkRec.occurrenceId, core.pcRec.occurrenceId]),
+          ...await occurrenceRows(core.shopProject, core.shopSeeded.map(s => s.occurrenceId)),
+        ];
+        // A count only: the rows carry storage locators that must not reach an error message.
+        expect(rows.filter(r => r.bound && !r.deleted && r.state === 'ready').length).toBe(5);
+      }).toPass({ timeout: 120_000, intervals: [2000, 5000] });
+    });
+
+    // ---- optional tier: after the core is ready, so the shared validation queue serves it first ----
+    await cardFoot('Adding screenshots, clips and documents…');
+    const opt: FilmOptional = { outImage: null, outAudio: null, outVideo: null, fallback: null, screensHex: null, screens: [],
+      statesHex: null, pendingImage: null, pendingClip: null, segment: null, callCHex: null, callCItem: null, callDHex: null,
+      callDItems: [], voicemailHex: null, voicemail: null };
+    const pick = (r: FilmUpload, name: string) => r.seeded.find(s => s.name === name) ?? null;
+    const noFailures = (r: FilmUpload) => { if (r.failed.length) throw new Error(r.failed.join('; ')); };
+    await prep('output image, audio and video on compose_reply', async () => {
+      let webm: Buffer | null = null;
+      try {
+        webm = readFileSync(new URL('../../../futureagi/tracer/tests/fixtures/attachments/clip.webm', import.meta.url));
+      } catch { webm = null; }
+      const items: FilmItem[] = [
+        { name: 'output-image', bytes: canvasPng(800, 500, outputImage), mime: 'image/png', modality: 'image',
+          direction: 'output', purpose: 'model_output', parentSpanId: core.composeSpan },
+        { name: 'output-audio', bytes: toneWav(5, [392, 494, 587, 784, 659]), mime: 'audio/wav', modality: 'audio',
+          direction: 'output', purpose: 'model_output', parentSpanId: core.composeSpan },
+      ];
+      if (webm) items.push({ name: 'output-video', bytes: webm, mime: 'video/webm', modality: 'video',
+        direction: 'output', purpose: 'model_output', parentSpanId: core.composeSpan });
+      // The spans exist already: binding uses the upload's own parent, so no new OTLP is needed.
+      const r = await tryUpload(api, actor, core.shopName, core.shopProject, core.shopHex, items);
+      opt.outImage = pick(r, 'output-image'); opt.outAudio = pick(r, 'output-audio'); opt.outVideo = pick(r, 'output-video');
+      noFailures(r);
+      if (!webm) throw new Error('clip.webm unreadable');
+    });
+    await prep('unreferenced turn audio on describe_product', async () => {
+      // In no attribute and no carrier, so it lands on the fallback "Turn audio" row.
+      const r = await tryUpload(api, actor, core.shopName, core.shopProject, core.shopHex, [
+        { name: 'turn-audio-2', bytes: toneWav(2, [440, 554, 659, 880]), mime: 'audio/wav', modality: 'audio',
+          direction: 'input', purpose: 'turn_recording', parentSpanId: core.describeSpan }]);
+      opt.fallback = pick(r, 'turn-audio-2');
+      noFailures(r);
+    });
+    await prep('computer-use screenshots trace', async () => {
+      const traceHex = hex(16), root = hex(8), tools = [hex(8), hex(8), hex(8)];
+      const names = ['open_store_page', 'search_product', 'add_to_cart'];
+      const inputs = [{ page: 'jackets' }, { query: 'navy jacket' }, { sku: 'JKT-NAVY-M', quantity: 1 }];
+      const r = await tryUpload(api, actor, core.shopName, core.shopProject, traceHex, tools.map((spanId, i): FilmItem => ({
+        name: `screen-${i + 1}`, bytes: canvasPng(960, 600, mockScreen(i)), mime: 'image/png', modality: 'image',
+        direction: 'output', purpose: 'computer_screenshot', parentSpanId: spanId })));
+      const base = Date.now() - 6_000;
+      await sendSpans(core.shopName, 'browser-agent', [
+        spanAt(traceHex, root, 'browser-agent', base, 0, 4000, [str('fi.span.kind', 'agent'),
+          str('input.value', 'Add a navy jacket in size M to the cart.')]),
+        ...tools.map((spanId, i) => spanAt(traceHex, spanId, names[i], base, 400 + i * 1200, 1200 + i * 1200,
+          [str('fi.span.kind', 'tool'), str('input.value', JSON.stringify(inputs[i]))], root)),
+      ]);
+      opt.screensHex = traceHex; opt.screens = r.seeded;
+      noFailures(r);
+    });
+    await prep('upload states trace', async () => {
+      const traceHex = hex(16), root = hex(8), child = hex(8);
+      const r = await tryUpload(api, actor, core.shopName, core.shopProject, traceHex, [
+        { name: 'pending-image', bytes: png([90, 120, 200]), mime: 'image/png', modality: 'image', direction: 'output',
+          purpose: 'model_output', parentSpanId: child, initOnly: true },
+        { name: 'pending-clip', bytes: toneWav(1, [440]), mime: 'audio/wav', modality: 'audio', direction: 'input',
+          purpose: 'turn_recording', parentSpanId: child, initOnly: true },
+        { name: 'segment', bytes: toneWav(2, [330, 392, 494]), mime: 'audio/wav', modality: 'audio', direction: 'output',
+          purpose: 'tool_result', parentSpanId: child, recording: { recording_id: randomUUID(), segment_index: 0 } },
+      ]);
+      const pendingClip = pick(r, 'pending-clip');
+      const base = Date.now() - 5_000;
+      await sendSpans(core.shopName, 'media-capture', [
+        spanAt(traceHex, root, 'media-capture-agent', base, 0, 2500, [str('fi.span.kind', 'agent')]),
+        spanAt(traceHex, child, 'capture_states', base, 300, 2200, [str('fi.span.kind', 'llm'),
+          str('input.value', 'Describe the screen and the caller audio.'), str('output.value', 'Still collecting media.'),
+          ...(pendingClip ? [str('turn.audio', `fi-attachment:${pendingClip.occurrenceId}`)] : [])], root),
+      ]);
+      opt.statesHex = traceHex; opt.pendingImage = pick(r, 'pending-image'); opt.pendingClip = pendingClip;
+      opt.segment = pick(r, 'segment');
+      noFailures(r);
+    });
+    await prep('call recording states', async () => {
+      const cHex = hex(16), cRoot = hex(8), dHex = hex(16), dRoot = hex(8);
+      const c = await tryUpload(api, actor, core.voiceName, core.voiceProject, cHex, [
+        { name: 'call-c', ...filmRecording(RECORDING_OGG), parentSpanId: cRoot, initOnly: true }]);
+      const d = await tryUpload(api, actor, core.voiceName, core.voiceProject, dHex, [
+        { name: 'call-d-1', ...filmRecording(RECORDING_OGG), parentSpanId: dRoot },
+        { name: 'call-d-2', ...filmRecording(LIVEKIT_OGG), parentSpanId: dRoot }]);
+      const base = Date.now() - 9_000;
+      await sendSpans(core.voiceName, 'pipecat', [
+        spanAt(cHex, cRoot, PIPECAT_ROOT, base, 0, 7000, [str('fi.span.kind', PIPECAT_KIND), str('gen_ai.span.kind', PIPECAT_KIND),
+          str('session.id', `returns-call-${core.tag}`)]),
+        spanAt(dHex, dRoot, PIPECAT_ROOT, base, 0, 7000, [str('fi.span.kind', PIPECAT_KIND), str('gen_ai.span.kind', PIPECAT_KIND),
+          str('session.id', `billing-call-${core.tag}`)]),
+      ]);
+      opt.callCItem = pick(c, 'call-c'); opt.callCHex = opt.callCItem ? cHex : null;
+      opt.callDItems = d.seeded; opt.callDHex = d.seeded.length === 2 ? dHex : null;
+      noFailures(c); noFailures(d);
+    });
+    await prep('voicemail trace', async () => {
+      const traceHex = hex(16), root = hex(8), child = hex(8), sessionName = `voicemail-${core.tag}`;
+      const r = await tryUpload(api, actor, core.shopName, core.shopProject, traceHex, [
+        { name: 'voicemail', bytes: toneWav(3, [349, 440, 523, 440]), mime: 'audio/wav', modality: 'audio',
+          direction: 'output', purpose: 'tool_result', parentSpanId: child }]);
+      const base = Date.now() - 5_000;
+      await sendSpans(core.shopName, 'voicemail', [
+        spanAt(traceHex, root, 'voicemail-agent', base, 0, 2000, [str('fi.span.kind', 'agent'), str('session.id', sessionName)]),
+        spanAt(traceHex, child, 'fetch_voicemail', base, 200, 1400, [str('fi.span.kind', 'tool'), str('session.id', sessionName),
+          str('input.value', JSON.stringify({ mailbox: 'support' })), str('output.value', JSON.stringify({ messages: 1 }))], root),
+      ]);
+      opt.voicemailHex = traceHex; opt.voicemail = pick(r, 'voicemail');
+      noFailures(r);
+    });
+
+    // ---- readiness before any app frame (each wait is non-fatal) ----
+    await cardFoot('Processing the call recordings…');
+    await prep('voice projections ready', async () => {
+      for (const traceId of [core.lkTraceId, core.pcTraceId]) {
+        await expect.poll(async () => {
+          const rec = await voiceRecording(core.voiceProject, traceId);
+          return rec ? [rec.state, rec.manifest?.duration_ms ?? null] : null;
+        }, { timeout: UI_READY, intervals: [2000, 5000] }).toStrictEqual(['ready', DURATION_MS.livekit]);
+      }
+    });
+    // Peaks are fetched once when the player mounts, so they must be ready before the call opens.
+    await prep('LiveKit waveform peaks ready', async () => {
+      await expect.poll(() => probe.pg<{ state: string }>(`SELECT d.state FROM tracer_attachmentrecordingderivative d JOIN tracer_attachment a ON a.id=d.attachment_id WHERE a.client_id=$1 AND d.representation='peaks'`,
+        [core.lkRec.attachmentId]), POLL.ASYNC_JOB).toEqual([{ state: 'ready' }]);
+    });
+    await prep('optional media ready', async () => {
+      const ids = (items: (FilmSeeded | null)[]) => items.filter(present).map(s => s.occurrenceId);
+      const wanted: { projectId: string; ids: string[]; state: string }[] = [
+        { projectId: core.shopProject, state: 'ready',
+          ids: ids([opt.outImage, opt.outAudio, opt.outVideo, opt.fallback, ...opt.screens, opt.segment, opt.voicemail]) },
+        { projectId: core.shopProject, state: 'pending_upload', ids: ids([opt.pendingImage, opt.pendingClip]) },
+        { projectId: core.voiceProject, state: 'ready', ids: ids(opt.callDItems) },
+        { projectId: core.voiceProject, state: 'pending_upload', ids: ids([opt.callCItem]) },
+      ].filter(w => w.ids.length > 0);
+      if (!wanted.length) throw new Error('nothing optional seeded');
+      await expect.poll(async () => {
+        let met = 0;
+        for (const w of wanted) if (await countIn(w.projectId, w.ids, w.state) === w.ids.length) met += 1;
+        return met;
+      }, { timeout: 90_000, intervals: [2000, 5000] }).toBe(wanted.length);
+    });
+
+    // S01
+    await scene('LiveKit call: Conversation tab, seek by turn, tool span, play to end', async () => {
+      await setCaption('A voice call opens on its Conversation tab: the recording above, the transcript below');
+      const drawer = await openTrace(core.voiceProject, core.lkTraceId);
+      await selectSpan(drawer, LIVEKIT_SESSION);
+      const panel = await openConversation(drawer);
+      const play = panel.getByRole('button', { name: 'Play recording', exact: true });
+      const slider = panel.getByRole('slider', { name: 'Recording position' });
+      const player = panel.locator('audio');
+      await play.waitFor({ state: 'visible', timeout: UI_READY });
+      const waveform = panel.getByTestId('recording-waveform');
+      const hasWaveform = await expect(waveform).toBeVisible({ timeout: 15_000 }).then(() => true, () => false);
+      if (!hasWaveform) testInfo.annotations.push({ type: 'film-beat-skipped', description: 'LiveKit waveform not shown' });
+      await hold(3000);
+      if (hasWaveform) await beat('point at the waveform', async () => { await point(waveform, 5_000); await hold(1500); });
+      await setCaption('Clicking a turn moves the recording to that moment');
+      await clickIt(panel.getByText(TURNS[2].content, { exact: true }), 2500);
+      await clickIt(panel.getByText(TURNS[1].content, { exact: true }), 2500);
+      await setCaption('A tool call opens its span on the right; the recording stays where it was');
+      const tool = panel.getByRole('button', { exact: true,
+        name: `View span ${LOOKUP.name}, tool call, from 0:03.0 to 0:04.0 after call start` });
+      await glide(tool);
+      await tool.click();
+      if (current) current.span = LOOKUP.span;
+      await expect(drawer.getByText(core.lkLookup, { exact: true })).toBeVisible({ timeout: 15_000 });
+      await hold(3000);
+      await setCaption('Play runs the call to its end; the position and waveform follow along');
+      await slider.focus();
+      await slider.press('Home');
+      await clickIt(play, 2500);
+      await clickIt(panel.getByRole('button', { name: 'Pause recording', exact: true }), 2000);
+      await clickIt(play, 300);
+      await expect.poll(() => player.evaluate(endedAfter, 6500), { timeout: 20_000 }).toStrictEqual([true, true]);
+      await hold(2000);
+    });
+
+    // S02
+    await scene('Pipecat call without a transcript: background activity and playback', async () => {
+      await setCaption('A call without a transcript still lists its tool calls, timed from the start of the call');
+      const drawer = await openTrace(core.voiceProject, core.pcTraceId);
+      const panel = await openConversation(drawer);
+      const play = panel.getByRole('button', { name: 'Play recording', exact: true });
+      const slider = panel.getByRole('slider', { name: 'Recording position' });
+      const player = panel.locator('audio');
+      await play.waitFor({ state: 'visible', timeout: UI_READY });
+      await hold(3000);
+      await beat('point at background activity', async () => {
+        await point(panel.getByRole('region', { name: 'Background activity', exact: true }), 10_000);
+        await hold(1500);
+      });
+      await setCaption('Its tool call opens on the right; the recording still plays to the end');
+      await clickIt(panel.getByTestId('call-activity-row').first(), 3000);
+      if (current) current.span = INVENTORY.name;
+      await slider.focus();
+      await slider.press('Home');
+      await clickIt(play, 300);
+      await expect.poll(() => player.evaluate(endedAfter, 6500), { timeout: 20_000 }).toStrictEqual([true, true]);
+      await hold(2000);
+    });
+
+    // S03
+    await scene('Voice page player for the same call', async () => {
+      current = null;
+      markFirstFrame();
+      await page.goto(`${E2E.attachmentsAppUrl}/dashboard/observe/${core.voiceProject}/voice/${core.lkTraceId}`);
+      const recording = page.getByLabel('Attachment recording', { exact: true });
+      await recording.waitFor({ state: 'visible', timeout: UI_READY });
+      await setCaption("The same recording plays on the call's Voice page");
+      await hold(1500);
+      await beat('recording title', async () => {
+        await point(recording.getByText('Mixed recording', { exact: true }).first(), 10_000);
+        await hold(3000);
+      });
+      await beat('turn seek on the Voice page', async () => {
+        await clickIt(page.getByText(TURNS[2].content, { exact: true }).first(), 2000, 10_000);
+      });
+      const slider = recording.getByRole('slider', { name: 'Recording position' });
+      await slider.focus();
+      await slider.press('Home');
+      // Media is fetched only on Play.
+      await clickIt(recording.getByRole('button', { name: 'Play recording', exact: true }), 300);
+      await expect.poll(() => recording.locator('audio').evaluate(endedAfter, 6500), { timeout: 30_000 })
+        .toStrictEqual([true, true]);
+      await hold(2000);
+    });
+
+    // S04
+    await scene('Model span: image inside the user message, full-size view', async () => {
+      await setCaption('Images appear inside the message where the model received them');
+      const drawer = await ensureSpan(core.shopProject, core.shopTraceId, 'describe_product');
+      await beat('switch to the Chat view', async () => {
+        await clickIt(drawer.getByRole('tab', { name: 'Chat', exact: true }), 1200, 10_000);
+      });
+      const message = drawer.locator('div').filter({ hasText: FILM_USER_TEXT })
+        .filter({ has: page.getByLabel('Message images') }).last();
+      await message.waitFor({ state: 'visible', timeout: UI_READY });
+      // Thumbnails load lazily on a short grant: bring the message on screen at once.
+      await message.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      const image = message.getByLabel('Message images').getByRole('img').first();
+      await image.waitFor({ state: 'attached', timeout: UI_READY });
+      await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0),
+        { timeout: 30_000 }).toBe(true);
+      await point(image);
+      await hold(3000);
+      await setCaption('Click an image to see it at full size');
+      await clickIt(drawer.getByRole('button', { name: 'Open Input · message 2 · part 2 image at full size' }), 500);
+      await zoomShown('Input · message 2 · part 2 image');
+      await hold(3500);
+      await clickIt(page.getByRole('button', { name: 'Close image' }).first(), 1500);
+    });
+
+    // S05
+    await scene('Clip buttons in Attributes: attribute clip and Turn audio row', async () => {
+      await closeZoom();
+      await setCaption('Audio named by an attribute plays right in the Attributes table');
+      const drawer = await ensureSpan(core.shopProject, core.shopTraceId, 'describe_product');
+      await clickIt(drawer.getByRole('button', { name: 'Play clip: turn.audio', exact: true }), 300);
+      await beat('clip shows Pause while it plays', async () => {
+        await expect(drawer.getByRole('button', { name: 'Pause clip: turn.audio', exact: true })).toBeVisible({ timeout: 10_000 });
+      });
+      await hold(3500);
+      await beat('fallback Turn audio row', async () => {
+        const fallback = opt.fallback;
+        if (!fallback) throw new Error('not seeded');
+        await gate(core.shopProject, [fallback.occurrenceId], 'ready', 15_000);
+        await setCaption('Turn audio that no attribute names is listed at the top of the table');
+        await clickIt(drawer.getByRole('button', { name: 'Play clip: Turn audio 1', exact: true }), 2500, 15_000);
+      });
+    });
+
+    // S06
+    await scene('Document card with Download', async () => {
+      await closeZoom();
+      await setCaption('Documents are listed with a download button; they never open inline');
+      const drawer = await ensureSpan(core.shopProject, core.shopTraceId, 'describe_product');
+      const listed = drawer.getByLabel('Span attachments').first();
+      await point(listed.getByText('PDF document', { exact: true }).first());
+      await hold(2500);
+      const download = listed.getByRole('button', { name: 'Download Input · message 2 · part 3 PDF' });
+      await glide(download);
+      // Both armed together, so a failed click never leaves an unawaited download wait behind.
+      const [saved] = await Promise.all([page.waitForEvent('download', { timeout: 30_000 }), download.click()]);
+      const fileName = saved.suggestedFilename();
+      await setCaption(/^[\w.-]{1,40}$/.test(fileName) && !FILM_CAPTION_BANNED.test(fileName)
+        ? `Saved as ${fileName}; nothing opens in the page` : 'The browser saves the file; nothing opens in the page');
+      await hold(2000);
+    });
+
+    // S07
+    await scene('Attachments list: output image, Load audio, Load video', async () => {
+      await closeZoom();
+      if (!opt.outImage && !opt.outAudio && !opt.outVideo) throw new Error('not seeded');
+      await setCaption('Other media on a span are listed under Attachments and load only when asked');
+      const drawer = await ensureSpan(core.shopProject, core.shopTraceId, 'compose_reply');
+      const listed = drawer.getByLabel('Span attachments').first();
+      await listed.waitFor({ state: 'visible', timeout: 15_000 });
+      await listed.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await point(listed.getByText('Attachments', { exact: true }).first(), 10_000);
+      await hold(2500);
+      let shown = 0;
+      shown += Number(await beat('output image full size', async () => {
+        const item = opt.outImage;
+        if (!item) throw new Error('not seeded');
+        await gate(core.shopProject, [item.occurrenceId], 'ready', 15_000);
+        await clickIt(drawer.getByRole('button', { name: 'Open Output image at full size' }), 500, 15_000);
+        await zoomShown('Output image');
+        await hold(3000);
+        await clickIt(page.getByRole('button', { name: 'Close image' }).first(), 1200);
+      }));
+      shown += Number(await beat('Load audio', async () => {
+        const item = opt.outAudio;
+        if (!item) throw new Error('not seeded');
+        await gate(core.shopProject, [item.occurrenceId], 'ready', 15_000);
+        await clickIt(drawer.getByRole('button', { name: 'Load audio: Output audio' }), 800, 15_000);
+        const audio = drawer.getByLabel('Output audio').and(drawer.locator('audio'));
+        await audio.waitFor({ state: 'visible', timeout: 20_000 });
+        await expect.poll(() => audio.evaluate((n: HTMLAudioElement) => n.readyState >= 1), { timeout: 20_000 }).toBe(true);
+        await glide(audio);
+        const box = await audio.boundingBox();
+        if (box) await page.mouse.click(box.x + 20, box.y + box.height / 2);
+        await page.waitForTimeout(800);
+        if (await audio.evaluate((n: HTMLAudioElement) => n.paused))
+          await audio.evaluate((n: HTMLAudioElement) => { n.play().catch(() => undefined); });
+        await hold(5000);
+        await audio.evaluate((n: HTMLAudioElement) => n.pause()).catch(() => {});
+      }));
+      shown += Number(await beat('Load video', async () => {
+        const item = opt.outVideo;
+        if (!item) throw new Error('not seeded');
+        await gate(core.shopProject, [item.occurrenceId], 'ready', 15_000);
+        await clickIt(drawer.getByRole('button', { name: 'Load video: Output video' }), 800, 15_000);
+        const video = drawer.getByLabel('Output video').and(drawer.locator('video'));
+        await video.waitFor({ state: 'visible', timeout: 20_000 });
+        await expect.poll(() => video.evaluate((n: HTMLVideoElement) => n.readyState >= 1), { timeout: 20_000 }).toBe(true);
+        await glide(video);
+        const box = await video.boundingBox();
+        if (box) await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await page.waitForTimeout(800);
+        if (await video.evaluate((n: HTMLVideoElement) => n.paused))
+          await video.evaluate((n: HTMLVideoElement) => { n.play().catch(() => undefined); });
+        const seconds = await video.evaluate((n: HTMLVideoElement) => (Number.isFinite(n.duration) ? n.duration : 5));
+        await expect.poll(() => video.evaluate((n: HTMLVideoElement) => n.ended),
+          { timeout: Math.min(30_000, Math.ceil(seconds * 1000) + 10_000) }).toBe(true);
+        await hold(2000);
+      }));
+      if (!shown) throw new Error('no output media shown');
+    });
+
+    // S08
+    await scene('Computer-use screenshot filmstrip', async () => {
+      await closeZoom();
+      const screensHex = opt.screensHex;
+      if (!screensHex || opt.screens.length !== 3) throw new Error('not seeded');
+      await gate(core.shopProject, opt.screens.map(s => s.occurrenceId), 'ready', 30_000);
+      await setCaption('Computer-use screenshots form a step-by-step filmstrip across the trace');
+      // The root is selected on open and shows the whole trace's filmstrip; never click it.
+      const drawer = await openTrace(core.shopProject, dashed(screensHex));
+      const strip = drawer.getByRole('region', { name: 'Computer-use screenshots' });
+      await strip.waitFor({ state: 'visible', timeout: 20_000 });
+      await strip.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await strip.getByRole('button', { name: 'Zoom Screenshot 1 of 3' }).waitFor({ state: 'visible', timeout: 20_000 });
+      await point(strip.getByText('Step 1 of 3', { exact: true }));
+      await hold(3000);
+      await setCaption('Step through with the arrows, the step numbers or the keyboard');
+      await clickIt(strip.getByRole('button', { name: 'Next screenshot' }), 2500);
+      await clickIt(strip.getByRole('button', { name: 'Step 3: add_to_cart' }), 2500);
+      await strip.press('ArrowLeft');
+      await hold(2000);
+      // A beat, so a missed full-size view still leaves the View span moment below on film.
+      await beat('screenshot full size', async () => {
+        const zoom = strip.getByRole('button', { name: 'Zoom Screenshot 2 of 3' });
+        await zoom.waitFor({ state: 'visible', timeout: 15_000 });
+        await clickIt(zoom, 500);
+        await zoomShown('Screenshot 2 of 3');
+        await hold(3000);
+        await clickIt(page.getByRole('button', { name: 'Close image' }).first(), 1500);
+      });
+      await setCaption('View span jumps to the step that took the screenshot');
+      await clickIt(strip.getByRole('button', { name: 'View span', exact: true }), 3000);
+      if (current) current.span = 'search_product';
+    });
+
+    // S09
+    await scene('Span-level states: uploading, processing clip, incomplete capture', async () => {
+      await closeZoom();
+      const statesHex = opt.statesHex;
+      if (!statesHex) throw new Error('not seeded');
+      const pendingImage = opt.pendingImage, pendingClip = opt.pendingClip, segment = opt.segment;
+      const pending = [pendingImage, pendingClip].filter(present).map(s => s.occurrenceId);
+      const pendingOk = pending.length > 0
+        && await gate(core.shopProject, pending, 'pending_upload', 20_000).then(() => true, () => false);
+      const segmentOk = segment !== null
+        && await gate(core.shopProject, [segment.occurrenceId], 'ready', 20_000).then(() => true, () => false);
+      if (!pendingOk && !segmentOk) throw new Error('no upload state reached');
+      await setCaption('Media still uploading or only partly captured is labelled instead of shown');
+      const drawer = await ensureSpan(core.shopProject, dashed(statesHex), 'capture_states');
+      let shown = 0;
+      if (pendingOk && pendingImage) shown += Number(await beat('Uploading placeholder', async () => {
+        await point(drawer.getByRole('status').filter({ hasText: 'Uploading' }).first(), 15_000);
+        await hold(3000);
+      }));
+      if (pendingOk && pendingClip) shown += Number(await beat('Clip processing in Attributes', async () => {
+        await point(drawer.getByRole('status').filter({ hasText: 'Clip processing' }).first(), 15_000);
+        await hold(3000);
+      }));
+      if (segmentOk) shown += Number(await beat('Incomplete capture', async () => {
+        await point(drawer.getByRole('status').filter({ hasText: 'Incomplete capture' }).first(), 15_000);
+        await hold(3000);
+      }));
+      if (!shown) throw new Error('no state shown');
+    });
+
+    // S10
+    await scene('Call recording states in the Conversation tab', async () => {
+      await closeZoom();
+      const callC = opt.callCHex, callD = opt.callDHex;
+      if (!callC && !callD) throw new Error('not seeded');
+      await setCaption("A call's recording shows its status until it can play");
+      let shown = 0;
+      if (callC) shown += Number(await beat('call recording still uploading', async () => {
+        const traceId = dashed(callC);
+        await expect.poll(async () => (await voiceRecording(core.voiceProject, traceId))?.state ?? null,
+          { timeout: 30_000, intervals: [2000, 5000] }).toBe('pending_upload');
+        const drawer = await openTrace(core.voiceProject, traceId);
+        const panel = await openConversation(drawer, 15_000);
+        await point(panel.getByText('Uploading recording').first(), 15_000);
+        await hold(3000);
+      }));
+      if (callD) shown += Number(await beat('call with two recordings', async () => {
+        const traceId = dashed(callD);
+        await expect.poll(async () => (await voiceRecording(core.voiceProject, traceId))?.state ?? null,
+          { timeout: 30_000, intervals: [2000, 5000] }).toBe('rejected');
+        const drawer = await openTrace(core.voiceProject, traceId);
+        const panel = await openConversation(drawer, 15_000);
+        await setCaption('A call with two different recordings is not guessed between');
+        await point(panel.getByText('Recording unavailable').first(), 15_000);
+        await hold(3000);
+      }));
+      if (!shown) throw new Error('no call state shown');
+    });
+
+    // S11, last: deleting the session denies this trace's media.
+    await scene('Media after its session is deleted', async () => {
+      await closeZoom();
+      const voicemailHex = opt.voicemailHex, voicemail = opt.voicemail;
+      if (!voicemailHex || !voicemail) throw new Error('not seeded');
+      await gate(core.shopProject, [voicemail.occurrenceId], 'ready', 20_000);
+      const traceId = dashed(voicemailHex);
+      const sessions = await readAttachmentSessions(probe, core.shopProject, traceId);
+      if (sessions.length !== 1) throw new Error(`sessions ${sessions.length}`);
+      await setCaption('After a session is deleted, its media is no longer served');
+      const drawer = await ensureSpan(core.shopProject, traceId, 'fetch_voicemail');
+      const load = drawer.getByRole('button', { name: 'Load audio: Output audio' });
+      await point(load);
+      await hold(2000);
+      const deleted = await actor.api.request('delete', SESSION(sessions[0].session_id));
+      if (deleted.status !== 204) throw new Error(`delete ${deleted.status}`);
+      await clickIt(load, 300);
+      await expect(drawer.getByRole('status').filter({ hasText: 'Unavailable' }).first()).toBeVisible({ timeout: 15_000 });
+      await hold(3000);
+    });
+
+    // S12
+    await scene('End card', async () => {
+      await setCaption('').catch(() => {});
+      await page.setContent(filmCardHtml(FILM_TITLE, 'Media stays with the trace, the call and the step where it was used.', ''));
+      await hold(4000);
+    });
+  } finally {
+    const scenes = results.filter(r => !r.scene.startsWith('prep: ')).map(r => [r.scene, r.atSec]);
+    await testInfo.attach('film-scenes', { contentType: 'application/json', body: JSON.stringify(results, null, 2) }).catch(() => {});
+    await testInfo.attach('film-chapters', { contentType: 'application/json',
+      body: JSON.stringify({ filmStartMs, firstAppFrameSec: chapters.firstAppFrameSec, scenes }, null, 2) }).catch(() => {});
+    await api.dispose();
+  }
+});
