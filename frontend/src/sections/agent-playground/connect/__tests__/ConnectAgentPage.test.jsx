@@ -393,8 +393,12 @@ describe("ConnectAgentPage", () => {
       container.querySelector('input[type="file"][webkitdirectory]'),
     ).toBeNull();
     expect(
+      container.querySelector('input[type="file"][accept*=".zip"]'),
+    ).toBeNull();
+    expect(
       screen.getByRole("button", { name: "Browse folder" }),
     ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose a ZIP" })).toBeDisabled();
     expect(
       within(screen.getByTestId("connect-upload-folder")).getByText(offNote),
     ).toBeInTheDocument();
@@ -465,7 +469,13 @@ describe("ConnectAgentPage", () => {
         container.querySelector('input[type="file"][webkitdirectory]'),
       ).toBeNull();
       expect(
+        container.querySelector('input[type="file"][accept*=".zip"]'),
+      ).toBeNull();
+      expect(
         screen.getByRole("button", { name: "Browse folder" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByRole("button", { name: "Choose a ZIP" }),
       ).toBeDisabled();
       expect(
         within(screen.getByTestId("connect-upload-folder")).getByText(

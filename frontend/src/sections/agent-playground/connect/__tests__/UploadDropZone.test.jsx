@@ -107,16 +107,21 @@ describe("UploadDropZone", () => {
     ).toBeDisabled();
   });
 
-  it("disables Browse folder and shows the reason when unavailableNote is set", () => {
+  it("disables folder and ZIP upload controls and shows the reason when unavailableNote is set", () => {
     const note =
       "Code connections are unavailable because agent reading is turned off.";
-    render(
+    const { container } = render(
       <UploadDropZone onScanned={vi.fn()} disabled unavailableNote={note} />,
     );
 
     expect(
       screen.getByRole("button", { name: "Browse folder" }),
     ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Choose a ZIP" })).toBeDisabled();
+    expect(folderInput(container)).toBeNull();
+    expect(
+      container.querySelector('input[type="file"][accept*=".zip"]'),
+    ).toBeNull();
     expect(screen.getByText(note)).toBeInTheDocument();
   });
 
