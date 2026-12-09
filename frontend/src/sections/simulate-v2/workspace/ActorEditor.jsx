@@ -60,12 +60,10 @@ const lines = (text) =>
 */
 const WORLD_ONLY = "world";
 const CHANNEL_NOTES = {
-  nearby:
-    "Speaks on the call from beside the caller, and takes no action in the world.",
+  nearby: "Speaks on the call from beside the caller; takes no actions.",
   "takes-phone":
-    "Takes over the call from the caller partway through, and takes no action in the world.",
-  "second-person":
-    "Writes in the same chat as the caller, and takes no action in the world.",
+    "Takes over the call from the caller partway through; takes no actions.",
+  "second-person": "Writes in the same chat as the caller; takes no actions.",
 };
 const CHANNEL_LABELS = {
   nearby: "Heard nearby",
@@ -348,7 +346,7 @@ function ActorForm({
     {
       id: WORLD_ONLY,
       label: "Acts in the world only",
-      note: "Never speaks in the conversation. Takes part only through the world's actions, like approving a refund.",
+      note: "Never speaks; takes part only through the world's actions, like approving.",
     },
     ...joins.map((k) => ({
       id: k.id,
@@ -740,6 +738,7 @@ function ActorForm({
             })}
           </Stack>
           <Typography
+            noWrap
             sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}
           >
             {channels.find((c) => c.id === channel)?.note}
