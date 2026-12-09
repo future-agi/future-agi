@@ -295,9 +295,9 @@ class InviteCreateAPIView(APIView):
         # organization Admin's invite. The whole request is refused before any
         # write, and each address is checked again under its account lock.
         if actor_level < Level.ADMIN:
-            invited_accounts = User.objects.annotate(
-                email_lower=Lower("email")
-            ).filter(email_lower__in=emails)
+            invited_accounts = User.objects.annotate(email_lower=Lower("email")).filter(
+                email_lower__in=emails
+            )
             for account in invited_accounts:
                 if _membership_removed(account, organization, account.email):
                     logger.info(

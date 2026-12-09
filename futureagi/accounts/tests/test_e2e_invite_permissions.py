@@ -977,9 +977,7 @@ class TestRemovedMemberInvite:
         try:
             resp = client.post(
                 INVITE_URL,
-                _invite_payload(
-                    "removed-admin@futureagi.com", Level.MEMBER, workspace
-                ),
+                _invite_payload("removed-admin@futureagi.com", Level.MEMBER, workspace),
                 format="json",
             )
         finally:
