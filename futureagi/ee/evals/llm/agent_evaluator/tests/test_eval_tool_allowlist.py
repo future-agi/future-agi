@@ -136,9 +136,12 @@ async def test_first_cluster_turn_with_empty_override_refuses_search():
     execute.assert_not_awaited()
     [call] = result["tool_calls"]
     assert (call["tool_name"], call["status"]) == ("web_search", "error")
-    assert call["result_full"] == ToolResult.permission_denied(
-        "Tool 'web_search' is not enabled for this run."
-    ).content
+    assert (
+        call["result_full"]
+        == ToolResult.permission_denied(
+            "Tool 'web_search' is not enabled for this run."
+        ).content
+    )
 
 
 @pytest.mark.parametrize(
@@ -156,6 +159,9 @@ def test_disabled_search_returns_a_tool_refusal(knowledge_base_id, offered_names
 
     assert offered == offered_names
     execute.assert_not_awaited()
-    assert content == ToolResult.permission_denied(
-        "Tool 'web_search' is not enabled for this run."
-    ).content
+    assert (
+        content
+        == ToolResult.permission_denied(
+            "Tool 'web_search' is not enabled for this run."
+        ).content
+    )
