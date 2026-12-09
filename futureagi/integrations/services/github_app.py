@@ -159,13 +159,20 @@ def _app_jwt() -> str:
     )
 
 
-def _installation_gone(response: requests.Response) -> bool:
+def _installation_gone(installation_id: str, response: requests.Response) -> bool:
     """Whether GitHub's refusal to mint an installation token means the app was
-    removed (404) or suspended (403 mentioning suspension), not another 403 such
-    as permissions, org policy, or IP allowlist."""
+    removed (404) or suspended (403 on an installation GitHub reports as
+    suspended), not another 403 such as permissions, org policy, or IP
+    allowlist."""
     if response.status_code == 404:
         return True
-    return response.status_code == 403 and "suspended" in (response.text or "").lower()
+    if response.status_code != 403:
+        return False
+    try:
+        _account, suspended = _installation_account(installation_id)
+    except GitHubAppError:
+        return False
+    return suspended
 
 
 def installation_token(installation_id: str) -> str:
@@ -184,7 +191,7 @@ def installation_token(installation_id: str) -> str:
             f"GitHub rejected installation {installation_id}",
             retryable=response.status_code >= 500,
             github_status=response.status_code,
-            installation_gone=_installation_gone(response),
+            installation_gone=_installation_gone(installation_id, response),
         )
     try:
         token = response.json().get("token")
@@ -601,6 +608,32 @@ def apply_installation_event(*, installation_id: str, action: str) -> None:
         action=action,
         connections=changed,
     )
+
+
+def uninstall_installation(installation_id: str) -> None:
+    try:
+        response = _send(
+            "delete",
+            f"{API_URL}/app/installations/{installation_id}",
+            headers=_headers(_app_jwt()),
+        )
+    except GitHubAppError:
+        logger.warning("github_installation_not_uninstalled", exc_info=True)
+        return
+    if response.status_code not in (204, 404):
+        logger.warning(
+            "github_installation_not_uninstalled", status_code=response.status_code
+        )
+        return
+    forget_repositories(installation_id)
+
+
+def release_installation(installation_id: str) -> None:
+    still_used = IntegrationConnection.no_workspace_objects.filter(
+        platform=IntegrationPlatform.GITHUB, external_project_name=installation_id
+    ).exists()
+    if not still_used:
+        uninstall_installation(installation_id)
 
 
 def _installation_repositories(installation_id: str) -> list[Repository]:
