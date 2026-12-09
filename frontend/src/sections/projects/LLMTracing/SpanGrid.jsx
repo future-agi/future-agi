@@ -22,12 +22,10 @@ import NumberQuickFilterPopover from "src/components/ComplexFilter/QuickFilterCo
 import {
   AllowedGroups,
   applyQuickFilters,
-  FILTER_FOR_HAS_EVAL,
   SPAN_DEFAULT_COLUMNS,
   mergeCellStyle,
   generateAnnotationColumnsForTracing,
   normalizeConfigKeys,
-  toBackendFilters,
 } from "./common";
 import CustomTraceRenderer from "./Renderers/CustomTraceRenderer";
 import CustomTraceHeaderRenderer from "./Renderers/CustomTraceHeaderRenderer";
@@ -80,7 +78,8 @@ import {
 } from "./observeListPayload";
 import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
 import Iconify from "src/components/iconify";
-import { isSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
 import { RAN_AFTER_LOADING_COLUMN_ID } from "./defaultColumns";
 import {
   OBSERVE_SKILL_COPY,
@@ -176,7 +175,7 @@ export const SkillLoadNameCell = (props) => {
 
 SkillLoadNameCell.propTypes = { data: PropTypes.object };
 
-const getSpanListColumnDefs = (col) => {
+const getSpanListColumnDefs = (col, skillTraces) => {
   const colId = col?.id;
   const isInputOutput = colId === "input" || colId === "output";
   const isCustomColumn = col?.groupBy === "Custom Columns";
@@ -246,7 +245,6 @@ const getSpanListColumnDefs = (col) => {
         return null;
       }
 
-      const skillTraces = isSkillTracesEnabled();
       if (skillTraces && colId === RAN_AFTER_LOADING_COLUMN_ID) {
         return { component: RanAfterLoadingCell };
       }
@@ -328,7 +326,7 @@ const SpanGrid = React.forwardRef(
       pendingCustomColumnsRef,
       canonicalOrderRef,
       canonicalColumnsRef,
-      enabled = true,
+      enabled: listEnabled = true,
       // False while the list runs on a remembered project source that project
       // detail has not confirmed yet: responses are held until it is.
       sourceConfirmed = true,
@@ -382,6 +380,10 @@ const SpanGrid = React.forwardRef(
     const readStateRef = useRef("complete");
     const readMessage = getQueryReadMessage(readState);
     const [continuationNotice, setContinuationNotice] = useState(null);
+    const { skillTracesEnabled: skillTraces, blocked, requestParams } = useObserveListScope({
+      filters, extraFilters, metricFilters, hasEvalFilter,
+    });
+    const enabled = listEnabled && !blocked;
     const [gridLoading, setGridLoading] = useState(enabled);
     const firstPageRequestRef = useRef(0);
     const loadingRequestRef = useRef(0);
@@ -588,6 +590,7 @@ const SpanGrid = React.forwardRef(
       const bottomRowObj = {};
 
       for (const eachCol of columns) {
+        if (!skillTraces && eachCol?.id === RAN_AFTER_LOADING_COLUMN_ID) continue;
         // Bucket each custom col alone so it stays flat in its store position
         // (a shared bucket collapsed them together and oscillated the order).
         if (eachCol?.groupBy && eachCol.groupBy !== "Custom Columns") {
@@ -610,7 +613,7 @@ const SpanGrid = React.forwardRef(
           if (!AllowedGroups.includes(group) && cols.length === 1) {
             const c = cols[0];
             bottomRowObj[c?.id] = c?.average ? `${c?.average}` : null;
-            const colDef = getSpanListColumnDefs(c);
+            const colDef = getSpanListColumnDefs(c, skillTraces);
             // Custom col: flat, but keep its width/style.
             if (c?.groupBy === "Custom Columns") {
               return {
@@ -629,7 +632,7 @@ const SpanGrid = React.forwardRef(
             marryChildren: true,
             children: cols.map((c) => {
               bottomRowObj[c?.id] = c?.average ? `Average ${c?.average}` : null;
-              const colDef = getSpanListColumnDefs(c);
+              const colDef = getSpanListColumnDefs(c, skillTraces);
               return {
                 ...colDef,
                 minWidth: 200,
@@ -657,7 +660,7 @@ const SpanGrid = React.forwardRef(
           },
         ],
       };
-    }, [columns, showMetricsIds]);
+    }, [columns, showMetricsIds, skillTraces]);
 
     const dataSource = useMemo(
       () => {
@@ -717,14 +720,7 @@ const SpanGrid = React.forwardRef(
                   // project_id as org-scoped (used by user-detail page).
                   ...(observeId ? { project_id: observeId } : {}),
                   page_size: requestPageSize,
-                  filters: JSON.stringify(
-                    toBackendFilters([
-                      ...filters,
-                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-                      ...(extraFilters || EMPTY_EXTRA_FILTERS),
-                      ...(metricFilters || []),
-                    ]),
-                  ),
+                  ...requestParams(),
                 });
 
               const exactPage = await shareInFlightListPage({
@@ -1076,6 +1072,7 @@ const SpanGrid = React.forwardRef(
     useEffect(() => {
       return () => resetMetricIds();
     }, [resetMetricIds]);
+    if (blocked) return <SkillFilterPausedState ref={gridElementRef} />;
     return (
       <Box
         ref={gridElementRef}

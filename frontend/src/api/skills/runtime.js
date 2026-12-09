@@ -71,8 +71,8 @@ function runtimeRead({ route, path = {}, params = () => ({}), mapper = camelizeR
  */
 export function runtimeErrorKind(error) {
   const code = error?.response?.data?.code || error?.code;
-  const status = error?.response?.status;
-  if (code === 'project_not_readable' || status === 403) return 'denied';
+  const status = error?.response?.status ?? error?.statusCode;
+  if (code === 'project_not_readable' || status === 403 || status === 401) return 'denied';
   if (code === 'runtime_read_budget_exceeded') return 'slow';
   if (code === 'runtime_read_unavailable' || code === 'runtime_read_too_large' || code === RUNTIME_ROUTE_PENDING) return 'unavailable';
   if (code === 'invalid_runtime_query' || status === 400) return 'invalid';
@@ -87,7 +87,8 @@ export function runtimeErrorKind(error) {
  */
 export function useSkillRuntime(skillId, { window: windowValue = '7d', projectIds = [], groupBy = 'version', cursor, enabled = true } = {}) {
   const projects = projectParam(projectIds);
-  const bounds = useMemo(() => runtimeWindow(windowValue), [windowValue]);
+  // Freeze one window for an uninterrupted probe, panel and cursor pages.
+  const bounds = useMemo(() => (enabled ? runtimeWindow(windowValue) : null), [enabled, windowValue]);
   return useSkillV11Query({
     parts: [skillId, 'runtime', { window: windowValue, projects: projects || 'all', groupBy, ...bounds, cursor: cursor || null }],
     load: runtimeRead({

@@ -4,8 +4,8 @@ import { useSearchParams } from 'react-router-dom';
 import { Stack, Typography } from '@mui/material';
 import ContentSkeleton from 'src/components/content-skeleton';
 import MetricStrip from 'src/components/metric-strip';
-import RuntimePagination, { useRuntimePagination } from './RuntimePagination';
-import { runtimeErrorKind, useSkillRuntime } from 'src/api/skills/runtime';
+import RuntimePagination from './RuntimePagination';
+import { runtimeErrorKind } from 'src/api/skills/runtime';
 import TechnicalDetails from 'src/sections/skills/components/TechnicalDetails';
 import { AuthorizedProjectPicker } from 'src/sections/skills/governance/AdoptionPanel';
 import AgentPanel, { agentPanelInput } from './AgentPanel';
@@ -15,7 +15,7 @@ import ProductionMoveCard, { formatMetric } from './ProductionMoveCard';
 import RuntimeDiagnosis, { RuntimeNotes } from './RuntimeDiagnosis';
 import { RuntimeQueryState, WindowSelect } from './RuntimeParts';
 import {
-  ABOUT_LINES, ABOUT_THIS_DATA, DEFAULT_WINDOW, DIAGNOSIS, LOADING_RUNTIME, METRIC, PROJECTS_LABEL,
+  ABOUT_LINES, ABOUT_THIS_DATA, DIAGNOSIS, LOADING_RUNTIME, METRIC, PROJECTS_LABEL,
   RUNTIME_ERROR, RUNTIME_TAB, formatCost, formatCount, formatMs, formatPercent, leadSentence,
 } from './runtimeCopy';
 
@@ -68,16 +68,17 @@ export function AboutRuntimeData() {
  * the strip and the table; the move card owns its own window. There is no
  * Version filter: `viewingVersion` (the header's "Viewing vN") marks a row.
  */
-export default function RuntimeTab({ skill, versions = [], productionVersion, viewingVersion, onRollback, onCheckTracing }) {
+export default function RuntimeTab({ runtimeData, skill, versions = [], productionVersion, viewingVersion, onRollback, onCheckTracing }) {
   const controlId = useId();
   const [params] = useSearchParams();
-  const [windowValue, setWindowValue] = useState(DEFAULT_WINDOW);
-  const [projectIds, setProjectIds] = useState([]);
   const [agent, setAgent] = useState(null);
-  const paging = useRuntimePagination([skill.id, windowValue, projectIds]);
-  const query = useSkillRuntime(skill.id, { window: windowValue, projectIds, cursor: paging.cursor });
+  const { windowValue, setWindowValue, projectIds, setProjectIds, paging, query } = runtimeData;
   const errorKind = query.isError ? runtimeErrorKind(query.error) : null;
-  const data = query.data;
+  // Only a successful read is shown. React Query keeps the last page through
+  // a later error, and after a denial that page is no longer the user's to see.
+  const data = query.isSuccess ? query.data : undefined;
+  // Close the agent panel with the rows it came from; it does not reopen.
+  if (!data && agent) setAgent(null);
   const rows = data?.rows ?? [];
   const agentRows = rows.filter((row) => row.agent);
   const urlMove = params.get('move');
@@ -132,15 +133,20 @@ export default function RuntimeTab({ skill, versions = [], productionVersion, vi
 
           <RuntimeNotes coverage={data.coverage} truncated={data.truncated} incomplete={incomplete} noEvals={noEvals} />
           <AboutRuntimeData />
+          <AgentPanel open={Boolean(agent)} onClose={() => setAgent(null)} agent={agent} window={windowValue} />
         </>
       )}
-      <RuntimePagination paging={paging} query={query} />
-      <AgentPanel open={Boolean(agent)} onClose={() => setAgent(null)} agent={agent} window={windowValue} />
+      {/* The pager stays while a later page loads or fails, so the first page is
+          still reachable; a denial hides it, and only a successful page offers Next. */}
+      {errorKind !== 'denied' && (
+        <RuntimePagination paging={paging} query={{ data, isFetching: query.isFetching, isPending: query.isPending }} />
+      )}
     </Stack>
   );
 }
 
 RuntimeTab.propTypes = {
+  runtimeData: PropTypes.object.isRequired,
   skill: PropTypes.shape({ id: PropTypes.string.isRequired, name: PropTypes.string.isRequired }).isRequired,
   versions: PropTypes.array,
   productionVersion: PropTypes.number,
