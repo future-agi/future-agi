@@ -1529,14 +1529,15 @@ def _eval_task_progress_by_id(tasks):
     }
 
 
+def _eval_task_view_context(request):
+    # The contract check runs before the view body. Passing the view lets
+    # EvalTaskSerializer resolve project and evaluator ids in the same caller
+    # scope as the detail read, the create and the edit themselves.
+    return {"view": request.parser_context["view"]}
+
+
 def _eval_task_edit_preflight_context(request):
-    # The contract check runs before the view loads the task. Passing the view
-    # lets EvalTaskSerializer resolve project and evaluator ids in the same
-    # caller scope as the detail read and the edit itself.
-    return {
-        "view": request.parser_context["view"],
-        "sampling_edit_preflight": True,
-    }
+    return {**_eval_task_view_context(request), "sampling_edit_preflight": True}
 
 
 class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
@@ -1798,21 +1799,26 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     def _attach_visible_evals(self, task):
         """Show ``task`` with the evaluators visible in the caller's workspace.
 
-        The task keeps every stored link. Its answer lists the same evaluators
-        as the detail read, so each listed id is one this request may see.
+        The answer lists the same evaluators as the detail read, so each listed
+        id is one this request may see. Like the detail read, it reads at most
+        the relation limit and refuses a task linked to more.
         """
         # Primary: the answer reflects the edit saved in this request.
-        visible = (
+        visible = list(
             self._scope_custom_eval_config_queryset(
                 CustomEvalConfig.objects.using("default")
             )
             .filter(eval_tasks__id=task.pk)
             .only("id", "name", "project_id", "created_at")
-            .order_by("-created_at", "id")
+            .order_by("-created_at", "id")[
+                : _EVAL_TASK_LIST_COMPATIBILITY_RELATION_LIMIT + 1
+            ]
         )
+        if len(visible) > _EVAL_TASK_LIST_COMPATIBILITY_RELATION_LIMIT:
+            raise EvalTaskCompatibilityScopeTooBroad
         task._prefetched_objects_cache = {
             **getattr(task, "_prefetched_objects_cache", {}),
-            "evals": list(visible),
+            "evals": visible,
         }
         return task
 
@@ -1951,12 +1957,17 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     def _locked_detail_edit(self, request, *args, **kwargs):
         # Validation resolves the pin and checks queued work against this exact
         # revision. A concurrent edit/freeze must not slip in before save.
-        with transaction.atomic():
-            self._locking_detail_edit = True
-            try:
-                return super().update(request, *args, **kwargs)
-            finally:
-                self._locking_detail_edit = False
+        try:
+            with transaction.atomic():
+                self._locking_detail_edit = True
+                try:
+                    return super().update(request, *args, **kwargs)
+                finally:
+                    self._locking_detail_edit = False
+        except EvalTaskCompatibilityScopeTooBroad:
+            # Raised by the answer read inside the block above: the edit rolls
+            # back, so an edit that cannot be answered saves nothing.
+            return self._eval_task_response_too_large()
 
     def _require_evals_in_task_project(self, serializer):
         """Accept only evaluators of the task's resulting project.
@@ -1990,8 +2001,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         self._require_evals_in_task_project(serializer)
         super().perform_update(serializer)
         # The detail edit answers with the evaluators the detail read shows:
-        # those visible in the caller's workspace. The saved task keeps every
-        # stored link, including links to evaluators of other workspaces.
+        # those visible in the caller's workspace. An edit that does not send
+        # evaluators keeps every stored link, including links to evaluators of
+        # other workspaces; an edit that sends them replaces the set.
         self._attach_visible_evals(serializer.instance)
 
     @primary_required
@@ -2023,6 +2035,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             400: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },
+        serializer_context=_eval_task_view_context,
     )
     def create(self, request, *args, **kwargs):
         try:

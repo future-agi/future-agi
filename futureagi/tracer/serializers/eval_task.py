@@ -416,12 +416,23 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     def get_fields(self):
         fields = super().get_fields()
         # The task view resolves project and evaluator ids in the caller's
-        # scope. The contract check and the edit both pass the view here, so
-        # an id outside that scope is answered exactly like an unknown id.
+        # scope. The contract checks, the create and the edits all pass the
+        # view here, so an id outside that scope is answered exactly like an
+        # unknown id.
         view = self.context.get("view")
         scope_relations = getattr(view, "scope_eval_task_relations", None)
         if scope_relations is not None:
             scope_relations(fields)
+            return fields
+        # Without the view there is no caller scope, so no project or
+        # evaluator id resolves. Reading a saved task does not use these
+        # querysets, and neither does a partial edit that omits both fields.
+        if "project" in fields:
+            fields["project"].queryset = fields["project"].queryset.none()
+        if "evals" in fields:
+            # many=True validates through the child, not ManyRelatedField itself.
+            evals_field = fields["evals"].child_relation
+            evals_field.queryset = evals_field.queryset.none()
         return fields
 
     def validate_filters(self, value):
@@ -625,30 +636,11 @@ class EditEvalTaskSerializer(serializers.Serializer):
         )
 
     def validate_evals(self, value):
+        # The view checks each id in the caller's scope and against the task's
+        # project, and answers every id it cannot use with one message.
         if not value:
             raise serializers.ValidationError("At least one eval config is required.")
-        try:
-            eval_objects = list(
-                CustomEvalConfig.objects.using("default").filter(
-                    id__in=value, deleted=False
-                )
-            )
-
-            if len(eval_objects) != len(value):
-                found_ids = [str(obj.id) for obj in eval_objects]
-                missing_ids = [
-                    str(uuid) for uuid in value if str(uuid) not in found_ids
-                ]
-                if missing_ids:
-                    raise serializers.ValidationError(
-                        f"Could not find eval configs with IDs: {', '.join(missing_ids)}"
-                    )
-
-            return value
-        except Exception as e:
-            raise serializers.ValidationError(
-                f"Invalid eval config IDs: {str(e)}"
-            ) from e
+        return value
 
 
 class EvalTaskUpdateRequestSerializer(EditEvalTaskSerializer):
