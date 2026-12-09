@@ -637,6 +637,18 @@ export const ACTOR_EDIT_FIELDS = [
   "keepsPrivate",
   "handsOverWhen",
   "doneWhen",
+  /* Dev's actor fields the sentence-style Add actor drawer saves. */
+  "style",
+  "triggerKind",
+  "triggerValue",
+  "momentTurn",
+  "timeoutSec",
+  "noAnswer",
+  "takenWith",
+  "play",
+  "answers",
+  "maxTurns",
+  "files",
 ];
 
 export const actorEditsOf = (envState) => envState?.actorEdits || {};
