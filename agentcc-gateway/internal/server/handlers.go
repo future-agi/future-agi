@@ -1253,6 +1253,12 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			req.Model = resolved
 		}
 		matchedGroup, allowed := h.accessGroupChecker.Check(rc.Model, keyGroups)
+		if !allowed && isScheduledReplay(ctx) {
+			// The submitting key's groups no longer include the model: the
+			// gateway's own key refusal, recorded as not authorized.
+			models.WriteError(w, models.ErrForbidden(scheduled.ErrNotAuthorized.Error()))
+			return
+		}
 		if !allowed {
 			desc := h.accessGroupChecker.DescribeAllowed(keyGroups)
 			models.WriteError(w, models.ErrForbidden(
@@ -1263,12 +1269,13 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 			rc.SetMetadata("access_group_matched", matchedGroup)
 		}
 	}
+	rc.Flags.AccessGroupModel = rc.Model
 
-	// For a queued request, a narrowed model grant is a terminal refusal,
-	// even if routing that model would also have failed for another reason.
-	// The key is read as it is now, not as it was bound.
+	// For a queued request, a narrowed model grant or model access group is a
+	// terminal refusal, even if routing that model would also have failed for
+	// another reason. The key is read as it is now, not as it was bound.
 	schedKey, schedRefusal := scheduledCurrentKey(ctx)
-	if schedRefusal == nil && schedKey != nil && !schedKey.CanAccessModel(rc.Model) {
+	if schedRefusal == nil && schedKey != nil && (!schedKey.CanAccessModel(rc.Model) || h.scheduledGroupDenies(schedKey, rc.Model)) {
 		schedRefusal = models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
 	}
 	if schedRefusal != nil {
@@ -1656,18 +1663,28 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 			rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
 		}
 		// A scheduled job's key, as it is now, is checked against each
-		// candidate before it is chosen; one it does not grant is skipped. If
-		// that leaves none, the primary's own unavailability is reported below,
-		// which stays retryable: skipping a candidate does not refuse the job.
-		// A key that is gone, changed or inactive refuses the job.
+		// candidate before it is chosen; a provider it does not grant is
+		// excluded and the same model resolved again, so another provider of
+		// that model can still serve it. If that leaves none, the primary's own
+		// unavailability is reported below, which stays retryable: skipping a
+		// candidate does not refuse the job. A key that is gone, changed or
+		// inactive refuses the job. Ordinary requests exclude nothing.
 		for _, fbModel := range effectiveFallbacks.GetChain(model) {
-			p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, nil)
-			if ok {
+			var excluded map[string]bool
+			for ctx.Err() == nil {
+				p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, excluded)
+				if !ok || excluded[id] {
+					break
+				}
 				refusal, stop := scheduledCandidateRefusal(ctx, fbModel, upstream, id)
 				if stop {
 					return nil, "", refusal
 				}
 				if refusal != nil {
+					if excluded == nil {
+						excluded = make(map[string]bool)
+					}
+					excluded[id] = true
 					continue
 				}
 				rc.Provider = id
@@ -1692,14 +1709,14 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 // dispatchChat records translation decisions for this physical attempt and pins
 // price and attribution to the adapter that actually served the response.
 func (h *Handlers) dispatchChat(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, p providers.Provider) error {
-	if refusal := scheduledScopeRefusal(ctx, rc); refusal != nil {
+	if refusal := h.scheduledDispatchRefusal(ctx, rc); refusal != nil {
 		return routing.RejectDispatch(refusal)
 	}
 	noteRouteDrops(w, rc, p, rc.Request)
 	markScheduledDispatch(ctx)
 	resp, err := h.callChatProvider(ctx, p, rc.Request)
 	if err != nil {
-		return err
+		return scheduledUpstreamError(ctx, err)
 	}
 	pinPriceTable(rc, p)
 	rc.ServedBy = p

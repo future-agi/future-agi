@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,11 +51,28 @@ func TestScheduledSubmitRefusesManagedServiceToken(t *testing.T) {
 		t.Fatalf("could not obtain a licence-authorized context (status %d)", admit.Code)
 	}
 
+	// A job the executor would run if no authentication were configured.
+	localJob := func() *scheduled.ScheduledJob {
+		return &scheduled.ScheduledJob{
+			Principal: "local",
+			Request:   []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"test"}]}`),
+			ClientIP:  scheduledAddress,
+		}
+	}
+
+	// With key auth on, or with key auth off and licence auth on (the
+	// licence-only gateway), the executor refuses that job before any call.
 	for _, keyAuth := range []bool{true, false} {
 		t.Run(fmt.Sprintf("key-auth=%t", keyAuth), func(t *testing.T) {
 			f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
 				cfg.Auth.Enabled = keyAuth
+				if !keyAuth {
+					cfg.LicenseAuth = config.LicenseAuthConfig{Enabled: true, PublicKey: string(pub)}
+				}
 			})
+			if !keyAuth && !f.srv.handlers.asyncKeyRequired {
+				t.Fatal("the fixture is not a licence-only gateway; the test would prove nothing")
+			}
 			// Call the handler itself: the request must reach it and be refused there.
 			r := httptest.NewRequest(http.MethodPost, "/v1/scheduled", strings.NewReader(`{"delay":"1h","request":{"model":"turing_small","messages":[{"role":"user","content":"test"}]}}`)).WithContext(licensed)
 			r.Header.Set("Content-Type", "application/json")
@@ -64,10 +82,17 @@ func TestScheduledSubmitRefusesManagedServiceToken(t *testing.T) {
 			if w.Code != http.StatusUnauthorized || storedScheduledJobs(t, f) != 0 {
 				t.Fatalf("license-only submission: status %d, want 401 and no stored job", w.Code)
 			}
-			if _, err := f.srv.executeScheduled(&scheduled.ScheduledJob{Principal: "local"}); err != scheduled.ErrNotAuthorized || f.calls.Load() != 0 {
+			if _, err := f.srv.executeScheduled(localJob()); err != scheduled.ErrNotAuthorized || f.calls.Load() != 0 {
 				t.Fatal("executor accepted local authority with authentication configured")
 			}
 		})
+	}
+
+	// Control: with neither key nor licence auth, the same job runs, so the
+	// refusals above are the authentication modes' and not the job's.
+	open := newScheduledExecutionFixture(t, func(cfg *config.Config) { cfg.Auth.Enabled = false })
+	if _, err := open.srv.executeScheduled(localJob()); err != nil || open.calls.Load() != 1 {
+		t.Fatalf("local job with no authentication: %v, upstream calls %d; want completion with one call", err, open.calls.Load())
 	}
 
 	// Through the router with the licence middleware on, the token is refused
@@ -124,19 +149,58 @@ func scheduledCreatorJob(f *scheduledExecutionFixture) *scheduled.ScheduledJob {
 	}
 }
 
-// A panic while replaying a scheduled run must not crash the gateway: it is a
-// retryable error, neither "not authorized" nor "refused by policy".
+// A panic while replaying a scheduled run must not crash the gateway: before
+// any provider call it is a retryable error, neither "not authorized", nor
+// "refused by policy", nor an unknown outcome.
 func TestScheduledReplayPanicBecomesARetryableError(t *testing.T) {
 	f := newScheduledExecutionFixture(t, nil, &scheduledStopPlugin{panics: true})
 	_, err := f.srv.executeScheduled(scheduledCreatorJob(f))
 	if err == nil {
 		t.Fatal("a panicking replay reported success")
 	}
-	if errors.Is(err, scheduled.ErrNotAuthorized) || errors.Is(err, scheduled.ErrRefusedByPolicy) {
-		t.Fatalf("a panic was recorded as a terminal refusal: %v", err)
+	if errors.Is(err, scheduled.ErrNotAuthorized) || errors.Is(err, scheduled.ErrRefusedByPolicy) || errors.Is(err, scheduled.ErrOutcomeUnknown) {
+		t.Fatalf("a panic before dispatch was recorded as terminal: %v", err)
 	}
 	if strings.Contains(err.Error(), "synthetic handler panic") {
 		t.Fatal("the panic value reached the error")
+	}
+	if n := f.calls.Load(); n != 0 {
+		t.Fatalf("upstream calls %d; the panic must come before the call", n)
+	}
+}
+
+// scheduledPanicOncePlugin panics in the pipeline, before any provider call,
+// on the first request only.
+type scheduledPanicOncePlugin struct{ panicked atomic.Bool }
+
+func (*scheduledPanicOncePlugin) Name() string  { return "scheduled-panic-once" }
+func (*scheduledPanicOncePlugin) Priority() int { return 1001 }
+func (p *scheduledPanicOncePlugin) ProcessRequest(context.Context, *models.RequestContext) pipeline.PluginResult {
+	if p.panicked.CompareAndSwap(false, true) {
+		panic("synthetic handler panic")
+	}
+	return pipeline.ResultContinue()
+}
+func (*scheduledPanicOncePlugin) ProcessResponse(context.Context, *models.RequestContext) pipeline.PluginResult {
+	return pipeline.ResultContinue()
+}
+
+// End to end through the scheduler: a replay that panics before any provider
+// call on its first attempt is retried, and the job completes on its second
+// attempt with exactly one provider call.
+func TestScheduledPanicBeforeDispatchIsRetriedByTheScheduler(t *testing.T) {
+	f := newScheduledExecutionFixture(t, nil, &scheduledPanicOncePlugin{})
+	id := f.submit(t, scheduledCreator, time.Second)
+	f.wait(t)
+	job, err := f.srv.handlers.scheduledStore.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != scheduled.StatusCompleted || job.Attempts != 2 || job.Response == nil {
+		t.Fatalf("job after a panic before dispatch: status %q, error %q, attempts %d; want completion on the second attempt", job.Status, job.Error, job.Attempts)
+	}
+	if n := f.calls.Load(); n != 1 {
+		t.Fatalf("upstream calls %d, want exactly 1", n)
 	}
 }
 
@@ -211,6 +275,48 @@ func TestScheduledRefusalsAreClassified(t *testing.T) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+// A vendor's 401 through the real adapter. The anthropic adapter maps an
+// authentication_error onto the gateway's own authentication error type and
+// records no upstream status, the same shape as the gateway's refusal of a
+// key. The job is still refused by policy, not recorded as a refusal of its
+// own key, on its first attempt, after its one call to the vendor.
+func TestScheduledVendorAuthenticationErrorIsRefusedByPolicy(t *testing.T) {
+	var calls atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			fmt.Fprint(w, `{"data":[]}`)
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`)
+	}))
+	t.Cleanup(up.Close)
+	f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+		cfg.Providers["sched-vendor"] = config.ProviderConfig{APIFormat: "anthropic", APIKey: "fixture-operator-sched-vendor", BaseURL: up.URL, Models: []string{"vendor-model"}}
+	})
+	scheduledInternalKey(t, f, nil)
+	id := submitScheduledModel(t, f, scheduledPeer, "vendor-model")
+	f.wait(t)
+	job, err := f.srv.handlers.scheduledStore.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.MaxAttempts < 2 {
+		t.Fatalf("max attempts %d leaves no room for a retry; the test would prove nothing", job.MaxAttempts)
+	}
+	if job.Status != scheduled.StatusFailed || job.Error != scheduled.ErrRefusedByPolicy.Error() || job.Attempts != 1 || job.Response != nil {
+		t.Fatalf("status %q, error %q, attempts %d; want failed, refused by policy, 1 attempt", job.Status, job.Error, job.Attempts)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("vendor calls %d, want 1", n)
+	}
+	if n := f.calls.Load(); n != 0 {
+		t.Fatalf("other upstream calls %d, want none", n)
 	}
 }
 

@@ -98,6 +98,63 @@ func scheduledScopeRefusal(ctx context.Context, rc *models.RequestContext) *mode
 	return models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
 }
 
+// scheduledGroupDenies reports whether the model access groups of k, a
+// scheduled job's key as it is now, deny model, checked as the chat handler
+// checks a key's groups. A key without groups, or a gateway without access
+// groups, denies nothing.
+func (h *Handlers) scheduledGroupDenies(k *auth.APIKey, model string) bool {
+	if k == nil || !h.accessGroupChecker.IsEnabled() {
+		return false
+	}
+	groups := splitCSV(k.Metadata["access_groups"])
+	if len(groups) == 0 {
+		return false
+	}
+	_, allowed := h.accessGroupChecker.Check(model, groups)
+	return !allowed
+}
+
+// scheduledDispatchRefusal is checked before every provider call of a
+// scheduled replay, the retry of a target included: scheduledScopeRefusal,
+// and the submitting key's model access groups as they are now for the model
+// the handler checked them for (rc.Flags.AccessGroupModel). A group change
+// made while an earlier call was in flight is therefore refused here too. It
+// is nil for ordinary requests.
+func (h *Handlers) scheduledDispatchRefusal(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	k, refusal := scheduledCurrentKey(ctx)
+	if refusal != nil {
+		return refusal
+	}
+	if k == nil {
+		return nil
+	}
+	model := rc.Flags.AccessGroupModel
+	if model == "" {
+		model = rc.Model
+	}
+	if h.scheduledGroupDenies(k, model) {
+		return models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+	}
+	return scheduledScopeRefusal(ctx, rc)
+}
+
+// scheduledUpstreamError records, for a scheduled replay, that a 401 or 403
+// returned by a provider call is the provider's answer. Adapters map a
+// vendor's authentication or permission error onto the gateway's own error
+// types without recording the upstream status, and without it the job would
+// be recorded as not authorized, a refusal of its own key. Any other error,
+// and every error of an ordinary request, is returned unchanged.
+func scheduledUpstreamError(ctx context.Context, err error) error {
+	apiErr, ok := err.(*models.APIError)
+	if !ok || apiErr.UpstreamStatus > 0 || !isScheduledReplay(ctx) ||
+		(apiErr.Status != http.StatusUnauthorized && apiErr.Status != http.StatusForbidden) {
+		return err
+	}
+	marked := *apiErr
+	marked.UpstreamStatus = apiErr.Status
+	return &marked
+}
+
 // scheduledCandidateRefusal checks a resolved model-fallback candidate or a
 // provider-failover target before it is chosen or dispatched, against the
 // submitting key as it is now: the key must grant its provider and either the
@@ -258,6 +315,17 @@ func scheduledRefusal(w *httptest.ResponseRecorder) error {
 	return scheduled.ErrRefusedByPolicy
 }
 
+// scheduledGuardrailUnavailable reports whether w holds the gateway's
+// guardrail_unavailable answer, a 503: a guardrail that could not run, not a
+// decision about the request.
+func scheduledGuardrailUnavailable(w *httptest.ResponseRecorder) bool {
+	if w.Code != http.StatusServiceUnavailable {
+		return false
+	}
+	var body models.ErrorResponse
+	return json.Unmarshal(w.Body.Bytes(), &body) == nil && body.Error.Code == "guardrail_unavailable"
+}
+
 func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -299,7 +367,8 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 	if err != nil {
 		return nil, errors.New("invalid scheduled request")
 	}
-	ctx = context.WithValue(ctx, scheduledDispatchKey{}, new(atomic.Bool))
+	dispatched := new(atomic.Bool)
+	ctx = context.WithValue(ctx, scheduledDispatchKey{}, dispatched)
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)).WithContext(ctx)
 	// No proxy headers are replayed. The transport peer for this in-process
 	// request is the address already extracted at submission, even if empty.
@@ -313,6 +382,11 @@ func (s *Server) executeScheduled(job *scheduled.ScheduledJob) (json.RawMessage,
 		return nil, err
 	}
 	if w.Header().Get("x-should-retry") == "false" {
+		// A guardrail that could not run before any provider call refused
+		// nothing that was sent: the next attempt may find it available.
+		if !dispatched.Load() && scheduledGuardrailUnavailable(w) {
+			return nil, fmt.Errorf("scheduled completion failed with status %d", w.Code)
+		}
 		return nil, scheduledRefusal(w) // a policy gate refused release; do not repeat the call
 	}
 	switch w.Code {

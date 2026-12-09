@@ -724,7 +724,11 @@ func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyIsRevokedBeforeTheRetry(t *t
 // refuses it; the organization is the owner here, as the key's Owner field is
 // not part of its identity. Deleted: without the missing-key check the
 // identity comparison reads a nil key, and the run panics after a provider
-// call instead of being refused as not authorized.
+// call instead of being refused as not authorized. Moved to an access group
+// without the model: the key stays active, keeps its identity and still grants
+// gpt-4o and both targets, so only the dispatch check of its model access
+// groups as they are now refuses it; the handler's group check had already
+// passed with the key as it was bound.
 //
 // Re-syncing the key with its identity unchanged and its expiry still ahead
 // lets the retry through and the second target serve the job, so neither
@@ -744,6 +748,9 @@ func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyChangesBeforeTheRetry(t *tes
 	move := func(keys *auth.KeyStore, id string) { resync(keys, id, hash, "beta", time.Now().Add(time.Hour)) }
 	remove := func(keys *auth.KeyStore, _ string) {
 		resync(keys, "synthetic-other-id", auth.HashKey("synthetic-other"), "alpha", time.Now().Add(time.Hour))
+	}
+	regroup := func(keys *auth.KeyStore, id string) {
+		keys.Update(id, nil, nil, nil, nil, map[string]string{"access_groups": "mini-only"})
 	}
 	for _, tc := range []struct {
 		name    string
@@ -767,6 +774,10 @@ func TestScheduledRetryIsRefusedAtDispatchWhenTheKeyChangesBeforeTheRetry(t *tes
 			return k != nil && k.IsActive() && k.KeyHash == hash && k.Metadata["org_id"] == "beta" && k.CanAccessModel("gpt-4o")
 		}},
 		{name: "deleted", change: remove, refused: true, changed: func(k *auth.APIKey) bool { return k == nil }},
+		{name: "moved to an access group without the model", change: regroup, refused: true, changed: func(k *auth.APIKey) bool {
+			return k != nil && k.IsActive() && k.KeyHash == hash && k.Metadata["org_id"] == "alpha" && k.CanAccessModel("gpt-4o") &&
+				k.CanAccessProvider("sched-a") && k.CanAccessProvider("sched-b") && k.Metadata["access_groups"] == "mini-only"
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hold := newScheduledHold()
@@ -1022,6 +1033,49 @@ func TestScheduledInternalKeyResolveFallbackSkipsAnUngrantedCandidate(t *testing
 				t.Fatalf("a provider outside the chain was called %d times", n)
 			}
 		})
+	}
+}
+
+// The same resolution-time fallback, where the only fallback model has two
+// routing targets: sched-a, which the key does not grant and which the routing
+// pick with nothing excluded takes, and sched-b, which it does grant. The
+// primary, pool-model, does not resolve (its only target, sched-p, is
+// unhealthy). sched-a is excluded and model-b resolved again, so sched-b serves
+// the job with one call for model-b, and the fallback model is not abandoned
+// after its first pick.
+func TestScheduledInternalKeyResolveFallbackTriesTheModelsOtherProvider(t *testing.T) {
+	pool := newScheduledTargetUpstream(t, http.StatusOK)
+	a := newScheduledTargetUpstream(t, http.StatusOK)
+	b := newScheduledTargetUpstream(t, http.StatusOK)
+	f := newScheduledExecutionFixture(t, func(cfg *config.Config) {
+		cfg.Providers["sched-p"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-sched-p", BaseURL: pool.url, Models: []string{"sched-p-model"}}
+		cfg.Providers["sched-a"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-sched-a", BaseURL: a.url, Models: []string{"model-b"}}
+		cfg.Providers["sched-b"] = config.ProviderConfig{APIFormat: "openai", APIKey: "fixture-operator-sched-b", BaseURL: b.url, Models: []string{"model-b"}}
+		cfg.Routing.DefaultStrategy = "least-latency"
+		cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
+			"pool-model": {{Provider: "sched-p"}},
+			"model-b":    {{Provider: "sched-a"}, {Provider: "sched-b"}},
+		}
+		cfg.Routing.ModelFallbacks = map[string][]string{"pool-model": {"model-b"}}
+	})
+	router := f.srv.handlers.registry.Router()
+	// Least latency takes sched-a first. The seeds are far apart, so samples
+	// recorded while the job runs cannot reorder them.
+	router.RecordLatency("sched-a", time.Hour)
+	router.RecordLatency("sched-b", 1000*time.Hour)
+	router.SetHealthy("sched-p", false)
+	if pick, err := f.srv.handlers.registry.ResolveForScope("model-b", nil, nil); err != nil || pick.Provider.ID() != "sched-a" {
+		t.Fatal("the pick for model-b with nothing excluded is not sched-a; the test would prove nothing")
+	}
+	out, err := f.srv.executeScheduled(scheduledInternalJob(t, f, "pool-model", []string{"sched-p", "sched-b"}))
+	if err != nil || !strings.Contains(string(out), "target answer") {
+		t.Fatalf("%v; want sched-b's answer for model-b", err)
+	}
+	if got := b.sent(); len(got) != 1 || got[0] != "model-b" {
+		t.Fatalf("sched-b got %v; want one call for model-b", got)
+	}
+	if p, x, o := pool.calls.Load(), a.calls.Load(), f.calls.Load(); p != 0 || x != 0 || o != 0 {
+		t.Fatalf("upstream calls: pool %d, ungranted sched-a %d, other %d; want none", p, x, o)
 	}
 }
 

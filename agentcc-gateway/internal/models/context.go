@@ -213,6 +213,12 @@ type RequestFlags struct {
 	// resolved to the model map's provider for it instead. Callers cannot
 	// set it.
 	ModelMapLookup bool
+
+	// AccessGroupModel is the model the chat handler checked against the
+	// key's model access groups, before complexity routing can change
+	// rc.Model. A scheduled job's dispatch checks the same model against the
+	// key's groups as they are then. Callers cannot set it.
+	AccessGroupModel string
 }
 
 // UpstreamOverride pairs the upstream model name sent with the logical model

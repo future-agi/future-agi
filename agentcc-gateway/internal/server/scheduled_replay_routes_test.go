@@ -37,15 +37,15 @@ func installCountingMirror(f *scheduledExecutionFixture, target, targetModel str
 }
 
 // A scheduled replay is never mirrored. The internal key grants sched-g, the
-// route's only target, and sched-f, the model fallback's provider; the mirror
-// rule sends every model to sched-m, which the key does not grant. An
-// internal key is not limited to its org's providers, so before this rule its
-// replay was mirrored to sched-m. The job runs twice: the first run is served
-// by sched-g and the second, identical, from the cache (sched-g is not called
-// again). Neither is mirrored. The live control with the same key is mirrored
-// both when served by sched-g and when served from the cache, so the mirror
-// and the cache-hit path are live in this fixture; and sched-m then receives
-// exactly the two live mirrors.
+// route's only target, sched-f, the model fallback's provider, and sched-m,
+// to which the mirror rule sends every model, so the mirror's own allow-list
+// check passes for this key and cannot be what stops a scheduled mirror. The
+// job runs twice: the first run is served by sched-g and the second,
+// identical, from the cache (sched-g is not called again). Neither is
+// mirrored. The live control with the same key is mirrored both when served
+// by sched-g and when served from the cache, so the mirror and the cache-hit
+// path are live in this fixture; and sched-m then receives exactly the two
+// live mirrors.
 func TestScheduledReplayIsNeverMirrored(t *testing.T) {
 	g := newScheduledTargetUpstream(t, http.StatusOK)
 	fb := newScheduledTargetUpstream(t, http.StatusOK)
@@ -58,7 +58,7 @@ func TestScheduledReplayIsNeverMirrored(t *testing.T) {
 		cfg.Routing.ModelFallbacks = map[string][]string{"gpt-4o": {"model-f"}}
 	}, cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute))
 	lookups := installCountingMirror(f, "sched-m", "model-m")
-	job := scheduledInternalJob(t, f, "gpt-4o", []string{"sched-g", "sched-f"})
+	job := scheduledInternalJob(t, f, "gpt-4o", []string{"sched-g", "sched-f", "sched-m"})
 	// Caching is opt-in per organization; the organization still has no
 	// providers of its own.
 	f.srv.handlers.tenantStore.Set("alpha", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
