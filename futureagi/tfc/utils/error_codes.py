@@ -1105,8 +1105,8 @@ err_dict = {
     ],
     "NO_DEACTIVATED_MEMBERSHIP": ["No deactivated membership found."],
     "INVITE_MEMBERSHIP_REMOVED": [
-        "This user is no longer a member of this organization. Reactivate them "
-        "or send them a new organization invite instead."
+        "This user is no longer a member of this organization. An organization "
+        "Admin can reactivate them or invite them again."
     ],
     "INVITE_PENDING_EXPIRED": [
         "This person's invitation has expired. Resend their organization invite, "

@@ -903,3 +903,125 @@ class TestInviteLifecycle:
         invite.refresh_from_db()
         assert invite.is_expired is True
         assert invite.effective_status == "Expired"
+
+
+# =====================================================================
+# Removed members
+# =====================================================================
+
+
+def _removed_member(organization, email, *, deleted=False):
+    """A member whose membership here was turned off, or also deleted."""
+    member = _make_user_with_role(organization, email, "Member", Level.MEMBER)
+    OrganizationMembership.all_objects.filter(
+        user=member, organization=organization
+    ).update(is_active=False, deleted=deleted)
+    return member
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestRemovedMemberInvite:
+    """Below org Admin, an invite never brings back a removed member."""
+
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_ws_admin_invite_of_a_removed_member_is_refused_and_writes_nothing(
+        self, organization, workspace, deleted
+    ):
+        removed = _removed_member(
+            organization, "removed-ws@futureagi.com", deleted=deleted
+        )
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-removed@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        client = _make_client(ws_admin, workspace)
+        try:
+            with patch("accounts.views.rbac_views.send_invite_email") as send:
+                resp = client.post(
+                    INVITE_URL,
+                    _invite_payload(
+                        "removed-ws@futureagi.com", Level.VIEWER, workspace
+                    ),
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
+        send.assert_not_called()
+        membership = OrganizationMembership.all_objects.get(
+            user=removed, organization=organization
+        )
+        assert membership.is_active is False
+        assert membership.deleted is deleted
+        assert not OrganizationInvite.objects.filter(
+            organization=organization, target_email="removed-ws@futureagi.com"
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(
+            user=removed, workspace=workspace
+        ).exists()
+
+    def test_org_admin_still_reactivates_a_removed_member(
+        self, organization, workspace
+    ):
+        removed = _removed_member(organization, "removed-admin@futureagi.com")
+        admin = _make_user_with_role(
+            organization, "orgadmin-removed@futureagi.com", "Admin", Level.ADMIN
+        )
+        client = _make_client(admin, workspace)
+        try:
+            resp = client.post(
+                INVITE_URL,
+                _invite_payload(
+                    "removed-admin@futureagi.com", Level.MEMBER, workspace
+                ),
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        membership = OrganizationMembership.all_objects.get(
+            user=removed, organization=organization
+        )
+        assert membership.is_active is True
+
+    def test_ws_admin_invite_of_an_address_with_no_membership_here_is_unaffected(
+        self, organization, workspace, user
+    ):
+        other_org = Organization.objects.create(name="Other Org")
+        set_workspace_context(organization=other_org)
+        User.objects.create_user(
+            email="outsider@example.com",
+            password="pass123",
+            name="Other Org User",
+            organization=other_org,
+            organization_role="Member",
+        )
+        set_workspace_context(workspace=workspace, organization=organization, user=user)
+        ws_admin = _make_ws_user(
+            organization,
+            workspace,
+            "wsadmin-outsider@futureagi.com",
+            "Member",
+            Level.MEMBER,
+            Level.WORKSPACE_ADMIN,
+        )
+        client = _make_client(ws_admin, workspace)
+        try:
+            resp = client.post(
+                INVITE_URL,
+                _invite_payload("outsider@example.com", Level.VIEWER, workspace),
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
+
+        assert resp.status_code == status.HTTP_200_OK, resp.json()
+        result = resp.json().get("result", resp.json())
+        assert "outsider@example.com" in result["invited"]

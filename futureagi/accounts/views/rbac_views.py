@@ -52,6 +52,7 @@ from accounts.utils import (
     existing_member_access_will_change,
     generate_password,
     lock_account_and_membership,
+    removed_membership_refusal,
     resolve_org,
     send_invite_email,
 )
@@ -167,6 +168,19 @@ def _actor_manages_invite_workspaces(actor, invite):
 # =====================================================================
 
 
+def _membership_removed(account, organization, email):
+    """Whether ``account``'s membership in ``organization`` was removed or
+    turned off, so that only Reactivate or an organization Admin brings it back.
+
+    An account that has never been active and was only invited, its invite
+    pending or expired, is not a removed member.
+    """
+    return (
+        removed_membership_refusal(account, organization, email)
+        == "INVITE_MEMBERSHIP_REMOVED"
+    )
+
+
 class InviteCreateAPIView(APIView):
     """
     POST /accounts/organization/invite/
@@ -255,6 +269,24 @@ class InviteCreateAPIView(APIView):
                 )
                 return gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
+        # Below org Admin, an address whose membership here was removed or
+        # turned off is refused: it comes back only through Reactivate or an
+        # organization Admin's invite. The whole request is refused before any
+        # write, and each address is checked again under its account lock.
+        if actor_level < Level.ADMIN:
+            invited_accounts = User.objects.annotate(
+                email_lower=Lower("email")
+            ).filter(email_lower__in=emails)
+            for account in invited_accounts:
+                if _membership_removed(account, organization, account.email):
+                    logger.info(
+                        "invite_refused_removed_membership",
+                        user_id=str(account.id),
+                    )
+                    return gm.forbidden_response(
+                        get_error_message("INVITE_MEMBERSHIP_REMOVED")
+                    )
+
         # The upsert below replaces a pending invite's workspace access. Below
         # org Admin, the actor may only do that when every workspace already on
         # the invite is one they administer; otherwise nothing is written.
@@ -324,6 +356,17 @@ class InviteCreateAPIView(APIView):
                     continue
 
                 with transaction.atomic():
+                    if actor_level < Level.ADMIN and existing_user is not None:
+                        # Checked again under the account lock: a membership
+                        # removed since the check above gets no invite here.
+                        lock_account_and_membership(organization, existing_user)
+                        locked_user = User.objects.get(pk=existing_user.pk)
+                        if _membership_removed(locked_user, organization, email):
+                            logger.info(
+                                "invite_skipped_removed_membership",
+                                user_id=str(existing_user.id),
+                            )
+                            continue
                     # Read before the upsert below: an invite already pending
                     # here means this call re-sends it, not a return.
                     awaiting_accept = OrganizationInvite.objects.filter(
