@@ -96,6 +96,12 @@ const KEPT_HOSTED = {
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
   "e2e-ci/e2e-images":
     "Docker data-root relocation unverified on the 4-vCPU disk layout",
+  "e2e-ci/e2e-images-frontend-hub":
+    "Docker data-root relocation unverified on the 4-vCPU disk layout",
+  "e2e-ci/e2e-images-frontend-skills":
+    "Docker data-root relocation unverified on the 4-vCPU disk layout",
+  "e2e-ci/e2e-images-frontend-feed":
+    "Docker data-root relocation unverified on the 4-vCPU disk layout",
   // A GCE shard's hosted rerun: the test job's own steps (its *ee_checkout too).
   "backend-ci/gce-rerun": "private package token",
 };
@@ -153,13 +159,33 @@ const CACHE_LOGIN = [
   "|| github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
 ].join(" ");
 const PRIVATE_CONFIG = "${{ runner.temp }}/ghcr-ro";
-// The job that builds each image once per run and hands it to the legs. It is
-// optional: a leg that cannot load an image builds its own, so no condition
-// reads its result.
+// The jobs that build each image once per run and hand it to the legs. They
+// are optional: a leg that cannot load an image builds its own, so no
+// condition reads their results. IMAGES_JOB holds the images every leg loads
+// (the services and both backend variants) and its result tells a leg whether
+// the run built any; each frontend variant has a job of its own, so a leg
+// waits only for the frontend it runs.
 const IMAGES_JOB = "e2e-images";
+// The image jobs each leg waits for, and no others.
+const LEG_IMAGE_JOBS = {
+  e2e: [IMAGES_JOB, "e2e-images-frontend-hub"],
+  skills: [IMAGES_JOB, "e2e-images-frontend-skills"],
+  "campaign-executor": [IMAGES_JOB, "e2e-images-frontend-skills"],
+  "error-feed": [IMAGES_JOB, "e2e-images-frontend-feed"],
+  "error-feed-db-control": [IMAGES_JOB],
+};
+const IMAGE_JOBS = new Set([
+  IMAGES_JOB,
+  ...Object.values(LEG_IMAGE_JOBS).flat(),
+]);
 // Each image-building E2E job and its bake step, the only step after the login that reads the config.
 const CACHE_LOGIN_JOBS = {
-  [IMAGES_JOB]: "Build the image once and save it for the legs",
+  ...Object.fromEntries(
+    [...IMAGE_JOBS].map((id) => [
+      id,
+      "Build the image once and save it for the legs",
+    ]),
+  ),
   e2e: "Build the stack images from PR code",
   skills: "Build the stack images from PR code",
   "campaign-executor": "Build the stack images from PR code",
@@ -384,7 +410,7 @@ test("a skipped or failed queue-pool never skips a job", () => {
         (need) =>
           need !== "queue-pool" &&
           need !== FORK_SIGNAL_JOB &&
-          need !== IMAGES_JOB,
+          !IMAGE_JOBS.has(need),
       ))
         assert.ok(
           condition.includes(`needs.${need}.result == 'success'`),
@@ -875,7 +901,7 @@ test("a fork pull request and a merge group not proved fork-free never log in to
     },
   });
   // Every job but the images job loads that job's artifacts.
-  const handedOver = (id) => id !== IMAGES_JOB;
+  const handedOver = (id) => !IMAGE_JOBS.has(id);
   for (const [id, bakeName] of Object.entries(CACHE_LOGIN_JOBS)) {
     const job = workflow.jobs[id];
     // The same hosted label and package read as before: nothing added (the
@@ -886,9 +912,40 @@ test("a fork pull request and a merge group not proved fork-free never log in to
       { contents: "read", packages: "read" },
       id,
     );
-    // A leg waits for the images job but never for its success.
-    assert.equal(needsOf(job).includes(IMAGES_JOB), handedOver(id), id);
+    // A leg waits for the image jobs it loads from, and for no other, but
+    // never for their success. The frontend jobs are the core job's steps and
+    // env, with their own matrix entry.
+    assert.deepEqual(
+      needsOf(job)
+        .filter((need) => IMAGE_JOBS.has(need))
+        .sort(),
+      [...(LEG_IMAGE_JOBS[id] ?? [])].sort(),
+      id,
+    );
     assert.doesNotMatch(String(job.if ?? ""), /e2e-images/, id);
+    // The frontend a leg waits for is the one it builds: its flag, or none.
+    for (const [jobId, flag, entry] of [
+      ["e2e-images-frontend-hub", "VITE_INSIGHTS_HUB", "insights_hub"],
+      ["e2e-images-frontend-skills", "VITE_SKILL_TRACES", "skill_traces"],
+    ])
+      if (LEG_IMAGE_JOBS[id]?.includes(jobId))
+        assert.equal(
+          [
+            job.env[flag],
+            workflow.jobs[jobId].strategy.matrix.include[0][entry],
+          ].filter((value) => value === "on").length,
+          2,
+          `${id}: ${jobId}`,
+        );
+    if (!handedOver(id)) {
+      assert.deepEqual(job.steps, workflow.jobs[IMAGES_JOB].steps, id);
+      assert.deepEqual(job.env, workflow.jobs[IMAGES_JOB].env, id);
+      assert.equal(
+        job.strategy.matrix.include.length,
+        id === IMAGES_JOB ? 5 : 1,
+        id,
+      );
+    }
     assert.ok(needsOf(job).includes(FORK_SIGNAL_JOB), id);
     assert.doesNotMatch(
       JSON.stringify(job.env ?? {}),

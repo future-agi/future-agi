@@ -3197,12 +3197,12 @@ class WorkflowTest(unittest.TestCase):
             return " ".join(text.split()).replace("[ ", "[").replace(", ]", "]")
 
         self.assertIn(
-            "needs: [changes, lock-wheels, queue-forks, e2e-images]",
+            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend-hub]",
             flat(self.job("e2e")),
         )
         self.assertNotIn("actions: read", self.job("e2e"))
         self.assertIn(
-            "needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks, e2e-images]",
+            "needs: [changes, lock-wheels, skill-packages, application-wheels, queue-forks, e2e-images, e2e-images-frontend-skills]",
             flat(self.job("skills")),
         )
         self.assertNotIn("actions: read", self.job("skills"))

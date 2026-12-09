@@ -504,9 +504,11 @@ class ImageWiringTest(unittest.TestCase):
         self.assertEqual(fetch.count("\n    needs:"), 1)
         shard = self.e2e["e2e"]
         # queue-forks: the cache login's fork answer, not the wheels' path.
-        # e2e-images: built with the same wheels (its backend entry places them).
+        # e2e-images: built with the same wheels (its backend entry places them);
+        # e2e-images-frontend-hub: the one frontend this leg runs.
         self.assertIn(
-            "\n    needs: [changes, lock-wheels, queue-forks, e2e-images]\n", shard
+            "needs: [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend-hub]",
+            " ".join(shard.split()).replace("[ ", "[").replace(", ]", "]"),
         )
         # Required only when the plan has a Distributed stack.
         self.assertIn("needs.lock-wheels.result == 'success'", shard)

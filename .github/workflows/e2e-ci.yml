@@ -905,15 +905,19 @@ jobs:
           retention-days: 14
 
   e2e-images:
-    # Each image the heavy legs run, built once per run from this commit and
-    # handed to them as an artifact (.github/scripts/e2e_images.py). Every
-    # leg used to bake the same images itself: 208 to 370 s per leg in merge
-    # group 48216190195, because the layers this candidate's sources change
-    # miss the shared cache on every leg. A leg loads its images in about 80
-    # to 120 s (handoff measurement run 48287690980). No pull request run:
-    # its legs read the shared cache, so their bake is about a minute.
+    # The images the heavy legs run, built once per run and handed to them as
+    # an artifact (.github/scripts/e2e_images.py). Every leg used to bake the
+    # same images itself: 208 to 370 s per leg in merge group 48216190195,
+    # because the layers this candidate's sources change miss the shared cache
+    # on every leg. A leg loads its images in about 80 to 120 s (handoff
+    # measurement run 48287690980). No pull request run: its legs read the
+    # shared cache, so their bake is about a minute.
     # It builds as the legs do: read-only cache login, nothing pushed, no
     # cache written. A failed entry only makes the legs build for themselves.
+    # This job holds the images every family loads (the services and both
+    # backend variants). Each frontend variant has a job of its own below,
+    # which only the legs that run it wait for: a job's dependents wait for
+    # its slowest entry, and a frontend build takes two to four times as long.
     name: E2E images (${{ matrix.image }})
     needs: [changes, lock-wheels, queue-forks]
     if: >-
@@ -934,29 +938,14 @@ jobs:
         include:
           - { image: backend, target: backend }
           - { image: backend-slim, target: backend, stack: standalone }
-          - {
-              image: frontend-insights-hub,
-              target: frontend,
-              insights_hub: "on",
-            }
-          - {
-              image: frontend-skill-traces,
-              target: frontend,
-              skill_traces: "on",
-            }
-          - {
-              image: frontend-error-feed,
-              target: frontend,
-              set: "--set frontend.args.VITE_HOST_API=http://localhost:28113",
-            }
           - { image: gateway, target: gateway }
           - { image: fi-collector, target: fi-collector }
           - { image: code-executor, target: code-executor }
-    env:
+    env: &e2e_image_env
       E2E_STACK: ${{ matrix.stack || 'distributed' }}
       VITE_INSIGHTS_HUB: ${{ matrix.insights_hub || '' }}
       VITE_SKILL_TRACES: ${{ matrix.skill_traces || '' }}
-    steps:
+    steps: &e2e_image_steps
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -971,6 +960,11 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
         with:
+          # The runner is thrown away after this job and the builder holds
+          # the build cache: tearing it down took 50 to 57 s of every
+          # frontend job, which its dependents waited for after the artifact
+          # was up.
+          cleanup: false
           driver-opts: |
             image=localhost/fagi-buildkit:v0.35.1
           buildkitd-config-inline: |
@@ -994,7 +988,8 @@ jobs:
           logout: false
 
       - name: Place this run's verified lock wheels in the backend build context
-        # As in a Distributed leg; the slim build never has the wheel.
+        # As in a Distributed leg; the slim build never has the wheel. The
+        # frontend jobs share these steps and skip it.
         if: matrix.image == 'backend'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -1027,6 +1022,82 @@ jobs:
           retention-days: 1
           overwrite: true
 
+  e2e-images-frontend-hub:
+    # The frontend with the Insights hub, which the ordinary legs run, in a job of its own so that only the legs that load it
+    # wait for it (see e2e-images). The env and steps are e2e-images's.
+    name: E2E images (${{ matrix.image }})
+    needs: [changes, queue-forks]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.any == 'true'
+      && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              image: frontend-insights-hub,
+              target: frontend,
+              insights_hub: "on",
+            }
+    env: *e2e_image_env
+    steps: *e2e_image_steps
+
+  e2e-images-frontend-skills:
+    # The frontend with the Skills trace UI, which the Skills legs run, in a job of its own so that only the legs that load it
+    # wait for it (see e2e-images). The env and steps are e2e-images's.
+    name: E2E images (${{ matrix.image }})
+    needs: [changes, queue-forks]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.any == 'true'
+      && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              image: frontend-skill-traces,
+              target: frontend,
+              skill_traces: "on",
+            }
+    env: *e2e_image_env
+    steps: *e2e_image_steps
+
+  e2e-images-frontend-feed:
+    # The Error Feed frontend, in a job of its own so that only the legs that load it
+    # wait for it (see e2e-images). The env and steps are e2e-images's.
+    name: E2E images (${{ matrix.image }})
+    needs: [changes, queue-forks]
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.any == 'true'
+      && needs.changes.outputs.error_feed_needed == 'true'
+      && contains(fromJSON('["merge_group","push","schedule","workflow_dispatch"]'), github.event_name) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {
+              image: frontend-error-feed,
+              target: frontend,
+              set: "--set frontend.args.VITE_HOST_API=http://localhost:28113",
+            }
+    env: *e2e_image_env
+    steps: *e2e_image_steps
+
   e2e:
     name: e2e (${{ matrix.stack }}, ${{ matrix.shard }}/${{ matrix.total }})
     # lock-wheels: the verified wheels the Distributed (standard) backend
@@ -1035,7 +1106,11 @@ jobs:
     # plan builds the slim variant, which installs no extras, so it never
     # waits on it. queue-forks: whether a merge group may log in for the
     # read-only layer cache (the login step); skipped outside merge groups.
-    needs: [changes, lock-wheels, queue-forks, e2e-images]
+    # e2e-images and e2e-images-frontend-*: the images built once for the
+    # run. A leg waits only for the jobs that build images it loads: these
+    # legs run the Insights hub frontend, not the Skills or Error Feed ones.
+    needs:
+      [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend-hub]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.any == 'true'
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
@@ -1884,6 +1959,7 @@ jobs:
         application-wheels,
         queue-forks,
         e2e-images,
+        e2e-images-frontend-skills,
       ]
     # An incompatible J6 wheel must not cancel F6 or campaign clients. J6
     # consumers still require the real artifact and its independent digest.
@@ -2357,7 +2433,14 @@ jobs:
   # The JavaScript executor needs no package pin, so it does not wait for the pair.
   campaign-executor:
     # queue-forks: the cache login's fork answer, as for the ordinary legs.
-    needs: [changes, lock-wheels, queue-forks, e2e-images]
+    needs:
+      [
+        changes,
+        lock-wheels,
+        queue-forks,
+        e2e-images,
+        e2e-images-frontend-skills,
+      ]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: skills (${{ matrix.cohort }})
     runs-on: ubuntu-latest
@@ -2883,7 +2966,8 @@ jobs:
   error-feed:
     name: Error Feed E2E (${{ matrix.leg }}/3)
     # queue-forks: the cache login's fork answer, as for the ordinary legs.
-    needs: [changes, lock-wheels, queue-forks, e2e-images]
+    needs:
+      [changes, lock-wheels, queue-forks, e2e-images, e2e-images-frontend-feed]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.lock-wheels.result == 'success' && needs.changes.outputs.error_feed_needed == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     # Stays inside the merge queue's 240-minute check timeout: at most 45 minutes of setup,

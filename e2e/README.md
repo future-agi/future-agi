@@ -685,9 +685,11 @@ passing the live-LLM filter on the command line would silently un-quarantine eve
 `.github/workflows/e2e-ci.yml` runs on PRs to and pushes on `dev`/`main`, plus merge queue entries.
 The suite runs as eight Distributed and six Standalone shards (see [Shards](#shards) below). On a pull
 request each shard builds the images from the PR's code (tagged `:e2e-ci`) with the registry layer cache.
-On merge groups, pushes, the nightly run and dispatches, the `e2e-images` job builds each image once
+On merge groups, pushes, the nightly run and dispatches, the `e2e-images` jobs build each image once
 and every shard loads it from the run's artifacts (`.github/scripts/e2e_images.py`); a shard that
-cannot load one builds its images itself and says so in one log line. Each shard then boots its own stack with
+cannot load one builds its images itself and says so in one log line. `e2e-images` builds the images
+every shard runs (the services and the backends); each frontend variant has a job of its own
+(`e2e-images-frontend-hub`, `-skills`, `-feed`), so a shard waits only for the frontend it runs. Each shard then boots its own stack with
 `bin/e2e up` and runs its share of the spec files with `bin/e2e test`; on failure it dumps
 `bin/e2e ps` and the last 200 log lines and uploads its own Playwright report. A `report` job then
 merges every shard's results into the one Playwright HTML report (7-day retention) and proves that
