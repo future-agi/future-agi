@@ -58,6 +58,7 @@ export const OVERVIEW_COPY = {
     `${rows.toLocaleString()} ${rows === 1 ? "row" : "rows"}, rebuilt fresh for every task.`,
   usedBy: (name) => `used by ${Array.isArray(name) ? name.join(", ") : name}`,
   moreNames: (n) => `+${n} more`,
+  showFewer: "Show fewer",
   emptyTable: "Empty",
   startingTitle: "Starting data",
   startingShow: "Show the starting data",

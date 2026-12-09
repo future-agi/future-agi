@@ -66,6 +66,12 @@ describe("BuilderConsole", () => {
     expect(screen.queryByText(CONSOLE_COPY.empty)).toBeNull();
   });
 
+  it("doesn't ask for answers while the composer is locked", () => {
+    render(<BuilderConsole turns={[]} running={false} frozen />);
+    expect(screen.getByText(CONSOLE_COPY.emptyFrozen)).toBeInTheDocument();
+    expect(screen.queryByText(CONSOLE_COPY.empty)).toBeNull();
+  });
+
   it("shows the working header and a disabled Stop with the orbit during a send", () => {
     render(<BuilderConsole turns={[]} running onStop={vi.fn()} />);
     expect(screen.getByText(CONSOLE_COPY.working)).toBeInTheDocument();
