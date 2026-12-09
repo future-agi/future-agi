@@ -426,6 +426,7 @@ export default function ImagineTab({
                   previous view never reach this one */}
               <ImagineChatPanel
                 key={viewKey}
+                viewKey={viewKey}
                 ref={chatRef}
                 traceId={traceId}
                 projectId={projectId}

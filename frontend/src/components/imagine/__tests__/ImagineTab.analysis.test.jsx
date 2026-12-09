@@ -261,6 +261,25 @@ describe("ImagineTab analysis", () => {
       expect(
         screen.queryByText("Trace A has no errors."),
       ).not.toBeInTheDocument();
+      view.rerender(tab());
+      expect(screen.getByText("Trace A has no errors.")).toBeInTheDocument();
+    });
+
+    it("keeps a reply replayed to a chat hidden and shown again, once", async () => {
+      render(tab());
+      await ask();
+      deliver(notesWidget("notes", "Span notes"));
+      const chatToggle = () =>
+        fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+      chatToggle();
+      chatToggle();
+
+      // The chat's new socket replays the run from its start, then goes on
+      deliver(notesWidget("notes", "Span notes"));
+      deliver(summaryWidget("Trace A has no errors."));
+
+      expect(screen.getAllByText("Span notes")).toHaveLength(1);
+      expect(screen.getByText("Trace A has no errors.")).toBeInTheDocument();
     });
 
     it("creates one conversation when a second request comes while the first creates it", async () => {

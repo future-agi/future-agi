@@ -15,6 +15,11 @@ const useImagineStore = create((set, get) => ({
   // draft gets them back when its host unmounts and remounts the tab (while
   // it shows a loading state, say). reset() drops it.
   draft: null,
+  // The last request each view's chat sent ({ conversationId, traceId,
+  // projectId }), by view key. Kept here, not in the chat panel, so a reply
+  // the server replays after the chat is hidden and shown again still gets
+  // the trace and project that asked for it. reset() drops them.
+  requests: {},
 
   // Analysis cache: { "savedViewId::traceId::widgetId": { content, timestamp } }
   analysisCache: {},
@@ -29,6 +34,11 @@ const useImagineStore = create((set, get) => ({
     const { draft } = get();
     return draft?.draftId === draftId ? draft.widgets : null;
   },
+
+  getRequest: (viewKey) => get().requests[viewKey] ?? null,
+
+  setRequest: (viewKey, request) =>
+    set((s) => ({ requests: { ...s.requests, [viewKey]: request } })),
 
   // Analysis cache methods
   getAnalysis: (savedViewId, traceId, widgetId) => {
@@ -60,6 +70,7 @@ const useImagineStore = create((set, get) => ({
       analysisCache: {},
       draftId: s.draftId + 1,
       draft: null,
+      requests: {},
     })),
 }));
 

@@ -21,7 +21,7 @@ import useImagineStore from "./useImagineStore";
  * Creates a dedicated conversation with trace context.
  */
 const ImagineChatPanel = forwardRef(function ImagineChatPanel(
-  { traceId, projectId, entityType = "trace", onWidgetRender },
+  { viewKey, traceId, projectId, entityType = "trace", onWidgetRender },
   ref,
 ) {
   const currentConversationId = useFalconStore((s) => s.currentConversationId);
@@ -34,17 +34,17 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
   const imagineConversationId = useImagineStore((s) => s.conversationId);
   const setImagineConversationId = useImagineStore((s) => s.setConversationId);
 
-  // The conversation, trace and project of the last request sent from here.
-  // Its widgets keep that trace and project even when they arrive after the
-  // drawer has moved to another trace.
-  const requestRef = useRef(null);
   // Set while a send creates this panel's conversation, before its request
   // goes out.
   const creatingRef = useRef(false);
   const { sendChat, sendStop } = useFalconSocket({
     onWidgetRender: (data) => {
-      const request = requestRef.current;
-      // Only replies to a request this panel sent.
+      // The conversation, trace and project of the last request this view's
+      // chat sent. Its widgets keep that trace and project even when they
+      // arrive after the drawer has moved to another trace, or are replayed
+      // to the socket of a chat hidden and shown again.
+      const request = useImagineStore.getState().getRequest(viewKey);
+      // Only replies to a request this view's chat sent.
       if (!request || data?.conversation_id !== request.conversationId) return;
       onWidgetRender?.(data, {
         traceId: request.traceId,
@@ -201,13 +201,14 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
             entityType === "voice" ? VOICE_INSTRUCTION : TRACE_INSTRUCTION,
         },
       };
-      const previousRequest = requestRef.current;
-      requestRef.current = { conversationId: convId, traceId, projectId };
+      const { getRequest, setRequest } = useImagineStore.getState();
+      const previousRequest = getRequest(viewKey);
+      setRequest(viewKey, { conversationId: convId, traceId, projectId });
       if (sendChat(text, convId, context) === false) {
         // The socket is not open, so nothing went out and no reply is this
         // request's: frames the reopened socket replays keep the request that
         // asked for them, and with nothing answering it resumes no run.
-        requestRef.current = previousRequest;
+        setRequest(viewKey, previousRequest);
         setStreaming(false);
         updateMessage(assistantMsgId, {
           error: "Falcon isn't connected. Try again in a moment.",
@@ -218,6 +219,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       }
     },
     [
+      viewKey,
       imagineConversationId,
       traceId,
       projectId,
@@ -287,6 +289,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
 });
 
 ImagineChatPanel.propTypes = {
+  viewKey: PropTypes.string.isRequired,
   traceId: PropTypes.string,
   projectId: PropTypes.string,
   entityType: PropTypes.oneOf(["trace", "voice"]),
