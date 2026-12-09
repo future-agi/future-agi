@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.db.models import Prefetch
 from rest_framework import serializers
 
@@ -19,6 +21,7 @@ def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
         return None
     prefetched = (
         GraphVersion.no_workspace_objects.filter(pk=version.pk)
+        .select_related("base_version")
         .prefetch_related(
             Prefetch(
                 "nodes",
@@ -51,10 +54,26 @@ def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
     return prefetched or version
 
 
+class GraphVersionRefSerializer(serializers.Serializer):
+    """Compact reference to a GraphVersion (id and version_number)."""
+
+    id = serializers.UUIDField()
+    version_number = serializers.IntegerField()
+
+
+def _base_version_ref(version: GraphVersion) -> dict[str, Any] | None:
+    """Diff baseline as {id, version_number}; None when unset or soft-deleted."""
+    base = version.base_version
+    if base is None or base.deleted:
+        return None
+    return GraphVersionRefSerializer(base).data
+
+
 class GraphVersionListSerializer(serializers.ModelSerializer):
     """Lightweight serializer for listing graph versions."""
 
     global_variables = serializers.SerializerMethodField()
+    base_version = serializers.SerializerMethodField()
 
     class Meta:
         model = GraphVersion
@@ -64,6 +83,7 @@ class GraphVersionListSerializer(serializers.ModelSerializer):
             "status",
             "tags",
             "commit_message",
+            "base_version",
             "created_at",
             "global_variables",
         ]
@@ -72,12 +92,16 @@ class GraphVersionListSerializer(serializers.ModelSerializer):
     def get_global_variables(self, obj):
         return self.context.get("global_variables_map", {}).get(obj.id, [])
 
+    def get_base_version(self, obj: GraphVersion) -> dict[str, Any] | None:
+        return _base_version_ref(obj)
+
 
 class GraphVersionDetailSerializer(serializers.ModelSerializer):
     """Full detail serializer for graph versions with nested nodes."""
 
     nodes = NodeReadSerializer(many=True, read_only=True)
     node_connections = NodeConnectionReadSerializer(many=True, read_only=True)
+    base_version = serializers.SerializerMethodField()
 
     class Meta:
         model = GraphVersion
@@ -87,11 +111,15 @@ class GraphVersionDetailSerializer(serializers.ModelSerializer):
             "status",
             "tags",
             "commit_message",
+            "base_version",
             "created_at",
             "nodes",
             "node_connections",
         ]
         read_only_fields = fields
+
+    def get_base_version(self, obj: GraphVersion) -> dict[str, Any] | None:
+        return _base_version_ref(obj)
 
 
 def _validate_no_duplicate_edges(edges):
@@ -157,6 +185,12 @@ class VersionCreateSerializer(serializers.Serializer):
     )
     commit_message = serializers.CharField(
         required=False, allow_null=True, allow_blank=True, default=None
+    )
+    base_version_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text="Version this one is created from; omitted means no baseline",
     )
     nodes = NodeWriteSerializer(many=True, required=False, default=list)
     node_connections = NodeConnectionWriteSerializer(

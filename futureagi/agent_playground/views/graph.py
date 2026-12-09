@@ -37,6 +37,7 @@ from agent_playground.serializers.graph_version import (
     prefetch_version_detail,
 )
 from agent_playground.services.dataset_bridge import activate_version_and_sync
+from agent_playground.services.graph_version import resolve_base_version
 from agent_playground.utils.cascade_delete import (
     cascade_soft_delete_graph,
     cascade_soft_delete_version_content,
@@ -433,8 +434,10 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             graph = self.get_object()
-            versions = GraphVersion.no_workspace_objects.filter(graph=graph).order_by(
-                "-version_number"
+            versions = (
+                GraphVersion.no_workspace_objects.filter(graph=graph)
+                .select_related("base_version")
+                .order_by("-version_number")
             )
 
             search = request.query_params.get("search", "").strip()
@@ -490,6 +493,14 @@ class GraphViewSet(ModelViewSet):
                         raise Graph.DoesNotExist
                     lock_reference_graphs(owner, reference_ids)
                 graph = self.get_object(for_update=True)
+                try:
+                    base_version = resolve_base_version(
+                        graph, serializer.validated_data.get("base_version_id")
+                    )
+                except GraphVersion.DoesNotExist:
+                    return self._gm.bad_request(
+                        get_error_message("GRAPH_VERSION_NOT_FOUND_FOR_GRAPH")
+                    )
                 max_version = (
                     GraphVersion.no_workspace_objects.using("default")
                     .filter(graph=graph)
@@ -504,6 +515,7 @@ class GraphViewSet(ModelViewSet):
                     version_number=max_version + 1,
                     status=GraphVersionStatus.DRAFT,  # Always DRAFT; promotion handled by update_version_content
                     commit_message=serializer.validated_data.get("commit_message"),
+                    base_version=base_version,
                 )
 
                 nodes_data = serializer.validated_data.get("nodes", [])
