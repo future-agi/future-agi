@@ -86617,6 +86617,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           readOnly: true,
         },
+        max_concurrent_nodes: {
+          title: "Max concurrent nodes",
+          description:
+            "How many nodes of this agent may run at the same time within one run (1-50, default 10). Each nesting level of the run gets this limit, and nested agents use the value of the agent being run. It is not a global or per-organization cap.",
+          type: "integer",
+          readOnly: true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -86692,6 +86699,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           readOnly: true,
         },
+        max_concurrent_nodes: {
+          title: "Max concurrent nodes",
+          description:
+            "How many nodes of this agent may run at the same time within one run (1-50, default 10). Each nesting level of the run gets this limit, and nested agents use the value of the agent being run. It is not a global or per-organization cap.",
+          type: "integer",
+          readOnly: true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -86745,6 +86759,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Description",
           type: "string",
           "x-nullable": true,
+        },
+        max_concurrent_nodes: {
+          title: "Max concurrent nodes",
+          description:
+            "How many nodes of this agent may run at the same time within one run (1-50, default 10). Each nesting level of the run gets this limit, and nested agents use the value of the agent being run. It is not a global or per-organization cap.",
+          type: "integer",
+          maximum: 50,
+          minimum: 1,
         },
       },
     },

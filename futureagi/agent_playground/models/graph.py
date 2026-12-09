@@ -1,10 +1,23 @@
 import uuid
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from accounts.models import Organization, User, Workspace
 from tfc.utils.base_model import BaseModel
+
+MAX_CONCURRENT_NODES_DEFAULT = 10
+MAX_CONCURRENT_NODES_MIN = 1
+# Product limit on one run's node parallelism.
+MAX_CONCURRENT_NODES_MAX = 50
+MAX_CONCURRENT_NODES_HELP = (
+    "How many nodes of this agent may run at the same time within one run "
+    f"({MAX_CONCURRENT_NODES_MIN}-{MAX_CONCURRENT_NODES_MAX}, "
+    f"default {MAX_CONCURRENT_NODES_DEFAULT}). Each nesting level of the run "
+    "gets this limit, and nested agents use the value of the agent being run. "
+    "It is not a global or per-organization cap."
+)
 
 
 class Graph(BaseModel):
@@ -36,6 +49,14 @@ class Graph(BaseModel):
     name = models.CharField(max_length=255, help_text="Display name")
     description = models.TextField(null=True, blank=True)
     is_template = models.BooleanField(default=False)
+    max_concurrent_nodes = models.PositiveSmallIntegerField(
+        default=MAX_CONCURRENT_NODES_DEFAULT,
+        validators=[
+            MinValueValidator(MAX_CONCURRENT_NODES_MIN),
+            MaxValueValidator(MAX_CONCURRENT_NODES_MAX),
+        ],
+        help_text=MAX_CONCURRENT_NODES_HELP,
+    )
 
     created_by = models.ForeignKey(
         User,
@@ -63,6 +84,19 @@ class Graph(BaseModel):
 
     def clean(self):
         super().clean()
+        if not (
+            MAX_CONCURRENT_NODES_MIN
+            <= self.max_concurrent_nodes
+            <= MAX_CONCURRENT_NODES_MAX
+        ):
+            raise ValidationError(
+                {
+                    "max_concurrent_nodes": (
+                        f"Must be between {MAX_CONCURRENT_NODES_MIN} "
+                        f"and {MAX_CONCURRENT_NODES_MAX}."
+                    )
+                }
+            )
         if self.is_template:
             if self.organization_id or self.workspace_id or self.created_by_id:
                 raise ValidationError(

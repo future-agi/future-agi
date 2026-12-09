@@ -315,7 +315,7 @@ class GraphViewSet(ModelViewSet):
     @primary_required
     def _update_graph_metadata(self, request):
         """
-        Update graph metadata only (name, description).
+        Update graph metadata only (name, description, max_concurrent_nodes).
 
         Does NOT touch versions.
         """

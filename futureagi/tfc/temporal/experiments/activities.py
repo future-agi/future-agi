@@ -676,6 +676,7 @@ def _setup_agent_sync(
             "node_column_mapping": node_column_mapping,
             "terminal_column_ids": terminal_column_ids,
             "row_ids": [str(rid) for rid in row_ids],
+            "max_concurrent_nodes": eac.graph_version.graph.max_concurrent_nodes,
             "status": "READY",
         }
     except Exception as e:
@@ -1402,6 +1403,7 @@ async def setup_agent_activity(
             row_ids=result["row_ids"],
             status=result["status"],
             terminal_column_ids=result.get("terminal_column_ids", []),
+            max_concurrent_nodes=result["max_concurrent_nodes"],
         )
 
     except Exception as e:

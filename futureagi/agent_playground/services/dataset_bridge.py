@@ -242,6 +242,8 @@ def execute_rows(
     """
     Execute dataset rows as individual graph executions.
 
+    Each run uses the graph's saved max_concurrent_nodes.
+
     Args:
         graph_version: The active GraphVersion to execute.
         dataset: The Dataset containing rows.
@@ -251,6 +253,7 @@ def execute_rows(
     Returns:
         List of graph_execution_id strings.
     """
+    max_concurrent_nodes = graph_version.graph.max_concurrent_nodes
     rows_qs = Row.no_workspace_objects.filter(dataset=dataset).order_by("order")
 
     if row_ids:
@@ -267,6 +270,7 @@ def execute_rows(
             execution_id = start_graph_execution(
                 graph_version_id=str(graph_version.id),
                 input_payload={},
+                max_concurrent_nodes=max_concurrent_nodes,
                 task_queue=task_queue,
             )
             return [execution_id]
@@ -288,6 +292,7 @@ def execute_rows(
         execution_id = start_graph_execution(
             graph_version_id=str(graph_version.id),
             input_payload=payload,
+            max_concurrent_nodes=max_concurrent_nodes,
             task_queue=task_queue,
         )
         execution_ids.append(execution_id)

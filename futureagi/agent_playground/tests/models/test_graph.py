@@ -283,3 +283,66 @@ class TestGraphIsTemplate:
         graph.full_clean()
         assert graph.is_template is False
         assert graph.organization == organization
+
+
+@pytest.mark.unit
+class TestGraphMaxConcurrentNodes:
+    """Tests for Graph.max_concurrent_nodes field and validation."""
+
+    def test_defaults_to_ten(self, db, organization, workspace, user) -> None:
+        graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Default Concurrency Graph",
+            created_by=user,
+        )
+        assert graph.max_concurrent_nodes == 10
+
+    @pytest.mark.parametrize("value", [1, 50])
+    def test_accepts_bounds(
+        self, db, organization, workspace, user, value: int
+    ) -> None:
+        graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name=f"Bounded Graph {value}",
+            created_by=user,
+            max_concurrent_nodes=value,
+        )
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == value
+
+    @pytest.mark.parametrize("value", [0, 51])
+    def test_save_rejects_out_of_range(
+        self, db, organization, workspace, user, value: int
+    ) -> None:
+        name = f"Invalid Concurrency Graph {value}"
+        with pytest.raises(ValidationError) as exc_info:
+            Graph.no_workspace_objects.create(
+                organization=organization,
+                workspace=workspace,
+                name=name,
+                created_by=user,
+                max_concurrent_nodes=value,
+            )
+        assert "max_concurrent_nodes" in exc_info.value.message_dict
+        assert not Graph.no_workspace_objects.filter(name=name).exists()
+
+    def test_default_matches_workflow_default(self) -> None:
+        from tfc.temporal.agent_playground.types import (
+            MAX_CONCURRENT_NODES_DEFAULT,
+            ExecuteGraphInput,
+        )
+
+        model_default = Graph._meta.get_field("max_concurrent_nodes").default
+        workflow_input = ExecuteGraphInput(
+            graph_execution_id="g",
+            graph_version_id="v",
+            input_payload={},
+        )
+        assert (
+            model_default
+            == MAX_CONCURRENT_NODES_DEFAULT
+            == workflow_input.max_concurrent_nodes
+            == 10
+        )
