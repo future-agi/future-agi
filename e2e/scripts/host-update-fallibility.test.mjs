@@ -1533,6 +1533,6 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   }
   assert.equal(
     steps.find((step) => step.name === "Save Playwright browser cache").if,
-    "github.event_name == 'push' && steps.pw-cache.outputs.cache-hit != 'true'",
+    "(github.event_name == 'push' || github.event_name == 'schedule') && steps.pw-cache.outputs.cache-hit != 'true'",
   );
 });

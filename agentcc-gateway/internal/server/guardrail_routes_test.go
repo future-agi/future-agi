@@ -58,6 +58,10 @@ func (u *dialectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case r.URL.Path == "/v1/embeddings":
+		fmt.Fprint(w, `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.5]}]}`)
+	case r.URL.Path == "/v1/messages/count_tokens":
+		fmt.Fprint(w, `{"input_tokens":1}`)
 	case r.URL.Path == "/v1/chat/completions" && stream:
 		sse(`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-5.5","choices":[{"index":0,"delta":{"content":`+string(text)+`}}]}`,
 			`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-5.5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`,

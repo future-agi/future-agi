@@ -57,11 +57,14 @@ import {
 } from "src/hooks/useDeploymentMode";
 import {
   CONTACT_US_URL,
+  MARKETPLACE_LINK_NOTICE,
   OAUTH_DENIAL,
   RETRYABLE_DENIALS,
   decodeReason,
   getOAuthDenial,
   lastSocialProvider,
+  marketplaceSignInLink,
+  marketplaceSignupStarted,
   rememberSocialProvider,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
@@ -555,30 +558,61 @@ export default function JwtLoginView() {
   const shownDenial =
     denial && errorMsg === denial.message ? denial.kind : null;
 
+  // A Google Marketplace sign-up whose onboarding this page cannot keep: the
+  // callback says the onboarding can no longer finish, or this tab started a
+  // Marketplace sign-up and the callback could not tell which sign-in it
+  // ended, or the buyer followed the sign-up page's sign-in link, which
+  // carries only a marker and never the onboarding token. For as long as the
+  // page holds any of these, it sends the buyer back to their Marketplace
+  // link, under whatever message the banner shows, and offers no Google or
+  // GitHub sign-in and no sign-up: they would make a separate account outside
+  // the Marketplace subscription. Email, passkey and SSO sign-in only reach
+  // accounts that exist.
+  const marketplaceRefusal =
+    marketplaceSignInLink(searchParams) ||
+    denial?.kind === OAUTH_DENIAL.marketplaceExpired ||
+    (!!denial && marketplaceSignupStarted());
+  const showSocialSignIn = showSocial && !marketplaceRefusal;
+  // The refusal whose own next step the banner offers.
+  const nextStep = marketplaceRefusal ? null : shownDenial;
+
   const noAccount = errorMsg === NO_ACCOUNT;
   const showPasskey = showSocial && browserSupportsWebAuthn();
+  // Google and GitHub go when a Marketplace refusal is held; the rest fill
+  // the row.
+  const providerCount = (showSocialSignIn ? 2 : 0) + 1 + (showPasskey ? 1 : 0);
+  const providerGrid =
+    providerCount === 3
+      ? "sg-grid3"
+      : providerCount > 1
+        ? "sg-grid2"
+        : undefined;
 
   const renderProviders = showSocial && (
     <>
-      <div className={showPasskey ? "sg-grid2" : "sg-grid3"}>
-        <Provider
-          icon={Ic.google(16)}
-          label="Google"
-          ariaLabel="Continue with Google"
-          last={lastUsed === "google"}
-          busy={socialLoading === "google"}
-          disabled={!!socialLoading || passkeyLoading}
-          onClick={() => handleServiceProvider("google")}
-        />
-        <Provider
-          icon={Ic.github(16)}
-          label="GitHub"
-          ariaLabel="Continue with GitHub"
-          last={lastUsed === "github"}
-          busy={socialLoading === "github"}
-          disabled={!!socialLoading || passkeyLoading}
-          onClick={() => handleServiceProvider("github")}
-        />
+      <div className={providerGrid}>
+        {showSocialSignIn && (
+          <Provider
+            icon={Ic.google(16)}
+            label="Google"
+            ariaLabel="Continue with Google"
+            last={lastUsed === "google"}
+            busy={socialLoading === "google"}
+            disabled={!!socialLoading || passkeyLoading}
+            onClick={() => handleServiceProvider("google")}
+          />
+        )}
+        {showSocialSignIn && (
+          <Provider
+            icon={Ic.github(16)}
+            label="GitHub"
+            ariaLabel="Continue with GitHub"
+            last={lastUsed === "github"}
+            busy={socialLoading === "github"}
+            disabled={!!socialLoading || passkeyLoading}
+            onClick={() => handleServiceProvider("github")}
+          />
+        )}
         <Provider
           icon={Ic.sso(16)}
           label="SSO"
@@ -617,12 +651,15 @@ export default function JwtLoginView() {
           {/* Own element, so the refusal text stays a whole match apart from
               the next-step line below it. */}
           <span className="sg-alert-line">{errorMsg}</span>
-          {shownDenial === OAUTH_DENIAL.callbackFailed && (
+          {marketplaceRefusal && (
+            <span className="sg-alert-line">{MARKETPLACE_LINK_NOTICE}</span>
+          )}
+          {nextStep === OAUTH_DENIAL.callbackFailed && (
             <span className="sg-alert-line">
               Try again, or sign in with your email and password.
             </span>
           )}
-          {shownDenial === OAUTH_DENIAL.emailUnverified && (
+          {nextStep === OAUTH_DENIAL.emailUnverified && (
             <span className="sg-alert-line">
               Verify the address with your provider and try again, or{" "}
               <LinkBtn to={paths.auth.jwt.register}>
@@ -631,7 +668,7 @@ export default function JwtLoginView() {
               .
             </span>
           )}
-          {shownDenial === OAUTH_DENIAL.workEmailRequired && (
+          {nextStep === OAUTH_DENIAL.workEmailRequired && (
             <span className="sg-alert-line">
               <LinkBtn to={paths.auth.jwt.register}>
                 Sign up with your work email
@@ -648,7 +685,7 @@ export default function JwtLoginView() {
               .
             </span>
           )}
-          {shownDenial === OAUTH_DENIAL.accountInactive && (
+          {nextStep === OAUTH_DENIAL.accountInactive && (
             <span className="sg-alert-line">
               If you are the administrator,{" "}
               <a
@@ -662,7 +699,7 @@ export default function JwtLoginView() {
               .
             </span>
           )}
-          {shownDenial === OAUTH_DENIAL.accountExists && (
+          {nextStep === OAUTH_DENIAL.accountExists && (
             <span className="sg-alert-line">
               Sign in to that account with its email and password, or{" "}
               <a className="sg-link" href={paths.auth.jwt["forget-password"]}>
@@ -671,7 +708,7 @@ export default function JwtLoginView() {
               .
             </span>
           )}
-          {RETRYABLE_DENIALS.has(shownDenial) && retryProvider && (
+          {RETRYABLE_DENIALS.has(nextStep) && retryProvider && (
             <span className="sg-alert-line">
               <LinkBtn disabled={!!socialLoading} onClick={handleRetrySocial}>
                 Try again
@@ -679,6 +716,11 @@ export default function JwtLoginView() {
             </span>
           )}
         </Alert>
+      )}
+      {/* With no banner to hold it, the Marketplace next step shows on its
+          own. */}
+      {marketplaceRefusal && !errorMsg && (
+        <Alert kind="info">{MARKETPLACE_LINK_NOTICE}</Alert>
       )}
       {recaptchaFailed && (
         <RecaptchaAlert onRetry={onSubmit} disabled={isSubmitting} />
@@ -723,12 +765,14 @@ export default function JwtLoginView() {
       <Button type="submit" busy={isSubmitting} busyLabel="Logging in">
         Log in
       </Button>
-      <p className="sg-foot">
-        New to Future AGI?{" "}
-        <LinkBtn to={paths.auth.jwt.register + search}>
-          Create an account
-        </LinkBtn>
-      </p>
+      {!marketplaceRefusal && (
+        <p className="sg-foot">
+          New to Future AGI?{" "}
+          <LinkBtn to={paths.auth.jwt.register + search}>
+            Create an account
+          </LinkBtn>
+        </p>
+      )}
     </>
   );
 

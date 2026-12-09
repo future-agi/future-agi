@@ -46,9 +46,16 @@ import {
 } from "src/hooks/useDeploymentMode";
 import {
   CONTACT_US_URL,
+  MARKETPLACE_OTHER_ACCOUNT_NOTICE,
+  MARKETPLACE_RESUME_NOTICE,
+  MARKETPLACE_SIGN_IN_NOTICE,
+  MARKETPLACE_UNVERIFIED_NOTICE,
+  OAUTH_DENIAL,
   WORK_ACCOUNT_SOCIAL_NOTICE,
-  forgetSocialProvider,
+  getOAuthDenial,
+  rememberMarketplaceSignup,
   rememberSocialProvider,
+  signInSearch,
 } from "./social-signup";
 import RecaptchaAlert, {
   RECAPTCHA_UNAVAILABLE_MESSAGE,
@@ -81,9 +88,36 @@ const isRecaptchaRejection = (error) =>
   error?.statusCode === 400 &&
   [error?.error, error?.result].includes(RECAPTCHA_REJECTED_MESSAGE);
 
+// Refusals tied to the account that was used, so finishing the Marketplace
+// sign-up needs a different one.
+const OTHER_ACCOUNT_DENIALS = new Set([
+  OAUTH_DENIAL.accountExists,
+  OAUTH_DENIAL.accountInactive,
+]);
+
+// The next step for a refused Marketplace sign-up. An unverified address must
+// be verified before the same account can finish it; any other refusal can be
+// tried again as it was.
+const marketplaceNextStep = (kind) => {
+  if (OTHER_ACCOUNT_DENIALS.has(kind)) return MARKETPLACE_OTHER_ACCOUNT_NOTICE;
+  if (kind === OAUTH_DENIAL.emailUnverified) {
+    return MARKETPLACE_UNVERIFIED_NOTICE;
+  }
+  return MARKETPLACE_RESUME_NOTICE;
+};
+
+// A refused Google Marketplace sign-up comes back to this page with its
+// onboarding token while the sign-up can still finish here. No other refusal
+// is shown on this page.
+const readMarketplaceDenial = () => {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("onboarding_gcp_token") ? getOAuthDenial(params) : null;
+};
+
 export default function JwtRegisterView() {
   const { register, login, marketplaceRegister } = useAuthContext();
-  const [errorMsg, setErrorMsg] = useState("");
+  const [marketplaceDenial] = useState(readMarketplaceDenial);
+  const [errorMsg, setErrorMsg] = useState(marketplaceDenial?.message || "");
   const [registerSuccess, setRegisterSuccess] = useState(false);
   // reCAPTCHA failed to load or the server rejected its token.
   const [recaptchaFailed, setRecaptchaFailed] = useState(false);
@@ -116,6 +150,12 @@ export default function JwtRegisterView() {
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  // The banner offers the Marketplace next step only while it shows the
+  // refusal itself.
+  const shownMarketplaceDenial =
+    marketplaceDenial && errorMsg === marketplaceDenial.message
+      ? marketplaceDenial.kind
+      : null;
 
   const RegisterSchema = Yup.object().shape({
     fullName: Yup.string().required("Full name required"),
@@ -488,9 +528,10 @@ export default function JwtRegisterView() {
 
       if (response.data?.result?.url) {
         // A retry from the login page cannot send the Marketplace token, so a
-        // Marketplace sign-up leaves no provider to retry.
+        // Marketplace sign-up leaves no provider to retry; it leaves only the
+        // fact that a Marketplace sign-up started, never the token.
         if (onboarding_gcp_token) {
-          forgetSocialProvider();
+          rememberMarketplaceSignup();
         } else {
           rememberSocialProvider(provider);
         }
@@ -630,11 +671,18 @@ export default function JwtRegisterView() {
       )}
       {!!errorMsg && (
         <Alert>
-          {errorMsg}
+          {/* Own element, so the refusal text stays a whole match apart from
+              the next-step line below it. */}
+          <span className="sg-alert-line">{errorMsg}</span>
+          {shownMarketplaceDenial && (
+            <span className="sg-alert-line">
+              {marketplaceNextStep(shownMarketplaceDenial)}
+            </span>
+          )}
           {/already exists/i.test(errorMsg) && (
             <>
               {" "}
-              <LinkBtn to={paths.auth.jwt.login + search}>
+              <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
                 Log in instead
               </LinkBtn>
             </>
@@ -652,9 +700,16 @@ export default function JwtRegisterView() {
       >
         Create account
       </Button>
+      {/* The sign-in link leaves a Google Marketplace onboarding token
+          behind, so leaving this page for it is never silent. */}
+      {onboarding_gcp_token && (
+        <p className="sg-foot">{MARKETPLACE_SIGN_IN_NOTICE}</p>
+      )}
       <p className="sg-foot">
         Already have an account?{" "}
-        <LinkBtn to={paths.auth.jwt.login + search}>Log in</LinkBtn>
+        <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
+          Log in
+        </LinkBtn>
       </p>
     </>
   );

@@ -2120,7 +2120,52 @@ def _contract_section(
     section["production_only"] = production_only(contract)
     section["tool_status"] = tool_status(contract)
     section["fault_targets"] = fault_targets(contract, rules, cast)
+    section["untestable_rules"] = _contract_untestable_rules(job, contract)
     return section
+
+
+def _has_environment_stage_output(job: HostedHarnessJob) -> bool:
+    if getattr(job, "pk", None) is not None:
+        return stage_output(job, "environment") is not None
+    return any(
+        isinstance(output, dict)
+        and output.get("kind") == "environment"
+        and output.get("data") is not None
+        for output in getattr(job, "stage_outputs", None) or []
+    )
+
+
+def _contract_untestable_rules(
+    job: HostedHarnessJob, contract: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    from simulate.services.harness_design_contract import (
+        detect_untestable_rules,
+        merge_untestable_rules,
+        numbered_items,
+        unsupported_tools,
+    )
+    from simulate.services.harness_design_review import extract_runtime_untestable_rules
+
+    contract_rules = [
+        {"id": item_id, "text": text}
+        for item_id, text in numbered_items(contract.get("hard_constraints"), "rule")
+        if text.strip()
+    ]
+    runtime = extract_runtime_untestable_rules(job, contract_rules)
+    rules_by_id = {rule["id"]: rule for rule in contract_rules}
+    rules_by_text = {rule["text"].strip().casefold(): rule for rule in contract_rules}
+    if _has_environment_stage_output(job):
+        return merge_untestable_rules(
+            runtime,
+            rules_by_id=rules_by_id,
+            rules_by_text=rules_by_text,
+        )
+    pre = detect_untestable_rules(contract_rules, unsupported_tools(contract))
+    return merge_untestable_rules(
+        [*pre, *runtime],
+        rules_by_id=rules_by_id,
+        rules_by_text=rules_by_text,
+    )
 
 
 def _catalogue_entries(catalogue: Any) -> list[dict[str, Any]]:

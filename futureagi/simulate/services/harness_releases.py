@@ -18,6 +18,7 @@ import io
 import json
 import re
 import shlex
+import sqlite3
 import tarfile
 import tempfile
 import uuid
@@ -25,7 +26,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import transaction
@@ -67,6 +68,9 @@ from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
+
+if TYPE_CHECKING:
+    from simulate.services.harness_designs import DesignLaunch
 
 logger = structlog.get_logger(__name__)
 
@@ -2291,6 +2295,7 @@ def approve_adaptation(job: HostedHarnessJob) -> HostedHarnessJob:
 
 # A world table shown on an environment's page: its first rows, enough to see what it holds.
 _WORLD_SAMPLE_ROWS = 5
+_WORLD_SAMPLE_MAX_BYTES = 1024 * 1024
 _INTERNAL_TABLES = frozenset({POLICY_TABLE, "_alk_tool_trace", "clock"})
 
 
@@ -2347,34 +2352,48 @@ def template_source_columns(
             }
 
 
+class _WorldSampleTooLarge(HostedHarnessError):
+    """The table preview exceeds the SQLite size limit."""
+
+
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
         file.flush()
-        with _world_names_readable(), open_world(file.name) as connection:
-            tables = []
-            for name in table_names(connection):
-                if name in _INTERNAL_TABLES:
-                    continue
-                table = quoted(name)
-                cursor = connection.execute(
-                    f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
+        try:
+            with _world_names_readable(), open_world(file.name) as connection:
+                connection.setlimit(
+                    sqlite3.SQLITE_LIMIT_LENGTH, _WORLD_SAMPLE_MAX_BYTES
                 )
-                types = {
-                    row[1]: row[2] or "TEXT" for row in table_columns(connection, name)
-                }
-                tables.append(
-                    {
-                        "name": name,
-                        "columns": [column[0] for column in cursor.description],
-                        "types": types,
-                        "rows": connection.execute(
-                            f"SELECT count(*) FROM {table}"  # noqa: S608
-                        ).fetchone()[0],
-                        "sample": [list(row) for row in cursor.fetchall()],
+                tables = []
+                for name in table_names(connection):
+                    if name in _INTERNAL_TABLES:
+                        continue
+                    table = quoted(name)
+                    cursor = connection.execute(
+                        f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
+                    )
+                    types = {
+                        row[1]: row[2] or "TEXT"
+                        for row in table_columns(connection, name)
                     }
-                )
-            return tables
+                    tables.append(
+                        {
+                            "name": name,
+                            "columns": [column[0] for column in cursor.description],
+                            "types": types,
+                            "rows": connection.execute(
+                                f"SELECT count(*) FROM {table}"  # noqa: S608
+                            ).fetchone()[0],
+                            "sample": [list(row) for row in cursor.fetchall()],
+                        }
+                    )
+                return tables
+        except sqlite3.DataError as exc:
+            raise _WorldSampleTooLarge(
+                "release_invalid",
+                "The world sample exceeds the SQLite size limit.",
+            ) from exc
 
 
 def _world_outputs(
@@ -2468,7 +2487,11 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
     else:
         label = f"{definition.agent_name if definition else 'Your agent'} ({connector})"
     rules = (environment.policy or {}).get("rules") or []
-    world, tables = _world_outputs(chain)
+    try:
+        world, tables = _world_outputs(chain)
+    except _WorldSampleTooLarge:
+        # The contract is available independently of the optional world preview.
+        world, tables = [], []
     return [
         {
             "id": "release-contract",
@@ -2666,6 +2689,8 @@ def customization_payload(
     name: str,
     change: str,
     idempotency_key: str,
+    source_selection: dict | None = None,
+    workspace_id=None,
 ) -> dict[str, Any]:
     """The validated hosted job payload that builds a private copy of `suite`'s world with the
     person's `change`. The builder starts from the ready world (`metadata.design.template`) and
@@ -2676,7 +2701,7 @@ def customization_payload(
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
     change = change.strip()
-    if not change:
+    if not change and not source_selection:
         raise _error("customization_invalid", "say what should change in the copy")
     chain = _chain(suite)
     if len(chain) != 1:
@@ -2717,7 +2742,8 @@ def customization_payload(
     }
     payload["metadata"]["design"] = {
         "name": design_name(name, environment.name, idempotency_key),
-        "requirements": change,
+        "requirements": change
+        or "Customize the copy using the approved sources. Preserve unrelated rules and the source environment.",
         "modality": copy_modality(environment),
         "template": template,
     }
@@ -2732,11 +2758,24 @@ def customization_payload(
         },
         "change": change,
     }
+    if source_selection:
+        from simulate.services.harness_designs import _documents, serialize_document
+
+        documents = _documents(
+            organization,
+            source_selection["document_ids"],
+            workspace_id=workspace_id,
+            allow_duplicate_names=True,
+        )
+        payload["metadata"]["design"]["documents"] = [
+            serialize_document(one) for one in documents
+        ]
+        payload["metadata"]["design_source_selection"] = source_selection
     document: dict[str, Any] = json.loads(json.dumps(payload, default=str))
     return document
 
 
-def customization_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
+def customization_launch_for(job: HostedHarnessJob) -> DesignLaunch | None:
     """The releases a copy is designed from, and the design's control process."""
     if customization_of(job) is None:
         return None
@@ -2772,13 +2811,26 @@ def customization_launch_for(job: HostedHarnessJob) -> AdaptationLaunch | None:
             f"tar -xzf {DESIGN_CHECKPOINT_PATH} -C {AUTHORING_WORKSPACE} && "
             f"rm -f {DESIGN_CHECKPOINT_PATH} && {prepare_command}"
         )
-    return AdaptationLaunch(
-        uploads=tuple(uploads),
-        prepare_command=prepare_command,
+    from simulate.services.harness_designs import (
+        PRIVATE_CONTROLLER_JOB,
+        PRIVATE_SNAPSHOT,
+        DesignLaunch,
+        reviewed_design_sources,
+    )
+
+    source_uploads, source_prepare, receipt = reviewed_design_sources(job)
+    return DesignLaunch(
+        uploads=(*source_uploads, *uploads),
+        prepare_command=" && ".join([*source_prepare, prepare_command]),
         command=(
-            "python -m fi.alk.harness.design hosted --job /work/job.json "
+            f"python -m fi.alk.harness.design hosted --job {PRIVATE_CONTROLLER_JOB if receipt else '/work/job.json'} "
             f"--releases {RELEASES_ROOT} --workspace {AUTHORING_WORKSPACE}"
+            + (f" --reviewed-snapshot {PRIVATE_SNAPSHOT}" if receipt else "")
         ),
+        receipt=receipt,
+        documents=tuple(job.payload["metadata"]["design"].get("documents") or ())
+        if receipt
+        else (),
     )
 
 
@@ -3057,8 +3109,15 @@ def _customized(
             "design_attempt_mismatch", "The design output belongs to another attempt."
         )
     _check_copy_lineage(output, (customization_of(job) or {}).get("source") or {})
+    from simulate.services.harness_designs import _expected_design
+
     environment, suite = register_release(
-        output / "environment", output / "suite", organization=job.organization
+        output / "environment",
+        output / "suite",
+        organization=job.organization,
+        expected_design=_expected_design(job, result)
+        if job.payload["metadata"].get("design_source_selection")
+        else None,
     )
     return {
         "environment_release_id": str(environment.id),

@@ -24,7 +24,9 @@ class RlRunRequestSerializer(serializers.Serializer):
     task_specs = serializers.ListField(
         child=serializers.CharField(), required=False, allow_null=True
     )
-    trials = serializers.IntegerField(required=False, default=1)
+    trials = serializers.IntegerField(
+        required=False, default=1, min_value=1, max_value=20
+    )
     policy = RlPolicySerializer()
 
 
