@@ -1808,9 +1808,7 @@ def read_own_storage_media(url: str, organization_id: object) -> bytes:
         or not object_key
         or own_storage_key_organization(object_key) != reader
     ):
-        raise OwnStorageAudioRefused(
-            "Media file is not available to this organization"
-        )
+        raise OwnStorageAudioRefused("Media file is not available to this organization")
     return _read_own_storage_object(url, UPLOAD_BUCKET_NAME)
 
 
