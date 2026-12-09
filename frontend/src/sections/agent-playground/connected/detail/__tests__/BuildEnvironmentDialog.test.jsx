@@ -240,6 +240,124 @@ describe("BuildEnvironmentDialog", () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
+  it("shows In progress and Pending states instead of red Failed when v1 code reading is still running", async () => {
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          {
+            name: "version",
+            status: "in_progress",
+            message:
+              "v1 is still checking. Wait for the check to pass before building.",
+          },
+          {
+            name: "code",
+            status: "ok",
+            message:
+              "the commit is pinned; its code is fetched on the first build",
+          },
+          {
+            name: "credentials",
+            status: "ok",
+            message: "0 credential names come from the version",
+          },
+          {
+            name: "found_check",
+            status: "pending",
+            message: "check what we found about this agent first",
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent(
+      "Checks in progress — 2 of 4 checks pending",
+    );
+    expect(card).not.toHaveTextContent("Needs attention");
+    expect(card).not.toHaveTextContent("Failed");
+    expect(within(card).getByText("In progress")).toBeInTheDocument();
+    expect(within(card).getByText("Pending")).toBeInTheDocument();
+    expect(within(card).getAllByText("Verified")).toHaveLength(2);
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Wait for the checks to finish first");
+  });
+
+  it("shows Pending state when only a confirmation check remains", async () => {
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          { name: "version", status: "ok", message: "v1 is ready" },
+          {
+            name: "code",
+            status: "ok",
+            message: "the commit's code is stored",
+          },
+          {
+            name: "credentials",
+            status: "ok",
+            message: "0 credential names come from the version",
+          },
+          {
+            name: "found_check",
+            status: "pending",
+            message: "check what we found about this agent first",
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Pending — 1 of 4 checks pending");
+    expect(card).not.toHaveTextContent("Needs attention");
+    expect(card).not.toHaveTextContent("Failed");
+    expect(within(card).getByText("Pending")).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Complete the pending checks first");
+  });
+
+  it("counts only failed checks when a failed check appears alongside a pending check", async () => {
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          {
+            name: "version",
+            status: "blocked",
+            message: "v1 check failed. Fix the issue and retry the check.",
+          },
+          {
+            name: "code",
+            status: "ok",
+            message: "the commit's code is stored",
+          },
+          {
+            name: "credentials",
+            status: "ok",
+            message: "0 credential names come from the version",
+          },
+          {
+            name: "found_check",
+            status: "pending",
+            message: "check what we found about this agent first",
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    const card = screen.getByTestId("build-env-preflight");
+    expect(card).toHaveTextContent("Needs attention — 1 of 4 checks failed");
+    expect(within(card).getByText("Failed")).toBeInTheDocument();
+    expect(within(card).getByText("Pending")).toBeInTheDocument();
+    expect(buildButton()).toBeDisabled();
+    await expectSubmitTooltip("Fix what the preflight found first");
+  });
+
   it("shows why the preflight failed and retries it", async () => {
     const refetch = vi.fn();
     preflight.current = {

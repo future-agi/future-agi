@@ -670,8 +670,48 @@ class SetupTest(Workspace):
                     ups[0].rstrip().endswith("--wait-timeout 180" + tail), ups[0]
                 )
 
+    def test_the_sync_skips_the_plan_wheels_and_tuned_skips_bytecode(self):
+        # UV_COMPILE_BYTECODE=false loses to uv.toml's compile-bytecode = true
+        # (uv 0.13.9), so only the command-line flag turns compilation off.
+        script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
+        for name, contents in {
+            "uv": 'echo "$*" >> "$RUNNER_TEMP/syncs"; mkdir -p .venv',
+            "docker": "exit 0",
+        }.items():
+            tool = self.dir / name
+            tool.write_text("#!/bin/sh\n" + contents + "\n")
+            tool.chmod(0o755)
+        work = self.dir / "futureagi"
+        work.mkdir()
+        skip = "--no-install-package en-core-web-sm --no-install-package hdbscan"
+        for profile, flags in (
+            ("baseline", ""),
+            ("overlap", ""),
+            ("tuned", " --no-compile-bytecode --link-mode hardlink"),
+        ):
+            with self.subTest(profile=profile):
+                (self.dir / "syncs").unlink(missing_ok=True)
+                env = dict(
+                    os.environ,
+                    RUNNER_TEMP=str(self.dir),
+                    PROFILE=profile,
+                    PATH=f"{self.dir}:{os.environ['PATH']}",
+                )
+                subprocess.run(
+                    ["bash", str(script)],
+                    env=env,
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                )
+                (sync,) = (self.dir / "syncs").read_text().splitlines()
+                self.assertEqual(sync, f"sync --frozen --all-extras {skip}{flags}")
+                # lock_wheels.py check then requires it, even on the GCE path.
+                marker = work / ".venv/skipped-built-packages"
+                self.assertEqual(marker.read_text(), "hdbscan\n")
+
     def test_up_waits_for_the_prefetch_and_never_pulls(self):
-        for profile in ("baseline", "overlap"):
+        for profile in ("baseline", "overlap", "tuned"):
             with self.subTest(profile=profile):
                 # The prefetch ends 1 s after setup.sh starts; `up` must come after.
                 result, calls = self.run_setup(profile, status=0, delay=1)
