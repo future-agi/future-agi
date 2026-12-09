@@ -119,7 +119,12 @@ flows/observe/native-trace-desktop-detail.spec.ts	binding page,request,actor,pro
 flows/observe/observed-catalog.spec.ts	factory req=request	1	collector
 flows/observe/openrouter-usage.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
-flows/observe/saved-view-preset-dates.spec.ts	factory req=request	7	collector
+flows/observe/saved-view-bookmark-dates-session-user-compare.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-bookmark-dates-trace-span.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-preset-dates-sessions-users.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-preset-dates.spec.ts	factory req=request	3	collector
+flows/observe/saved-view-user-dates-trace-span-tabs.spec.ts	factory req=request	1	collector
+flows/observe/saved-view-user-dates-workspace-session.spec.ts	factory req=request	2	collector
 flows/observe/session-conversation.spec.ts	factory req=request	1	collector
 flows/observe/span-filter-parity.spec.ts	factory req=request	1	collector
 flows/observe/sql-workbench.spec.ts	factory req=request	1	collector
