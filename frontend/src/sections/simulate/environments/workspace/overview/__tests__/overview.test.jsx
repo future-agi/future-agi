@@ -323,6 +323,7 @@ describe("OverviewPanel", () => {
       expect(
         screen.getByText("login", { selector: "mark" }),
       ).toBeInTheDocument();
+      expect(screen.getByText("1 of 1 match")).toBeInTheDocument();
       await user.clear(search);
       await user.type(search, "nothing");
       expect(await screen.findByText("No rows match.")).toBeInTheDocument();

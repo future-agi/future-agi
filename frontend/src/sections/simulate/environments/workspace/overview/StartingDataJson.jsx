@@ -1,11 +1,10 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Box, IconButton, Stack, Typography } from "@mui/material";
-import Iconify from "src/components/iconify";
+import { Box, Stack } from "@mui/material";
 import CodeBlock from "../world/CodeBlock";
 import { OVERVIEW_COPY } from "./overview.constants";
-import { DebouncedSearch } from "./StartingDataGrid";
+import { DebouncedSearch, MatchStepper } from "./StartingDataGrid";
 
 const LINE_HEIGHT = 20;
 const MARK_SX = {
@@ -73,7 +72,6 @@ export default function StartingDataJson({ baseEnvironment }) {
   const [active, setActive] = useState(0);
   useEffect(() => setActive(0), [matches]);
   const step = (by) =>
-    matches.length &&
     setActive((at) => (at + by + matches.length) % matches.length);
 
   const body = useRef(null);
@@ -140,42 +138,19 @@ export default function StartingDataJson({ baseEnvironment }) {
         <DebouncedSearch
           label={OVERVIEW_COPY.searchJson}
           onQuery={setQuery}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            event.preventDefault();
-            step(event.shiftKey ? -1 : 1);
-          }}
+          onStep={(by) => matches.length && step(by)}
         />
         {query && (
-          <Stack direction="row" alignItems="center" spacing={0.5}>
-            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              {OVERVIEW_COPY.jsonMatch(active + 1, matches.length)}
-            </Typography>
-            <IconButton
-              size="small"
-              aria-label={OVERVIEW_COPY.previousMatch}
-              disabled={matches.length < 2}
-              onClick={() => step(-1)}
-            >
-              <Iconify icon="solar:alt-arrow-up-linear" width={16} />
-            </IconButton>
-            <IconButton
-              size="small"
-              aria-label={OVERVIEW_COPY.nextMatch}
-              disabled={matches.length < 2}
-              onClick={() => step(1)}
-            >
-              <Iconify icon="solar:alt-arrow-down-linear" width={16} />
-            </IconButton>
-          </Stack>
+          <MatchStepper at={active} count={matches.length} onStep={step} />
         )}
       </Stack>
       <CodeBlock file={OVERVIEW_COPY.startingFile} code={code} bodyRef={body}>
+        {/* Sizes and offsets that change go in style, not sx: each new sx
+            value adds a CSS rule and restyles the whole page. */}
         <Box
           component="span"
-          sx={{
-            display: "block",
-            position: "relative",
+          sx={{ display: "block", position: "relative" }}
+          style={{
             height: virtualizer.getTotalSize(),
             minWidth: `${widest}ch`,
           }}
@@ -191,8 +166,8 @@ export default function StartingDataJson({ baseEnvironment }) {
                 left: 0,
                 height: LINE_HEIGHT,
                 lineHeight: `${LINE_HEIGHT}px`,
-                transform: `translateY(${item.start}px)`,
               }}
+              style={{ transform: `translateY(${item.start}px)` }}
             >
               {renderLine(item.index)}
             </Box>

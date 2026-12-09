@@ -4,6 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Box,
   ButtonBase,
+  IconButton,
   Popover,
   Stack,
   Table,
@@ -15,6 +16,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import Iconify from "src/components/iconify";
 import { highlightMatches } from "src/components/VoiceDetailDrawerV2/highlightMatches";
 import { useDebounce } from "src/hooks/use-debounce";
 import { MONO } from "../world/world.constants";
@@ -44,7 +46,7 @@ const fullText = (value) =>
 
 // Keystrokes stay in here: only the debounced query reaches the parent, so the
 // rows don't re-render on every key.
-export function DebouncedSearch({ label, onQuery, ...rest }) {
+export function DebouncedSearch({ label, onQuery, onStep }) {
   const [search, setSearch] = useState("");
   const query = useDebounce(search, SEARCH_DEBOUNCE_MS).trim().toLowerCase();
   useEffect(() => onQuery(query), [query, onQuery]);
@@ -55,7 +57,11 @@ export function DebouncedSearch({ label, onQuery, ...rest }) {
       onChange={(event) => setSearch(event.target.value)}
       inputProps={{ "aria-label": label }}
       sx={{ flex: 1, maxWidth: 280 }}
-      {...rest}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        onStep(event.shiftKey ? -1 : 1);
+      }}
     />
   );
 }
@@ -63,6 +69,41 @@ export function DebouncedSearch({ label, onQuery, ...rest }) {
 DebouncedSearch.propTypes = {
   label: PropTypes.string.isRequired,
   onQuery: PropTypes.func.isRequired,
+  // Enter steps to the next match, Shift+Enter to the previous one.
+  onStep: PropTypes.func.isRequired,
+};
+
+// "3 of 60 matches" with previous and next.
+export function MatchStepper({ at, count, onStep }) {
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.5}>
+      <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+        {OVERVIEW_COPY.matchAt(at + 1, count)}
+      </Typography>
+      <IconButton
+        size="small"
+        aria-label={OVERVIEW_COPY.previousMatch}
+        disabled={count < 2}
+        onClick={() => onStep(-1)}
+      >
+        <Iconify icon="solar:alt-arrow-up-linear" width={16} />
+      </IconButton>
+      <IconButton
+        size="small"
+        aria-label={OVERVIEW_COPY.nextMatch}
+        disabled={count < 2}
+        onClick={() => onStep(1)}
+      >
+        <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+      </IconButton>
+    </Stack>
+  );
+}
+
+MatchStepper.propTypes = {
+  at: PropTypes.number.isRequired,
+  count: PropTypes.number.isRequired,
+  onStep: PropTypes.func.isRequired,
 };
 
 function Cell({ column, value, query, onOpen }) {
@@ -139,6 +180,23 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
     () => (query ? rows.filter((_, i) => haystacks[i].includes(query)) : rows),
     [rows, haystacks, query],
   );
+  // Every cell holding the query, row by row: what next and previous step through.
+  const cells = useMemo(() => {
+    const found = [];
+    if (!query) return found;
+    shown.forEach((row, r) =>
+      columns.forEach((c, col) => {
+        if (cellText(row[c.name]).toLowerCase().includes(query))
+          found.push([r, col]);
+      }),
+    );
+    return found;
+  }, [shown, columns, query]);
+  const [active, setActive] = useState(0);
+  useEffect(() => setActive(0), [cells]);
+  const step = (by) =>
+    setActive((at) => (at + by + cells.length) % cells.length);
+  const [activeRow, activeCol] = cells[active] ?? [];
   const [full, setFull] = useState(null);
   const box = useRef(null);
   const virtualizer = useVirtualizer({
@@ -149,10 +207,27 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
   });
-  // A new search starts from its first match.
+  // A new search starts at the top; stepping brings the current cell into
+  // view, sideways too when it sits in a column off to the side.
   useEffect(() => {
     if (box.current) box.current.scrollTop = 0;
   }, [query]);
+  useEffect(() => {
+    if (activeRow === undefined) return undefined;
+    virtualizer.scrollToIndex(activeRow, { align: "center" });
+    const frame = requestAnimationFrame(() => {
+      const scroller = box.current;
+      const cell = scroller?.querySelector("td[data-active]");
+      if (!cell) return;
+      const left = cell.offsetLeft;
+      if (
+        left < scroller.scrollLeft ||
+        left + cell.offsetWidth > scroller.scrollLeft + scroller.clientWidth
+      )
+        scroller.scrollLeft = Math.max(0, left - scroller.clientWidth / 3);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeRow, activeCol, virtualizer]);
   const items = virtualizer.getVirtualItems();
   const padTop = items[0]?.start ?? 0;
   const padBottom = virtualizer.getTotalSize() - (items.at(-1)?.end ?? 0);
@@ -170,12 +245,19 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
         spacing={1.5}
         sx={{ px: 2.5, py: 1 }}
       >
-        <DebouncedSearch label={OVERVIEW_COPY.searchRows} onQuery={setQuery} />
+        <DebouncedSearch
+          label={OVERVIEW_COPY.searchRows}
+          onQuery={setQuery}
+          onStep={(by) => cells.length && step(by)}
+        />
         <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
           {query
             ? OVERVIEW_COPY.rowMatch(shown.length, rows.length)
             : OVERVIEW_COPY.rowCount(rows.length)}
         </Typography>
+        {cells.length > 0 && (
+          <MatchStepper at={active} count={cells.length} onStep={step} />
+        )}
       </Stack>
       <Box
         ref={box}
@@ -189,9 +271,12 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
         <Table
           stickyHeader
           size="small"
+          // Widths differ per table: style, not sx, so they add no CSS rules.
+          style={{
+            width: `calc(${widths.reduce((a, w) => a + w, 0)}ch + ${CELL_PAD * widths.length}px)`,
+          }}
           sx={{
             tableLayout: "fixed",
-            width: `calc(${widths.reduce((a, w) => a + w, 0)}ch + ${CELL_PAD * widths.length}px)`,
             minWidth: 1,
             "& td, & th": {
               px: 2.5,
@@ -201,6 +286,10 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
               fontFamily: MONO,
             },
             "& tbody tr:last-of-type td": { borderBottom: 0 },
+            "& td[data-active] mark": {
+              bgcolor: "warning.main",
+              color: "warning.contrastText",
+            },
           }}
         >
           <TableHead>
@@ -213,8 +302,8 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
                     whiteSpace: "nowrap",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
-                    width: `calc(${widths[i]}ch + ${CELL_PAD}px)`,
                   }}
+                  style={{ width: `calc(${widths[i]}ch + ${CELL_PAD}px)` }}
                 >
                   <Typography
                     noWrap
@@ -243,8 +332,14 @@ export default function StartingDataGrid({ collection, schemaColumns }) {
                 data-index={item.index}
                 ref={virtualizer.measureElement}
               >
-                {columns.map((c) => (
-                  <TableCell key={c.name}>
+                {columns.map((c, col) => (
+                  <TableCell
+                    key={c.name}
+                    data-active={
+                      (item.index === activeRow && col === activeCol) ||
+                      undefined
+                    }
+                  >
                     <Cell
                       column={c.name}
                       value={shown[item.index][c.name]}

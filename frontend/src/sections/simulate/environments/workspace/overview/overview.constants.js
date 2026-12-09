@@ -72,7 +72,7 @@ export const OVERVIEW_COPY = {
     `${m.toLocaleString()} of ${n.toLocaleString()} ${n === 1 ? "row" : "rows"} match`,
   noRowsMatch: "No rows match.",
   searchJson: "Search the starting data",
-  jsonMatch: (at, n) =>
+  matchAt: (at, n) =>
     n
       ? `${at.toLocaleString()} of ${n.toLocaleString()} ${n === 1 ? "match" : "matches"}`
       : "No matches.",

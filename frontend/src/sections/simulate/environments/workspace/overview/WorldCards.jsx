@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import {
   Box,
   Button,
@@ -269,7 +269,8 @@ export function StartingDataCard({
     0,
   );
   const hasGrid = collections.length > 0;
-  const grid = view === "grid";
+  // The toggle flips at once; the heavier view renders right after.
+  const grid = useDeferredValue(view) === "grid";
   return (
     <SectionCard
       dense
