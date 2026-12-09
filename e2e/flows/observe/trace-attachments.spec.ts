@@ -2209,3 +2209,632 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
     await api.dispose();
   }
 });
+
+// -------------------------------------------------------------------------------------------------
+// FILM: Vapi and Retell voice calls. Untagged, like the walkthrough above, so the catalog ignores it.
+// Unlike the walkthrough, its expects are hard: they are the runtime proof that provider-pulled calls
+// still list, open, load their two tracks from the stereo file alone and play (both track positions
+// move) in Observe Voice while attachments are enabled for the project.
+// A provider pull reaches ClickHouse as one parentless CONVERSATION root carrying raw_log as a JSON
+// string and gen_ai.system=<provider> (tracer/utils/observability_provider.py
+// _export_provider_call_to_collector). The normalizers copy the recording URLs into
+// conversation.recording.* (tracer/utils/vapi.py, tracer/utils/retell.py), and those attributes are
+// all the player reads (TraceView._build_recording_dict). Shapes follow
+// tracer/tests/fixtures/voice_baseline/vapi_call.json and _retell_basic_call in
+// tracer/tests/test_voice_provider_consumers_data_shapes.py; only the values differ.
+// The stack serves no audio, so this test's own page.route answers the recording URLs on a reserved
+// example.com host, with CORS on (use-stereo-channels.js fetch()es the stereo file).
+// -------------------------------------------------------------------------------------------------
+
+const PROVIDER_VOICE_LIST = '/tracer/trace/list_voice_calls/';
+const PROVIDER_MEDIA_HOST = 'recordings.example.com';
+const VOICE_FILM_TITLE = 'Vapi and Retell calls';
+const VOICE_FILM_SUBTITLE = 'Calls pulled from Vapi and Retell keep their recordings and transcripts in Observe.';
+const VOICE_FILM_END = 'Vapi and Retell recordings and transcripts show as before.';
+// Fictional 555-01xx numbers; none is a configured simulator number (tfc/settings/settings.py).
+const VAPI_CUSTOMER_NUMBER = '+15550100142', VAPI_ASSISTANT_NUMBER = '+15550100199';
+const RETELL_CUSTOMER_NUMBER = '+15550100187', RETELL_AGENT_NUMBER = '+15550100166';
+const RETELL_AGENT_NAME = 'Acme billing agent';
+const VAPI_SECONDS = 12, RETELL_SECONDS = 11.5;
+
+/** One spoken turn, in seconds after the call starts. Plain text only: turns render through CellMarkdown. */
+type ProviderTurn = { role: 'user' | 'bot' | 'agent'; content: string; start: number; end: number };
+const VAPI_TURNS: readonly ProviderTurn[] = [
+  { role: 'bot', content: 'Thanks for calling Acme support. How can I help you today?', start: 0.6, end: 2.8 },
+  { role: 'user', content: 'My order has not arrived yet. It was due on Monday.', start: 3.4, end: 6.0 },
+  { role: 'bot', content: 'I found it. It is out for delivery and arrives tomorrow before noon.', start: 6.6, end: 9.6 },
+  { role: 'user', content: 'Great, thank you.', start: 10.2, end: 11.4 },
+];
+const RETELL_TURNS: readonly ProviderTurn[] = [
+  { role: 'agent', content: 'Hi, this is Acme billing. What can I do for you?', start: 0.5, end: 2.6 },
+  { role: 'user', content: 'I was charged twice for my last order.', start: 3.1, end: 5.4 },
+  { role: 'agent', content: 'Sorry about that. I refunded the duplicate charge just now.', start: 6.0, end: 9.0 },
+  { role: 'user', content: 'Perfect, thanks.', start: 9.6, end: 10.8 },
+];
+type ProviderUrls = { stereo: string; combined: string; customer: string; assistant: string };
+type ProviderRecording = { stereo_url: string | null;
+  mono: { combined_url: string | null; customer_url: string | null; assistant_url: string | null } };
+type SeededProviderCall = { provider: 'vapi' | 'retell'; label: string; traceId: string; spanId: string; callId: string;
+  turns: readonly ProviderTurn[]; urls: ProviderUrls; recording: ProviderRecording; phone: string; participant: string };
+type ProviderCallRow = Record<string, unknown> & { id: string; trace_id: string; project_id: string;
+  call_id: string | null; status: string };
+type ProviderCallList = { results: ProviderCallRow[]; query_complete: boolean };
+type ProviderCallDetail = { status: boolean; result: ProviderCallRow & { provider_call_id: string | null;
+  recording_available: boolean; recording: ProviderRecording; recording_url: string | null;
+  stereo_recording_url: string | null; transcript: { role: string; content: string }[];
+  observation_span: { id: string; provider?: string | null; span_attributes?: Record<string, unknown> }[] } };
+
+const providerUrls = (provider: 'vapi' | 'retell', callId: string): ProviderUrls => {
+  const root = `https://${PROVIDER_MEDIA_HOST}/${provider}/${callId}`;
+  return { stereo: `${root}/stereo.wav`, combined: `${root}/mono.wav`, customer: `${root}/customer.wav`,
+    assistant: `${root}/assistant.wav` };
+};
+const isoAt = (ms: number) => new Date(ms).toISOString();
+const round2 = (value: number) => Math.round(value * 100) / 100;
+const dbl = (key: string, value: number): OtlpKeyValue => ({ key, value: { doubleValue: value } });
+
+/** 16 kHz 16-bit PCM of a call: a voiced tone in every turn, silence between. Stereo puts the caller on
+ * channel 0 and the assistant on channel 1, the layout use-stereo-channels.js expects for an outbound call. */
+function callWav(seconds: number, turns: readonly ProviderTurn[], track: 'stereo' | 'combined' | 'customer' | 'assistant'): Buffer {
+  const rate = 16_000, frames = Math.round(rate * seconds), channels = track === 'stereo' ? 2 : 1;
+  const data = Buffer.alloc(frames * channels * 2), fade = rate * 0.02;
+  const voice = (caller: boolean, i: number) => {
+    const t = i / rate;
+    const turn = turns.find(u => (u.role === 'user') === caller && t >= u.start && t < u.end);
+    if (!turn) return 0;
+    const envelope = Math.max(0, Math.min(1, ((t - turn.start) * rate) / fade, ((turn.end - t) * rate) / fade));
+    const syllables = 0.55 + 0.45 * Math.sin(2 * Math.PI * 3.5 * (t - turn.start));
+    const f = caller ? 330 : 220;
+    return 7000 * envelope * syllables * (Math.sin(2 * Math.PI * f * t) + 0.35 * Math.sin(4 * Math.PI * f * t)) / 1.35;
+  };
+  for (let i = 0; i < frames; i += 1) {
+    const customer = Math.round(voice(true, i)), assistant = Math.round(voice(false, i));
+    if (track === 'stereo') {
+      data.writeInt16LE(customer, i * 4);
+      data.writeInt16LE(assistant, i * 4 + 2);
+    } else {
+      data.writeInt16LE(track === 'customer' ? customer : track === 'assistant' ? assistant : customer + assistant, i * 2);
+    }
+  }
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0); header.writeUInt32LE(36 + data.length, 4); header.write('WAVE', 8);
+  header.write('fmt ', 12); header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(rate, 24); header.writeUInt32LE(rate * channels * 2, 28); header.writeUInt16LE(channels * 2, 32);
+  header.writeUInt16LE(16, 34); header.write('data', 36); header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+/** Retell word timings in seconds; the first word starts after 0 so the turn keeps its time. */
+const retellWords = (turn: ProviderTurn) => {
+  const words = turn.content.split(' '), step = (turn.end - turn.start) / words.length;
+  return words.map((word, i) => ({ word, start: round2(turn.start + i * step), end: round2(turn.start + (i + 1) * step - 0.04) }));
+};
+
+/** A Vapi call object as the Vapi API returns it (voice_baseline/vapi_call.json), timed from `base`. */
+function vapiCallLog(callId: string, base: number, urls: ProviderUrls) {
+  const endedAt = base + VAPI_SECONDS * 1000;
+  // Index 0 is the system prompt; every later user/bot message has a numeric epoch-ms time.
+  const messages = [
+    { role: 'system', message: 'You are the support assistant for Acme. Keep answers short and friendly.',
+      time: base, secondsFromStart: 0, duration: 0 },
+    ...VAPI_TURNS.map(t => ({ role: t.role, message: t.content, time: Math.round(base + t.start * 1000),
+      endTime: Math.round(base + t.end * 1000), secondsFromStart: t.start, duration: Math.round((t.end - t.start) * 1000) })),
+  ];
+  const transcript = VAPI_TURNS.map(t => `${t.role === 'user' ? 'User' : 'AI'}: ${t.content}`).join('\n');
+  const summary = 'The caller asked about a late order. It is out for delivery and arrives tomorrow.';
+  return {
+    id: callId, type: 'outboundPhoneCall', status: 'ended', assistantId: randomUUID(),
+    createdAt: isoAt(base - 1500), startedAt: isoAt(base), endedAt: isoAt(endedAt), updatedAt: isoAt(endedAt + 4000),
+    customer: { number: VAPI_CUSTOMER_NUMBER }, phoneNumber: { number: VAPI_ASSISTANT_NUMBER },
+    endedReason: 'customer-ended-call', cost: 0.0612,
+    costBreakdown: { stt: 0.009, llm: 0.0214, tts: 0.0158, vapi: 0.011, transport: 0.003, total: 0.0612 },
+    analysis: { summary, successEvaluation: 'true' }, summary, transcript, messages,
+    recordingUrl: urls.combined, stereoRecordingUrl: urls.stereo,
+    artifact: {
+      recording: { mono: { combinedUrl: urls.combined, customerUrl: urls.customer, assistantUrl: urls.assistant },
+        stereoUrl: urls.stereo },
+      recordingUrl: urls.combined, stereoRecordingUrl: urls.stereo, transcript, messages,
+    },
+  };
+}
+
+/** A Retell call object as the Retell API returns it (_retell_basic_call), timed from `base`. */
+function retellCallLog(callId: string, base: number, urls: ProviderUrls) {
+  const durationMs = Math.round(RETELL_SECONDS * 1000);
+  return {
+    call_id: callId, call_type: 'phone_call', direction: 'outbound', agent_id: `agent_${hex(12)}`,
+    agent_name: RETELL_AGENT_NAME, call_status: 'ended',
+    start_timestamp: base, end_timestamp: base + durationMs, duration_ms: durationMs,
+    from_number: RETELL_AGENT_NUMBER, to_number: RETELL_CUSTOMER_NUMBER,
+    recording_url: urls.combined, recording_multi_channel_url: urls.stereo, disconnection_reason: 'user_hangup',
+    call_analysis: { call_summary: 'The customer was charged twice. The agent refunded the duplicate charge.',
+      user_sentiment: 'Positive', call_successful: true },
+    call_cost: { stt_cost: 0.9, llm_cost: 2.1, tts_cost: 1.6, combined_cost: 4.6 },
+    transcript: RETELL_TURNS.map(t => `${t.role === 'user' ? 'User' : 'Agent'}: ${t.content}`).join('\n'),
+    transcript_with_tool_calls: RETELL_TURNS.map(t => ({ role: t.role, content: t.content, words: retellWords(t) })),
+  };
+}
+
+/** Every key path in a response that names the attachment tier: fi.attachment.* or recording_attachment. */
+function attachmentKeys(value: unknown, path = ''): string[] {
+  if (Array.isArray(value)) return value.flatMap((item, i) => attachmentKeys(item, `${path}[${i}]`));
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value as Record<string, unknown>).flatMap(([key, item]) => [
+    ...(key.startsWith('fi.attachment') || key === 'recording_attachment' ? [`${path}.${key}`] : []),
+    ...attachmentKeys(item, `${path}.${key}`),
+  ]);
+}
+
+/** The walkthrough's readVisibleText, copied unchanged (that test keeps it as a closure). */
+function filmReadVisibleText(page: ReturnType<Locator['page']>): Promise<string[]> {
+  return page.evaluate(() => {
+    // Everything used here is defined here: this function runs in the page, not in Node.
+    const band = document.getElementById('__film_caption');
+    const bandBox = band && getComputedStyle(band).display !== 'none' ? band.getBoundingClientRect() : null;
+    const underBand = (x: number, y: number) => bandBox !== null
+      && x >= bandBox.left && x <= bandBox.right && y >= bandBox.top && y <= bandBox.bottom;
+    const styles = new Map<Element, CSSStyleDeclaration>();
+    const css = (el: Element): CSSStyleDeclaration => {
+      let s = styles.get(el);
+      if (!s) { s = getComputedStyle(el); styles.set(el, s); }
+      return s;
+    };
+    const alphas = new Map<Element, number>();
+    const alpha = (el: Element | null): number => {
+      if (!el) return 1;
+      const known = alphas.get(el);
+      if (known !== undefined) return known;
+      const own = Number(css(el).opacity);
+      const value = (Number.isFinite(own) ? own : 1) * alpha(el.parentElement);
+      alphas.set(el, value);
+      return value;
+    };
+    const covers = new Map<Element, boolean>();
+    const opaque = (el: Element): boolean => {
+      const known = covers.get(el);
+      if (known !== undefined) return known;
+      const m = /^rgba?\(([^)]*)\)$/.exec(css(el).backgroundColor.trim());
+      const parts = m ? m[1].split(/[\s,/]+/).filter(Boolean) : [];
+      const a = parts.length === 3 ? 1
+        : parts.length === 4 ? (parts[3].endsWith('%') ? parseFloat(parts[3]) / 100 : Number(parts[3])) : 0;
+      const value = Number.isFinite(a) && a * alpha(el) >= 0.9;
+      covers.set(el, value);
+      return value;
+    };
+    type Box = { left: number; top: number; right: number; bottom: number };
+    const meet = (a: Box, b: Box): Box => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top),
+      right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
+    const empty = (b: Box) => b.right - b.left < 1 || b.bottom - b.top < 1;
+    const same = (a: Box, b: Box) => a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
+    const view: Box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const NO_CLIP_DISPLAY = /^(inline|contents|table-(row|column|header|footer)(-group)?)$/;
+    const clips = new Map<Element, Box>();
+    const clipOf = (el: Element): Box => {
+      const known = clips.get(el);
+      if (known) return known;
+      let box = view;
+      let mode = '';
+      for (let a: Element | null = el; a; a = a.parentElement) {
+        if (a === document.body || a === document.documentElement) break;
+        const s = css(a);
+        if (a !== el && mode === 'fixed') break;
+        if (a !== el && mode === 'absolute' && s.position === 'static') continue;
+        if (!NO_CLIP_DISPLAY.test(s.display) && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) {
+          const r = a.getBoundingClientRect();
+          const left = r.left + a.clientLeft, top = r.top + a.clientTop;
+          const cutX = s.overflowX !== 'visible', cutY = s.overflowY !== 'visible';
+          box = meet(box, {
+            left: cutX ? left : -Infinity, right: cutX ? left + a.clientWidth : Infinity,
+            top: cutY ? top : -Infinity, bottom: cutY ? top + a.clientHeight : Infinity,
+          });
+        }
+        mode = s.position;
+      }
+      clips.set(el, box);
+      return box;
+    };
+    const SAMPLES: [number, number][] = [[0.5, 0.5], [0.15, 0.5], [0.85, 0.5], [0.5, 0.2], [0.5, 0.8]];
+    const seen = (el: Element, boxes: ArrayLike<DOMRect>) => {
+      const style = css(el);
+      if (style.visibility !== 'visible' || alpha(el) < 0.05) return false;
+      const passThrough = style.pointerEvents === 'none';
+      const clip = clipOf(el);
+      const clipped: Box[] = [], unclipped: Box[] = [];
+      for (const r of Array.from(boxes)) {
+        const inView = meet(r, view);
+        if (empty(inView)) continue;
+        const inClip = meet(inView, clip);
+        if (!empty(inClip)) clipped.push(inClip);
+        if (empty(inClip) || !same(inClip, inView)) unclipped.push(inView);
+      }
+      for (const b of [...clipped, ...unclipped]) {
+        const w = b.right - b.left, h = b.bottom - b.top;
+        const points: [number, number][] = [[b.left + Math.min(4, w / 2), b.top + h / 2]];
+        for (const [fx, fy] of SAMPLES) points.push([b.left + w * fx, b.top + h * fy]);
+        for (const [x, y] of points) {
+          if (underBand(x, y)) continue;
+          if (passThrough) return true;
+          for (const layer of document.elementsFromPoint(x, y)) {
+            if (layer === el || el.contains(layer)) return true;
+            if (layer.contains(el)) continue;
+            if (opaque(layer)) break;
+          }
+        }
+      }
+      return false;
+    };
+    const out: string[] = [];
+    const range = document.createRange();
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement, text = n.textContent || '';
+      if (!el || !text.trim() || el.closest('#__film_caption')) continue;
+      range.selectNodeContents(n);
+      if (seen(el, range.getClientRects())) out.push(text);
+    }
+    for (const el of Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea'))) {
+      if (el.closest('#__film_caption') || (!el.value && !el.placeholder) || !seen(el, el.getClientRects())) continue;
+      if (el.value) out.push(el.value);
+      if (el.placeholder) out.push(el.placeholder);
+    }
+    return out;
+  });
+}
+
+/** Init script, observation only: keeps every media element the app starts playing in window.__filmPlayed,
+ * so the test can read the playback position of elements that are never attached to the DOM. Both players
+ * play through HTMLMediaElement: MultiTrackAudioPlayer hands its own Audio elements to the tracks, and
+ * CustomAudioPlayer uses the MediaElement backend. */
+function filmMediaPlayInit() {
+  const played = new Set<HTMLMediaElement>();
+  (window as unknown as { __filmPlayed: Set<HTMLMediaElement> }).__filmPlayed = played;
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function filmPlay(this: HTMLMediaElement) {
+    played.add(this);
+    return play.call(this);
+  };
+}
+
+test('FILM: Vapi and Retell voice calls', async ({ page, actor, probe }, testInfo) => {
+  // Seed 30 s + two CH waits up to 90 s each + list reloads up to 180 s + two calls at up to ~215 s each
+  // (detail 60 s, decode 60 s, turn checks, holds, play check 15 s, close 15 s) + cards: inside 15 minutes.
+  test.setTimeout(900_000);
+  page.setDefaultTimeout(30_000);
+  await page.addInitScript(filmCursorInit);
+  await page.addInitScript(filmCaptionInit);
+  await page.addInitScript(filmMediaPlayInit);
+  const appOrigin = new URL(E2E.attachmentsAppUrl).origin;
+
+  // ---- film guard and presentation, copied from the walkthrough (its closures cannot be imported) ----
+  const filmLiterals = [actor.apiKey, actor.secretKey, actor.tokens.access, actor.tokens.refresh, actor.email, actor.password]
+    .filter((v): v is string => typeof v === 'string' && v.length >= 8);
+  const guard = async () => {
+    const url = new URL(page.url());
+    const allowed = url.protocol === 'about:' || (url.origin === appOrigin
+      && /^\/dashboard\/observe\/[0-9a-f-]{36}\/(llm-tracing|voice\/[0-9a-f-]{36})\/?$/.test(url.pathname));
+    let visibleText: string[] | null = await filmReadVisibleText(page).catch(() => null);
+    if (visibleText === null) {
+      await page.waitForTimeout(500);
+      visibleText = await filmReadVisibleText(page).catch(() => null);
+    }
+    const rules: string[] = [];
+    if (!allowed) rules.push('route');
+    if (visibleText === null) rules.push('unreadable');
+    else {
+      if (visibleText.some(t => FILM_FORBIDDEN.test(t))) rules.push('pattern');
+      if (visibleText.some(t => filmLiterals.some(v => t.includes(v)))) rules.push('literal');
+    }
+    if (rules.length) {
+      await page.setContent(filmCardHtml(VOICE_FILM_TITLE, '', '')).catch(() => {});
+      testInfo.annotations.push({ type: 'film-guard-tripped', description: `rule: ${rules.join('+')}` });
+      throw new FilmGuardTrip('film guard tripped');
+    }
+  };
+  let lastCaption = '';
+  const setCaption = async (text: string) => {
+    if (text.length > 92) throw new Error(`caption longer than one line (${text.length})`);
+    if (FILM_CAPTION_BANNED.test(text)) throw new Error('caption wording');
+    lastCaption = text;
+    await page.evaluate((t: string) => {
+      try { sessionStorage.setItem('__film_caption', t); } catch { /* opaque origin */ }
+      const el = document.getElementById('__film_caption');
+      if (el) { el.textContent = t; el.style.display = t ? 'flex' : 'none'; }
+    }, text);
+  };
+  const cardFoot = async (line: string) => {
+    await page.evaluate((text: string) => {
+      const el = document.querySelector<HTMLElement>('.foot');
+      if (el) el.innerText = text;
+    }, `${FILM_FOOT}\n${line}`).catch(() => {});
+  };
+  const hold = async (ms = 2500) => { await guard(); await page.waitForTimeout(ms); };
+  const glide = async (l: Locator, timeout = UI_READY) => {
+    await l.waitFor({ state: 'visible', timeout });
+    await l.evaluate(el => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    await page.waitForTimeout(500);
+    const b = await l.boundingBox();
+    if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 15 });
+    await page.waitForTimeout(350);
+  };
+  const point = async (l: Locator, timeout = UI_READY) => {
+    await l.waitFor({ state: 'visible', timeout });
+    await l.evaluate(el => el.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    await page.waitForTimeout(500);
+    const b = await l.boundingBox();
+    if (b) await page.mouse.move(Math.max(4, b.x - 22), b.y + Math.min(b.height / 2, 12), { steps: 15 });
+    await page.waitForTimeout(350);
+  };
+  const clickIt = async (l: Locator, after = 1800, timeout = UI_READY) => { await glide(l, timeout); await l.click(); await hold(after); };
+  /** A cosmetic moment only: a miss is annotated and filmed past. Proof never goes in here. */
+  const beat = async (what: string, body: () => Promise<void>) => {
+    try {
+      await body();
+    } catch (e) {
+      if (e instanceof FilmGuardTrip) throw e;
+      testInfo.annotations.push({ type: 'film-beat-skipped', description: `${what}: ${filmErrorLine(e)}` });
+      await guard();
+    }
+  };
+  /** How many media elements started since the last forgetPlayed() are past `from` seconds (filmMediaPlayInit). */
+  const tracksPast = (from: number) => page.evaluate((s: number) => {
+    const played = (window as unknown as { __filmPlayed?: Set<HTMLMediaElement> }).__filmPlayed;
+    return played ? Array.from(played).filter(m => m.currentTime > s).length : -1;
+  }, from);
+  const forgetPlayed = () => page.evaluate(() => {
+    (window as unknown as { __filmPlayed?: Set<HTMLMediaElement> }).__filmPlayed?.clear();
+  });
+
+  // ---- recording media: answered by this test only, per exact URL; anything else on the host is aborted ----
+  const media = new Map<string, Buffer>();
+  const hits = new Map<string, number>();
+  await page.route(url => url.hostname === PROVIDER_MEDIA_HOST, async route => {
+    const req = route.request();
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+    if (req.method() === 'OPTIONS') { await route.fulfill({ status: 204, headers: cors }); return; }
+    hits.set(req.url(), (hits.get(req.url()) ?? 0) + 1);
+    const body = media.get(req.url());
+    if (!body) { await route.abort('addressunreachable'); return; }
+    await route.fulfill({ status: 200, body, headers: { ...cors, 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store' } });
+  });
+
+  const api = await newBackendRequest({ baseURL: E2E.apiUrl });
+  const otlpCfg = { collectorUrl: E2E.collectorUrl, apiKey: actor.apiKey, secretKey: actor.secretKey };
+  const observed: { list: ProviderCallList | null; details: Record<string, ProviderCallDetail> } = { list: null, details: {} };
+  try {
+    // The video starts with the page, so seeding below is filmed as this card.
+    await page.setContent(filmCardHtml(VOICE_FILM_TITLE, VOICE_FILM_SUBTITLE, FILM_FOOT));
+    await hold(1500);
+    await cardFoot('Preparing sample calls…');
+
+    // ---- seed: one simulator-source project (it renders the Call Logs grid), attachments enabled ----
+    const tag = `${testInfo.workerIndex}${Date.now().toString(36).slice(-4)}`;
+    const projectName = `Acme voice support ${tag}`;
+    const created = await actor.api.post<{ result: { project_id: string; name: string } }>(PROJECT, {
+      name: projectName, model_type: 'GenerativeLLM', trace_type: 'observe', source: 'simulator',
+    });
+    expect(created.result.name).toBe(projectName);
+    const projectId = created.result.project_id;
+    const optIn = await actor.api.post<{ project_id: string }>(SCOPE_OPT_IN, { project_id: projectId });
+    expect(optIn.project_id).toBe(projectId);
+
+    const vapiId = randomUUID(), retellId = `call_${hex(16)}`;
+    const vapiUrls = providerUrls('vapi', vapiId), retellUrls = providerUrls('retell', retellId);
+    const vapi: SeededProviderCall = { provider: 'vapi', label: 'Vapi', traceId: '', spanId: hex(8), callId: vapiId,
+      turns: VAPI_TURNS, urls: vapiUrls, phone: VAPI_CUSTOMER_NUMBER, participant: VAPI_CUSTOMER_NUMBER,
+      recording: { stereo_url: vapiUrls.stereo, mono: { combined_url: vapiUrls.combined,
+        customer_url: vapiUrls.customer, assistant_url: vapiUrls.assistant } } };
+    const retell: SeededProviderCall = { provider: 'retell', label: 'Retell', traceId: '', spanId: hex(8), callId: retellId,
+      turns: RETELL_TURNS, urls: retellUrls, phone: RETELL_CUSTOMER_NUMBER, participant: RETELL_AGENT_NAME,
+      recording: { stereo_url: retellUrls.stereo, mono: { combined_url: retellUrls.combined,
+        customer_url: null, assistant_url: null } } };
+    const vapiHex = hex(16), retellHex = hex(16);
+    vapi.traceId = dashed(vapiHex);
+    retell.traceId = dashed(retellHex);
+    media.set(vapiUrls.stereo, callWav(VAPI_SECONDS, VAPI_TURNS, 'stereo'));
+    media.set(vapiUrls.combined, callWav(VAPI_SECONDS, VAPI_TURNS, 'combined'));
+    media.set(vapiUrls.customer, callWav(VAPI_SECONDS, VAPI_TURNS, 'customer'));
+    media.set(vapiUrls.assistant, callWav(VAPI_SECONDS, VAPI_TURNS, 'assistant'));
+    media.set(retellUrls.stereo, callWav(RETELL_SECONDS, RETELL_TURNS, 'stereo'));
+    media.set(retellUrls.combined, callWav(RETELL_SECONDS, RETELL_TURNS, 'combined'));
+
+    const vapiBase = Date.now() - 90_000, retellBase = Date.now() - 45_000;
+    // Never fi.attachment.* here: these calls carry legacy provider URLs only.
+    const conversationRoot = (call: SeededProviderCall, durationS: number, endedReason: string, rawLog: unknown) => [
+      str('fi.span.kind', 'CONVERSATION'), str('gen_ai.span.kind', 'CONVERSATION'), str('gen_ai.system', call.provider),
+      str('raw_log', JSON.stringify(rawLog)), str('call.status', 'ended'), dbl('call.duration', durationS),
+      str('ended_reason', endedReason), str('call.participant_phone_number', call.phone),
+      str('conversation.recording.mono.combined', call.urls.combined), str('conversation.recording.stereo', call.urls.stereo),
+    ];
+    // A real Vapi span also names the assistant's LLM provider, which the collector ranks first for the
+    // provider column; process_raw_logs then falls back to gen_ai.system (observability_providers.py).
+    const vapiAttrs = [...conversationRoot(vapi, VAPI_SECONDS, 'customer-ended-call', vapiCallLog(vapiId, vapiBase, vapiUrls)),
+      str('gen_ai.provider.name', 'openai'), str('gen_ai.request.model', 'gpt-4o-mini'), str('vapi.call_id', vapiId),
+      str('conversation.recording.mono.customer', vapiUrls.customer),
+      str('conversation.recording.mono.assistant', vapiUrls.assistant)];
+    // Retell: gen_ai.system alone names the provider (no gen_ai.provider.name, no llm.system).
+    const retellAttrs = conversationRoot(retell, RETELL_SECONDS, 'user_hangup', retellCallLog(retellId, retellBase, retellUrls));
+    await sendOtlpExport(api, otlpCfg, { resourceSpans: [{ resource: filmResource(projectName), scopeSpans: [
+      { scope: { name: 'vapi-call-log' }, spans: [{ ...spanAt(vapiHex, vapi.spanId, 'Vapi Call Log', vapiBase, 0,
+        VAPI_SECONDS * 1000, vapiAttrs), status: { code: 1 } }] }] }] });
+    await sendOtlpExport(api, otlpCfg, { resourceSpans: [{ resource: filmResource(projectName), scopeSpans: [
+      { scope: { name: 'retell-call-log' }, spans: [{ ...spanAt(retellHex, retell.spanId, 'Retell Call Log', retellBase, 0,
+        RETELL_SECONDS * 1000, retellAttrs), status: { code: 1 } }] }] }] });
+    const calls = [vapi, retell];
+    await testInfo.attach('voice-film-seed', { contentType: 'application/json', body: JSON.stringify({ projectId, projectName,
+      calls: calls.map(c => ({ provider: c.provider, traceId: c.traceId, spanId: c.spanId, callId: c.callId, urls: c.urls })) }, null, 2) });
+
+    // ---- both conversation roots live in ClickHouse before any app frame ----
+    await cardFoot('Processing the sample calls…');
+    for (const call of calls) {
+      await expect.poll(() => probe.ch<{ id: string; project_id: string }>(
+        `SELECT id,project_id FROM spans FINAL
+         WHERE trace_id={t:String} AND observation_type='conversation'
+           AND parent_span_id='' AND is_deleted=0 ORDER BY id`, { t: call.traceId }),
+      { timeout: 90_000, intervals: [1000, 2000, 5000] }).toStrictEqual([{ id: call.spanId, project_id: projectId }]);
+    }
+
+    // ---- the Call Logs list, as the browser read it ----
+    const listProject = (req: Request) => {
+      if (req.method() === 'GET') return new URL(req.url()).searchParams.get('project_id');
+      try { return (req.postDataJSON() as { project_id?: string } | null)?.project_id ?? null; } catch { return null; }
+    };
+    const listUrl = `${E2E.attachmentsAppUrl}/dashboard/observe/${projectId}/llm-tracing`;
+    await setCaption('Call logs: one Vapi call and one Retell call in the same project');
+    await expect(async () => {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === PROVIDER_VOICE_LIST && r.request().method() !== 'OPTIONS'
+          && listProject(r.request()) === projectId, { timeout: UI_READY }),
+        page.goto(listUrl),
+      ]);
+      if (lastCaption) await setCaption(lastCaption);
+      expect(response.status()).toBe(200);
+      const body = await response.json() as ProviderCallList;
+      expect(body.results.map(r => r.trace_id).sort()).toStrictEqual([vapi.traceId, retell.traceId].sort());
+      observed.list = body;
+    }).toPass({ timeout: 180_000, intervals: [5_000, 10_000] });
+    // First read of the Call Logs page; outside toPass, which would catch a FilmGuardTrip and retry.
+    await guard();
+    const list = observed.list;
+    if (!list) throw new Error('no voice list read');
+    // Proof: each call is listed as its own provider's processor reads it (Vapi: id, customer.number;
+    // Retell: call_id, to_number, agent_name), with its recording URL and without the heavy detail keys.
+    expect(list.query_complete).toBe(true);
+    for (const call of calls) {
+      const row = list.results.find(r => r.trace_id === call.traceId);
+      expect(row).toBeTruthy();
+      expect(row).toMatchObject({ id: call.traceId, project_id: projectId, call_id: call.callId, status: 'completed',
+        phone_number: call.phone, customer_name: call.participant, recording_url: call.urls.combined });
+      expect(['recording', 'transcript', 'raw_log'].filter(key => key in row!)).toStrictEqual([]);
+      expect(attachmentKeys(row)).toStrictEqual([]);
+    }
+    await expect(page.locator('.clean-data-table:visible .ag-row [col-id="status"]')).toHaveCount(2, { timeout: UI_READY });
+    await hold(2500);
+    await beat('point at the call rows', async () => {
+      await point(page.locator('.clean-data-table:visible .ag-row [col-id="status"]').first(), 10_000);
+      await hold(2500);
+    });
+
+    // ---- one call: open from its own row, prove the detail and the drawer, play, close ----
+    const checkDetail = (call: SeededProviderCall, body: ProviderCallDetail) => {
+      expect(body.status).toBe(true);
+      const r = body.result;
+      expect({ id: r.id, trace_id: r.trace_id, project_id: r.project_id, call_id: r.call_id,
+        provider_call_id: r.provider_call_id, status: r.status }).toStrictEqual({ id: call.traceId, trace_id: call.traceId,
+        project_id: projectId, call_id: call.callId, provider_call_id: call.callId, status: 'completed' });
+      // The recording URL fields are kept as seeded.
+      expect(r.recording_available).toBe(true);
+      expect(r.recording).toStrictEqual(call.recording);
+      expect(r.recording_url).toBe(call.urls.combined);
+      expect(r.stereo_recording_url).toBe(call.urls.stereo);
+      expect(r.transcript.map(t => [t.role, t.content])).toStrictEqual(call.turns.map(t => [t.role, t.content]));
+      // Attachments are on for the project, yet a call with no attachment rows gets no projection at all.
+      expect('recording_attachment' in r).toBe(false);
+      expect(r.observation_span.filter(o => 'attachments' in o).map(o => o.id)).toStrictEqual([]);
+      expect(attachmentKeys(body)).toStrictEqual([]);
+    };
+    const showCall = async (call: SeededProviderCall, words: { player: string; transcript: string; play: string }) => {
+      await setCaption(words.player);
+      const index = list.results.findIndex(r => r.trace_id === call.traceId);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const cell = page.locator(`.clean-data-table:visible .ag-row[row-index="${index}"] [col-id="status"]`);
+      await glide(cell);
+      const [response] = await Promise.all([
+        page.waitForResponse(r => {
+          const url = new URL(r.url());
+          return url.pathname === VOICE_DETAIL && r.request().method() === 'GET'
+            && url.searchParams.get('trace_id') === call.traceId && url.searchParams.get('project_id') === projectId;
+        }, { timeout: UI_READY }),
+        cell.click(),
+      ]);
+      expect(response.status()).toBe(200);
+      const detail = await response.json() as ProviderCallDetail;
+      observed.details[call.provider] = detail;
+      checkDetail(call, detail);
+
+      // The drawer is bound to this call by its provider call id in the header.
+      const drawer = page.locator('.MuiDrawer-paper:visible').filter({ has: page.getByText(call.callId, { exact: true }) });
+      await expect(drawer).toHaveCount(1, { timeout: UI_READY });
+      await guard();
+      await expect(drawer.getByRole('tab', { name: 'Transcript', exact: true })).toHaveAttribute('aria-selected', 'true',
+        { timeout: UI_READY });
+      await expect(drawer.getByText('Recording', { exact: true }).first()).toBeVisible({ timeout: UI_READY });
+      // Enabled once a player is ready. That alone does not say which file fed it: a failed stereo split
+      // falls back to the mono files (Vapi) or to the single-track bar, whose button is never disabled
+      // (Retell). The stereo-only fetch check after play below is the proof of the two-track split.
+      const playPause = drawer.getByRole('button', { name: 'play-pause', exact: true });
+      await expect(playPause).toBeEnabled({ timeout: UI_READY });
+      await guard();
+      for (const copy of [/painting sound waves/i, /recording unavailable/i, /no recording found/i])
+        await expect(drawer.getByText(copy)).toHaveCount(0);
+      for (const turn of call.turns)
+        await expect(drawer.getByText(turn.content, { exact: true }).first()).toBeVisible({ timeout: UI_READY });
+      await expect(drawer.getByRole('button', { name: 'Copy turn', exact: true })).toHaveCount(call.turns.length);
+      await expect(page.getByText(PROVIDER_MEDIA_HOST)).toHaveCount(0);
+      await hold(2000);
+
+      await beat(`${call.label} player`, async () => {
+        await point(drawer.getByText('Recording', { exact: true }).first(), 10_000);
+        await hold(3000);
+      });
+      await setCaption(words.transcript);
+      await beat(`${call.label} transcript`, async () => {
+        await point(drawer.getByText(call.turns[0].content, { exact: true }).first(), 10_000);
+        await hold(2000);
+        await point(drawer.getByText(call.turns[call.turns.length - 1].content, { exact: true }).first(), 10_000);
+        await hold(2000);
+      });
+      await setCaption(words.play);
+      // Proof, outside any beat: play starts both tracks and both positions move past half a second.
+      await forgetPlayed();
+      await clickIt(playPause, 2500, 10_000);
+      await expect.poll(() => tracksPast(0.5), { timeout: 15_000, intervals: [250, 500, 1000] })
+        .toBeGreaterThanOrEqual(2);
+      await hold(1500);
+      await beat(`pause the ${call.label} recording`, async () => {
+        await playPause.click();
+        await hold(1500);
+      });
+      // Proof that the tracks came from the stereo file alone. The split loads only blob: URLs
+      // (use-stereo-channels.js) and the download button fetches only on click, so any hit on the mono
+      // files means a fallback player. Checked late: the single-track fallback can fetch after its play
+      // button already shows.
+      for (const u of [call.urls.combined, call.urls.customer, call.urls.assistant])
+        expect(hits.get(u) ?? 0, `${call.label} fallback fetches`).toBe(0);
+      expect(hits.get(call.urls.stereo) ?? 0, `${call.label} stereo fetches`).toBeGreaterThan(0);
+      // Closed for real, so the next call's player cannot be this one still on screen.
+      await clickIt(drawer.getByRole('button', { name: 'Close', exact: true }).first(), 1200);
+      await expect(page.locator('.MuiDrawer-paper:visible').getByRole('button', { name: 'play-pause', exact: true }))
+        .toHaveCount(0, { timeout: 15_000 });
+    };
+
+    await showCall(vapi, {
+      player: 'Vapi call: its recording loads as two tracks, caller and assistant',
+      transcript: 'Vapi call: the transcript from the Vapi call log, one row per turn',
+      play: 'Play runs the Vapi recording; the position moves along both tracks',
+    });
+    await showCall(retell, {
+      player: 'Retell call: its recording loads the same way, caller and agent',
+      transcript: 'Retell call: the transcript from the Retell call log, one row per turn',
+      play: 'Play runs the Retell recording; the position moves along both tracks',
+    });
+
+    await setCaption('').catch(() => {});
+    await page.setContent(filmCardHtml(VOICE_FILM_TITLE, VOICE_FILM_END, ''));
+    await hold(4000);
+  } catch (e) {
+    // Cut to a neutral card at once, so whatever the failure left on screen is not filmed further.
+    if (!(e instanceof FilmGuardTrip)) {
+      // Read the last app frame first: a trip there annotates itself; the original error is rethrown below.
+      await guard().catch(() => {});
+      await page.setContent(filmCardHtml(VOICE_FILM_TITLE, '', '')).catch(() => {});
+      testInfo.annotations.push({ type: 'film-failed', description: filmErrorLine(e) });
+    }
+    throw e;
+  } finally {
+    await testInfo.attach('voice-film-responses', { contentType: 'application/json',
+      body: JSON.stringify(observed, null, 2) }).catch(() => {});
+    await testInfo.attach('voice-film-media-requests', { contentType: 'application/json',
+      body: JSON.stringify(Object.fromEntries(hits), null, 2) }).catch(() => {});
+    await api.dispose();
+  }
+});
