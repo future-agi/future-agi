@@ -304,6 +304,31 @@ class TestImportQueueRole:
         assert score.annotator_id == member.id
         assert score.score_source == "imported"
 
+    def test_a_viewer_with_a_manager_row_cannot_import(
+        self, user, organization, workspace
+    ):
+        from model_hub.tests.annotation_queue_auth import (
+            create_workspace_viewer,
+            jwt_workspace_client,
+        )
+
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        viewer = create_workspace_viewer(
+            organization, workspace, email_prefix="import-viewer-manager"
+        )
+        _add_queue_role(queue, viewer, AnnotatorRole.MANAGER.value)
+        # Real sign-in and workspace resolution: an import writes to the
+        # workspace, so a viewer is turned away whatever their queue role.
+        client = jwt_workspace_client(viewer, organization, workspace)
+
+        resp = client.post(
+            _import_url(queue.id, item.id), _payload(label), format="json"
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
+        assert "Write access denied to this workspace" in str(resp.data)
+        assert not _scores(item, label).exists()
+
     def test_org_admin_without_explicit_role_can_import(
         self, auth_client, user, organization, workspace
     ):
