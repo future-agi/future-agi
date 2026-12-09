@@ -2101,7 +2101,10 @@ export default function AppDetailDrawer({
                   >
                     {needsKey
                       ? "Enter API key"
-                      : SETUP_ACTION[authType(provider.credential)]}
+                      : authType(provider.credential) === "oauth" &&
+                          app?.supports_platform_oauth === true
+                        ? `Continue with ${app.name}`
+                        : SETUP_ACTION[authType(provider.credential)]}
                   </Button>
                   {!server && (
                     <Typography typography="s2" color="text.secondary">

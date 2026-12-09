@@ -260,12 +260,41 @@ export function enrichFallbackCatalogApp(app) {
     app.supports_platform_oauth === undefined &&
     !Array.isArray(app.auth_modes)
   ) {
+    const providers = Array.isArray(app.providers) ? app.providers : [];
+    const existingOAuth = providers.find((p) => {
+      const kind = p?.credential?.kind;
+      return kind === "oauth2" || kind === "mcp_oauth" || kind === "oauth";
+    });
+    const oauthProviderId = existingOAuth?.id || `${app.id || slug}/oauth`;
+    const appLabel = app.name || slug;
+    const nextProviders = existingOAuth
+      ? providers
+      : [
+          {
+            id: oauthProviderId,
+            label: `${appLabel} OAuth`,
+            credential: {
+              kind: "oauth2",
+              mode: "per_user",
+              label: `${appLabel} OAuth`,
+            },
+            connect: {
+              served: true,
+              modes: ["user", "agent"],
+            },
+            account_modes: ["user", "agent"],
+            ...(providers[0]?.tools ? { tools: providers[0].tools } : {}),
+          },
+          ...providers,
+        ];
     return {
       ...app,
       auth_type: app.auth_type || "oauth2",
       supports_platform_oauth: true,
       auth_modes: ["oauth2", "api_key"],
       default_auth_mode: app.default_auth_mode || "oauth2",
+      default_provider: oauthProviderId,
+      providers: nextProviders,
     };
   }
 

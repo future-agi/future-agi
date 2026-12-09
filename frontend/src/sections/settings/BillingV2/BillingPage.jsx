@@ -1265,10 +1265,14 @@ export default function BillingPageV2() {
   }
 
   return (
-    <Box sx={{ pb: 10 }}>
+    <Box>
       {header}
 
-      {!isCloud && creditsFragment("full")}
+      {!isCloud && (
+        <Box sx={{ pb: 10, pr: { xs: 0, lg: 10 } }}>
+          {creditsFragment("full")}
+        </Box>
+      )}
 
       {isCloud && (
         <PlatformBilling
@@ -1322,7 +1326,7 @@ function PlatformBilling({
   );
 
   return (
-    <Stack spacing={3}>
+    <Stack spacing={3} sx={{ pb: 10, pr: { xs: 0, lg: 10 } }}>
       {banners.length > 0 && (
         <Stack spacing={1}>
           {banners.map((banner) => (
