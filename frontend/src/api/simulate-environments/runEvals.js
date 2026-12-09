@@ -19,12 +19,18 @@ export const compareRunsKeyPrefix = ["harness-run-compare"];
 // re-grade touches every call of the run, so the whole prefix is refreshed.
 export const callDetailKeyPrefix = ["simulation-call-detail-v3"];
 
+// Refreshing the run's reads is what makes the header and table pick up
+// `evaluating` straight away; both then poll until grading finishes.
+export function refreshGradedRun(queryClient, executionId) {
+  queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
+  queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+  // A call drawer opened from here on must not serve the old verdict.
+  queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+}
+
 /**
  * Grade chosen evals again on one finished run of an environment, without
  * rerunning its calls. `id` is the environment id.
- *
- * Refreshing the run's reads is what makes the header and table pick up
- * `evaluating` straight away; both then poll until grading finishes.
  */
 export function useRunNewEvals() {
   const queryClient = useQueryClient();
@@ -38,10 +44,7 @@ export function useRunNewEvals() {
           })
         : runEvaluationsAgain(id, executionId, evalConfigIds),
     onSuccess: (_data, { id, executionId, enableToolEvaluation }) => {
-      queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
-      queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
-      // A call drawer opened from here on must not serve the old verdict.
-      queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
+      refreshGradedRun(queryClient, executionId);
       // Enabling tool-call checks resolves the debug-analysis scoring warning
       // and updates the environment's tool-call toggle.
       queryClient.invalidateQueries({
