@@ -33,6 +33,7 @@ jobs:
   gate:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout base (for repo-wide lookups only)
         uses: actions/checkout@v4
@@ -116,11 +117,33 @@ jobs:
 
             if (process.env.RELEASE_PR === 'true') return publishVerdict([], []);
 
+            const maxBody = 32768;
+            const maxLine = 2048;
+            const boundedLines = text => {
+              if (text.length > maxBody) return null;
+              const lines = text.split('\n');
+              return lines.some(line => line.length > maxLine) ? null : lines;
+            };
             const body = pr.body || '';
+            const lines = boundedLines(body);
+            if (!lines) {
+              return publishVerdict([`Shorten the PR body to ${maxBody} characters and each line to ${maxLine}; admission checks the whole body.`], []);
+            }
             const title = pr.title || '';
             const flags = [];       // needs-admission
             const evidence = [];    // evidence-mismatch
             const isAgent = /\[agent\]\s*$/i.test(title);
+
+            // Validate the complete set before spending any diff, issue or search requests.
+            const refs = new Set();
+            for (const match of body.matchAll(/\b(?:closes|fixes|resolves)\s+#(\d+)/gi)) {
+              const n = Number(match[1]);
+              if (!Number.isSafeInteger(n) || n < 1 || refs.has(n)) continue;
+              if (refs.size === 10) {
+                return publishVerdict(['Link at most 10 distinct issues so admission can check every reference.'], []);
+              }
+              refs.add(n);
+            }
 
             // ---- files & diff ----
             const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 });
@@ -129,9 +152,8 @@ jobs:
             const smallFix = !isAgent && added <= +process.env.SMALL_FIX_MAX_LINES && nFiles <= +process.env.SMALL_FIX_MAX_FILES && /^(fix|docs|chore|test)(\(|:)/.test(title);
 
             // ---- 1. linked accepted issue ----
-            const refs = [...body.matchAll(/\b(closes|fixes|resolves)\s+#(\d+)/gi)].map(m => +m[2]);
             const issueUrl = `https://github.com/${owner}/${repo}/issues/new/choose`;
-            if (refs.length === 0) {
+            if (refs.size === 0) {
               if (!smallFix) flags.push(`**No linked issue.** Anything bigger than a small fix needs an issue a maintainer has labelled \`accepted\` before the PR (policy rule 1). Add \`Closes #N\` to the body, or [open one](${issueUrl}) and wait for the label.`);
             } else {
               let anyAccepted = false;
@@ -148,7 +170,11 @@ jobs:
               for (const n of refs) {
                 const q = `repo:${owner}/${repo} is:pr is:open "#${n}" -is:draft`;
                 const { data: res } = await github.rest.search.issuesAndPullRequests({ q, per_page: 10 });
-                const dups = res.items.filter(i => i.number !== pr.number && new RegExp(`\\b(closes|fixes|resolves)\\s+#${n}\\b`, 'i').test(i.body || ''));
+                const closingRef = new RegExp(`\\b(closes|fixes|resolves)\\s+#${n}\\b`, 'i');
+                const dups = res.items.filter(i => {
+                  const other = i.body || '';
+                  return i.number !== pr.number && boundedLines(other) && closingRef.test(other);
+                });
                 if (dups.length) flags.push(`Other open PRs already reference #${n}: ${dups.map(d => `#${d.number}`).join(', ')}. If yours supersedes them say so; otherwise comment there instead of opening a parallel PR.`);
               }
             }
@@ -183,12 +209,17 @@ jobs:
               const maxClaim = Math.max(...claimed);
               if (defs > 0 && maxClaim !== defs && Math.abs(maxClaim - defs) > 0) evidence.push(`Body says **${maxClaim} passed**, but the diff adds **${defs}** \`def test_\` methods. If other suites were run, paste their output; the numbers should be traceable.`);
             }
-            const benchTable = /\|[^\n]*(\b\d+(\.\d+)?\s*(ms|%)|\$\s*\d)[^\n]*\|/i.test(body);
+            // Only the text between the outer pipes can contain a table value.
+            const benchTable = lines.some(line => {
+              const first = line.indexOf('|');
+              const last = line.lastIndexOf('|');
+              return first >= 0 && first < last && /\b\d+(?:\.\d+)?\s*(?:ms|%)|\$\s*\d/i.test(line.slice(first + 1, last));
+            });
             if (benchTable && !paths.some(p => /bench/i.test(p))) evidence.push('Body has a benchmark/latency/cost table but the diff ships no benchmark harness or dataset. Numbers we can\'t reproduce can\'t be merged on.');
             if (/no test suite|ships no tests|does not have tests/i.test(body)) evidence.push('Body claims the repo has no test suite. It does (`bin/test`, `TESTING.md`).');
 
             // ---- 6. size ----
-            if (added > +process.env.LARGE_PR_LINES && !refs.length) flags.push(`**+${added} lines with no accepted issue.** Large changes need design agreement first (policy rule 1).`);
+            if (added > +process.env.LARGE_PR_LINES && !refs.size) flags.push(`**+${added} lines with no accepted issue.** Large changes need design agreement first (policy rule 1).`);
 
             // ---- 8. system-evals: eval_id uniqueness + version bump ----
             const evalYamls = files.filter(f => f.status === 'added' && /^futureagi\/model_hub\/system_evals\/.*\.ya?ml$/.test(f.filename));

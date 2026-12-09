@@ -667,8 +667,22 @@ def approvals_on_head(reviews: list, head: str, author: str) -> dict:
     return out
 
 
+def base_head(run: dict, repo: str) -> bool:
+    head = (run.get("head_repository") or {}).get("full_name")
+    return bool(head and head.lower() == repo.lower())
+
+
+def run_for_pr(run: dict, repo: str, number: int | None) -> bool:
+    # The run listing and its PR numbers are scoped to the base repository.
+    # Without a PR number only a base-repository head counts.
+    return base_head(run, repo) or (
+        number is not None
+        and any(pr.get("number") == number for pr in run.get("pull_requests") or [])
+    )
+
+
 def newest_run(contexts: list, req: dict) -> dict | None:
-    """The newest run of one required check from its app, skipped ones aside."""
+    """Newest non-skipped run in the head's verified base-repository suites."""
     runs = [
         c
         for c in contexts
@@ -768,23 +782,58 @@ def head_rollup(node: dict) -> dict:
     return {}
 
 
-def head_rollup_id(node: dict) -> str | None:
-    """The node id of the head's check rollup, only if it is the rollup of
-    headRefOid: the runs are judged and cached under that commit."""
-    for commit in (node.get("commits") or {}).get("nodes", []):
-        if (commit.get("commit") or {}).get("oid") == node.get("headRefOid"):
-            return head_rollup(node).get("id")
-    return None
+def current_head_rollup(node: dict) -> dict:
+    """Only the rollup of headRefOid: checks are judged and cached by SHA."""
+    for item in (node.get("commits") or {}).get("nodes", []):
+        commit = item.get("commit") or {}
+        if commit.get("oid") == node["headRefOid"]:
+            return commit.get("statusCheckRollup") or {}
+    return {}
 
 
 def rollup_state(node: dict) -> str | None:
-    """statusCheckRollup.state of the head: every check, required or not."""
-    return head_rollup(node).get("state")
+    """Every check, required or not, discounting verified foreign suites."""
+    return node.get("_scoped_rollup_state", head_rollup(node).get("state"))
 
 
-def required_runs(contexts: list, required: list) -> list | None:
-    """The runs of the required checks among a head's check rollup contexts,
-    in GitHub.check_runs' shape: a status never counts, as over REST.
+def scoped_rollup_state(state: str, contexts: list, base_suites: dict) -> str:
+    """Discount a fork only if the complete contexts explain the aggregate.
+
+    Status contexts and checks from unknown suites remain blockers: absence
+    from the Actions listing does not prove a check is from a fork.
+    """
+    foreign, remaining = set(), set()
+    for ctx in contexts:
+        blockers = remaining
+        if ctx.get("__typename") == "StatusContext":
+            result = ctx.get("state")
+            if result not in ("SUCCESS", "FAILURE", "ERROR", *ROLLUP_PENDING):
+                return state
+        elif ctx.get("__typename") == "CheckRun":
+            if base_suites.get((ctx.get("checkSuite") or {}).get("id")) is False:
+                blockers = foreign
+            if not ctx.get("status"):
+                return state
+            if ctx["status"] != "COMPLETED":
+                result = "PENDING"
+            elif ctx.get("conclusion") in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+                result = "SUCCESS"
+            else:
+                result = "FAILURE"
+        else:
+            return state
+        if result != "SUCCESS":
+            blockers.add("PENDING" if result in ROLLUP_PENDING else "FAILURE")
+    severity = "PENDING" if state in ROLLUP_PENDING else "FAILURE"
+    if severity not in foreign:
+        return state
+    if "FAILURE" in remaining:
+        return "FAILURE"
+    return "PENDING" if remaining else "SUCCESS"
+
+
+def required_runs(runs: list, required: list) -> list | None:
+    """Can the required runs from base-repository suites decide this head?
 
     None when only REST decides. The contexts hold each check suite's latest
     attempt only; REST also lists the older ones, and newest_run lets an
@@ -793,13 +842,6 @@ def required_runs(contexts: list, required: list) -> list | None:
     only once the jobs it needs finish). So a skipped or absent required
     check is read over REST."""
     wanted = {(r["context"], r["app_id"]) for r in required}
-    runs = [
-        c
-        for c in contexts
-        if c.get("__typename") == "CheckRun"
-        and (c.get("name"), ((c.get("checkSuite") or {}).get("app") or {}).get("databaseId"))
-        in wanted
-    ]
     if any(r.get("conclusion") == "SKIPPED" for r in runs):
         return None
     if wanted - {(r["name"], r["checkSuite"]["app"]["databaseId"]) for r in runs}:
@@ -994,13 +1036,12 @@ def waits_on_checks(m: dict, reason: str | None) -> bool:
 
 
 def needs_checks(node: dict, required: list, cfg: Config, adopt: bool = False) -> bool:
-    """Whether this candidate's checks decide anything: only if its head's
-    check rollup is green (else exclusion holds it whatever they say) and
-    every other rule lets it ride or go alone. Saves the check reads for the
-    rest. `adopt`: judged as if out of the merge queue, for adoptable."""
-    if rollup_state(node) != "SUCCESS":
+    """Read checks only when other rules allow intake. A non-green aggregate
+    can be cleared only by inspecting the contexts of this exact head."""
+    if rollup_state(node) != "SUCCESS" and not current_head_rollup(node):
         return False
     m = member_view(node, required, cfg.train_login)
+    m["rollup_state"] = "SUCCESS"
     m["checks"] = {r["context"]: "success" for r in required}
     if adopt and m["adopted_sha"] == m["head_sha"]:
         return False
@@ -2876,11 +2917,15 @@ def candidates_query() -> str:
 def contexts_query(count: int) -> str:
     """One page of contexts of `count` check rollups: $idN and $afterN."""
     args = ", ".join(f"$id{i}: ID!, $after{i}: String" for i in range(count))
-    run = "name status conclusion startedAt completedAt checkSuite { app { databaseId } }"
+    run = (
+        "name status conclusion startedAt completedAt "
+        "checkSuite { id app { databaseId } }"
+    )
     heads = " ".join(
         f"h{i}: node(id: $id{i}) {{ ... on StatusCheckRollup {{ "
         f"contexts(first: {CONTEXTS_PAGE}, after: $after{i}) {{ pageInfo {{ hasNextPage endCursor }} "
-        f"nodes {{ __typename ... on CheckRun {{ {run} }} }} }} }} }}"
+        f"nodes {{ __typename ... on StatusContext {{ state }} "
+        f"... on CheckRun {{ {run} }} }} }} }} }}"
         for i in range(count)
     )
     return f"query({args}) {{ {heads} }}"
@@ -2910,6 +2955,8 @@ class GitHub:
         # Rate limit per resource (core, graphql, ...) from the last response.
         self.limits: dict = {}
         self.check_cache: dict = {}  # head sha -> (monotonic time, runs)
+        # Immutable suite identity, shared by REST and GraphQL check reads.
+        self.base_suites: dict = {}  # REST id or GraphQL node id -> base head?
         # Heads whose required checks were read over REST (heads_check_runs).
         self.rest_check_heads = 0
         self.chains: dict = {}  # rollup head sha -> [(pr, member head)] or None
@@ -3139,15 +3186,50 @@ class GitHub:
                 ]
         data["dev_migrations"] = {app: self.listings[(sha, app)] for app in apps}
 
-    def check_runs(self, sha: str, required: list) -> list:
-        """Every run of each required check on one commit, by name and app."""
+    def head_runs(self, sha: str, event: str = "") -> list:
+        """The Actions runs for this SHA, including runs from unrelated PRs."""
+        query = f"event={event}&" if event else ""
+        path = f"repos/{self.repo}/actions/runs?{query}head_sha={sha}&per_page=100"
         runs = []
-        for req in required:
-            name = urllib.parse.quote(req["context"])
-            out = self.call(
-                "GET",
-                f"repos/{self.repo}/commits/{sha}/check-runs?check_name={name}&app_id={req['app_id']}&filter=all&per_page=50",
-            )
+        for page in range(1, 11):  # GitHub caps filtered listings at 1,000.
+            batch = self.call("GET", f"{path}&page={page}")["workflow_runs"]
+            runs.extend(batch)
+            if len(batch) < 100:
+                break
+        return runs
+
+    def identify_suites(self, sha: str, contexts: list) -> None:
+        """Join checks to Actions runs by suite ID, not by SHA. A suite hosted
+        here can execute for a fork head. Neither its app nor its hosting
+        repository identifies the head repository.
+        """
+        suite_ids = {(c.get("checkSuite") or {}).get("id") for c in contexts}
+        if any(k is not None and k not in self.base_suites for k in suite_ids):
+            for run in self.head_runs(sha):
+                if not (run.get("head_repository") or {}).get("full_name"):
+                    continue  # Unknown is neither a verified base nor a verified fork.
+                for field in ("check_suite_id", "check_suite_node_id"):
+                    if run.get(field) is not None:
+                        self.base_suites[run[field]] = base_head(run, self.repo)
+
+    def base_check_runs(self, sha: str, contexts: list, required: list) -> list:
+        self.identify_suites(sha, contexts)
+        wanted = {(req["context"], req["app_id"]) for req in required}
+        runs = []
+        for check in contexts:
+            suite = check.get("checkSuite") or {}
+            app = (suite.get("app") or {}).get("databaseId")
+            if (check.get("name"), app) in wanted and self.base_suites.get(
+                suite.get("id")
+            ):
+                runs.append(check)
+        return runs
+
+    def rest_checks(self, sha: str, query: str) -> list:
+        path = f"repos/{self.repo}/commits/{sha}/check-runs?{query}&per_page=100"
+        runs = []
+        for page in range(1, MAX_PAGES + 1):
+            out = self.call("GET", f"{path}&page={page}")
             for r in out["check_runs"]:
                 runs.append(
                     {
@@ -3158,11 +3240,42 @@ class GitHub:
                         "startedAt": r.get("started_at"),
                         "completedAt": r.get("completed_at"),
                         "checkSuite": {
-                            "app": {"databaseId": (r.get("app") or {}).get("id")}
+                            "id": (r.get("check_suite") or {}).get("id"),
+                            "app": {"databaseId": (r.get("app") or {}).get("id")},
                         },
                     }
                 )
-        return runs
+            if len(runs) >= out["total_count"]:
+                return runs
+            if not out["check_runs"]:
+                break
+        raise RuntimeError(f"incomplete check run listing for {sha}")
+
+    def check_runs(self, sha: str, required: list) -> list:
+        """Base-head runs of each required check on one commit, by name and app."""
+        runs = []
+        for req in required:
+            name = urllib.parse.quote(req["context"])
+            query = f"check_name={name}&app_id={req['app_id']}&filter=all"
+            runs.extend(self.rest_checks(sha, query))
+        return self.base_check_runs(sha, runs, required)
+
+    def rest_rollup_contexts(self, sha: str) -> list:
+        """The REST fallback for a non-green aggregate. Commit statuses are
+        separate from check suites; never clear a real status with a fork check.
+        """
+        contexts = self.rest_checks(sha, "filter=latest")
+        self.identify_suites(sha, contexts)
+        suite_ids = (c["checkSuite"]["id"] for c in contexts)
+        if not any(self.base_suites.get(key) is False for key in suite_ids):
+            return contexts  # No fork check: the original aggregate stands.
+        path = f"repos/{self.repo}/commits/{sha}/status?per_page=1"
+        combined = self.call("GET", path)
+        if combined["total_count"]:
+            contexts.append(
+                {"__typename": "StatusContext", "state": combined["state"].upper()}
+            )
+        return contexts
 
     def permission(self, login: str, now=time.monotonic) -> str:
         """A login's repository permission (admin, write, read or none), read
@@ -3257,7 +3370,7 @@ class GitHub:
         required check (required_runs), or in a batch GitHub did not answer."""
         ids: dict = {}
         for node in nodes:
-            ids.setdefault(node["headRefOid"], head_rollup_id(node))
+            ids.setdefault(node["headRefOid"], current_head_rollup(node).get("id"))
         todo = {sha: None for sha, rid in ids.items() if rid}  # sha -> next cursor
         contexts: dict = {sha: [] for sha in todo}
         pages = dict.fromkeys(todo, 0)
@@ -3285,11 +3398,24 @@ class GitHub:
                     todo[sha] = page["pageInfo"]["endCursor"]
         runs = {}
         for sha in ids:
-            found = None if sha in rest else required_runs(contexts[sha], required)
+            found = None
+            if sha not in rest:
+                trusted = self.base_check_runs(sha, contexts[sha], required)
+                found = required_runs(trusted, required)
             if found is None:
                 self.rest_check_heads += 1
                 found = self.check_runs(sha, required)
             runs[sha] = found
+        for node in nodes:
+            sha = node["headRefOid"]
+            state = current_head_rollup(node).get("state")
+            if state in ("ERROR", "FAILURE", *ROLLUP_PENDING):
+                if sha in rest:
+                    contexts[sha] = self.rest_rollup_contexts(sha)
+                    rest.remove(sha)
+                node["_scoped_rollup_state"] = scoped_rollup_state(
+                    state, contexts[sha], self.base_suites
+                )
         return runs
 
     def cached_checks(self, sha: str, now=time.monotonic) -> list | None:
@@ -3337,7 +3463,11 @@ class GitHub:
                 # Inside a rollup a member's red must drop it now: no cache.
                 fresh.append(node)
             elif node["number"] in adopt or needs_checks(node, required, cfg):
-                cached.append(node)
+                if head_rollup(node).get("state") == "SUCCESS":
+                    cached.append(node)
+                else:
+                    # A cached required check cannot explain a non-green aggregate.
+                    fresh.append(node)
         # One batched read for every head not served by the cache.
         misses = [n for n in cached if self.cached_checks(n["headRefOid"]) is None]
         runs = self.heads_check_runs(fresh + misses, required)
@@ -3362,7 +3492,10 @@ class GitHub:
         nodes = {n["number"]: n for n in repo["admitted"]["nodes"]}
         dev_sha = ((repo.get("dev") or {}).get("target") or {}).get("oid")
         window: set = set()
-        for number, _ in adoptable(repo):
+        candidates = [n for n, _ in adoptable(repo) if n in nodes]
+        # Spend spare reads on ambiguous aggregates, not slots for green heads.
+        candidates.sort(key=lambda n: rollup_state(nodes[n]) != "SUCCESS")
+        for number in candidates:
             if len(window) >= cfg.max_adopt:
                 break
             node = nodes.get(number)
@@ -3375,34 +3508,27 @@ class GitHub:
     def failed_runs(self, rollup: dict, signal: str) -> list:
         """The workflow runs whose failure turned this rollup red."""
         if signal == "checks":
-            runs = self.call(
-                "GET",
-                f"repos/{self.repo}/actions/runs?event=pull_request&head_sha={rollup['head_sha']}&per_page=50",
-            )
+            runs = [
+                r
+                for r in self.head_runs(rollup["head_sha"], "pull_request")
+                if run_for_pr(r, self.repo, rollup.get("number"))
+            ]
         else:
-            runs = self.call(
+            listing = self.call(
                 "GET", f"repos/{self.repo}/actions/runs?event=merge_group&per_page=100"
             )
             prefix = f"gh-readonly-queue/{BASE}/pr-{rollup['number']}-"
-            runs = {
-                "workflow_runs": [
-                    r
-                    for r in runs["workflow_runs"]
-                    if (r.get("head_branch") or "").startswith(prefix)
-                ]
-            }
-            newest = max((r["created_at"] for r in runs["workflow_runs"]), default=None)
-            if newest:
+            runs = [
+                r
+                for r in listing["workflow_runs"]
+                if base_head(r, self.repo)
+                and (r.get("head_branch") or "").startswith(prefix)
+            ]
+            if runs:
                 # Only the latest queue attempt: one head_sha, the newest group.
-                sha = next(
-                    r["head_sha"]
-                    for r in runs["workflow_runs"]
-                    if r["created_at"] == newest
-                )
-                runs["workflow_runs"] = [
-                    r for r in runs["workflow_runs"] if r["head_sha"] == sha
-                ]
-        return [r for r in runs["workflow_runs"] if r.get("conclusion") == "failure"]
+                sha = max(runs, key=lambda r: r["created_at"])["head_sha"]
+                runs = [r for r in runs if r["head_sha"] == sha]
+        return [r for r in runs if r.get("conclusion") == "failure"]
 
     def attach_ci_starts(self, data: dict, now: float):
         """data["ci_started"]: group commit -> epoch seconds of its earliest
@@ -3429,11 +3555,12 @@ class GitHub:
             stamps = [t for t in stamps if t is not None]
             started[oid] = min(stamps) if stamps else None
 
-    def red_outside_required(self, sha: str) -> dict:
+    def red_outside_required(self, sha: str, number: int) -> dict:
         """red_outside_required() for one rollup head, with each red job
         named '<workflow> / <job>' (`checks`) for the wait and the alert."""
-        out = self.call("GET", f"repos/{self.repo}/actions/runs?head_sha={sha}&per_page=100")
-        red = red_outside_required(out["workflow_runs"])
+        red = red_outside_required(
+            [r for r in self.head_runs(sha) if run_for_pr(r, self.repo, number)]
+        )
         red["checks"] = []
         for run in red["failed"]:
             jobs = self.call(
@@ -3486,7 +3613,7 @@ class GitHub:
         found = [
             r
             for r in (listing or {}).get("workflow_runs") or []
-            if r.get("display_title") == title
+            if r.get("display_title") == title and base_head(r, self.repo)
         ]
         if len(found) != 1:
             print(
@@ -4631,7 +4758,7 @@ def tick(
         ):
             # Read even while the base is red: a green rollup still enqueues.
             data["nonrequired_red"][rollup["number"]] = reader.red_outside_required(
-                rollup["head_sha"]
+                rollup["head_sha"], rollup["number"]
             )
         if not rollup or data["base_red"]:
             continue
