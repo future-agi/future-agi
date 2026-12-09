@@ -11,7 +11,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 import filetype
-import requests
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
 from PIL import Image
 from pydantic import BaseModel
@@ -53,6 +52,9 @@ except ImportError:
 
 model_name = "anthropic"
 _MEDIA_DOWNLOAD_TIMEOUT_SECONDS = 30
+# Largest media body fetched for a model call (the audio upload limit,
+# tfc.utils.storage.MAX_AUDIO_FILE_SIZE).
+_MEDIA_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024
 # Leading bytes fetched to sniff a URL's media type in ``detect_input_type``.
 _URL_SNIFF_BYTES = 8192
 _URL_SNIFF_TIMEOUT_SECONDS = 100
@@ -489,9 +491,26 @@ def generate_combined_subcriterias(client, criterias, user_defined_metrics):
     return json.loads(client._get_completion_content(messages))
 
 
+def _fetch_media_url(url: str):
+    """A caller's media ``url``, fetched through the URL guard
+    (``safe_fetch``) like the type sniff: the connection goes to the address
+    that was checked, every redirect hop is checked again, no hop connects to
+    a private, link-local or metadata address or to a storage endpoint's
+    address, and the body is bounded by ``_MEDIA_DOWNLOAD_MAX_BYTES``."""
+    from tfc.utils.storage_client import storage_endpoint_address
+
+    return safe_fetch(
+        url,
+        method="GET",
+        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        max_bytes=_MEDIA_DOWNLOAD_MAX_BYTES,
+        refuse_address=storage_endpoint_address,
+    )
+
+
 def download_image_to_base64(url):
     # Download the image
-    response = requests.get(url, timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS)
+    response = _fetch_media_url(url)
 
     # Check if the request was successful
     if response.status_code == 200:
@@ -515,7 +534,7 @@ def download_image_to_base64(url):
 
 
 def download_audio_to_base64(url):
-    response = requests.get(url, timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS)
+    response = _fetch_media_url(url)
     if response.status_code == 200:
         audio_base64 = base64.b64encode(response.content).decode("utf-8")
         return audio_base64

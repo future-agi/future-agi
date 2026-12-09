@@ -326,9 +326,7 @@ def test_the_usage_helper_opens_a_url_value_as_bytes_fetched_through_the_guard(
         ON_STORAGE,
     ],
 )
-def test_the_usage_helper_turns_away_a_private_metadata_or_storage_url(
-    network, url
-):
+def test_the_usage_helper_turns_away_a_private_metadata_or_storage_url(network, url):
     """A URL value on a private, loopback or metadata address, or on a storage
     endpoint's address, is refused before any connection, and PyAV never
     sees it."""
