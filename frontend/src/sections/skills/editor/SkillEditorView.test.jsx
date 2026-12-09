@@ -257,6 +257,20 @@ describe("skill editor", () => {
     await screen.findByText("Skill detail");
   });
 
+  it("opens and closes AI assistance over unsaved edits without asking to leave", async () => {
+    // A save that never lands keeps the guard armed (dirty, then saving) for the whole test.
+    api.save.mockImplementation(() => new Promise(() => {}));
+    mount();
+    fireEvent.change(await screen.findByLabelText("File content"), { target: { value: "Unsaved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Draft with AI" }));
+    await screen.findByText("Draft assistance: draft");
+    expect(screen.queryByText("Leave with unsaved changes?")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close assistance" }));
+    await waitFor(() => expect(screen.queryByText("Draft assistance: draft")).not.toBeInTheDocument());
+    expect(screen.queryByText("Leave with unsaved changes?")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("File content")).toHaveValue("Unsaved");
+  });
+
   it("discards only after confirmation and cancels a pending autosave", async () => {
     mount();
     const editor = await screen.findByLabelText("File content");
@@ -375,6 +389,18 @@ vi.mock("src/api/skills/testing", () => ({ useSkillV11Scope: () => ({ identity: 
    expect(api.assist.kind).toBe('description');
    expect(api.assist.sourceRunId).toBe('failed-run');
    expect(api.save).not.toHaveBeenCalled();
+ });
+
+ it('opens assistance from a failed run over unsaved edits without asking to leave', async () => {
+   // A save that never lands keeps the guard armed while assist, run and case change in one step.
+   api.save.mockImplementation(() => new Promise(() => {}));
+   mount('/dashboard/skills/skill-id/edit?tab=tests');
+   fireEvent.change(await screen.findByLabelText('File content'), { target: { value: 'Unsaved' } });
+   fireEvent.click(screen.getByRole('button', { name: 'Improve selection' }));
+   await screen.findByText('Draft assistance: description');
+   expect(api.assist.sourceRunId).toBe('failed-run');
+   expect(screen.queryByText('Leave with unsaved changes?')).not.toBeInTheDocument();
+   expect(screen.getByLabelText('File content')).toHaveValue('Unsaved');
  });
 
  it('reinitializes the session rather than retaining private local files across a scope switch', async () => {

@@ -2,26 +2,17 @@
 // EnvironmentWorkspace.jsx and DerivedPanels.jsx. Strings live here rather than
 // inline so the shell, the build-page in-place swap and the tests share them.
 
-// The workspace tabs, in rail order (matching the designer). Overview is first
-// and is the default landing tab. Overview, World & tools and Contract are views
-// of the environment itself, so they carry no count badge; Scenarios, Evaluations and
-// Runs badge the length of their matching env-state slice. Settings is last.
-// The Overview tab id is "overview" (URL reads ?tab=overview), and its panel
+// The workspace views. Each has its own id, so a deep link (?tab=contract)
+// opens it. The rail shows WORKSPACE_TAB_GROUPS below, and a group with more
+// than one view lists them in a second row. Overview is the default landing
+// view. Scenarios, Evaluations,
+// Runs and Epochs badge the length of their matching env-state slice. The
+// Overview id is "overview" (URL reads ?tab=overview), and its panel
 // component/folder keep the OverviewPanel name.
 export const WORKSPACE_TABS = [
   { id: "overview", label: "Overview", icon: "solar:widget-5-linear" },
-  {
-    id: "world",
-    label: "World & tools",
-    icon: "solar:global-linear",
-    hint: "What your agent talks to during a run: the data and the tools that answer its calls.",
-  },
-  {
-    id: "contract",
-    label: "Contract",
-    icon: "solar:document-text-linear",
-    hint: "The agent's rules and purpose, and how a conversation runs and is scored. Editing makes a new environment version; affected scenarios are marked Re-check.",
-  },
+  { id: "world", label: "World & tools", icon: "solar:global-linear" },
+  { id: "contract", label: "Contract", icon: "solar:document-text-linear" },
   { id: "actors", label: "Actors", icon: "solar:users-group-rounded-linear" },
   { id: "composition", label: "Alignment", icon: "solar:routing-2-linear" },
   {
@@ -57,6 +48,43 @@ export const WORKSPACE_TABS = [
     icon: "solar:settings-linear",
   },
 ];
+
+// The rail, kept short as features land. World holds what defines the
+// environment; Runs holds everything that ran against it. History stays a tab of
+// its own: it covers environment, agent and scenario versions, so it can't live
+// under the environment's version pin. Settings is a gear at the end of the
+// rail, not a group. A group shows while any of its views can, and opens on its
+// first visible view.
+export const WORKSPACE_TAB_GROUPS = [
+  { id: "overview", label: "Overview", children: ["overview"] },
+  {
+    id: "setup",
+    label: "World",
+    children: ["world", "contract", "actors", "composition"],
+  },
+  {
+    id: "scenarios",
+    label: "Scenarios",
+    children: ["scenarios"],
+    badge: "scenarios",
+  },
+  { id: "evals", label: "Evaluations", children: ["evals"], badge: "evals" },
+  {
+    id: "runs",
+    label: "Runs",
+    children: ["runs", "improvements"],
+    badge: "runs",
+  },
+  // Shown only when the environment has versioning switched on.
+  { id: "versions", label: "History", children: ["versions"] },
+];
+
+// Inside a group a view can read differently than its own name, so the second
+// row never repeats the group's: World → Tools & data, Runs → Simulations.
+export const WORKSPACE_SUB_TAB_LABEL = {
+  world: "Tools & data",
+  runs: "Simulations",
+};
 
 export const GAP_AREA_TO_TAB = {
   Contract: "contract",
@@ -103,7 +131,7 @@ export const WORKSPACE_COPY = {
   run: "Run simulation",
   // Run simulation ▾ (the design): run it here, or open Run from code.
   runHere: "Run here",
-  runHereHint: "Starts now — you watch it here, and it lands in Runs.",
+  runHereHint: "Starts now. You watch it here, and it lands in Runs.",
   runFromCode: "Run from code",
   runFromCodeHint:
     "The same run from Python or Node, with this environment and its repeats, and a run's failures for your coding agent.",
@@ -414,7 +442,9 @@ export const VERSIONS_COPY = {
       tested: "being tested",
       latest: "latest",
       draft: "draft",
+      validating: "validating",
     },
+    unsaved: "unsaved changes",
   },
 };
 
@@ -580,12 +610,11 @@ export const AGENT_VERSIONS_COPY = {
 };
 
 export const RUN_DIALOG_COPY = {
+  trialsLockedByBenchmark: "Locked by benchmark release",
   seed: "Seed (optional)",
-  seedLine: "Seed",
   seedNew: "New seed",
   edit: "Edit",
   done: "Done",
-  seedHelp: "The same seed draws the same personas and variations again",
   default: "default",
   none: "None yet",
   loading: "Loading versions…",
@@ -602,6 +631,12 @@ export const RUN_DIALOG_COPY = {
       "These versions are being checked together. Run them once the check ends.",
     pair_failed:
       "These versions failed their check together. Fix them and check again.",
+    run_limit_over_policy:
+      "Run limit exceeds the workspace maximum credits per run.",
+    run_limit_unpriced:
+      "No price is set for this simulation, so a credit limit cannot be enforced.",
+    run_limit_unavailable:
+      "Run credit limits are only available with cloud billing.",
   },
   acceptVersions: "Use these versions",
   rerunFallback:
@@ -614,12 +649,12 @@ export const RUN_DIALOG_COPY = {
       : `Runs all ${n} scenarios in ${suite}.`,
   allCurrentScenarios: (suite) => `Runs all scenarios in ${suite}.`,
   emptySuite: (suite) => `${suite} has no scenarios to run.`,
-  noneInSuite: (suite) => `None of the selected scenarios are in ${suite}.`,
   selectedScenarios: (n) => `Runs ${n} selected scenario${n === 1 ? "" : "s"}.`,
-  membersLoading: "Loading the scenarios in this version…",
   membersError: "Couldn't load the scenarios in this version.",
-  notInSuite: (keys, suite) =>
-    `${keys.length} selected scenario${keys.length === 1 ? " isn't" : "s aren't"} in ${suite} and will be skipped: ${keys.join(", ")}`,
+  // Starts the pick again from every scenario of the picked version.
+  pickAll: "Select all scenarios",
+  tooManyLeftOut: (n) =>
+    `Over ${n} left out. Clear the list and tick the ones to run instead.`,
   trials: (n) => `${n} repeat${n === 1 ? "" : "s"} each.`,
   // The train or test split of the picked versions' lock.
   split: {
@@ -630,6 +665,12 @@ export const RUN_DIALOG_COPY = {
     line: (split, n, lockedVersion) =>
       `Runs the ${split} split of lock ${lockedVersion}: ${n} scenario${n === 1 ? "" : "s"}.`,
     empty: (split) => `The ${split} split has no scenarios to run.`,
+    loadError: (split) => `Couldn't load the scenarios in the ${split} split.`,
+    // Under the locked list: why it can't change, and the user's own picks it sets aside.
+    locked: (split, picks) =>
+      picks
+        ? `Only the ${split} split's scenarios run, so this list is locked and your ${picks} picked scenario${picks === 1 ? " isn't" : "s aren't"} used. Pick All scenarios to choose them again.`
+        : `Only the ${split} split's scenarios run, so this list is locked. Pick All scenarios to choose your own.`,
     rerunFallback:
       "That run's versions are unlocked now, so this run doesn't use its split.",
   },
@@ -649,11 +690,15 @@ export const RUN_DIALOG_COPY = {
   runAnyway: "Run anyway",
   // How many scenarios the run sends; held ones are never sent.
   runCount: (n) => `Run ${n} ${n === 1 ? "scenario" : "scenarios"}`,
-  willRun: (n, of) => `${n} of ${of} will run`,
-  heldBackTitle: (n) => `Held back · ${n}`,
-  heldReason: (text, n) => `${text} · ${n}`,
+  heldBackLabel: "Held back",
+  heldBackNote: "never sent, recorded as not run",
+  heldScenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
+  howToFix: "How to fix",
+  heldGrid: { scenarios: "Scenarios", saw: "What we saw", fix: "Fix" },
   heldUnlisted: (n) => `and ${n} more`,
-  showMore: (n) => `Show ${n} more`,
+  showAllNames: (n) => `Show all ${n}`,
+  showFewer: "Show fewer",
+  heldFallback: "Held back",
   // Held-back rows in our words: what the report words per scenario, or not at all.
   heldCodes: {
     pair_failed: "These versions failed their check together",
@@ -746,11 +791,24 @@ export const DRAFTS_COPY = {
     "Unsaved changes aren't part of this run. Save them first to include them.",
 };
 
-// "Run 2", "Runs 2 and 3", "Runs 2, 3 and 5".
-const runsNamed = (ordinals) =>
-  ordinals.length > 1
-    ? `Runs ${ordinals.slice(0, -1).join(", ")} and ${ordinals.at(-1)}`
-    : `Run ${ordinals[0]}`;
+// "Run 2", "Runs 2 and 3", "Runs 2, 3 and 5", or named check runs.
+const runsNamed = (items) => {
+  if (items.every((one) => typeof one === "number")) {
+    return items.length > 1
+      ? `Runs ${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+      : `Run ${items[0]}`;
+  }
+  const names = items.map((one) =>
+    typeof one === "number" ? `Run ${one}` : one,
+  );
+  return names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+    : names[0];
+};
+const lowerFirst = (text) =>
+  text ? `${text[0].toLowerCase()}${text.slice(1)}` : "";
+const runRef = (target) =>
+  typeof target === "number" ? `Run ${target}` : target;
 
 // Comparing 2 to 8 finished runs of the same environment, picked on the Runs
 // tab, scenario by scenario. The first run picked is the baseline.
@@ -767,16 +825,19 @@ export const COMPARE_COPY = {
   compare: "Compare",
   clear: "Clear",
   back: "Back to runs",
-  subtitle: (runs, scenarios, changed) =>
-    `${runs} runs · ${scenarios} ${scenarios === 1 ? "task" : "tasks"} · ${changed} ended differently`,
   baseline: "baseline",
   runLabel: (agent, environment) =>
     [agent && `agent ${agent}`, environment && `environment ${environment}`]
       .filter(Boolean)
       .join(" × ") || "before versioning",
   run: (ordinal) => `Run ${ordinal}`,
-  removeRun: (ordinal) => `Remove run ${ordinal}`,
+  checkRun: (label) => `Check run ${label}`,
+  removeRun: (name) =>
+    `Remove ${typeof name === "number" ? `run ${name}` : lowerFirst(name)}`,
   removeFromComparison: "Remove from this comparison",
+  makeBaseline: "Make baseline",
+  makeRunBaseline: (name) =>
+    `Make ${typeof name === "number" ? `run ${name}` : lowerFirst(name)} the baseline`,
   addRun: "Add run",
   noMoreRuns: "No other finished runs",
   loading: "Comparing runs…",
@@ -792,12 +853,44 @@ export const COMPARE_COPY = {
   chartEval: "Evaluation",
   noScores: "No evaluation scores in these runs",
   tableTitle: "Scenario by scenario",
-  tableSubtitle: (changed, count, shown) =>
-    `${changed} of ${count} ended differently · showing ${shown}`,
   showDiff: "Show diff",
   showDiffHint:
     "Arrows show each call's change against the baseline run's call for the same trial.",
   notRun: "Not run",
+  // A run that ran the scenario, but fewer trials than the line shows.
+  ranTrials: (n) => `Ran ${n} ${n === 1 ? "trial" : "trials"}`,
+  trialCount: (n) => `${n} ${n === 1 ? "trial" : "trials"}`,
+  trialsEach: (n) => `${n} ${n === 1 ? "trial" : "trials"} each`,
+  envVersion: (label) => `env ${label}`,
+  scenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
+  notInEveryRun: (n) => `${n} not in every run`,
+  changedVs: (n, target) => `${n} changed vs ${runRef(target)}`,
+  numbersFor: "Numbers for",
+  baselineTag: "Baseline",
+  mustPassRegressed: (n) => `${n} must-pass ${n === 1 ? "test" : "tests"}`,
+  // Only "not failed on the baseline" is known: it may not have run there.
+  mustPassRegressedTail: (n) =>
+    ` ${n === 1 ? "fails" : "fail"} now and didn't fail on the baseline`,
+  mustPassFailsIn: (runs) => `fails in ${runs.map(runRef).join(", ")}`,
+  show: "Show",
+  hide: "Hide",
+  comparingRuns: (n) => `Comparing ${n} runs`,
+  callId: "Call ID",
+  updating: "Updating the comparison",
+  simulatorTag: "Simulator",
+  simulatorTitle: "Simulated caller · not scored",
+  simulatorFix:
+    "A caller that won't follow the scenario isn't a test. Fix the scenario's simulator policy, not the agent.",
+  environmentTag: "Environment",
+  environmentTitle: "Environment broke · not scored",
+  environmentFix:
+    "The call broke on the environment's side, so it says nothing about the agent. Fix the environment, then run it again.",
+  copyCallId: "Copy call ID",
+  full: "Full width",
+  exitFull: "Exit full width",
+  voice: "Voice",
+  chat: "Chat",
+  vsRun: (target) => `vs ${runRef(target)}`,
   was: (label) => `was ${label}`,
   subGoals: (met, total) => `${met}/${total} sub-goals`,
   // `better` is null for a run that isn't comparable with the baseline.
@@ -806,9 +899,6 @@ export const COMPARE_COPY = {
       ? `${up ? "up" : "down"} ${text}`
       : `${up ? "up" : "down"} ${text}, ${better ? "better" : "worse"}`,
   scenarioColumn: "Scenario",
-  statusColumn: "Status",
-  scenarioCount: (n) => `${n} ${n === 1 ? "task" : "tasks"}`,
-  drawerTitle: "Calls across runs",
   openCall: "Open call",
   trial: (n) => `Trial ${n}`,
   edited: "Edited",
@@ -826,6 +916,10 @@ export const COMPARE_COPY = {
     `${runsNamed(ordinals)} ran other versions or another split than the baseline, so ${
       ordinals.length > 1 ? "their" : "its"
     } results don't show better or worse.`,
+  showTrials: "Show trials",
+  hideTrials: "Hide trials",
+  prevScenario: "Previous scenario (↑)",
+  nextScenario: "Next scenario (↓)",
 };
 
 const SPLIT_NAMES = { train: "Train", test: "Test" };
@@ -1015,6 +1109,7 @@ export const BUILD_STOPPED_COPY = {
     world: "The world couldn't be written for every use case.",
     scenarios: "Some use cases got no scenario that passed all three checks.",
     checks: "Couldn't reach your agent.",
+    agent: "Couldn't read the agent.",
     checksOther: "The release checks didn't finish.",
     ours: "An issue occurred while building. Nothing you set up was lost.",
     canceled: "You stopped the build before it finished.",
@@ -1049,12 +1144,6 @@ export const TAB_UNAVAILABLE_COPY = {
 };
 
 export const TAB_WAITING_COPY = {
-  tabTip: (wait) =>
-    wait.stopped
-      ? `Not written. The build stopped at ${wait.step}.`
-      : wait.now
-        ? `Being written now: ${wait.phase.toLowerCase()}.`
-        : `Opens after ${wait.phase.toLowerCase()}.`,
   now: (phase, tab) => `${phase}… ${tab} opens once it's written.`,
   next: (tab, phase) => `${tab} opens after ${phase.toLowerCase()}.`,
 };

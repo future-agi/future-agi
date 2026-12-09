@@ -8,7 +8,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.webauthn_credential import WebAuthnCredential
-from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
+from accounts.permissions import (
+    RequiresIndependentAuth,
+    RequiresPersonalSignIn,
+    RequiresUserSignIn,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -42,6 +46,7 @@ class PasskeyRegisterOptionsView(APIView):
     permission_classes = [
         IsAuthenticated,
         RequiresIndependentAuth,
+        RequiresPersonalSignIn,
         RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
@@ -66,6 +71,7 @@ class PasskeyRegisterVerifyView(APIView):
     permission_classes = [
         IsAuthenticated,
         RequiresIndependentAuth,
+        RequiresPersonalSignIn,
         RequiresUserSignIn,
     ]
     _gm = GeneralMethods()
@@ -126,7 +132,7 @@ class PasskeyRegisterVerifyView(APIView):
 class PasskeyListView(APIView):
     """GET /accounts/passkeys/ - List user's passkeys."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresPersonalSignIn]
 
     @validated_request(
         responses={
@@ -149,7 +155,9 @@ class PasskeyDetailView(APIView):
     def get_permissions(self):
         permission_classes: list[type[BasePermission]] = [IsAuthenticated]
         if self.request.method in {"PATCH", "DELETE"}:
-            permission_classes += [RequiresIndependentAuth, RequiresUserSignIn]
+            permission_classes.append(RequiresIndependentAuth)
+            permission_classes.append(RequiresPersonalSignIn)
+            permission_classes.append(RequiresUserSignIn)
         return [permission() for permission in permission_classes]
 
     @validated_request(

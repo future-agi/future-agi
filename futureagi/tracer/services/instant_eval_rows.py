@@ -426,6 +426,10 @@ _QUESTION_KEYS = ("input", "query")
 # The roles, matched exactly, that make an object one message; any other
 # ``role`` is data the object holds.
 _MESSAGE_ROLES = {*_AGENT_ROLES, *_LANGCHAIN_TYPES, "user"}
+# The fields that hold a message's text: its ``parts`` or one of
+# ``_AGENT_TEXT_KEYS``. An object with a user ``role`` and none of them is a
+# record (an account, a member), not a message.
+_MESSAGE_TEXT_KEYS = ("parts", *_AGENT_TEXT_KEYS)
 
 
 def agent_text(value) -> str:
@@ -434,10 +438,11 @@ def agent_text(value) -> str:
 
     The output is parsed once and read by ``_agent_reply``. When nothing in it
     reads as a reply, an output holding ``input`` or ``query`` at any depth
-    gives its JSON without them (``_raw_reply``), so the user's question is
-    never the reply. Anything else, including text that is not JSON or nests
-    too deep to parse, is its raw text; an output that nests too deep to read
-    is its raw text too, or nothing when it holds the user's question."""
+    gives its JSON without them or messages from the user (``_raw_reply``),
+    so the user's question is never the reply. Anything else, including text
+    that is not JSON or nests too deep to parse, is its raw text; an output
+    that nests too deep to read is its raw text too, or nothing when it holds
+    the user's question."""
     if value is None:
         return ""
     text = value if isinstance(value, str) else json.dumps(value)
@@ -568,8 +573,9 @@ def _raw_reply(node) -> str:
     or an array is followed down while it is the only field outside ``input``
     and ``query`` that holds a value (``_inner_field``), so no sibling is
     dropped; an array that is not a chat gives its items' reply first
-    (``_items_reply``). The JSON leaves out ``input`` and ``query`` at every
-    depth (``_without_question``); nothing when no value is left."""
+    (``_items_reply``). The JSON leaves out ``input``, ``query`` and messages
+    from the user at every depth (``_without_question``); nothing when no
+    value is left."""
     # Which parts hold a value is worked out once for the whole output, so
     # following the fields down costs one pass, not one walk per level.
     holding = _holding(node)
@@ -606,7 +612,8 @@ def _inner_field(node, holding: dict[int, bool]):
 
 def _held(value, holding: dict[int, bool]) -> bool:
     """Whether a value holds something other than null or an empty string
-    outside ``input`` and ``query``: an object or an array as ``holding``
+    outside ``input``, ``query`` and messages from the user (``_from_user``),
+    which ``_holding`` never records: an object or an array as ``holding``
     (``_holding``) records it, without walking it again."""
     if isinstance(value, (dict, list)):
         return holding.get(id(value), False)
@@ -615,8 +622,8 @@ def _held(value, holding: dict[int, bool]) -> bool:
 
 def _holding(root) -> dict[int, bool]:
     """Whether every object and array in an output holds a value outside its
-    ``input`` and ``query`` (``_held``), keyed by ``id``, in one pass with a
-    stack (children before their parent)."""
+    ``input``, ``query`` and messages from the user (``_from_user``), keyed
+    by ``id``, in one pass with a stack (children before their parent)."""
     holding: dict[int, bool] = {}
     stack: list[tuple[object, bool]] = [(root, False)]
     while stack:
@@ -629,8 +636,12 @@ def _holding(root) -> dict[int, bool]:
             continue
         if not children_done:
             stack.append((node, True))
+            # A message from the user is left out of the record, so it never
+            # counts as a value (``_held``); each child is checked once.
             stack.extend(
-                (child, False) for child in children if isinstance(child, (dict, list))
+                (child, False)
+                for child in children
+                if isinstance(child, (dict, list)) and not _from_user(child)
             )
             continue
         holding[id(node)] = any(_held(child, holding) for child in children)
@@ -654,14 +665,61 @@ def _asks(node) -> bool:
 
 
 def _without_question(node):
-    """Part of an output without ``input`` or ``query`` at any depth."""
+    """Part of an output without ``input``, ``query`` or a message from the
+    user (``_from_user``) at any depth; each part is checked once."""
     if isinstance(node, dict):
         return {
-            k: _without_question(v) for k, v in node.items() if k not in _QUESTION_KEYS
+            k: _without_question(v)
+            for k, v in node.items()
+            if k not in _QUESTION_KEYS and not _from_user(v)
         }
     if isinstance(node, list):
-        return [_without_question(item) for item in node]
+        return [_without_question(item) for item in node if not _from_user(item)]
     return node
+
+
+def _from_user(node) -> bool:
+    """Whether part of an output is one message from the user: an object with
+    no ``messages`` whose role, read as ``_as_message`` reads it, is exactly
+    one of ``_USER_ROLES``. An object matched by its ``role`` alone must also
+    hold one of ``_MESSAGE_TEXT_KEYS``, so a record whose ``role`` is ``user``
+    is kept. Only its role fields and which keys it has are read (``role``, a
+    LangChain ``type``, or a constructor's role as ``_constructor_role`` reads
+    it), never the value of its content or parts, and a role field that is not
+    a string is never written out, so this costs the same at any depth."""
+    if not isinstance(node, dict) or "messages" in node:
+        return False
+    kwargs = node.get("kwargs")
+    constructor = node.get("lc") and node.get("type") == "constructor"
+    if constructor and isinstance(kwargs, dict):
+        return _constructor_role(node, kwargs) in _USER_ROLES
+    role = node.get("role")
+    kind = node.get("type")
+    kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None
+    if not role and kind in _LANGCHAIN_TYPES and "content" in node:
+        return kind in _USER_ROLES
+    if not isinstance(role, str) or role not in _USER_ROLES:
+        return False
+    return any(key in node for key in _MESSAGE_TEXT_KEYS)
+
+
+def _constructor_role(node: dict, kwargs: dict) -> str:
+    """A LangChain constructor object's role: ``kwargs.type``, else the class
+    named last in its ``id`` (``_LANGCHAIN_CLASSES``), read as its base role;
+    a ``ChatMessage`` takes ``kwargs.role``. A ``kwargs.type`` or class that
+    is not a string is no role and is never written out, so this costs the
+    same however much it holds; nothing when no role is found."""
+    named = kwargs.get("type")
+    if not named:
+        ids = node.get("id")
+        name = ids[-1] if isinstance(ids, list) and ids else ""
+        named = _LANGCHAIN_CLASSES.get(name, "") if isinstance(name, str) else ""
+    if not isinstance(named, str):
+        return ""
+    named = _LANGCHAIN_CLASSES.get(named, named)
+    if named == "chat" and isinstance(kwargs.get("role"), str):
+        named = kwargs["role"]
+    return named
 
 
 def _json(value, *, ensure_ascii: bool = True) -> str:
@@ -698,13 +756,7 @@ def _as_message(item) -> tuple[str, object] | None:
     kwargs = item.get("kwargs")
     constructor = item.get("lc") and item.get("type") == "constructor"
     if constructor and isinstance(kwargs, dict):
-        ids = item.get("id")
-        name = ids[-1] if isinstance(ids, list) and ids else ""
-        named = str(kwargs.get("type") or _LANGCHAIN_CLASSES.get(str(name), ""))
-        named = _LANGCHAIN_CLASSES.get(named, named)
-        if named == "chat" and isinstance(kwargs.get("role"), str):
-            named = kwargs["role"]
-        return named, kwargs.get("content")
+        return _constructor_role(item, kwargs), kwargs.get("content")
     role = item.get("role")
     kind = item.get("type")
     kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None

@@ -104,6 +104,18 @@ def monitor(db, organization, workspace):
     )
 
 
+@pytest.fixture
+def listed_example_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    """List provider.example.invalid in the common shared-provider set."""
+    from tfc.constants import email
+
+    monkeypatch.setattr(
+        email,
+        "SHARED_MAIL_PROVIDER_DOMAINS",
+        email.SHARED_MAIL_PROVIDER_DOMAINS | {"provider.example.invalid"},
+    )
+
+
 @pytest.fixture(autouse=True)
 def _signup_caps_off(settings):
     """Leave the sign-up caps off unless a test turns them on.
@@ -114,6 +126,7 @@ def _signup_caps_off(settings):
     """
     settings.SIGNUP_MAX_PER_IP_PER_DAY = 0
     settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 0
+    settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = 0
 
 
 @pytest.fixture

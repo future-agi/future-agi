@@ -521,6 +521,9 @@ def _poll_retell_provider(
     window_end = _parse(window["end"])
 
     while True:
+        # An old checkpoint with progress but no identity cannot safely resume.
+        resumed = any(window[k] for k in ("key", "skip", "progress", "pages_stored"))
+        expected = window.get("listing_id") or ("" if resumed else None)
         try:
             page = ObservabilityService.fetch_retell_page(
                 provider,
@@ -531,9 +534,12 @@ def _poll_retell_provider(
                 resume_from=window["progress"],
                 resume_digest=window["page_digest"],
                 deadline=run_deadline,
+                expected_listing_id=expected,
             )
         except RetellCursorRejected as exc:
             return _restart_window(provider_id, state, cause=exc.cause)
+        if page.listing_id:
+            window["listing_id"] = page.listing_id
         # An empty listing is a paging fault, not page instability: judge it
         # before the digest comparison so it is never scored as a mismatch. A
         # resumed first page has no completed page yet but does have progress;
@@ -898,6 +904,7 @@ def _restart_window(provider_id, state, *, cause) -> None:
         pages_stored=window["pages_stored"],
     )
     window["key"] = None
+    window.pop("listing_id", None)
     window["pages_stored"] = 0
     window["digests"] = []
     _reset_page_progress(window)  # v1.15 B1: a restart re-lists from page 1
@@ -979,10 +986,16 @@ def _manual_retell_run(
         )
         return None
     key, pages, calls, has_more, outcome = None, 0, 0, False, StoreOutcome(0, 0, 0)
+    listing_id = None
     while pages < RETELL_MANUAL_RUN_MAX_PAGES:
         page = ObservabilityService.fetch_retell_page(
-            provider, start_time, end, pagination_key=key
+            provider,
+            start_time,
+            end,
+            pagination_key=key,
+            expected_listing_id=listing_id,
         )  # RetellCursorRejected propagates: the run fails
+        listing_id = page.listing_id
         outcome = process_and_store_logs(page.calls, provider)
         # A manual run has no window to accumulate in: one response IS the
         # whole page, so its own drop counters are the page's.

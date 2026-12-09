@@ -5,8 +5,10 @@ organization API keys answer the person's own sign-in only.
 A user's API key pair, the organization's system key, or a request forced in
 for the user with no sign-in (the way a connected app's call reaches the API)
 is refused with ``api_key_not_allowed`` before the view runs, and changes
-nothing. The same request from the user's signed-in session gets past the
-check; the view may still answer it with its own 400.
+nothing; on the passkey and authenticator app routes an API key may be turned
+away first by their own check, with ``api_key_session``. The same request
+from the user's signed-in session gets past the check; the view may still
+answer it with its own 400.
 """
 
 from collections.abc import Callable
@@ -47,6 +49,9 @@ from tfc.constants.roles import OrganizationRoles
 pytestmark = pytest.mark.django_db
 
 REFUSED_CODE = "api_key_not_allowed"
+# The passkey and authenticator app routes also turn away an organization API
+# key with their own check, which answers first.
+KEY_REFUSED_CODES = (REFUSED_CODE, "api_key_session")
 POLICY_URL = "/accounts/organization/2fa-policy/"
 IDP_URL = "/saml2_auth/idp-uploads/"
 SLACK_AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize?state=synthetic-state"
@@ -118,9 +123,9 @@ def _send(client, case, account):
     return getattr(client, case.method)(path, body, format=case.format)
 
 
-def _assert_refused(response):
+def _assert_refused(response, codes=(REFUSED_CODE,)):
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.json()["code"] == REFUSED_CODE
+    assert response.json()["code"] in codes
 
 
 def _recovery_codes(account):
@@ -394,7 +399,9 @@ def test_only_the_users_own_sign_in_gets_past_the_check(
         case.setup(account)
     before = case.snapshot(account)
 
-    _assert_refused(_send(_key_client(user, workspace), case, account))
+    _assert_refused(
+        _send(_key_client(user, workspace), case, account), KEY_REFUSED_CODES
+    )
     assert case.snapshot(account) == before
 
     # auth_client signs in with force_authenticate: no token, as a connected
@@ -406,7 +413,7 @@ def test_only_the_users_own_sign_in_gets_past_the_check(
     system_key_client = _system_key_client(account)
     before = case.snapshot(account)
 
-    _assert_refused(_send(system_key_client, case, account))
+    _assert_refused(_send(system_key_client, case, account), KEY_REFUSED_CODES)
     assert case.snapshot(account) == before
 
     allowed = _send(signed_in_client, case, account)
@@ -425,7 +432,7 @@ def test_an_api_key_cannot_register_a_passkey(account, user, workspace):
 
     options = client.post(PASSKEY_REGISTER_OPTIONS_URL)
 
-    _assert_refused(options)
+    _assert_refused(options, KEY_REFUSED_CODES)
     assert _registration_challenge(account) is None
 
     cache.set(
@@ -438,7 +445,7 @@ def test_an_api_key_cannot_register_a_passkey(account, user, workspace):
             PASSKEY_REGISTER_VERIFY_URL, PASSKEY_REGISTER_BODY, format="json"
         )
 
-    _assert_refused(finished)
+    _assert_refused(finished, KEY_REFUSED_CODES)
     verify.assert_not_called()
     assert _passkeys(account) == passkeys_before
 

@@ -385,3 +385,26 @@ describe("EvalPickerCreateNew — composite mode", () => {
     expect(screen.getByText("Eval details")).toBeInTheDocument();
   });
 });
+
+describe("EvalPickerCreateNew — working copy prop", () => {
+  it.each([
+    ["dataset", "dataset"],
+    ["task", "tracing"],
+    ["tracing", "tracing"],
+    ["simulation", "simulation"],
+  ])(
+    "passes useWorkingCopy=true to %s test mode in single-eval creation",
+    (source, captureKey) => {
+      capturedProps[captureKey] = null;
+      renderWithSource(source);
+      expect(capturedProps[captureKey]?.useWorkingCopy).toBe(true);
+    },
+  );
+
+  it("passes useWorkingCopy=false when creating a composite evaluation", () => {
+    capturedProps.simulation = null;
+    renderWithSource("simulation");
+    fireEvent.click(screen.getByRole("tab", { name: "Composite" }));
+    expect(capturedProps.simulation?.useWorkingCopy).toBe(false);
+  });
+});
