@@ -31,6 +31,7 @@ from simulate.models import (
     HostedHarnessReceipt,
 )
 from simulate.models.harness_versioning import ArchiveLayout
+from simulate.selectors.environment_documents import recorded_contract, version_contract
 from simulate.selectors.runs import validation_jobs
 from simulate.services.harness_readiness.catalogue import (
     EvidenceCheck,
@@ -301,7 +302,9 @@ def _items(document: Any, name: str) -> list[Mapping[str, Any]]:
 def _build_certification(
     environment_version: HarnessEnvironmentVersion,
 ) -> Mapping[str, Any] | None:
-    for output in (environment_version.documents or {}).get("stage_outputs") or []:
+    for output in reversed(
+        list((environment_version.documents or {}).get("stage_outputs") or [])
+    ):
         if isinstance(output, Mapping) and output.get("kind") == "certification":
             data = output.get("data")
             return data if isinstance(data, Mapping) else None
@@ -968,8 +971,15 @@ def recent_runs(pairing: Pairing) -> list[Any]:
 
 
 def contract_of(pairing: Pairing) -> Mapping[str, Any]:
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    return contract if isinstance(contract, Mapping) else {}
+    """The contract the pairing's environment version actually runs with."""
+    environment = getattr(pairing, "environment", None)
+    version = getattr(pairing, "environment_version", None)
+    if (
+        isinstance(environment, HostedHarnessJob)
+        and getattr(version, "id", None) is not None
+    ):
+        return version_contract(environment, version)
+    return recorded_contract(getattr(version, "documents", None))
 
 
 def _continuity(runs: list[Any]) -> Reading:

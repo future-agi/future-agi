@@ -39,6 +39,7 @@ from simulate.services.harness_readiness.catalogue import (
 )
 from simulate.services.harness_readiness.evidence import (
     Evidence,
+    contract_of,
     pair_bundle,
     read_evidence,
 )
@@ -69,6 +70,7 @@ from simulate.services.harness_scenario_needs import (
     case_needs,
 )
 from simulate.services.harness_starting_records import scenario_token
+from simulate.services.harness_tool_reach import door_reach
 from simulate.services.harness_versioning import validation
 from simulate.services.harness_versioning.read import version_refs
 from simulate.services.hosted_harness import HostedHarnessError
@@ -952,39 +954,8 @@ def _dropped_tokens(bundle: HarnessAssembledBundle | None) -> frozenset[str]:
 
 def _door_reach(pairing: Pairing) -> dict[str, bool]:
     """Whether the world's door stands in front of each contract tool, by tool name and by the world action a fault
-    names: a tools-service tool is behind the tool proxy, a Python agent's module-level callable or method behind
-    the door in its own process; anything else runs where no door stands. Empty when the contract names no
-    entrypoints (nothing to tell, nothing held back). A tool the build found out of the door's reach says so
-    (`door_unreached`). The same rule as the actors' `harness_actors.door_reach`."""
-    contract = (pairing.environment_version.documents or {}).get("contract")
-    contract = contract if isinstance(contract, Mapping) else {}
-    raw_runtime = contract.get("runtime")
-    runtime: Mapping = raw_runtime if isinstance(raw_runtime, Mapping) else {}
-    python = str(runtime.get("language") or "python").strip().lower() in (
-        "",
-        "python",
-        "py",
-    )
-    reach: dict[str, bool] = {}
-    for entry in contract.get("tool_entrypoints") or []:
-        if not isinstance(entry, Mapping) or not entry.get("tool"):
-            continue
-        mode = str(entry.get("mode") or "")
-        route = str(entry.get("endpoint") or "").strip("/")
-        reachable = bool(
-            (mode == "service" and route)
-            or (
-                python
-                and mode in ("import", "construct")
-                and entry.get("module")
-                and entry.get("callable")
-                and not entry.get("door_unreached")
-            )
-        )
-        reach[str(entry["tool"])] = reachable
-        if route:
-            reach[route.replace("/", ".")] = reachable
-    return reach
+    names."""
+    return door_reach(contract_of(pairing), include_routes=True)
 
 
 def _needs_a_missing_door(case: CaseNeeds, reach: Mapping[str, bool]) -> bool:
@@ -998,7 +969,7 @@ def _needs_a_missing_door(case: CaseNeeds, reach: Mapping[str, bool]) -> bool:
 
 
 def _voice(pairing: Pairing) -> bool:
-    contract = (pairing.environment_version.documents or {}).get("contract")
+    contract = contract_of(pairing)
     modality = contract.get("modality") if isinstance(contract, Mapping) else None
     return str(modality or "").lower() == "voice"
 

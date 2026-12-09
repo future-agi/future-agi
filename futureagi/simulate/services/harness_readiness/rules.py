@@ -26,6 +26,7 @@ from simulate.services.harness_readiness.evidence import (
     Evidence,
     cancel_connection,
     connection,
+    contract_of,
     hidden_material,
     observed,
     provider_label,
@@ -326,7 +327,7 @@ def _agent_gap(
         pairing.environment,
     ):
         return {}
-    contract = (pairing.environment_version.documents or {}).get("contract")
+    contract = contract_of(pairing)
     return agent_findings(
         agent_tools, contract if isinstance(contract, Mapping) else None
     )
@@ -957,7 +958,7 @@ def _structural(pairing: Pairing) -> Any:
     """What the contract alone says blocks tool routing, with the tools the build certified as watched in the
     run excused; None when nothing does."""
     documents = pairing.environment_version.documents or {}
-    contract = documents.get("contract")
+    contract = contract_of(pairing)
     return structural_findings(
         contract if isinstance(contract, Mapping) else None,
         watched_in_run(documents),
