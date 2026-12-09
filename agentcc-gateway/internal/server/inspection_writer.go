@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -153,6 +154,24 @@ func safeInspectionError(err *models.APIError) *models.APIError {
 		// disclose it when the adapter specifically refused tool settings.
 		if err.Status == http.StatusBadRequest && err.IsToolRefusal() {
 			safe.Code, safe.Type, safe.Message = err.Code, models.ErrTypeInvalidRequest, "Invalid request"
+		}
+	case "repeated_json_key", "malformed_json", "trailing_json_data", "json_too_deep":
+		// A body refusal the gateway raised before reading the body for anything
+		// else; the same code from anywhere else is not trusted. Only the
+		// repeated-key message is kept as raised, because it names a path of
+		// keys and never a value; the others get their fixed text here.
+		if err.Status == http.StatusBadRequest && err.IsJSONBodyRefusal() {
+			safe.Code, safe.Type = err.Code, models.ErrTypeInvalidRequest
+			switch err.Code {
+			case "repeated_json_key":
+				safe.Message = err.Message
+			case "malformed_json":
+				safe.Message = genaifmt.ErrInvalidJSON.Error()
+			case "trailing_json_data":
+				safe.Message = genaifmt.ErrTrailingData.Error()
+			default:
+				safe.Message = genaifmt.ErrNestedTooDeep.Error()
+			}
 		}
 	}
 	return safe
