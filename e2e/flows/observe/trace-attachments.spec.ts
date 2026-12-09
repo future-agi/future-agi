@@ -17,7 +17,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // the sandboxed worker) is in docker-compose.e2e.yml only.
 test.skip(process.env.E2E_STACK === 'standalone', 'Attachment storage and the https media origin are Distributed-only');
 // E2E.attachmentsAppUrl is served with Caddy's internal CA (e2e/stack/attachments/Caddyfile).
-test.use({ ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900} });
+test.use({ ignoreHTTPSErrors: true, viewport: {width: 1440, height: 900}, video: { mode: 'on', size: { width: 1440, height: 900 } } });
 
 // tracer/urls.py (F01 routes); bodies are tracer/services/attachments/f01/contract.schema.json
 // BootstrapRequest, UploadRequest and CompleteRequest.
