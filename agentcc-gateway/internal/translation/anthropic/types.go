@@ -110,6 +110,7 @@ type AnthropicTool struct {
 	Description    string          `json:"description,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
+	Strict         *bool           `json:"strict,omitempty"`
 
 	// cache_control is supported at the tool level.
 	CacheControl *CacheControl `json:"cache_control,omitempty"`
@@ -133,6 +134,10 @@ type MessagesResponse struct {
 type ResponseUsage struct {
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
+	// Tokens read from the provider's prompt cache. Anthropic counts them
+	// apart from input_tokens; the two add up to the prompt count. Left out
+	// when nothing is cached, except where a stream must restate a zero.
+	CacheReadInputTokens *int `json:"cache_read_input_tokens,omitempty"`
 }
 
 // ─── Stream event types ───────────────────────────────────────────────────────

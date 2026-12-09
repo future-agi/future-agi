@@ -605,13 +605,16 @@ print(json.dumps({'postgres':schema}))
         self._remember_resources()
 
     def restore_assertions(self, suite):
+        self.check(suite, 'shipping_restore', lambda: p.need(self.engine.automatic_outcome == 'restored' and
+            self.ledger.phase == 'restored', 'shipping recovery did not reach restored'))
+        # source_ready verifies the restored source once; its closing
+        # observe_source re-captures self.binding, so same_volume_objects below
+        # compares the restored binding, not one captured before recovery.
+        self.check(suite, 'source_ready', self.assert_restored_source_ready)
         self.check(suite, 'same_volume_objects', lambda: p.equal(
             {key: json.loads(self.binding.raw)[key] for key in ('volumes', 'volume_root_ids')},
             {key: self._primary_snapshot['binding'][key] for key in ('volumes', 'volume_root_ids')},
             'restore replaced original volume objects or roots'))
-        self.check(suite, 'shipping_restore', lambda: p.need(self.engine.automatic_outcome == 'restored' and
-            self.ledger.phase == 'restored', 'shipping recovery did not reach restored'))
-        self.check(suite, 'source_ready', self.assert_restored_source_ready)
         self.check(suite, 'source_migrations_exact', lambda: p.equal(
             ProductHarness.migration_inventory(self), self._source_migrations, 'source migrations not restored'))
         self.check(suite, 'candidate_only_absent', lambda: p.need(self.witnesses.assert_absent('target') is True,
@@ -640,7 +643,8 @@ print(json.dumps({'postgres':schema}))
         self.check('interruption_restore', 'fresh_recovery_process', lambda: p.need(
             all(row['killed_pid'] != row['recovery_pid'] for row in cases), 'recovery reused killed process'))
         self.check('interruption_restore', 'durable_boundaries', lambda: validate_interruption_results(cases))
-        self.verify_restored_source()
+        # restore_assertions verifies the restored source exactly once
+        # (source_ready) before it compares the binding.
         with self.locks():
             self.restore_assertions('interruption_restore')
 

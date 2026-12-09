@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 from rest_framework import status
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from integrations.models import (
     ConnectionStatus,
@@ -13,6 +14,7 @@ from integrations.models import (
 )
 from integrations.services import slack_oauth
 from integrations.services.slack_service import SlackApiError, SlackService, slack_api
+from integrations.views.slack import SlackChannelsView, SlackInstallView
 
 
 @pytest.fixture
@@ -189,6 +191,40 @@ class TestSlackIntegrationAPI:
             f"/integrations/connections/{uuid.uuid4()}/slack/channels/"
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_install_does_not_fall_back_to_profile_organization(
+        self, settings, workspace, user
+    ):
+        settings.SLACK_CLIENT_ID = "client-id"
+        settings.SLACK_CLIENT_SECRET = "client-secret"
+        request = APIRequestFactory().post(
+            "/integrations/slack/install/", {}, format="json"
+        )
+        # A workspace without a request organization must not borrow the
+        # user's profile organization.
+        request.workspace = workspace
+        force_authenticate(request, user=user)
+
+        response = SlackInstallView.as_view()(request)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_channels_do_not_fall_back_to_profile_organization(
+        self, workspace, user, slack_connection
+    ):
+        request = APIRequestFactory().get(
+            f"/integrations/connections/{slack_connection.id}/slack/channels/"
+        )
+        request.workspace = workspace
+        force_authenticate(request, user=user)
+
+        with patch("integrations.views.slack.SlackService.get_channels") as channels:
+            response = SlackChannelsView.as_view()(
+                request, connection_id=slack_connection.id
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        channels.assert_not_called()
 
 
 class TestSlackWebClient:

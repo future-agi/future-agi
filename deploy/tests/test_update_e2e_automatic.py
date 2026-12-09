@@ -77,7 +77,7 @@ class AutomaticLifecycleE2E(unittest.TestCase):
                 publisher.prepare(version)
             transitions = {target: publisher.transition(source, target)
                            for source, target in zip(versions, versions[1:])}
-            policy = acceptance_policy(list(transitions.values()))
+            policy = acceptance_policy(list(transitions.values()), mode=inputs['mode'])
             for restore in restore_flags:
                 cleaned_up = False
                 with self.subTest(scenario='failure-after-migration-restore' if restore else 'forward'):
@@ -105,7 +105,8 @@ class AutomaticLifecycleE2E(unittest.TestCase):
         store = configuration = row = None
         try:
             boot = checkout.install()
-            policy = acceptance_policy([transitions[v] for v in versions[1:]], source_boot_seconds=boot['seconds'])
+            policy = acceptance_policy([transitions[v] for v in versions[1:]], mode=inputs['mode'],
+                                       source_boot_seconds=boot['seconds'])
             verify_data = publisher.seed_and_check(checkout)
             source_images = {c['Config']['Labels']['com.docker.compose.service']: c['Image']
                              for c in checkout.containers()}

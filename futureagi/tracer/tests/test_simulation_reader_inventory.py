@@ -1302,12 +1302,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ErrorAnalysisQueryBuilder._build_time_series": _NO_LIVE_CALLER_ERROR_ANALYSIS,
     },
     "tracer.services.clickhouse.query_builders.eval_metrics": {
-        "EvalMetricsQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_choices_query": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_pass_fail_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._build_pass_fail_raw": _EVAL_CHART_ROWS,
         "EvalMetricsQueryBuilder._build_score_agg": _HOURLY_EVAL_STATEMENT,
-        "EvalMetricsQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
-        "EvalMetricsQueryBuilder._filter_fragment": filed(
+        "EvalMetricsRawQueryBuilder._build_score_raw": _EVAL_CHART_ROWS,
+        "EvalMetricsRawQueryBuilder._filter_fragment": filed(
             PROJECT_SET,
             why=(
                 "superseded: the eval chart builds only EvalMetricsQueryBuilderV2 "
@@ -1364,6 +1364,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "hourly aggregate states of the chart's project ids: they count every "
                 "physical row and carry no attribute"
+            ),
+        ),
+        "trace_count_state_source": filed(
+            PROJECT_SET,
+            why=(
+                "hourly trace-count states of the dashboard's project ids: the "
+                "rollup for whole hours, root spans for the partial edge hours"
             ),
         ),
     },
@@ -1762,6 +1769,32 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.why_events": {
+        "model_ramp_query": filed(
+            PROJECT_SET,
+            why=(
+                "model ramp of a change explanation reads the LLM spans of the one "
+                "project the view took from project_queryset_for_request, which "
+                "uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_linked_query": filed(
+            PROJECT_SET,
+            why=(
+                "linked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
+        "prompt_unlinked_query": filed(
+            PROJECT_SET,
+            why=(
+                "unlinked prompt ramp of a change explanation reads the LLM spans of "
+                "the one project the view took from project_queryset_for_request, "
+                "which uses Project.no_workspace_objects"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.query_builders.session_analytics": {
         "SessionAnalyticsQueryBuilderV2.build_session_metrics_query": filed(
             ROW_DRIVEN,
@@ -1859,6 +1892,27 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_TraceListQueryBuilderV2Core.build_user_id_query": _STATEMENT_BY_IDS,
         "_TraceRootReplayV2._root_replay_query": _STATEMENT_BY_IDS,
         "_TraceRootReplayV2._trace_rollup_join_sql": _STATEMENT_BY_IDS,
+    },
+    "tracer.services.clickhouse.v2.query_builders.why_series": {
+        "eval_series_query": filed(
+            NO_SPAN_TABLE,
+            PROJECT_SET,
+            why=(
+                "eval series of the metric explainer: eval rows of one eval config, "
+                "which the series view first checks belongs to the one project it "
+                "took from project_queryset_for_request, which uses "
+                "Project.no_workspace_objects"
+            ),
+            table="tracer_eval_logger",
+        ),
+        "system_series_query": filed(
+            PROJECT_SET,
+            why=(
+                "system series of the metric explainer: hourly aggregate states of "
+                "the one project the series view took from "
+                "project_queryset_for_request, which uses Project.no_workspace_objects"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.query_builders.user_time_series": {
         "UserDetailTimeSeriesQueryBuilderV2.build": _SESSION_OR_USER,
@@ -1984,6 +2038,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "CHSpanReader.trace_ids_for_span_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_units": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.trace_session_ids_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.trace_spans_query": _READS_THE_IDS_IT_IS_GIVEN,
         "_dedup_sql": filed(
             BY_ID_ALONE,
             why=(
@@ -2140,6 +2195,15 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "project admission before the worker runs"
             ),
             row="tracer.MetricProjectRefresh",
+        ),
+        "_relation_refs": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "on exhaustive windows the probe checks for a live legacy eval row "
+                "with an epoch sync time among the requested configs; a match "
+                "requires paged repair. Separate helpers expand refs to spans"
+            ),
+            table="tracer_eval_logger",
         ),
         "_source_days": filed(
             ROW_DRIVEN,
@@ -2816,6 +2880,7 @@ TOKEN_FILES = {
     "tracer/services/simulation_project.py": "creates the project, opens it for a run",
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
+    "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

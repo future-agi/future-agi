@@ -401,7 +401,11 @@ def _compute_costs(pricing: dict, token_usage: dict) -> tuple[float, float, bool
 
 
 def calculate_total_cost(
-    model_name: str, token_usage: dict, fallback_pricing: Optional[dict] = None
+    model_name: str,
+    token_usage: dict,
+    fallback_pricing: Optional[dict] = None,
+    *,
+    custom_endpoint: bool = False,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -423,6 +427,9 @@ def calculate_total_cost(
             For TTS: {"input_characters": int, "prompt_tokens": int, "completion_tokens": int}
             For STT: {"audio_seconds": float}
         fallback_pricing: Optional custom fallback pricing dict
+        custom_endpoint: The caller resolved a custom endpoint, so
+            fallback_pricing is that endpoint's configured rate and wins over
+            a catalogue entry that only matches the endpoint's name.
 
     Returns:
         Dict with keys:
@@ -459,9 +466,13 @@ def calculate_total_cost(
             token_usage["audio_seconds"]
         )
 
-    # Try to get pricing from available_models.py
-    pricing = get_model_pricing(model_name)
-    pricing_source = "available_models"
+    if custom_endpoint and fallback_pricing:
+        pricing = fallback_pricing
+        pricing_source = "fallback"
+    else:
+        # Try to get pricing from available_models.py
+        pricing = get_model_pricing(model_name)
+        pricing_source = "available_models"
 
     # Fallback chain: model not found (or placeholder/non-numeric pricing).
     if pricing is None:

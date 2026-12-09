@@ -13,11 +13,13 @@ Design:
 
 import asyncio
 from datetime import timedelta
-from typing import Optional
 
 from temporalio import workflow
+from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.workflow import ActivityCancellationType
 
+from ee.voice.temporal.types.phone_number_dispatcher import PhoneNumberGrantedSignal
+from ee.voice.utils.processing_gating import decide_processing_skip
 from simulate.semantics import CallType
 from simulate.temporal.constants import (
     QUEUE_L,
@@ -69,13 +71,14 @@ from simulate.temporal.types.call_execution import (
     CallExecutionOutput,
     CallStatus,
 )
-from ee.voice.temporal.types.phone_number_dispatcher import PhoneNumberGrantedSignal
-from ee.voice.utils.processing_gating import decide_processing_skip
 from tracer.models.observability_provider import ProviderChoices
 
 # Import Django model with sandbox passthrough for status enum access
 with workflow.unsafe.imports_passed_through():
     from simulate.models.test_execution import CallExecution as CallExecutionModel
+
+
+_REQUIRE_CALL_DATA_PATCH = "require-fetched-call-data"
 
 
 @workflow.defn
@@ -100,16 +103,16 @@ class CallExecutionWorkflow:
     def __init__(self):
         # Status tracking for queries
         self._status = "PENDING"
-        self._provider_call_id: Optional[str] = None
-        self._phone_number_id: Optional[int] = None  # DB ID for phone release
-        self._system_assistant_id: Optional[str] = None  # Created in initiate_call
-        self._system_phone_number: Optional[str] = (
+        self._provider_call_id: str | None = None
+        self._phone_number_id: int | None = None  # DB ID for phone release
+        self._system_assistant_id: str | None = None  # Created in initiate_call
+        self._system_phone_number: str | None = (
             None  # From phone acquisition (outbound)
         )
-        self._system_phone_number_id: Optional[str] = None  # VAPI phone ID (outbound)
+        self._system_phone_number_id: str | None = None  # VAPI phone ID (outbound)
         self._is_outbound = False
         self._client_provider: str = ProviderChoices.VAPI.value
-        self._call_id: Optional[str] = None
+        self._call_id: str | None = None
 
         # Provider tracking (default LiveKit for new executions)
         self._provider: str = ProviderChoices.LIVEKIT.value
@@ -154,12 +157,23 @@ class CallExecutionWorkflow:
 
             # Check organization has sufficient balance before any other work
             # Use 30 minutes as default estimate (actual max comes from voice_settings)
-            balance_result = await workflow.execute_activity(
-                "check_call_balance",
+            check_native_limit = workflow.patched("native-run-credit-limit")
+            balance_input = (
                 CheckBalanceInput(
                     org_id=input.org_id,
                     estimated_duration_minutes=30,
-                ),
+                    test_execution_id=input.test_execution_id,
+                    call_id=input.call_id,
+                )
+                if check_native_limit
+                else CheckBalanceInput(
+                    org_id=input.org_id,
+                    estimated_duration_minutes=30,
+                )
+            )
+            balance_result = await workflow.execute_activity(
+                "check_call_balance",
+                balance_input,
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=DB_RETRY_POLICY,
                 task_queue=QUEUE_S,
@@ -169,7 +183,9 @@ class CallExecutionWorkflow:
             if not balance_result.sufficient:
                 return await self._fail(
                     input,
-                    "Insufficient balance to make calls.",
+                    (balance_result.error or "Insufficient balance to make calls.")
+                    if check_native_limit
+                    else "Insufficient balance to make calls.",
                 )
 
             # ========================================
@@ -249,6 +265,28 @@ class CallExecutionWorkflow:
 
             if self._cancelled:
                 raise asyncio.CancelledError()
+
+            # Re-check per-run credit limit right after slot admission so queued
+            # calls stop once earlier calls have consumed the run's budget.
+            if check_native_limit:
+                post_slot_balance = await workflow.execute_activity(
+                    "check_call_balance",
+                    CheckBalanceInput(
+                        org_id=input.org_id,
+                        estimated_duration_minutes=30,
+                        test_execution_id=input.test_execution_id,
+                        call_id=input.call_id,
+                    ),
+                    start_to_close_timeout=timedelta(seconds=30),
+                    retry_policy=DB_RETRY_POLICY,
+                    task_queue=QUEUE_S,
+                    result_type=CheckBalanceOutput,
+                )
+                if not post_slot_balance.sufficient:
+                    return await self._fail(
+                        input,
+                        post_slot_balance.error or "This run reached its credit limit.",
+                    )
 
             # ========================================
             # PHASE 2.5: ACQUIRE PHONE (Outbound Only)
@@ -472,7 +510,7 @@ class CallExecutionWorkflow:
                             else None
                         ),
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     monitor_result = MonitorCallOutput(
                         success=False,
                         error=f"Call timeout after {livekit_timeout}s "
@@ -636,7 +674,7 @@ class CallExecutionWorkflow:
             # - Saves all call result fields to CallExecution
             # - Converts recordings to S3
             # - Updates CreateCallExecution status
-            fetch_persist_result = await workflow.execute_activity(
+            fetch_activity = workflow.execute_activity(
                 "fetch_and_persist_call_result",
                 FetchAndPersistCallResultInput(
                     call_id=input.call_id,
@@ -662,6 +700,16 @@ class CallExecutionWorkflow:
                 task_queue=QUEUE_L,
                 result_type=FetchAndPersistCallResultOutput,
             )
+            try:
+                fetch_persist_result = await fetch_activity
+            except ActivityError as exc:
+                if not (
+                    isinstance(exc.cause, ApplicationError)
+                    and exc.cause.type == "VapiCallDataFetchError"
+                    and workflow.patched(_REQUIRE_CALL_DATA_PATCH)
+                ):
+                    raise
+                fetch_persist_result = FetchAndPersistCallResultOutput(success=False)
 
             # ========================================
             # PHASE 5: POST-PERSISTENCE TASKS (PARALLEL)
@@ -753,6 +801,16 @@ class CallExecutionWorkflow:
                     workflow.logger.warning(
                         f"Post-persistence task '{task_name}' failed for call {input.call_id}: {result}"
                     )
+
+            # The call took place, so keep usage accounting even on a failed fetch.
+            if not fetch_persist_result.success and workflow.patched(
+                _REQUIRE_CALL_DATA_PATCH
+            ):
+                return await self._fail(
+                    input,
+                    "Could not fetch or store the call result.",
+                    result_storage_failed=True,
+                )
 
             # ========================================
             # PHASE 6: EVALUATION (CSAT + Evals in parallel)
@@ -867,7 +925,7 @@ class CallExecutionWorkflow:
                 task_results = await asyncio.gather(
                     *async_tasks, return_exceptions=True
                 )
-                for label, result in zip(task_labels, task_results):
+                for label, result in zip(task_labels, task_results, strict=True):
                     if label == "csat":
                         if isinstance(result, Exception):
                             workflow.logger.warning(
@@ -1268,13 +1326,17 @@ class CallExecutionWorkflow:
                 error=str(e),
             )
 
-    async def _fail(self, input: CallExecutionInput, error: str) -> CallExecutionOutput:
+    async def _fail(
+        self,
+        input: CallExecutionInput,
+        error: str,
+        *,
+        result_storage_failed: bool = False,
+    ) -> CallExecutionOutput:
         """Mark workflow as failed and update database."""
         self._status = CallExecutionModel.CallStatus.FAILED
 
-        # Persist FAILED status to CallExecution in DB
-        # (fetch_and_persist_call_result does NOT update CallExecution.status —
-        # the workflow owns status transitions via update_call_status)
+        # After a storage failure, finalize both rows without redoing provider writes.
         try:
             await workflow.execute_activity(
                 "update_call_status",
@@ -1282,6 +1344,7 @@ class CallExecutionWorkflow:
                     call_id=input.call_id,
                     status=CallExecutionModel.CallStatus.FAILED,
                     test_execution_id=input.test_execution_id,
+                    result_storage_error=error if result_storage_failed else None,
                 ),
                 start_to_close_timeout=timedelta(seconds=30),
                 retry_policy=DB_RETRY_POLICY,
@@ -1374,34 +1437,36 @@ class CallExecutionWorkflow:
             self._phone_released = True
 
         # Persist failed status to database (updates CallExecution and CreateCallExecution)
-        fetch_persist_result: Optional[FetchAndPersistCallResultOutput] = None
-        try:
-            fetch_persist_result = await workflow.execute_activity(
-                "fetch_and_persist_call_result",
-                FetchAndPersistCallResultInput(
-                    call_id=input.call_id,
-                    status=CallExecutionModel.CallStatus.FAILED,
-                    provider_call_id=self._provider_call_id or "",
-                    provider=self._provider,
-                    call_type=(
-                        CallType.OUTBOUND.value
-                        if self._is_outbound
-                        else CallType.INBOUND.value
+        fetch_persist_result: FetchAndPersistCallResultOutput | None = None
+        if not result_storage_failed:
+            try:
+                fetch_persist_result = await workflow.execute_activity(
+                    "fetch_and_persist_call_result",
+                    FetchAndPersistCallResultInput(
+                        call_id=input.call_id,
+                        status=CallExecutionModel.CallStatus.FAILED,
+                        provider_call_id=self._provider_call_id or "",
+                        allow_missing_provider_data=True,
+                        provider=self._provider,
+                        call_type=(
+                            CallType.OUTBOUND.value
+                            if self._is_outbound
+                            else CallType.INBOUND.value
+                        ),
+                        client_provider=self._client_provider,
+                        end_reason=error,
+                        provider_data=self._initiate_provider_data,
                     ),
-                    client_provider=self._client_provider,
-                    end_reason=error,
-                    provider_data=self._initiate_provider_data,
-                ),
-                start_to_close_timeout=timedelta(minutes=2),
-                heartbeat_timeout=timedelta(minutes=1),
-                retry_policy=DB_RETRY_POLICY,
-                task_queue=QUEUE_L,
-                result_type=FetchAndPersistCallResultOutput,
-            )
-        except Exception as e:
-            workflow.logger.warning(
-                f"Failed to persist failed status for call {input.call_id}: {str(e)}"
-            )
+                    start_to_close_timeout=timedelta(minutes=2),
+                    heartbeat_timeout=timedelta(minutes=1),
+                    retry_policy=DB_RETRY_POLICY,
+                    task_queue=QUEUE_L,
+                    result_type=FetchAndPersistCallResultOutput,
+                )
+            # Best-effort cleanup after a failure: the call is already failing, so a
+            # failed status write is logged and the workflow carries on, as before.
+            except Exception:  # noqa: BLE001
+                workflow.logger.warning("Failed to persist data for a failed call")
 
         # Persist explicit skipped outcomes for failed calls so UI can render
         # non-empty cells with reason (instead of blank/error ambiguity).
@@ -1586,6 +1651,7 @@ class CallExecutionWorkflow:
                         call_id=input.call_id,
                         status=CallExecutionModel.CallStatus.CANCELLED,
                         provider_call_id=self._provider_call_id or "",
+                        allow_missing_provider_data=True,
                         provider=self._provider,
                         call_type=(
                             CallType.OUTBOUND.value

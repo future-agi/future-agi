@@ -23,32 +23,20 @@ from django.utils import timezone
 
 from simulate.models import HostedHarnessAttempt
 from simulate.services.hosted_harness import HostedHarnessError
-from simulate.services.hosted_sandbox import get_sandbox_provider
+from simulate.services.sandbox_relay import (
+    HOP_BY_HOP_HEADERS,
+    MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES,
+    RESPONSE_HEADERS_TO_SKIP,
+    sandbox_preview,
+    target_url,
+)
 
 logger = logging.getLogger("simulate.hosted_harness_ingress")
 
 _TOKEN_SALT = "futureagi.hosted-harness-ingress.v1"
 _TOKEN_MAX_AGE_SECONDS = 86400
-_MAX_REQUEST_BYTES = 2 * 1024 * 1024
-_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 _RELAY_TIMEOUT = (10.0, 30.0)
-_HOP_BY_HOP_HEADERS = frozenset(
-    {
-        "connection",
-        "keep-alive",
-        "proxy-authenticate",
-        "proxy-authorization",
-        "te",
-        "trailer",
-        "transfer-encoding",
-        "upgrade",
-    }
-)
-_RESPONSE_HEADERS_TO_SKIP = _HOP_BY_HOP_HEADERS | {
-    "content-length",
-    "content-encoding",
-    "set-cookie",
-}
 _CLOSED_STATES = frozenset(
     {
         HostedHarnessAttempt.State.CLEANING_UP,
@@ -91,6 +79,9 @@ def _public_base_url(request) -> str:
         )
     del request
     return value
+
+
+public_base_url = _public_base_url
 
 
 def create_ingress_proxy_url(
@@ -175,23 +166,11 @@ def _active_attempt(grant: IngressGrant) -> HostedHarnessAttempt:
     return attempt
 
 
-def _target_url(base_url: str, target_path: str, query_string: str) -> str:
-    if "\x00" in target_path or target_path.startswith("//"):
-        raise HostedHarnessError(
-            "ingress_path_invalid",
-            "the hosted callback path is invalid",
-            status_code=400,
-        )
-    encoded_path = quote(target_path.lstrip("/"), safe="/%:@-._~!$&'()*+,;=")
-    url = f"{base_url.rstrip('/')}/{encoded_path}"
-    return f"{url}?{query_string}" if query_string else url
-
-
 def _request_headers(request, provider_headers) -> dict[str, str]:
     headers = {
         name: value
         for name, value in request.headers.items()
-        if name.lower() not in _HOP_BY_HOP_HEADERS
+        if name.lower() not in HOP_BY_HOP_HEADERS
         and name.lower() not in {"host", "content-length", "accept-encoding"}
     }
     headers["Accept-Encoding"] = "identity"
@@ -203,23 +182,19 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
     grant = _grant_from_token(token)
     attempt = _active_attempt(grant)
     # Inspect one extra byte to detect overflow without buffering the full request.
-    body = request.read(_MAX_REQUEST_BYTES + 1)
-    if len(body) > _MAX_REQUEST_BYTES:
+    body = request.read(MAX_REQUEST_BYTES + 1)
+    if len(body) > MAX_REQUEST_BYTES:
         return HttpResponse("request body is too large", status=413)
 
     try:
-        provider = get_sandbox_provider()
-        sandbox = provider.get(str(attempt.provider_ref), request_timeout=30)
-        preview = provider.create_preview_url(
-            sandbox,
+        preview = sandbox_preview(
+            str(attempt.provider_ref),
             grant.port,
             expires_in_seconds=max(60, int(grant.expires_at - time())),
         )
-        if not preview.url.startswith("https://"):
-            raise ValueError("sandbox callback target is not HTTPS")
         upstream = requests.request(
             request.method,
-            _target_url(
+            target_url(
                 preview.url,
                 target_path,
                 request.META.get("QUERY_STRING", ""),
@@ -259,10 +234,10 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
             retryable=True,
         ) from exc
 
-    if len(upstream.content) > _MAX_RESPONSE_BYTES:
+    if len(upstream.content) > MAX_RESPONSE_BYTES:
         return HttpResponse("upstream response is too large", status=502)
     response = HttpResponse(upstream.content, status=upstream.status_code)
     for name, value in upstream.headers.items():
-        if name.lower() not in _RESPONSE_HEADERS_TO_SKIP:
+        if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
             response[name] = value
     return response

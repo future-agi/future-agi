@@ -3,7 +3,10 @@ import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replayIntegration } from "@sentry-internal/replay";
 import { createSentryReplay } from "src/utils/sentry-replay";
-import { scrubSamlRecordingEvent } from "src/utils/saml-telemetry-urls";
+import {
+  filterReplayRecordingEvent,
+  scrubSamlRecordingEvent,
+} from "src/utils/saml-telemetry-urls";
 
 vi.mock("@sentry-internal/replay", () => ({
   replayIntegration: vi.fn(() => ({ name: "Replay" })),
@@ -150,16 +153,76 @@ describe("Replay after the committed frame", () => {
     expect(state.Sentry.addIntegration).not.toHaveBeenCalled();
   });
 
-  it("keeps the existing Replay masking and recording URL projection", () => {
+  const historyFrame = (to: string, previous = "/dashboard") => ({
+    type: 5 as const,
+    timestamp: 0,
+    data: {
+      tag: "performanceSpan" as const,
+      payload: {
+        op: "navigation.push",
+        description: to,
+        startTimestamp: 0,
+        endTimestamp: 0,
+        data: { previous },
+      },
+    },
+  });
+
+  const recordingHook = () => {
     createSentryReplay();
+    const options = vi.mocked(replayIntegration).mock.calls[0][0]!;
+    return options.beforeAddRecordingEvent!;
+  };
+
+  it("keeps Replay masking and the existing URL projection on ordinary navigation", () => {
+    const filter = recordingHook();
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
       maskAllText: true,
       blockAllMedia: true,
-      beforeAddRecordingEvent: scrubSamlRecordingEvent,
+      beforeAddRecordingEvent: filterReplayRecordingEvent,
     });
-    const options = vi.mocked(replayIntegration).mock.calls[0][0]!;
+    const clean = historyFrame("/dashboard?keep=1");
+    expect(filter(clean)).toEqual(clean);
+    expect(filter(historyFrame("/dashboard?keep=1&saml_code=example"))).toEqual(
+      clean,
+    );
+    // The hook is typed for Sentry custom (type 5) frames; the rrweb Meta
+    // (type 4) projection is asserted on the exported function directly.
     expect(
-      options.beforeAddRecordingEvent!({
+      filter({
+        type: 5,
+        timestamp: 0,
+        data: {
+          tag: "breadcrumb",
+          payload: {
+            timestamp: 0,
+            type: "default",
+            category: "navigation",
+            data: {
+              from: "https://app.invalid/login",
+              to: "https://app.invalid/dashboard?keep=1&saml_code=example",
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      type: 5,
+      timestamp: 0,
+      data: {
+        tag: "breadcrumb",
+        payload: {
+          timestamp: 0,
+          type: "default",
+          category: "navigation",
+          data: {
+            from: "https://app.invalid/login",
+            to: "https://app.invalid/dashboard?keep=1",
+          },
+        },
+      },
+    });
+    expect(
+      scrubSamlRecordingEvent({
         type: 4,
         timestamp: 0,
         data: {
@@ -178,6 +241,55 @@ describe("Replay after the committed frame", () => {
       },
     });
   });
+
+  it.each([
+    ["/auth/jwt/login", "/dashboard"],
+    ["/dashboard", "https://app.invalid/auth/jwt/invitation/accept/id/example"],
+    ["/auth/jwt/verify/id/example", "/dashboard"],
+  ])("drops navigation to %s from %s", (to, from) => {
+    expect(recordingHook()(historyFrame(to, from))).toBeNull();
+  });
+
+  it("drops a breadcrumb carrying an authentication URL", () => {
+    const filter = recordingHook();
+    expect(
+      filter({
+        type: 5,
+        timestamp: 0,
+        data: {
+          tag: "breadcrumb",
+          payload: {
+            type: "default",
+            category: "replay.hydrate-error",
+            timestamp: 0,
+            data: { url: "/auth/jwt/login" },
+          },
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it.each(["accept-invitation", "password-reset-confirm"])(
+    "drops the token-bearing %s network span",
+    (route) => {
+      const filter = recordingHook();
+      expect(
+        filter({
+          type: 5,
+          timestamp: 0,
+          data: {
+            tag: "performanceSpan",
+            payload: {
+              op: "resource.fetch",
+              description: `https://api.invalid/accounts/${route}/id/example/`,
+              startTimestamp: 0,
+              endTimestamp: 0,
+            },
+          },
+        }),
+      ).toBeNull();
+    },
+  );
 
   it("retains startup error/tracing monitoring and Replay sample rates", () => {
     const init = main.slice(

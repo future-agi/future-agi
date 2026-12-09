@@ -9,6 +9,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from django.core.cache import cache
 from django.db import IntegrityError
+from django.urls import resolve
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -44,6 +46,7 @@ class _GitHub:
         self.unreachable_installations = 0
         self.revoke_failure = None
         self.head_status = 200
+        self.uninstall_status = 204
         self.head_sha = "a" * 40
         self.calls = []
 
@@ -85,6 +88,8 @@ class _GitHub:
             return _response(204, None)
         if "/commits/" in url:
             return _response(self.head_status, None, text=f"{self.head_sha}\n")
+        if method == "delete" and "/app/installations/" in url:
+            return _response(self.uninstall_status, None)
         if "/app/installations/" in url:
             return _response(
                 200, {"account": {"login": "acme"}, "suspended_at": self.suspended_at}
@@ -685,6 +690,40 @@ class TestSourceListing:
         ]
 
 
+def _without_request_organization(request, user, workspace, url):
+    """Call the view behind ``url`` with a workspace but no request organization,
+    so a fallback to the user's own organization would be visible."""
+    force_authenticate(request, user=user)
+    request.workspace = workspace
+    match = resolve(url)
+    return match.func(request, *match.args, **match.kwargs)
+
+
+@pytest.mark.django_db
+class TestRequestOrganizationRequired:
+    def test_install_without_a_request_organization_is_refused(self, user, workspace):
+        url = "/integrations/github/install/"
+        request = APIRequestFactory().post(url, {}, format="json")
+
+        with patch("integrations.views.github.start_github_install") as start_install:
+            response = _without_request_organization(request, user, workspace, url)
+
+        assert response.status_code == 403
+        start_install.assert_not_called()
+
+    def test_listing_without_a_request_organization_does_not_fall_back(
+        self, user, workspace, github, github_connection
+    ):
+        github.repositories = [_repository(1, "acme/agent")]
+        url = f"/integrations/connections/{github_connection.id}/repositories/"
+        request = APIRequestFactory().get(url)
+
+        response = _without_request_organization(request, user, workspace, url)
+
+        assert response.status_code == 400
+        assert github.calls == []
+
+
 def _webhook(client, event, body, delivery=None):
     raw = json.dumps(body).encode()
     signature = (
@@ -702,6 +741,65 @@ def _webhook(client, event, body, delivery=None):
 
 
 @pytest.mark.django_db
+class TestDisconnect:
+    def _disconnect(self, auth_client, connection):
+        return auth_client.delete(f"/integrations/connections/{connection.id}/")
+
+    def test_disconnecting_uninstalls_the_app_on_github(
+        self, auth_client, github, github_connection
+    ):
+        response = self._disconnect(auth_client, github_connection)
+
+        assert response.status_code == 200
+        assert github.count("/app/installations/42") == 1
+        assert ("delete", f"{github_app.API_URL}/app/installations/42") in github.calls
+
+    def test_an_installation_shared_with_another_workspace_stays_installed(
+        self, auth_client, github, github_connection, organization, user
+    ):
+        other_workspace = Workspace.objects.create(
+            name="Other", organization=organization, created_by=user
+        )
+        IntegrationConnection.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_workspace,
+            created_by=user,
+            platform=IntegrationPlatform.GITHUB,
+            display_name="acme",
+            host_url=github_app.HOST_URL,
+            encrypted_credentials=CredentialManager.encrypt({"installation_id": "42"}),
+            external_project_name="42",
+            status=ConnectionStatus.ACTIVE,
+            backfill_completed=True,
+        )
+
+        response = self._disconnect(auth_client, github_connection)
+
+        assert response.status_code == 200
+        assert github.count("/app/installations/42") == 0
+
+    def test_a_github_failure_still_disconnects(
+        self, auth_client, github, github_connection
+    ):
+        github.uninstall_status = 502
+
+        response = self._disconnect(auth_client, github_connection)
+
+        assert response.status_code == 200
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            id=github_connection.id
+        ).exists()
+
+    def test_an_installation_already_removed_on_github_is_fine(
+        self, auth_client, github, github_connection
+    ):
+        github.uninstall_status = 404
+
+        response = self._disconnect(auth_client, github_connection)
+
+        assert response.status_code == 200
+
+
 class TestInstallationEvents:
     def test_uninstalling_the_app_removes_the_connection(
         self, client, github_connection
@@ -969,13 +1067,13 @@ class TestGatewayCredential:
 
 
 @pytest.mark.django_db(transaction=True)
-@patch("integrations.temporal.activities.sync_integration_connection")
-def test_github_connections_are_never_synced(sync, github_connection):
+@patch("integrations.temporal.activities.dispatch_connection_sync")
+def test_github_connections_are_never_synced(dispatch, github_connection):
     from integrations.temporal.activities import poll_active_integrations
 
     poll_active_integrations()
 
-    sync.delay.assert_not_called()
+    dispatch.assert_not_called()
 
 
 class TestBranchHead:

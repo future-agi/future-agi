@@ -348,7 +348,11 @@ class User(AbstractBaseUser, PermissionsMixin):
             if not has_any_membership:
                 from tfc.constants.levels import Level
 
-                return Level.STRING_TO_LEVEL.get(self.organization_role, Level.VIEWER)
+                # Organization scope: a workspace role string here reads as
+                # Member at most, never as organization Admin.
+                return Level.ORG_STRING_TO_LEVEL.get(
+                    self.organization_role, Level.VIEWER
+                )
         return None
 
     # --- Organization access ---
@@ -398,7 +402,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         if membership and membership.level is not None:
             from tfc.constants.levels import Level
 
-            return membership.level >= Level.ADMIN
+            # level_or_legacy, not the raw level, so the level 8 the old data
+            # migration stored on "workspace_admin" rows does not grant access
+            # to every workspace.
+            return membership.level_or_legacy >= Level.ADMIN
 
         # Without a numeric level, only an organization-wide role grants access.
         role = membership.role if membership else self.get_organization_role(target_org)
@@ -506,6 +513,8 @@ class User(AbstractBaseUser, PermissionsMixin):
 
 
 class OrgApiKey(BaseModel):
+    disable_auto_workspace_assignment = False
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=100, default="system_org_key")
     api_key = models.CharField(max_length=255, unique=True)
@@ -524,6 +533,7 @@ class OrgApiKey(BaseModel):
             ("ingest", "Ingest"),
             ("coding_agent", "Coding agent"),
             ("platform_emit", "Platform emit"),
+            ("rl_trainer", "RL trainer"),
         ],
     )
     enabled = models.BooleanField(default=True)
@@ -551,8 +561,8 @@ class OrgApiKey(BaseModel):
     # The one simulation environment a ``coding_agent`` key may act on; plain for
     # the same reason.
     simulation_environment_id = models.UUIDField(null=True, blank=True)
-    # Who made a ``coding_agent`` key, which acts as them. Its ``user`` stays null,
-    # so a build that predates these keys cannot authenticate one as a person.
+    # Who made a ``coding_agent`` or ``rl_trainer`` key, which acts as them. Its ``user``
+    # stays null, so a build that predates these keys cannot authenticate one as a person.
     minted_by = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
@@ -575,6 +585,12 @@ class OrgApiKey(BaseModel):
                     "A coding agent key must name its environment and its minter,"
                     " and no user."
                 ),
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(type="rl_trainer")
+                | models.Q(user__isnull=True, minted_by__isnull=False),
+                name="rl_trainer_api_key_names_its_minter",
+                violation_error_message="An RL trainer key must name its minter, and no user.",
             ),
             models.UniqueConstraint(
                 fields=["organization", "type"],

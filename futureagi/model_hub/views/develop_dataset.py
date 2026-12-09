@@ -9,6 +9,7 @@ import time
 import traceback
 import uuid
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from functools import partial
@@ -268,6 +269,8 @@ from model_hub.utils.annotation_queue_helpers import (
     or_text_filter_q,
 )
 from model_hub.utils.api_column_request import (
+    VECTOR_DB_UNAVAILABLE_MESSAGE,
+    VECTOR_DB_URL_SUB_TYPES,
     ApiColumnError,
     check_client_address,
     check_weaviate_address,
@@ -316,14 +319,14 @@ from model_hub.views.utils.utils import (
     update_column_id,
     validate_file_url,
 )
-from sdk.utils.helpers import _get_api_call_type
+from sdk.utils.helpers import _get_api_call_type, _without_unconfigured_jev_label
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required, uses_db
-from tfc.settings.settings import BASE_URL, HUGGINGFACE_API_TOKEN
+from tfc.settings.settings import HUGGINGFACE_API_TOKEN
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
@@ -348,6 +351,7 @@ from tfc.utils.storage import (
     upload_file_to_s3,
     upload_image_to_s3,
 )
+from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -967,6 +971,9 @@ class AddRowsFromFile(CreateAPIView):
             cache_key = (index, column.name, column.data_type)
             if cache_key not in values:
                 kind = column.data_type
+                # The two uploaders take different optional arguments; both are
+                # called with the same three here.
+                upload: Callable[..., Any]
                 if kind == DataTypeChoices.IMAGE.value:
                     prefix, upload = "images", upload_image_to_s3
                 else:
@@ -5452,14 +5459,14 @@ class AddSDKRowsView(APIView):
                     "python_add_row": PYTHON_ADD_ROWS.format(
                         SDK_API_KEY_PLACEHOLDER,
                         SDK_SECRET_KEY_PLACEHOLDER,
-                        BASE_URL,
+                        sdk_api_url(),
                         dataset.name,
                         dataset.name,
                     ),
                     "python_add_col": PYTHON_ADD_COLS.format(
                         SDK_API_KEY_PLACEHOLDER,
                         SDK_SECRET_KEY_PLACEHOLDER,
-                        BASE_URL,
+                        sdk_api_url(),
                         dataset.name,
                         dataset.name,
                     ),
@@ -8952,6 +8959,7 @@ class EditAndRunUserEvalView(APIView):
                     # reflects the new template when maybe_pin_new_version
                     # reads eval_metric.template.owner below.
                     eval_metric.template = new_template
+                    eval_metric.pinned_version = None
                     eval_metric.save()
 
                 # Validate config before creating a version to avoid orphans
@@ -8995,10 +9003,15 @@ class EditAndRunUserEvalView(APIView):
                 #     new version created with the edited config
                 # Both paths keep eval_metric.config and pinned_version.config_snapshot
                 # in lockstep (the invariant).
+                # On save-as, any pinned_version_id in the request belongs to
+                # the source template and must not be applied to the new one.
                 explicit_version_id = request_data.get("pinned_version_id")
-                version_switched = explicit_version_id and str(
-                    explicit_version_id
-                ) != str(eval_metric.pinned_version_id or "")
+                version_switched = (
+                    not save_as_template
+                    and explicit_version_id
+                    and str(explicit_version_id)
+                    != str(eval_metric.pinned_version_id or "")
+                )
                 if version_switched:
                     from model_hub.models.evals_metric import EvalTemplateVersion as ETV
 
@@ -9603,6 +9616,21 @@ class PreviewRunEvalView(APIView):
             )
             if not eval_template:
                 return self._gm.not_found("Eval template not found")
+
+            resolved_version = None
+            from evaluations.engine import instance as eval_instance_module
+            from evaluations.engine.version_switch import build_from_version_enabled
+            from model_hub.services.eval_template_as_of import template_as_of_version
+
+            if build_from_version_enabled():
+                org_for_resolve = getattr(request, "organization", None) or getattr(
+                    request.user, "organization", None
+                )
+                resolved_version = eval_instance_module.resolve_version(
+                    eval_template, organization=org_for_resolve
+                )
+                eval_template = template_as_of_version(eval_template, resolved_version)
+
             from model_hub.utils.jev_templates import validate_jev_binding
 
             jev_error = validate_jev_binding(
@@ -9637,6 +9665,8 @@ class PreviewRunEvalView(APIView):
                 protect_flash=protect_flash,
                 sdk_uuid=sdk_uuid,
             )
+            runner._resolved_version = resolved_version
+            runner.eval_template = eval_template
             runtime_config = normalize_eval_runtime_config(eval_template.config, config)
             data_config = runtime_config.get("config")
 
@@ -9701,10 +9731,14 @@ class GetProviderStatusView(APIView):
                 or request.user.organization
             )
 
-            # Create a dictionary for quick lookup of actual keys
+            # Create a dictionary for quick lookup of actual keys. A workspace's
+            # own key wins over the organization-level key (no workspace), as it
+            # does when a run resolves the provider key.
             existing_keys_dict = {
                 key.provider: {"id": str(key.id), "masked_key": key.masked_actual_key}
-                for key in existing_keys
+                for key in sorted(
+                    existing_keys, key=lambda row: row.workspace_id is not None
+                )
             }
 
             # Format response with provider status
@@ -11493,10 +11527,13 @@ class AddVectorDBColumnView(APIView):
     def _query_vector_db(
         self, text_input, config, organization_id, workspace_id=None, dataset=None
     ):
-        """Query vector database using text input"""
+        """Query vector database using text input. Qdrant and Weaviate
+        columns are refused here, before any embedding or client call."""
         # Read before the try: the error log below names it even when the
         # embedding step fails first.
         sub_type = config.get("sub_type") if isinstance(config, dict) else None
+        if sub_type in VECTOR_DB_URL_SUB_TYPES:
+            raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         try:
             # 1. Set up the embedding model based on config
             embedding_config = config.get("embedding_config", {})
@@ -12938,8 +12975,16 @@ def run_evaluation_task(evaluation_data):
                             check_usage = None
 
                         if check_usage is not None:
-                            api_call_type = _get_api_call_type(
+                            column_model = (
                                 metric.model or ModelChoices.TURING_LARGE.value
+                            )
+                            # Can only remove the Jev label from what the
+                            # column gives.
+                            api_call_type = _without_unconfigured_jev_label(
+                                _get_api_call_type(column_model),
+                                column_model,
+                                metric.template,
+                                metric.config,
                             )
                             usage_check = check_usage(
                                 str(organization.id), api_call_type
@@ -12988,25 +13033,34 @@ def run_evaluation_task(evaluation_data):
                     runner_source_configs.setdefault("source", "dataset")
                     # Stamp which eval version will run — pinned wins, else
                     # the template default (resolve_for_metric).
-                    try:
-                        version = EvalTemplateVersion.objects.resolve_for_metric(metric)
-                        if version:
-                            # Pin queued runners to the same immutable version we
-                            # stamp below. Re-resolving the default in each row's
-                            # constructor can execute a newly activated version.
-                            runner_args["version_number"] = version.version_number
-                            runner_source_configs.setdefault(
-                                "version_id", str(version.id)
+                    from functools import partial
+
+                    from evaluations.engine.version_switch import (
+                        build_from_version_enabled,
+                        resolve_version_for_tracking,
+                    )
+
+                    version = resolve_version_for_tracking(
+                        partial(EvalTemplateVersion.objects.resolve_for_metric, metric),
+                        path="views.develop_dataset.run_evaluation_task",
+                        metric_id=str(metric_id),
+                    )
+                    if version:
+                        from model_hub.services.eval_template_as_of import (
+                            validate_pinned_version_template,
+                        )
+
+                        if build_from_version_enabled():
+                            validate_pinned_version_template(
+                                version, getattr(metric, "template_id", None)
                             )
-                            runner_source_configs.setdefault(
-                                "version_number", version.version_number
-                            )
-                    except Exception:
-                        logger.warning(
-                            "version_tracking_failed",
-                            path="dataset_batch_eval",
-                            metric_id=str(metric_id),
-                            exc_info=True,
+                        # Pin queued runners to the same immutable version we
+                        # stamp below. Re-resolving the default in each row's
+                        # constructor can execute a newly activated version.
+                        runner_args["version_number"] = version.version_number
+                        runner_source_configs.setdefault("version_id", str(version.id))
+                        runner_source_configs.setdefault(
+                            "version_number", version.version_number
                         )
                     runner_args["source_configs"] = runner_source_configs
 
@@ -15952,6 +16006,20 @@ class ComparePreviewRunEvalView(APIView):
             if scoped_datasets is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
+            resolved_version = None
+            from evaluations.engine import instance as eval_instance_module
+            from evaluations.engine.version_switch import build_from_version_enabled
+            from model_hub.services.eval_template_as_of import template_as_of_version
+
+            if build_from_version_enabled():
+                org_for_resolve = getattr(request, "organization", None) or getattr(
+                    request.user, "organization", None
+                )
+                resolved_version = eval_instance_module.resolve_version(
+                    eval_template, organization=org_for_resolve
+                )
+                eval_template = template_as_of_version(eval_template, resolved_version)
+
             eval_class = globals().get(eval_template.config.get("eval_type_id"))
             responses = []
 
@@ -15974,6 +16042,8 @@ class ComparePreviewRunEvalView(APIView):
                 source_id=template_id,
                 protect=protect,
             )
+            runner._resolved_version = resolved_version
+            runner.eval_template = eval_template
             data_config = config.get("config")
             run_prompt_column = eval_template.config.get("run_prompt_column", False)
 
@@ -16384,6 +16454,7 @@ class CreateKnowledgeBaseView(APIView):
                 code = CREATE_KB_SDK_CODE.format(
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
+                    sdk_base_url_export(),
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
                     name,
@@ -16392,6 +16463,7 @@ class CreateKnowledgeBaseView(APIView):
                 code = UPDATE_KB_SDK_CODE.format(
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,
+                    sdk_base_url_export(),
                     name,
                     SDK_API_KEY_PLACEHOLDER,
                     SDK_SECRET_KEY_PLACEHOLDER,

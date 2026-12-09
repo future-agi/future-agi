@@ -1,4 +1,5 @@
 import logging
+import math
 import uuid
 from typing import Any
 
@@ -26,6 +27,21 @@ SPAN_KIND_MAP = {
     "SPAN": "CHAIN",
     "EVENT": "UNKNOWN",
 }
+
+
+def _score_number(value: Any) -> float | None:
+    """A score's ``value`` as a finite number, or ``None`` when it is not one.
+
+    Categorical scores carry text in ``value``; stored as a number it would fail
+    the whole trace's write, so text that does not read as a number is kept as
+    the score's text instead."""
+    if not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 class LangfuseTransformer(BaseTraceTransformer):
@@ -225,14 +241,19 @@ class LangfuseTransformer(BaseTraceTransformer):
 
         for score in scores:
             data_type = (score.get("dataType") or "").upper()
+            value = score.get("value")
+            number = _score_number(value)
+            text = score.get("stringValue") or ""
+            if not text and number is None and isinstance(value, str):
+                text = value
 
             eval_dict = {
                 "langfuse_score_id": score.get("id", str(uuid.uuid4())),
                 "trace_id": trace_id,
                 "observation_id": score.get("observationId"),
                 "eval_type_id": score.get("name") or "",
-                "output_float": score.get("value"),
-                "output_str": score.get("stringValue") or "",
+                "output_float": number,
+                "output_str": text,
                 "eval_explanation": score.get("comment") or "",
                 "output_bool": (
                     score.get("value") == 1 if data_type == "BOOLEAN" else None

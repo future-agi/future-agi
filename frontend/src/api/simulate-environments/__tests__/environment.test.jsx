@@ -369,7 +369,7 @@ describe("harnessJobToEnvironment — only the real world, no fixture fill", () 
 });
 
 describe("harnessJobToEnvironment", () => {
-  it("does not expose environment versioning on a design job", () => {
+  it("does not expose environment versioning on a design job until an agent is connected", () => {
     const design = {
       ...COMPLETED_JOB,
       job: {
@@ -382,12 +382,24 @@ describe("harnessJobToEnvironment", () => {
       versioning: { enabled: true, nudges_enabled: true },
     };
 
-    expect(harnessJobToEnvironment(design).env.supportsEvidenceImports).toBe(false);
-    expect(harnessJobToEnvironment(COMPLETED_JOB).env.supportsEvidenceImports).toBe(true);
+    expect(harnessJobToEnvironment(design).env.supportsEvidenceImports).toBe(
+      false,
+    );
+    expect(
+      harnessJobToEnvironment(COMPLETED_JOB).env.supportsEvidenceImports,
+    ).toBe(true);
     expect(harnessJobToEnvironment(design).env.versioning).toEqual({
       enabled: false,
       nudges_enabled: true,
     });
+
+    design.job.metadata.release_composition = { suite: { id: "suite-1" } };
+    const { env: connected } = harnessJobToEnvironment(design);
+    expect(connected.versioning).toEqual({
+      enabled: true,
+      nudges_enabled: true,
+    });
+    expect(connected.supportsEvidenceImports).toBe(true);
   });
 
   it("reads platform from the top-level detail response", () => {
@@ -980,5 +992,121 @@ describe("jobRefetchInterval", () => {
     const quiet = completed({ conversation_id: "c-quiet", state: "idle" });
     expect(jobRefetchInterval(quiet, 0)).toBe(false);
     expect(jobRefetchInterval(completed(undefined), 0)).toBe(false);
+  });
+});
+
+describe("building environment scenario counts", () => {
+  it("carries job.scenario_count onto env.counts before the contract lands", () => {
+    const { env } = harnessJobToEnvironment({
+      job: {
+        job_id: "job-build-30",
+        scenario_count: 30,
+        metadata: { name: "oss-e2e-react-agent environment" },
+      },
+      status: { stage: "understanding_agent" },
+      stage_outputs: [],
+    });
+    expect(env.counts).toEqual({ scenarios: 30 });
+  });
+
+  it("preserves detail overview.scenario_count in useEnvironment before contract is ready", async () => {
+    getHarnessJob.mockResolvedValue({
+      job: {
+        job_id: "job-early-30",
+        scenario_count: 30,
+        metadata: { name: "oss-e2e-react-agent environment" },
+      },
+      status: { stage: "understanding_agent" },
+      stage_outputs: [],
+    });
+    getHarnessEnvironment.mockResolvedValue({
+      id: "job-early-30",
+      overview: {
+        id: "job-early-30",
+        name: "oss-e2e-react-agent environment",
+        status: "building",
+        stage: "understanding_agent",
+        scenario_count: 30,
+        agent: {
+          id: "agent-1",
+          name: "oss-e2e-react-agent",
+          active_version: "v1",
+        },
+      },
+      contract: null,
+      world: null,
+      scenarios: [],
+      evaluations: { selected: [], suggested: [], results: [] },
+      settings: {},
+    });
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useEnvironment("job-early-30"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() =>
+      expect(result.current.env?.testSubject?.name).toBe("oss-e2e-react-agent"),
+    );
+    expect(result.current.detailReady).toBe(false);
+    expect(result.current.env?.counts?.scenarios).toBe(30);
+  });
+
+  it("lets the live job poll scenario_count win over a stale early detail count", async () => {
+    getHarnessJob.mockResolvedValue({
+      job: {
+        job_id: "job-live-28",
+        scenario_count: 28,
+        metadata: { name: "env" },
+      },
+      status: { stage: "generating_scenarios" },
+      stage_outputs: [],
+    });
+    getHarnessEnvironment.mockResolvedValue({
+      id: "job-live-28",
+      overview: {
+        id: "job-live-28",
+        name: "env",
+        status: "building",
+        stage: "generating_scenarios",
+        scenario_count: 30,
+        agent: { id: "agent-1", name: "agent", active_version: "v1" },
+      },
+      contract: null,
+      world: null,
+      scenarios: [],
+      evaluations: { selected: [], suggested: [], results: [] },
+      settings: {},
+    });
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useEnvironment("job-live-28"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.env?.testSubject?.name).toBe("agent"));
+    expect(result.current.env?.counts?.scenarios).toBe(28);
+  });
+
+  it("uses written scenarios instead of target count for a stopped build", () => {
+    const scenarios = Array.from({ length: 12 }, (_, i) => ({
+      id: `s${i}`,
+      name: `s${i}`,
+    }));
+    const stoppedWithTarget = {
+      job: { job_id: "j1", scenario_count: 30, metadata: { name: "x" } },
+      status: { stage: "failed" },
+      scenarios,
+      stage_outputs: [],
+    };
+    expect(harnessJobToEnvironment(stoppedWithTarget).env.counts).toEqual({
+      scenarios: 12,
+    });
+
+    const stoppedWithZeroTarget = {
+      job: { job_id: "j2", scenario_count: 0, metadata: { name: "x" } },
+      status: { stage: "failed" },
+      scenarios,
+      stage_outputs: [],
+    };
+    expect(harnessJobToEnvironment(stoppedWithZeroTarget).env.counts).toEqual({
+      scenarios: 12,
+    });
   });
 });

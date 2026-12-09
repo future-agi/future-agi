@@ -8,7 +8,6 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.utils import get_request_organization
 from integrations.models import ConnectionStatus, IntegrationConnection
 from integrations.serializers.contracts import IntegrationEmptyRequestSerializer
 from integrations.services.github_app import (
@@ -98,7 +97,7 @@ class GitHubInstallView(APIView):
         },
     )
     def post(self, request):
-        organization = get_request_organization(request)
+        organization = getattr(request, "organization", None)
         workspace = getattr(request, "workspace", None)
         if (
             not organization
@@ -211,7 +210,7 @@ class GitHubInstallCompleteView(APIView):
 def _source_connection(
     request, connection_id
 ) -> tuple[IntegrationConnection, SourceHost] | Response:
-    organization = get_request_organization(request)
+    organization = getattr(request, "organization", None)
     workspace = getattr(request, "workspace", None)
     if not organization or not workspace:
         return _error("Workspace context is required.", 400)

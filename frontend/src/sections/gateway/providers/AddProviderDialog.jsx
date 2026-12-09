@@ -34,6 +34,7 @@ import {
 } from "./hooks/useGatewayConfig";
 import {
   DEFAULT_API_PATH_PREFIX,
+  DEEPGRAM_API_FORMAT,
   SYSTEMONE_API_FORMAT,
   apiFormatLabel,
   getApiPathPrefix,
@@ -55,6 +56,7 @@ import {
   withDecisionModels,
 } from "./modelCompatibility";
 
+// Each named preset's label is also in PROVIDER_LABELS (providerDisplayName.js).
 const PROVIDER_PRESETS = {
   openai: {
     label: "OpenAI",
@@ -143,6 +145,13 @@ const PROVIDER_PRESETS = {
     keyPlaceholder: "pplx-...",
     supportedFormats: ["openai"],
   },
+  deepgram: {
+    label: "Deepgram",
+    baseUrl: "https://api.deepgram.com",
+    apiFormat: DEEPGRAM_API_FORMAT,
+    keyPlaceholder: "Enter your Deepgram API key",
+    supportedFormats: [DEEPGRAM_API_FORMAT],
+  },
   // OpenAI-compatible. Public base URL: https://www.api-route.com/integrations
   "api-route": {
     label: "API Route",
@@ -150,6 +159,73 @@ const PROVIDER_PRESETS = {
     apiFormat: "openai",
     keyPlaceholder: "Enter your API Route API key",
     supportedFormats: ["openai"],
+  },
+  // OpenAI-compatible; the gateway presets these too
+  // (agentcc-gateway/internal/config/provider_presets.go). Each base URL is
+  // the gateway's preset base URL with its path prefix (pathPrefix, /v1 when
+  // unstated), which picking the preset fills in. DeepInfra serves chat
+  // completions and its model list under /v1/openai, so its host takes that
+  // prefix. Replicate is left out: its model list and inference API are not
+  // OpenAI-compatible.
+  // A custom provider could take one of these IDs before it was a preset
+  // (formerlyCustomId), so editing one does not narrow its API formats.
+  cerebras: {
+    label: "Cerebras",
+    baseUrl: "https://api.cerebras.ai/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "csk-...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  deepinfra: {
+    label: "DeepInfra",
+    baseUrl: "https://api.deepinfra.com",
+    pathPrefix: "/v1/openai",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your DeepInfra API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  huggingface: {
+    label: "Hugging Face",
+    baseUrl: "https://router.huggingface.co/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "hf_...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  anyscale: {
+    label: "Anyscale",
+    baseUrl: "https://api.endpoints.anyscale.com/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your Anyscale API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  xai: {
+    label: "xAI",
+    baseUrl: "https://api.x.ai/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "xai-...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  openrouter: {
+    label: "OpenRouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "sk-or-...",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
+  },
+  telnyx: {
+    label: "Telnyx",
+    baseUrl: "https://api.telnyx.com/v2/ai/openai",
+    pathPrefix: "/openai",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your Telnyx API key",
+    supportedFormats: ["openai"],
+    formerlyCustomId: true,
   },
   custom: {
     label: "Custom / Self-hosted",
@@ -278,6 +354,15 @@ const vertexSettingsFromUrl = (url) => {
   return { project: match?.[1] || "", location: match?.[2] || "us-central1" };
 };
 
+// The region a saved Bedrock base URL names, as the dialog builds it
+// (https://bedrock-runtime.<region>.amazonaws.com); "us-east-1" otherwise.
+const bedrockRegionFromUrl = (url) => {
+  const match = String(url || "").match(
+    /^https:\/\/bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com\/?$/,
+  );
+  return match?.[1] || "us-east-1";
+};
+
 // The API types a provider's models as free-form JSON, so an entry need not be
 // a string — and a non-string one takes the dialog down when it reaches state.
 const toModelId = (value) => {
@@ -298,6 +383,63 @@ const KEY_FETCH_FAILED =
 const STORED_KEY_UNVERIFIED =
   "Couldn't list this provider's models with the stored key. Enter a new API " +
   "key, or add model IDs manually below, to save changes.";
+
+const REENTER_KEY_FOR_DESTINATION =
+  "The provider address, API path prefix or API format changed, so the " +
+  "saved key is not reused. Re-enter the API key to save this change.";
+
+const REENTER_AWS_KEYS_FOR_DESTINATION =
+  "The provider address changed (new region or API format), so the saved " +
+  "keys are not reused. Re-enter the AWS keys to save this change.";
+
+const NEW_AWS_KEY_ID_NEEDS_SECRET =
+  "A new access key ID needs its secret access key. Enter both, or clear " +
+  "the access key ID to keep the saved keys.";
+
+const REENTER_VERTEX_KEY_FOR_DESTINATION =
+  "The provider address changed (new project or location), so the saved " +
+  "key is not reused. Paste the service-account JSON again to save this change.";
+
+const KEYLESS_MOVE_DROPS_KEY =
+  "A saved key is not kept for a new endpoint. Enter it again, or leave " +
+  "blank for an endpoint that does not require authentication.";
+
+// A base URL as the backend compares it for a move: surrounding blanks and
+// trailing slashes dropped, scheme and host lowercased, the path as typed.
+const comparableBaseUrl = (value) => {
+  const trimmed = String(value ?? "").trim();
+  const url = trimmed.replace(/\/+$/, "");
+  const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)(.*)$/i.exec(url);
+  if (!match) return url;
+  const [, scheme, authority, rest] = match;
+  const at = authority.lastIndexOf("@");
+  return (
+    scheme.toLowerCase() +
+    authority.slice(0, at + 1) +
+    authority.slice(at + 1).toLowerCase() +
+    rest
+  );
+};
+
+// The formats whose requests the gateway builds with the API path prefix:
+// openai and System One. Every other format ignores it (anthropic always uses
+// /v1), so a prefix cannot move their key.
+const appliesPathPrefix = (apiFormat) =>
+  apiFormat === "openai" || isSystemOneFormat(apiFormat);
+
+// An API path prefix as the gateway applies it: none stated is the default
+// segment; otherwise blanks and trailing slashes are dropped and a leading
+// slash added. Empty stays empty: no version segment at all.
+const normalizedPathPrefix = (value) => {
+  if (value === undefined || value === null) return DEFAULT_API_PATH_PREFIX;
+  const trimmed = String(value).trim().replace(/\/+$/, "");
+  return trimmed && !trimmed.startsWith("/") ? `/${trimmed}` : trimmed;
+};
+
+// An API path prefix as the backend compares it for a move in a format: as
+// applied for a format that applies it, and all alike for any other.
+const comparablePathPrefix = (value, apiFormat) =>
+  appliesPathPrefix(apiFormat) ? normalizedPathPrefix(value) : null;
 
 // Summary labels, in form order so the summary reads like the dialog.
 const FIELD_LABELS = {
@@ -394,6 +536,10 @@ const AddProviderDialog = ({
   // field is told apart from the dialog hydrating it.
   const byNameFetchPrefix = useRef(null);
 
+  // The base URL and API format the stored key was saved for, as the dialog
+  // opened them. Moving away from either needs the key typed again.
+  const savedDestination = useRef(null);
+
   const doFetchModels = useCallback(
     ({ providerName, url, key, format, prefix }) => {
       const seq = fetchSeqRef.current + 1;
@@ -476,8 +622,21 @@ const AddProviderDialog = ({
         ? SYSTEMONE_API_FORMAT
         : normalizeApiFormat(c.api_format ?? c.apiFormat ?? "openai");
       setApiFormat(storedFormat);
+      // The format the key was saved for, not the repaired one shown: saving
+      // a decision preset's chat format as System One moves the key too.
       const storedPrefix = getApiPathPrefix(c);
+      // The config read carries no region, so it is read from the saved
+      // base URL: a Save that changes nothing else sends no region, and the
+      // one the credentials hold is kept.
+      const storedRegion = bedrockRegionFromUrl(c.base_url ?? c.baseUrl);
+      savedDestination.current = {
+        baseUrl: c.base_url ?? c.baseUrl ?? "",
+        apiFormat: normalizeApiFormat(c.api_format ?? c.apiFormat ?? "openai"),
+        apiPathPrefix: storedPrefix,
+        awsRegion: storedRegion,
+      };
       setApiPathPrefix(storedPrefix);
+      setAwsRegion(storedRegion);
       setModels(normalizeModels(c.models));
       setModelInput("");
       const timeoutRaw = c.default_timeout ?? c.defaultTimeout;
@@ -526,6 +685,41 @@ const AddProviderDialog = ({
   const requiresDeploymentIds = apiFormat === "azure";
   const isSystemOne = isSystemOneFormat(apiFormat);
   const keyIsOptional = allowsKeylessSystemOne(name, apiFormat, baseUrl);
+  const savedFor = isEditMode ? savedDestination.current : null;
+  // Vertex's endpoint is built from the project and location on save.
+  const savedVertex = savedFor
+    ? vertexSettingsFromUrl(savedFor.baseUrl)
+    : null;
+  // The prefix field is shown, and edited, for the openai format only. For
+  // any other format a Save that keeps the format sends back the saved
+  // prefix, so it keeps the address; the default the config read shows for a
+  // provider that states none is left unstated, as it was saved.
+  const keptPathPrefix =
+    savedFor !== null &&
+    apiFormat === savedFor.apiFormat &&
+    normalizedPathPrefix(savedFor.apiPathPrefix) !== DEFAULT_API_PATH_PREFIX
+      ? savedFor.apiPathPrefix
+      : undefined;
+  const sentPathPrefix =
+    apiFormat === "openai" ? apiPathPrefix : keptPathPrefix;
+  const movesStoredKey =
+    savedFor !== null &&
+    (comparablePathPrefix(sentPathPrefix, apiFormat) !==
+      comparablePathPrefix(savedFor.apiPathPrefix, savedFor.apiFormat) ||
+      (isVertexAuth
+        ? gcpProject.trim() !== savedVertex.project ||
+          gcpLocation.trim() !== savedVertex.location
+        : comparableBaseUrl(baseUrl) !== comparableBaseUrl(savedFor.baseUrl) ||
+          apiFormat !== savedFor.apiFormat));
+
+  // A key only goes to a base URL stated here: left blank, a listing falls
+  // back to a default host, not this provider's. Only an edit that keeps a
+  // saved blank URL and types no key sends no key anywhere new.
+  const keepsSavedBlankUrl =
+    savedFor !== null &&
+    !apiKey.trim() &&
+    !baseUrl.trim() &&
+    !String(savedFor.baseUrl ?? "").trim();
 
   // Auto-fetch when an API key is entered (debounced). Edit mode included: a
   // typed key replaces the stored one, so it has to list models before Save.
@@ -578,9 +772,9 @@ const AddProviderDialog = ({
       setHasFetched(false);
       return;
     }
-    // Don't fetch if base URL is required but empty (azure, custom)
-    const preset = providerPresetFor(name);
-    if (preset && !preset.baseUrl && !baseUrl.trim()) {
+    // Never without a base URL, a preset's included: a cleared preset URL is
+    // only a placeholder, and the listing would go to a default host instead.
+    if (!baseUrl.trim()) {
       setFetchScheduled(false);
       return;
     }
@@ -626,15 +820,44 @@ const AddProviderDialog = ({
     // mistaken for a change.
     if (byNameFetchPrefix.current === null) return;
     if (byNameFetchPrefix.current === apiPathPrefix) return;
+    // The stored key is only listed at the prefix it was saved with; a new
+    // prefix is listed once a key is typed (the effect above).
+    if (
+      comparablePathPrefix(apiPathPrefix, apiFormat) !==
+      comparablePathPrefix(savedDestination.current?.apiPathPrefix, apiFormat)
+    )
+      return;
+    // Nor at a new base URL or API format, which move the key as a new prefix
+    // does, nor in a format without the prefix field (System One is never
+    // probed). A by-name fetch lists at the saved base URL and format, so it
+    // would show their models under the new ones.
+    const saved = savedDestination.current;
+    if (
+      !saved ||
+      apiFormat !== "openai" ||
+      apiFormat !== saved.apiFormat ||
+      comparableBaseUrl(baseUrl) !== comparableBaseUrl(saved.baseUrl)
+    )
+      return;
 
+    // Held from the edit, as a typed key is: a Save clicked inside the debounce
+    // would land on the button just as the refetch disables it. The returns
+    // above leave the flag alone, since it may be the key effect's hold; this
+    // effect's own hold is dropped by the cleanup, which runs before either
+    // effect does again.
+    setFetchScheduled(true);
     const timer = setTimeout(() => {
+      setFetchScheduled(false);
       doFetchModels({
         providerName: provider.name,
         format: apiFormat,
         prefix: apiPathPrefix,
       });
     }, 600);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      setFetchScheduled(false);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     apiPathPrefix,
@@ -644,6 +867,11 @@ const AddProviderDialog = ({
     isAwsAuth,
     isVertexAuth,
     requiresDeploymentIds,
+    // The key effect clears the flag whenever it runs with a blank key, so
+    // this one runs on all of its deps too, after it, and holds again while
+    // the refetch is still due.
+    baseUrl,
+    apiFormat,
   ]);
 
   const resetForm = () => {
@@ -674,6 +902,7 @@ const AddProviderDialog = ({
     setSummaryDismissed(false);
     offeredModels.current = new Set();
     storedKeyResult.current = null;
+    savedDestination.current = null;
   };
 
   const handleClose = () => {
@@ -708,7 +937,7 @@ const AddProviderDialog = ({
     setGcpProject("");
     setGcpLocation("us-central1");
     setServiceAccountJSON("");
-    setApiPathPrefix(DEFAULT_API_PATH_PREFIX);
+    setApiPathPrefix(preset?.pathPrefix ?? DEFAULT_API_PATH_PREFIX);
     // Clear models since provider changed. A System One preset brings its own
     // list, offered and selected, since nothing will fetch one.
     const builtIn = systemOneModelsFor(newName);
@@ -798,6 +1027,9 @@ const AddProviderDialog = ({
     if (!isEditMode && name === "custom") {
       const nameError = customNameError(customName.trim(), existingNames);
       if (nameError) newErrors.customName = nameError;
+    } else if (!isEditMode && existingNames.includes(name)) {
+      // Adding under an ID that exists would replace that provider and its key.
+      newErrors.name = `A provider named "${name}" already exists. Edit that provider instead`;
     }
 
     if (isVertexAuth) {
@@ -809,6 +1041,9 @@ const AddProviderDialog = ({
       }
       if (!isEditMode && !serviceAccountJSON) {
         newErrors.serviceAccountJSON = "Paste the Google service-account JSON";
+      } else if (movesStoredKey && !serviceAccountJSON) {
+        // The saved key only goes to the project and location it was for.
+        newErrors.serviceAccountJSON = REENTER_VERTEX_KEY_FOR_DESTINATION;
       } else if (serviceAccountJSON) {
         try {
           const parsed = JSON.parse(serviceAccountJSON);
@@ -834,13 +1069,32 @@ const AddProviderDialog = ({
       if (!isEditMode && !awsSecretAccessKey.trim()) {
         newErrors.awsSecretAccessKey = "AWS Secret Access Key is required";
       }
+      // The saved keys only go to the region and format they were saved for.
+      if (movesStoredKey && !awsAccessKeyId.trim()) {
+        newErrors.awsAccessKeyId = REENTER_AWS_KEYS_FOR_DESTINATION;
+      }
+      if (movesStoredKey && !awsSecretAccessKey.trim()) {
+        newErrors.awsSecretAccessKey = REENTER_AWS_KEYS_FOR_DESTINATION;
+      }
+      // A new access key ID never pairs with the saved secret. A secret or
+      // session token alone is kept beside the saved access key ID.
+      if (
+        isEditMode &&
+        awsAccessKeyId.trim() &&
+        !awsSecretAccessKey.trim() &&
+        !newErrors.awsSecretAccessKey
+      ) {
+        newErrors.awsSecretAccessKey = NEW_AWS_KEY_ID_NEEDS_SECRET;
+      }
     } else {
-      // Base URL validation — required for providers without a preset URL
+      // Base URL validation — required for providers without a preset URL,
+      // and for a preset's too whenever a key would go to it.
       const preset = providerPresetFor(name);
-      const needsBaseUrl = !preset || !preset.baseUrl;
-      if (needsBaseUrl && !baseUrl.trim()) {
+      if (!baseUrl.trim() && !preset?.baseUrl) {
         newErrors.baseUrl =
           "This provider has no preset endpoint — enter its base URL, e.g. https://your-endpoint.com";
+      } else if (!baseUrl.trim() && !keepsSavedBlankUrl) {
+        newErrors.baseUrl = `Enter the provider's base URL, e.g. ${preset.baseUrl}`;
       }
       if (baseUrl.trim() && !/^https?:\/\//i.test(baseUrl.trim())) {
         newErrors.baseUrl = `Base URL must start with http:// or https:// (got "${baseUrl.trim()}")`;
@@ -852,6 +1106,17 @@ const AddProviderDialog = ({
       // Only Generic System One with an explicit valid endpoint may be keyless.
       if (!isEditMode && !keyIsOptional && !apiKey.trim()) {
         newErrors.apiKey = "API key is required";
+      }
+
+      // The stored key only goes where it was saved for, so a valid new base
+      // URL or API format needs the key typed again.
+      if (
+        movesStoredKey &&
+        !keyIsOptional &&
+        !apiKey.trim() &&
+        !newErrors.baseUrl
+      ) {
+        newErrors.apiKey = REENTER_KEY_FOR_DESTINATION;
       }
 
       // Only a listing that came back empty counts, and only until models are
@@ -890,6 +1155,11 @@ const AddProviderDialog = ({
       apiFormat,
       apiPathPrefix,
     );
+    // update-provider replaces the saved config whole: a prefix this dialog
+    // does not edit goes back as it was saved.
+    if (apiFormat !== "openai" && keptPathPrefix !== undefined) {
+      config.api_path_prefix = keptPathPrefix;
+    }
     if (isVertexAuth) {
       config.gcp_project = gcpProject.trim();
       config.gcp_location = gcpLocation.trim();
@@ -897,14 +1167,27 @@ const AddProviderDialog = ({
     } else if (isAwsAuth) {
       if (awsAccessKeyId) config.aws_access_key_id = awsAccessKeyId;
       if (awsSecretAccessKey) config.aws_secret_access_key = awsSecretAccessKey;
-      if (awsRegion) config.aws_region = awsRegion;
       if (awsSessionToken) config.aws_session_token = awsSessionToken;
+      // An edit that keeps the region sends none, so the saved one stays:
+      // update-provider sets what is typed over the saved credentials, and
+      // keeps the saved region beside new keys.
+      if (awsRegion && (!savedFor || awsRegion !== savedFor.awsRegion)) {
+        config.aws_region = awsRegion;
+      }
     } else if (apiKey.trim()) {
       config.api_key = apiKey.trim();
+    } else if (movesStoredKey) {
+      // Reached only for an endpoint that may be keyless (validate asks for
+      // the key otherwise): an empty key clears the saved one, so it is not
+      // carried to the new endpoint.
+      config.api_key = "";
     }
     if (models.length > 0) config.models = models;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     if (maxConcurrent) config.max_concurrent = Number(maxConcurrent);
+    // An add never replaces a saved provider: the backend refuses one whose
+    // ID exists, a turned-off one this dialog is not told about included.
+    if (!isEditMode) config.create_only = true;
 
     const providerName =
       !isEditMode && name === "custom" ? customName.trim() : name;
@@ -1084,7 +1367,7 @@ const AddProviderDialog = ({
               <TextField
                 label="Service-account JSON"
                 fullWidth
-                required={!isEditMode}
+                required={!isEditMode || movesStoredKey}
                 type="password"
                 autoComplete="off"
                 value={serviceAccountJSON}
@@ -1096,7 +1379,7 @@ const AddProviderDialog = ({
                   }));
                 }}
                 placeholder={
-                  isEditMode
+                  isEditMode && !movesStoredKey
                     ? "Leave blank to keep current key"
                     : "Paste the entire JSON key"
                 }
@@ -1127,14 +1410,16 @@ const AddProviderDialog = ({
               <TextField
                 label="AWS Access Key ID"
                 fullWidth
-                required={!isEditMode}
+                required={!isEditMode || movesStoredKey}
                 value={awsAccessKeyId}
                 onChange={(e) => {
                   setAwsAccessKeyId(e.target.value);
                   setErrors((prev) => ({ ...prev, awsAccessKeyId: undefined }));
                 }}
                 placeholder={
-                  isEditMode ? "Leave blank to keep current" : "AKIA..."
+                  isEditMode && !movesStoredKey
+                    ? "Leave blank to keep current"
+                    : "AKIA..."
                 }
                 error={!!errors.awsAccessKeyId}
                 helperText={errors.awsAccessKeyId}
@@ -1143,7 +1428,7 @@ const AddProviderDialog = ({
               <TextField
                 label="AWS Secret Access Key"
                 fullWidth
-                required={!isEditMode}
+                required={!isEditMode || movesStoredKey}
                 type="password"
                 autoComplete="off"
                 value={awsSecretAccessKey}
@@ -1155,7 +1440,7 @@ const AddProviderDialog = ({
                   }));
                 }}
                 placeholder={
-                  isEditMode
+                  isEditMode && !movesStoredKey
                     ? "Leave blank to keep current"
                     : "Enter secret key"
                 }
@@ -1179,7 +1464,7 @@ const AddProviderDialog = ({
               <TextField
                 label="Base URL"
                 fullWidth
-                required={!preset.baseUrl}
+                required={!preset.baseUrl || !keepsSavedBlankUrl}
                 value={baseUrl}
                 onChange={(e) => {
                   setBaseUrl(e.target.value);
@@ -1199,7 +1484,7 @@ const AddProviderDialog = ({
               <TextField
                 label="API Key"
                 fullWidth
-                required={!isEditMode && !keyIsOptional}
+                required={(!isEditMode || movesStoredKey) && !keyIsOptional}
                 type="password"
                 value={apiKey}
                 onChange={(e) => {
@@ -1209,7 +1494,7 @@ const AddProviderDialog = ({
                   setKeyFetchError("");
                 }}
                 placeholder={
-                  isEditMode
+                  isEditMode && !movesStoredKey
                     ? "Leave blank to keep current key"
                     : preset.keyPlaceholder
                 }
@@ -1220,6 +1505,11 @@ const AddProviderDialog = ({
                   errors.apiKey ||
                   keyFetchError ||
                   (savedKeyUnverified ? STORED_KEY_UNVERIFIED : undefined) ||
+                  (movesStoredKey && !apiKey.trim()
+                    ? keyIsOptional
+                      ? KEYLESS_MOVE_DROPS_KEY
+                      : REENTER_KEY_FOR_DESTINATION
+                    : undefined) ||
                   (keyIsOptional
                     ? "Optional for a self-hosted System One endpoint that does not require authentication. Known vendors still require an API key."
                     : undefined)
@@ -1229,7 +1519,13 @@ const AddProviderDialog = ({
           )}
 
           {(() => {
-            const currentPreset = providerPresetFor(name);
+            // A saved provider whose ID a custom one could have taken keeps
+            // every format, as a custom one does: the ID alone does not say it
+            // was added from the preset.
+            const currentPreset =
+              isEditMode && providerPresetFor(name)?.formerlyCustomId
+                ? undefined
+                : providerPresetFor(name);
             // Keep a saved adapter until the user explicitly chooses the native one.
             const visibleFormats =
               currentPreset && name !== "custom"
