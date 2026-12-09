@@ -250,6 +250,16 @@ class DjangoAPIExecutor:
                 f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
+        annotation_detail = tool.name == "get_annotation_item_detail"
+        if annotation_detail and (
+            context.organization is None or context.workspace is None
+        ):
+            raise APIExecutionError("Access denied to this workspace", status_code=403)
+        read_detail = (
+            annotation_detail
+            and method == "GET"
+            and arguments.get("reserve", False) is False
+        )
         parameter_map = tool.request["parameters"]
         path = self._render_path(
             tool.request["path"], parameter_map.get("path", []), arguments
@@ -339,6 +349,9 @@ class DjangoAPIExecutor:
                 and not authentication._can_write_to_workspace(
                     context.user, request.workspace
                 )
+                and not (
+                    read_detail and self._is_queue_member_for_item(context, arguments)
+                )
             ):
                 raise workspace_write_denied(request)
         except APIException as exc:
@@ -364,9 +377,30 @@ class DjangoAPIExecutor:
         try:
             return bounded_response(result)
         except ResponseTooLargeError as exc:
-            if not tool.annotations["readOnlyHint"]:
+            if not tool.annotations["readOnlyHint"] and not read_detail:
                 return _oversized_write_receipt(tool, result, response.status_code)
             raise APIExecutionError(str(exc), status_code=413) from exc
+
+    @staticmethod
+    def _is_queue_member_for_item(context, arguments) -> bool:
+        """Allow a queue member's read to proceed to the view's item checks."""
+        from model_hub.models.annotation_queues import QueueItem
+
+        try:
+            item_id = UUID(arguments["id"])
+        except ValueError:
+            return False
+        return QueueItem.objects.filter(
+            pk=item_id,
+            organization=context.organization,
+            workspace=context.workspace,
+            queue_id=arguments["queue_id"],
+            queue__organization=context.organization,
+            queue__workspace=context.workspace,
+            queue__deleted=False,
+            queue__queue_annotators__user=context.user,
+            queue__queue_annotators__deleted=False,
+        ).exists()
 
     @staticmethod
     def _require_tenant_access(context: MCPRequestContext) -> None:
