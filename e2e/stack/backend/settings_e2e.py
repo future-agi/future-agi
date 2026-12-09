@@ -9,6 +9,21 @@ from tfc.settings.settings import *  # noqa: F403
 
 ROOT_URLCONF = "tfc.urls_e2e"
 
+# Test-image-only speedups: avoid 870k-iteration PBKDF2 hashing on synthetic E2E
+# accounts (matches tfc/settings/test.py) and optionally reuse direct Postgres
+# sockets when not routed through PgBouncer transaction pooling.
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+_e2e_conn_max_age = int(os.environ.get("E2E_PG_CONN_MAX_AGE", "0") or "0")
+if (
+    _e2e_conn_max_age > 0
+    and os.environ.get("PGBOUNCER_HOST") == "postgres"
+    and str(os.environ.get("PGBOUNCER_PORT", "")) == "5432"
+):
+    DATABASES = {
+        name: {**cfg, "CONN_MAX_AGE": _e2e_conn_max_age}
+        for name, cfg in production_settings.DATABASES.items()
+    }
+
 # This switch is intentionally unknown to production settings. The fake does not
 # qualify a real provider or add a production allowlist entry.
 if os.environ.get("E2E_SKILLS_FIXTURES") == "1":

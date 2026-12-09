@@ -95,6 +95,9 @@ ENABLE_GRPC=${ENABLE_GRPC:-true}
 # Enable/disable HTTP server (useful for running gRPC-only microservice)
 ENABLE_HTTP=${ENABLE_HTTP:-true}
 GRANIAN_THREADS=${GRANIAN_THREADS:-2}
+# Allow disabling file-watch --reload in non-prod environments (e.g., E2E) while
+# preserving live reload by default in local development.
+GRANIAN_RELOAD=${GRANIAN_RELOAD:-true}
 DB_WAIT_TIMEOUT=${DB_WAIT_TIMEOUT:-60}
 CELERY_QUEUE=${CELERY_QUEUE:-celery}
 
@@ -502,8 +505,8 @@ case "$SERVICE_TYPE" in
 
         # Start HTTP server with Granian
         if [ "$ENABLE_HTTP" = "true" ]; then
-            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ]; then
-                echo "Starting production backend with Granian..."
+            if [ "$ENV_TYPE" = "prod" ] || [ "$ENV_TYPE" = "staging" ] || [ "$GRANIAN_RELOAD" = "false" ]; then
+                echo "Starting backend with Granian (workers=$GRANIAN_WORKERS, threads=$GRANIAN_THREADS, reload=false)..."
                 granian --interface asgi tfc.asgi:application \
                     --workers $GRANIAN_WORKERS \
                     --runtime-threads $GRANIAN_THREADS \

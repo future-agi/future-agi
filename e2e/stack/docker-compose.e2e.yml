@@ -40,6 +40,13 @@ services:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-I", "-S", "/usr/local/lib/futureagi/healthcheck.py"]
+      interval: 2s
+      timeout: 10s
+      start_period: 600s
+      start_interval: 2s
+      retries: 3
     restart: "no"
     # Replace the production outbox: the ONLY application mount permitted by
     # managed-mock is this public, read-only status directory (never the worker).
@@ -97,6 +104,18 @@ services:
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
+      # E2E throughput & latency tuning (production defaults stay unchanged).
+      GRANIAN_RELOAD: "false"
+      ENABLE_GRPC: "false"
+      GRANIAN_WORKERS: "2"
+      GRANIAN_THREADS: "2"
+      CH_POOL_SIZE: "16"
+      E2E_PG_CONN_MAX_AGE: "30"
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
   worker:
     # Async code evals use the same isolated executor as the playground.
     networks: !override [default, link-public]
@@ -272,13 +291,20 @@ services:
   fi-collector:
     # Collector and consumer must run the same checked-out transport protocol.
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
+    environment:
+      FI_BATCH_MAX_AGE: "200ms"
   fi-property-catalog-consumer:
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
+  agentcc-gateway:
+    environment:
+      AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
+      AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
   peerdb-init:
     environment:
       # Root compose never passes the flag to peerdb-init, so the setup script
       # attempts the retired tracer_observation_span mirror.
       CH25_DROP_LEGACY_CDC_CHAIN: "true"
+      PEERDB_IDLE_TIMEOUT_SECONDS: "2"
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   skills-fakes:
@@ -312,6 +338,11 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
   clickhouse-native-bootstrap:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
