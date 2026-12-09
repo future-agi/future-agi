@@ -42,8 +42,11 @@ from .harness_named_suites import HarnessNamedSuite, HarnessNamedSuiteMember
 from .harness_quality_review import HarnessScenarioQualityReview, QualityReviewStatus
 from .harness_release import (
     HarnessAgentBinding,
+    HarnessCatalogueExternalEntry,
+    HarnessCatalogueInterest,
     HarnessDesignDocument,
     HarnessEnvironmentRelease,
+    HarnessReleaseLock,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
@@ -137,6 +140,8 @@ __all__ = [
     "HarnessEnvironmentCredentials",
     "HarnessImageWorldInspection",
     "HarnessAgentBinding",
+    "HarnessCatalogueExternalEntry",
+    "HarnessCatalogueInterest",
     "HarnessDesignDocument",
     "HarnessEnvironmentRelease",
     "HarnessRunManifest",

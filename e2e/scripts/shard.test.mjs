@@ -1455,6 +1455,7 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     "report",
     "skills-receipts",
     "error-feed",
+    "error-feed-db-control",
     "queue-pool",
   ]);
   // Edits and labels start no run: a run would become this workflow's newest
@@ -2035,7 +2036,29 @@ test("the Error Feed gate requires the exact selected outcome", () => {
   assert.deepEqual(gate.env, {
     NEEDED: "${{ needs.changes.outputs.error_feed_needed }}",
     ERROR_FEED: "${{ needs.error-feed.result }}",
+    RESTORED:
+      "${{ needs.changes.outputs.error_feed_needed == 'true' && fromJSON(needs.changes.outputs.db || '{}')['error-feed'].restore == true }}",
+    CONTROL: "${{ needs.error-feed-db-control.result }}",
   });
+  // Legs that restored the saved dump pass only with their database control.
+  for (const [RESTORED, CONTROL, passes] of [
+    ["true", "success", true],
+    ["false", "skipped", true],
+    ["true", "skipped", false],
+    ["true", "failure", false],
+    ["false", "failure", false],
+  ]) {
+    const { status } = spawnSync("bash", ["-ec", gate.run], {
+      env: {
+        PATH: process.env.PATH,
+        NEEDED: "true",
+        ERROR_FEED: "success",
+        RESTORED,
+        CONTROL,
+      },
+    });
+    assert.equal(status === 0, passes, `${RESTORED}/${CONTROL}`);
+  }
   for (const NEEDED of ["true", "false", ""]) {
     for (const ERROR_FEED of [
       "success",
@@ -2045,7 +2068,13 @@ test("the Error Feed gate requires the exact selected outcome", () => {
       "",
     ]) {
       const { status } = spawnSync("bash", ["-ec", gate.run], {
-        env: { PATH: process.env.PATH, NEEDED, ERROR_FEED },
+        env: {
+          PATH: process.env.PATH,
+          NEEDED,
+          ERROR_FEED,
+          RESTORED: "false",
+          CONTROL: "skipped",
+        },
       });
       assert.equal(
         status === 0,

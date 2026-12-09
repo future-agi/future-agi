@@ -5,8 +5,9 @@ from __future__ import annotations
 import inspect
 import json
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any, cast
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
@@ -17,7 +18,7 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.authentication import APIKeyAuthentication, workspace_write_denied
-from mcp_server.generated_registry import GeneratedTool
+from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
 from mcp_server.usage_helpers import is_redacted_param, redact_params
@@ -26,6 +27,8 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    restored_workspace_context,
+    restores_workspace_context,
     set_workspace_context,
     workspace_context,
 )
@@ -82,7 +85,109 @@ class APIExecutionError(RuntimeError):
     def __init__(self, message: str, *, status_code: int = 500, data: Any = None):
         super().__init__(message)
         self.status_code = status_code
+        self.public_message = message if status_code < 500 else "Tool execution failed"
         self.data = data
+
+
+def _verification_read(tool: GeneratedTool) -> str:
+    if tool.name == "amend_environment_scenarios":
+        return "list_harness_scenarios and review_environment_drafts"
+    # Prefer the most specific catalog read on the same resource or collection.
+    reads = (
+        read
+        for read in registry.list_by_groups([tool.group])
+        if read.annotations["readOnlyHint"]
+        and tool.request["path"].startswith(read.request["path"])
+    )
+    read = max(reads, key=lambda item: len(item.request["path"]), default=None)
+    if read and read.name == "list_environment_versions":
+        return f"the versions API (GET {read.request['path']})"
+    return read.name if read else "a matching read-only tool from tools/list"
+
+
+def _receipt_fields(data: dict, *keys: str) -> dict[str, Any]:
+    return {
+        key: value
+        for key in keys
+        if key in data
+        and ((value := data[key]) is None or isinstance(value, str | int | float))
+        and len(str(value)) <= 200
+    }
+
+
+def _receipt_counts(rows: Any) -> dict | None:
+    if not isinstance(rows, list) or not rows:
+        return None
+    counts: dict[str, Any] = {}
+    for row in rows:
+        outcome = row.get("outcome") if isinstance(row, dict) else None
+        if outcome not in ("applied", "queued", "refused"):
+            return None
+        group = counts.setdefault(outcome, {"count": 0, "codes": {}})
+        group["count"] += 1
+        code = row.get("code")
+        if code is not None:
+            codes = group["codes"]
+            if (
+                not isinstance(code, str)
+                or len(code) > 64
+                or (code not in codes and len(codes) >= 16)
+            ):
+                code = "other"
+            codes[code] = codes.get(code, 0) + 1
+    return counts
+
+
+def _oversized_write_receipt(tool: GeneratedTool, result: Any, status: int) -> dict:
+    data = result if isinstance(result, dict) else {}
+    ids = (k for k in data if isinstance(k, str) and len(k) <= 64 and k.endswith("_id"))
+    receipt = _receipt_fields(data, "id", "status", "state", *islice(ids, 8))
+    meta: dict[str, Any] = {"truncated": True, "http_status": status}
+    receipt["_mcp"] = meta
+    counts = _receipt_counts(data.get("receipts"))
+    if counts is not None:
+        receipt["receipt_counts"] = counts
+        if "draft" in data:
+            draft = data["draft"]
+            receipt["draft"] = (
+                _receipt_fields(draft, "id", "revision")
+                if isinstance(draft, dict)
+                else None
+            )
+            meta["target"] = "draft"
+        elif tool.name == "amend_environment_scenarios" and (
+            "applied" in counts or "queued" in counts
+        ):
+            meta["target"] = "environment"
+
+    if status == 202:
+        validation = data.get("validation")
+        if isinstance(validation, dict):
+            receipt["validation"] = _receipt_fields(validation, "state", "job_id")
+        message = "Request accepted; completion is not confirmed."
+    elif counts is not None:
+        message = "Per-change outcomes are summarized by reason code."
+    elif status == 201 and "receipts" not in data:
+        message = "Resource creation succeeded."
+    elif status == 200 and tool.name == "get_prompt_template" and receipt.get("id"):
+        message = "The prompt template was opened."
+    elif (
+        200 <= status < 300
+        and status != 207
+        and "receipts" not in data
+        and tool.name != "amend_environment_scenarios"
+    ):
+        message = "Response exceeded the MCP size limit. Use the API for full content."
+    else:
+        raise APIExecutionError(
+            "Response exceeded the MCP size limit. The write may or may not have "
+            f"applied. Check {_verification_read(tool)} before retrying; use the "
+            "API if the full resource exceeds the MCP limit.",
+            status_code=413,
+            data=receipt,
+        )
+    meta["message"] = message
+    return receipt
 
 
 @dataclass(frozen=True)
@@ -120,10 +225,18 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
-        return await sync_to_async(self.execute_sync, thread_sensitive=True)(
-            tool, arguments, context
-        )
+        # On cancellation, sync_to_async can copy the worker's context back
+        # before execute_sync leaves the view and restores its bindings.
+        with restored_workspace_context(
+            workspace=get_current_workspace(),
+            organization=get_current_organization(),
+            user=get_current_user(),
+        ):
+            return await sync_to_async(self.execute_sync, thread_sensitive=True)(
+                tool, arguments, context
+            )
 
+    @restores_workspace_context
     def execute_sync(
         self,
         tool: GeneratedTool,
@@ -195,6 +308,12 @@ class DjangoAPIExecutor:
             raise APIExecutionError(
                 f"Generated API route no longer resolves: {method} {path}"
             ) from exc
+        # Match encoded segments first, then give the view their original text.
+        # A slash in a value is data, not a separator selecting another route.
+        match.kwargs = {
+            name: unquote(value) if isinstance(value, str) else value
+            for name, value in match.kwargs.items()
+        }
         request.resolver_match = match
         request.mcp_response = True
         # The tool groups an OAuth token was granted (None for any other credential):
@@ -245,29 +364,7 @@ class DjangoAPIExecutor:
             return bounded_response(result)
         except ResponseTooLargeError as exc:
             if not tool.annotations["readOnlyHint"]:
-                # The API has already committed this write. Preserve its receipt
-                # so clients do not retry a successful mutation after a size error.
-                receipt: dict[str, Any] = {
-                    "_mcp": {
-                        "truncated": True,
-                        "message": (
-                            "The operation succeeded. Its response exceeded the MCP size limit; "
-                            "use the API to retrieve the full resource."
-                        ),
-                    }
-                }
-                if isinstance(result, dict):
-                    for key, value in result.items():
-                        if (
-                            (key == "id" or key.endswith("_id") or key == "status")
-                            and (
-                                value is None
-                                or isinstance(value, str | int | float | bool)
-                            )
-                            and len(str(value)) <= 200
-                        ):
-                            receipt[key] = value
-                return receipt
+                return _oversized_write_receipt(tool, result, response.status_code)
             raise APIExecutionError(str(exc), status_code=413) from exc
 
     @staticmethod
