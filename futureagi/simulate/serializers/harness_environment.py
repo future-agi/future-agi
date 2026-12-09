@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import get_args
 
 from drf_yasg import openapi
@@ -28,6 +29,10 @@ from simulate.constants.harness_environment import (
     BulkArchiveSkipCode,
     HistoryKindChoice,
     ScenarioRunOutcomeChoice,
+)
+from simulate.constants.remote_browser import (
+    BrowserEgressPolicy,
+    RemoteBrowserProvider,
 )
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.constants.scenario_faults import FAULT_MODES
@@ -170,8 +175,97 @@ class HarnessEnvironmentSurfaceSitesSerializer(serializers.Serializer):
     )
 
 
+class RemoteBrowserSummarySerializer(serializers.Serializer):
+    """Secret-free summary of remote cloud browser settings."""
+
+    provider = serializers.ChoiceField(
+        choices=RemoteBrowserProvider.choices,
+        required=False,
+        allow_null=True,
+    )
+    egress_policy = serializers.ChoiceField(
+        choices=BrowserEgressPolicy.choices,
+        required=False,
+        allow_null=True,
+    )
+    solve_captcha = serializers.BooleanField(required=False, allow_null=True)
+    record_session = serializers.BooleanField(required=False, allow_null=True)
+    block_heavy_media = serializers.BooleanField(required=False, allow_null=True)
+    stealth = serializers.CharField(required=False, allow_null=True)
+    verified = serializers.BooleanField(required=False, allow_null=True)
+    session_timeout_s = serializers.IntegerField(required=False, allow_null=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if isinstance(instance, Mapping):
+            return {k: v for k, v in data.items() if k in instance}
+        return data
+
+
+class UrlGymSummarySerializer(serializers.Serializer):
+    """Summary of URL-to-Gym capture and replay provenance."""
+
+    track = serializers.CharField(required=False, allow_null=True)
+    mode = serializers.CharField(required=False, allow_null=True)
+    target_url = serializers.CharField(required=False, allow_null=True)
+    capture_epoch_ms = serializers.IntegerField(required=False, allow_null=True)
+    archive_digest = serializers.CharField(required=False, allow_null=True)
+    origins_count = serializers.IntegerField(required=False, allow_null=True)
+
+
+class HarnessEnvironmentSurfaceSummarySerializer(serializers.Serializer):
+    """Typed Browser/CUA surface summary with additive passthrough for legacy keys."""
+
+    kind = serializers.CharField(required=False, allow_null=True)
+    works_by = serializers.CharField(required=False, allow_null=True)
+    live_sites = serializers.BooleanField(required=False, allow_null=True)
+    rl_blocked_reason = serializers.CharField(required=False, allow_null=True)
+    remote_browser = RemoteBrowserSummarySerializer(required=False, allow_null=True)
+    url_gym = UrlGymSummarySerializer(required=False, allow_null=True)
+    max_parallel_browsers = serializers.IntegerField(required=False, allow_null=True)
+    simulated_sites = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField(allow_null=True)),
+        required=False,
+        allow_null=True,
+    )
+    allowed_sites = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+    )
+    site_host_aliases = serializers.DictField(
+        child=serializers.CharField(),
+        required=False,
+        allow_null=True,
+    )
+    read_only_writes = serializers.BooleanField(required=False, allow_null=True)
+    local_world = serializers.BooleanField(required=False, allow_null=True)
+    viewport = serializers.DictField(
+        child=JsonValueField(allow_null=True),
+        required=False,
+        allow_null=True,
+    )
+    first_page = serializers.CharField(
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+    desktop = JsonValueField(required=False, allow_null=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if isinstance(instance, Mapping):
+            for key, value in instance.items():
+                if key not in data:
+                    data[key] = value
+        return data
+
+
 class HarnessEnvironmentSurfaceSitesResponseSerializer(serializers.Serializer):
-    surface = serializers.DictField(allow_null=True)
+    surface = HarnessEnvironmentSurfaceSummarySerializer(
+        required=False,
+        allow_null=True,
+    )
 
 
 class HarnessEnvironmentRenameSerializer(serializers.Serializer):
@@ -1170,7 +1264,7 @@ class HarnessEnvironmentWorldSerializer(serializers.Serializer):
     stores = HarnessEnvironmentStoreSerializer(many=True)
     tables = HarnessEnvironmentWorldTableSerializer(many=True)
     total_rows = serializers.IntegerField(help_text="The seeded rows across `tables`.")
-    surface = serializers.DictField(
+    surface = HarnessEnvironmentSurfaceSummarySerializer(
         required=False,
         allow_null=True,
         help_text="Browser/desktop surface configuration when present.",

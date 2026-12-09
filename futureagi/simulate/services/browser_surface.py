@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import zoneinfo
 from collections.abc import Mapping
+from functools import lru_cache
 from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
@@ -32,6 +34,15 @@ class RemoteBrowserSummaryOutput(TypedDict):
     stealth: str
     verified: bool
     session_timeout_s: int
+
+
+class UrlGymSummaryOutput(TypedDict):
+    track: str | None
+    mode: str | None
+    target_url: str | None
+    capture_epoch_ms: int | None
+    archive_digest: str | None
+    origins_count: int | None
 
 
 class CuaCertificationCheckOutput(TypedDict):
@@ -96,6 +107,29 @@ _REMOTE_PROXY_MODES = frozenset({"none", "provider_residential", "byo"})
 _REMOTE_STEALTH_CHOICES = frozenset({"off", "basic", "advanced"})
 _ALIAS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ISO_COUNTRY_RE = re.compile(r"^[A-Za-z]{2}$")
+RESERVED_PLATFORM_SECRET_ALIASES = frozenset(
+    {
+        "FI_POLICY_API_KEY",
+        "ALK_SIMULATOR_API_KEY",
+        "AGENTCC_API_KEY",
+        "AGENTCC_GEMINI_KEY",
+        "ALK_CLAUDE_GATEWAY_API_KEY",
+        "FUTURE_AGI_OBSERVABILITY_API_KEY",
+        "OTEL_EXPORTER_OTLP_HEADERS",
+        "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+        "FI_SIMULATION_INGEST_API_KEY",
+        "FI_SIMULATION_INGEST_SECRET_KEY",
+    }
+)
+_RESERVED_ALIAS_TLDS = frozenset(
+    {"test", "local", "invalid", "internal", "example", "localhost"}
+)
+_DETERMINISM_ALLOWED_KEYS = frozenset(
+    {"capture_epoch_ms", "seed", "timezone", "locale", "freeze_clock"}
+)
+_BCP47_LOCALE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$", re.ASCII)
 
 DEFAULT_VIEWPORT = {"width": 1280, "height": 800}
 MIN_VIEWPORT_W, MAX_VIEWPORT_W = 320, 3840
@@ -106,6 +140,14 @@ MAX_SIMULATED_PAGES = 500
 MAX_RESET_SECONDS = 300.0
 MAX_WRITE_PATTERNS = 64
 MAX_WRITE_PATTERN_LENGTH = 512
+MAX_SITE_HOST_ALIASES = 64
+MAX_CAPTURE_EPOCH_MS = 8_640_000_000_000_000
+MAX_DETERMINISM_SEED = 0xFFFFFFFF
+
+
+@lru_cache(maxsize=1)
+def _valid_iana_timezones() -> frozenset[str]:
+    return frozenset(zoneinfo.available_timezones()) | {"UTC"}
 
 
 class SurfaceValidationError(ValueError):
@@ -180,6 +222,7 @@ def _validate_start_url(
     *,
     simulated_hosts: set[str],
     allowed_sites: list[str],
+    aliased_hosts: set[str] | None = None,
 ) -> str | None:
     """Validate ``browser_first_page`` start URL; return error message or ``None`` if valid."""
     if not isinstance(raw_url, str):
@@ -206,7 +249,8 @@ def _validate_start_url(
     hostname = (parsed.hostname or "").lower().rstrip(".")
     if not hostname:
         return "must be a valid http:// or https:// URL"
-    if hostname not in simulated_hosts:
+    resolved_aliased_hosts = aliased_hosts or set()
+    if hostname not in simulated_hosts and hostname not in resolved_aliased_hosts:
         from simulate.services.browser_sites import _one_form
 
         normalized_host = _one_form(hostname)
@@ -355,6 +399,11 @@ def _validate_remote_browser(raw: Any, errors: dict[str, str]) -> None:
                 "credential_alias must be a valid environment-variable identifier"
             )
             return
+        elif alias.upper() in RESERVED_PLATFORM_SECRET_ALIASES:
+            errors["remote_browser"] = (
+                f"credential_alias {alias!r} is reserved for platform-internal secrets"
+            )
+            return
     raw_project = raw.get("project_id")
     if raw_project is not None:
         if not isinstance(raw_project, str) or not raw_project.strip():
@@ -450,6 +499,12 @@ def _validate_remote_browser(raw: Any, errors: dict[str, str]) -> None:
                     "proxy.mode is 'byo'"
                 )
                 return
+            if raw_url_alias.strip().upper() in RESERVED_PLATFORM_SECRET_ALIASES:
+                errors["remote_browser"] = (
+                    f"proxy.url_alias {raw_url_alias.strip()!r} is reserved for "
+                    "platform-internal secrets"
+                )
+                return
         elif raw_url_alias is not None:
             errors["remote_browser"] = (
                 "proxy.url_alias is only allowed when proxy.mode is 'byo'"
@@ -487,6 +542,124 @@ def _validate_allowed_write_patterns(raw: Any, errors: dict[str, str]) -> None:
             return
 
 
+def _validate_site_host_aliases(
+    raw: Any,
+    *,
+    simulated_site_hosts: set[str],
+    errors: dict[str, str],
+) -> set[str]:
+    """Validate ``site_host_aliases`` (hostname -> declared simulated_sites host).
+
+    Returns the normalized valid alias keys on success, or an empty set when invalid.
+    """
+    if not isinstance(raw, Mapping):
+        errors["site_host_aliases"] = (
+            "must be an object mapping hostname -> simulated site host"
+        )
+        return set()
+    if len(raw) > MAX_SITE_HOST_ALIASES:
+        errors["site_host_aliases"] = (
+            f"must contain at most {MAX_SITE_HOST_ALIASES} entries"
+        )
+        return set()
+    valid_keys: set[str] = set()
+    for raw_key, raw_target in raw.items():
+        if not isinstance(raw_key, str) or not isinstance(raw_target, str):
+            errors["site_host_aliases"] = "keys and targets must be strings"
+            return set()
+        key = raw_key.strip().lower()
+        if key.endswith(".") and not key.endswith(".."):
+            key = key[:-1]
+        if (
+            not key
+            or len(key) > 253
+            or key.startswith("*.")
+            or any(ch.isspace() or ord(ch) < 0x20 for ch in key)
+            or is_ip_literal(key)
+            or key == "localhost"
+            or key.endswith(".localhost")
+            or key == "metadata"
+            or key.startswith("metadata.")
+        ):
+            errors["site_host_aliases"] = f"invalid alias hostname {raw_key!r}"
+            return set()
+        tld = key.rsplit(".", 1)[-1]
+        if tld in _RESERVED_ALIAS_TLDS or not _is_exact_host(key):
+            errors["site_host_aliases"] = f"invalid alias hostname {raw_key!r}"
+            return set()
+        target = raw_target.strip().lower()
+        if target.endswith(".") and not target.endswith(".."):
+            target = target[:-1]
+        if not target or target not in simulated_site_hosts:
+            errors["site_host_aliases"] = (
+                f"alias target {raw_target!r} for {key!r} must be a declared "
+                "simulated_sites host"
+            )
+            return set()
+        valid_keys.add(key)
+    return valid_keys
+
+
+def _validate_browser_determinism(raw: Any, errors: dict[str, str]) -> None:
+    """Validate ``browser_determinism`` closed-schema determinism configuration."""
+    if not isinstance(raw, Mapping):
+        errors["browser_determinism"] = "must be an object"
+        return
+    unknown = sorted(str(k) for k in raw if k not in _DETERMINISM_ALLOWED_KEYS)
+    if unknown:
+        errors["browser_determinism"] = f"contains unknown keys: {', '.join(unknown)}"
+        return
+    if "capture_epoch_ms" not in raw:
+        errors["browser_determinism"] = "capture_epoch_ms is required"
+        return
+    epoch_ms = raw["capture_epoch_ms"]
+    if (
+        isinstance(epoch_ms, bool)
+        or not isinstance(epoch_ms, int)
+        or not (0 <= epoch_ms <= MAX_CAPTURE_EPOCH_MS)
+    ):
+        errors["browser_determinism"] = (
+            f"capture_epoch_ms must be an integer between 0 and {MAX_CAPTURE_EPOCH_MS}"
+        )
+        return
+    if "seed" not in raw:
+        errors["browser_determinism"] = "seed is required"
+        return
+    seed = raw["seed"]
+    if (
+        isinstance(seed, bool)
+        or not isinstance(seed, int)
+        or not (0 <= seed <= MAX_DETERMINISM_SEED)
+    ):
+        errors["browser_determinism"] = (
+            f"seed must be an integer between 0 and {MAX_DETERMINISM_SEED}"
+        )
+        return
+    if "timezone" in raw and raw["timezone"] is not None:
+        tz = raw["timezone"]
+        if (
+            not isinstance(tz, str)
+            or not tz
+            or tz != tz.strip()
+            or tz not in _valid_iana_timezones()
+        ):
+            errors["browser_determinism"] = (
+                f"timezone {tz!r} is not a valid IANA timezone"
+            )
+            return
+    if "locale" in raw and raw["locale"] is not None:
+        locale = raw["locale"]
+        if not isinstance(locale, str) or _BCP47_LOCALE_RE.fullmatch(locale) is None:
+            errors["browser_determinism"] = (
+                f"locale {locale!r} must be a valid BCP-47 locale tag"
+            )
+            return
+    if "freeze_clock" in raw and raw["freeze_clock"] is not None:
+        if not isinstance(raw["freeze_clock"], bool):
+            errors["browser_determinism"] = "freeze_clock must be a boolean"
+            return
+
+
 def validate_surface_metadata(
     metadata: Mapping[str, Any] | None,
     *,
@@ -498,11 +671,13 @@ def validate_surface_metadata(
     - ``browser_host_overrides``: exact public hostname -> loopback host:port only (SSRF-proof)
     - ``browser_local_world`` / ``browser_read_only_writes``: strict booleans
     - ``browser_allowed_sites``: validated strictly through ``browser_sites._in_one_form``
-    - ``browser_first_page``: http/https public URL (or declared simulated host), no userinfo,
-      default port only, and host must match allowed sites when configured
+    - ``browser_first_page``: http/https public URL (or declared simulated/aliased host),
+      no userinfo, default port only, and host must match allowed sites when configured
     - ``browser_viewport`` / ``desktop_environment``: bounded integer dimensions (rejects booleans)
     - ``surface_works_by``: ``"page"`` or ``"screen"``
     - ``simulated_sites``: validated host, name, seed, pages, and reset_seconds
+    - ``site_host_aliases``: bounded mapping of public hostnames -> declared simulated_sites host
+    - ``browser_determinism``: bounded epoch, seed, optional IANA timezone, BCP-47 locale, freeze_clock
     """
     if not isinstance(metadata, Mapping):
         return
@@ -525,6 +700,7 @@ def validate_surface_metadata(
             normalized_allowed_sites = sites
 
     simulated_hosts: set[str] = set()
+    declared_simulated_site_hosts: set[str] = set()
     if (
         "browser_host_overrides" in metadata
         and metadata["browser_host_overrides"] is not None
@@ -566,7 +742,7 @@ def validate_surface_metadata(
                         f"item {idx} must be an object with a valid host"
                     )
                     break
-                host = str(item.get("host") or "").strip().lower()
+                host = str(item.get("host") or "").strip().lower().rstrip(".")
                 if not _is_exact_host(host):
                     errors["simulated_sites"] = (
                         f"item {idx} has invalid host {item.get('host')!r}"
@@ -609,12 +785,28 @@ def validate_surface_metadata(
                         )
                         break
                 simulated_hosts.add(host)
+                declared_simulated_site_hosts.add(host)
+
+    aliased_hosts: set[str] = set()
+    if "site_host_aliases" in metadata and metadata["site_host_aliases"] is not None:
+        aliased_hosts = _validate_site_host_aliases(
+            metadata["site_host_aliases"],
+            simulated_site_hosts=declared_simulated_site_hosts,
+            errors=errors,
+        )
+
+    if (
+        "browser_determinism" in metadata
+        and metadata["browser_determinism"] is not None
+    ):
+        _validate_browser_determinism(metadata["browser_determinism"], errors)
 
     if "browser_first_page" in metadata and metadata["browser_first_page"]:
         url_error = _validate_start_url(
             metadata["browser_first_page"],
             simulated_hosts=simulated_hosts,
             allowed_sites=normalized_allowed_sites,
+            aliased_hosts=aliased_hosts,
         )
         if url_error is not None:
             errors["browser_first_page"] = url_error
@@ -878,9 +1070,13 @@ def has_live_sites(
 ) -> bool:
     """Return True when the environment targets any live (non-simulated) site.
 
-    True if ``browser_allowed_sites`` contains any host not covered by ``simulated_sites``
-    (or ``browser_host_overrides`` / contract simulated sites), or if the authored contract
-    declares any surface site with ``mode == "live"``.
+    True if ``remote_browser`` is configured, if ``browser_allowed_sites`` contains any
+    host not covered by ``simulated_sites`` (or ``browser_host_overrides`` / contract
+    simulated sites), or if the authored contract declares any surface site with
+    ``mode == "live"``.
+
+    Replay aliases (``site_host_aliases``) targeting simulated sites terminate inside the
+    local proxy and are never treated as live sites.
     """
     if is_payload:
         meta = effective_surface_metadata(metadata_or_payload)
@@ -1046,6 +1242,45 @@ def _remote_browser_summary(
             min_value=1,
             max_value=HARD_SESSION_CEILING_S,
         ),
+    }
+
+
+def _url_gym_summary(meta: Mapping[str, Any]) -> UrlGymSummaryOutput | None:
+    """Project safe, typed URL-to-Gym provenance summary when present."""
+    raw_ug = meta.get("url_gym")
+    if not isinstance(raw_ug, Mapping) or not raw_ug:
+        return None
+    raw_epoch = raw_ug.get("capture_epoch_ms")
+    capture_epoch_ms: int | None = None
+    if raw_epoch is not None and not isinstance(raw_epoch, bool):
+        parsed_epoch = _safe_int(
+            raw_epoch, -1, min_value=0, max_value=MAX_CAPTURE_EPOCH_MS
+        )
+        if parsed_epoch >= 0:
+            capture_epoch_ms = parsed_epoch
+
+    origins_count: int | None = None
+    raw_origins_count = raw_ug.get("origins_count")
+    if raw_origins_count is not None and not isinstance(raw_origins_count, bool):
+        parsed_count = _safe_int(raw_origins_count, -1, min_value=0)
+        if parsed_count >= 0:
+            origins_count = parsed_count
+    else:
+        raw_origins = raw_ug.get("origins")
+        if isinstance(raw_origins, list):
+            origins_count = len(raw_origins)
+        elif raw_origins is not None and not isinstance(raw_origins, bool):
+            parsed_count = _safe_int(raw_origins, -1, min_value=0)
+            if parsed_count >= 0:
+                origins_count = parsed_count
+
+    return {
+        "track": _non_empty_text(raw_ug.get("track")),
+        "mode": _non_empty_text(raw_ug.get("mode")),
+        "target_url": _non_empty_text(raw_ug.get("target_url")),
+        "capture_epoch_ms": capture_epoch_ms,
+        "archive_digest": _non_empty_text(raw_ug.get("archive_digest")),
+        "origins_count": origins_count,
     }
 
 
@@ -1227,6 +1462,20 @@ def surface_summary_from_metadata(
         rl_blocked_reason = "cua_certification_failed"
 
     remote_browser_summary = _remote_browser_summary(meta)
+    url_gym_summary = _url_gym_summary(meta)
+    raw_aliases = meta.get("site_host_aliases")
+    site_host_aliases: dict[str, str] = {}
+    if isinstance(raw_aliases, Mapping):
+        for raw_key, raw_target in raw_aliases.items():
+            if (
+                isinstance(raw_key, str)
+                and isinstance(raw_target, str)
+                and raw_key.strip()
+                and raw_target.strip()
+            ):
+                site_host_aliases[raw_key.strip().lower().rstrip(".")] = (
+                    raw_target.strip().lower().rstrip(".")
+                )
 
     return {
         "kind": kind,
@@ -1237,9 +1486,11 @@ def surface_summary_from_metadata(
         "read_only_writes": bool(meta.get("browser_read_only_writes", False)),
         "allowed_sites": allowed_sites,
         "simulated_sites": simulated_sites,
+        "site_host_aliases": site_host_aliases,
         "live_sites": live_sites,
         "rl_blocked_reason": rl_blocked_reason,
         "remote_browser": remote_browser_summary,
+        "url_gym": url_gym_summary,
         "action_limit": _safe_int(
             meta.get("action_limit"), 30, min_value=1, max_value=MAX_ACTION_LIMIT
         ),
