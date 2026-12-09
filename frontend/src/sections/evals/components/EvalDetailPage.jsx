@@ -1231,6 +1231,7 @@ const EvalDetailPage = () => {
             <>
               <IconButton
                 size="small"
+                aria-label="More actions"
                 onClick={(e) => setMenuAnchor(e.currentTarget)}
               >
                 <Iconify icon="solar:menu-dots-bold" width={20} />
