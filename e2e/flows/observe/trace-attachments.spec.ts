@@ -1164,27 +1164,104 @@ function spanAt(traceId: string, spanId: string, name: string, base: number, fro
     ...(parentSpanId ? { parentSpanId } : {}), attributes };
 }
 
-/** A non-asserting upload(): per-item failures are collected as status codes only. Never a response
- * body, header or the write capability (the init response carries it). `initOnly` skips PUT and complete. */
+// Upload admission (futureagi/tracer/services/attachments). Every refusal is 429 {"code":"throttled"} with
+// Retry-After: 1 (tracer/views/attachments.py error_response), from one of two checks on init:
+// - uploads.py initialize -> capacity_db.count_attempt: per one-minute window, 30 attempts per global shard,
+//   240 per organization, 120 per project (capacity.py *_ATTEMPTS_PER_MINUTE); refused attempts count too,
+//   and validation of each upload also counts one (validation.py).
+// - uploads.py initialize -> capacity_db.reserve_locked: 4 transfer slots per global shard (16 shards, shared
+//   by the whole deployment; the shard is drawn from the server-made upload id), 32 per organization and 16
+//   per project (capacity.py UPLOAD_SHARD_CAP / ORGANIZATION_CAP / PROJECT_CAP), each held 30 min + 15 s
+//   after admission even once ready (DEPLOY.md). A refused init rolls back, so a retry draws a new shard.
+// Nothing is per user, and none of it is configured by the e2e stack. So: short waits first (a new shard
+// draw), then waits that outlast a whole attempt window.
+type FilmResponse = Awaited<ReturnType<APIRequestContext['post']>>;
+type FilmThrottle = { waitedMs: number; retries: number };
+const FILM_THROTTLE_WAITS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 61_000] as const;
+// All throttle waits of one film attempt together: seeding (normally ~2 min) stays under 8 minutes.
+const FILM_THROTTLE_BUDGET_MS = 240_000;
+// Between two uploads of one batch, so the film's own attempts never bunch up.
+const FILM_UPLOAD_PACE_MS = 400;
+// bootstrap.py CAPABILITY_SECONDS = 300: PUT and complete retries stop well inside the write capability.
+const FILM_CAPABILITY_MS = 240_000;
+
+const filmSleep = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
+/** Retry-After in whole seconds when it is a plain small number, else null. */
+function filmRetryAfter(res: FilmResponse): number | null {
+  const raw = res.headers()['retry-after'] ?? '';
+  return /^\d{1,4}$/.test(raw) ? Number(raw) : null;
+}
+/** A throttle refusal: HTTP 429, or an error body whose F01 code is throttled. The body is read only on
+ * an error status (a successful init body carries the write capability) and is never kept. */
+async function filmThrottled(res: FilmResponse): Promise<boolean> {
+  if (res.status() === 429) return true;
+  if (res.status() < 400) return false;
+  const body = await res.json().catch(() => null) as { code?: unknown } | null;
+  return body?.code === 'throttled';
+}
+/** Sends, and on a throttle refusal waits (Retry-After or the schedule, whichever is longer) and sends
+ * again, within the shared budget and before `until`. Returns the last response. */
+async function filmSend(throttle: FilmThrottle, send: () => Promise<FilmResponse>,
+  until = Number.POSITIVE_INFINITY): Promise<FilmResponse> {
+  for (let attempt = 0; ; attempt += 1) {
+    const res = await send();
+    if (attempt >= FILM_THROTTLE_WAITS_MS.length || !(await filmThrottled(res))) return res;
+    const wait = Math.max(FILM_THROTTLE_WAITS_MS[attempt], Math.min(filmRetryAfter(res) ?? 0, 120) * 1000);
+    if (throttle.waitedMs + wait > FILM_THROTTLE_BUDGET_MS || Date.now() + wait > until) return res;
+    throttle.waitedMs += wait;
+    throttle.retries += 1;
+    await filmSleep(wait);
+  }
+}
+/** "init 429 retry-after 1 after 3 retries": the call, its status, the server's hint and our retries. */
+function filmRefusal(call: string, res: FilmResponse, retries: number): string {
+  const hint = filmRetryAfter(res);
+  return `${call} ${res.status()}${hint === null ? '' : ` retry-after ${hint}`}${retries ? ` after ${retries} retries` : ''}`;
+}
+
+/** carriers() for film items, which keep no seed facts: the same four OTLP attributes. */
+function filmCarriers(session: FilmUpload['session'], items: FilmSeeded[]): OtlpKeyValue[] {
+  return [
+    { key: 'fi.attachment.schema_version', value: { intValue: '1' } },
+    str('fi.attachment.refs', JSON.stringify(items.map(item => ({
+      attachment_id: item.attachmentId, occurrence_id: item.occurrenceId, direction: item.direction,
+      modality: item.modality, mime_type: item.mime, purpose: item.purpose, ...(item.placement ?? {}),
+    })))),
+    str('fi.attachment.capture_session_id', session.capture_session_id),
+    str('fi.attachment.correlation_nonce', session.correlation_nonce),
+  ];
+}
+
+/** A non-asserting upload(): per-item failures are collected as call, status and retry counts only. Never
+ * a response body, header value other than Retry-After, or the write capability (the init response
+ * carries it). `initOnly` skips PUT and complete. Throttle refusals are retried through filmSend. */
 async function tryUpload(api: APIRequestContext, actor: TestActor, projectName: string, projectId: string,
-  traceHex: string, items: FilmItem[]): Promise<FilmUpload> {
+  traceHex: string, items: FilmItem[], throttle: FilmThrottle): Promise<FilmUpload> {
   const keys = { 'X-Api-Key': actor.apiKey, 'X-Secret-Key': actor.secretKey };
   const session = { capture_session_id: randomUUID(), correlation_nonce: randomUUID() };
-  const boot = await api.post(F01.session, {
-    headers: { ...keys, 'Idempotency-Key': randomUUID() },
+  const bootKey = randomUUID();
+  let retries = throttle.retries;
+  const boot = await filmSend(throttle, () => api.post(F01.session, {
+    headers: { ...keys, 'Idempotency-Key': bootKey },
     data: { schema_versions: [1], project_name: projectName, project_type: 'observe', ...session },
-  });
-  if (boot.status() !== 200) throw new Error(`boot ${boot.status()}`);
+  }));
+  if (boot.status() !== 200) throw new Error(filmRefusal('boot', boot, throttle.retries - retries));
   const booted = await boot.json() as { scope?: { project_id?: string }; policy?: { version?: string; enabled?: boolean } };
   const version = booted.policy?.version;
   if (booted.scope?.project_id !== projectId || booted.policy?.enabled !== true || typeof version !== 'string')
     throw new Error('boot scope or policy');
   const seeded: FilmSeeded[] = [], failed: string[] = [];
-  for (const item of items) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (i > 0) await filmSleep(FILM_UPLOAD_PACE_MS);
     const ids = { attachment_id: randomUUID(), occurrence_id: randomUUID() };
     try {
-      const init = await api.post(F01.uploads(projectId), {
-        headers: { ...keys, 'Idempotency-Key': randomUUID() },
+      // One key per call, kept across its retries: a refused init created nothing, and a replay of one
+      // that did is answered from the same upload.
+      const initKey = randomUUID();
+      retries = throttle.retries;
+      const init = await filmSend(throttle, () => api.post(F01.uploads(projectId), {
+        headers: { ...keys, 'Idempotency-Key': initKey },
         data: {
           schema_version: 1, ...ids,
           association: { ...session, parent: { trace_id: traceHex, span_id: item.parentSpanId } },
@@ -1194,20 +1271,24 @@ async function tryUpload(api: APIRequestContext, actor: TestActor, projectName: 
           ...(item.placement ? { message_index: item.placement.message_index, part_index: item.placement.part_index } : {}),
           ...(item.recording ?? {}),
         },
-      });
-      if (init.status() !== 201) throw new Error(`init ${init.status()}`);
+      }));
+      if (init.status() !== 201) throw new Error(filmRefusal('init', init, throttle.retries - retries));
+      const until = Date.now() + FILM_CAPABILITY_MS;
       const created = await init.json() as { upload_id: string; write_capability: string };
       if (!item.initOnly) {
         const bearer = { Authorization: `Bearer ${created.write_capability}` };
-        const put = await api.put(F01.content(projectId, created.upload_id), {
+        retries = throttle.retries;
+        const put = await filmSend(throttle, () => api.put(F01.content(projectId, created.upload_id), {
           headers: { ...bearer, 'Content-Type': 'application/octet-stream' }, data: item.bytes,
-        });
-        if (put.status() !== 200) throw new Error(`put ${put.status()}`);
-        const done = await api.post(F01.complete(projectId, created.upload_id), {
-          headers: { ...bearer, 'Idempotency-Key': randomUUID() },
+        }), until);
+        if (put.status() !== 200) throw new Error(filmRefusal('put', put, throttle.retries - retries));
+        const doneKey = randomUUID();
+        retries = throttle.retries;
+        const done = await filmSend(throttle, () => api.post(F01.complete(projectId, created.upload_id), {
+          headers: { ...bearer, 'Idempotency-Key': doneKey },
           data: { policy_version: version, deletion_generation: DELETION_GENERATION },
-        });
-        if (done.status() !== 202) throw new Error(`complete ${done.status()}`);
+        }), until);
+        if (done.status() !== 202) throw new Error(filmRefusal('complete', done, throttle.retries - retries));
       }
       seeded.push({ ...item, attachmentId: ids.attachment_id, occurrenceId: ids.occurrence_id });
     } catch (e) {
@@ -1219,14 +1300,15 @@ async function tryUpload(api: APIRequestContext, actor: TestActor, projectName: 
 
 test('FILM: trace media attachments walkthrough', async ({ page, actor, probe }, testInfo) => {
   const filmStartMs = Date.now();
-  // Core seed 90 s + core ready 120 s + optional uploads 60 s + optional ready 90 s + voice projection
-  // 2 x 60 s + peaks 60 s + 12 scenes at up to 90 s each + holds: inside 30 minutes.
-  test.setTimeout(1_800_000);
+  // Core seed 90 s + core ready 120 s + optional uploads 60 s + throttle waits up to 240 s + optional
+  // ready 90 s + voice projection 2 x 60 s + peaks 60 s + 12 scenes at up to 90 s each + holds: inside 34 minutes.
+  test.setTimeout(2_040_000);
   page.setDefaultTimeout(30_000);
   await page.addInitScript(filmCursorInit);
   await page.addInitScript(filmCaptionInit);
 
   const results: FilmResult[] = [];
+  const throttle: FilmThrottle = { waitedMs: 0, retries: 0 };
   const chapters: { firstAppFrameSec: number | null } = { firstAppFrameSec: null };
   const sinceStart = () => Math.round((Date.now() - filmStartMs) / 100) / 10;
   const markFirstFrame = () => { if (chapters.firstAppFrameSec === null) chapters.firstAppFrameSec = sinceStart(); };
@@ -1238,34 +1320,164 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
   // arguments could land in the failure trace. Short values are dropped (includes('') is always true).
   const filmLiterals = [actor.apiKey, actor.secretKey, actor.tokens.access, actor.tokens.refresh, actor.email, actor.password]
     .filter((v): v is string => typeof v === 'string' && v.length >= 8);
+  // What counts is what a viewer can see. Every dashboard page also mounts text no one can see, e.g. the
+  // closed gateway side panel (frontend/src/layouts/dashboard/index.jsx mounts NavGatewayPanel always;
+  // closed, NavGatewayPanel.jsx keeps its 200 px item column at opacity 0 inside a 0 px overflow:hidden
+  // box, and its items include an "API Keys" label). A box-in-viewport test counted that label.
+  const readVisibleText = () => page.evaluate(() => {
+    // Everything used here is defined here: this function runs in the page, not in Node.
+    const band = document.getElementById('__film_caption');
+    const bandBox = band && getComputedStyle(band).display !== 'none' ? band.getBoundingClientRect() : null;
+    const underBand = (x: number, y: number) => bandBox !== null
+      && x >= bandBox.left && x <= bandBox.right && y >= bandBox.top && y <= bandBox.bottom;
+    const styles = new Map<Element, CSSStyleDeclaration>();
+    const css = (el: Element): CSSStyleDeclaration => {
+      let s = styles.get(el);
+      if (!s) { s = getComputedStyle(el); styles.set(el, s); }
+      return s;
+    };
+    const alphas = new Map<Element, number>();
+    // Effective opacity: the product of the element's and all its ancestors' opacity.
+    const alpha = (el: Element | null): number => {
+      if (!el) return 1;
+      const known = alphas.get(el);
+      if (known !== undefined) return known;
+      const own = Number(css(el).opacity);
+      const value = (Number.isFinite(own) ? own : 1) * alpha(el.parentElement);
+      alphas.set(el, value);
+      return value;
+    };
+    const covers = new Map<Element, boolean>();
+    // A layer hides what is under it only with a near-solid background colour. A translucent backdrop,
+    // a gradient or an unparsed colour format hides nothing, so text behind it still counts.
+    const opaque = (el: Element): boolean => {
+      const known = covers.get(el);
+      if (known !== undefined) return known;
+      const m = /^rgba?\(([^)]*)\)$/.exec(css(el).backgroundColor.trim());
+      const parts = m ? m[1].split(/[\s,/]+/).filter(Boolean) : [];
+      const a = parts.length === 3 ? 1
+        : parts.length === 4 ? (parts[3].endsWith('%') ? parseFloat(parts[3]) / 100 : Number(parts[3])) : 0;
+      const value = Number.isFinite(a) && a * alpha(el) >= 0.9;
+      covers.set(el, value);
+      return value;
+    };
+    type Box = { left: number; top: number; right: number; bottom: number };
+    const meet = (a: Box, b: Box): Box => ({ left: Math.max(a.left, b.left), top: Math.max(a.top, b.top),
+      right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
+    const empty = (b: Box) => b.right - b.left < 1 || b.bottom - b.top < 1;
+    const same = (a: Box, b: Box) => a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
+    const view: Box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    // Boxes that never clip: overflow does not apply to them (an inline box has no client box).
+    const NO_CLIP_DISPLAY = /^(inline|contents|table-(row|column|header|footer)(-group)?)$/;
+    const clips = new Map<Element, Box>();
+    // The viewport cut down by the padding box of every box that clips this element's text: the element
+    // itself and its ancestors, on each axis whose overflow is not visible. An absolutely positioned box
+    // escapes static ancestors up to its containing block, a fixed one all of them. Body and root are
+    // skipped: their overflow goes to the viewport, which is already the start. Transforms and containment
+    // (which also trap positioned boxes) are not modelled, so a clip can come out too loose (then sampling
+    // falls back to the old, sparser spread over the whole line) or too tight (the caller also samples the
+    // unclipped box, so that costs sample density only).
+    const clipOf = (el: Element): Box => {
+      const known = clips.get(el);
+      if (known) return known;
+      let box = view;
+      let mode = '';
+      for (let a: Element | null = el; a; a = a.parentElement) {
+        if (a === document.body || a === document.documentElement) break;
+        const s = css(a);
+        if (a !== el && mode === 'fixed') break;
+        if (a !== el && mode === 'absolute' && s.position === 'static') continue;
+        if (!NO_CLIP_DISPLAY.test(s.display) && (s.overflowX !== 'visible' || s.overflowY !== 'visible')) {
+          const r = a.getBoundingClientRect();
+          const left = r.left + a.clientLeft, top = r.top + a.clientTop;
+          const cutX = s.overflowX !== 'visible', cutY = s.overflowY !== 'visible';
+          box = meet(box, {
+            left: cutX ? left : -Infinity, right: cutX ? left + a.clientWidth : Infinity,
+            top: cutY ? top : -Infinity, bottom: cutY ? top + a.clientHeight : Infinity,
+          });
+        }
+        mode = s.position;
+      }
+      clips.set(el, box);
+      return box;
+    };
+    const SAMPLES: [number, number][] = [[0.5, 0.5], [0.15, 0.5], [0.85, 0.5], [0.5, 0.2], [0.5, 0.8]];
+    // Seen when, at some sample point inside one of its boxes and outside the caption band, walking the hit
+    // stack down from the top reaches the element (or a descendant) before any opaque layer. Each line box
+    // is first cut to the viewport and to the clipping boxes above (clipOf), and empty results are dropped;
+    // every remaining box is sampled (no cap on the raw list, so lines further down are never skipped).
+    // A line box from getClientRects() is the whole line even where a clip shows only its start, so the
+    // clipped box gets a leading-edge point, and the unclipped (viewport-only) box is sampled after it in
+    // case the clip model was too tight. The hit stack itself leaves out what clipping hides, so extra
+    // points cannot add a false hit. elementsFromPoint skips pointer-events:none layers: for the caption
+    // band the band box above stands in, and text that is itself pointer-events:none cannot be hit at all,
+    // so it counts wherever a sample point is outside the band.
+    const seen = (el: Element, boxes: ArrayLike<DOMRect>) => {
+      const style = css(el);
+      if (style.visibility !== 'visible' || alpha(el) < 0.05) return false;
+      const passThrough = style.pointerEvents === 'none';
+      const clip = clipOf(el);
+      const clipped: Box[] = [], unclipped: Box[] = [];
+      for (const r of Array.from(boxes)) {
+        const inView = meet(r, view);
+        if (empty(inView)) continue;
+        const inClip = meet(inView, clip);
+        if (!empty(inClip)) clipped.push(inClip);
+        if (empty(inClip) || !same(inClip, inView)) unclipped.push(inView);
+      }
+      for (const b of [...clipped, ...unclipped]) {
+        const w = b.right - b.left, h = b.bottom - b.top;
+        const points: [number, number][] = [[b.left + Math.min(4, w / 2), b.top + h / 2]];
+        for (const [fx, fy] of SAMPLES) points.push([b.left + w * fx, b.top + h * fy]);
+        for (const [x, y] of points) {
+          if (underBand(x, y)) continue;
+          if (passThrough) return true;
+          for (const layer of document.elementsFromPoint(x, y)) {
+            if (layer === el || el.contains(layer)) return true;
+            if (layer.contains(el)) continue;
+            if (opaque(layer)) break;
+          }
+        }
+      }
+      return false;
+    };
+    const out: string[] = [];
+    const range = document.createRange();
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement, text = n.textContent || '';
+      if (!el || !text.trim() || el.closest('#__film_caption')) continue;
+      range.selectNodeContents(n);
+      if (seen(el, range.getClientRects())) out.push(text);
+    }
+    for (const el of Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea'))) {
+      if (el.closest('#__film_caption') || (!el.value && !el.placeholder) || !seen(el, el.getClientRects())) continue;
+      if (el.value) out.push(el.value);
+      if (el.placeholder) out.push(el.placeholder);
+    }
+    return out;
+  });
   const guard = async () => {
     const url = new URL(page.url());
     const allowed = url.protocol === 'about:' || (url.origin === appOrigin
       && /^\/dashboard\/observe\/[0-9a-f-]{36}\/(llm-tracing|voice\/[0-9a-f-]{36})\/?$/.test(url.pathname));
-    // Visible text nodes plus visible input/textarea values and placeholders, caption band excluded.
-    const visibleText = await page.evaluate(() => {
-      const shown = (el: Element) => {
-        const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-        return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && s.visibility !== 'hidden' && s.display !== 'none';
-      };
-      const out: string[] = [];
-      const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const el = n.parentElement, text = n.textContent || '';
-        if (!el || !text.trim() || el.closest('#__film_caption')) continue;
-        if (shown(el)) out.push(text);
-      }
-      for (const el of Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea'))) {
-        if (el.closest('#__film_caption') || !shown(el)) continue;
-        if (el.value) out.push(el.value);
-        if (el.placeholder) out.push(el.placeholder);
-      }
-      return out;
-    }).catch(() => [] as string[]);
-    const visibleHit = visibleText.some(t => FILM_FORBIDDEN.test(t) || filmLiterals.some(v => t.includes(v)));
-    if (!allowed || visibleHit) {
+    // A read that fails twice (say, a context torn down mid-navigation) trips: an unread frame is not a clean one.
+    let visibleText: string[] | null = await readVisibleText().catch(() => null);
+    if (visibleText === null) {
+      await page.waitForTimeout(500);
+      visibleText = await readVisibleText().catch(() => null);
+    }
+    const rules: string[] = [];
+    if (!allowed) rules.push('route');
+    if (visibleText === null) rules.push('unreadable');
+    else {
+      if (visibleText.some(t => FILM_FORBIDDEN.test(t))) rules.push('pattern');
+      if (visibleText.some(t => filmLiterals.some(v => t.includes(v)))) rules.push('literal');
+    }
+    if (rules.length) {
       await page.setContent(filmCardHtml(FILM_TITLE, '', '')).catch(() => {});
-      testInfo.annotations.push({ type: 'film-guard-tripped', description: allowed ? 'forbidden text visible' : 'off-route page' });
+      // The rule names only; never the matched text.
+      testInfo.annotations.push({ type: 'film-guard-tripped', description: `rule: ${rules.join('+')}` });
       throw new FilmGuardTrip('film guard tripped');
     }
   };
@@ -1436,8 +1648,14 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
     });
     await cardFoot('Preparing sample calls…');
 
-    // ---- core tier: asserting upload(), so a failure here fails the film by design ----
+    // ---- core tier: any upload still failing after its throttle retries fails the film by design ----
     const core = await test.step('film seed: sample calls and a model trace', async () => {
+      // Not upload(): it cannot retry a refused item without re-uploading the items before it.
+      const seedAll = async (projectName: string, projectId: string, traceHex: string, items: FilmItem[]) => {
+        const r = await tryUpload(api, actor, projectName, projectId, traceHex, items, throttle);
+        if (r.failed.length || r.seeded.length !== items.length) throw new Error(`core seed: ${r.failed.join('; ')}`);
+        return r;
+      };
       const tag = `${testInfo.workerIndex}${Date.now().toString(36).slice(-4)}`;
       const voiceName = `Acme voice support ${tag}`, shopName = `Acme shopping assistant ${tag}`;
       const voiceProject = await createProject(actor, voiceName);
@@ -1446,11 +1664,11 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
       const lkRoot = hex(8), lkSession = hex(8), lkLookup = hex(8), pcRoot = hex(8), pcInventory = hex(8);
       const shopRoot = hex(8), describeSpan = hex(8), composeSpan = hex(8);
       // Both calls use the 7 s recording so playback is visible; content hashes are not unique keys.
-      const lk = await upload(api, actor, voiceName, voiceProject, lkHex, [
+      const lk = await seedAll(voiceName, voiceProject, lkHex, [
         { name: 'support-call', ...filmRecording(LIVEKIT_OGG), parentSpanId: lkSession }]);
-      const pc = await upload(api, actor, voiceName, voiceProject, pcHex, [
+      const pc = await seedAll(voiceName, voiceProject, pcHex, [
         { name: 'store-call', ...filmRecording(LIVEKIT_OGG), parentSpanId: pcRoot }]);
-      const shop = await upload(api, actor, shopName, shopProject, shopHex, [
+      const shop = await seedAll(shopName, shopProject, shopHex, [
         { name: 'product-photo', bytes: canvasPng(640, 400, productPhoto), mime: 'image/png', modality: 'image',
           direction: 'input', purpose: 'model_input', placement: { message_index: 1, part_index: 1, role: 'user' },
           parentSpanId: describeSpan },
@@ -1470,7 +1688,7 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
             ...turn, start_time_seconds: start / 1000, end_time_seconds: end / 1000,
             timestamp: new Date(callStart + start).toISOString() }))))]),
         spanAt(lkHex, lkSession, LIVEKIT_SESSION, callStart, 0, DURATION_MS.livekit,
-          [str('session.id', lkSessionName), ...carriers(lk.session, lk.seeded)], lkRoot),
+          [str('session.id', lkSessionName), ...filmCarriers(lk.session, lk.seeded)], lkRoot),
         spanAt(lkHex, lkLookup, LOOKUP.span, callStart, LOOKUP.start, LOOKUP.end, [str('fi.span.kind', 'TOOL'),
           str('gen_ai.tool.name', LOOKUP.name), str('lk.function_tool.name', LOOKUP.name), str('lk.function_tool.id', `call_${tag}`),
           str('session.id', lkSessionName), str('input.value', JSON.stringify({ order_id: 'A-1042' })),
@@ -1478,7 +1696,7 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
       ]);
       await sendSpans(voiceName, 'pipecat', [
         spanAt(pcHex, pcRoot, PIPECAT_ROOT, callStart, 0, DURATION_MS.livekit, [str('fi.span.kind', PIPECAT_KIND),
-          str('gen_ai.span.kind', PIPECAT_KIND), str('session.id', pcSessionName), ...carriers(pc.session, pc.seeded)]),
+          str('gen_ai.span.kind', PIPECAT_KIND), str('session.id', pcSessionName), ...filmCarriers(pc.session, pc.seeded)]),
         spanAt(pcHex, pcInventory, INVENTORY.name, callStart, INVENTORY.start, INVENTORY.end, [str('fi.span.kind', 'tool'),
           str('session.id', pcSessionName), str('input.value', JSON.stringify({ sku: 'JKT-NAVY-M' })),
           str('output.value', JSON.stringify({ in_stock: true, quantity: 12 }))], pcRoot),
@@ -1494,7 +1712,7 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
           str('input.value', FILM_USER_TEXT), str('output.value', FILM_REPLY)]),
         spanAt(shopHex, describeSpan, 'describe_product', shopStart, 200, 1600, [str('fi.span.kind', 'llm'),
           str('input.value', messages), str('input.mime_type', 'application/json'), str('output.value', FILM_DESCRIPTION),
-          str('turn.audio', `fi-attachment:${turnAudio.occurrenceId}`), ...carriers(shop.session, shop.seeded)], shopRoot),
+          str('turn.audio', `fi-attachment:${turnAudio.occurrenceId}`), ...filmCarriers(shop.session, shop.seeded)], shopRoot),
         spanAt(shopHex, composeSpan, 'compose_reply', shopStart, 1700, 2800, [str('fi.span.kind', 'llm'),
           str('input.value', 'Write a short reply for the customer.'), str('output.value', FILM_REPLY)], shopRoot),
       ]);
@@ -1535,7 +1753,7 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
       if (webm) items.push({ name: 'output-video', bytes: webm, mime: 'video/webm', modality: 'video',
         direction: 'output', purpose: 'model_output', parentSpanId: core.composeSpan });
       // The spans exist already: binding uses the upload's own parent, so no new OTLP is needed.
-      const r = await tryUpload(api, actor, core.shopName, core.shopProject, core.shopHex, items);
+      const r = await tryUpload(api, actor, core.shopName, core.shopProject, core.shopHex, items, throttle);
       opt.outImage = pick(r, 'output-image'); opt.outAudio = pick(r, 'output-audio'); opt.outVideo = pick(r, 'output-video');
       noFailures(r);
       if (!webm) throw new Error('clip.webm unreadable');
@@ -1544,7 +1762,7 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
       // In no attribute and no carrier, so it lands on the fallback "Turn audio" row.
       const r = await tryUpload(api, actor, core.shopName, core.shopProject, core.shopHex, [
         { name: 'turn-audio-2', bytes: toneWav(2, [440, 554, 659, 880]), mime: 'audio/wav', modality: 'audio',
-          direction: 'input', purpose: 'turn_recording', parentSpanId: core.describeSpan }]);
+          direction: 'input', purpose: 'turn_recording', parentSpanId: core.describeSpan }], throttle);
       opt.fallback = pick(r, 'turn-audio-2');
       noFailures(r);
     });
@@ -1554,7 +1772,7 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
       const inputs = [{ page: 'jackets' }, { query: 'navy jacket' }, { sku: 'JKT-NAVY-M', quantity: 1 }];
       const r = await tryUpload(api, actor, core.shopName, core.shopProject, traceHex, tools.map((spanId, i): FilmItem => ({
         name: `screen-${i + 1}`, bytes: canvasPng(960, 600, mockScreen(i)), mime: 'image/png', modality: 'image',
-        direction: 'output', purpose: 'computer_screenshot', parentSpanId: spanId })));
+        direction: 'output', purpose: 'computer_screenshot', parentSpanId: spanId })), throttle);
       const base = Date.now() - 6_000;
       await sendSpans(core.shopName, 'browser-agent', [
         spanAt(traceHex, root, 'browser-agent', base, 0, 4000, [str('fi.span.kind', 'agent'),
@@ -1574,7 +1792,7 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
           purpose: 'turn_recording', parentSpanId: child, initOnly: true },
         { name: 'segment', bytes: toneWav(2, [330, 392, 494]), mime: 'audio/wav', modality: 'audio', direction: 'output',
           purpose: 'tool_result', parentSpanId: child, recording: { recording_id: randomUUID(), segment_index: 0 } },
-      ]);
+      ], throttle);
       const pendingClip = pick(r, 'pending-clip');
       const base = Date.now() - 5_000;
       await sendSpans(core.shopName, 'media-capture', [
@@ -1590,10 +1808,10 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
     await prep('call recording states', async () => {
       const cHex = hex(16), cRoot = hex(8), dHex = hex(16), dRoot = hex(8);
       const c = await tryUpload(api, actor, core.voiceName, core.voiceProject, cHex, [
-        { name: 'call-c', ...filmRecording(RECORDING_OGG), parentSpanId: cRoot, initOnly: true }]);
+        { name: 'call-c', ...filmRecording(RECORDING_OGG), parentSpanId: cRoot, initOnly: true }], throttle);
       const d = await tryUpload(api, actor, core.voiceName, core.voiceProject, dHex, [
         { name: 'call-d-1', ...filmRecording(RECORDING_OGG), parentSpanId: dRoot },
-        { name: 'call-d-2', ...filmRecording(LIVEKIT_OGG), parentSpanId: dRoot }]);
+        { name: 'call-d-2', ...filmRecording(LIVEKIT_OGG), parentSpanId: dRoot }], throttle);
       const base = Date.now() - 9_000;
       await sendSpans(core.voiceName, 'pipecat', [
         spanAt(cHex, cRoot, PIPECAT_ROOT, base, 0, 7000, [str('fi.span.kind', PIPECAT_KIND), str('gen_ai.span.kind', PIPECAT_KIND),
@@ -1609,7 +1827,7 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
       const traceHex = hex(16), root = hex(8), child = hex(8), sessionName = `voicemail-${core.tag}`;
       const r = await tryUpload(api, actor, core.shopName, core.shopProject, traceHex, [
         { name: 'voicemail', bytes: toneWav(3, [349, 440, 523, 440]), mime: 'audio/wav', modality: 'audio',
-          direction: 'output', purpose: 'tool_result', parentSpanId: child }]);
+          direction: 'output', purpose: 'tool_result', parentSpanId: child }], throttle);
       const base = Date.now() - 5_000;
       await sendSpans(core.shopName, 'voicemail', [
         spanAt(traceHex, root, 'voicemail-agent', base, 0, 2000, [str('fi.span.kind', 'agent'), str('session.id', sessionName)]),
@@ -1981,6 +2199,9 @@ test('FILM: trace media attachments walkthrough', async ({ page, actor, probe },
       await hold(4000);
     });
   } finally {
+    // Counts only, so the next run shows whether seeding met the upload throttle.
+    if (throttle.retries) testInfo.annotations.push({ type: 'film-throttle-retries',
+      description: `${throttle.retries} retries, ${Math.round(throttle.waitedMs / 1000)} s waited` });
     const scenes = results.filter(r => !r.scene.startsWith('prep: ')).map(r => [r.scene, r.atSec]);
     await testInfo.attach('film-scenes', { contentType: 'application/json', body: JSON.stringify(results, null, 2) }).catch(() => {});
     await testInfo.attach('film-chapters', { contentType: 'application/json',
