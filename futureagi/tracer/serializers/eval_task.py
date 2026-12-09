@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import cast
 
 from django.conf import settings
 from rest_framework import serializers
@@ -428,11 +429,12 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         # evaluator id resolves. Reading a saved task does not use these
         # querysets, and neither does a partial edit that omits both fields.
         if "project" in fields:
-            fields["project"].queryset = fields["project"].queryset.none()
+            project = cast(serializers.PrimaryKeyRelatedField, fields["project"])
+            project.queryset = Project.objects.none()
         if "evals" in fields:
             # many=True validates through the child, not ManyRelatedField itself.
-            evals_field = fields["evals"].child_relation
-            evals_field.queryset = evals_field.queryset.none()
+            evals = cast(serializers.ManyRelatedField, fields["evals"])
+            evals.child_relation.queryset = CustomEvalConfig.objects.none()
         return fields
 
     def validate_filters(self, value):
