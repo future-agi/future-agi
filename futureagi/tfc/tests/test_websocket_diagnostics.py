@@ -195,6 +195,18 @@ def test_url_like_object_renders_once_at_log_time(tmp_path):
     assert (first.renders, second.renders) == (1, 1)
 
 
+@pytest.mark.parametrize("message", [503, 2.5, True, None])
+def test_number_boolean_and_none_messages_keep_their_value(tmp_path, message):
+    logger, handler = server_logger(tmp_path)
+
+    logger.error(message)
+
+    [record] = handler.records
+    assert (record.msg, record.args) == (message, ())
+    assert type(record.msg) is type(message)
+    assert handler.lines == [str(message)]
+
+
 @pytest.mark.parametrize(
     ("address", "expected"),
     [

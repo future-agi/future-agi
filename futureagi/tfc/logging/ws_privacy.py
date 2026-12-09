@@ -165,6 +165,9 @@ _VIEWS = (ItemsView, KeysView, ValuesView)
 # Values copied by structure, whatever their exact type, so that each entry
 # is filtered by its name.
 _STRUCTURED = (dict, list, tuple, Mapping, *_VIEWS)
+# A number, a boolean or None renders digits or a fixed word, so a message of
+# one of these types is kept as given: nothing in it can name a socket.
+_FIXED_TEXT_TYPES = (int, float, bool, type(None))
 _INSTALL_LOCK = Lock()
 # Marks the Logger.handle wrapper, so it is installed once.
 _INSTALLED = "_websocket_redaction"
@@ -682,6 +685,8 @@ def _project_message(
         if isinstance(msg, _STRUCTURED):
             # A list, a tuple or a mapping view is copied as an argument is.
             return snapshot.value(msg, 0), empty
+        if type(msg) in _FIXED_TEXT_TYPES:
+            return msg, empty
         return _Rendered(snapshot.text(_render(msg, str))), empty
     text = msg if type(msg) is str else _render(msg, str)
     template = _project_template(text)
