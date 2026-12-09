@@ -6,6 +6,7 @@ import { paths } from "src/routes/paths";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
 import JwtRegisterView from "../jwt-register-view";
+import { RECAPTCHA_UNAVAILABLE_MESSAGE } from "../recaptcha-alert";
 
 const DEFAULT_PATH = "/dashboard/falcon-ai";
 const OUTSIDE_APP_VALUES = ["/\\\\h", "/\\h", "/\t/h", "//h", "https://h"];
@@ -14,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   register: vi.fn(),
   login: vi.fn(),
-  mode: { isOSS: false },
+  mode: { isOSS: false, confirmed: true },
   siteKey: "",
 }));
 
@@ -61,7 +62,7 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => ({
     isOSS: mocks.mode.isOSS,
     isCloud: !mocks.mode.isOSS,
-    isSuccess: true,
+    isSuccess: mocks.mode.confirmed,
   }),
   usePostLoginPath: () => DEFAULT_PATH,
 }));
@@ -117,11 +118,25 @@ async function signUpSelfHosted() {
   );
 }
 
+async function signUpCloud() {
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("Full Name"), "Test User");
+  // Cloud asks for a work address, so the domain is not a public mail one.
+  await user.type(
+    screen.getByLabelText(/Email ID/),
+    "person@northwind-labs.dev",
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Continue", exact: true }),
+  );
+}
+
 describe("register return path", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
     mocks.mode.isOSS = false;
+    mocks.mode.confirmed = true;
     mocks.register.mockResolvedValue({
       result: { access: "access-value", new_org: false },
     });
@@ -194,6 +209,7 @@ describe("sign-up proof", () => {
     vi.clearAllMocks();
     localStorage.clear();
     mocks.mode.isOSS = true;
+    mocks.mode.confirmed = true;
     mocks.siteKey = "";
     mocks.register.mockResolvedValue({
       result: { access: "access-value", new_org: false },
@@ -233,6 +249,44 @@ describe("sign-up proof", () => {
 
     await waitFor(() => expect(getRecaptchaToken).toHaveBeenCalledTimes(1));
     expect(mocks.register).not.toHaveBeenCalled();
+  });
+
+  it("asks for a proof on cloud, with no site key in the build", async () => {
+    mocks.mode.isOSS = false;
+    openRegisterAtSearch("");
+    await signUpCloud();
+
+    await waitFor(() => expect(mocks.register).toHaveBeenCalledTimes(1));
+    expect(getRecaptchaToken).toHaveBeenCalledTimes(1);
+    expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
+    expect(mocks.register.mock.calls[0][0]).toMatchObject({
+      recaptcha_response: "token",
+    });
+  });
+
+  it("does not sign up on cloud when the proof cannot load", async () => {
+    mocks.mode.isOSS = false;
+    getRecaptchaToken.mockRejectedValueOnce(new Error("not ready"));
+    openRegisterAtSearch("");
+    await signUpCloud();
+
+    expect(
+      await screen.findByText(RECAPTCHA_UNAVAILABLE_MESSAGE),
+    ).toBeInTheDocument();
+    expect(getRecaptchaToken).toHaveBeenCalledTimes(1);
+    expect(mocks.register).not.toHaveBeenCalled();
+  });
+
+  it("asks for a proof while the deployment mode is not confirmed", async () => {
+    mocks.mode.confirmed = false;
+    openRegisterAtSearch("");
+    await signUpCloud();
+
+    await waitFor(() => expect(mocks.register).toHaveBeenCalledTimes(1));
+    expect(getRecaptchaToken).toHaveBeenCalledWith("signup");
+    expect(mocks.register.mock.calls[0][0]).toMatchObject({
+      recaptcha_response: "token",
+    });
   });
 });
 
