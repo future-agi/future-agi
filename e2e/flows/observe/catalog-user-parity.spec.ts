@@ -834,7 +834,6 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
             await expect(page.getByPlaceholder('Search values...')).toBeHidden({ timeout: remaining() });
           }
           await expect(panel.and(page.locator(':focus-within'))).toBeVisible({ timeout: remaining() });
-          await page.keyboard.press('Escape');
           await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: remaining() });
         });
         filtered = true;
