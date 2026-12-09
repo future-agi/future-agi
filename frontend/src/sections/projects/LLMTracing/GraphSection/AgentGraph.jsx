@@ -44,9 +44,9 @@ import ObservedOrderEdge from "./ObservedOrderEdge";
 import {
   AGENT_NODE_HEIGHT,
   AGENT_NODE_WIDTH,
-  LAYOUT_NODESEP,
   SENTINEL_HEIGHT,
   SENTINEL_WIDTH,
+  layoutNodesep,
   layoutRanksep,
 } from "./agentGraphLayout";
 import {
@@ -663,6 +663,10 @@ const edgeTypes = { observedOrder: ObservedOrderEdge };
 
 const isStopNode = (node) => node.data?.type === "end";
 
+// layoutGraph returns node centers, so React Flow must center each node on
+// its position. Module-level so React Flow gets a stable reference.
+const NODE_ORIGIN = [0.5, 0.5];
+
 // Read rankdir the way dagre does: case-insensitive, LR/RL lay ranks along
 // x, BT/RL reverse the rank axis, anything else is top-to-bottom.
 const rankAxis = (direction) => {
@@ -717,7 +721,7 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
   g.setGraph({
     rankdir: direction,
     ranksep,
-    nodesep: LAYOUT_NODESEP,
+    nodesep: layoutNodesep(direction),
     ranker: rankAtEarliestLevel,
   });
 
@@ -740,14 +744,15 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
   Dagre.layout(g);
   const stop = placeStop(g, laidOutIds, direction, ranksep);
 
+  // Positions are dagre's box centers, used as they are: React Flow centers
+  // each node on its position (NODE_ORIGIN). Nodes render 80-144 px wide
+  // depending on the label, so no fixed size can turn a center into the
+  // top-left corner of every node; Start and Stop would sit off the axis.
   return nodes.map((node) => {
-    const pos = stopIds.has(node.id) ? stop : g.node(node.id);
+    const center = stopIds.has(node.id) ? stop : g.node(node.id);
     return {
       ...node,
-      position: {
-        x: pos.x - AGENT_NODE_WIDTH / 2,
-        y: pos.y - AGENT_NODE_HEIGHT / 2,
-      },
+      position: { x: center.x, y: center.y },
     };
   });
 };
@@ -1283,6 +1288,7 @@ const AgentGraphInner = ({
         onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        nodeOrigin={NODE_ORIGIN}
         nodesConnectable={false}
         elementsSelectable={false}
         zoomOnScroll={false}

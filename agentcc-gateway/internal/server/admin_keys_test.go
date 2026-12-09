@@ -632,7 +632,7 @@ func TestImportKeys_RestoresKeysByHash(t *testing.T) {
 	if want := time.Date(2099, 1, 2, 3, 4, 5, 123456000, time.UTC); k.ExpiresAt == nil || !k.ExpiresAt.Equal(want) {
 		t.Errorf("ExpiresAt = %v, want %v", k.ExpiresAt, want)
 	}
-	if k := h.keyStore.Get("key_1"); k == nil || k.Name != "config-key" {
+	if k := h.keyStore.Get("cfg_1"); k == nil || k.Name != "config-key" {
 		t.Errorf("config key changed: %+v", k)
 	}
 }
