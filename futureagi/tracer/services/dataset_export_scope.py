@@ -5,7 +5,9 @@ The request authorizes one organization and either one workspace or, for an
 organization Admin or Owner who resolved no workspace, every workspace of the
 organization. The worker writes rows only while that still holds: the actor
 may still write there, and the dataset and the source project are still in
-the organization and inside the workspace rule the request applied.
+the organization and inside the workspace rule the request applied. When it
+no longer holds, the worker writes no rows and marks the columns the export
+maps Failed.
 """
 
 from __future__ import annotations
@@ -18,7 +20,8 @@ from temporalio.exceptions import ApplicationError
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
-from model_hub.models.develop_dataset import Dataset
+from model_hub.models.choices import StatusType
+from model_hub.models.develop_dataset import Column, Dataset
 from tfc.routers import force_primary
 from tracer.models.project import Project
 
@@ -185,3 +188,43 @@ def verify_export_scope(
         projects = Project.no_workspace_objects.using("default")
         if not projects.filter(rule, pk=project_id, **in_org).exists():
             raise _denied("project_out_of_scope")
+
+
+def is_export_refusal(error: BaseException) -> bool:
+    """Whether ``error`` is the refusal ``verify_export_scope`` raises."""
+    return isinstance(error, ApplicationError) and error.type == DENIED_ERROR_TYPE
+
+
+def mark_refused_export_columns_failed(
+    column_span_mapping_data: Any, *, dataset_id: Any, org_id: Any
+) -> int:
+    """Set the Failed status on the columns a refused export maps span fields
+    into, so the refusal shows on the dataset. Returns how many changed.
+
+    Only the status of those columns changes, only from Completed, and only
+    for columns of the payload's dataset in the payload's organization. An
+    existing dataset's other columns, and a column in any other state (such
+    as one another job is running), are left alone. No row or cell is
+    written, and a payload whose ids do not parse changes nothing.
+    """
+    dataset_pk = _as_uuid(dataset_id)
+    organization_pk = _as_uuid(org_id)
+    if dataset_pk is None or organization_pk is None:
+        return 0
+    if not isinstance(column_span_mapping_data, list):
+        return 0
+    column_pks = {
+        _as_uuid(mapping.get("column_id"))
+        for mapping in column_span_mapping_data
+        if isinstance(mapping, dict) and mapping.get("span_field")
+    }
+    column_pks.discard(None)
+    if not column_pks:
+        return 0
+    columns = Column.no_workspace_objects.using("default").filter(
+        pk__in=column_pks,
+        dataset_id=dataset_pk,
+        dataset__organization_id=organization_pk,
+        status=StatusType.COMPLETED.value,
+    )
+    return columns.update(status=StatusType.FAILED.value)

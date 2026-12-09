@@ -23,6 +23,7 @@ from model_hub.models.choices import (
     ModelTypes,
     QueueItemSourceType,
     SourceChoices,
+    StatusType,
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Column, Dataset
@@ -2079,6 +2080,12 @@ def _row_count(dataset_id):
     return Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
 
 
+def _column_statuses(dataset_id):
+    """``{column name: status}`` for every column of the dataset."""
+    columns = Column.no_workspace_objects.filter(dataset_id=dataset_id)
+    return dict(columns.values_list("name", "status"))
+
+
 def _observe_project(organization, workspace):
     return Project.no_workspace_objects.create(
         name=f"Observe Project {uuid.uuid4().hex[:8]}",
@@ -2245,8 +2252,20 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
     ):
         """A time-filtered select-all exports a root span whose id another trace
         of the project and a sibling project also hold. Their later records, a
-        result with no eval config and a score with no project are left out."""
-        trace_id, span_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        result with no eval config and a score with no project are left out.
+        With the child spans mapped as well, the one persisted row's cells hold
+        only its own records and its own child."""
+        trace_id = str(uuid.uuid4())
+        span_id = f"ch_root_{uuid.uuid4().hex[:12]}"
+        child_id = f"ch_child_{uuid.uuid4().hex[:12]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, trace_id, span_id),
+                ch_only_span_row(
+                    observe_project, trace_id, child_id, parent_span_id=span_id
+                ),
+            ]
+        )
         other_trace_id = str(uuid.uuid4())
         sibling = _observe_project(organization, workspace)
         config = _eval_config(observe_project, eval_template)
@@ -2289,7 +2308,7 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
 
         payload = _export_body(
             observe_project,
-            METRIC_COLUMNS,
+            METRIC_COLUMNS + CHILD_COLUMN,
             select_all=True,
             trace_ids=[],
             filters=[_recent_window_filter()],
@@ -2298,9 +2317,12 @@ class TestExportCopiesOnlyTheRowsOwnMetrics:
         assert response.status_code == status.HTTP_200_OK, response.json()
         _run_dispatched(dispatched)
 
-        cells = _cell_values(get_result(response)["dataset_id"])
+        dataset_id = get_result(response)["dataset_id"]
+        assert _row_count(dataset_id) == 1
+        cells = _cell_values(dataset_id)
         assert json.loads(cells["evals"]) == {"groundedness": _eval_cell(1.0)}
         assert json.loads(cells["labels"]) == {"quality": {"rating": 5}}
+        assert [child["id"] for child in json.loads(cells["children"])] == [child_id]
 
 
 @pytest.mark.integration
@@ -2443,6 +2465,51 @@ class TestExportRechecksItsScopeWhenTheWorkerRuns:
             _run_dispatched(dispatched)
         assert refused.value.type == EXPORT_DENIED
         assert _row_count(get_result(response)["dataset_id"]) == 0
+
+    @pytest.mark.parametrize("refused_at", ["before_the_read", "under_the_lock"])
+    def test_a_refused_chunk_marks_its_columns_failed_and_writes_no_rows(
+        self,
+        auth_client,
+        observe_project,
+        other_workspace,
+        ch_seed,
+        monkeypatch,
+        refused_at,
+    ):
+        """A refused chunk writes no row or cell, and the columns it maps show
+        the Failed status. That holds for a refusal before the span read and
+        for one under the write lock, whose transaction rolls back."""
+        import tracer.tasks.dataset as dataset_tasks
+
+        trace_id, _root_id = _seed_ch_traces(ch_seed, observe_project, 1)[0]
+        columns = INPUT_COLUMN + METRIC_COLUMNS
+        payload = _export_body(observe_project, columns, trace_ids=[trace_id])
+        response, dispatched = _dispatch_export(auth_client, payload)
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        dataset_id = get_result(response)["dataset_id"]
+        names = [column["col_name"] for column in columns]
+        completed = dict.fromkeys(names, StatusType.COMPLETED.value)
+        assert _column_statuses(dataset_id) == completed
+
+        project_rows = Project.no_workspace_objects.filter(pk=observe_project.pk)
+        if refused_at == "before_the_read":
+            project_rows.update(workspace=other_workspace)
+        else:
+            read_span_rows = dataset_tasks._export_span_rows
+
+            def read_then_move(*args, **kwargs):
+                rows = read_span_rows(*args, **kwargs)
+                project_rows.update(workspace=other_workspace)
+                return rows
+
+            monkeypatch.setattr(dataset_tasks, "_export_span_rows", read_then_move)
+        with pytest.raises(ApplicationError) as refused:
+            _run_dispatched(dispatched)
+        assert refused.value.type == EXPORT_DENIED
+        assert _row_count(dataset_id) == 0
+        assert _cell_values(dataset_id) == {}
+        failed = dict.fromkeys(names, StatusType.FAILED.value)
+        assert _column_statuses(dataset_id) == failed
 
     @pytest.mark.parametrize("route", ["new", "existing"])
     def test_a_chunk_without_the_requests_scope_writes_nothing(

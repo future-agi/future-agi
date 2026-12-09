@@ -8,7 +8,7 @@ import json
 import uuid
 
 import structlog
-from django.db import close_old_connections, transaction
+from django.db import DatabaseError, InterfaceError, close_old_connections, transaction
 
 from tfc.temporal import temporal_activity
 from tracer.services.clickhouse.v2.span_reader import (
@@ -526,14 +526,20 @@ def process_spans_chunk_task(
         scope: The request's authorized scope (``export_scope`` in
             ``tracer.services.dataset_export_scope``). It is checked before
             any read and again, with the dataset and project rows locked,
-            before the write. A payload without a valid scope writes nothing.
+            before the write. A payload without a valid scope writes no
+            rows or cells; a refused chunk marks the Completed columns it
+            maps Failed.
 
     Returns:
         Dict with rows_created and cells_created counts
     """
     from model_hub.models.develop_dataset import Cell, Row
     from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.dataset_export_scope import verify_export_scope
+    from tracer.services.dataset_export_scope import (
+        is_export_refusal,
+        mark_refused_export_columns_failed,
+        verify_export_scope,
+    )
 
     try:
         close_old_connections()
@@ -738,6 +744,19 @@ def process_spans_chunk_task(
             f"dataset_chunk_processing_failed: span_ids={span_ids[:5]}, "
             f"dataset_id={dataset_id}, error={str(exc)}"
         )
+        if is_export_refusal(exc):
+            # After the write transaction has rolled back: the refusal shows as
+            # the Failed status on the Completed columns this chunk maps. That
+            # status is the only change; no row or cell is written.
+            try:
+                mark_refused_export_columns_failed(
+                    column_span_mapping_data, dataset_id=dataset_id, org_id=org_id
+                )
+            except (DatabaseError, InterfaceError):
+                logger.warning(
+                    "dataset_export_refusal_columns_not_marked",
+                    dataset_id=str(dataset_id),
+                )
         raise  # Re-raise for Temporal to handle retry
     finally:
         close_old_connections()
