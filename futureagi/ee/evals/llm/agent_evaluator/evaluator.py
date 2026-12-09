@@ -1624,6 +1624,7 @@ class AgentEvaluator:
             input_types,
             is_flash=is_flash,
             max_tokens=protect_max_tokens,
+            organization_id=self.organization_id,
         )
 
         logger.info(

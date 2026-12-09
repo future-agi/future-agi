@@ -236,3 +236,19 @@ def test_our_endpoint_in_upper_case_is_still_read_by_key(storage):
 
     assert read_media_url(url, ORG) == (AUDIO, "audio/mpeg")
     storage.client.get_object.assert_called_once_with(BUCKET, RECORDING_KEY)
+
+
+def test_an_llm_audio_input_in_our_bucket_is_read_by_key_for_its_org(storage):
+    """The model call's audio input in the platform's own bucket is read by key
+    for the LLM's organization, never downloaded; another organization's
+    recording is not read."""
+    from agentic_eval.core.llm.llm import LLM
+
+    body = LLM._process_audio_input(SimpleNamespace(org_id=ORG), MINIO_RECORDING)
+
+    assert body == AUDIO
+    storage.client.get_object.assert_called_once_with(BUCKET, RECORDING_KEY)
+    with pytest.raises(OwnStorageAudioRefused):
+        LLM._process_audio_input(SimpleNamespace(org_id=OTHER_ORG), MINIO_RECORDING)
+    storage.client.get_object.assert_called_once()
+    storage.open_pool.assert_not_called()

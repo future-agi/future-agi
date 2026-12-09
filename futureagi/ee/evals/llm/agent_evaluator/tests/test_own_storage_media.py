@@ -7,6 +7,7 @@ evaluator reports the input as not accessible. Keys and bytes are synthetic;
 no connection is opened.
 """
 
+import base64
 import uuid
 from unittest.mock import MagicMock, patch
 
@@ -14,6 +15,7 @@ import pytest
 
 from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from ee.evals.llm.agent_evaluator.evaluator import _build_openai_media_blocks
+from tfc.utils.storage import OwnStorageAudioRefused
 
 BUCKET = "fi-content-dev"
 ORG = "33333333-3333-4333-8333-333333333333"
@@ -57,6 +59,32 @@ def storage(monkeypatch):
         patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
     ):
         yield MagicMock(client=client, open_pool=open_pool)
+
+
+def test_protect_reads_the_callers_own_minio_recording_by_key(storage):
+    """Protect's audio input in the platform's own bucket is read by key for
+    the caller's organization; another organization's recording is not."""
+    from ee.protect.helper import ProtectHelper
+
+    messages = ProtectHelper.build_messages(
+        "toxicity", [RECORDING], ["audio"], is_flash=False, organization_id=ORG
+    )
+
+    (audio,) = [
+        block for block in messages[0]["content"] if block["type"] == "input_audio"
+    ]
+    assert base64.b64decode(audio["input_audio"]["data"]) == AUDIO
+    storage.client.get_object.assert_called_once_with(BUCKET, RECORDING_KEY)
+    with pytest.raises(OwnStorageAudioRefused):
+        ProtectHelper.build_messages(
+            "toxicity",
+            [OTHER_RECORDING],
+            ["audio"],
+            is_flash=False,
+            organization_id=ORG,
+        )
+    storage.client.get_object.assert_called_once()
+    storage.open_pool.assert_not_called()
 
 
 @pytest.mark.django_db

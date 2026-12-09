@@ -78,6 +78,8 @@ from model_hub.utils import call_websocket
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.storage import (
     download_audio_from_url,
+    names_own_storage,
+    read_own_storage_media,
     upload_audio_to_s3,
     upload_image_to_s3,
 )
@@ -1568,6 +1570,7 @@ class LLM:
                 input_type=itype,
                 input_value=inp or "",
                 suffix_style=suffix_style,
+                organization_id=self.org_id,
             )
 
         if self.provider == "protect_flash":
@@ -2246,6 +2249,10 @@ class LLM:
                     return f.read()
             elif audio_input.startswith(("http://", "https://")):
                 logger.info("Processing audio URL")
+                # Audio in the platform's own bucket is read by key for this
+                # organization; any other URL is downloaded with checks.
+                if names_own_storage(audio_input):
+                    return read_own_storage_media(audio_input, self.org_id)
                 audio_bytes_from_url = download_audio_from_url(audio_input)
                 return (
                     audio_bytes_from_url
