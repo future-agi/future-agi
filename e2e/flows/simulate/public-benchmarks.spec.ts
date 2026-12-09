@@ -61,7 +61,7 @@ const IMPORT_BUTTON = 'Import benchmark';
 const DIALOG_TITLE = 'Import public benchmark';
 const SUBSET_WARNING =
   `${RETAIL_PRESET_LABEL} — scores are for this subset, not the full benchmark`;
-const PARITY_QUEUED_E2B = 'Queued for E2B sandbox…';
+const PARITY_QUEUED_E2B = 'Waiting for a sandbox…';
 
 // Distributed parity outcome, pinned from
 // futureagi/simulate/services/hosted_harness_gateway.py:4035-4041 (see header).

@@ -3006,21 +3006,20 @@ def calculate_code_bleu(reference, hypothesis, **kwargs):
     def _ngrams(tokens, n):
         return [tuple(tokens[i:i+n]) for i in range(len(tokens) - n + 1)]
 
-    weights = [0.25, 0.25, 0.25, 0.25]
+    # Average only orders the hypothesis can form, up to BLEU-4.
+    max_n = min(4, len(hyp_tokens))
     log_precisions = []
-    for n in range(1, 5):
+    for n in range(1, max_n + 1):
         ref_ng = Counter(_ngrams(ref_tokens, n))
         hyp_ng = Counter(_ngrams(hyp_tokens, n))
         total = sum(hyp_ng.values())
-        if total == 0:
-            precision = 1e-9
-        else:
-            clipped = sum(min(hyp_ng[ng], ref_ng.get(ng, 0)) for ng in hyp_ng)
-            precision = (clipped + 1) / (total + 1)
+        clipped = sum(min(hyp_ng[ng], ref_ng.get(ng, 0)) for ng in hyp_ng)
+        # Use add-one except for unmatched orders in hypotheses shorter than four tokens.
+        precision = (clipped + 1) / (total + 1) if clipped or len(hyp_tokens) >= 4 else 0.1 / total
         log_precisions.append(math.log(precision))
 
     bp = 1.0 if len(hyp_tokens) >= len(ref_tokens) else math.exp(1 - len(ref_tokens) / max(len(hyp_tokens), 1))
-    bleu = bp * math.exp(sum(w * lp for w, lp in zip(weights, log_precisions)))
+    bleu = bp * math.exp(sum(log_precisions) / max_n)
 
     # Keyword match component
     code_keywords = {

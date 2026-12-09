@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -1203,14 +1204,20 @@ describe("EnvironmentWorkspace route shell", () => {
       expect(screen.getAllByText("Reading the agent").length).toBeGreaterThan(
         0,
       );
+      // The build screen folds Sources to one line; the files show once opened.
       expect(
-        await screen.findByText(SOURCED_BADGE[sourceState]),
+        await screen.findByText(
+          `1 ${SOURCED_BADGE[sourceState].toLowerCase()}`,
+        ),
       ).toBeInTheDocument();
-      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+      expect(screen.queryByText("policy.pdf")).toBeNull();
+      const sourcesToggle = screen.getByRole("button", { name: /^Sources/ });
       expect(
-        strip.compareDocumentPosition(screen.getByText("policy.pdf")) &
+        strip.compareDocumentPosition(sourcesToggle) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
+      fireEvent.click(sourcesToggle);
+      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
       expect(screen.queryByText("Review the design")).toBeNull();
       expect(
         screen.queryByRole("button", { name: "Approve and build" }),
@@ -1242,7 +1249,9 @@ describe("EnvironmentWorkspace route shell", () => {
   it("goes straight to the build view once the design is approved, with the sources being added", async () => {
     mockSourcedBuild(false, "adding", { approved: true });
     renderWorkspace("/dashboard/simulate/environments/job-build");
-    expect(await screen.findByText("Adding")).toBeInTheDocument();
+    // The build screen folds Sources to one line; the file shows once opened.
+    expect(await screen.findByText("1 adding")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Sources/ }));
     expect(screen.getByText("policy.pdf")).toBeInTheDocument();
     expect(screen.queryByText("Review the design")).toBeNull();
     expect(
@@ -1262,7 +1271,7 @@ describe("EnvironmentWorkspace route shell", () => {
   it("stays on the build view while an accepted source review hands off to the build", async () => {
     mockSourcedBuild(false, "accepted", { approved: true });
     renderWorkspace("/dashboard/simulate/environments/job-build");
-    expect(await screen.findByText("Added")).toBeInTheDocument();
+    expect(await screen.findByText("1 added")).toBeInTheDocument();
     expect(screen.queryByText("Review the design")).toBeNull();
   });
 
@@ -1377,6 +1386,11 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText("Building")).toBeNull();
     expect(strip).toHaveTextContent(BUILD_STOPPED_COPY.sentence.ours);
     expect(strip).toHaveTextContent("Stopped at Understanding agent");
+    expect(screen.queryByText("Environment is still being built")).toBeNull();
+    expect(screen.queryByText(/The build is running\./)).toBeNull();
+    expect(
+      screen.getAllByText("Build stopped. Retry the build to continue.").length,
+    ).toBeGreaterThan(0);
   });
 
   it("keeps the build strip through the release checks", async () => {

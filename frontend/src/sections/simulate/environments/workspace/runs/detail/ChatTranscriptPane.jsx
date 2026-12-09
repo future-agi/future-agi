@@ -1,13 +1,15 @@
 import PropTypes from "prop-types";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Box,
   ButtonBase,
+  Collapse,
   Stack,
   Typography,
   Tab,
   TextField,
   InputAdornment,
+  useMediaQuery,
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -17,6 +19,7 @@ import OtherPartyName from "src/components/VoiceDetailDrawerV2/OtherPartyName";
 import WorldActorAction from "src/components/VoiceDetailDrawerV2/WorldActorAction";
 import { DEFAULT_ROLE_LABELS } from "src/components/VoiceDetailDrawerV2/constants";
 import { isOtherRole } from "src/components/VoiceDetailDrawerV2/transcriptUtils";
+import { highlightMatches } from "src/components/VoiceDetailDrawerV2/highlightMatches";
 import { seriesColor } from "src/theme/data-colors";
 import { OutcomeReason } from "./chatDrawerCells";
 
@@ -82,6 +85,80 @@ function ToolCall({ call }) {
 }
 ToolCall.propTypes = { call: PropTypes.any };
 
+const CLAMP_LINES = 4;
+
+// A tool's result can be a whole page of raw HTML: show a few lines, the rest on ask.
+function ClampedText({ text, query }) {
+  const ref = useRef(null);
+  const [limit, setLimit] = useState(null);
+  // Null until someone opens or closes it, so the first clamp does not play as a close.
+  const [opened, setOpened] = useState(null);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const clamp =
+        parseFloat(getComputedStyle(el).lineHeight) * CLAMP_LINES || 0;
+      setLimit(clamp && el.scrollHeight > clamp + 1 ? clamp : null);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [text]);
+  // A match is why the row shows: open it when the first match sits in the hidden part.
+  useLayoutEffect(() => {
+    const mark = limit && ref.current?.querySelector("mark");
+    if (!mark) return;
+    const below =
+      mark.getBoundingClientRect().top -
+      ref.current.getBoundingClientRect().top;
+    if (below >= limit) setOpened(true);
+  }, [query, limit]);
+  // One tree whether clamped or not: swapping it would remount the text it measures.
+  return (
+    <>
+      <Collapse
+        in={!limit || Boolean(opened)}
+        collapsedSize={limit ?? 0}
+        timeout={reduceMotion || opened === null ? 0 : "auto"}
+        sx={{ mt: 0.25 }}
+      >
+        <Typography
+          ref={ref}
+          sx={{ typography: "s1", overflowWrap: "anywhere" }}
+        >
+          {highlightMatches(text, query)}
+        </Typography>
+      </Collapse>
+      {limit ? (
+        <ButtonBase
+          aria-expanded={Boolean(opened)}
+          onClick={() => setOpened((was) => !was)}
+          sx={{ mt: 0.5, gap: 0.25, typography: "s3", color: "text.secondary" }}
+        >
+          {opened ? "Show less" : "Show the full result"}
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={12}
+            sx={{
+              transform: opened ? "rotate(180deg)" : "none",
+              transition: (t) => t.transitions.create("transform"),
+              "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+            }}
+          />
+        </ButtonBase>
+      ) : null}
+    </>
+  );
+}
+ClampedText.propTypes = {
+  text: PropTypes.string.isRequired,
+  query: PropTypes.string.isRequired,
+};
+
 // The left pane: the conversation, in order, filterable by speaker and text.
 // Tool calls hang under the turn that issued them so a "said, not done" gap is
 // visible in the transcript itself rather than buried in a side tab.
@@ -94,9 +171,14 @@ export default function ChatTranscriptPane({
   notice = null,
   errorTurns = null,
   onOpenLogLine = null,
+  query: heldQuery,
+  onQueryChange,
 }) {
   const [roleFilter, setRoleFilter] = useState("all");
-  const [query, setQuery] = useState("");
+  const [ownQuery, setOwnQuery] = useState("");
+  // The drawer can hold the query, so it survives a visit to another tab.
+  const query = heldQuery ?? ownQuery;
+  const setQuery = onQueryChange ?? setOwnQuery;
   const rowRefs = useRef({});
   // Turn n starts at the caller's nth message; turn 0, before the caller spoke, is the top.
   const focusIndex = !focusTurn
@@ -119,7 +201,7 @@ export default function ChatTranscriptPane({
     setRoleFilter("all");
     setQuery("");
     rowRefs.current[focusIndex]?.scrollIntoView?.({ block: "center" });
-  }, [focusIndex, focusTurn]);
+  }, [focusIndex, focusTurn, setQuery]);
   // The pane stays mounted across calls; the next call may have no others.
   const activeFilter =
     roleFilter === "others" && !participants.length ? "all" : roleFilter;
@@ -254,12 +336,18 @@ export default function ChatTranscriptPane({
             </Typography>
             {s.role === "world_actor" && s.text ? (
               <Box sx={{ mt: 0.25 }}>
-                <WorldActorAction text={s.text} query={query} />
+                <WorldActorAction
+                  text={s.text}
+                  query={query}
+                  renderText={(text) => highlightMatches(text, query)}
+                />
               </Box>
+            ) : s.role === "tool" && s.text ? (
+              <ClampedText text={s.text} query={query} />
             ) : (
               s.text && (
                 <Typography sx={{ typography: "s1", mt: 0.25 }}>
-                  {s.text}
+                  {highlightMatches(s.text, query)}
                 </Typography>
               )
             )}
@@ -306,6 +394,9 @@ ChatTranscriptPane.propTypes = {
   // Map of 0-based agent turn index -> log line id for "Error in log" jump links.
   errorTurns: PropTypes.object,
   onOpenLogLine: PropTypes.func,
+  // Set both to keep the search outside the pane.
+  query: PropTypes.string,
+  onQueryChange: PropTypes.func,
   // Who took part, as the server says: one with no channel only acted in the world.
   participants: PropTypes.arrayOf(
     PropTypes.shape({

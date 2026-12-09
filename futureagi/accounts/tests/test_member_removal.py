@@ -9,6 +9,8 @@ Tests the complete user-removal lifecycle:
 - Removed user can be re-invited to the original org
 """
 
+from unittest.mock import patch
+
 import pytest
 from rest_framework import status
 
@@ -317,22 +319,32 @@ class TestOrganizationCreate:
         assert new_membership.organization.name == "My New Org"
         assert new_membership.role == "Owner"
 
+    @pytest.mark.usefixtures("listed_example_provider")
+    @pytest.mark.parametrize(
+        ("domain", "expected_name"),
+        [
+            ("futureagi.com", "futureagi"),
+            ("café\N{IDEOGRAPHIC FULL STOP}example.invalid", "café"),
+            ("\N{FULLWIDTH LATIN SMALL LETTER I}cloud.com", ""),
+            ("provider.example.invalid", ""),
+            ("inbox.mailinator.com", ""),
+            ("example.com", ""),
+        ],
+    )
     def test_create_org_auto_name_from_email(
-        self, api_client, member_user, auth_client
+        self, api_client, member_user, auth_client, domain, expected_name
     ):
-        """Org name auto-derived from email domain when not provided."""
+        member_user.email = f"member@{domain}"
+        member_user.save(update_fields=["email"])
         client = self._get_orgless_client(api_client, member_user, auth_client)
 
-        response = client.post(
-            "/accounts/organizations/create/",
-            {},
-            format="json",
-        )
+        with patch("accounts.views.organization_views.process_post_registration"):
+            response = client.post("/accounts/organizations/create/", {}, format="json")
+
         assert response.status_code == status.HTTP_201_CREATED
         data = response.json()
         result = data.get("result", data)
-        # member@futureagi.com → "futureagi"
-        assert result.get("organization_name") == "futureagi"
+        assert result.get("organization_name") == expected_name
 
     def test_create_org_creates_default_workspace(
         self, api_client, member_user, auth_client
