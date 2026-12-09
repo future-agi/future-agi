@@ -3379,7 +3379,7 @@ class EvaluationRunner:
         mappings = self.user_eval_metric.config.get("mapping")
 
         # Rows the usage limiter declined; the row threads add to it.
-        self._usage_declined_row_ids = set()
+        self._usage_declined_row_ids: set[str] = set()
 
         # Increase max_workers for more parallelism
         success = 0
@@ -3782,8 +3782,8 @@ class EvaluationRunner:
                 f"run_prompt [update_cell done] self.cancel_event: {self.cancel_event} ----------"
             )
             if not self.cancel_event:
-                # A run whose every row the usage limiter declined ends FAILED,
-                # as a usage pre-check refusal does; each cell holds the reason.
+                # A run whose every row the usage limiter declined ends FAILED;
+                # each cell holds the plan message and usage code.
                 final_status = (
                     StatusType.FAILED.value
                     if all_rows_declined
