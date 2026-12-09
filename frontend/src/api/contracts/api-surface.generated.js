@@ -330,6 +330,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/annotation-queues/{id}/hard-delete/": ["post"],
       "/model-hub/annotation-queues/{id}/progress/": ["get"],
       "/model-hub/annotation-queues/{id}/remove-label/": ["post"],
+      "/model-hub/annotation-queues/{id}/remove-member/": ["post"],
       "/model-hub/annotation-queues/{id}/restore/": ["post"],
       "/model-hub/annotation-queues/{id}/update-status/": ["post"],
       "/model-hub/annotation-queues/{queue_id}/automation-rules/": [
@@ -2216,6 +2217,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/annotation-queues/{id}/hard-delete/": ["post"],
   "/model-hub/annotation-queues/{id}/progress/": ["get"],
   "/model-hub/annotation-queues/{id}/remove-label/": ["post"],
+  "/model-hub/annotation-queues/{id}/remove-member/": ["post"],
   "/model-hub/annotation-queues/{id}/restore/": ["post"],
   "/model-hub/annotation-queues/{id}/update-status/": ["post"],
   "/model-hub/annotation-queues/{queue_id}/automation-rules/": ["get", "post"],

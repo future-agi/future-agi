@@ -25257,14 +25257,16 @@ export const getModelHubAnnotationQueuesRemoveMemberUrl = (id: string) => {
 /**
  * Works on active and archived queues: the queue is resolved through
 ``all_objects`` scoped to the request's workspace and organization,
-not ``get_object()`` (which only sees active queues). Queue managers
-(including org/workspace admins) may remove any member; any member
-may remove their own membership.
+not ``get_object()`` (which only sees active queues). Any member may
+remove their own membership. Removing someone else takes org or
+workspace admin access, or the queue manager role plus write access
+to the workspace.
 
 The membership is soft-deleted (``deleted`` + ``deleted_at``). Item
-assignments to the removed user are left as they are. Score writes,
-get-or-create-default and item assignment on a default queue add the
-writer back as a manager.
+assignments to the removed user are left as they are, and a manager
+can still unassign them. Score writes that resolve the default queue
+(no explicit queue item), get-or-create-default and item assignment
+on a default queue add the writer back as a manager.
  * @summary Remove one queue membership by its exact id.
  */
 export const modelHubAnnotationQueuesRemoveMember = async (

@@ -19844,7 +19844,7 @@
             "post": {
                 "operationId": "model-hub_annotation-queues_remove_member",
                 "summary": "Remove one queue membership by its exact id.",
-                "description": "Works on active and archived queues: the queue is resolved through\n``all_objects`` scoped to the request's workspace and organization,\nnot ``get_object()`` (which only sees active queues). Queue managers\n(including org/workspace admins) may remove any member; any member\nmay remove their own membership.\n\nThe membership is soft-deleted (``deleted`` + ``deleted_at``). Item\nassignments to the removed user are left as they are. Score writes,\nget-or-create-default and item assignment on a default queue add the\nwriter back as a manager.",
+                "description": "Works on active and archived queues: the queue is resolved through\n``all_objects`` scoped to the request's workspace and organization,\nnot ``get_object()`` (which only sees active queues). Any member may\nremove their own membership. Removing someone else takes org or\nworkspace admin access, or the queue manager role plus write access\nto the workspace.\n\nThe membership is soft-deleted (``deleted`` + ``deleted_at``). Item\nassignments to the removed user are left as they are, and a manager\ncan still unassign them. Score writes that resolve the default queue\n(no explicit queue item), get-or-create-default and item assignment\non a default queue add the writer back as a manager.",
                 "parameters": [
                     {
                         "name": "data",

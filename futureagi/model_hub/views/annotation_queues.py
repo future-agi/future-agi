@@ -3161,7 +3161,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         """
         request = getattr(self, "request", None)
         org = getattr(request, "organization", None)
-        if org is None:
+        if request is None or org is None:
             return queryset.none()
         workspace = getattr(request, "workspace", None)
         if workspace:
