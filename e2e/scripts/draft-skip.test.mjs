@@ -254,15 +254,14 @@ const WORKFLOWS = {
     concurrency: FRONTEND_BY_REF,
     notice: true,
     gate: ["frontend-develop-pass", "Frontend Develop Pass"],
-    heavy: ["quality-and-tests", "build-check"],
+    heavy: ["quality-and-tests", "vitest", "build-check"],
     light: ["changes", "develop-summary"],
-    derived: { "performance-tests": ["build-check", null] },
-    elsewhere: {
-      coverage: "github.event_name != 'pull_request'",
-      "profile-reference": "github.event_name == 'workflow_dispatch'",
-      "profile-shards": "github.event_name == 'workflow_dispatch'",
-      "verify-profile": "github.event_name == 'workflow_dispatch'",
+    derived: {
+      "performance-tests": ["build-check", null],
+      // Skipped with the shards: it runs only when they ran.
+      "vitest-count": ["vitest", "needs.vitest.result != 'skipped'"],
     },
+    elsewhere: {},
   },
   "standalone-ci.yml": {
     types: TYPES,
@@ -283,7 +282,8 @@ const WORKFLOWS = {
       "labeled",
       "ready_for_review",
     ],
-    concurrency: SUPERSEDE_BY_REF,
+    // No merge_group trigger: Update CI is not a required check.
+    concurrency: BY_REF,
     notice: true,
     gate: null,
     heavy: ["unit", "e2e", "backup"],
@@ -765,17 +765,21 @@ test("Frontend Develop Pass fails when the plan selected checks that were skippe
       CHANGES: "success",
       FRONTEND: "true",
       QUALITY: "skipped",
+      VITEST: "skipped",
+      COUNT: "skipped",
       BUILD: "skipped",
     }),
     1,
   );
-  // Both checks ran and passed, or nothing was selected: this step passes as
+  // Every check ran and passed, or nothing was selected: this step passes as
   // before (on a draft the draft step still fails the gate).
   assert.equal(
     status({
       CHANGES: "success",
       FRONTEND: "true",
       QUALITY: "success",
+      VITEST: "success",
+      COUNT: "success",
       BUILD: "success",
     }),
     0,
@@ -785,6 +789,8 @@ test("Frontend Develop Pass fails when the plan selected checks that were skippe
       CHANGES: "success",
       FRONTEND: "false",
       QUALITY: "skipped",
+      VITEST: "skipped",
+      COUNT: "skipped",
       BUILD: "skipped",
     }),
     0,

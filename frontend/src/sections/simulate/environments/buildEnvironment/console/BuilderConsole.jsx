@@ -478,7 +478,8 @@ export default function BuilderConsole({
                     maxWidth: 320,
                   }}
                 >
-                  {emptyMessage || CONSOLE_COPY.empty}
+                  {emptyMessage ||
+                    (frozen ? CONSOLE_COPY.emptyFrozen : CONSOLE_COPY.empty)}
                 </Typography>
               </Stack>
             ) : (
