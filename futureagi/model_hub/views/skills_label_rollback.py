@@ -32,7 +32,7 @@ OPERATION_KEY = openapi.Parameter(
 )
 
 
-class _NoStore:
+class _NoStore(SkillsView):
     def finalize_response(self, request, response, *args, **kwargs):
         # Previews can carry a private review packet; never cache either route.
         response = super().finalize_response(request, response, *args, **kwargs)

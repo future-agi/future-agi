@@ -125,7 +125,7 @@ def _json_safe(value):
 
 
 def _evidence(verdict: dict) -> dict:
-    return _json_safe(
+    evidence: dict = _json_safe(
         {
             "before_traces": verdict.get("before_traces", 0),
             "after_traces": verdict.get("after_traces", 0),
@@ -133,6 +133,7 @@ def _evidence(verdict: dict) -> dict:
             "truncated": bool(verdict.get("truncated", False)),
         }
     )
+    return evidence
 
 
 def is_watched_label(skill: HubSkill, label: str) -> bool:
@@ -412,7 +413,7 @@ def evaluate_due_consequences(
             result["failed"] += 1
             _record_failure(event, now=now, code=exc.code)
             continue
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - per-event boundary
             # Identifiers and the exception class only; never telemetry values.
             logger.warning(
                 "Skill label consequence read failed",
