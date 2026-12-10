@@ -784,12 +784,10 @@ jobs:
           VERSION: ${{ needs.guard.outputs.version }}
         run: |
           set -euo pipefail
-          body_b64=$(GH_TOKEN='${{ secrets.GITHUB_TOKEN }}' gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq '.body' | base64 | tr -d '\n')
           gh api -X POST repos/future-agi/ee/dispatches \
             -f event_type=platform-release \
             -F 'client_payload[version]'="${VERSION}" \
-            -F 'client_payload[release_url]'="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}" \
-            -F 'client_payload[release_body_b64]'="${body_b64}"
+            -F 'client_payload[release_url]'="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}"
 
   release-worker:
     needs: [guard, approve, build, backend, code-executor]
@@ -859,11 +857,20 @@ jobs:
         run: |
           set -euo pipefail
           body_b64=$(GH_TOKEN='${{ secrets.GITHUB_TOKEN }}' gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq '.body' | base64 | tr -d '\n')
-          gh api -X POST repos/future-agi/docs/dispatches \
-            -f event_type=platform-release \
-            -F 'client_payload[version]'="${VERSION}" \
-            -F 'client_payload[release_url]'="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}" \
-            -F 'client_payload[release_body_b64]'="${body_b64}"
+          # GitHub rejects a client_payload over 65535 characters, so a long
+          # body is left out and the receiver fetches it from release_url.
+          max_body_b64=40000
+          args=(
+            -f event_type=platform-release
+            -F "client_payload[version]=${VERSION}"
+            -F "client_payload[release_url]=https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}"
+          )
+          if [ "${#body_b64}" -le "${max_body_b64}" ]; then
+            args+=(-F "client_payload[release_body_b64]=${body_b64}")
+          else
+            echo "release body is ${#body_b64} base64 chars (cap ${max_body_b64}); dispatching without it"
+          fi
+          gh api -X POST repos/future-agi/docs/dispatches "${args[@]}"
 
   # The Helm chart of this release (deploy/helm/futureagi) at
   # oci://ghcr.io/future-agi/charts/futureagi, once every image it deploys is
