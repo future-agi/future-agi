@@ -4066,7 +4066,10 @@ class HostedHarnessProvider:
         # enforces; the ``effective_parallelism`` echo reflects the clamped value
         # (never the requested value) whenever admission would clamp, so the FE
         # is never promised a W the platform will refuse.
-        from simulate.services.harness_capacity import configured_capacity
+        from simulate.services.harness_capacity import (
+            InsufficientSandboxResourcesError,
+            configured_capacity,
+        )
 
         try:
             capacity = configured_capacity(payload)
@@ -4077,6 +4080,9 @@ class HostedHarnessProvider:
                     "runtime": {**runtime, "parallelism": 2},
                 }
             )
+        except InsufficientSandboxResourcesError as exc:
+            # The caller's own sizing is the cause, not a platform outage.
+            return Response({"detail": str(exc)}, status=400)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=503)
         from simulate.services.hosted_sandbox import sandbox_provider_name
