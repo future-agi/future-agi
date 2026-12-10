@@ -1261,8 +1261,10 @@ receipt lists them under `contract.coverage.skills_operations.not_wrapped`
 Full MCP inventory parity is the SDK repository's gate. On a backend release,
 `.github/workflows/sdk-sync.yml` opens the SDK sync PR.
 
-`application-wheels` builds the support application separately; 061 and 063 use
-that artifact and the same verified SDK wheel.
+`skill-packages` builds the support application in its own isolated step
+(so an incompatible J6 wheel does not cancel F6 or campaign clients, while J6
+consumers and `skills-receipts` still fail closed); 061 and 063 use that
+artifact and the same verified SDK wheel.
 
 **What to verify.** The schema-2 `pair.json` contains the three full commits in
 `sources` and the two resolved branch names in `branches`. `contract.sync_mode`

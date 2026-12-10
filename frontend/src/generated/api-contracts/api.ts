@@ -5966,7 +5966,7 @@ export const getAccountsOrganizationsListUrl = () => {
 };
 
 /**
- * Get all organizations the user has access to.
+ * List organizations available to this session or key.
  */
 export const accountsOrganizationsList = async (
   options?: RequestInit,

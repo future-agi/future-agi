@@ -3,11 +3,12 @@ Conftest for tracer app tests.
 Provides fixtures specific to tracer models and test data.
 """
 
+import importlib.util
 import json
 import os
+import sys
 import uuid
 from datetime import timedelta
-from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -36,21 +37,29 @@ from tracer.tests._ch_seed import (
     truncate_ch_spans,
 )
 
-# The Metrics suite: the one list Backend CI's "metrics shard" legs select
-# (-m metrics) and its "pytest shard" legs exclude (-m "not metrics").
-# Its "metrics" paths filter names these modules too.
-METRICS_SUITE_MODULES = ("test_derived_metric_*.py", "test_metric_*.py")
-# Matches the patterns but predates Metrics: monitor/list filter builders.
-NOT_METRICS_SUITE_MODULES = ("test_metric_filters_comprehensive.py",)
-_TRACER_TESTS = Path(__file__).resolve().parent
+
+def _load_suite_paths():
+    if "suite_paths" in sys.modules:
+        return sys.modules["suite_paths"]
+    path = Path(__file__).resolve().parents[2] / ".ci" / "suite_paths.py"
+    spec = importlib.util.spec_from_file_location("suite_paths", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["suite_paths"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_SUITE_PATHS = _load_suite_paths()
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+# Single source of truth lives in futureagi/.ci/suite_paths.py so collection
+# pruning and marker assignment cannot drift apart.
+METRICS_SUITE_MODULES = _SUITE_PATHS.METRICS_SUITE_MODULES
+NOT_METRICS_SUITE_MODULES = _SUITE_PATHS.NOT_METRICS_SUITE_MODULES
 
 
 def is_metrics_suite_module(path: Path) -> bool:
-    return (
-        path.parent == _TRACER_TESTS
-        and any(fnmatchcase(path.name, pattern) for pattern in METRICS_SUITE_MODULES)
-        and path.name not in NOT_METRICS_SUITE_MODULES
-    )
+    return _SUITE_PATHS.is_metrics_module(path, _BACKEND_ROOT)
 
 
 # Attachment modules that run only in their own Backend CI jobs, each with a

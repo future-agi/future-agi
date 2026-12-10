@@ -222,7 +222,6 @@ const WORKFLOWS = {
     gate: ["e2e-tests", "E2E Tests Pass"],
     heavy: [
       "skill-packages",
-      "application-wheels",
       "lock-wheels",
       "e2e",
       "skills",

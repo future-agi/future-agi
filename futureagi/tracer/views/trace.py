@@ -228,6 +228,17 @@ from tracer.utils.helper import (
 )
 from tracer.utils.otel import CallAttributes, ConversationAttributes
 from tracer.utils.property_registry import validate_property_graph_namespace
+from tracer.utils.request_authority import (
+    CurrentTraceAuthorityMixin,
+    read_data_post,
+    write_access_under_lock,
+)
+from tracer.utils.request_authority import (
+    project_queryset_for_request as _project_queryset_for_request,
+)
+from tracer.utils.request_authority import (
+    project_workspace_scope_q as _project_workspace_scope_q,
+)
 from tracer.utils.sdk_urls import sdk_url_lines
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
@@ -1159,40 +1170,7 @@ def _build_agent_graph_pg(project_id, filters, builder):
 
 
 def _get_request_organization(request):
-    return getattr(request, "organization", None) or getattr(
-        getattr(request, "user", None), "organization", None
-    )
-
-
-def _project_workspace_scope_q(request, project_prefix="project__"):
-    organization = _get_request_organization(request)
-    scope = Q(**{f"{project_prefix}organization": organization})
-
-    workspace = getattr(request, "workspace", None)
-    if workspace:
-        if getattr(workspace, "is_default", False):
-            scope &= (
-                Q(**{f"{project_prefix}workspace": workspace})
-                | Q(
-                    **{
-                        f"{project_prefix}workspace__is_default": True,
-                        f"{project_prefix}workspace__organization": organization,
-                    }
-                )
-                | Q(**{f"{project_prefix}workspace__isnull": True})
-            )
-        else:
-            scope &= Q(**{f"{project_prefix}workspace": workspace})
-
-    return scope
-
-
-def _project_queryset_for_request(request):
-    project_manager = getattr(Project, "no_workspace_objects", Project.objects)
-    return project_manager.filter(
-        _project_workspace_scope_q(request, project_prefix=""),
-        deleted=False,
-    )
+    return getattr(request, "organization", None)
 
 
 def _has_voice_conversation_roots(
@@ -2248,7 +2226,8 @@ def _serve_span_tree_without_attachments(nodes) -> None:
             stack.extend(children)
 
 
-class TraceView(BaseModelViewSetMixin, ModelViewSet):
+class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet):
+    workspace_independent_actions = frozenset({"get_properties"})
     # Re-authorizes every attachment for the viewer's live application session.
     # With FI_ATTACHMENTS_ENABLED off it does no I/O and changes no response.
     attachment_reader = ControlPlaneReader()
@@ -2359,11 +2338,9 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
     def get_queryset(self):
         trace_id = self.kwargs.get("pk")
 
-        # Get base queryset with automatic filtering from mixin
-        query_Set = super().get_queryset()
-        organization = _get_request_organization(self.request)
-        if organization:
-            query_Set = query_Set.filter(project__organization=organization)
+        # Traces of the live projects the caller can read now.
+        scope = _project_workspace_scope_q(self.request)
+        query_Set = super().get_queryset().filter(scope)
 
         # Keep browse reads routed, but load mutation targets from the writer.
         if getattr(self, "action", None) in {"update", "partial_update", "destroy"}:
@@ -3156,6 +3133,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request("Trace data could not be loaded")
 
+    @read_data_post
     @bounded_graph_action_request(resource="trace_graph")
     @validated_request(
         query_serializer=ObserveGraphDataQuerySerializer,
@@ -3181,6 +3159,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         try:
             body = request.validated_data
             refresh = request.validated_query_data.get("refresh", False)
+            workspace_id = getattr(getattr(request, "workspace", None), "id", None)
+            if workspace_id is None:
+                # Exact graph snapshots are kept per workspace. A read with no
+                # workspace is answered on this request and schedules none.
+                refresh = False
             project_id = str(body["project_id"])
             with graph_action_postgres_budget(deadline):
                 project = (
@@ -3195,6 +3178,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         "Project id is required and project should be of type observe"
                     )
                 )
+            # The metric helpers schedule an exact refresh only under an
+            # organization, so a read with no workspace hands them none.
+            snapshot_organization_id = None
+            if workspace_id is not None and getattr(project, "organization_id", None):
+                snapshot_organization_id = str(project.organization_id)
 
             # Get parameters
             filters = bind_request_my_annotations_principal(
@@ -3275,7 +3263,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             # pooled V2 client; the legacy CH connection and PostgreSQL span /
             # trace models are never a fallback for this endpoint.
             analytics = V2AnalyticsQueryService()
-            workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             try:
                 if body.get("split_by") == "skill_version":
                     from tracer.services.clickhouse.skill_graph import (
@@ -3302,11 +3289,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         metric_id=metric_id,
                         observe_type="trace",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
+                        organization_id=snapshot_organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
                     )
@@ -3319,11 +3302,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         req_data_config=req_data_config,
                         observe_type="trace",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
+                        organization_id=snapshot_organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
                     )
@@ -3336,11 +3315,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         req_data_config=req_data_config,
                         observe_type="trace",
                         refresh=refresh,
-                        organization_id=(
-                            str(project.organization_id)
-                            if getattr(project, "organization_id", None)
-                            else None
-                        ),
+                        organization_id=snapshot_organization_id,
                         workspace_id=str(workspace_id) if workspace_id else None,
                         timeout_ms=graph_action_remaining_ms(deadline),
                     )
@@ -3430,34 +3405,26 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
     def bulk_create(self, request, *args, **kwargs):
         try:
             traces_data = self.request.data.get("traces", [])
+            # One scoped queryset of each kind serves every trace of the request.
+            projects = _project_queryset_for_request(request)
+            versions = _project_version_queryset_for_request(request)
+            sessions = _trace_session_queryset_for_request(request)
             for trace in traces_data:
-                project = (
-                    _project_queryset_for_request(request)
-                    .filter(id=trace.get("project"))
-                    .first()
-                )
+                project = projects.filter(id=trace.get("project")).first()
                 if not project:
                     raise ValueError("Project not found")
 
                 project_version = None
                 project_version_id = trace.get("project_version")
                 if project_version_id:
-                    project_version = (
-                        _project_version_queryset_for_request(request)
-                        .filter(id=project_version_id)
-                        .first()
-                    )
+                    project_version = versions.filter(id=project_version_id).first()
                     if not project_version or project_version.project_id != project.id:
                         raise ValueError("Project version not found")
 
                 session = None
                 session_id = trace.get("session")
                 if session_id:
-                    session = (
-                        _trace_session_queryset_for_request(request)
-                        .filter(id=session_id)
-                        .first()
-                    )
+                    session = sessions.filter(id=session_id).first()
                     if not session or session.project_id != project.id:
                         raise ValueError("Session not found")
 
@@ -3466,8 +3433,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 trace["session"] = session
                 # A ``<relation>_id`` key may name the caller's own row; it is
                 # looked up in the request organization and the trace's project.
-                versions = _project_version_queryset_for_request(request)
-                sessions = _trace_session_queryset_for_request(request)
                 relation_error = _relation_id_key_error(
                     Trace,
                     trace,
@@ -3484,7 +3449,14 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 if relation_error:
                     raise ValueError(relation_error)
             traces = [Trace(**trace) for trace in traces_data]
-            added_traces = Trace.objects.bulk_create(traces)
+            with transaction.atomic(using="default"):
+                # Write access is read again under the caller's membership
+                # rows, so the traces commit only while the caller can write.
+                if not write_access_under_lock(request):
+                    return self._gm.forbidden_response(
+                        "Workspace access is not permitted"
+                    )
+                added_traces = Trace.objects.bulk_create(traces)
             traceIds = [trace.id for trace in added_traces]
 
             return self._gm.success_response({"Trace IDs": traceIds})
@@ -3494,6 +3466,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error creating bulk traces: {get_error_message('ERROR_CREATING_TRACES')}"
             )
 
+    @read_data_post
     @action(detail=False, methods=["post"])
     def compare_traces(self, request, *args, **kwargs):
         """
@@ -3987,8 +3960,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             annotation_labels = get_annotation_labels_for_project(
                 project_version.project.id
             )
+            # The organization authentication resolved, not the legacy
+            # User.organization FK; without one, no annotation is joined.
             base_query = self._build_annotation_subqueries(
-                base_query, annotation_labels, request.user.organization
+                base_query, annotation_labels, getattr(request, "organization", None)
             )
 
             # Apply filters from request
@@ -4274,11 +4249,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
 
             # Validate project exists
-            Project.objects.get(
-                id=project_id,
-                organization=getattr(self.request, "organization", None)
-                or self.request.user.organization,
-            )
+            _project_queryset_for_request(self.request).get(id=project_id)
 
             # CH-only path post-migration. D-027: the previous PG fallback
             # body (Trace.objects + has_conversation_root Exists +
@@ -7731,10 +7702,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
 
         # Get project_id from project_version
-        project_version = ProjectVersion.objects.get(
+        project_version = _project_version_queryset_for_request(self.request).get(
             id=project_version_id,
-            project__organization=getattr(self.request, "organization", None)
-            or self.request.user.organization,
         )
         project_id = str(project_version.project_id)
 
@@ -8289,6 +8258,13 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         try:
             query = request.validated_query_data
             project_id = str(query["project_id"])
+            if getattr(request, "workspace", None) is None:
+                # The graph is served only from exact snapshots, which are
+                # kept per workspace; a request with no workspace schedules
+                # none and is answered at once.
+                return self._gm.bad_request(
+                    "Select a workspace to view the agent graph"
+                )
             project = (
                 _project_queryset_for_request(request).filter(id=project_id).first()
             )
@@ -8486,14 +8462,24 @@ class UsersView(APIView):
             # curated source has no workspace_id column to filter on).  The
             # same read supplies each project's display name: a Users row is
             # one user within one project, and the row names that project.
+            organization = _get_request_organization(request)
+            if organization is None:
+                return self._gm.custom_error_response(
+                    status.HTTP_403_FORBIDDEN, "A current organization is required."
+                )
             allowed_projects = {
                 str(pid): name
                 for pid, name in _project_queryset_for_request(request).values_list(
                     "id", "name"
                 )
             }
+            # The organization authentication resolved (always set outside
+            # /accounts/), not the legacy User.organization FK.
+            organization = getattr(request, "organization", None)
+            if organization is None:
+                return self._gm.forbidden_response("No organization for this request.")
             manager = UsersListManager(
-                organization_id=str(request.user.organization.id),
+                organization_id=str(organization.id),
                 allowed_project_ids=list(allowed_projects),
                 project_names=allowed_projects,
                 project_id=query_data.get("project_id") or None,
