@@ -1333,7 +1333,9 @@ def test_compare_checkpoints_skips_completed_eval_with_none_pass_rate(
     assert body["runs"][0]["held_out"]["pass_rate"] == 0.2
 
 
-def test_hosted_job_event_ids_skips_zero_amount_records(lock):
+def test_hosted_execution_zero_amount_row_returns_zero_credits_not_partial(
+    lock, monkeypatch
+):
     from types import SimpleNamespace
 
     job, _ = create_selected_harness_run(
@@ -1347,8 +1349,6 @@ def test_hosted_job_event_ids_skips_zero_amount_records(lock):
     attempt.usage_report = {
         "records": [
             {"id": "rec-zero", "scenario_key": "s1", "amount": 0},
-            {"id": "rec-none", "scenario_key": "s1", "amount": None},
-            {"id": "rec-pos", "scenario_key": "s1", "amount": 1.5},
         ]
     }
     attempt.save(update_fields=["usage_report"])
@@ -1360,7 +1360,25 @@ def test_hosted_job_event_ids_skips_zero_amount_records(lock):
     )
 
     by_exec = rl_credits.hosted_execution_event_ids([execution])
-    assert by_exec[execution.id] == [uuid.uuid5(uuid.UUID(str(attempt.id)), "rec-pos")]
+    expected_eid = uuid.uuid5(uuid.UUID(str(attempt.id)), "rec-zero")
+    assert by_exec[execution.id] == [expected_eid]
+
+    UsageEventLog.objects.create(
+        event_id=expected_eid,
+        organization=lock.environment.organization,
+        workspace=lock.environment.workspace,
+        event_type="rl_episode",
+        dimension="ai_credits",
+        amount_raw=Decimal("0"),
+        amount_display=Decimal("0"),
+        period="2026-12",
+        timestamp=timezone.now(),
+    )
+    monkeypatch.setattr(rl_credits, "is_oss", lambda: False)
+    credits_map = rl_credits.hosted_execution_credits([execution])
+    total, partial = rl_credits.sum_credits([credits_map[execution.id]])
+    assert total == Decimal("0")
+    assert partial is False
 
 
 def test_compare_large_n_five_point_delta_reads_not_enough_to_tell(
@@ -1624,6 +1642,19 @@ def test_release_target_workspace_isolation_within_same_org(
     assert ho_b.status_code == 200
     assert ho_b.json()["results"] == []
     assert client_b.get(f"{ready_base}/held-out/{ev_a.id}/").status_code == 404
+
+    # Org-level request with workspace=None must fail closed on release targets.
+    from rest_framework.test import APIClient
+
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    clear_workspace_context()
+    org_wide_client = APIClient()
+    org_wide_client.force_authenticate(user=user)
+    assert org_wide_client.get(f"{ready_base}/runs/").json()["results"] == []
+    assert org_wide_client.get(f"{ready_base}/runs/tr_{tr_a.id}/").status_code == 404
+    assert org_wide_client.get(f"{ready_base}/held-out/").json()["results"] == []
+    assert org_wide_client.get(f"{ready_base}/held-out/{ev_a.id}/").status_code == 404
 
     # Signed-in UI user starting held-out on a release target saves target workspace.
     settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True

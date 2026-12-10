@@ -89,7 +89,7 @@ def hosted_execution_event_ids(
                 continue
             item_id = item.get("id")
             scenario_key = item.get("scenario_key")
-            if not item_id or not scenario_key or not item.get("amount"):
+            if not item_id or not scenario_key:
                 continue
             try:
                 event_id = uuid5(UUID(str(attempt.id)), str(item_id))

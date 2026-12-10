@@ -143,6 +143,8 @@ def _target_sessions_qs(target: UiTarget):
     ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
     if target.environment is not None:
         return base.filter(locked_version__environment=target.environment)
+    if target.workspace is None:
+        return base.none()
     release_qs = (
         target.ready_sessions.filter(split=TaskSplit.TRAIN)
         if target.ready_sessions is not None
@@ -150,9 +152,7 @@ def _target_sessions_qs(target: UiTarget):
             suite_release=target.suite_release, locked_version__isnull=True
         )
     )
-    if target.workspace is not None:
-        return release_qs.filter(workspace=target.workspace)
-    return release_qs
+    return release_qs.filter(workspace=target.workspace)
 
 
 def _target_hosted_jobs_qs(target: UiTarget):
@@ -399,9 +399,13 @@ def _build_run_entries(
         organization=target.organization,
         target_key=target.target_key,
     )
-    if target.environment is None and target.workspace is not None:
-        tr_qs = tr_qs.filter(workspace=target.workspace)
-        eval_qs = eval_qs.filter(workspace=target.workspace)
+    if target.environment is None:
+        if target.workspace is None:
+            tr_qs = tr_qs.none()
+            eval_qs = eval_qs.none()
+        else:
+            tr_qs = tr_qs.filter(workspace=target.workspace)
+            eval_qs = eval_qs.filter(workspace=target.workspace)
     training_runs = list(tr_qs.order_by("-created_at"))
     evals = list(eval_qs.order_by("-created_at"))
 
@@ -698,8 +702,12 @@ def list_held_out(
         organization=target.organization,
         target_key=target.target_key,
     )
-    if target.environment is None and target.workspace is not None:
-        qs = qs.filter(workspace=target.workspace)
+    if target.environment is None:
+        qs = (
+            qs.none()
+            if target.workspace is None
+            else qs.filter(workspace=target.workspace)
+        )
     qs = qs.order_by("-created_at")
     if run_ref:
         entries = _build_run_entries(target)
@@ -726,8 +734,12 @@ def get_held_out(request, target: UiTarget, evaluation_id: uuid.UUID) -> dict[st
         organization=target.organization,
         target_key=target.target_key,
     )
-    if target.environment is None and target.workspace is not None:
-        qs = qs.filter(workspace=target.workspace)
+    if target.environment is None:
+        qs = (
+            qs.none()
+            if target.workspace is None
+            else qs.filter(workspace=target.workspace)
+        )
     ev = qs.first()
     if ev is None:
         raise _refuse("evaluation_not_found", "No such held-out evaluation.", 404)
