@@ -81,6 +81,7 @@ from accounts.utils import (
     generate_password,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
+    removed_membership_refusal,
     resolve_org,
     resolve_org_role,
     workspace_invite_has_deactivated_account,
@@ -109,6 +110,9 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tfc.utils.parse_errors import parse_serialized_errors
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 try:
     from ee.usage.models.usage import (
@@ -508,11 +512,32 @@ class WorkspaceInviteAPIView(APIView):
                         email=email, organization=organization
                     )
 
-                    # Reactivate org membership if it was deactivated
-                    # (e.g. user was deactivated then re-invited).
+                    # A membership that was removed or deactivated in this
+                    # organization comes back only through Reactivate or an
+                    # organization Admin's invite, which check who may restore
+                    # it and at what level. Only a membership still waiting
+                    # on a pending invite is handled here.
+                    refusal_code = removed_membership_refusal(
+                        target_user, organization, email
+                    )
+                    if refusal_code is not None:
+                        logger.info(
+                            "workspace_invite_refused_removed_membership",
+                            user_id=str(target_user.id),
+                            invite_expired=refusal_code == "INVITE_PENDING_EXPIRED",
+                        )
+                        errors.append(
+                            {
+                                "email": email,
+                                "error": get_error_message(refusal_code),
+                            }
+                        )
+                        continue
+
+                    # Activate the org membership of a pending invitee.
                     # Without this, login returns requires_org_setup=True.
                     org_mem = OrganizationMembership.all_objects.filter(
-                        user=target_user, organization=organization
+                        user=target_user, organization=organization, deleted=False
                     ).first()
                     if org_mem and not org_mem.is_active:
                         org_mem.is_active = True
@@ -1277,7 +1302,7 @@ class UserRoleUpdateAPIView(APIView):
                         get_error_message("ROLE_ASSIGN_FORBIDDEN")
                     )
 
-                with transaction.atomic():
+                with transaction.atomic(), cooperative_pg_response_writer():
                     # Prevent demoting the last owner. Only active owners are
                     # counted, so the check applies only to an active target;
                     # lowering a pending Owner invitee leaves the count as is.
@@ -1911,35 +1936,33 @@ class DeactivateUserAPIView(APIView):
                 return self._gm.bad_request("Cannot deactivate your own account")
 
             with transaction.atomic():
-                # Lock order: the account row, then its membership rows, as
-                # in MemberReactivateAPIView. Prevent deactivating the last
-                # owner, counted from the membership rows before anything is
-                # written.
-                if is_last_active_owner(target_user, organization):
-                    return self._gm.bad_request("Cannot deactivate the last owner")
+                with cooperative_pg_response_writer():
+                    # Lock the account before its memberships to count active owners.
+                    if is_last_active_owner(target_user, organization):
+                        return self._gm.bad_request("Cannot deactivate the last owner")
 
-                # Clear Redis cache for immediate logout
-                clear_user_redis_cache(target_user_id)
+                    # Clear Redis cache for immediate logout
+                    clear_user_redis_cache(target_user_id)
 
-                # Deactivate organization membership for this org
-                OrganizationMembership.no_workspace_objects.filter(
-                    user=target_user, organization=organization
-                ).update(is_active=False)
+                    # Deactivate organization membership for this org
+                    OrganizationMembership.no_workspace_objects.filter(
+                        user=target_user, organization=organization
+                    ).update(is_active=False)
 
-                # Deactivate all workspace memberships for this user in this org
-                WorkspaceMembership.no_workspace_objects.filter(
-                    user=target_user, workspace__organization=organization
-                ).update(is_active=False)
+                    # Deactivate all workspace memberships for this user in this org
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user=target_user, workspace__organization=organization
+                    ).update(is_active=False)
 
-                # Only deactivate user globally if they have no other active
-                # org memberships
-                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                    user=target_user, is_active=True
-                ).exists()
-                if not has_other_orgs:
-                    # Recorded as this organization's, so only it can
-                    # turn the account back on.
-                    target_user.deactivate_account(organization.id)
+                    # Only deactivate user globally if they have no other active
+                    # org memberships
+                    has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
+                        user=target_user, is_active=True
+                    ).exists()
+                    if not has_other_orgs:
+                        # Recorded as this organization's, so only it can
+                        # turn the account back on.
+                        target_user.deactivate_account(organization.id)
 
             # The membership bulk updates above send no model signal.
             from sockets.membership import close_sockets_for_membership

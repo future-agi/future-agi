@@ -207,7 +207,12 @@ harness/link-isolation.spec.ts	binding request	1	raw; app
 harness/link-isolation.spec.ts	send request.get '/e2e-monaco/bootstrap.js'	1	reviewed first-hop expression
 harness/link-isolation.spec.ts	send request.get '/e2e-monaco/vs/loader.js'	1	reviewed first-hop expression
 harness/mock-daytona.spec.ts	binding actor,request	1	backendRequestContext
+harness/mock-daytona.spec.ts	binding request	1	backendRequestContext
+harness/mock-daytona.spec.ts	send request.delete `${control}/${id}`	1	mock-daytona control only
 harness/mock-daytona.spec.ts	send request.get `${E2E.daytonaMockUrl}/calls`	1	reviewed first-hop expression
+harness/mock-daytona.spec.ts	send request.post `${E2E.daytonaMockUrl}/toolbox/${id}/process/session`	1	mock-daytona toolbox only
+harness/mock-daytona.spec.ts	send request.post `${toolbox}/files/bulk-upload`	1	mock-daytona toolbox only
+harness/mock-daytona.spec.ts	send request.post control	1	mock-daytona control only
 harness/mock-llm.spec.ts	factory req=request	1	gateway → mock-LLM
 harness/mock-llm.spec.ts	send req.post `${E2E.gatewayUrl}/v1/chat/completions`	1	reviewed first-hop expression
 harness/native-cdc.spec.ts	binding request,actor,probe	2	backendRequestContext
@@ -261,3 +266,6 @@ scripts/journey-check.test.mjs	factory c=browser	3	journey-check test text in st
 scripts/journey-check.test.mjs	factory context=browser	1	journey-check test text in strings; never run
 stack/check-skills-capabilities.ts	factory req=request	1	ApiClient
 stack/skills-failure-screenshot.test.mjs	factory -=browser	2	browser; not an API context
+
+# Bundle uploads wrap the backend first hop; journal reads go only to loopback mock-daytona.
+flows/simulate/bundle-upload.spec.ts	attached page.request	8
