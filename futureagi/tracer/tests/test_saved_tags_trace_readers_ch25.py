@@ -1,0 +1,511 @@
+"""Trace readers on saved tags: list column, tag filter and trace detail.
+
+Each reader shows (and matches on) the tags saved through Observe when a saved
+row exists for the project's trace, and the ingested tags otherwise. A cleared
+list is a saved value and shows no tags. A private ClickHouse database gets the
+complete v2 schema, so the list and filter SQL and the saved-tags lookups run
+against real tables.
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import ExitStack, nullcontext
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+from uuid import uuid4
+
+import pytest
+
+from tracer.models.project import Project
+from tracer.services.clickhouse.v2 import saved_tags_writer
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ClickHouseFilterBuilderV2,
+)
+from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+    retrieve_trace_detail_ch,
+)
+from tracer.services.clickhouse.v2.query_builders.trace_list import (
+    TraceListQueryBuilderV2,
+)
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_SPAN,
+    ENTITY_TRACE,
+    write_saved_tags,
+)
+from tracer.tests._ch_seed import _TRACES_COLUMNS, seed_ch_spans
+from tracer.tests.test_ch25_trace_detail_v2 import (
+    _FakeAnalytics,
+    _FakeResult,
+    _patch_v2_pg,
+    _root_span_row,
+)
+
+START = datetime(2026, 11, 1, 12, tzinfo=UTC)
+ORGANIZATION_ID = str(uuid4())
+
+
+@pytest.fixture(scope="module")
+def ch():
+    from conftest import (
+        _ch_test_apply_v2_schema,
+        _ch_test_owned_database,
+        _open_ch_test_http_client,
+        _open_ch_test_native_client,
+    )
+
+    with _ch_test_owned_database("test_saved_tags_readers_") as database:
+        _ch_test_apply_v2_schema(database)
+        http = _open_ch_test_http_client(database=database)
+        native = _open_ch_test_native_client(database=database, owned_database=database)
+        try:
+            yield SimpleNamespace(http=http, native=native)
+        finally:
+            http.close()
+            native.disconnect()
+
+
+@pytest.fixture
+def saved_ch(ch, monkeypatch):
+    """Point the saved-tags writer at the private database."""
+    monkeypatch.setattr(saved_tags_writer, "_get_client", lambda: ch.http)
+    monkeypatch.setattr(saved_tags_writer, "_reset_client", lambda: None)
+    return ch
+
+
+def _seed_trace(ch, project_id, *, ingested=None):
+    """A collector trace: one root span and a ``traces`` row with ``ingested``
+    tags. Returns the trace id."""
+    trace_id = str(uuid4())
+    seed_ch_spans(
+        [
+            {
+                "project_id": project_id,
+                "trace_id": trace_id,
+                "id": uuid4().hex[:16],
+                "parent_span_id": "",
+                "name": "collector span",
+                "status": "OK",
+                "observation_type": "unknown",
+                "service_name": "svc",
+                "start_time": START,
+                "end_time": START + timedelta(milliseconds=50),
+                "created_at": START,
+                "updated_at": START,
+                "tags": [],
+            }
+        ],
+        client=ch.http,
+        version_from_created_at=True,
+    )
+    ch.http.insert(
+        "traces",
+        [
+            (
+                trace_id,
+                project_id,
+                None,
+                "collector trace",
+                None,
+                None,
+                json.dumps(ingested or []),
+                "{}",
+                "",
+                "",
+                "",
+                "PENDING",
+                START,
+                START,
+                0,
+                10,
+            )
+        ],
+        column_names=[*_TRACES_COLUMNS, "_version"],
+    )
+    return trace_id
+
+
+def _save(project_id, trace_id, tags, entity_type=ENTITY_TRACE):
+    write_saved_tags(
+        project_id=project_id,
+        entity_type=entity_type,
+        entity_id=trace_id,
+        tags=tags,
+        organization_id=ORGANIZATION_ID,
+    )
+
+
+def _time_filter():
+    return {
+        "column_id": "created_at",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [
+                (START - timedelta(days=1)).isoformat(),
+                (START + timedelta(days=1)).isoformat(),
+            ],
+        },
+    }
+
+
+def _root_identity(ch, project_id, trace_id):
+    rows = ch.native.execute(
+        "SELECT id, toUnixTimestamp64Micro(start_time), observation_type,"
+        " service_name, max(_version) FROM spans"
+        " WHERE project_id = %(project_id)s AND trace_id = %(trace_id)s"
+        " GROUP BY id, start_time, observation_type, service_name",
+        {"project_id": project_id, "trace_id": trace_id},
+    )
+    span_id, start_us, observation_type, service_name, version = rows[0]
+    return (
+        project_id,
+        trace_id,
+        span_id,
+        start_us,
+        observation_type,
+        service_name,
+        start_us // 3_600_000_000 * 3_600_000_000,
+        version,
+    )
+
+
+def _list_tags(ch, project_id, trace_ids):
+    """The tags column the v2 trace list returns for each of ``trace_ids``."""
+    builder = TraceListQueryBuilderV2(project_id=project_id, filters=[_time_filter()])
+    sql, params = builder.build_content_query(
+        list(trace_ids),
+        root_identities=[_root_identity(ch, project_id, t) for t in trace_ids],
+        include_trace_rollup=False,
+    )
+    rows, columns = ch.native.execute(sql, params, with_column_types=True)
+    names = [name for name, _type in columns]
+    by_trace = {
+        row[names.index("trace_id")]: json.loads(row[names.index("trace_tags")])
+        for row in rows
+    }
+    assert set(by_trace) == set(trace_ids)
+    return by_trace
+
+
+def _filter_matches(ch, project_id, op, values):
+    """Ids of the project's traces the native trace tag filter keeps."""
+    builder = ClickHouseFilterBuilderV2(project_id=project_id)
+    condition = builder._build_native_trace_tags_condition("array", op, values)
+    rows = ch.native.execute(
+        "SELECT DISTINCT trace_id FROM spans"
+        f" WHERE project_id = %(project_id)s AND {condition}",
+        {**builder._params, "project_id": project_id},
+    )
+    return {row[0] for row in rows}
+
+
+# --------------------------------------------------------------------------- #
+# Trace list column
+# --------------------------------------------------------------------------- #
+def test_list_shows_saved_tags_over_ingested(saved_ch):
+    project_id = str(uuid4())
+    saved = _seed_trace(saved_ch, project_id, ingested=["ingested"])
+    unsaved = _seed_trace(saved_ch, project_id, ingested=["ingested"])
+    _save(project_id, saved, ["first"])
+    _save(project_id, saved, ["second", "third"])
+
+    tags = _list_tags(saved_ch, project_id, [saved, unsaved])
+
+    assert tags[saved] == ["second", "third"]
+    assert tags[unsaved] == ["ingested"]
+
+
+def test_list_cleared_tags_show_nothing(saved_ch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(saved_ch, project_id, ingested=["ingested"])
+    _save(project_id, trace_id, [])
+
+    assert _list_tags(saved_ch, project_id, [trace_id])[trace_id] == []
+
+
+def test_list_ignores_saved_tags_of_another_project_and_of_spans(saved_ch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(saved_ch, project_id, ingested=["ingested"])
+    _save(str(uuid4()), trace_id, ["foreign"])
+    _save(project_id, trace_id, ["span-only"], entity_type=ENTITY_SPAN)
+
+    assert _list_tags(saved_ch, project_id, [trace_id])[trace_id] == ["ingested"]
+
+
+# --------------------------------------------------------------------------- #
+# Native trace tag filter
+# --------------------------------------------------------------------------- #
+def test_filter_matches_saved_tags_and_a_removed_tag_stops_matching(saved_ch):
+    project_id = str(uuid4())
+    edited = _seed_trace(saved_ch, project_id, ingested=["old"])
+    untouched = _seed_trace(saved_ch, project_id, ingested=["old"])
+    _save(project_id, edited, ["new"])
+
+    assert _filter_matches(saved_ch, project_id, "contains", ["new"]) == {edited}
+    assert _filter_matches(saved_ch, project_id, "contains", ["old"]) == {untouched}
+
+    _save(project_id, edited, ["other"])
+
+    assert _filter_matches(saved_ch, project_id, "contains", ["new"]) == set()
+
+
+def test_filter_cleared_tags_match_nothing(saved_ch):
+    project_id = str(uuid4())
+    cleared = _seed_trace(saved_ch, project_id, ingested=["old"])
+    _save(project_id, cleared, [])
+
+    assert _filter_matches(saved_ch, project_id, "contains", ["old"]) == set()
+    assert _filter_matches(saved_ch, project_id, "not_contains", ["old"]) == {cleared}
+
+
+def test_filter_ignores_saved_tags_of_another_project(saved_ch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(saved_ch, project_id, ingested=["old"])
+    _save(str(uuid4()), trace_id, ["foreign"])
+
+    assert _filter_matches(saved_ch, project_id, "contains", ["foreign"]) == set()
+    assert _filter_matches(saved_ch, project_id, "contains", ["old"]) == {trace_id}
+
+
+def test_filter_matches_the_name_of_either_shape(saved_ch):
+    project_id = str(uuid4())
+    string_saved = _seed_trace(saved_ch, project_id, ingested=["x"])
+    object_saved = _seed_trace(saved_ch, project_id, ingested=["x"])
+    mixed_saved = _seed_trace(saved_ch, project_id, ingested=["x"])
+    object_ingested = _seed_trace(
+        saved_ch, project_id, ingested=[{"name": "ing", "color": "#0000ff"}]
+    )
+    _save(project_id, string_saved, ["alpha"])
+    _save(project_id, object_saved, [{"name": "alpha", "color": "#ff0000"}])
+    _save(project_id, mixed_saved, ["beta", {"name": "alpha", "color": "#00ff00"}])
+
+    assert _filter_matches(saved_ch, project_id, "contains", ["alpha"]) == {
+        string_saved,
+        object_saved,
+        mixed_saved,
+    }
+    assert _filter_matches(saved_ch, project_id, "contains", ["beta"]) == {mixed_saved}
+    assert _filter_matches(saved_ch, project_id, "contains", ["ing"]) == {
+        object_ingested
+    }
+    assert _filter_matches(saved_ch, project_id, "not_contains", ["alpha"]) == {
+        object_ingested
+    }
+
+
+def test_filter_value_equal_to_a_colour_does_not_match(saved_ch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(saved_ch, project_id)
+    _save(project_id, trace_id, [{"name": "alpha", "color": "#ff0000"}])
+
+    assert _filter_matches(saved_ch, project_id, "contains", ["#ff0000"]) == set()
+    assert _filter_matches(saved_ch, project_id, "contains", ["alpha"]) == {trace_id}
+
+
+def test_filter_empty_project_scope_reads_no_saved_tags(saved_ch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(saved_ch, project_id, ingested=["old"])
+    _save(project_id, trace_id, ["new"])
+    builder = ClickHouseFilterBuilderV2(project_ids=[])
+
+    sql = builder._native_trace_tags_latest_sql()
+    condition = builder._build_native_trace_tags_condition("array", "contains", ["new"])
+    rows = saved_ch.native.execute(
+        "SELECT DISTINCT trace_id FROM spans"
+        f" WHERE project_id = %(project_id)s AND {condition}",
+        {**builder._params, "project_id": project_id},
+    )
+
+    assert "0 = 1" in sql
+    assert rows == []
+
+
+# --------------------------------------------------------------------------- #
+# Trace detail
+# --------------------------------------------------------------------------- #
+def _patch_withheld_run(stack):
+    """Make the recording gate withhold the trace, as a run that keeps no
+    recordings does, with no database."""
+    gate = SimpleNamespace(withholds_any=True, call_urls=frozenset)
+    for target, replacement in (
+        ("simulate.utils.recording_visibility.execution_recordings_kept", False),
+        ("tracer.services.simulation_recordings.request_organization", None),
+    ):
+        stack.enter_context(
+            patch(target, lambda *args, _value=replacement, **kwargs: _value)
+        )
+    stack.enter_context(
+        patch(
+            "tracer.services.simulation_recordings.PageRecordingGate",
+            lambda *args, **kwargs: gate,
+        )
+    )
+    stack.enter_context(
+        patch(
+            "tracer.services.simulation_recordings.recording_lookups",
+            lambda: nullcontext(),
+        )
+    )
+
+
+class _DetailAnalytics(_FakeAnalytics):
+    """Serves the span reads from the fake and the saved-tags reads from the
+    private database."""
+
+    def __init__(self, client, **kwargs):
+        super().__init__(**kwargs)
+        self.client = client
+
+    def execute_ch_query(self, query, params=None, timeout_ms=None, **kwargs):
+        if "saved_entity_type" in (params or {}):
+            result = self.client.query(query, parameters=params)
+            return _FakeResult(list(result.named_results()))
+        return super().execute_ch_query(query, params, timeout_ms, **kwargs)
+
+
+def _detail(
+    ch,
+    project_id,
+    trace_id,
+    *,
+    pg_tags=None,
+    ingested='["ingested"]',
+    withheld=False,
+):
+    """The v2 trace detail of a trace whose one span carries ``ingested`` tags
+    (JSON text). ``withheld`` serves it as a trace of a run that keeps no
+    recordings."""
+    analytics = _DetailAnalytics(
+        ch.http,
+        project_rows=[{"project_id": project_id}],
+        span_rows=[
+            _root_span_row(id="S1", trace_id=trace_id, tags=ingested),
+        ],
+    )
+    view = MagicMock()
+    if pg_tags is not None:
+        view.get_serializer.return_value.data = {"id": trace_id, "tags": pg_tags}
+    with ExitStack() as stack:
+        _patch_v2_pg(
+            stack,
+            project_accessible=True,
+            pg_trace=SimpleNamespace() if pg_tags is not None else None,
+        )
+        if withheld:
+            _patch_withheld_run(stack)
+        projects = MagicMock()
+        scoped = projects.filter.return_value.values_list.return_value
+        scoped.__getitem__.return_value = [project_id]
+        stack.enter_context(patch.object(Project, "no_workspace_objects", projects))
+        return retrieve_trace_detail_ch(view, MagicMock(), trace_id, analytics)
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [(None, ["ingested"]), (["saved"], ["saved"]), ([], [])],
+)
+def test_detail_collector_only_trace(saved_ch, saved, expected):
+    project_id, trace_id = str(uuid4()), str(uuid4())
+    if saved is not None:
+        _save(project_id, trace_id, saved)
+
+    detail = _detail(saved_ch, project_id, trace_id)
+
+    assert detail["trace"]["tags"] == expected
+    span = detail["observation_spans"][0]["observation_span"]
+    assert span["tags"] == ["ingested"]
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [(None, ["pg"]), (["saved"], ["saved"]), ([], [])],
+)
+def test_detail_postgres_backed_trace(saved_ch, saved, expected):
+    project_id, trace_id = str(uuid4()), str(uuid4())
+    if saved is not None:
+        _save(project_id, trace_id, saved)
+
+    detail = _detail(saved_ch, project_id, trace_id, pg_tags=["pg"])
+
+    assert detail["trace"]["tags"] == expected
+
+
+REC_URL = "https://recordings.example.com/call-1/audio.wav"
+
+
+def test_detail_withheld_collector_trace_serves_no_url_in_trace_tags(saved_ch):
+    ingested = json.dumps([REC_URL, {"name": REC_URL, "color": "#ff0000"}, "ok"])
+    unsaved_project, unsaved_trace = str(uuid4()), str(uuid4())
+    saved_project, saved_trace = str(uuid4()), str(uuid4())
+    _save(
+        saved_project,
+        saved_trace,
+        [REC_URL, {"name": f"see {REC_URL}", "color": "#00ff00"}, "kept"],
+    )
+
+    from_ingested = _detail(
+        saved_ch, unsaved_project, unsaved_trace, ingested=ingested, withheld=True
+    )
+    from_saved = _detail(
+        saved_ch, saved_project, saved_trace, ingested=ingested, withheld=True
+    )
+
+    for detail in (from_ingested, from_saved):
+        assert "://" not in json.dumps(detail["trace"]["tags"])
+    # Whether the cleaner empties or drops an item whose name was a URL, the
+    # names without one are kept.
+    assert "ok" in from_ingested["trace"]["tags"]
+    assert "kept" in from_saved["trace"]["tags"]
+
+
+def test_detail_unwithheld_collector_trace_keeps_its_tags(saved_ch):
+    project_id, trace_id = str(uuid4()), str(uuid4())
+    ingested = json.dumps([REC_URL, {"name": "named", "color": "#ff0000"}])
+
+    detail = _detail(saved_ch, project_id, trace_id, ingested=ingested)
+
+    assert detail["trace"]["tags"] == [REC_URL, {"name": "named", "color": "#ff0000"}]
+
+
+def test_detail_collector_trace_shows_saved_object_tags(saved_ch):
+    project_id, trace_id = str(uuid4()), str(uuid4())
+    saved = [{"name": "red", "color": "#ff0000"}, "plain"]
+    _save(project_id, trace_id, saved)
+
+    assert _detail(saved_ch, project_id, trace_id)["trace"]["tags"] == saved
+
+
+def test_detail_span_tags_and_project_scope(saved_ch):
+    project_id, trace_id = str(uuid4()), str(uuid4())
+    _save(project_id, "S1", ["span-saved"], entity_type=ENTITY_SPAN)
+    _save(str(uuid4()), trace_id, ["foreign"])
+
+    detail = _detail(saved_ch, project_id, trace_id)
+
+    span = detail["observation_spans"][0]["observation_span"]
+    assert span["tags"] == ["span-saved"]
+    assert detail["trace"]["tags"] == ["ingested"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('["plain"]', ["plain"]),
+        (
+            '["plain", {"name": "styled", "color": "#ff0000"}]',
+            ["plain", {"name": "styled", "color": "#ff0000"}],
+        ),
+        ("[]", []),
+        (["already", "parsed"], ["already", "parsed"]),
+        ("not json", []),
+        (None, []),
+    ],
+)
+def test_list_row_tags_are_a_list(raw, expected):
+    from tracer.views.trace import _trace_list_row_tags
+
+    # The list grid's Tags cell only shows a list; ClickHouse returns JSON text.
+    assert _trace_list_row_tags({"trace_tags": raw}) == expected

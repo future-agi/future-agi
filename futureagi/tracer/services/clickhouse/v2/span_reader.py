@@ -35,7 +35,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -49,6 +49,12 @@ from tracer.services.clickhouse.v2.query_settings import (
     application_read_settings,
     current_settings,
 )
+from tracer.services.clickhouse.v2.saved_tags_overlay import (
+    build_saved_tags_query,
+    saved_tags_from_rows,
+    tag_names,
+)
+from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_SPAN, tags_to_text
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     _SENTINEL_MARKER,
     ENCODING_INLINE,
@@ -333,6 +339,8 @@ _TRACE_UNIT_SETTINGS = {
 # (about 40 bytes a UUID) and ClickHouse parses at most max_query_size (256
 # KiB) of a statement; the bounded survivor map binds its list twice.
 _REMAP_ID_BATCH = 2500
+# Span ids bound into one saved-tags lookup (same statement-size bound).
+_SAVED_TAGS_ID_BATCH = 2500
 
 # FINAL merges every part covering the queried key range, so its cost tracks the
 # project's span volume, not the number of ids asked for. On dev: a 500-id heavy
@@ -1066,12 +1074,89 @@ class CHSpanReader:
             scope.org_id,
         )
 
+    def saved_span_tags(
+        self, ids_by_project: Mapping[str, Iterable[str]]
+    ) -> dict[tuple[str, str], list[str | dict[str, str]]]:
+        """Saved tags of spans, ``{(project_id, span_id): tags}``, from one
+        batched lookup per project. A span with no live saved row (or a row
+        that cannot be read) is absent; a span whose saved list was cleared
+        maps to ``[]``. Items keep their stored shape (a tag name or a
+        ``{"name", "color"}`` object). Every lookup is scoped to the project
+        its ids were read from."""
+        saved: dict[tuple[str, str], list[str | dict[str, str]]] = {}
+        for project_id, span_ids in ids_by_project.items():
+            unique = list(dict.fromkeys(str(i) for i in span_ids if i))
+            for start in range(0, len(unique), _SAVED_TAGS_ID_BATCH):
+                sql, params = build_saved_tags_query(
+                    project_id=project_id,
+                    entity_type=ENTITY_SPAN,
+                    entity_ids=unique[start : start + _SAVED_TAGS_ID_BATCH],
+                )
+                rows = self._client.query(sql, parameters=params).result_rows
+                for span_id, tags in saved_tags_from_rows(rows).items():
+                    saved[(_uuid_text(project_id), span_id)] = tags
+        return saved
+
+    def _overlay_saved_tags(
+        self, spans: list[CHSpan], *, scope: _ReadScope
+    ) -> list[CHSpan]:
+        """``spans`` with the tags of each span that has a saved row replaced
+        by the saved tags (an explicit empty list included). Order and length
+        are preserved; spans outside ``scope`` are left as read."""
+        ids_by_project: dict[str, list[str]] = {}
+        for span in spans:
+            if span.project_id and scope.allows(span.project_id, span.org_id):
+                ids_by_project.setdefault(_uuid_text(span.project_id), []).append(
+                    span.id
+                )
+        saved = self.saved_span_tags(ids_by_project) if ids_by_project else {}
+        if not saved:
+            return spans
+        out: list[CHSpan] = []
+        for span in spans:
+            tags = saved.get((_uuid_text(span.project_id or ""), span.id))
+            if tags is not None:
+                span = replace(span, tags=tags_to_text(tags))
+            out.append(span)
+        return out
+
+    def _overlay_saved_tags_dicts(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        project_key: str,
+        scope: _ReadScope,
+        project_id_fallback: str | None = None,
+        names_only: bool = False,
+    ) -> None:
+        """Replace ``tags`` in place on each dict row that has a saved row. A
+        row's project is its ``project_key`` value, or ``project_id_fallback``
+        when it carries none; rows outside ``scope`` are left as read.
+
+        ``names_only`` writes each tag as its name (a string item as is, an
+        object item's ``name``), for the dataset export rows, so an export
+        never carries a tag object."""
+        ids_by_project: dict[str, list[str]] = {}
+        for row in rows:
+            pid = row.get(project_key) or project_id_fallback
+            if pid and scope.allows(pid, row.get("org_id")):
+                ids_by_project.setdefault(_uuid_text(pid), []).append(str(row["id"]))
+        saved = self.saved_span_tags(ids_by_project) if ids_by_project else {}
+        for row in rows:
+            pid = row.get(project_key) or project_id_fallback
+            tags = saved.get((_uuid_text(pid or ""), str(row["id"])))
+            if tags is not None:
+                row["tags"] = tags_to_text(tag_names(tags) if names_only else tags)
+
     def _hydrate_chspans(
         self, spans: list[CHSpan], *, scope: _ReadScope
     ) -> list[CHSpan]:
-        """Batch-hydrate Phase 1 ``items_v1`` spans from ``trajectory_items``.
+        """Replace each span's tags with its saved tags (one batched lookup
+        per project), then batch-hydrate Phase 1 ``items_v1`` spans from
+        ``trajectory_items``.
 
-        Issues ZERO queries when all spans use ``payload_encoding == 'inline'``.
+        The trajectory step issues ZERO queries when all spans use
+        ``payload_encoding == 'inline'``.
 
         Only rows inside ``scope`` (the tenant scope the read's SQL applied)
         are hydrated. A row outside it cannot come back from a scoped read;
@@ -1079,7 +1164,10 @@ class CHSpanReader:
         ``trajectory_hydration_scope_violation``, never filled from another
         tenant's items. Order and length are preserved.
         """
-        if not spans or not is_trajectory_store_read_enabled():
+        if not spans:
+            return spans
+        spans = self._overlay_saved_tags(spans, scope=scope)
+        if not is_trajectory_store_read_enabled():
             return spans
         allowed = [
             i
@@ -2132,13 +2220,17 @@ class CHSpanReader:
             # Never alias an aggregate to the bare key column name (`project_id`),
             # or ClickHouse 25.3's analyzer rejects `PREWHERE project_id = ...`
             # with Code 184 ILLEGAL_AGGREGATION.
-            sql_alias = (
-                f"{alias}_str" if include_traj and alias == "project_id" else alias
-            )
+            sql_alias = f"{alias}_str" if alias == "project_id" else alias
             select_exprs.append(
                 f"argMax({_EXPORT_COLUMN_SQL[alias]}, _version) AS {sql_alias}"
             )
             aliases.append(alias)
+        if "tags" in columns:
+            # The project each span was read from scopes its saved-tags lookup.
+            select_exprs.append(
+                "argMax(toString(project_id), _version) AS saved_tags_project"
+            )
+            aliases.append("saved_tags_project")
 
         where = ["id IN %(ids)s"]
         params: dict[str, Any] = {"ids": tuple(str(span_id) for span_id in span_ids)}
@@ -2170,6 +2262,13 @@ class CHSpanReader:
         export_scope = _ReadScope.of(
             project_id=project_id, project_ids=pids, org_id=org_id
         )
+        if "tags" in columns and dicts:
+            self._overlay_saved_tags_dicts(
+                dicts,
+                project_key="saved_tags_project",
+                scope=export_scope,
+                names_only=True,
+            )
         if needs_hydration and dicts:
             self._hydrate_dict_rows(
                 dicts,
@@ -2483,6 +2582,11 @@ class CHSpanReader:
         select_exprs = ["id", "trace_id"]
         for expr, alias in cols:
             select_exprs.append(f"argMax({expr}, _version) AS {alias}")
+        # The project each span was read from scopes its saved-tags lookup.
+        select_exprs.append(
+            "argMax(toString(project_id), _version) AS saved_tags_project"
+        )
+        aliases = (*aliases, "saved_tags_project")
         if owner_org_id:
             # A tuple keeps a latest NULL: argMax skips NULL values themselves.
             select_exprs.append("argMax(tuple(org_id), _version).1 AS latest_org_id")
@@ -2521,6 +2625,12 @@ class CHSpanReader:
                         "the read is tagged with another organization"
                     )
         if all_dicts:
+            self._overlay_saved_tags_dicts(
+                all_dicts,
+                project_key="saved_tags_project",
+                scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+                names_only=True,
+            )
             if include_traj:
                 self._hydrate_dict_rows(
                     all_dicts,
@@ -2542,6 +2652,7 @@ class CHSpanReader:
 
         result: dict[str, list[dict[str, Any]]] = {}
         for d in all_dicts:
+            d.pop("saved_tags_project", None)
             if include_traj:
                 for col in TRAJECTORY_SPAN_COLUMNS:
                     d.pop(col, None)
@@ -3923,6 +4034,8 @@ class CHSpanReader:
         columns: list[str] | None = None,
     ) -> dict[str, CHSpan] | dict[str, dict]:
         """For each trace_id, return the root span (parent_span_id = '').
+        With ``columns`` the rows are dict projections that carry the ingested
+        tags; without it the spans are hydrated and carry saved tags.
         Picks the earliest by (start_time, id) on ties. Returns a dict so
         callers can do O(1) trace_id → root_span lookups without zipping
         result orders to input orders.
@@ -4083,7 +4196,7 @@ class CHSpanReader:
     ) -> list[dict[str, Any]]:
         """``trace_spans_query`` run on this reader: each span read as a dict
         of ``columns``, in the order read, not hydrated from
-        ``trajectory_items``."""
+        ``trajectory_items``. A ``tags`` column holds the ingested tags."""
         sql, params, settings = self.trace_spans_query(
             trace_ids,
             project_id=project_id,

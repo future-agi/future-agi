@@ -55,6 +55,8 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
+from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
+from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
 from tracer.services.simulation_visibility import SIMULATION_FILTER_INCLUDE
 
 # Columns the trace-list content replay adds when it carries the trace
@@ -2418,9 +2420,15 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
 
     @staticmethod
     def _trace_tags_select_sql() -> str:
-        """Project tags from the bounded latest trace row, without a dictionary."""
+        """Project the saved tags when a saved row exists for the trace (an
+        explicit empty list included), else the bounded latest trace row's
+        tags, without a dictionary."""
 
-        return "ifNull(nullIf(latest_trace_tags, ''), '[]') AS trace_tags"
+        return (
+            "if(ifNull(saved_trace_tags_id, '') != '', "
+            "ifNull(saved_trace_tags, '[]'), "
+            "ifNull(nullIf(latest_trace_tags, ''), '[]')) AS trace_tags"
+        )
 
     def _trace_tags_join_sql(self) -> str:
         """Resolve trace tags directly from the CH25 ``traces`` table.
@@ -2430,8 +2438,16 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         discard a latest tombstone, and join on both tenant and trace identity.
         This preserves the dictionary's missing-row ``[]`` contract while
         avoiding a runtime ``dictGet`` privilege dependency.
+
+        A second bounded join reads the latest live saved tags for the same
+        page ids; the select prefers it over the ingested tags.
         """
 
+        saved_sql = saved_tags_select_sql(
+            project_predicate=self.project_filter_sql(),
+            entity_type_sql=f"'{ENTITY_TRACE}'",
+            entity_filter=" AND entity_id IN %(content_trace_ids)s",
+        )
         return f"""
         LEFT ANY JOIN (
             SELECT
@@ -2447,6 +2463,15 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         ) AS latest_trace_tags_rows
           ON latest_physical_roots.project_id = trace_tags_project_id
          AND latest_physical_roots.trace_id = trace_tags_trace_id
+        LEFT ANY JOIN (
+            SELECT
+                project_id AS saved_trace_tags_project_id,
+                entity_id AS saved_trace_tags_id,
+                latest_tags AS saved_trace_tags
+            FROM ({saved_sql})
+        ) AS saved_trace_tags_rows
+          ON latest_physical_roots.project_id = saved_trace_tags_project_id
+         AND latest_physical_roots.trace_id = saved_trace_tags_id
         """
 
     def build_user_id_query(

@@ -68,6 +68,10 @@ class TraceSerializer(serializers.ModelSerializer):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # Tags change only through the tags endpoint, which writes the saved
+        # tags. Creation still takes them as source data.
+        if self.instance is not None:
+            self.fields["tags"].read_only = True
         # References resolve only within the projects the request can read now;
         # without a request they resolve to nothing.
         projects = project_queryset_for_request(self.context.get("request"))
