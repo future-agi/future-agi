@@ -159,8 +159,13 @@ def test_session_graph_identity_is_versioned(monkeypatch):
 )
 @pytest.mark.parametrize(
     "earlier",
-    [None, 1, 3],
-    ids=["unversioned", "median-v1", "whole-second-bounds-v3"],
+    [None, 1, 3, 4],
+    ids=[
+        "unversioned",
+        "median-v1",
+        "whole-second-bounds-v3",
+        "root-only-session-usage-v4",
+    ],
 )
 def test_versioned_identity_never_reads_an_earlier_snapshot(namespace, earlier):
     base = {
@@ -430,6 +435,55 @@ def test_latency_snapshot_marked_mean_is_served(monkeypatch, module, read_graph)
     assert payload.get("query_cached") is True
     assert _served_values(payload) == [_OLD_WORKER_VALUE]
     assert payload.get("metric_statistic") == "mean"
+
+
+@pytest.mark.usefixtures("clean_cache")
+@pytest.mark.parametrize(("module", "read_graph"), _SURFACES)
+def test_legacy_latency_snapshot_serves_utc_bucket(monkeypatch, module, read_graph):
+    old = _cached_payload("latency", metric_statistic="mean")
+    old["data"][0]["timestamp"] = "2026-06-01T00:00:00"
+    _seed_cache_on_first_read(monkeypatch, module, old)
+
+    payload = read_graph(monkeypatch, "latency")
+
+    assert payload["query_cached"] is True
+    assert payload["data"] == [
+        {**old["data"][0], "timestamp": "2026-06-01T00:00:00+00:00"}
+    ]
+
+
+@pytest.mark.usefixtures("clean_cache")
+def test_legacy_eval_chart_series_list_snapshot_serves_utc_buckets():
+    # The eval chart caches one series per choice as a list, not a dict; an
+    # older worker's naive buckets in every series are served as UTC.
+    namespace = "observe-eval-chart-series"
+    identity = {
+        "project_id": PROJECT,
+        "filters": [_WINDOW_FILTER],
+        "interval": "day",
+        "req_data_config": {"id": "quality", "type": "EVAL", "output_type": "CHOICES"},
+        "eval_name": "quality",
+        "organization_id": ORG,
+    }
+    old = []
+    for choice, stamp in (
+        ("good", "2026-06-01T00:00:00"),
+        ("bad", "2026-06-02T00:00:00"),
+    ):
+        series = _cached_payload("quality", name=choice)
+        series["data"][0]["timestamp"] = stamp
+        old.append(series)
+    exact_aggregation_cache.publish_exact_snapshot(namespace, identity, old)
+
+    served = exact_aggregation_cache.read_exact_snapshot(namespace, identity)
+
+    assert isinstance(served, list) and len(served) == 2
+    assert all(series["query_cached"] is True for series in served)
+    assert [series["name"] for series in served] == ["good", "bad"]
+    assert [series["data"] for series in served] == [
+        [{**old[0]["data"][0], "timestamp": "2026-06-01T00:00:00+00:00"}],
+        [{**old[1]["data"][0], "timestamp": "2026-06-02T00:00:00+00:00"}],
+    ]
 
 
 @pytest.mark.usefixtures("clean_cache")

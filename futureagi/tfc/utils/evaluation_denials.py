@@ -23,11 +23,14 @@ class EvaluationDenied(Exception):
     def as_dict(self):
         return {**self.details, "code": self.code, "message": str(self)}
 
+    def _response(self, general_methods):
+        # Default for a bare EvaluationDenied (raise_if_evaluation_denied),
+        # which has no subclass-specific response: a generic typed refusal
+        # carrying the denial's own code and message.
+        return general_methods.custom_error_response(403, str(self), code=self.code)
+
     def response(self, general_methods):
-        # Only the subclasses define _response. A bare EvaluationDenied
-        # (raise_if_evaluation_denied) has none, so this call raises
-        # AttributeError on it.
-        response = self._response(general_methods)  # type: ignore[attr-defined]
+        response = self._response(general_methods)
         if self.completed_results is not None:
             # Earlier items have already executed and may have been charged.
             # Callers must resume at failed_index, not retry the entire batch.

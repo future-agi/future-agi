@@ -115,7 +115,7 @@ class FakeSandbox:
         self.paths.append(path)
         # ALK's sandbox serves /health without the token; every other route needs it.
         if path == "health":
-            return _Response(200, {"status": "ok"})
+            return _Response(200, {"status": "ok", "isolation": "per_user"})
         if headers.get("Authorization") != f"Bearer {self.token}":
             return _Response(401, {"detail": "invalid token"})
         if path == "rl/serve":
@@ -302,8 +302,13 @@ def provider(monkeypatch):
     monkeypatch.setattr(
         rl_sessions.requests, "post", lambda url, **kw: call("POST", url, **kw)
     )
-    # The boot runs inline instead of as a workflow.
+    # The boot and tool discovery run inline instead of as workflows.
     monkeypatch.setattr(rl_sessions, "_start_boot", rl_sessions.boot)
+    monkeypatch.setattr(
+        rl_sessions,
+        "_start_tools_discovery",
+        lambda _base_key, **kw: rl_sessions.run_tools_discovery(**kw),
+    )
     return fake
 
 
@@ -1965,7 +1970,7 @@ class TestBootRetry:
                 raise rl_sessions._BootTimedOut(
                     "sandbox_not_ready", "never answered", status_code=503
                 )
-            waited(preview)
+            return waited(preview)
 
         monkeypatch.setattr(rl_sessions, "_wait_until_up", wait)
 

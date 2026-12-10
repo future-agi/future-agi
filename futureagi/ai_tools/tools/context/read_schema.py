@@ -144,12 +144,23 @@ class ReadSchemaTool(BaseTool):
 
     def _get_eval_templates(self, context: ToolContext) -> Optional[str]:
         try:
+            from django.db.models import Q
+
+            from model_hub.models.choices import OwnerChoices
             from model_hub.models.evals_metric import EvalTemplate
 
-            templates = EvalTemplate.objects.filter(
-                organization=context.organization,
-                workspace=context.workspace,
-            ).values_list("id", "name", "owner", "eval_tags")[:20]
+            templates = (
+                EvalTemplate.no_workspace_objects.filter(deleted=False)
+                .filter(
+                    Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True)
+                    | Q(
+                        organization=context.organization,
+                        workspace=context.workspace,
+                    )
+                )
+                .values_list("id", "name", "owner", "eval_tags")
+                .order_by("name")[:20]
+            )
 
             if not templates:
                 return None

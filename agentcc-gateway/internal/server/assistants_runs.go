@@ -89,12 +89,15 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 	}
 	flusher.Flush()
 
-	// fail ends a stream that stopped early, telling the client why unless
-	// the client is the one that left.
+	// A step can fail before the run reports its final usage. After reporting
+	// a failure, keep observing the run for accounting only.
+	reported := false
 	fail := func(err error) {
-		if apiErr := streamEndError(ctx, err); apiErr != nil {
-			rc.AddError(apiErr)
-			writeAndFlush(w, flusher, assistantsStreamErrorEvent(apiErr))
+		if !reported {
+			if apiErr := streamEndError(ctx, err); apiErr != nil {
+				rc.AddError(apiErr)
+				writeAndFlush(w, flusher, assistantsStreamErrorEvent(apiErr))
+			}
 		}
 		finalize(ctx.Err() != nil)
 	}
@@ -109,14 +112,20 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 			fail(readErr)
 			return
 		}
-		switch {
-		case ev.Name == "error":
-			rc.AddError(upstreamStreamError(ev.Data()))
-		case strings.HasPrefix(ev.Name, "thread.run."):
-			h.observeRun(ctx, rc, ev.Data(), startsRun && ev.Name == "thread.run.created")
+		data := ev.Data()
+		if strings.HasPrefix(ev.Name, "thread.run.") {
+			h.observeRun(ctx, rc, data, startsRun && ev.Name == "thread.run.created")
 		}
-		if len(ev.Raw) > 0 {
-			if _, writeErr := w.Write(ev.Raw); writeErr != nil {
+		out := ev.Raw
+		if reported {
+			out = nil
+		} else if apiErr := nativeStreamError(ev.Name, data); apiErr != nil {
+			rc.AddError(apiErr)
+			out = assistantsStreamErrorEvent(apiErr)
+			reported = true
+		}
+		if len(out) > 0 {
+			if _, writeErr := w.Write(out); writeErr != nil {
 				slog.Warn("error writing assistants stream", "request_id", rc.RequestID, "error", writeErr)
 				finalize(true)
 				return
@@ -171,6 +180,20 @@ func (h *Handlers) observeRun(ctx context.Context, rc *models.RequestContext, da
 		delete(rc.Metadata, key)
 	}
 	for key, value := range charge.Metadata {
+		switch key {
+		case models.MetadataVideoID, models.MetadataVideoSettlement, models.MetadataVideoCostUSD,
+			models.MetadataVideoGlobalScopes, models.MetadataVideoWire:
+			// A run is not a video request, so it carries none of the video
+			// lifecycle's keys: its spend is recorded as usual, whatever the
+			// stored charge holds.
+			continue
+		case "model_alias", "rbac_team":
+			// Neither belongs to a run: aliases are resolved only on the chat
+			// and Anthropic paths, and the team comes from key_team, which the
+			// budget prefers. A stored value cannot discount the run or move
+			// its spend to another team.
+			continue
+		}
 		rc.Metadata[key] = value
 	}
 	rc.UserID = charge.UserID

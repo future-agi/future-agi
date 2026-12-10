@@ -40,6 +40,16 @@ func (e *targetExclusion) Error() string { return e.exhausted.Error() }
 // eligible target remains. Errors returned by provider calls are not admissions.
 func ExcludeTarget(exhausted error) error { return &targetExclusion{exhausted: exhausted} }
 
+// exclusionOf returns the ExcludeTarget decision err carries, or nil when err
+// is not one.
+func exclusionOf(err error) *targetExclusion {
+	var policy *targetExclusion
+	if errors.As(err, &policy) {
+		return policy
+	}
+	return nil
+}
+
 // FailoverCallFunc is called for each failover attempt.
 // providerID is the provider to use, modelOverride overrides the model name.
 type FailoverCallFunc func(ctx context.Context, providerID string, modelOverride string) error
@@ -134,9 +144,22 @@ func (f *Failover) IsEnabled() bool {
 	return f != nil && f.cfg.Enabled && f.router != nil
 }
 
+// IsGatewayToolRefusal reports a 400 the gateway raised itself, before any
+// upstream call, because the request's tool settings cannot be carried
+// faithfully (an error built by models.ErrToolRefusal). Another target or
+// model would not make the request valid, and one that ignores the setting
+// would answer 200 and hide the refusal, so it is never retried or failed
+// over, whatever status list is configured. It matches the marker the gateway
+// set at construction, never a code or message text, so an upstream error
+// that happens to carry the same code does not qualify.
+func IsGatewayToolRefusal(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 400 && apiErr.IsToolRefusal()
+}
+
 // ShouldFailover returns true if the error should trigger a failover attempt.
 func (f *Failover) ShouldFailover(err error) bool {
-	if err == nil || DispatchRejection(err) != nil {
+	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}
 
@@ -174,7 +197,11 @@ func (f *Failover) ExecuteStream(ctx context.Context, model string, call Failove
 func (f *Failover) execute(ctx context.Context, model string, call FailoverCallFunc, transfer bool) (*FailoverResult, *ProbeLease, error) {
 	excluded := make(map[string]bool)
 	var lastErr error
-	var exclusionErr error
+	// exclusionErr is the latest exclusion for any reason but a dispatch
+	// rejection (a lock, say); rejectionErr the latest that is one (a target
+	// the caller's credential does not grant). They are kept apart so that a
+	// rejection never masks another reason a target was left out.
+	var exclusionErr, rejectionErr error
 	var circuitRefused bool
 	var originalProvider string
 	independent := f.independentHealth
@@ -200,7 +227,14 @@ func (f *Failover) execute(ctx context.Context, model string, call FailoverCallF
 			if lastErr != nil {
 				return nil, nil, lastErr // Return the actual provider error, not "no targets"
 			}
-			if exclusionErr != nil && !circuitRefused {
+			// A rejection is the answer only when every target was left out
+			// for that reason: none was refused by its circuit, none excluded
+			// otherwise, and none (an unhealthy one, say) was never offered.
+			// Any other mix is ordinary unavailability, reported below.
+			if rejectionErr != nil && exclusionErr == nil && !circuitRefused && f.router.everyTargetIn(model, excluded) {
+				return nil, nil, rejectionErr
+			}
+			if exclusionErr != nil && rejectionErr == nil && !circuitRefused {
 				return nil, nil, exclusionErr
 			}
 			if len(excluded) > 0 || f.router.TargetCount(model) > 0 {
@@ -236,11 +270,19 @@ func (f *Failover) execute(ctx context.Context, model string, call FailoverCallF
 				excluded[result.Target.ProviderID] = true
 				continue
 			}
-			var policy *targetExclusion
-			if f.admit != nil && errors.As(admissionErr, &policy) {
-				exclusionErr = policy.exhausted
+			if policy := exclusionOf(admissionErr); f.admit != nil && policy != nil {
+				if DispatchRejection(policy.exhausted) != nil {
+					rejectionErr = policy.exhausted
+				} else {
+					exclusionErr = policy.exhausted
+				}
 				excluded[result.Target.ProviderID] = true
 				continue
+			}
+			// A rejection of the request itself, not of this target, ends the
+			// traversal as it is, ahead of an earlier provider error.
+			if DispatchRejection(admissionErr) != nil {
+				return nil, nil, admissionErr
 			}
 			if lastErr != nil {
 				return nil, nil, lastErr
