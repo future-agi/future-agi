@@ -970,11 +970,12 @@ jobs:
       # touch agentcc-gateway/ would otherwise run them against a released
       # :latest that predates that behavior.
       BUILD_GATEWAY: "true"
-      # The shared bake step builds the frontend with the Insights hub
-      # (docker-bake.hcl), so its flows run in the ordinary legs. Hand-off links
-      # still open the Observe pages with the flag on, so existing flows keep
-      # their URLs. Production keeps the Dockerfile default (off). The bake
-      # reads e2e-cache.yml's frontend-insights-hub layer cache for this build.
+      # Passed at container start (docker-compose.e2e.yml,
+      # docker-compose.standalone-e2e.yml -> frontend/docker-entrypoint.sh) so
+      # the ordinary legs share the default frontend image and :frontend cache
+      # while running the Insights hub flows. Hand-off links still open the
+      # Observe pages with the flag on, so existing flows keep their URLs.
+      # Production keeps the default (off).
       VITE_INSIGHTS_HUB: "on"
       E2E_LAST_SHARD: ${{ matrix.shard == matrix.total }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
@@ -1782,7 +1783,9 @@ jobs:
           - { cohort: campaign-cold, stack: distributed }
           - { cohort: campaign-configured, stack: distributed }
     env:
-      # The shared bake step builds the frontend with the Skills trace UI (docker-bake.hcl).
+      # Passed at container start (docker-compose.e2e.yml,
+      # docker-compose.standalone-e2e.yml -> frontend/docker-entrypoint.sh) so
+      # the Skills cohorts share the default frontend image and :frontend cache.
       VITE_SKILL_TRACES: "on"
       SKILLS_COHORT: ${{ matrix.cohort }}
       E2E_SKILLS_CAMPAIGNS_ENABLED: ${{ startsWith(matrix.cohort, 'campaign-') && 'true' || 'false' }}
@@ -2217,7 +2220,9 @@ jobs:
         include:
           - { cohort: campaign-executor, stack: distributed }
     env:
-      # The shared bake step builds the frontend with the Skills trace UI (docker-bake.hcl).
+      # Passed at container start (docker-compose.e2e.yml,
+      # docker-compose.standalone-e2e.yml -> frontend/docker-entrypoint.sh) so
+      # the Skills cohorts share the default frontend image and :frontend cache.
       VITE_SKILL_TRACES: "on"
       SKILLS_COHORT: ${{ matrix.cohort }}
       E2E_SKILLS_CAMPAIGNS_ENABLED: "true"
@@ -2793,8 +2798,10 @@ jobs:
           mkdir -p -m 0700 "$DOCKER_CONFIG"
           export BUILDX_CONFIG="$HOME/.docker/buildx"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          docker buildx bake -f e2e/stack/docker-bake.hcl --set backend.args.IMAGE_VARIANT=standard \
-            --set frontend.args.VITE_HOST_API=http://localhost:28113 default
+          # VITE_HOST_API comes from e2e/stack/error-feed-e2e.env at container
+          # start (docker-entrypoint.sh), so this job shares the default
+          # frontend image and :frontend layer cache.
+          docker buildx bake -f e2e/stack/docker-bake.hcl --set backend.args.IMAGE_VARIANT=standard default
           docker buildx prune -af
           for var in FUTURE_AGI_VERSION FRONTEND_VERSION FI_COLLECTOR_VERSION E2E_FI_COLLECTOR_VERSION \
               AGENTCC_GATEWAY_VERSION CODE_EXECUTOR_VERSION E2E_GOOGLE_IMAGE_TAG; do

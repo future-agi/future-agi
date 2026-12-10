@@ -227,14 +227,15 @@ bin/e2e test
 The E2E overlay sets the collector and observation consumer image together through
 `E2E_FI_COLLECTOR_VERSION`, so both run the same observation protocol.
 
-**The Insights hub build flag.** The E2E frontend is built with `VITE_INSIGHTS_HUB=on`: the
-ordinary legs of `e2e-ci.yml` (`docker-bake.hcl` passes it through), the ordinary suite of
-`e2e-stack-profile.yml`, `bin/e2e build frontend` and `bin/e2e build standalone`. So the
-`flows/insights-hub/` specs (`INSIGHTSHUB-E2E-nnn`) run in the ordinary suite. `e2e-cache.yml`
-warms a separate `frontend-insights-hub` layer cache for these builds. The Skills cohorts (which
-set the separate `VITE_SKILL_TRACES` flag), `bin/install --from-source` and production builds
-keep the Dockerfile default, `off`. With the flag on, hand-off links still open the Observe
-Insights and Ask pages, so the existing Observe flows keep their URLs.
+**The Insights hub UI flag.** Every E2E CI leg builds the same default `frontend` image and
+reuses the single `:frontend` layer cache (`e2e-cache.yml`). The ordinary legs of `e2e-ci.yml`
+and `e2e-stack-profile.yml` pass `VITE_INSIGHTS_HUB=on` into the container at runtime
+(`docker-compose.e2e.yml` / `docker-compose.standalone-e2e.yml` -> `frontend/docker-entrypoint.sh`
+writing `/config.js`), so the `flows/insights-hub/` specs (`INSIGHTSHUB-E2E-nnn`) run in the
+ordinary suite. Local `bin/e2e build frontend` and `bin/e2e build standalone` also bake both
+flags on as build-time defaults; `bin/install --from-source` and production builds keep the
+Dockerfile default, `off`. With the flag on, hand-off links still open the Observe Insights and
+Ask pages, so the existing Observe flows keep their URLs.
 
 **Which one to use when.**
 
@@ -1256,7 +1257,9 @@ and `SKILL_TRACE_PAIR_SHA256` from the independent producer outputs. Run
 `interpreters <dist> <new-dir>` to prepare traced and plain Python installs.
 A checksum computed only from a downloaded package directory cannot authenticate it.
 
-Only the E2E frontend is built with `VITE_SKILL_TRACES=on`. Host cases receive
+Only the Skills E2E cohorts set `VITE_SKILL_TRACES=on` at container start (via
+`docker-compose.e2e.yml` / `docker-compose.standalone-e2e.yml`, overriding the default `off` in
+the shared `frontend` image). Host cases receive
 `SKILL_TRACES_PYTHON` (SDK with telemetry) and `SKILL_TRACES_NO_OTEL_PYTHON`
 (plain SDK, OpenTelemetry explicitly absent). Inventory and rollout clients use
 `CTXHUB_J5_PYTHON`; `E2E_SKILLS_CAMPAIGNS_ENABLED` is false for inventory and
