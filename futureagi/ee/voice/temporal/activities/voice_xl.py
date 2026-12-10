@@ -403,6 +403,7 @@ async def fetch_verified_client_call_data(
         is_permanent_call_read_error,
     )
     from ee.voice.services.voice_engine import CALL_RESULT_READ_ATTEMPTS
+    from simulate.semantics import CallExecutionStatus, CallType
     from tfc.temporal.common.heartbeat import Heartbeater
 
     vapi_key = ProviderChoices.VAPI.value
@@ -434,8 +435,8 @@ async def fetch_verified_client_call_data(
                     )
                 our_call_data = FAGICallData(
                     call_id=str(call.id),
-                    call_type=input.call_type,
-                    status=call.status,
+                    call_type=CallType(input.call_type),
+                    status=CallExecutionStatus(call.status),
                     assistant_id=input.system_assistant_id or "",
                     system_phone_number=input.system_phone_number or "",
                     customer_phone_number=input.customer_phone_number or "",
@@ -444,6 +445,11 @@ async def fetch_verified_client_call_data(
                     recording_available=call.recording_available,
                     recording_url=call.recording_url,
                     log_url=None,
+                    ended_reason=None,
+                    cost_breakdown={},
+                    analysis_data={},
+                    evaluation_data={},
+                    metadata={},
                     created_at=(
                         call.created_at.isoformat() if call.created_at else None
                     ),
@@ -461,7 +467,7 @@ async def fetch_verified_client_call_data(
                 )(
                     FindClientCallInput(
                         customer_api_key=input.client_api_key,
-                        customer_assistant_id=input.client_assistant_id,
+                        customer_assistant_id=input.client_assistant_id or "",
                         our_call_data=our_call_data,
                         customer_voice_service_provider=input.client_provider,
                         time_window_seconds=10,

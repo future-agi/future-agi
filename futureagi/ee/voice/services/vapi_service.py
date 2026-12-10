@@ -2781,9 +2781,7 @@ class VapiService(VoiceServiceBlueprint):
         from simulate.models.test_execution import CallExecution
 
         call = await CallExecution.objects.aget(id=call_execution_id)
-        provider_data = (call.provider_call_data or {}).get(
-            ProviderChoices.VAPI.value
-        )
+        provider_data = (call.provider_call_data or {}).get(ProviderChoices.VAPI.value)
         if (
             not isinstance(provider_data, dict)
             or provider_data.get("id") != expected_provider_call_id

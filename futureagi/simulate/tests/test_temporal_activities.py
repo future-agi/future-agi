@@ -1042,9 +1042,7 @@ def _vapi_call(call_id: str, **extra: Any) -> dict[str, Any]:
                 {"role": "bot", "message": "Hello", "time": 1, "endTime": 2},
                 {"role": "user", "message": "Hi there", "time": 3, "endTime": 4},
             ],
-            "recording": {
-                "mono": {"combinedUrl": f"https://r.example/{call_id}.wav"}
-            },
+            "recording": {"mono": {"combinedUrl": f"https://r.example/{call_id}.wav"}},
         },
     }
     payload.update(extra)
@@ -1303,8 +1301,6 @@ class TestFetchAndPersistCallResultActivity:
     ):
         """VAPI still reports the provider's own cost entries."""
         activity = _ee_voice_large().fetch_and_persist_call_result
-        from temporalio.testing import ActivityEnvironment
-
         from ee.voice.services.types.voice import RecordingUrls
         from ee.voice.services.vapi_service import VapiService
         from simulate.temporal.types.activities import FetchAndPersistCallResultInput
@@ -3275,7 +3271,17 @@ class TestVapiResultReadRetries:
         call_execution: CallExecution,
         temporal_test_server_options: dict[str, str],
     ) -> None:
+        from temporalio import activity
+
         from ee.usage.schemas.event_types import BillingEventType
+
+        def attempt_clock() -> datetime:
+            # The test server skips the backoff waits, so the window is measured
+            # on the attempt's own (server) clock, as a real wait would be.
+            try:
+                return activity.info().started_time
+            except RuntimeError:
+                return datetime.now(UTC)
 
         http = _VapiHttp(
             *[_vapi_response(429)] * 4, _vapi_response(200, _vapi_call("vapi-call"))
@@ -3283,6 +3289,8 @@ class TestVapiResultReadRetries:
         with (
             patch.dict(os.environ, VAPI_TEST_ENV),
             _serve_vapi(http),
+            patch("ee.voice.temporal.activities.voice_large._utc_now", attempt_clock),
+            patch("ee.voice.services.vapi_service._utc_now", attempt_clock),
             _rehost_stub(),
             patch("ee.usage.services.emitter.emit") as emit,
         ):
@@ -3448,9 +3456,7 @@ class TestVapiCleanupRead:
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "case", ["redirect", "not-found", "other-call-id"]
-    )
+    @pytest.mark.parametrize("case", ["redirect", "not-found", "other-call-id"])
     async def test_cleanup_after_a_refused_poll_is_one_get_then_status_only(
         self, call_execution: CallExecution, case: str
     ) -> None:
@@ -4759,9 +4765,7 @@ class TestCallResultTrustWorkflow:
 
         await call_execution.arefresh_from_db()
         self._assert_unavailable(result, calls, emit, call_execution)
-        assert [read.provider_config for read in reads] == [
-            {"api_key": "customer-key"}
-        ]
+        assert [read.provider_config for read in reads] == [{"api_key": "customer-key"}]
 
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
@@ -4801,7 +4805,7 @@ class TestCallResultTrustWorkflow:
     @pytest.mark.parametrize(
         "verified_id",
         [None, "other-call"],
-        ids=["no-verified-id","verified-another-call"],
+        ids=["no-verified-id", "verified-another-call"],
     )
     async def test_unverified_result_derives_nothing(
         self, call_execution: CallExecution, verified_id: str | None
