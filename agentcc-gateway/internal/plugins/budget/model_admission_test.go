@@ -104,6 +104,51 @@ func TestProcessResponse_FallbackSpendCountsAgainstFallbackGlobalPerModelLimit(t
 	}
 }
 
+func TestOrgPerModelLimit_ProviderPrefixedAndBareModelShareOneCounter(t *testing.T) {
+	store := testTenantStore("org-1", &tenant.BudgetsConfig{
+		Enabled:       true,
+		DefaultPeriod: "monthly",
+		WarnThreshold: 0.8,
+		Teams: map[string]*tenant.BudgetLevelConfig{
+			"engineering": {Limit: 1000.0, PerModel: map[string]float64{"gpt-4o": 50.0}},
+		},
+	})
+	p := New(nil, testPricing(), false, store)
+	meta := map[string]string{"key_org_id": "org-1", "key_team": "engineering"}
+	spent := makeRC("openai/gpt-4o", "openai", map[string]string{"key_org_id": "org-1", "key_team": "engineering", "cost": "50.00"})
+	spent.Response = &models.ChatCompletionResponse{}
+	p.ProcessResponse(context.Background(), spent)
+
+	for _, model := range []string{"gpt-4o", "openai/gpt-4o"} {
+		rc := makeRC(model, "openai", maps.Clone(meta))
+		result := p.ProcessRequest(context.Background(), rc)
+		if result.Error == nil || result.Error.Code != "org_budget_exceeded" {
+			t.Errorf("request for %q past the shared per-model limit admitted: %+v", model, result.Error)
+		}
+		if err := p.AdmitModel(context.Background(), rc, model); err == nil || err.Code != "org_budget_exceeded" {
+			t.Errorf("AdmitModel(%q) past the shared per-model limit admitted: %+v", model, err)
+		}
+	}
+}
+
+func TestGlobalPerModelLimit_ProviderPrefixedModelCountsAgainstBareLimit(t *testing.T) {
+	tracker := testTracker()
+	p := New(tracker, testPricing(), true, nil)
+	// The org level allows gpt-4o at most 3000 of its 10000.
+	spent := makeRC("openai/gpt-4o", "openai", map[string]string{"cost": "3000.00"})
+	spent.Response = &models.ChatCompletionResponse{}
+	p.ProcessResponse(context.Background(), spent)
+
+	rc := makeRC("openai/gpt-4o", "openai", map[string]string{})
+	if result := p.ProcessRequest(context.Background(), rc); result.Error == nil || result.Error.Code != "budget_exceeded" {
+		t.Fatalf("prefixed spelling admitted past the per-model limit:%+v", result.Error)
+	}
+	rc = makeRC("gpt-4o", "openai", map[string]string{})
+	if result := p.ProcessRequest(context.Background(), rc); result.Error == nil || result.Error.Code != "budget_exceeded" {
+		t.Fatalf("bare spelling not charged for prefixed spend: %+v", result.Error)
+	}
+}
+
 func TestAdmitModel_SoftLevelAndNoSpendAdmit(t *testing.T) {
 	store := testTenantStore("org-1", &tenant.BudgetsConfig{
 		Enabled:       true,
