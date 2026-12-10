@@ -18,6 +18,9 @@ ROLES = {
     "semconv_ts": ("skills-ts-runtime/packages", r"traceai-fi-semantic-conventions-\d[\w.+-]*\.tgz"),
 }
 PRODUCT_SCOPES = ("sql", "epoch", "skills")
+# Scopes an SDK commit may record from its own pairing with the product. They are optional,
+# never product-owned, kept exactly as the SDK ships them, and may name their own backend commit.
+SDK_PINNED_SCOPES = ("rl",)
 
 
 def digest(path):
@@ -34,12 +37,16 @@ def verify_scoped_source(source, product=None, owned=None):
 
     `owned` names the scopes synced from `product` in this pairing (default: all three). Those
     must name `product` and agree with each other; the others are the paired SDK commit's own
-    records, which must be well formed and agree with each other."""
+    records, which must be well formed and agree with each other. An SDK-pinned scope such as
+    rl is optional and never owned; it must be well formed and keep its tools apart, but it may
+    name its own backend commit."""
     owned = PRODUCT_SCOPES if owned is None else tuple(owned)
     if not owned or set(owned) - set(PRODUCT_SCOPES) or len(set(owned)) != len(owned):
         raise ValueError("Invalid scoped contract provenance: owned scopes")
-    if not isinstance(source, dict) or set(source) != {*PRODUCT_SCOPES, "other"}:
-        raise ValueError("Invalid scoped contract provenance: expected sql, epoch, skills and other")
+    if (not isinstance(source, dict) or not {*PRODUCT_SCOPES, "other"} <= set(source)
+            or set(source) - {*PRODUCT_SCOPES, *SDK_PINNED_SCOPES, "other"}):
+        raise ValueError("Invalid scoped contract provenance: expected sql, epoch, skills and other, "
+                         "and optionally rl")
     other = source["other"]
     if (not isinstance(other, dict) or set(other) != {"sdk_commit", "slice_sha256", "openapi_sha256"}
             or not hex_digest(other["sdk_commit"], 40) or not hex_digest(other["slice_sha256"], 64)
@@ -48,7 +55,8 @@ def verify_scoped_source(source, product=None, owned=None):
     hashes = ("openapi_sha256", "mcp_sha256", "tools_yaml_sha256")
     inputs = {}  # one product input tuple per side: the owned scopes, and the pinned ones
     seen_tools = set()
-    for scope in PRODUCT_SCOPES:
+    pinned = tuple(scope for scope in SDK_PINNED_SCOPES if scope in source)
+    for scope in PRODUCT_SCOPES + pinned:
         row = source[scope]
         mine = scope in owned
         if (not isinstance(row, dict) or set(row) != {"backend_commit", *hashes, "tools"}
@@ -56,7 +64,7 @@ def verify_scoped_source(source, product=None, owned=None):
                 or (mine and product is not None and row["backend_commit"] != product)):
             raise ValueError(f"Invalid scoped contract provenance: {scope} product inputs")
         current = tuple(row[key] for key in ("backend_commit", *hashes))
-        if inputs.setdefault(mine, current) != current:
+        if scope in PRODUCT_SCOPES and inputs.setdefault(mine, current) != current:
             raise ValueError(f"Invalid scoped contract provenance: inconsistent {scope} product inputs")
         tools = row["tools"]
         if (not isinstance(tools, list) or not tools or not all(isinstance(t, str) and t.strip() for t in tools)

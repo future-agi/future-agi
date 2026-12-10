@@ -114,6 +114,38 @@ class PairLockTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "contract provenance"):
                     verify(self.dist, self.lock(), self.sources)
 
+    def test_an_sdk_pinned_rl_scope_is_optional_and_kept_apart(self):
+        # An SDK commit may record an rl scope from its own pairing with another product commit.
+        # It is optional and never product-owned, may name its own backend commit, and must be well
+        # formed with tools of its own. Any other extra scope is still refused.
+        source = self.contract["source"]
+        self.assertEqual(verify(self.dist, self.lock(), self.sources), self.items)  # without rl
+        source["rl"] = {"backend_commit": "5" * 40, "openapi_sha256": "6" * 64, "mcp_sha256": "7" * 64,
+                        "tools_yaml_sha256": "8" * 64, "tools": ["create_rl_run", "list_rl_run_episodes"]}
+        self.assertEqual(verify(self.dist, self.lock(), self.sources), self.items)  # full sync
+        self.contract["owned_scopes"] = ["skills"]
+        self.assertEqual(verify(self.dist, self.lock(), self.sources), self.items)  # product pairing
+        for key, value in [("backend_commit", "branch"), ("openapi_sha256", ""), ("mcp_sha256", None),
+                           ("tools_yaml_sha256", "8" * 63), ("tools", []), ("tools", "create_rl_run"),
+                           ("tools", ["list_rl_run_episodes", "create_rl_run"]), ("tools", ["list_skills"]),
+                           ("extra", "x")]:
+            with self.subTest(key=key, value=value), patch.dict(source["rl"], {key: value}):
+                with self.assertRaisesRegex(ValueError, "contract provenance"):
+                    verify(self.dist, self.lock(), self.sources)
+        for row in ["rl", None, ["create_rl_run"]]:
+            with self.subTest(row=row), patch.dict(source, rl=row):
+                with self.assertRaisesRegex(ValueError, "contract provenance"):
+                    verify(self.dist, self.lock(), self.sources)
+        for owned in [["rl"], ["skills", "rl"]]:
+            with self.subTest(owned=owned), patch.dict(self.contract, owned_scopes=owned):
+                with self.assertRaisesRegex(ValueError, "contract provenance"):
+                    verify(self.dist, self.lock(), self.sources)
+        with patch.dict(source, ml={**source["rl"], "tools": ["train_model"]}):
+            with self.assertRaisesRegex(ValueError, "contract provenance"):
+                verify(self.dist, self.lock(), self.sources)
+        with self.assertRaisesRegex(ValueError, "owned scopes"):
+            code["verify_scoped_source"](source, self.sources["product"], owned=["rl"])
+
     def test_legacy_receipts_are_distinct_from_scoped_swagger(self):
         self.contract["sync_mode"] = "full"
         with self.assertRaisesRegex(ValueError, "contract provenance"):

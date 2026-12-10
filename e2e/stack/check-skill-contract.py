@@ -472,9 +472,10 @@ def shipped_sql_tools(sdk_catalog, product_catalog):
     return sorted(names)
 
 
-# Product pairing owns only the Skills scope. SQL, Epoch and the unscoped operations stay exactly
-# as the paired SDK commit ships them: the SDK's own pairing compares those with the product, so
-# a product change to them, or an SDK change that lands first, can never fail this build.
+# Product pairing owns only the Skills scope. SQL, Epoch, any SDK-pinned scope such as RL, and the
+# unscoped operations stay exactly as the paired SDK commit ships them: the SDK's own pairing
+# compares those with the product, so a product change to them, or an SDK change that lands
+# first, can never fail this build.
 OWNED_SCOPES = ('skills',)
 
 
@@ -484,10 +485,11 @@ def regenerate_scoped(root, sdk, sdk_commit, snapshot, inputs, catalog, sdk_cata
             or any((contracts / name).exists() for name in ('SOURCE.json', 'mcp-tools.json'))):
         raise ValueError('Mixed legacy and scoped contract provenance')
     recorded = snapshot['x-contract-sources']
-    # The committed slice is always a full sync: the SDK commits every scope from one product
-    # commit (its test_the_committed_slice_records_every_scope_from_one_product_commit). So it is
-    # validated as one product's inputs for all scopes; only the record this pairing regenerates
-    # splits into the owned Skills scope and the pinned rest, and is validated that way below.
+    # The committed slice is always a full sync: the SDK commits every product scope from one
+    # product commit (its test_the_committed_slice_records_every_scope_from_one_product_commit). So
+    # it is validated as one product's inputs for sql, epoch and skills; an SDK-pinned scope such
+    # as rl may name its own commit. Only the record this pairing regenerates splits into the
+    # owned Skills scope and the pinned rest, and is validated that way below.
     verifier['verify_scoped_source'](recorded)
     baseline = recorded['other']['sdk_commit']
     baseline_raw = blob(sdk, baseline, SDK_SWAGGER)
