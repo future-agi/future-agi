@@ -16,6 +16,7 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 
 import structlog
@@ -368,12 +369,21 @@ class PiiFinding:
     replacement: str
 
 
-def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
+def find_pii(
+    texts: Sequence[str], *, start_may_be_cut: bool = False
+) -> list[list[PiiFinding]] | None:
     """The personal data Presidio finds in each of *texts*, in order and
     without overlaps (the likelier reading of a span wins), analysed in one
     batch. ``None`` when nothing could look: the engines are missing or the
     analysis failed. Unlike the scrubbers, this does not fail open, so a caller
-    can tell "nothing found" from "not looked at"."""
+    can tell "nothing found" from "not looked at". A name the model reads into
+    a reference ID or token (an order number, a tool-call id, a session label)
+    is not reported unless the token looks like a secret or a joined name, or
+    touches the end of the text, where it may have been cut, or its start when
+    *start_may_be_cut* (a scan window that starts inside a text), or touches a
+    marker a recorded turn put in place of media or a long base64 run, which
+    may have taken part of it; see ``_is_reference_id`` and
+    ``_settle_findings``. Every other entity is."""
     if not any(texts):
         return [[] for _ in texts]
     if not _ensure_engines():
@@ -395,10 +405,8 @@ def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
         )
         return None
     return [
-        _without_overlaps(
-            text, ((r.entity_type, r.start, r.end, r.score) for r in found)
-        )
-        for text, found in zip(texts, results, strict=True)
+        _settle_findings(text, list(analyzed), start_may_be_cut=start_may_be_cut)
+        for text, analyzed in zip(texts, results, strict=True)
     ]
 
 
@@ -418,26 +426,396 @@ def find_pii_basic(texts: Sequence[str]) -> list[list[PiiFinding]]:
     return found
 
 
+# The reference-ID rule applies to PERSON findings only. Every other entity,
+# places included, is reported as the analyzer finds it.
+_ID_RULE_ENTITY = "PERSON"
+# The characters of a token around a name finding: ASCII letters, digits and
+# the characters reference IDs join their parts with. Anything else ends it
+# (whitespace, quotes, dots, colons, "=", "&", "@", apostrophes, accented or
+# non-Latin letters, ...), so a name in JSON, a query string, an email address
+# or a CJK sentence never joins a longer token.
+_ASCII_LETTERS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+_DIGITS = frozenset("0123456789")
+_ID_JOINERS = "_-#"
+_ID_CHARS = _ASCII_LETTERS | _DIGITS | frozenset(_ID_JOINERS)
+# A token at least this long that mixes letters and digits reads as an ID.
+_ID_MIN_LENGTH = 8
+# Prefixes of provider IDs that traces carry: OpenAI tool-call and
+# chat-completion IDs and Anthropic message IDs. Key prefixes are not IDs: they
+# are secret shapes (below).
+_ID_PREFIXES = ("call_", "chatcmpl-", "msg_")
+
+# Secret shapes. A name finding on a token of one of these shapes is kept, so
+# the token stays redacted, even when the token is ID-shaped. The key recognizer
+# matches only ``sk``/``pk`` live, test and prod keys; these shapes guard the
+# name rule only and add no entity of their own. All match case-sensitively.
+#
+# Tool-call input and output reach the scan as raw JSON or URL-encoded text, so
+# an escape can glue a letter or digit onto a prefix: ``token:\nghp_...`` gives
+# the token ``nghp_...`` and ``%20sk-...`` the token ``20sk-...``. So the
+# distinctive prefixes and the AWS shape match anywhere in a token, accepting
+# the rare word that holds one (``ghs_`` in ``laughs_``). The short ``sk``,
+# ``pk`` and ``rk`` match only at a boundary: the start of the token, after a
+# joiner, or right after a JSON escape (``\b``, ``\f``, ``\n``, ``\r``, ``\t``,
+# ``\uXXXX``), a Python escape (``\xHH``), a URL escape (``%XX``) or a doubly
+# URL-encoded one (``%25XX``). The search is run from the character before the
+# token, so the escape's backslash or percent sign is seen. Other glue still
+# hides a short prefix: quoted-printable (``=3Dsk-``), an ANSI color code
+# (``\u001b[32msk-``), URL encoding three or more times, or any other letter
+# or digit.
+_SECRET_SHAPE = re.compile(
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[bfnrt])|(?<=\\u[0-9A-Fa-f]{4})"
+    r"|(?<=\\x[0-9A-Fa-f]{2})|(?<=%[0-9A-Fa-f]{2})|(?<=%25[0-9A-Fa-f]{2}))"
+    r"(?:sk|pk|rk)[-_]"  # OpenAI-style keys; Stripe secret/publishable/restricted
+    r"|whsec_"  # Stripe webhook signing secrets
+    r"|gh[oprsu]_|github_pat_"  # GitHub tokens
+    r"|glpat-"  # GitLab personal access tokens
+    r"|xox[abposr]-|xapp-"  # Slack tokens and Slack app-level tokens
+    r"|npm_"  # npm access tokens
+    r"|pypi-"  # PyPI API tokens
+    r"|hf_"  # Hugging Face access tokens
+    r"|(?:AKIA|ASIA)[A-Z0-9]{16}"  # AWS access key IDs
+)
+# A JSON Web Token: three base64url segments joined by dots, the first holding
+# ``eyJ`` with at least one character after it (the signature may be empty). A
+# dot ends a token, so this is read on the run around the token with dots
+# included. ``eyJ`` may sit anywhere in the first segment, so an escape glued on
+# before it (``neyJ...`` from ``\neyJ...``) does not hide it. The match starts
+# only at a segment start and looks ahead for ``eyJ`` inside that segment, which
+# keeps the search linear.
+_JWT = re.compile(
+    r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*?eyJ[A-Za-z0-9_-])"
+    r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\."
+)
+_JWT_CHARS = _ID_CHARS | frozenset(".")
+# A token at least this long with an upper-case letter, a lower-case letter and
+# a digit reads as a random key. Lower-case or hex IDs (UUIDs, trace IDs) do not.
+_SECRET_MIN_LENGTH = 32
+
+# One capitalized word, optionally after a surname particle (``McDonald``,
+# ``MacLeod``, ``DeLuca``, ``DiMaggio``, ``LaToya``); a single capital (an
+# initial); and the parts of a token, split where letters meet digits, so
+# ``Doe1985`` is the parts ``Doe`` and ``1985``.
+_NAME_PART = re.compile(r"(?:Mac|Mc|D[aeiu]|L[ae])?[A-Z][a-z]+")
+_INITIAL = re.compile(r"[A-Z]")
+_TOKEN_PART = re.compile(r"[A-Za-z]+|[0-9]+")
+
+# The markers a recorded turn (``tracer.selectors.observe_evidence``) puts in
+# place of a data URI and of a run of 200 or more base64 characters, before
+# any scan. Neither pattern crosses ``-``, ``_``, ``.`` or ``#``, so a longer
+# token can lose a segment to a marker and leave fragments on either side.
+MEDIA_MARKER = "[media]"
+BINARY_MARKER = "[binary data]"
+_TURN_MARKERS = (MEDIA_MARKER, BINARY_MARKER)
+
+
+def _run(text: str, left: int, right: int, chars: frozenset) -> tuple[int, int]:
+    """``text[left:right]`` widened over the *chars* on each side."""
+    while left > 0 and text[left - 1] in chars:
+        left -= 1
+    while right < len(text) and text[right] in chars:
+        right += 1
+    return left, right
+
+
+def _looks_like_secret(text: str, left: int, right: int) -> bool:
+    """Whether the token ``text[left:right]`` has a secret shape: a secret
+    prefix or an AWS access key ID in it (``sk``, ``pk`` and ``rk`` only at a
+    boundary, see ``_SECRET_SHAPE``), at least ``_SECRET_MIN_LENGTH``
+    characters mixing upper- and lower-case letters and digits with no known
+    ID prefix (a ``chatcmpl-`` ID is that long), or part of a JSON Web Token."""
+    # From the character before the token: an escape's backslash or "%".
+    if _SECRET_SHAPE.search(text[max(left - 1, 0) : right]):
+        return True
+    token = text[left:right].strip(_ID_JOINERS)
+    if (
+        len(token) >= _SECRET_MIN_LENGTH
+        and not token.startswith(_ID_PREFIXES)
+        and any(ch.isupper() for ch in token)
+        and any(ch.islower() for ch in token)
+        and any(ch in _DIGITS for ch in token)
+    ):
+        return True
+    left, right = _run(text, left, right, _JWT_CHARS)
+    return _JWT.search(text[left:right]) is not None
+
+
+def _in_joined_name(token: str, start: int, end: int) -> bool:
+    """Whether the finding at ``token[start:end]`` overlaps two adjacent parts
+    of *token* joined by one ``_`` or ``-``, the second one capitalized word
+    and the first one too or an initial (``Jane_Doe`` in ``Jane_Doe_2024``,
+    ``Jane_Doe1985``, ``Jane_McDonald_42`` and ``J_Smith_2024``)."""
+    parts = _TOKEN_PART.finditer(token)
+    return any(
+        token[a.end() : b.start()] in ("_", "-")
+        and (_NAME_PART.fullmatch(a.group()) or _INITIAL.fullmatch(a.group()))
+        and _NAME_PART.fullmatch(b.group())
+        and a.start() < end
+        and start < b.end()
+        for a, b in pairwise(parts)
+    )
+
+
+def _touches_marker(
+    text: str, left: int, right: int, *, start_may_be_cut: bool = False
+) -> bool:
+    """Whether the run ``text[left:right]`` touches a marker a recorded turn
+    put in place of a long base64 run or a data URI (``_TURN_MARKERS``): one
+    ends at *left* or starts at *right*. A cut can split a marker too, so the
+    run also touches one when the text after it is a start of a marker that
+    reaches the end of *text*, or, when *start_may_be_cut*, the text before it
+    is an end of a marker. Only these exact strings count."""
+    for marker in _TURN_MARKERS:
+        if text.endswith(marker, 0, left) or text.startswith(marker, right):
+            return True
+        if len(text) - right < len(marker) and marker.startswith(text[right:]):
+            return True
+        if start_may_be_cut and left < len(marker) and marker.endswith(text[:left]):
+            return True
+    return False
+
+
+def _is_reference_id(
+    text: str, entity: str, start: int, end: int, *, start_may_be_cut: bool = False
+) -> bool:
+    """Whether a PERSON finding at ``text[start:end]`` sits on a token shaped
+    like a reference ID. The finding must hold only token characters (so no
+    whitespace and no letter outside ASCII), and the whole token around it,
+    edge joiners stripped, must either mix letters and digits and be at least
+    ``_ID_MIN_LENGTH`` long (``e2e-sim55-refund-xkqwz``, ``ORDER-8841-AB``) or
+    start with a known ID prefix and go on past it (``call_``). The shape is
+    read on the token, not the finding: the model can read a name into part of
+    an ID (``refund-xkqwz``). The guards that keep such a finding anyway are
+    ``_keeps_name``. Linear in the length of the run around the finding.
+
+    A token that may have been cut is never an ID: one whose run, dots
+    included (``_JWT_CHARS``, as a JWT is read), touches the end of *text*,
+    or its start when *start_may_be_cut*. A caller can scan text cut at its
+    end, and ``cut_clear`` scans a window that can also start inside a token,
+    so the prefix, length or JWT shape that made the token a secret may lie
+    past the cut. Such a name is settled as without this rule. A caller's
+    text never starts at a cut (every cut keeps a prefix), so only
+    ``cut_clear`` sets *start_may_be_cut*, for a window that does not start
+    the text. A run that touches no edge that may be a cut is bounded there
+    by the same characters as in the text it was cut from, so every check
+    here and in ``_keeps_name`` reads it the same in both.
+
+    A run that touches a marker a recorded turn put in place of a long base64
+    run or a data URI (``_touches_marker``) is never an ID either: the marker
+    may have taken a segment of the token (a ``-`` or ``_`` joined key, a JWT
+    segment of 200 or more characters), so it is read as cut there. A marker
+    that a cut split counts at the text's end, and at its start when
+    *start_may_be_cut*."""
+    if entity != _ID_RULE_ENTITY or start >= end:
+        return False
+    if not all(ch in _ID_CHARS for ch in text[start:end]):
+        return False
+    left, right = _run(text, start, end, _ID_CHARS)
+    run_left, run_right = _run(text, left, right, _JWT_CHARS)
+    if run_right == len(text) or (start_may_be_cut and run_left == 0):
+        return False
+    if _touches_marker(text, run_left, run_right, start_may_be_cut=start_may_be_cut):
+        return False
+    token = text[left:right].strip(_ID_JOINERS)
+    if any(token.startswith(p) and len(token) > len(p) for p in _ID_PREFIXES):
+        return True
+    return (
+        len(token) >= _ID_MIN_LENGTH
+        and any(ch in _ASCII_LETTERS for ch in token)
+        and any(ch in _DIGITS for ch in token)
+    )
+
+
+def _keeps_name(text: str, start: int, end: int) -> bool:
+    """Whether a guard keeps a name finding at ``text[start:end]`` on an
+    ID-shaped token: the token looks like a secret (``_looks_like_secret``), or
+    the finding overlaps a joined capitalized name in it (``_in_joined_name``)."""
+    left, right = _run(text, start, end, _ID_CHARS)
+    return _looks_like_secret(text, left, right) or _in_joined_name(
+        text[left:right], start - left, end - left
+    )
+
+
+def _uncovered(
+    start: int, end: int, spans: Sequence[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """The runs of ``start..end`` that none of the ``(start, end)`` *spans*
+    holds, in order."""
+    runs = []
+    pos = start
+    for s, e in sorted(spans):
+        if s >= end:
+            break
+        if e <= pos:
+            continue
+        if s > pos:
+            runs.append((pos, s))
+        pos = e
+        if pos >= end:
+            break
+    if pos < end:
+        runs.append((pos, end))
+    return runs
+
+
+# The score of a settled finding that no analyzer result of its entity lies
+# inside: the top of the analyzer's score range, so it is kept and redacted.
+_MISS_SCORE = 1.0
+
+
+def _span_score(hits: Sequence[tuple], entity: str, start: int, end: int) -> float:
+    """The score behind a settled finding of *entity* at ``start..end``, from
+    the ``(entity, start, end, score)`` *hits*: the highest of the hits with
+    exactly that entity and span; else, as a settle may merge overlapping hits
+    into one wider finding, the highest of the hits of *entity* inside the
+    span; else ``_MISS_SCORE``. Never raises, so a finding is never skipped."""
+    exact = [s for e, a, b, s in hits if e == entity and a == start and b == end]
+    if exact:
+        return max(exact)
+    inside = [s for e, a, b, s in hits if e == entity and start <= a and b <= end]
+    return max(inside, default=_MISS_SCORE)
+
+
+def _settle_findings(
+    text: str, found: Sequence[Any], *, start_may_be_cut: bool = False
+) -> list[PiiFinding]:
+    """The analyzer results *found* on *text* as findings without overlaps,
+    after the reference-ID rule, in four passes. *start_may_be_cut* goes to
+    ``_is_reference_id`` in each of them.
+
+    (a) Every finding except a name on an ID-shaped token
+    (``_is_reference_id``) is settled at its own score, as without this rule:
+    the higher score wins where two overlap. A name on an ID-shaped token is
+    dropped, so it never hides a value it overlapped, unless a guard keeps it
+    (``_keeps_name``). Places are not subject to the rule, so every place
+    finding is settled here.
+
+    (b) Each name a guard keeps is added only over the characters that no
+    finding so far holds: each run of its text outside them is reported as a
+    name finding of its own, and a name wholly inside such a finding adds
+    nothing. Guard-kept names are added highest score first, a later one only
+    over characters an earlier one did not take.
+
+    (c) All findings are settled once more as without this rule, names on
+    ID-shaped tokens included. Each finding of that settle other than such a
+    name is added, with its own entity, over the runs of its text that no
+    finding so far holds. A name left out of (a) can let a value there knock
+    out a third finding that the settle without this rule kept (a kept name
+    over a key over a place); this pass gives that finding its characters
+    back. Each finding takes its score from ``_span_score``, so one the
+    settle merged from several overlapping results is added too.
+
+    (d) Each analyzer result that is not a name, highest score first, is added,
+    with its own entity, over the runs of its text that a name on an ID-shaped
+    token held in the settle of (c) and that no finding so far holds. A value
+    that loses in both settles (a phone that loses to a dropped name in the
+    settle of (c) and to a place in (a)) keeps what the dropped name redacted
+    of it.
+
+    So every finding of (a) is reported as it is, with its own entity and
+    span, and the result redacts every character that the settle without this
+    rule redacts, except characters that settle gave to a dropped name on an
+    ID-shaped token and that no analyzer result other than a name covers. A
+    guard-kept name is redacted in full. A finding added in (b), (c) or (d) is
+    reported in parts, around what earlier passes hold (a phone or a key inside
+    a secret), and a part can be as short as one joiner. Parts of one value
+    touch, so a cut must treat touching findings as one (``cut_clear``)."""
+    every = [(r.entity_type, r.start, r.end, r.score) for r in found]
+    # (a) Everything but the names on ID-shaped tokens.
+    hits = []
+    kept_names = []
+    for hit in every:
+        entity, start, end, _ = hit
+        if _is_reference_id(
+            text, entity, start, end, start_may_be_cut=start_may_be_cut
+        ):
+            if _keeps_name(text, start, end):
+                kept_names.append(hit)
+            continue
+        hits.append(hit)
+    settled = _without_overlaps(text, hits)
+    if len(hits) == len(every):
+        # No name on an ID-shaped token: this is the settle without the rule.
+        return settled
+    taken = [(f.start, f.end) for f in settled]
+    parts = []
+    # (b) Guard-kept names, highest score first.
+    for entity, start, end, score in sorted(
+        kept_names, key=lambda h: (-h[3], h[1], h[2])
+    ):
+        runs = _uncovered(start, end, taken)
+        parts.extend((entity, s, e, score) for s, e in runs)
+        taken.extend(runs)
+    # (c) What the settle without the rule redacts, names on ID-shaped tokens
+    # aside. Its findings never overlap each other.
+    held = []
+    for f in _without_overlaps(text, every):
+        if _is_reference_id(
+            text, f.entity, f.start, f.end, start_may_be_cut=start_may_be_cut
+        ):
+            held.append((f.start, f.end))
+            continue
+        runs = _uncovered(f.start, f.end, taken)
+        score = _span_score(every, f.entity, f.start, f.end)
+        parts.extend((f.entity, s, e, score) for s, e in runs)
+        taken.extend(runs)
+    # (d) What that settle gave to names on ID-shaped tokens, where a value
+    # that is not a name covers it.
+    for entity, start, end, score in sorted(every, key=lambda h: (-h[3], h[1], h[2])):
+        if entity == _ID_RULE_ENTITY:
+            continue
+        for left, right in held:
+            if start < right and left < end:
+                runs = _uncovered(max(start, left), min(end, right), taken)
+                parts.extend((entity, s, e, score) for s, e in runs)
+                taken.extend(runs)
+    # The parts never overlap each other or a settled finding, so all are kept.
+    return sorted([*settled, *_without_overlaps(text, parts)], key=lambda f: f.start)
+
+
 # Characters scanned on each side of a cut, so a value the cut would split is seen
 # whole: longer than an address, a card or a key that redaction replaces.
 STRADDLE_CHARS = 256
+
+
+def _merged_spans(findings: Sequence[PiiFinding]) -> list[tuple[int, int]]:
+    """The ``(start, end)`` spans of *findings*, in order, with findings that
+    touch (one ends where the next starts) or overlap joined into one span."""
+    spans: list[tuple[int, int]] = []
+    for finding in sorted(findings, key=lambda f: (f.start, f.end)):
+        if spans and finding.start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], finding.end))
+        else:
+            spans.append((finding.start, finding.end))
+    return spans
 
 
 def cut_clear(text: str, limit: int) -> str:
     """``text`` cut to at most ``limit`` characters, moved back before any value
     redaction would replace that the cut would split. Part of an address or a card
     number is too short for redaction to recognise, so no part of one is kept.
-    Only the STRADDLE_CHARS on each side of the cut are scanned."""
+
+    Findings that touch or overlap count as one value: ``find_pii`` can report
+    one value in several touching parts (a name on a secret, split around a phone
+    number in it), so a cut inside such a group, or on a boundary between two of
+    its parts, moves back to the group's start. Findings with at least one
+    character between them are cut apart, each on its own. Only the
+    STRADDLE_CHARS on each side of the cut are scanned. That window is the text
+    ``find_pii`` sees, so a token at its end, or at its start when the window
+    does not start the text, may have been cut by it and is never read as an
+    ID (``_is_reference_id``); so is one beside a turn marker, whole or split
+    by the window's edge (``_touches_marker``)."""
     if len(text) <= limit:
         return text
     if limit <= 0:
         return ""
     start = max(0, limit - STRADDLE_CHARS)
     window = text[start : limit + STRADDLE_CHARS]
-    found = find_pii([window])
+    found = find_pii([window], start_may_be_cut=start > 0)
     hits = (found if found is not None else find_pii_basic([window]))[0]
     cut = limit - start
-    end = min([cut, *(hit.start for hit in hits if hit.start < cut < hit.end)])
+    spans = _merged_spans(hits)
+    end = min([cut, *(left for left, right in spans if left < cut < right)])
     return text[: start + end] if end == cut else text[: start + end].rstrip()
 
 
