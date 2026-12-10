@@ -596,9 +596,10 @@ def test_legacy_lock_without_certify_data_lists_and_uses_redis(
     assert tasks_resp.status_code == 200
     assert train_key not in tasks_resp.json()["tasks"]
 
+    monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
     tools_resp = trainer.get(f"{BASE}/legacy-built/tools")
-    assert tools_resp.status_code == 409
-    assert tools_resp.json()["error"] == "tools_not_cached"
+    assert tools_resp.status_code == 503
+    assert tools_resp["X-Backend-State"] == "starting"
 
 
 def test_pin_check_accepts_uppercase_lock_id_and_refuses_invalid_or_mismatched(lock):
@@ -842,7 +843,7 @@ def test_built_lock_tools_listing_formats_match_contract(lock, monkeypatch):
 
 
 def test_ready_release_tools_keeps_pure_relay_behavior_before_ready(
-    trainer, lock, provider
+    trainer, lock, provider, monkeypatch
 ):
     from simulate.models import RlSession
     from simulate.tests.test_rl_front_door import (
@@ -853,9 +854,12 @@ def test_ready_release_tools_keeps_pure_relay_behavior_before_ready(
         _events,
     )
 
-    # No session header -> same missing-session error as pure relay.
+    monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
+
+    # No session header -> ORS pre-session discovery (503 starting on cold cache).
     no_sid = trainer.get(f"{BASE}/{ENV}/tools")
-    assert no_sid.status_code == 400
+    assert no_sid.status_code == 503
+    assert no_sid.get("X-Backend-State") == "starting"
 
     opened = trainer.post(
         f"{BASE}/create_session",
@@ -867,10 +871,10 @@ def test_ready_release_tools_keeps_pure_relay_behavior_before_ready(
     assert opened.status_code == 200, _content(opened)
     sid = dict(_events(_content(opened)))["task_id"]
 
-    # OPEN -> 400 episode_missing (never builds a platform list from release.tools).
+    # OPEN -> ensure_booting starts the session's sandbox and returns 503 starting.
     open_resp = trainer.get(f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid)
-    assert open_resp.status_code == 400
-    assert open_resp.json()["error"] == "episode_missing"
+    assert open_resp.status_code == 503
+    assert open_resp.get("X-Backend-State") == "starting"
 
     # STARTING -> 503 starting_response.
     RlSession.no_workspace_objects.filter(id=sid).update(state=RlSession.State.STARTING)
@@ -1388,9 +1392,10 @@ def test_legacy_built_lock_with_live_session_tools_falls_back_to_relay_semantics
         last_seen_at=timezone.now(),
         expires_at=timezone.now() + timedelta(hours=1),
     )
+    monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
     resp_open = trainer.get(f"{BASE}/tools", HTTP_X_SESSION_ID=str(open_sess.id))
-    assert resp_open.status_code == 400
-    assert resp_open.json()["error"] == "episode_missing"
+    assert resp_open.status_code == 503
+    assert resp_open.get("X-Backend-State") == "starting"
 
     starting_sess = RlSession.no_workspace_objects.create(
         organization_id=built.environment.organization_id,
