@@ -50,9 +50,7 @@ export default function LivePlaygroundPanel({ deployment }) {
     deployment?.canary && deployment.canary.status === "active",
   );
 
-  const depId = deployment?.id || "";
-  const baseOrigin =
-    deployment?.url || (depId ? `https://agents.futureagi.com/${depId}` : "");
+  const baseOrigin = deployment?.url || "";
   const endpoints = baseOrigin
     ? [
         { key: "mcp", label: "MCP Streamable HTTP", url: `${baseOrigin}/mcp` },

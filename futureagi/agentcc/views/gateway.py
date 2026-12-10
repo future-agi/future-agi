@@ -1571,8 +1571,8 @@ class AgentccGatewayViewSet(GatewayAdminActionsMixin, ViewSet):
                     "default_timeout_seconds",
                     provider_config.get("default_timeout", 60),
                 ),
-                "max_concurrent": provider_config.get("max_concurrent", 100),
-                "conn_pool_size": provider_config.get("conn_pool_size", 100),
+                "max_concurrent": provider_config.get("max_concurrent", 500),
+                "conn_pool_size": provider_config.get("conn_pool_size", 500),
                 "extra_config": {
                     k: v
                     for k, v in provider_config.items()

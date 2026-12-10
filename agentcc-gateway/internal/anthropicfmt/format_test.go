@@ -15,7 +15,7 @@ func TestExtractUsage(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			usage := ExtractUsage([]byte(tt.body))
-			in, out, cached := usage.PromptTokens, usage.CompletionTokens, usage.CachedTokens()
+			in, out, cached := usage.PromptTokens, usage.CompletionTokens, usage.PromptDetails.CachedTokens
 			if in != tt.wantIn || out != tt.wantOut || cached != tt.wantCachedIn {
 				t.Errorf("ExtractUsage = %d/%d/%d, want %d/%d/%d", in, out, cached, tt.wantIn, tt.wantOut, tt.wantCachedIn)
 			}

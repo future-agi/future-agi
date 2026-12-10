@@ -713,12 +713,38 @@ def _split_records(logs):
     return entries, events, tool_calls
 
 
+def _gateway_log_storage_disabled(org) -> bool:
+    """True when the org selected Gateway Log Storage OFF ($0 ZDR passthrough)."""
+    try:
+        from ee.usage.models.retention import (
+            GatewayLogStorageModeChoices,
+            OrganizationRetentionPolicy,
+        )
+
+        mode = (
+            OrganizationRetentionPolicy.objects.filter(
+                organization=org,
+                deleted=False,
+            )
+            .values_list("gateway_log_storage_mode", flat=True)
+            .first()
+        )
+        return mode == GatewayLogStorageModeChoices.OFF
+    except Exception:
+        return False
+
+
 def _ingest_org_logs(org, logs):
+    zdr_off = _gateway_log_storage_disabled(org)
     cutoff = _retention_cutoff(org)
     with transaction.atomic():
         _lock_org_ingestion(org)
-        new, past_retention = _split_past_retention(_new_entries(org, logs), cutoff)
-        stored = _store_new_entries(org, new)
+        if zdr_off:
+            new, past_retention = [], _new_entries(org, logs)
+            stored = []
+        else:
+            new, past_retention = _split_past_retention(_new_entries(org, logs), cutoff)
+            stored = _store_new_entries(org, new)
     if stored:
         _after_ingest(org, [entry for entry, _ in stored], [row for _, row in stored])
     if past_retention:

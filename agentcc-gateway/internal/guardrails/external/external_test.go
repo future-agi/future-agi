@@ -245,7 +245,7 @@ func TestLlamaGuard_Unsafe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"message": map[string]string{"content": "unsafe\nS6"}},
+				{"finish_reason": "stop", "message": map[string]string{"content": "unsafe\nS6"}},
 			},
 		})
 	}))
@@ -271,7 +271,7 @@ func TestLlamaGuard_Safe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"message": map[string]string{"content": "safe"}},
+				{"finish_reason": "stop", "message": map[string]string{"content": "safe"}},
 			},
 		})
 	}))
@@ -293,7 +293,7 @@ func TestLlamaGuard_FullChatCompletionsEndpoint(t *testing.T) {
 		requestedPath = r.URL.Path
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"message": map[string]string{"content": "safe"}},
+				{"finish_reason": "stop", "message": map[string]string{"content": "safe"}},
 			},
 		})
 	}))
@@ -917,7 +917,7 @@ func TestIBM_Flagged(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"index": 0, "message": map[string]string{"role": "assistant", "content": "Yes"}},
+				{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "Yes"}},
 			},
 		})
 	}))
@@ -945,7 +945,7 @@ func TestIBM_Safe(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"index": 0, "message": map[string]string{"role": "assistant", "content": "No"}},
+				{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "No"}},
 			},
 		})
 	}))
@@ -988,7 +988,7 @@ func TestIBM_CustomCriteria(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&receivedBody)
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"choices": []map[string]interface{}{
-				{"index": 0, "message": map[string]string{"role": "assistant", "content": "No"}},
+				{"index": 0, "finish_reason": "stop", "message": map[string]string{"role": "assistant", "content": "No"}},
 			},
 		})
 	}))

@@ -84,16 +84,17 @@ func (s *StreamUsageScanner) Model() string {
 }
 
 // usage is nested one level deeper on message_start than on message_delta.
+type usageFields struct {
+	InputTokens              *int `json:"input_tokens"`
+	OutputTokens             *int `json:"output_tokens"`
+	CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
+}
+
 type usageEvent struct {
-	Usage struct {
-		InputTokens  *int `json:"input_tokens"`
-		OutputTokens *int `json:"output_tokens"`
-	} `json:"usage"`
+	Usage   usageFields `json:"usage"`
 	Message struct {
-		Usage struct {
-			InputTokens  *int `json:"input_tokens"`
-			OutputTokens *int `json:"output_tokens"`
-		} `json:"usage"`
+		Usage usageFields `json:"usage"`
 	} `json:"message"`
 }
 
@@ -121,13 +122,17 @@ func usageField(data []byte, field string) (int, bool) {
 	if err := json.Unmarshal(data, &ev); err != nil {
 		return 0, false
 	}
-	for _, candidate := range [][2]*int{
-		{ev.Usage.InputTokens, ev.Usage.OutputTokens},
-		{ev.Message.Usage.InputTokens, ev.Message.Usage.OutputTokens},
-	} {
-		v := candidate[0]
-		if field == "output_tokens" {
-			v = candidate[1]
+	for _, candidate := range []usageFields{ev.Usage, ev.Message.Usage} {
+		var v *int
+		switch field {
+		case "input_tokens":
+			v = candidate.InputTokens
+		case "output_tokens":
+			v = candidate.OutputTokens
+		case "cache_read_input_tokens":
+			v = candidate.CacheReadInputTokens
+		case "cache_creation_input_tokens":
+			v = candidate.CacheCreationInputTokens
 		}
 		if v != nil {
 			return *v, true

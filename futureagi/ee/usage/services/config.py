@@ -140,14 +140,25 @@ class BillingConfig:
 
     # ── Plan accessors ──────────────────────────────────────────────────
 
+    def _resolve_plan_alias(self, plan_key: str, available: dict | set) -> str:
+        """Resolve Startup Plan to its catalog base when billing.yaml omits 'startup'."""
+        if plan_key in available:
+            return plan_key
+        if plan_key == "startup":
+            for fallback in ("payg", "free"):
+                if fallback in available:
+                    return fallback
+        return plan_key
+
     def get_plan(self, plan_key: str) -> PlanConfig:
         """Get plan configuration by key. Raises KeyError if not found."""
-        if plan_key not in self._schema.plans:
+        resolved = self._resolve_plan_alias(plan_key, self._schema.plans)
+        if resolved not in self._schema.plans:
             raise KeyError(
                 f"Plan '{plan_key}' not found. "
                 f"Valid plans: {list(self._schema.plans.keys())}"
             )
-        return self._schema.plans[plan_key]
+        return self._schema.plans[resolved]
 
     def get_all_plans(self) -> dict[str, PlanConfig]:
         """Get all plan configurations."""
@@ -193,7 +204,8 @@ class BillingConfig:
         feature_map = self._schema.entitlements.get(feature)
         if feature_map is None:
             return None
-        return feature_map.get(plan)
+        resolved = self._resolve_plan_alias(plan, feature_map)
+        return feature_map.get(resolved)
 
     def get_free_allowance(self, dimension: str, plan: str) -> Decimal:
         """Get free allowance for a dimension in display units.

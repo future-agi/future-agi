@@ -102,9 +102,16 @@ def _relay(response, model):
             yield sse("error", {"message": _error_message(chunk["error"])})
             return
         for choice in chunk.get("choices") or []:
-            content = (choice.get("delta") or {}).get("content")
-            if content:
-                yield sse("delta", {"content": content})
+            delta = choice.get("delta") or {}
+            content = delta.get("content")
+            tool_calls = delta.get("tool_calls")
+            if content or tool_calls:
+                event_payload = {}
+                if content:
+                    event_payload["content"] = content
+                if tool_calls:
+                    event_payload["tool_calls"] = tool_calls
+                yield sse("delta", event_payload)
             finish = choice.get("finish_reason") or finish
         usage = chunk.get("usage") or usage
         metadata = chunk.get("agentcc_metadata") or metadata

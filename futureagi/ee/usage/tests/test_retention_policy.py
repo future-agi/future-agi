@@ -383,10 +383,10 @@ class TestRetentionPolicyUpgradesAndFloors:
             {"data_type": "traces", "days": 365},
             stored_gb_map={"traces": 60},
         )
-        # 60/30 * 275 = 550 GB-mo * $0.10 = $55.00/mo -> headroom = $450 - $55 = $395.00
-        assert preview["retention"]["monthly_usd"] == 55.0
+        # 60/30 * 275 = 550 GB-mo * $0.20 = $110.00/mo -> headroom = $450 - $110 = $340.00
+        assert preview["retention"]["monthly_usd"] == 110.0
         assert preview["retention"]["hard_cap_usd"] == 450.0
-        assert preview["retention"]["cap_headroom_usd"] == 395.0
+        assert preview["retention"]["cap_headroom_usd"] == 340.0
 
 
 class TestRetentionPolicyAPIAndTenantIsolation:

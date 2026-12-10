@@ -136,6 +136,20 @@ class Entitlements:
             .values("value_int", "value_bool")
             .first()
         )
+        if default is None and plan == "startup":
+            for fallback_plan in ("payg", "free"):
+                default = (
+                    rows.filter(
+                        feature=feature,
+                        plan=fallback_plan,
+                        organization__isnull=True,
+                        deleted=False,
+                    )
+                    .values("value_int", "value_bool")
+                    .first()
+                )
+                if default is not None:
+                    break
         if default:
             val = (
                 default["value_int"]

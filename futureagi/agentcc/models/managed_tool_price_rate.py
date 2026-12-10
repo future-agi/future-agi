@@ -19,7 +19,7 @@ from django.utils import timezone
 
 MICROS_PER_USD = 1_000_000
 BPS_DENOM = 10_000
-DEFAULT_MANAGED_TOOL_MARKUP_BPS = 2000  # 20.00%
+DEFAULT_MANAGED_TOOL_MARKUP_BPS = 0  # 0.00% upstream pass-through (Pricing V2)
 
 
 def usd_to_micros(usd: Decimal | int | float | str | None) -> int:
@@ -85,7 +85,7 @@ class ManagedToolPriceRate(models.Model):
     markup_bps = models.IntegerField(
         default=DEFAULT_MANAGED_TOOL_MARKUP_BPS,
         validators=[MinValueValidator(0), MaxValueValidator(50000)],
-        help_text="Platform markup in basis points (2000 = 20%, 0 = pass-through).",
+        help_text="Platform markup in basis points (0 = upstream pass-through).",
     )
     free_on_failure = models.BooleanField(
         default=True,

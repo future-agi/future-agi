@@ -14,6 +14,10 @@ from agentic_eval.core_evals.fi_utils.custom_code_pause import (
 )
 from agentic_eval.core_evals.fi_utils.exceptions import CustomCodeEvalPausedError
 from evaluations.engine.instance import choice_score_override
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from evaluations.usage_step import step_event_id
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
@@ -701,6 +705,8 @@ def _run_standalone_eval(
     span_id,
     *,
     organization=None,
+    on_evaluation_created=None,
+    on_charged=None,
 ):
     result = _run_eval(eval_template, inputs, model, user, workspace, eval_config)
     if on_charged is not None:
@@ -790,6 +796,8 @@ def _run_batched_standalone_eval(
     span_id,
     *,
     organization=None,
+    on_evaluation_created=None,
+    on_charged=None,
 ):
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):

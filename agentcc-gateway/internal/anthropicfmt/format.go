@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // ExtractMinimalRequest extracts model, stream flag, and max_tokens presence from an Anthropic request body.
@@ -83,18 +85,13 @@ func ExtractTextFromResponse(respBody []byte) string {
 	return joinParts(parts)
 }
 
-// ExtractUsage extracts input and output token counts from an Anthropic response.
-func ExtractUsage(respBody []byte) (inputTokens int, outputTokens int) {
-	var m struct {
-		Usage struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
-		} `json:"usage"`
+// ExtractUsage extracts canonical token counts (including cache read and write
+// tokens) from an Anthropic response body.
+func ExtractUsage(respBody []byte) *models.Usage {
+	if u := ExtractUsageEvidence(respBody); u != nil {
+		return u
 	}
-	if err := json.Unmarshal(respBody, &m); err != nil {
-		return 0, 0
-	}
-	return m.Usage.InputTokens, m.Usage.OutputTokens
+	return &models.Usage{}
 }
 
 // ExtractModel extracts the model name from an Anthropic response body.

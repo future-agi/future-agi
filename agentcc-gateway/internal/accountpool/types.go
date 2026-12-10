@@ -219,12 +219,13 @@ type ProviderCatalogEntry struct {
 
 // ModelsRefreshResult is returned by POST /v1/account-pools/models/refresh.
 type ModelsRefreshResult struct {
-	LastRefreshedAt time.Time              `json:"last_refreshed_at"`
-	ModelCount      int                    `json:"model_count"`
-	ProviderCount   int                    `json:"provider_count"`
-	LiveSynced      int                    `json:"live_synced"`
-	Providers       []ProviderCatalogEntry `json:"providers"`
-	Models          []PoolModelSummary     `json:"models"`
+	LastRefreshedAt   time.Time              `json:"last_refreshed_at"`
+	ModelCount        int                    `json:"model_count"`
+	CatalogModelCount int                    `json:"catalog_model_count,omitempty"`
+	ProviderCount     int                    `json:"provider_count"`
+	LiveSynced        int                    `json:"live_synced"`
+	Providers         []ProviderCatalogEntry `json:"providers"`
+	Models            []PoolModelSummary     `json:"models"`
 }
 
 // AccountView is the safe, public API representation of an Account (zero secrets).

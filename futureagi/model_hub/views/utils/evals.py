@@ -367,12 +367,16 @@ def run_eval_func(
             source_config.update({"kb_id": str(kb_id)})
         if model:
             source_config.update({"model": str(model)})
-        if config is not None:
-            # The usage record holds the run settings.
-            source_config.update(usage_record_settings(config))
-        # Keep caller config precedence outside the repaired playground path.
-        if attribute_playground_model and model:
-            source_config.update({"model": str(model)})
+        # Keep caller config precedence outside the repaired playground path,
+        # but never let caller settings overwrite server-owned reference,
+        # location, or token-count fields on the usage record.
+        caller_usage_config = (
+            usage_record_settings(config) if isinstance(config, dict) else config
+        )
+        if not attribute_playground_model and isinstance(caller_usage_config, dict):
+            caller_model = caller_usage_config.get("model")
+            if caller_model:
+                source_config["model"] = caller_model
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
         # The caller's keys are copied first, without the run location keys
@@ -386,7 +390,9 @@ def run_eval_func(
         # version stamp below is also written after the caller's keys. The
         # caller's dict is not modified.
         source_config = merge_under_server_fields(
-            source_config, config, server_only_keys=("dataset_id", "input_tokens")
+            source_config,
+            caller_usage_config,
+            server_only_keys=("dataset_id", "input_tokens"),
         )
         # The simulation call the eval playground checked this run against,
         # so a later run from this log (feedback recalculate) is checked

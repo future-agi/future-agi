@@ -277,9 +277,31 @@ async function streamModelResponse({
             : typeof data?.delta === "string"
               ? data.delta
               : null;
+        let touched = false;
         if (piece) {
           if (!firstTokenAt) firstTokenAt = performance.now();
           content += piece;
+          touched = true;
+        }
+        if (Array.isArray(data?.tool_calls)) {
+          if (!firstTokenAt) firstTokenAt = performance.now();
+          data.tool_calls.forEach((tc) => {
+            const idx = tc.index ?? 0;
+            const prev = toolCallsMap.get(idx) || {
+              id: tc.id || `call_${idx}`,
+              type: "function",
+              function: { name: "", arguments: "" },
+            };
+            if (tc.id) prev.id = tc.id;
+            if (tc.function?.name) prev.function.name += tc.function.name;
+            if (tc.function?.arguments) {
+              prev.function.arguments += tc.function.arguments;
+            }
+            toolCallsMap.set(idx, prev);
+          });
+          touched = true;
+        }
+        if (touched) {
           emit(true);
           continue;
         }

@@ -18,29 +18,27 @@ function buildSnippets(sandboxId) {
     return {
       python: {
         label: "Python",
-        install: "pip install futureagi-omega",
-        code: `from omega import Sandbox
+        install: "pip install futureagi",
+        code: `from omega_client import Sandbox
 
 sb = Sandbox.connect("${sandboxId}")
 res = sb.exec("python3 -c 'print(6 * 7)'")
 print(res.stdout)  # 42`,
       },
-      typescript: {
-        label: "TypeScript",
-        install: "npm install @futureagi/omega",
-        code: `import { Sandbox } from "@futureagi/omega";
-
-const sb = await Sandbox.connect("${sandboxId}");
-const res = await sb.exec("node -e 'console.log(6 * 7)'");
-console.log(res.stdout); // 42`,
+      rest: {
+        label: "HTTP / TypeScript",
+        install: "# Call the workspace Sandboxes REST API directly (or via your API key)",
+        code: `const res = await fetch("/omega/api/workspace/sandboxes/${sandboxId}/exec", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ command: "node -e 'console.log(6 * 7)'" }),
+});
+console.log(await res.json());`,
       },
       cli: {
         label: "CLI",
-        install: "curl -fsSL https://omega.futureagi.com/install.sh | sh",
-        code: `# Open an interactive shell in this sandbox
-omega sandbox ssh ${sandboxId}
-
-# Run a one-off command
+        install: "brew install future-agi/tap/omega  # or download from GitHub Releases",
+        code: `# Run a command inside this sandbox (requires sandbox ID)
 omega sandbox exec ${sandboxId} -- "python3 main.py"`,
       },
     };
@@ -48,30 +46,31 @@ omega sandbox exec ${sandboxId} -- "python3 main.py"`,
   return {
     python: {
       label: "Python",
-      install: "pip install futureagi-omega",
-      code: `from omega import Sandbox
+      install: "pip install futureagi",
+      code: `from omega_client import Sandbox
 
 with Sandbox.create(
-    image="omega/python-3.12:latest", cpu=2, memory_gb=4
+    image="omega/python-3.12:latest", cpu=2, memory_mb=4096
 ) as sb:
     res = sb.exec("python3 -c 'import sys; print(sys.version)'")
     print(res.stdout)`,
     },
-    typescript: {
-      label: "TypeScript",
-      install: "npm install @futureagi/omega",
-      code: `import { Sandbox } from "@futureagi/omega";
-
-const sb = await Sandbox.create({ image: "omega/node-22:latest", cpu: 2 });
-const res = await sb.exec("node -v && ls -la /workspace");
-console.log(res.stdout);`,
+    rest: {
+      label: "HTTP / TypeScript",
+      install: "# Call the workspace Sandboxes REST API directly",
+      code: `const created = await fetch("/omega/api/workspace/sandboxes", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ template: "python", limits: { cpus: 2, memoryMb: 4096 } }),
+}).then((r) => r.json());
+console.log(created.sandbox.id);`,
     },
     cli: {
       label: "CLI",
-      install: "curl -fsSL https://omega.futureagi.com/install.sh | sh",
-      code: `# Spin up an isolated sandbox in <1s and attach
-omega sandbox create --image omega/python-3.12:latest --name demo-sbx
-omega sandbox exec demo-sbx -- "python3 -c 'print(42)'"`,
+      install: "brew install future-agi/tap/omega  # or download from GitHub Releases",
+      code: `# Create an isolated sandbox and capture its sandbox ID
+SBX_ID=$(omega sandbox create --image omega/python-3.12:latest --format id)
+omega sandbox exec "$SBX_ID" -- "python3 -c 'print(42)'"`,
     },
   };
 }

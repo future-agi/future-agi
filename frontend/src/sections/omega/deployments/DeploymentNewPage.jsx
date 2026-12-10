@@ -56,7 +56,9 @@ const EMPTY_SETTINGS = {
   name: "",
   rows: [],
   secretRefs: [],
-  studio: true,
+  // Default off to match scale-to-zero (minReplicas: 0); enabling Studio
+  // requires at least 1 warm replica so creation does not 409 studio_unreachable.
+  studio: false,
   scaling: { ...DEFAULT_SCALING },
   tracing: { ...DEFAULT_TRACING },
 };

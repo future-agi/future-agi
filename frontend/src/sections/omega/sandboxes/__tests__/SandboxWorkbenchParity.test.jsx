@@ -1,8 +1,8 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import SandboxInstrumentStrip from "../components/SandboxInstrumentStrip";
+import { SandboxesApiProvider } from "../api/SandboxesApiContext";
 import ImageRegistryView from "../images/ImageRegistryView";
 import LiveResizePanel from "../detail/LiveResizePanel";
 import AuthProxyPanel from "../detail/AuthProxyPanel";
@@ -10,70 +10,121 @@ import LivePreviewPanel from "../detail/LivePreviewPanel";
 import CodeInterpreterPanel from "../detail/CodeInterpreterPanel";
 import SnapshotTimelineSpine from "../detail/SnapshotTimelineSpine";
 
-describe("Future AGI Sandboxes distinctive UI surfaces", () => {
+describe("Future AGI Sandboxes real API-wired UI surfaces (no client-side mockups)", () => {
   const sampleSandbox = {
     id: "sbx_000000000000000000000042",
     name: "ml-workbench",
     state: "active",
     limits: { cpus: 2, memoryMb: 4096, pidsLimit: 256 },
+    services: [{ id: "svc-web", name: "Vite Dev", port: 5173 }],
   };
 
-  it("renders SandboxInstrumentStrip with warm pool gauges and instant claim", () => {
-    const onClaim = vi.fn();
-    render(
-      <SandboxInstrumentStrip
-        sandboxes={[sampleSandbox]}
-        onInstantClaim={onClaim}
-        canCreate
-      />,
-    );
-    expect(screen.getByTestId("sandbox-instrument-strip")).toBeTruthy();
-    expect(screen.getByText(/~81 ms p50 claim/)).toBeTruthy();
-    expect(screen.getByText(/\$0\.048\/vCPU-h/)).toBeTruthy();
-    fireEvent.click(screen.getByTestId("instant-claim-python-ml"));
-    expect(onClaim).toHaveBeenCalledWith("python-ml");
-  });
+  it("loads ImageRegistryView from api.listImages and builds via api.buildImage without fake frontier seeds", async () => {
+    const api = {
+      listImages: vi.fn().mockResolvedValue([
+        {
+          id: "img_real_1",
+          name: "python-agent",
+          tag: "v1",
+          status: "ready",
+          contentDigest: "sha256:realdigest1234567890",
+          dockerfile: "FROM python:3.12-slim",
+          warmPoolReady: 1,
+          warmPoolTarget: 2,
+        },
+      ]),
+      buildImage: vi.fn().mockResolvedValue({
+        image: {
+          id: "img_real_2",
+          name: "custom-agent-py",
+          tag: "v1",
+          status: "building",
+          dockerfile: "FROM python:3.12-slim",
+        },
+      }),
+      setImageWarmPool: vi.fn().mockResolvedValue({ warmPoolTarget: 3 }),
+    };
 
-  it("renders ImageRegistryView with 6 frontier templates and builds custom workspace image", () => {
-    render(<ImageRegistryView onLaunchWithImage={vi.fn()} />);
+    render(
+      <SandboxesApiProvider api={api}>
+        <ImageRegistryView onLaunchWithImage={vi.fn()} />
+      </SandboxesApiProvider>,
+    );
+
     expect(screen.getByTestId("sandbox-image-registry")).toBeTruthy();
-    expect(screen.getByTestId("image-row-python-ml")).toBeTruthy();
-    expect(screen.getByTestId("image-row-gpu-cuda")).toBeTruthy();
+    expect(await screen.findAllByText(/python-agent:v1/)).toBeTruthy();
+    expect(api.listImages).toHaveBeenCalledTimes(1);
+    // Must not render fabricated frontier mock images
+    expect(screen.queryByText(/gpu-cuda/)).toBeNull();
 
     fireEvent.click(screen.getByTestId("toggle-image-builder"));
-    fireEvent.change(screen.getByTestId("image-build-name"), {
+    fireEvent.change(screen.getByTestId("builder-image-name"), {
       target: { value: "custom-agent-py" },
     });
-    fireEvent.click(screen.getByTestId("image-build-submit"));
-    expect(screen.getAllByText(/custom-agent-py:v1/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId("builder-submit"));
+
+    await waitFor(() => {
+      expect(api.buildImage).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "custom-agent-py", tag: "v1" }),
+      );
+    });
+    expect(await screen.findAllByText(/custom-agent-py:v1/)).toBeTruthy();
   });
 
-  it("renders LiveResizePanel, AuthProxyPanel, LivePreviewPanel, CodeInterpreterPanel, and SnapshotTimelineSpine", async () => {
-    const onResize = vi.fn().mockResolvedValue({ ok: true });
+  it("wires LiveResizePanel, AuthProxyPanel, LivePreviewPanel, and CodeInterpreterPanel to real API methods", async () => {
+    const api = {
+      resize: vi.fn().mockResolvedValue({
+        sandbox: { limits: { cpus: 2, memoryMb: 4096 }, gpu: null },
+      }),
+      getAuthProxy: vi.fn().mockResolvedValue([]),
+      updateAuthProxy: vi.fn().mockResolvedValue([]),
+      mintPreviewToken: vi.fn().mockResolvedValue({
+        url: "https://signed-token.preview.example.test/5173",
+      }),
+      runCode: vi.fn().mockResolvedValue({
+        stdout: "python 3.12.7\n",
+        stderr: "",
+        exitCode: 0,
+        durationMs: 42,
+      }),
+    };
+
     render(
-      <>
-        <LiveResizePanel sandbox={sampleSandbox} onResize={onResize} />
+      <SandboxesApiProvider api={api}>
+        <LiveResizePanel sandbox={sampleSandbox} />
         <AuthProxyPanel sandbox={sampleSandbox} />
         <LivePreviewPanel sandbox={sampleSandbox} />
         <CodeInterpreterPanel sandbox={sampleSandbox} />
         <SnapshotTimelineSpine snapshots={[]} sandboxName={sampleSandbox.name} />
-      </>,
+      </SandboxesApiProvider>,
     );
-    // Live vertical resize
-    expect(screen.getByTestId("sandbox-live-resize")).toBeTruthy();
+
+    // Live vertical resize calls authenticated api.resize (never raw fetch)
     fireEvent.click(screen.getByTestId("resize-apply-button"));
-    expect(onResize).toHaveBeenCalledWith({ cpu: 2, memoryMb: 4096, gpu: null });
+    await waitFor(() => {
+      expect(api.resize).toHaveBeenCalledWith(sampleSandbox.id, {
+        cpu: 2,
+        memoryMb: 4096,
+        gpu: null,
+      });
+    });
     expect(await screen.findByTestId("resize-receipt")).toBeTruthy();
 
-    // Auth proxy & preview & code interpreter & timeline spine
-    expect(screen.getByTestId("sandbox-auth-proxy")).toBeTruthy();
-    expect(screen.getByTestId("sandbox-live-preview")).toBeTruthy();
-    expect(screen.getByTestId("live-preview-url").textContent).toContain("https://5173-");
-    fireEvent.click(screen.getByTestId("preview-port-8000"));
-    expect(screen.getByTestId("live-preview-url").textContent).toContain("https://8000-");
+    // Auth proxy loads from server (no pre-seeded fake GITHUB_TOKEN / OPENAI_API_KEY)
+    expect(await screen.findByTestId("auth-proxy-empty")).toBeTruthy();
+    expect(screen.queryByText(/GITHUB_TOKEN/)).toBeNull();
 
+    // Live preview mints real signed URL from server (no fabricated preview.futureagi.com URL)
+    expect(screen.queryByText(/preview\.futureagi\.com/)).toBeNull();
+    fireEvent.click(screen.getByTestId("mint-preview-svc-web"));
+    expect(
+      (await screen.findByTestId("live-preview-url")).textContent,
+    ).toBe("https://signed-token.preview.example.test/5173");
+
+    // Code runner calls api.runCode and shows real stdout (no fake p50=80.50ms)
+    expect(screen.queryByText(/p50=80\.50ms/)).toBeNull();
     fireEvent.click(screen.getByTestId("code-interpreter-run"));
-    expect(screen.getByText(/Executed/)).toBeTruthy();
+    expect(await screen.findByText(/python 3\.12\.7/)).toBeTruthy();
     expect(screen.getByTestId("snapshot-timeline-spine")).toBeTruthy();
   });
 });

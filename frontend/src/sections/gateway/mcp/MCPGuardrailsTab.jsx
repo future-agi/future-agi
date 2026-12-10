@@ -154,6 +154,16 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
         </Alert>
       )}
 
+      <Alert
+        severity="info"
+        sx={{ mb: 2 }}
+        data-testid="mcp-guardrails-enforcement-notice"
+      >
+        Organization MCP guardrail settings are recorded in your organization
+        configuration. Runtime MCP tool blocking and server allow-lists are
+        enforced by operator gateway policy and API-key scopes.
+      </Alert>
+
       <Stack spacing={3}>
         <Section variant="panel">
           <Typography variant="subtitle1" fontWeight={600} gutterBottom>

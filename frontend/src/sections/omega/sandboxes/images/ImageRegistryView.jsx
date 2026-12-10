@@ -1,222 +1,105 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
+import CircularProgress from "@mui/material/CircularProgress";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-const FRONTIER_IMAGES = [
-  {
-    id: "python-ml",
-    name: "python-ml",
-    tag: "frontier",
-    visibility: "frontier",
-    baseImage: "python:3.12-slim-bookworm",
-    contentDigest: "sha256:9f2a4c8d1e70b411c9e8d3124ab5f8910e4c92a76f3d8a12b4c5e6f708192a3b",
-    gpuRequired: false,
-    exposedPorts: [8000, 8888],
-    warmPoolTarget: 6,
-    warmPoolReady: 6,
-    buildDurationMs: 2.4,
-    cacheHitLayers: 6,
-    totalLayers: 6,
-    description: "Python 3.12 + uv + NumPy/Pandas/SciPy/Matplotlib + Jupyter code kernel",
-    dockerfile: [
-      "FROM python:3.12-slim-bookworm",
-      "ENV DEBIAN_FRONTEND=noninteractive",
-      "RUN apt-get update && apt-get install -y --no-install-recommends git curl build-essential",
-      "RUN pip install --no-cache-dir uv numpy pandas scipy matplotlib ipython",
-      "WORKDIR /workspace",
-      "EXPOSE 8000 8888",
-    ].join("\n"),
-    layers: [
-      { instruction: "FROM python:3.12-slim-bookworm", cached: true, durationMs: 0.3 },
-      { instruction: "ENV DEBIAN_FRONTEND=noninteractive", cached: true, durationMs: 0.1 },
-      { instruction: "RUN apt-get install git curl build-essential", cached: true, durationMs: 0.6 },
-      { instruction: "RUN pip install uv numpy pandas scipy matplotlib", cached: true, durationMs: 0.8 },
-      { instruction: "WORKDIR /workspace", cached: true, durationMs: 0.2 },
-      { instruction: "EXPOSE 8000 8888", cached: true, durationMs: 0.4 },
-    ],
-  },
-  {
-    id: "node-fullstack",
-    name: "node-fullstack",
-    tag: "frontier",
-    visibility: "frontier",
-    baseImage: "node:22-bookworm-slim",
-    contentDigest: "sha256:4a7c9e210f82b534d2e7c9018fb3a7459d2e81b65c4a7f30e1d9c8b7a6f5e4d3",
-    gpuRequired: false,
-    exposedPorts: [3000, 5173],
-    warmPoolTarget: 6,
-    warmPoolReady: 6,
-    buildDurationMs: 2.1,
-    cacheHitLayers: 5,
-    totalLayers: 5,
-    description: "Node 22 + pnpm + TypeScript + Vite/Next.js live HMR preview runtime",
-    dockerfile: [
-      "FROM node:22-bookworm-slim",
-      "ENV DEBIAN_FRONTEND=noninteractive",
-      "RUN corepack enable && npm install -g pnpm tsx vite",
-      "WORKDIR /workspace",
-      "EXPOSE 3000 5173",
-    ].join("\n"),
-    layers: [
-      { instruction: "FROM node:22-bookworm-slim", cached: true, durationMs: 0.3 },
-      { instruction: "ENV DEBIAN_FRONTEND=noninteractive", cached: true, durationMs: 0.1 },
-      { instruction: "RUN corepack enable && npm install -g pnpm tsx vite", cached: true, durationMs: 1.1 },
-      { instruction: "WORKDIR /workspace", cached: true, durationMs: 0.2 },
-      { instruction: "EXPOSE 3000 5173", cached: true, durationMs: 0.4 },
-    ],
-  },
-  {
-    id: "rust-systems",
-    name: "rust-systems",
-    tag: "frontier",
-    visibility: "frontier",
-    baseImage: "rust:1.83-slim-bookworm",
-    contentDigest: "sha256:7d1e8a34c9b2f5601a4e7c890b2d3f456a7c8e90123456789abcdef012345678",
-    gpuRequired: false,
-    exposedPorts: [8080],
-    warmPoolTarget: 2,
-    warmPoolReady: 2,
-    buildDurationMs: 1.9,
-    cacheHitLayers: 4,
-    totalLayers: 4,
-    description: "Rust 1.83 + cargo-nextest + clippy + mold linker for low-latency systems builds",
-    dockerfile: [
-      "FROM rust:1.83-slim-bookworm",
-      "RUN rustup component add clippy rustfmt",
-      "WORKDIR /workspace",
-      "EXPOSE 8080",
-    ].join("\n"),
-    layers: [
-      { instruction: "FROM rust:1.83-slim-bookworm", cached: true, durationMs: 0.4 },
-      { instruction: "RUN rustup component add clippy rustfmt", cached: true, durationMs: 0.9 },
-      { instruction: "WORKDIR /workspace", cached: true, durationMs: 0.2 },
-      { instruction: "EXPOSE 8080", cached: true, durationMs: 0.4 },
-    ],
-  },
-  {
-    id: "go-cloud",
-    name: "go-cloud",
-    tag: "frontier",
-    visibility: "frontier",
-    baseImage: "golang:1.23-bookworm",
-    contentDigest: "sha256:2b8f4d91a3c6e7054f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70",
-    gpuRequired: false,
-    exposedPorts: [8080],
-    warmPoolTarget: 2,
-    warmPoolReady: 2,
-    buildDurationMs: 1.6,
-    cacheHitLayers: 3,
-    totalLayers: 3,
-    description: "Go 1.23 + delve + golangci-lint for cloud agents and MCP servers",
-    dockerfile: "FROM golang:1.23-bookworm\nWORKDIR /workspace\nEXPOSE 8080",
-    layers: [
-      { instruction: "FROM golang:1.23-bookworm", cached: true, durationMs: 0.8 },
-      { instruction: "WORKDIR /workspace", cached: true, durationMs: 0.3 },
-      { instruction: "EXPOSE 8080", cached: true, durationMs: 0.5 },
-    ],
-  },
-  {
-    id: "browser-playwright",
-    name: "browser-playwright",
-    tag: "frontier",
-    visibility: "frontier",
-    baseImage: "mcr.microsoft.com/playwright:v1.50.0-noble",
-    contentDigest: "sha256:6c4a1f98e2d7b3509a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f",
-    gpuRequired: false,
-    exposedPorts: [9222, 6080],
-    warmPoolTarget: 4,
-    warmPoolReady: 4,
-    buildDurationMs: 2.3,
-    cacheHitLayers: 3,
-    totalLayers: 3,
-    description: "Chromium/WebKit/Firefox headless computer-use browser + Playwright + Xvfb",
-    dockerfile: "FROM mcr.microsoft.com/playwright:v1.50.0-noble\nWORKDIR /workspace\nEXPOSE 9222 6080",
-    layers: [
-      { instruction: "FROM mcr.microsoft.com/playwright:v1.50.0-noble", cached: true, durationMs: 1.5 },
-      { instruction: "WORKDIR /workspace", cached: true, durationMs: 0.3 },
-      { instruction: "EXPOSE 9222 6080", cached: true, durationMs: 0.5 },
-    ],
-  },
-  {
-    id: "gpu-cuda",
-    name: "gpu-cuda",
-    tag: "frontier",
-    visibility: "frontier",
-    baseImage: "nvidia/cuda:12.6.0-runtime-ubuntu24.04",
-    contentDigest: "sha256:8e5c3b19d4f2a7068b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a",
-    gpuRequired: true,
-    exposedPorts: [8000, 8888],
-    warmPoolTarget: 2,
-    warmPoolReady: 2,
-    buildDurationMs: 2.8,
-    cacheHitLayers: 4,
-    totalLayers: 4,
-    description: "CUDA 12.6 + PyTorch + FlashAttention ready for T4/L4/A10G/L40S/A100/H100",
-    dockerfile: [
-      "FROM nvidia/cuda:12.6.0-runtime-ubuntu24.04",
-      "ENV DEBIAN_FRONTEND=noninteractive",
-      "RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip git",
-      "WORKDIR /workspace",
-      "EXPOSE 8000 8888",
-    ].join("\n"),
-    layers: [
-      { instruction: "FROM nvidia/cuda:12.6.0-runtime-ubuntu24.04", cached: true, durationMs: 1.2 },
-      { instruction: "ENV DEBIAN_FRONTEND=noninteractive", cached: true, durationMs: 0.2 },
-      { instruction: "RUN apt-get install python3 python3-pip git", cached: true, durationMs: 0.9 },
-      { instruction: "WORKDIR /workspace & EXPOSE 8000 8888", cached: true, durationMs: 0.5 },
-    ],
-  },
-];
+import { useSandboxesApi } from "../api/SandboxesApiContext";
 
 function sdkSnippetFor(image) {
+  const ports = Array.isArray(image.exposedPorts) && image.exposedPorts.length
+    ? image.exposedPorts.join(", ")
+    : "8000";
   return [
-    `# Python SDK (or fagi sandbox image build --name ${image.name})`,
-    `from omega_client import Sandbox, SandboxImage`,
-    ``,
-    `img = SandboxImage.from_base("${image.baseImage}")`,
-    `    .workdir("/workspace")`,
-    `    .expose(${(image.exposedPorts || [8000]).join(", ")})`,
-    ``,
+    "# Python SDK (omega_client)",
+    "from omega_client import Sandbox",
+    "",
     `with Sandbox.create(image="${image.id}", cpu=2, memory_mb=4096${image.gpuRequired ? ', gpu="L4"' : ""}) as sbx:`,
-    `    print(sbx.exec("uname -a").stdout)`,
+    '    print(sbx.exec("uname -a").stdout)',
+    `# Exposed ports: ${ports}`,
   ].join("\n");
 }
 
 /**
- * Dedicated 2-pane Custom Images & Frontier Templates Registry.
- * Left pane: curated frontier templates + workspace custom images with digest & warm slots.
- * Right pane: Dockerfile/SDK inspector, content-addressed layer cache stack, warm-pool stepper, and inline builder.
+ * Custom Images & Templates Registry backed by the real workspace sandboxes API.
+ * Never fabricates images, digests, build outputs, or warm pool counts locally.
  */
 export default function ImageRegistryView({ onLaunchWithImage }) {
-  const [images, setImages] = useState(FRONTIER_IMAGES);
-  const [selectedId, setSelectedId] = useState(FRONTIER_IMAGES[0].id);
+  const api = useSandboxesApi();
+  const [images, setImages] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [selectedId, setSelectedId] = useState(null);
   const [specTab, setSpecTab] = useState("dockerfile");
   const [buildingOpen, setBuildingOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [warmBusy, setWarmBusy] = useState(false);
+  const [warmError, setWarmError] = useState("");
   const [name, setName] = useState("");
   const [tag, setTag] = useState("v1");
-  const [warmTarget, setWarmTarget] = useState("2");
+  const [warmTarget, setWarmTarget] = useState("0");
   const [gpuRequired, setGpuRequired] = useState(false);
   const [dockerfileText, setDockerfileText] = useState(
     "FROM python:3.12-slim-bookworm\nRUN pip install --no-cache-dir uv fastapi uvicorn\nWORKDIR /workspace\nEXPOSE 8000\n",
   );
   const [buildError, setBuildError] = useState("");
 
+  const fetchImages = useCallback(
+    async (signal) => {
+      if (typeof api?.listImages !== "function") {
+        setImages([]);
+        setLoading(false);
+        setLoadError("Image registry API is not available in this workspace.");
+        return;
+      }
+      setLoading(true);
+      setLoadError("");
+      try {
+        const list = await api.listImages({ signal });
+        const normalized = Array.isArray(list) ? list : [];
+        setImages(normalized);
+        setSelectedId((prev) =>
+          normalized.some((item) => item.id === prev)
+            ? prev
+            : (normalized[0]?.id ?? null),
+        );
+      } catch (err) {
+        if (err?.name === "AbortError") return;
+        setImages([]);
+        setLoadError(
+          err?.message ||
+            "Could not load workspace sandbox images from the server.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchImages(controller.signal);
+    return () => controller.abort();
+  }, [fetchImages]);
+
   const selected = useMemo(
-    () => images.find((img) => img.id === selectedId) || images[0],
+    () => images.find((img) => img.id === selectedId) || images[0] || null,
     [images, selectedId],
   );
 
-  const handleBuildSubmit = (event) => {
+  const handleBuildSubmit = async (event) => {
     event.preventDefault();
     const cleanName = name.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(cleanName)) {
-      setBuildError("Use lowercase letters, numbers, dots, underscores, or hyphens.");
+      setBuildError(
+        "Use lowercase letters, numbers, dots, underscores, or hyphens.",
+      );
       return;
     }
     const lines = dockerfileText
@@ -227,51 +110,77 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
       setBuildError("Add at least one Dockerfile instruction.");
       return;
     }
-    const targetNum = Math.max(0, Math.min(64, Number.parseInt(warmTarget, 10) || 0));
-    const base =
-      lines.find((l) => /^FROM\s+/i.test(l))?.replace(/^FROM\s+/i, "").trim() ||
-      "python:3.12-slim-bookworm";
-    const id = `img_${Date.now().toString(16).padStart(16, "0")}`;
-    const created = {
-      id,
-      name: cleanName,
-      tag: tag.trim() || "latest",
-      visibility: "workspace",
-      baseImage: base,
-      contentDigest: `sha256:${id.slice(4)}${"a7f3e19c4b2d8056".repeat(3)}`.slice(0, 71),
-      gpuRequired,
-      exposedPorts: [8000],
-      warmPoolTarget: targetNum,
-      warmPoolReady: targetNum,
-      buildDurationMs: 1.8,
-      cacheHitLayers: Math.max(0, lines.length - 1),
-      totalLayers: lines.length,
-      description: `Workspace custom image (${cleanName}:${tag.trim() || "latest"})`,
-      dockerfile: lines.join("\n"),
-      layers: lines.map((instruction, idx) => ({
-        instruction,
-        cached: idx === 0,
-        durationMs: idx === 0 ? 0.2 : 0.6,
-      })),
-    };
-    setImages((prev) => [created, ...prev]);
-    setSelectedId(created.id);
-    setBuildingOpen(false);
-    setBuildError("");
-    setName("");
-  };
-
-  const adjustWarm = (delta) => {
-    setImages((prev) =>
-      prev.map((img) => {
-        if (img.id !== selected.id) return img;
-        const next = Math.max(0, Math.min(64, (img.warmPoolTarget || 0) + delta));
-        return { ...img, warmPoolTarget: next, warmPoolReady: next };
-      }),
+    if (typeof api?.buildImage !== "function") {
+      setBuildError("Image build API is not enabled on this deployment.");
+      return;
+    }
+    const targetNum = Math.max(
+      0,
+      Math.min(64, Number.parseInt(warmTarget, 10) || 0),
     );
+    setSubmitting(true);
+    setBuildError("");
+    try {
+      const response = await api.buildImage({
+        name: cleanName,
+        tag: tag.trim() || "latest",
+        dockerfile: dockerfileText,
+        gpuRequired,
+        warmPoolTarget: targetNum,
+      });
+      const created = response?.image || response;
+      if (!created?.id) {
+        throw new Error(
+          "Server did not return a built image record. Check the sandbox build backend.",
+        );
+      }
+      setImages((prev) => [
+        created,
+        ...prev.filter((item) => item.id !== created.id),
+      ]);
+      setSelectedId(created.id);
+      setBuildingOpen(false);
+      setName("");
+    } catch (err) {
+      setBuildError(
+        err?.message ||
+          "Image build request failed. Ensure the sandbox build service is configured.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const warmHourlyPreview = ((selected.warmPoolTarget || 0) * 0.012).toFixed(3);
+  const adjustWarm = async (delta) => {
+    if (!selected || typeof api?.setImageWarmPool !== "function") return;
+    const next = Math.max(
+      0,
+      Math.min(64, Number(selected.warmPoolTarget || 0) + delta),
+    );
+    setWarmBusy(true);
+    setWarmError("");
+    try {
+      const res = await api.setImageWarmPool(selected.id, next);
+      const updated = res?.image || res;
+      setImages((prev) =>
+        prev.map((img) =>
+          img.id === selected.id
+            ? {
+                ...img,
+                ...(updated && typeof updated === "object" ? updated : {}),
+                warmPoolTarget: updated?.warmPoolTarget ?? next,
+              }
+            : img,
+        ),
+      );
+    } catch (err) {
+      setWarmError(
+        err?.message || "Failed to update warm pool target on server.",
+      );
+    } finally {
+      setWarmBusy(false);
+    }
+  };
 
   return (
     <Box
@@ -289,21 +198,32 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
       >
         <Box>
           <Typography typography="h5" fontWeight={600}>
-            Images & templates registry
+            Images &amp; templates registry
           </Typography>
           <Typography typography="s2" color="text.secondary">
-            Content-addressed OCI images with deterministic sha256 digests, layer cache, and per-image warm pools.
+            Workspace OCI images reported by your connected sandbox engine.
           </Typography>
         </Box>
-        <Button
-          size="small"
-          variant="contained"
-          color="primary"
-          onClick={() => setBuildingOpen((open) => !open)}
-          data-testid="toggle-image-builder"
-        >
-          {buildingOpen ? "Close builder" : "Build custom image"}
-        </Button>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => fetchImages()}
+            disabled={loading}
+          >
+            Refresh
+          </Button>
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            onClick={() => setBuildingOpen((open) => !open)}
+            data-testid="toggle-image-builder"
+          >
+            {buildingOpen ? "Close builder" : "Build custom image"}
+          </Button>
+        </Box>
       </Box>
 
       {buildingOpen && (
@@ -313,9 +233,9 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
           data-testid="image-builder-form"
           sx={{
             p: 2,
+            borderRadius: 1.5,
             border: "1px solid",
             borderColor: "divider",
-            borderRadius: 1,
             bgcolor: "background.paper",
             display: "flex",
             flexDirection: "column",
@@ -329,17 +249,17 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
           <Box
             sx={{
               display: "grid",
-              gridTemplateColumns: { xs: "1fr", sm: "2fr 1fr 1fr" },
-              gap: 1.5,
+              gridTemplateColumns: { xs: "1fr", sm: "1.4fr 0.8fr 0.8fr" },
+              gap: 1.25,
             }}
           >
             <TextField
               size="small"
               label="Image name"
-              placeholder="ml-research-py312"
+              placeholder="my-agent-runtime"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              inputProps={{ "data-testid": "image-build-name" }}
+              inputProps={{ "data-testid": "builder-image-name" }}
             />
             <TextField
               size="small"
@@ -349,7 +269,7 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
             />
             <TextField
               size="small"
-              label="Warm slots (0–64)"
+              label="Warm target"
               type="number"
               value={warmTarget}
               onChange={(e) => setWarmTarget(e.target.value)}
@@ -357,9 +277,9 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
           </Box>
           <TextField
             size="small"
-            label="Dockerfile specification"
+            label="Dockerfile"
             multiline
-            minRows={4}
+            minRows={5}
             value={dockerfileText}
             onChange={(e) => setDockerfileText(e.target.value)}
             InputProps={{ sx: { fontFamily: "monospace", fontSize: 12 } }}
@@ -381,282 +301,270 @@ export default function ImageRegistryView({ onLaunchWithImage }) {
                   onChange={(e) => setGpuRequired(e.target.checked)}
                 />
               }
-              label="Require GPU runtime (CUDA T4–H100)"
+              label="Requires GPU runtime"
             />
-            <Box sx={{ display: "flex", gap: 1 }}>
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                onClick={() => setBuildingOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="small"
-                type="submit"
-                variant="contained"
-                color="primary"
-                data-testid="image-build-submit"
-              >
-                Build & register image
-              </Button>
-            </Box>
+            <Button
+              size="small"
+              type="submit"
+              variant="contained"
+              color="primary"
+              disabled={submitting}
+              data-testid="builder-submit"
+            >
+              {submitting ? "Submitting build..." : "Start image build"}
+            </Button>
           </Box>
         </Box>
       )}
 
-      {/* 2-pane split registry */}
-      <Box
-        sx={{
-          display: "grid",
-          gridTemplateColumns: { xs: "1fr", md: "340px minmax(0, 1fr)" },
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 1,
-          bgcolor: "background.paper",
-          overflow: "hidden",
-        }}
-      >
-        {/* Left pane: list */}
+      {loading && (
         <Box
           sx={{
-            minWidth: 0,
-            borderRight: { md: "1px solid" },
-            borderBottom: { xs: "1px solid", md: "none" },
+            p: 3,
+            borderRadius: 1.5,
+            border: "1px solid",
             borderColor: "divider",
+            display: "flex",
+            alignItems: "center",
+            gap: 1.5,
           }}
         >
-          {images.map((img) => {
-            const isSelected = img.id === selected.id;
-            return (
-              <Box
-                key={img.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => setSelectedId(img.id)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setSelectedId(img.id);
-                  }
-                }}
-                data-testid={`image-row-${img.id}`}
-                sx={{
-                  px: 1.75,
-                  py: 1.25,
-                  cursor: "pointer",
-                  borderBottom: "1px solid",
-                  borderColor: "divider",
-                  bgcolor: isSelected ? "action.selected" : "transparent",
-                  "&:hover": { bgcolor: "action.hover" },
-                }}
-              >
-                <Box
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 1,
-                  }}
-                >
-                  <Typography
-                    typography="s1"
-                    fontWeight={isSelected ? 600 : 500}
-                    sx={{ fontFamily: "monospace" }}
-                    noWrap
-                  >
-                    {img.name}:{img.tag}
-                  </Typography>
-                  <Typography typography="s3" color="text.secondary">
-                    {img.visibility === "frontier" ? "Frontier" : "Private"}
-                  </Typography>
-                </Box>
-                <Typography typography="s3" color="text.secondary" noWrap sx={{ mt: 0.25 }}>
-                  {img.description}
-                </Typography>
-                <Box
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    mt: 0.5,
-                  }}
-                >
-                  <Typography
-                    typography="s3"
-                    color="text.secondary"
-                    sx={{ fontFamily: "monospace" }}
-                  >
-                    {img.contentDigest.slice(0, 19)}
-                  </Typography>
-                  <Typography
-                    typography="s3"
-                    color="text.secondary"
-                    sx={{ fontVariantNumeric: "tabular-nums" }}
-                  >
-                    {img.warmPoolReady}/{img.warmPoolTarget} warm
-                    {img.gpuRequired ? " · GPU" : ""}
-                  </Typography>
-                </Box>
-              </Box>
-            );
-          })}
+          <CircularProgress size={18} />
+          <Typography typography="s2" color="text.secondary">
+            Loading images from sandbox engine...
+          </Typography>
         </Box>
+      )}
 
-        {/* Right pane: inspector */}
-        <Box sx={{ p: 2, display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+      {!loading && loadError && (
+        <Alert
+          severity="info"
+          data-testid="image-registry-unavailable"
+          action={
+            <Button color="inherit" size="small" onClick={() => fetchImages()}>
+              Retry
+            </Button>
+          }
+        >
+          {loadError}
+        </Alert>
+      )}
+
+      {!loading && !loadError && images.length === 0 && (
+        <Box
+          data-testid="image-registry-empty"
+          sx={{
+            p: 3,
+            borderRadius: 1.5,
+            border: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.paper",
+          }}
+        >
+          <Typography typography="s1" fontWeight={600} gutterBottom>
+            No sandbox images registered yet
+          </Typography>
+          <Typography typography="s2" color="text.secondary">
+            Build a workspace image above or register a base template on your
+            connected sandbox host to launch sandboxes from this registry.
+          </Typography>
+        </Box>
+      )}
+
+      {!loading && !loadError && selected && (
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: { xs: "1fr", md: "280px 1fr" },
+            gap: 2,
+            alignItems: "start",
+          }}
+        >
           <Box
             sx={{
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1.5,
+              overflow: "hidden",
+              bgcolor: "background.paper",
+            }}
+          >
+            {images.map((img, idx) => {
+              const active = img.id === selected.id;
+              return (
+                <Box
+                  key={img.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedId(img.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedId(img.id);
+                    }
+                  }}
+                  sx={{
+                    px: 1.5,
+                    py: 1.25,
+                    cursor: "pointer",
+                    bgcolor: active ? "action.selected" : "transparent",
+                    borderBottom:
+                      idx < images.length - 1 ? "1px solid" : "none",
+                    borderColor: "divider",
+                  }}
+                >
+                  <Typography typography="s2" fontWeight={600}>
+                    {img.name}
+                    {img.tag ? `:${img.tag}` : ""}
+                  </Typography>
+                  <Typography typography="s3" color="text.secondary">
+                    {img.status || "registered"}
+                    {img.contentDigest
+                      ? ` · ${String(img.contentDigest).slice(0, 19)}`
+                      : ""}
+                  </Typography>
+                </Box>
+              );
+            })}
+          </Box>
+
+          <Box
+            sx={{
+              p: 2,
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1.5,
+              bgcolor: "background.paper",
               display: "flex",
-              alignItems: "flex-start",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
+              flexDirection: "column",
               gap: 1.5,
             }}
           >
-            <Box sx={{ minWidth: 0 }}>
-              <Typography
-                typography="h5"
-                fontWeight={600}
-                sx={{ fontFamily: "monospace" }}
-              >
-                {selected.name}:{selected.tag}
-              </Typography>
-              <Typography
-                typography="s3"
-                color="text.secondary"
-                sx={{ fontFamily: "monospace", mt: 0.25, overflowWrap: "anywhere" }}
-              >
-                Immutable digest: {selected.contentDigest}
-              </Typography>
-            </Box>
-            <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1 }}>
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                onClick={() => adjustWarm(-1)}
-              >
-                -1 warm
-              </Button>
-              <Typography
-                typography="s2"
-                fontWeight={600}
-                sx={{ fontVariantNumeric: "tabular-nums", px: 0.5 }}
-              >
-                {selected.warmPoolTarget} warm (${warmHourlyPreview}/h)
-              </Typography>
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                onClick={() => adjustWarm(1)}
-              >
-                +1 warm
-              </Button>
-              {onLaunchWithImage && (
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "flex-start",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 1,
+              }}
+            >
+              <Box>
+                <Typography typography="h6" fontWeight={600}>
+                  {selected.name}
+                  {selected.tag ? `:${selected.tag}` : ""}
+                </Typography>
+                {selected.description && (
+                  <Typography typography="s2" color="text.secondary">
+                    {selected.description}
+                  </Typography>
+                )}
+              </Box>
+              {typeof onLaunchWithImage === "function" && (
                 <Button
                   size="small"
                   variant="contained"
                   color="primary"
                   onClick={() => onLaunchWithImage(selected.id)}
-                  data-testid="launch-from-image"
+                  data-testid="launch-with-image"
                 >
                   Launch sandbox
                 </Button>
               )}
             </Box>
-          </Box>
 
-          {/* Spec switcher */}
-          <Box sx={{ display: "flex", gap: 1 }}>
-            <Button
-              size="small"
-              variant={specTab === "dockerfile" ? "contained" : "outlined"}
-              color={specTab === "dockerfile" ? "primary" : "inherit"}
-              onClick={() => setSpecTab("dockerfile")}
-            >
-              Dockerfile
-            </Button>
-            <Button
-              size="small"
-              variant={specTab === "sdk" ? "contained" : "outlined"}
-              color={specTab === "sdk" ? "primary" : "inherit"}
-              onClick={() => setSpecTab("sdk")}
-            >
-              SDK & fagi CLI
-            </Button>
-          </Box>
+            {selected.contentDigest && (
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}
+              >
+                Digest: {selected.contentDigest}
+              </Typography>
+            )}
 
-          <Box
-            component="pre"
-            sx={{
-              m: 0,
-              p: 1.5,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: 1,
-              bgcolor: "background.default",
-              fontFamily: "monospace",
-              fontSize: 12,
-              overflowX: "auto",
-              lineHeight: 1.55,
-            }}
-          >
-            {specTab === "dockerfile" ? selected.dockerfile : sdkSnippetFor(selected)}
-          </Box>
-
-          {/* Layer cache stack */}
-          <Box>
-            <Typography typography="s2" fontWeight={600} sx={{ mb: 0.75 }}>
-              Layer cache stack ({selected.cacheHitLayers}/{selected.totalLayers} cached ·{" "}
-              {selected.buildDurationMs} ms)
-            </Typography>
             <Box
               sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: 1,
+                p: 1.25,
                 border: "1px solid",
                 borderColor: "divider",
                 borderRadius: 1,
-                overflow: "hidden",
               }}
             >
-              {selected.layers.map((layer, idx) => (
-                <Box
-                  key={`${layer.instruction}-${idx}`}
-                  sx={{
-                    px: 1.5,
-                    py: 0.75,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    flexWrap: "wrap",
-                    gap: 1,
-                    borderBottom:
-                      idx < selected.layers.length - 1 ? "1px solid" : "none",
-                    borderColor: "divider",
-                  }}
+              <Typography typography="s2">
+                Warm pool: {selected.warmPoolReady ?? 0} ready /{" "}
+                {selected.warmPoolTarget ?? 0} target
+              </Typography>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={warmBusy || (selected.warmPoolTarget ?? 0) <= 0}
+                  onClick={() => adjustWarm(-1)}
                 >
-                  <Typography
-                    typography="s3"
-                    sx={{ fontFamily: "monospace", minWidth: 0 }}
-                    noWrap
-                  >
-                    {idx + 1}. {layer.instruction}
-                  </Typography>
-                  <Typography
-                    typography="s3"
-                    color={layer.cached ? "success.main" : "text.secondary"}
-                    sx={{ fontVariantNumeric: "tabular-nums", flexShrink: 0 }}
-                  >
-                    {layer.cached ? "Cached" : "Built"} · {layer.durationMs} ms
-                  </Typography>
-                </Box>
-              ))}
+                  -1
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={warmBusy}
+                  onClick={() => adjustWarm(1)}
+                >
+                  +1
+                </Button>
+              </Box>
+            </Box>
+
+            {warmError && <Alert severity="error">{warmError}</Alert>}
+
+            <Box sx={{ display: "flex", gap: 1 }}>
+              <Button
+                size="small"
+                variant={specTab === "dockerfile" ? "contained" : "outlined"}
+                color={specTab === "dockerfile" ? "primary" : "inherit"}
+                onClick={() => setSpecTab("dockerfile")}
+              >
+                Dockerfile
+              </Button>
+              <Button
+                size="small"
+                variant={specTab === "sdk" ? "contained" : "outlined"}
+                color={specTab === "sdk" ? "primary" : "inherit"}
+                onClick={() => setSpecTab("sdk")}
+              >
+                SDK snippet
+              </Button>
+            </Box>
+
+            <Box
+              component="pre"
+              sx={{
+                m: 0,
+                p: 1.5,
+                borderRadius: 1,
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.default",
+                fontFamily: "monospace",
+                fontSize: 12,
+                whiteSpace: "pre-wrap",
+                overflowX: "auto",
+              }}
+            >
+              {specTab === "dockerfile"
+                ? selected.dockerfile || "No Dockerfile recorded by the server."
+                : sdkSnippetFor(selected)}
             </Box>
           </Box>
         </Box>
-      </Box>
+      )}
     </Box>
   );
 }

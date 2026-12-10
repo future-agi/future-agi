@@ -4,8 +4,20 @@ from copy import deepcopy
 from datetime import datetime
 from uuid import UUID, uuid4
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Max
+
+DEFAULT_MAX_SNAPSHOT_ROWS = 100_000
+DEFAULT_MAX_SNAPSHOT_BYTES = 50 * 1024 * 1024
+
+
+def _max_snapshot_rows() -> int:
+    return int(getattr(settings, "DATASET_SNAPSHOT_MAX_ROWS", DEFAULT_MAX_SNAPSHOT_ROWS))
+
+
+def _max_snapshot_bytes() -> int:
+    return int(getattr(settings, "DATASET_SNAPSHOT_MAX_BYTES", DEFAULT_MAX_SNAPSHOT_BYTES))
 
 from model_hub.models.dataset_splits import DatasetSplit, DatasetSplitMembership
 from model_hub.models.dataset_versions import DatasetVersion
@@ -92,17 +104,19 @@ def saved_rows(version):
             "values": deepcopy(item.input["values"]),
             **deepcopy(data),
         }
-    require(len(rows) <= 10000, "Snapshots support at most 10,000 rows.")
+    max_rows = _max_snapshot_rows()
+    require(len(rows) <= max_rows, f"Snapshots support at most {max_rows:,} rows.")
     return rows
 
 
 def live_rows(dataset, columns):
+    max_rows = _max_snapshot_rows()
     rows = list(
         Row.objects.select_for_update()
         .filter(dataset=dataset)
-        .order_by("order", "id")[:10001]
+        .order_by("order", "id")[: max_rows + 1]
     )
-    require(len(rows) <= 10000, "Snapshots support at most 10,000 rows.")
+    require(len(rows) <= max_rows, f"Snapshots support at most {max_rows:,} rows.")
     result = {
         str(row.id): {
             "values": {},
@@ -116,7 +130,8 @@ def live_rows(dataset, columns):
         for row in rows
     }
     size = len(json.dumps(result, ensure_ascii=False).encode("utf-8"))
-    require(size <= 10 * 1024 * 1024, "Row snapshot exceeds 10 MiB.")
+    max_bytes = _max_snapshot_bytes()
+    require(size <= max_bytes, f"Row snapshot exceeds {max_bytes // (1024 * 1024)} MiB.")
     for cell in (
         Cell.objects.select_for_update()
         .filter(
@@ -787,7 +802,8 @@ def _save_version(request, dataset_id, data, uploaded):
         row_content(rows) != row_content(before) or environment != previous_environment,
         "There are no changes to save.",
     )
-    require(len(rows) <= 10000, "Snapshots support at most 10,000 rows.")
+    max_rows = _max_snapshot_rows()
+    require(len(rows) <= max_rows, f"Snapshots support at most {max_rows:,} rows.")
     for row in rows.values():
         require(
             not set(row["values"]) - columns.keys(),

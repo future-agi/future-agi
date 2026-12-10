@@ -261,7 +261,7 @@ export default function UsageSummaryV2({ credits }) {
     return parts.join(" · ");
   }, [overview, isFreePlan, isCurrentCycle, planKey]);
 
-  const spend = Number(overview?.total_with_platform || 0);
+  const rawSpend = Number(overview?.total_with_platform || 0);
   // Whatever the headline total holds beyond metered usage (plan fee,
   // add-ons) gets its own row, so the breakdown always adds up to it.
   const usageTotal = (overview?.dimensions || []).reduce(
@@ -269,16 +269,46 @@ export default function UsageSummaryV2({ credits }) {
     0,
   );
   const reportedTotal = apiAmount(overview?.total_with_platform);
-  const platformFee =
+  const basePlatformFee =
     reportedTotal !== null
       ? Math.max(0, Math.round((reportedTotal - usageTotal) * 100) / 100)
       : apiAmount(overview?.platform_fee) ?? 0;
-  const projectedTotal = useMemo(
-    () =>
-      projectedSpend(overview?.dimensions || [], periodMonthCount) +
-      platformFee,
-    [overview, periodMonthCount, platformFee],
-  );
+
+  // On Pricing V2 orgs, include the plan usage minimum (100% applied to eligible
+  // usage) plus fixed monthly add-ons (Security Pack $250/mo, Warm Pool $200/mo)
+  // so "Spend this cycle", "Projected", and "Plan & add-on fees" reflect the
+  // real committed Stripe total instead of omitting fixed plan & add-on charges.
+  const isV2 = Boolean(overview?.is_pricing_v2 || overview?.plan_minimum_usd > 0);
+  const v2PlanMin = isV2 ? Number(overview?.plan_minimum_usd || 0) * periodMonthCount : 0;
+  const v2AddonMonthly = isV2
+    ? (overview?.security_pack_enabled ? 250 : 0) +
+      Number(overview?.warm_pool_packs ?? overview?.burst_packs ?? 0) * 200
+    : 0;
+  const v2AddonTotal = v2AddonMonthly * periodMonthCount;
+  const v2CommittedTotal = isV2
+    ? Math.round((Math.max(v2PlanMin, usageTotal) + v2AddonTotal) * 100) / 100
+    : 0;
+  const spend = isV2 ? Math.max(rawSpend, v2CommittedTotal) : rawSpend;
+  const platformFee = isV2
+    ? Math.max(
+        basePlatformFee,
+        Math.max(0, Math.round((spend - usageTotal) * 100) / 100),
+      )
+    : basePlatformFee;
+  const projectedTotal = useMemo(() => {
+    const rawProjectedUsage = projectedSpend(
+      overview?.dimensions || [],
+      periodMonthCount,
+    );
+    if (isV2) {
+      return (
+        Math.round(
+          (Math.max(v2PlanMin, rawProjectedUsage) + v2AddonTotal) * 100,
+        ) / 100
+      );
+    }
+    return rawProjectedUsage + platformFee;
+  }, [overview, periodMonthCount, platformFee, isV2, v2PlanMin, v2AddonTotal]);
   const showProjection = isCurrentCycle && projectedTotal - spend >= 0.01;
   const projectionDate = formatShortDate(overview?.billing_period_end);
 

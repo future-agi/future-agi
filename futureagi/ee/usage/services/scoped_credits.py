@@ -9,9 +9,12 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Iterable
 
+import structlog
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
+
+logger = structlog.get_logger(__name__)
 
 from ee.usage.models.custom_billing import (
     CREDIT_SCOPE_LABELS,
@@ -462,13 +465,40 @@ def apply_startup_plan_preset(
 
         refill_result = refill_monthly_scoped_credits(grant, actor=actor, now=now)
 
-        # Best-effort mirror onto OrganizationSubscription.plan if one exists
+        # Detect any active paid Stripe subscription so granting the comped
+        # Startup Plan does not silently leave a recurring Stripe charge active.
+        active_stripe_subscription_id = ""
+        stripe_cancel_scheduled = False
         try:
             from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 
-            OrganizationSubscription.objects.filter(organization=organization).update(
-                plan=PlanChoices.STARTUP
+            sub = (
+                OrganizationSubscription.objects.filter(organization=organization)
+                .first()
             )
+            if sub is not None:
+                stripe_sub_id = str(getattr(sub, "stripe_subscription_id", "") or "").strip()
+                if stripe_sub_id:
+                    active_stripe_subscription_id = stripe_sub_id
+                    try:
+                        import stripe
+                        from django.conf import settings as django_settings
+
+                        if getattr(django_settings, "STRIPE_SECRET_KEY", ""):
+                            stripe.api_key = django_settings.STRIPE_SECRET_KEY
+                            stripe.Subscription.modify(
+                                stripe_sub_id, cancel_at_period_end=True
+                            )
+                            stripe_cancel_scheduled = True
+                    except Exception:
+                        logger.warning(
+                            "startup_plan_stripe_cancel_failed",
+                            organization_id=str(getattr(organization, "id", "")),
+                            stripe_subscription_id=stripe_sub_id,
+                        )
+                OrganizationSubscription.objects.filter(organization=organization).update(
+                    plan=PlanChoices.STARTUP
+                )
         except Exception:
             pass
 
@@ -476,6 +506,8 @@ def apply_startup_plan_preset(
             "contract": contract,
             "grant": grant,
             "refill": refill_result,
+            "active_stripe_subscription_id": active_stripe_subscription_id,
+            "stripe_cancel_scheduled": stripe_cancel_scheduled,
         }
 
 

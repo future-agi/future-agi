@@ -407,9 +407,12 @@ export default function AccountPoolsPanel({
       "refresh-models",
       async () => {
         const res = await refreshModels.mutateAsync();
+        const synced = res?.model_count ?? 0;
         enqueueSnackbar(
-          `Synced ${res?.model_count ?? 0} models across OAuth subscriptions`,
-          { variant: "success" },
+          synced > 0
+            ? `Synced ${synced} models from connected OAuth subscriptions`
+            : "No connected OAuth subscriptions to sync models from",
+          { variant: synced > 0 ? "success" : "info" },
         );
       },
       null,
@@ -517,7 +520,7 @@ export default function AccountPoolsPanel({
             >
               {refreshModels.isPending
                 ? "Syncing Models..."
-                : "Auto-synced · Refresh Models"}
+                : "Refresh Models"}
             </Button>
 
             <FormControlLabel

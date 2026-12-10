@@ -15,6 +15,21 @@ export function hasEnabledCredits(summary) {
   return summary?.enabled === true;
 }
 
+// On Cloud Billing, any org with platform billing enabled or a recorded credit
+// balance/grant (such as $10 signup + $10 card credits) should see its wallet,
+// Add credits action, and Credit activity tab even before opting into managed models.
+export function hasPlatformWallet(summary, isCloud) {
+  if (hasEnabledCredits(summary)) return true;
+  if (!isCloud || !summary || typeof summary !== "object") return false;
+  const granted = Number(summary.granted_usd || 0);
+  const available = Number(summary.available_usd || 0);
+  return (
+    summary.billing_available === true ||
+    (Number.isFinite(granted) && granted > 0) ||
+    (Number.isFinite(available) && available > 0)
+  );
+}
+
 function isLedgerUnavailable(error) {
   const status = error?.statusCode ?? error?.response?.status;
   const data = error?.response?.data ?? error;
@@ -57,6 +72,8 @@ export function useCentralBilling({ enabled = true } = {}) {
     credits.isError && isLedgerUnavailable(credits.error);
   const creditsAvailable =
     askLedger && !ledgerUnavailable && hasEnabledCredits(credits.data);
+  const platformWalletAvailable =
+    askLedger && !ledgerUnavailable && hasPlatformWallet(credits.data, isCloud);
   const creditsError = Boolean(
     askLedger &&
       !ledgerUnavailable &&
@@ -67,6 +84,7 @@ export function useCentralBilling({ enabled = true } = {}) {
     isCloud,
     credits: creditsAvailable ? credits.data : null,
     creditsAvailable,
+    platformWalletAvailable,
     creditsError,
     retryCredits: credits.refetch,
     creditsRetrying: credits.isFetching,

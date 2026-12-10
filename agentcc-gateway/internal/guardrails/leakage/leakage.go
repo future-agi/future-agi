@@ -2,7 +2,6 @@ package leakage
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -38,7 +37,7 @@ func (g *LeakageGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 
 	var texts []string
 	for _, c := range input.Response.Choices {
-		if t, ok := extractContentText(c.Message.Content); ok {
+		if t, ok := guardrails.ExtractContentText(c.Message.Content); ok {
 			texts = append(texts, t)
 		}
 	}
@@ -102,15 +101,4 @@ func defaultPatterns() []leakagePattern {
 		})
 	}
 	return patterns
-}
-
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	return "", false
 }

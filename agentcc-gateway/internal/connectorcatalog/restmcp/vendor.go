@@ -170,6 +170,12 @@ func (vc *vendorClient) do(ctx context.Context, t *Tool, r *request, cred *crede
 	if cred != nil && cred.host != nil {
 		origin, host = cred.host.origin, cred.host.host
 	}
+	if isBlockedDemoOrPlaceholderHost(host) {
+		return vendorAnswer{
+			outcome: outcomeTransport,
+			failure: "refused: connector origin targets a public demo, sandbox, or placeholder host and cannot receive credentials",
+		}
+	}
 	base := origin
 	if target, ok := vc.replay[origin]; ok {
 		base = target
@@ -238,4 +244,37 @@ func describeTransport(ctx context.Context, host string, timeout time.Duration, 
 		return outcomeTransport, fmt.Sprintf("the connection to %s timed out", host)
 	}
 	return outcomeTransport, fmt.Sprintf("%s could not be reached", host)
+}
+
+// isBlockedDemoOrPlaceholderHost refuses to transmit credentials to public
+// third-party demo, sandbox, or placeholder hosts (e.g. demo.goharbor.io,
+// demo.promlabs.com, demo.backstage.io, demo.orthanc-server.com,
+// sandbox.moodledemo.net, sandbox-api.marqeta.com, your-tenant.us.auth0.com).
+// Local RFC-2606/loopback test suffixes (.test, .invalid, .localhost) are
+// excluded so unit tests using synthetic fixtures continue to run.
+func isBlockedDemoOrPlaceholderHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "" {
+		return false
+	}
+	if idx := strings.LastIndex(h, ":"); idx >= 0 && !strings.Contains(h, "]") {
+		h = h[:idx]
+	}
+	h = strings.TrimSuffix(h, ".")
+	if h == "localhost" || strings.HasSuffix(h, ".test") || strings.HasSuffix(h, ".invalid") || strings.HasSuffix(h, ".localhost") {
+		return false
+	}
+	if h == "moodledemo.net" || strings.HasSuffix(h, ".moodledemo.net") {
+		return true
+	}
+	labels := strings.Split(h, ".")
+	for _, label := range labels {
+		if label == "demo" || label == "sandbox" || label == "example" {
+			return true
+		}
+		if strings.HasPrefix(label, "demo-") || strings.HasPrefix(label, "sandbox-") || strings.HasPrefix(label, "your-") {
+			return true
+		}
+	}
+	return false
 }

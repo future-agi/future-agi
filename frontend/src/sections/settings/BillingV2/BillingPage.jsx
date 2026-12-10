@@ -1169,11 +1169,13 @@ export default function BillingPageV2() {
   const {
     isCloud,
     creditsAvailable,
+    platformWalletAvailable,
     creditsError,
     retryCredits,
     creditsRetrying,
     isLoading: accessLoading,
   } = useCentralBilling();
+  const showCredits = Boolean(creditsAvailable || platformWalletAvailable);
 
   const {
     data: billingData,
@@ -1228,7 +1230,7 @@ export default function BillingPageV2() {
   // failed refetch with cached data both show, and the section (the page's
   // one checkout-return owner) stays mounted throughout.
   const creditsFragment = (variant) =>
-    creditsAvailable || creditsError ? (
+    showCredits || creditsError ? (
       <>
         {creditsError && (
           <Box
@@ -1244,7 +1246,7 @@ export default function BillingPageV2() {
             />
           </Box>
         )}
-        {creditsAvailable && <GatewayCreditsSection variant={variant} />}
+        {showCredits && <GatewayCreditsSection variant={variant} />}
       </>
     ) : null;
 
@@ -1281,7 +1283,7 @@ export default function BillingPageV2() {
           dismissedBanners={dismissedBanners}
           setDismissedBanners={setDismissedBanners}
           creditsSection={creditsFragment("summary")}
-          creditsAvailable={creditsAvailable}
+          creditsAvailable={showCredits}
         />
       )}
     </Box>

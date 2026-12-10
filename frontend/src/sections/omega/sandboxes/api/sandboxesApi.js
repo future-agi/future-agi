@@ -848,6 +848,24 @@ function normalizeCreateInput(input) {
       omegaJson(sandboxRoutes.serviceLogs(id, serviceId)),
     mintPreviewToken: (id, serviceId) =>
       post(sandboxRoutes.servicePreviewToken(id, serviceId)),
+    resize: (id, input) => post(sandboxRoutes.resize(id), input),
+    listImages: ({ signal } = {}) =>
+      omegaJson(sandboxRoutes.images(), signal ? { signal } : {}).then(
+        (b) => b?.images ?? [],
+      ),
+    buildImage: (input) => post(sandboxRoutes.imageBuild(), input),
+    setImageWarmPool: (imageId, target) =>
+      post(sandboxRoutes.imageWarm(imageId), { target }),
+    getAuthProxy: (id, { signal } = {}) =>
+      omegaJson(sandboxRoutes.authProxy(id), signal ? { signal } : {}).then(
+        (b) => b?.rules ?? [],
+      ),
+    updateAuthProxy: (id, rules) =>
+      omegaJson(sandboxRoutes.authProxy(id), {
+        method: "PUT",
+        json: { rules },
+      }).then((b) => b?.rules ?? []),
+    runCode: (id, input) => post(`${sandboxRoutes.one(id)}/code`, input),
     networkPolicy: (id, { signal } = {}) =>
       omegaJson(sandboxRoutes.networkPolicy(id), signal ? { signal } : {}).then(
         (b) => b.policy,

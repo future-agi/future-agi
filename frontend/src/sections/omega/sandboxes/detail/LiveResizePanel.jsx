@@ -7,6 +7,7 @@ import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { useSandboxesApi } from "../api/SandboxesApiContext";
 import Section from "../components/Section";
 import { HOSTED_SANDBOX_RATES, SANDBOX_GPU_TIERS } from "../../../settings/PricingV3/hostedSandboxPricing";
 
@@ -36,6 +37,7 @@ const RATE_GIB = HOSTED_SANDBOX_RATES.ramUsdPerGibHour;
  * billing preview and state preservation guarantee.
  */
 export default function LiveResizePanel({ sandbox, onResize }) {
+  const api = useSandboxesApi();
   const initialCpu = Number(sandbox?.limits?.cpus ?? 2);
   const initialGib = Math.max(1, Math.round(Number(sandbox?.limits?.memoryMb ?? 4096) / 1024));
   const initialGpu = sandbox?.gpu || "none";
@@ -68,28 +70,32 @@ export default function LiveResizePanel({ sandbox, onResize }) {
       gpu: gpu === "none" ? null : gpu,
     };
     try {
+      let response = null;
       if (typeof onResize === "function") {
-        await onResize(payload);
+        response = await onResize(payload);
+      } else if (typeof api?.resize === "function") {
+        response = await api.resize(sandbox.id, payload);
       } else {
-        const res = await fetch(
-          `/workspace/sandboxes/${encodeURIComponent(sandbox.id)}/resize`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            credentials: "include",
-            body: JSON.stringify(payload),
-          },
+        throw new Error(
+          "Live resize API is not available on this deployment.",
         );
-        if (!res.ok) {
-          const text = await res.text().catch(() => "");
-          throw new Error(text || `Resize request failed (${res.status})`);
-        }
       }
+      if (response && typeof response === "object" && response.error) {
+        throw new Error(
+          typeof response.error === "string"
+            ? response.error
+            : response.error.message || "Resize request was rejected.",
+        );
+      }
+      const applied = response?.sandbox?.limits || response?.limits || {};
+      const appliedCpu = Number(applied.cpus ?? applied.cpu ?? cpu);
+      const appliedMemMb = Number(applied.memoryMb ?? payload.memoryMb);
+      const appliedRamGib = Math.max(1, Math.round(appliedMemMb / 1024));
       setReceipt({
         direction,
-        cpu,
-        ramGib,
-        gpu: payload.gpu,
+        cpu: appliedCpu,
+        ramGib: appliedRamGib,
+        gpu: response?.sandbox?.gpu ?? response?.gpu ?? payload.gpu,
         hourlyUsd: nextHourly.toFixed(3),
         deltaUsd: delta.toFixed(3),
         at: new Date().toLocaleTimeString(),

@@ -1831,4 +1831,5 @@ class FixYourAgent:
             use_direct_evaluation=use_direct_evaluation,
             execution_model=execution_model,
             template_format=agent_def.get("template_format"),
+            api_key_provider=api_key_provider,
         )

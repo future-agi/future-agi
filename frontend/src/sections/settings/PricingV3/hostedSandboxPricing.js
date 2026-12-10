@@ -415,14 +415,14 @@ export const HOSTED_SANDBOX_DIMENSIONS = Object.freeze([
     label: "Sandbox & Deployment CPU",
     rateDisplay: "$0.048 / vCPU-hour",
     perSecondDisplay: "$0.00001333 / vCPU-s",
-    allowanceDisplay: "10 vCPU-h / mo free · active-only ($0 paused / approval-wait)",
+    allowanceDisplay: "Active-only ($0 paused / approval-wait) · covered by signup credits or plan minimum",
   }),
   Object.freeze({
     key: "ram",
     label: "Sandbox & Deployment RAM",
     rateDisplay: "$0.015 / GiB-hour",
     perSecondDisplay: "$0.00000417 / GiB-s",
-    allowanceDisplay: "20 GiB-h / mo free · active-only ($0.156/hr for 2 vCPU / 4 GiB)",
+    allowanceDisplay: "Active-only ($0.156/hr for 2 vCPU / 4 GiB) · $0 paused",
   }),
   Object.freeze({
     key: "egress",

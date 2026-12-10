@@ -129,7 +129,9 @@ export function TestEndpointPanel({ deployment, compact = false }) {
             <Typography typography="s3" color="text.secondary">
               Send a real request to{" "}
               <Box component="span" sx={{ fontFamily: MONO }}>
-                POST {deployment.url || `https://${deployment.name}.agents.futureagi.com`}/v1/invoke
+                {deployment.url
+                  ? `POST ${deployment.url}/v1/invoke`
+                  : "Invoke via workspace deployment API (no public URL assigned yet)"}
               </Box>
             </Typography>
           </Box>
@@ -270,7 +272,9 @@ export function TestEndpointDialog({ open, onClose, deployment }) {
           Test Endpoint · {deployment.name}
         </Typography>
         <Typography typography="s3" color="text.secondary" sx={{ fontFamily: MONO }}>
-          POST {deployment.url || `https://${deployment.name}.agents.futureagi.com`}/v1/invoke
+          {deployment.url
+            ? `POST ${deployment.url}/v1/invoke`
+            : "Workspace deployment invoke endpoint (no public URL assigned yet)"}
         </Typography>
       </DialogTitle>
       <DialogContent sx={{ pt: 1 }}>

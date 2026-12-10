@@ -131,7 +131,7 @@ ORG_KEYS_RETIRED_NEXT = (
 
 
 class GetKeysView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RefusesWorkspaceBoundKey]
 
     @swagger_auto_schema(
         deprecated=True,
@@ -155,6 +155,10 @@ class GetKeysView(APIView):
                 request.user, "organization", None
             )
             if organization is not None:
+                if not is_organization_admin(request.user, organization):
+                    raise PermissionDenied(
+                        "Only organization admins can access organization API keys."
+                    )
                 existing = (
                     OrgApiKey.no_workspace_objects.filter(
                         organization=organization,

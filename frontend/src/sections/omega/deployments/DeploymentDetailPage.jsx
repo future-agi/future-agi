@@ -119,15 +119,30 @@ function DetailBody({ id, tab }) {
     );
   }
 
+  const rawStatus = deployment.status ? String(deployment.status).trim() : "";
   const isLive =
-    !deployment.stopped &&
-    String(deployment.status || "live").toLowerCase() === "live";
+    !deployment.stopped && rawStatus.toLowerCase() === "live";
+  const healthSignal = String(
+    deployment.health?.status || deployment.healthStatus || "",
+  )
+    .trim()
+    .toLowerCase();
+  const statusLabel = !isLive
+    ? rawStatus || (deployment.stopped ? "Stopped" : "Unknown")
+    : healthSignal === "healthy"
+      ? "Live · Healthy"
+      : healthSignal === "degraded" || healthSignal === "unhealthy"
+        ? `Live · ${healthSignal[0].toUpperCase()}${healthSignal.slice(1)}`
+        : "Live";
   const { ready: readyReplicas, total: totalReplicas } =
     normalizeReplicaCounts(deployment);
   const endpointUrl =
-    deployment.url || `https://${deployment.name}.agents.futureagi.com`;
+    typeof deployment.url === "string" && deployment.url.trim()
+      ? deployment.url.trim()
+      : "";
 
   const copyUrl = () => {
+    if (!endpointUrl) return;
     if (navigator?.clipboard?.writeText) {
       navigator.clipboard.writeText(endpointUrl).catch(() => {});
     }
@@ -205,7 +220,7 @@ function DetailBody({ id, tab }) {
           <Chip
             size="small"
             data-testid="deployment-live-status"
-            label={isLive ? "Live · Healthy" : deployment.status || "Stopped"}
+            label={statusLabel}
             icon={
               <Box
                 component="span"
@@ -249,20 +264,25 @@ function DetailBody({ id, tab }) {
           >
             <Typography
               typography="s3"
-              sx={{ fontFamily: MONO, color: "text.primary" }}
+              sx={{
+                fontFamily: endpointUrl ? MONO : undefined,
+                color: endpointUrl ? "text.primary" : "text.secondary",
+              }}
               data-testid="deployment-endpoint-url"
             >
-              {endpointUrl}
+              {endpointUrl || "No live endpoint URL yet"}
             </Typography>
-            <Button
-              size="small"
-              variant="text"
-              onClick={copyUrl}
-              sx={{ minWidth: 0, py: 0, px: 0.5 }}
-              data-testid="deployment-copy-url"
-            >
-              {copiedUrl ? "Copied" : "Copy"}
-            </Button>
+            {endpointUrl && (
+              <Button
+                size="small"
+                variant="text"
+                onClick={copyUrl}
+                sx={{ minWidth: 0, py: 0, px: 0.5 }}
+                data-testid="deployment-copy-url"
+              >
+                {copiedUrl ? "Copied" : "Copy"}
+              </Button>
+            )}
           </Box>
         </>
       }

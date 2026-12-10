@@ -346,6 +346,7 @@ class LiteLLMModelManager:
         changes."""
         lookup = self.stored_credential_lookup(organization_id, workspace_id, provider)
         if lookup.found:
+            self.credential_provider = lookup.provider
             return lookup.value
         if not allow_managed:
             raise MissingProviderKeyError(lookup.provider)

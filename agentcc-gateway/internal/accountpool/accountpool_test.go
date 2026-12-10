@@ -712,9 +712,14 @@ func TestPromptCacheTelemetryAnd16ProvidersCatalog(t *testing.T) {
 		t.Fatalf("UpdatePolicy mismatch: %+v (err=%v)", pol, err)
 	}
 
-	// Verify RefreshModels returns all 16 providers + live timestamp
+	// Verify RefreshModels returns all 16 providers + live timestamp and counts only actual pooled models
 	refreshed, err := mgr.RefreshModels(context.Background(), caller)
-	if err != nil || refreshed.ProviderCount != 16 || refreshed.ModelCount < 16 || refreshed.LastRefreshedAt.IsZero() {
+	if err != nil || refreshed.ProviderCount != 16 || refreshed.ModelCount != len(refreshed.Models) || refreshed.CatalogModelCount < 16 || refreshed.LastRefreshedAt.IsZero() {
 		t.Fatalf("RefreshModels mismatch: %+v (err=%v)", refreshed, err)
+	}
+	// Workspace with no connected accounts must report 0 pooled models (not static catalog count)
+	emptyRefreshed, err := mgr.RefreshModels(context.Background(), Caller{WorkspaceID: "ws-empty", UserID: "u-empty", IsAdmin: true})
+	if err != nil || emptyRefreshed.ModelCount != 0 {
+		t.Fatalf("empty workspace RefreshModels should report 0 models, got %+v (err=%v)", emptyRefreshed, err)
 	}
 }

@@ -126,9 +126,9 @@ class TestManagedToolPricingCatalogAndFeed:
         exa_pricing = get_managed_pricing_summary("exa")
         assert exa_pricing is not None
         assert exa_pricing["upstream_usd_per_unit"] == "0.005000"
-        assert exa_pricing["billed_usd_per_unit"] == "0.006000"
+        assert exa_pricing["billed_usd_per_unit"] == "0.005000"
         assert exa_pricing["unit"] == "search"
-        assert exa_pricing["markup_bps"] == 2000
+        assert exa_pricing["markup_bps"] == 0
         assert exa_pricing["free_on_failure"] is True
         assert exa_pricing["last_verified_at"] is not None
 
@@ -142,7 +142,7 @@ class TestLiveAdminUpdatesAndSyncCommand:
         org = _make_org("Admin Live Rate Org")
         _fund_wallet(org, 1_000_000)
 
-        # Initial Exa call: $0.005 upstream + 20% markup = 6,000 micros.
+        # Initial Exa call: $0.005 upstream + 0% default pass-through = 5,000 micros.
         r1 = settle_managed_tool_call(
             org,
             event_id="evt-live-1",
@@ -152,8 +152,8 @@ class TestLiveAdminUpdatesAndSyncCommand:
             succeeded=True,
         )
         assert r1.upstream_cost_micros == 5_000
-        assert r1.billed_cost_micros == 6_000
-        assert r1.charged_micros == 6_000
+        assert r1.billed_cost_micros == 5_000
+        assert r1.charged_micros == 5_000
 
         # Admin updates Exa rate in DB + invokes Django Admin bulk action to 10% (1000 bps).
         exa_row = ManagedToolPriceRate.objects.get(app_id="exa", tool_name="")
@@ -271,13 +271,13 @@ class TestRealCreditDeductionAndEdgeCases:
             organization=org,
             name="Startup MCP Credits",
             eligible_categories=["mcp"],
-            monthly_amount_usd=Decimal("0.01"),
-            remaining_balance_usd=Decimal("0.010000"),
+            monthly_amount_usd=Decimal("0.008000"),
+            remaining_balance_usd=Decimal("0.008000"),
             active=True,
         )
         _fund_wallet(org, 1_000_000)
 
-        # Call 1: Exa = 6,000 micros -> fully covered by scoped credits!
+        # Call 1: Exa = 5,000 micros -> fully covered by scoped credits!
         r1 = settle_managed_tool_call(
             org,
             event_id="evt-scoped-1",
@@ -287,14 +287,14 @@ class TestRealCreditDeductionAndEdgeCases:
             succeeded=True,
         )
         assert r1.charge_state == "settled_scoped"
-        assert r1.scoped_applied_micros == 6_000
+        assert r1.scoped_applied_micros == 5_000
         assert r1.wallet_debited_micros == 0
-        assert r1.charged_micros == 6_000
+        assert r1.charged_micros == 5_000
         grant.refresh_from_db()
-        assert grant.remaining_balance_usd == Decimal("0.004000")
+        assert grant.remaining_balance_usd == Decimal("0.003000")
         assert _wallet_balance(org) == 1_000_000
 
-        # Call 2: Exa = 6,000 micros -> 4,000 from scoped credits + 2,000 spillover to wallet!
+        # Call 2: Exa = 5,000 micros -> 3,000 from scoped credits + 2,000 spillover to wallet!
         r2 = settle_managed_tool_call(
             org,
             event_id="evt-scoped-2",
@@ -304,9 +304,9 @@ class TestRealCreditDeductionAndEdgeCases:
             succeeded=True,
         )
         assert r2.charge_state == "settled_mixed"
-        assert r2.scoped_applied_micros == 4_000
+        assert r2.scoped_applied_micros == 3_000
         assert r2.wallet_debited_micros == 2_000
-        assert r2.charged_micros == 6_000
+        assert r2.charged_micros == 5_000
         grant.refresh_from_db()
         assert grant.remaining_balance_usd == Decimal("0.000000")
         assert _wallet_balance(org) == 998_000
@@ -334,10 +334,10 @@ class TestRealCreditDeductionAndEdgeCases:
         )
         assert res.charge_state == "settled_wallet"
         assert res.scoped_applied_micros == 0
-        assert res.wallet_debited_micros == 6_000
+        assert res.wallet_debited_micros == 5_000
         grant.refresh_from_db()
         assert grant.remaining_balance_usd == Decimal("1000.000000")
-        assert _wallet_balance(org) == 494_000
+        assert _wallet_balance(org) == 495_000
 
     def test_idempotency_replay_never_double_deducts(self):
         seed_default_managed_tool_rates()
@@ -362,8 +362,8 @@ class TestRealCreditDeductionAndEdgeCases:
         )
         assert first.idempotent_replay is False
         assert first.scoped_applied_micros == 2_000
-        assert first.wallet_debited_micros == 4_000
-        assert first.charged_micros == 6_000
+        assert first.wallet_debited_micros == 3_000
+        assert first.charged_micros == 5_000
 
         # Replay exact same event_id -> 0 extra micros deducted!
         replay = settle_managed_tool_call(
@@ -380,7 +380,7 @@ class TestRealCreditDeductionAndEdgeCases:
         assert replay.wallet_debited_micros == 0
         grant.refresh_from_db()
         assert grant.remaining_balance_usd == Decimal("0.000000")
-        assert _wallet_balance(org) == 96_000
+        assert _wallet_balance(org) == 97_000
         assert ScopedCreditLedgerEntry.objects.filter(organization=org).count() == 1
         assert ManagedCreditEntry.objects.filter(
             organization=org, kind=ManagedCreditEntry.Kind.SPEND
@@ -454,9 +454,9 @@ class TestRealCreditDeductionAndEdgeCases:
         assert inserted == 2
         row = AgentccToolCall.objects.get(event_id="evt-ingest-managed-1")
         assert row.upstream_cost_micros == 5_000
-        assert row.billed_cost_micros == 6_000
+        assert row.billed_cost_micros == 5_000
         assert row.cost_source == "price_table"
-        assert _wallet_balance(org) == 94_000
+        assert _wallet_balance(org) == 95_000
 
 
 @pytest.mark.django_db(transaction=True)
@@ -484,8 +484,8 @@ class TestManagedToolSettlementConcurrency:
             results = list(pool.map(_worker, range(10)))
 
         assert len(results) == 10
-        assert sum(r.charged_micros for r in results) == 60_000
-        assert _wallet_balance(org) == 1_000_000 - 60_000
+        assert sum(r.charged_micros for r in results) == 50_000
+        assert _wallet_balance(org) == 1_000_000 - 50_000
         assert (
             ManagedCreditEntry.objects.filter(
                 organization=org, kind=ManagedCreditEntry.Kind.SPEND

@@ -88,7 +88,7 @@ PLAN_RETENTION_CONFIGS: dict[str, PlanRetentionConfig] = {
         plan_label="Business",
         included_days=90,
         allowed_windows=(90, 180, 365),
-        extension_rate_usd_per_gb_month=Decimal("0.10"),
+        extension_rate_usd_per_gb_month=Decimal("0.20"),
         plan_minimum_usd=Decimal("150.00"),
         counts_toward_minimum=True,
         allow_custom_days=False,
@@ -98,7 +98,7 @@ PLAN_RETENTION_CONFIGS: dict[str, PlanRetentionConfig] = {
         plan_label="Enterprise",
         included_days=365,
         allowed_windows=(90, 180, 365, 730),
-        extension_rate_usd_per_gb_month=Decimal("0.10"),
+        extension_rate_usd_per_gb_month=Decimal("0.20"),
         plan_minimum_usd=Decimal("0.00"),
         counts_toward_minimum=True,
         allow_custom_days=True,
@@ -200,17 +200,39 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
         pass
 
     if not raw_plan:
+        # Check Pricing V2 subscription tier first (Cloud V2 orgs store legacy
+        # OrganizationSubscription.plan='payg' while their active V2 plan is
+        # developer/team/business/enterprise).
+        try:
+            from ee.cloud.billing.billing_v2_views import (
+                _subscription as _v2_subscription,
+                catalog as _v2_catalog,
+                state_for as _v2_state_for,
+            )
+
+            v2_sub = _v2_subscription(organization)
+            v2_state = _v2_state_for(organization, v2_sub, _v2_catalog())
+            v2_plan = (
+                v2_state.get("plan") if isinstance(v2_state, dict) else None
+            )
+            if v2_plan:
+                raw_plan = str(v2_plan)
+        except Exception:
+            pass
+
+    if not raw_plan:
         try:
             from ee.usage.models.usage import OrganizationSubscription
 
-            raw_plan = (
+            sub = (
                 OrganizationSubscription.objects.filter(
                     organization=organization,
                     deleted=False,
                 )
-                .values_list("plan", flat=True)
                 .first()
             )
+            if sub is not None:
+                raw_plan = getattr(sub, "plan_v2", None) or sub.plan
         except Exception:
             raw_plan = None
 

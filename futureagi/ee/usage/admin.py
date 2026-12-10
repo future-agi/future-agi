@@ -125,9 +125,17 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
         from .services.scoped_credits import apply_startup_plan_preset
 
         enrolled = 0
+        unscheduled_stripe_orgs: list[str] = []
+        canceled_stripe_orgs = 0
         for sub in queryset.select_related("organization"):
-            apply_startup_plan_preset(sub.organization, actor=request.user)
+            res = apply_startup_plan_preset(sub.organization, actor=request.user)
             enrolled += 1
+            if res.get("stripe_cancel_scheduled"):
+                canceled_stripe_orgs += 1
+            elif res.get("active_stripe_subscription_id"):
+                unscheduled_stripe_orgs.append(
+                    f"{sub.organization.name} ({res['active_stripe_subscription_id']})"
+                )
         logger.info(
             "admin_billing_action",
             action="action_grant_startup_plan",
@@ -135,11 +143,23 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
             actor_email=getattr(request.user, "email", ""),
             count=enrolled,
         )
+        suffix = (
+            f" Scheduled Stripe cancel_at_period_end for {canceled_stripe_orgs} org(s)."
+            if canceled_stripe_orgs
+            else ""
+        )
         self.message_user(
             request,
-            f"Granted Startup Plan ($1,000/mo Observe + Evaluate · 12 mo) to {enrolled} organization(s).",
+            f"Granted Startup Plan ($1,000/mo Observe + Evaluate · 12 mo) to {enrolled} organization(s).{suffix}",
             level=messages.SUCCESS,
         )
+        if unscheduled_stripe_orgs:
+            self.message_user(
+                request,
+                "Warning: active Stripe subscription(s) could not be auto-canceled; "
+                f"cancel manually to avoid double billing: {', '.join(unscheduled_stripe_orgs)}",
+                level=messages.WARNING,
+            )
 
     def organization_id(self, obj):
         return obj.organization.id if obj.organization else "-"

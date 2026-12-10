@@ -667,6 +667,7 @@ async def run_optimization_activity(input: dict[str, Any]) -> dict[str, Any]:
                         use_direct_evaluation=True,  # Use direct evaluation for datasets (no conversation simulation)
                         execution_model=execution_model_name,  # Model to run prompts and generate outputs
                         api_key=api_key,
+                        api_key_provider=api_key_provider,
                     )
                     # An optimizer that swallowed the refusal still stops here.
                     billing.raise_if_refused()

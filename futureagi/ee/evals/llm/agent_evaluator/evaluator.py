@@ -2727,98 +2727,53 @@ class AgentEvaluator:
         import concurrent.futures
 
         def _run_in_thread():
-            """Run the agent in a fresh event loop via asyncio.run()."""
+            """Run the agent once in a fresh event loop with cooperative cancellation."""
             from django.db import close_old_connections
+
+            async def _run_with_deadline():
+                # Cancelling the async task closes in-flight streams/backoff
+                # cleanly instead of stranding a live background thread.
+                return await asyncio.wait_for(run_async(), timeout=300)
 
             close_old_connections()
             # ThreadPoolExecutor workers do not inherit the caller's context.
             with track_paid_dispatch(self):
-                return asyncio.run(run_async())
+                return asyncio.run(_run_with_deadline())
 
-        # Retry up to 2 times when the agent comes back with empty
-        # content. The force-finalize step (inside ``run_async``) and
-        # the L4 oversized-attempt check both already fire BEFORE we
-        # get here. So if we ever see ``candidate.content == ""`` at
-        # this layer, it's a genuine one-off empty-stream flake from
-        # the Turing model — exactly the case retry is for.
-        #
-        # ``ValueError`` raised from inside ``run_async`` (e.g. the
-        # oversized + empty path) is deterministic — propagated
-        # immediately, no retry.
-        import time
-
-        max_attempts = 3
-        retry_backoff_seconds = (0, 2, 5)  # before attempt 0, 1, 2
+        # Execute a single bounded investigation — never blindly re-run the
+        # entire paid agent loop 3x on escaping errors (transport-level retries
+        # already handle transient failures inside the client).
         result = None
         last_thread_err: Exception | None = None
-        for attempt in range(max_attempts):
-            if retry_backoff_seconds[attempt]:
-                time.sleep(retry_backoff_seconds[attempt])
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(_run_in_thread)
-                try:
-                    candidate = future.result(timeout=300)
-                except ValueError:
-                    # Deterministic failure raised inside run_async
-                    # (e.g. oversized + empty). Surface immediately;
-                    # retrying with the same input gives the same result.
-                    raise
-                except Exception as thread_err:
-                    last_thread_err = thread_err
-                    logger.warning(
-                        "agent_evaluator_thread_error_attempt",
-                        **self._failure_context(
-                            attempt=attempt + 1,
-                            max_attempts=max_attempts,
-                            error=str(thread_err),
-                            error_type=type(thread_err).__name__,
-                            **_extract_gateway_diagnostics(thread_err),
-                        ),
-                    )
-                    candidate = None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(_run_in_thread)
+            try:
+                candidate = future.result()
+            except ValueError:
+                raise
+            except Exception as thread_err:
+                last_thread_err = thread_err
+                candidate = None
 
-            if candidate and str(candidate.get("content", "") or "").strip():
-                result = candidate
-                if attempt > 0:
-                    logger.info(
-                        "agent_evaluator_recovered_after_retry",
-                        **self._failure_context(
-                            attempt=attempt + 1,
-                            content_length=len(str(candidate.get("content", "") or "")),
-                        ),
-                    )
-                break
-
-            if attempt < max_attempts - 1:
-                logger.warning(
-                    "agent_evaluator_empty_response_retrying",
-                    **self._failure_context(
-                        attempt=attempt + 1,
-                        next_attempt=attempt + 2,
-                        candidate_was_none=candidate is None,
-                    ),
-                )
+        if candidate and str(candidate.get("content", "") or "").strip():
+            result = candidate
 
         if result is None:
             if last_thread_err is not None:
-                # Terminal failure — correlate with gateway via gateway_request_id.
                 logger.error(
                     "agent_evaluator_thread_crashed",
                     **self._failure_context(
                         error=str(last_thread_err),
                         error_type=type(last_thread_err).__name__,
-                        attempts=max_attempts,
+                        attempts=1,
                         **_extract_gateway_diagnostics(last_thread_err),
                     ),
                 )
                 raise ValueError(USER_FACING_EVAL_FAILED) from last_thread_err
-            # All attempts returned without exception but with empty
-            # content — true intermittent Turing-side flake (the L4
-            # oversized path raised earlier if it was a size issue).
             logger.error(
                 "agent_evaluator_empty_after_all_retries",
                 **self._failure_context(
-                    attempts=max_attempts,
+                    attempts=1,
                 ),
             )
             raise ValueError(USER_FACING_EVAL_FAILED)

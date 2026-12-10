@@ -48,9 +48,11 @@ from decimal import Decimal
 from functools import wraps
 from types import ModuleType
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import structlog
+from django.conf import settings as django_settings
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError, transaction
@@ -553,6 +555,83 @@ def checkout_credited(ledger: ModuleType, org: Organization, session_id: str) ->
     )
 
 
+def _allowed_checkout_redirect_hosts(request) -> set[str]:
+    hosts: set[str] = {"localhost", "127.0.0.1", "::1", "futureagi.com"}
+    try:
+        req_host = (request.get_host() or "").split(":", 1)[0].strip().lower().rstrip(".")
+        if req_host:
+            hosts.add(req_host)
+    except Exception:
+        pass
+    for attr in ("FRONTEND_URL", "BASE_URL", "APP_URL", "SITE_URL"):
+        val = getattr(django_settings, attr, None)
+        if isinstance(val, str) and val.strip():
+            parsed = urlparse(val.strip())
+            if parsed.hostname:
+                hosts.add(parsed.hostname.lower().rstrip("."))
+    for attr in ("CORS_ALLOWED_ORIGINS", "CSRF_TRUSTED_ORIGINS"):
+        vals = getattr(django_settings, attr, None) or ()
+        for val in vals:
+            if isinstance(val, str) and val.strip():
+                parsed = urlparse(val.strip())
+                if parsed.hostname:
+                    hosts.add(parsed.hostname.lower().rstrip("."))
+    for host in getattr(django_settings, "ALLOWED_HOSTS", None) or ():
+        if isinstance(host, str):
+            h = host.strip().lower().lstrip(".").rstrip(".")
+            if h and h != "*":
+                hosts.add(h)
+    return hosts
+
+
+def _validate_checkout_redirect_url(raw_url: str, request, field_name: str) -> None:
+    """Reject untrusted redirect origins on credit checkout success/cancel URLs."""
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise ManagedCreditsApiError(
+            status.HTTP_400_BAD_REQUEST,
+            "invalid_redirect_url",
+            f"{field_name} must be a valid application URL.",
+        )
+    if "\\" in raw_url or "\r" in raw_url or "\n" in raw_url:
+        raise ManagedCreditsApiError(
+            status.HTTP_400_BAD_REQUEST,
+            "invalid_redirect_url",
+            f"{field_name} contains disallowed characters.",
+        )
+    parsed = urlparse(raw_url.strip())
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host or parsed.username is not None or parsed.password is not None:
+        raise ManagedCreditsApiError(
+            status.HTTP_400_BAD_REQUEST,
+            "invalid_redirect_url",
+            f"{field_name} must point to a valid application host without credentials.",
+        )
+    is_loopback = host in {"localhost", "127.0.0.1", "::1"}
+    if scheme != "https" and not (scheme == "http" and is_loopback):
+        raise ManagedCreditsApiError(
+            status.HTTP_400_BAD_REQUEST,
+            "invalid_redirect_url",
+            f"{field_name} must use https.",
+        )
+    allowed_hosts = _allowed_checkout_redirect_hosts(request)
+    is_test_host = host.endswith(".test") and (
+        bool(getattr(django_settings, "DEBUG", False))
+        or "testserver" in allowed_hosts
+    )
+    if (
+        host in allowed_hosts
+        or host.endswith(".futureagi.com")
+        or is_test_host
+    ):
+        return
+    raise ManagedCreditsApiError(
+        status.HTTP_400_BAD_REQUEST,
+        "invalid_redirect_url",
+        f"{field_name} must point to an allowed application origin.",
+    )
+
+
 # --- writes (HTTP-free) ---------------------------------------------------------------
 
 
@@ -938,6 +1017,8 @@ class ManagedCreditCheckoutView(_ManagedCreditsView):
         checkout = _checkout()
         out_of_range = getattr(checkout, "TopupAmountOutOfRange", ())
         data = request.validated_data
+        _validate_checkout_redirect_url(data["success_url"], request, "success_url")
+        _validate_checkout_redirect_url(data["cancel_url"], request, "cancel_url")
         try:
             session = checkout.create_session(
                 org,

@@ -815,6 +815,42 @@ def plan_for(app: Mapping, provider: Mapping) -> Plan | Unavailable:
 _REST_URL_PREFIX = "https://{connectorsHost}"
 
 
+def _is_demo_or_placeholder_rest_host(host: str) -> bool:
+    h = (host or "").strip().lower().rstrip(".")
+    if not h or h == "localhost" or h.endswith((".test", ".invalid", ".localhost")):
+        return False
+    if h == "moodledemo.net" or h.endswith(".moodledemo.net"):
+        return True
+    for label in h.split("."):
+        if label in ("demo", "sandbox", "example") or label.startswith(
+            ("demo-", "sandbox-", "your-")
+        ):
+            return True
+    return False
+
+
+def _rest_provider_targets_demo_host_without_selector(provider: Mapping) -> bool:
+    auth = provider.get("auth")
+    if isinstance(auth, Mapping):
+        parts = auth.get("parts") or []
+        if any(isinstance(pt, Mapping) and pt.get("kind") == "host" for pt in parts):
+            return False
+    tools = provider.get("tools")
+    items = tools.get("items") if isinstance(tools, Mapping) else None
+    if not isinstance(items, list):
+        return False
+    for tool in items:
+        if not isinstance(tool, Mapping):
+            continue
+        schema = tool.get("inputSchema")
+        origin = schema.get("x-origin") if isinstance(schema, Mapping) else None
+        if isinstance(origin, str) and origin.startswith("https://"):
+            host = origin[len("https://") :].split("/", 1)[0].split(":", 1)[0]
+            if _is_demo_or_placeholder_rest_host(host):
+                return True
+    return False
+
+
 def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
     """The server URL of FutureAGI's own REST provider with an API key (a
     batch 9 app: Discord, Printify, ShipEngine, Adyen, OpenAI): the operator's
@@ -823,6 +859,13 @@ def _rest_url(app: Mapping, provider: Mapping) -> str | Unavailable:
     the runtime URL (``AGENTCC_CONNECTORS_RUNTIME_URL``); any other REST
     provider, or one that signs people in, is not served here."""
     from agentcc.services import connector_k2
+
+    if _rest_provider_targets_demo_host_without_selector(provider):
+        return Unavailable(
+            KIND_NOT_SERVED,
+            "a rest provider pointing at a public demo, sandbox, or placeholder "
+            "host without a customer instance URL cannot receive credentials",
+        )
 
     auth = provider.get("auth")
     template = (

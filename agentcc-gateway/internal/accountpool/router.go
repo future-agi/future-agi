@@ -110,9 +110,9 @@ type Manager struct {
 	defaultStrategy     map[string]Strategy // workspaceID -> default strategy
 	policies            map[string]PoolPolicy
 	sticky              map[string]stickyEntry // ws|user|scopeKey|prefixHash -> stickyEntry
-	oauthClientConfigs  map[string]map[string]storedOAuthClientConfig // ws -> providerID -> config
-	lastModelsRefreshAt time.Time
-	refreshClient       *http.Client
+	oauthClientConfigs    map[string]map[string]storedOAuthClientConfig // ws -> providerID -> config
+	wsLastModelsRefreshAt map[string]time.Time                          // ws -> last actual model refresh timestamp
+	refreshClient         *http.Client
 	onAccountChanged    func(workspaceID, accountID string)
 	stopOnce            sync.Once
 	stopCh              chan struct{}
@@ -154,6 +154,7 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 		policies:                make(map[string]PoolPolicy),
 		sticky:                  make(map[string]stickyEntry),
 		oauthClientConfigs:      make(map[string]map[string]storedOAuthClientConfig),
+		wsLastModelsRefreshAt:   make(map[string]time.Time),
 		refreshClient:           newSSRFSafeHTTPClient(3 * time.Second),
 		stopCh:                  make(chan struct{}),
 	}, nil
@@ -1354,9 +1355,9 @@ func (m *Manager) HealthSummary(caller Caller) (*PoolHealthSummary, error) {
 		ManagedPromptCaching: policy.ManagedPromptCaching,
 		SoftBalanceCapPct:    policy.SoftBalanceCapPct,
 	}
-	if !m.lastModelsRefreshAt.IsZero() {
-		t := m.lastModelsRefreshAt
-		summary.LastModelsRefreshAt = &t
+	if t, ok := m.wsLastModelsRefreshAt[caller.WorkspaceID]; ok && !t.IsZero() {
+		ts := t
+		summary.LastModelsRefreshAt = &ts
 	}
 	stickyCounts := m.stickySessionCountsLocked(m.now())
 	m.mu.RUnlock()
@@ -1462,32 +1463,35 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 
 	now := m.now()
 	m.mu.Lock()
-	m.lastModelsRefreshAt = now
+	if m.wsLastModelsRefreshAt == nil {
+		m.wsLastModelsRefreshAt = make(map[string]time.Time)
+	}
+	m.wsLastModelsRefreshAt[caller.WorkspaceID] = now
 	m.mu.Unlock()
 
 	pooledModels, _ := m.ListPoolModels(caller)
-	totalModels := make(map[string]bool)
+	catalogModels := make(map[string]bool)
 	for _, p := range catalog {
 		for _, mid := range p.Models {
-			totalModels[p.ID+"/"+mid] = true
+			catalogModels[p.ID+"/"+mid] = true
 		}
-	}
-	for _, pm := range pooledModels {
-		totalModels[pm.Provider+"/"+pm.ID] = true
 	}
 
 	return &ModelsRefreshResult{
-		LastRefreshedAt: now,
-		ModelCount:      len(totalModels),
-		ProviderCount:   len(catalog),
-		LiveSynced:      liveSynced,
-		Providers:       catalog,
-		Models:          pooledModels,
+		LastRefreshedAt:   now,
+		ModelCount:        len(pooledModels),
+		CatalogModelCount: len(catalogModels),
+		ProviderCount:     len(catalog),
+		LiveSynced:        liveSynced,
+		Providers:         catalog,
+		Models:            pooledModels,
 	}, nil
 }
 
-// StartModelRefreshTicker periodically refreshes models and sweeps expired OAuth
-// pending states in the background (default 30m model tick, 1m pending state sweep).
+// StartModelRefreshTicker periodically refreshes connected account models and
+// sweeps expired OAuth pending states in the background (default 30m model tick,
+// 1m pending state sweep). Timestamps are recorded per workspace only when at
+// least one connected account in that workspace is actually refreshed.
 func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = 30 * time.Minute
@@ -1509,12 +1513,59 @@ func (m *Manager) StartModelRefreshTicker(ctx context.Context, interval time.Dur
 					m.oauth.SweepExpired()
 				}
 			case <-ticker.C:
-				m.mu.Lock()
-				m.lastModelsRefreshAt = m.now()
-				m.mu.Unlock()
+				m.refreshAllLiveAccounts(ctx)
 			}
 		}
 	}()
+}
+
+// refreshAllLiveAccounts queries live /models endpoints for active connected
+// accounts and stamps wsLastModelsRefreshAt only for workspaces that synced.
+func (m *Manager) refreshAllLiveAccounts(ctx context.Context) {
+	if m == nil || m.store == nil || m.vault == nil {
+		return
+	}
+	accounts := m.store.List("")
+	syncedWorkspaces := make(map[string]bool)
+	for _, a := range accounts {
+		if a == nil || a.Paused {
+			continue
+		}
+		mat, err := m.vault.Decrypt(a.WorkspaceID, a.ID, a.Ciphertext)
+		if err != nil || mat.ActiveSecret() == "" {
+			continue
+		}
+		discovered := sanitizeModels(m.fetchLiveProviderModels(ctx, a, mat.ActiveSecret()))
+		if len(discovered) == 0 {
+			continue
+		}
+		_, err = m.store.Update(a.ID, func(cur *Account) error {
+			if cur.WorkspaceID != a.WorkspaceID || cur.Paused {
+				return ErrNotFound
+			}
+			merged := sanitizeModels(append(append([]string(nil), cur.Models...), discovered...))
+			if len(merged) > maxModelsPerAccount {
+				merged = merged[:maxModelsPerAccount]
+			}
+			cur.Models = merged
+			cur.UpdatedAt = m.now()
+			return nil
+		})
+		if err == nil {
+			syncedWorkspaces[a.WorkspaceID] = true
+		}
+	}
+	if len(syncedWorkspaces) > 0 {
+		now := m.now()
+		m.mu.Lock()
+		if m.wsLastModelsRefreshAt == nil {
+			m.wsLastModelsRefreshAt = make(map[string]time.Time)
+		}
+		for ws := range syncedWorkspaces {
+			m.wsLastModelsRefreshAt[ws] = now
+		}
+		m.mu.Unlock()
+	}
 }
 
 func (m *Manager) fetchLiveProviderModels(ctx context.Context, acct *Account, secret string) []string {

@@ -230,7 +230,17 @@ export default function SettingsStep({
         control={
           <Switch
             checked={value.studio}
-            onChange={(e) => set({ studio: e.target.checked })}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              if (checked && (value.scaling?.minReplicas ?? 0) < 1) {
+                set({
+                  studio: true,
+                  scaling: { ...value.scaling, minReplicas: 1 },
+                });
+              } else {
+                set({ studio: checked });
+              }
+            }}
             inputProps={{ "aria-label": "Serve the Studio page" }}
           />
         }
