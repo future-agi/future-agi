@@ -29,12 +29,13 @@ import {
   useRunDetail,
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
-import { runSummaryKey } from "src/api/simulate-environments/runCalls";
+import { countsWholeRun } from "src/api/simulate-environments/runCalls";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
   compareRunsKeyPrefix,
   runAnalyticsKey,
+  runResultsKey,
 } from "src/api/simulate-environments/runEvals";
 import {
   useRerunCallsInRun,
@@ -165,8 +166,8 @@ export default function RunDetail({
     setTab("evaluate");
   };
   const [addingEvals, setAddingEvals] = useState(false);
-  // The calls table's failed load. On "Test runs" the table feeds the header,
-  // so the header's own read is off and can't fail.
+  // The calls table's failed load. On "Test runs" a table counting the whole
+  // run feeds the header, so the header's own read is off and can't fail.
   const [callsError, setCallsError] = useState(null);
   const [allEvalsOpen, setAllEvalsOpen] = useState(false);
   // Bumped on each open so the drawer's list starts unticked.
@@ -195,7 +196,9 @@ export default function RunDetail({
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
-    callsShown: tab === "tasks",
+    // A filter that narrows the table's counts would hide the rest of the
+    // run's grading, so the header then reads the run itself.
+    callsShown: tab === "tasks" && countsWholeRun(tableQuery),
   });
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
@@ -244,7 +247,9 @@ export default function RunDetail({
       (was.executionStatus === "evaluating" ||
         ["completed", "failed", "cancelled"].includes(executionStatus));
     if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
-      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
+      // The header and every calls page: a filtered page that stopped polling
+      // can now match calls whose verdicts just landed.
+      queryClient.invalidateQueries({ queryKey: runResultsKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
       queryClient.invalidateQueries({
         queryKey: kpisQueryOptions(executionId).queryKey,

@@ -1002,13 +1002,16 @@ class LiveCallListenerTokenView(APIView):
         },
     )
     def get(self, request: Request, call_id: str) -> Response:
-        from accounts.utils import get_request_organization
         from tfc.ee_gates import voice_sim_gate_response
 
-        # The request's organization: gated here, and the scope of the lookup.
-        user_organization = get_request_organization(request)
-        if not user_organization:
-            refused: Response = self.gm.not_found("Call not found")
+        # The request's organization, which authentication resolved (always set
+        # outside /accounts/), not the legacy User.organization FK: gated here,
+        # and the scope of the lookup.
+        user_organization = getattr(request, "organization", None)
+        if user_organization is None:
+            refused: Response = self.gm.forbidden_response(
+                "No organization for this request."
+            )
             return refused
         denial = voice_sim_gate_response(user_organization)
         if denial is not None:
@@ -1131,7 +1134,14 @@ class ValidateLiveKitCredentialsView(APIView):
     def post(self, request: Request) -> Response:
         from tfc.ee_gates import voice_sim_gate_response
 
-        denial = voice_sim_gate_response(request.user.organization)
+        # The plan of the organization authentication resolved, as above.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            no_organization: Response = self.gm.forbidden_response(
+                "No organization for this request."
+            )
+            return no_organization
+        denial = voice_sim_gate_response(organization)
         if denial is not None:
             return denial
 
