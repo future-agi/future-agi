@@ -4,7 +4,7 @@ import os
 import re
 import traceback
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import update_wrapper
 from typing import Any
@@ -19,7 +19,19 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from jinja2.filters import do_format
+from jinja2 import Environment, pass_environment, pass_eval_context
+from jinja2.compiler import CodeGenerator, Frame
+from jinja2.filters import (
+    do_center,
+    do_format,
+    do_indent,
+    do_join,
+    do_replace,
+    do_truncate,
+    do_wordwrap,
+    make_attrgetter,
+)
+from jinja2.nodes import Concat, EvalContext
 from jinja2.runtime import Context
 from jinja2.sandbox import SandboxedEnvironment, SandboxedFormatter
 from markupsafe import EscapeFormatter, Markup, soft_str
@@ -641,14 +653,140 @@ class _BoundedEscapeFormatter(_BoundedFormatter, EscapeFormatter):
     pass
 
 
+def _text_size(value: Any) -> int:
+    return len(value) if isinstance(value, str) else len(soft_str(value))
+
+
+def _lower_bound_size(value: Any) -> int:
+    """Characters a value adds to a join, without rendering a container."""
+    if isinstance(value, str):
+        return len(value)
+    return len(value) if isinstance(value, (list, tuple, dict)) else 0
+
+
+def _check_width(width: Any) -> None:
+    if isinstance(width, int):
+        _check_render_size(width)
+
+
+@pass_eval_context
+def _bounded_replace(
+    eval_ctx: EvalContext, s: Any, old: Any, new: Any, count: Any = None
+) -> Any:
+    text, target, other = soft_str(s), soft_str(old), soft_str(new)
+    matches = text.count(target) if target else len(text) + 1
+    if isinstance(count, int) and count >= 0:
+        matches = min(matches, count)
+    # Escaping can lengthen each character up to six times.
+    scale = 6 if eval_ctx.autoescape or eval_ctx.volatile else 1
+    growth = matches * max(0, len(other) - len(target))
+    _check_render_size(scale * (len(text) + growth))
+    return do_replace(eval_ctx, s, old, new, count)
+
+
+def _bounded_center(value: Any, width: Any = 80) -> str:
+    _check_width(width)
+    return do_center(value, width)
+
+
+def _bounded_indent(s: Any, width: Any = 4, *args: Any, **kwargs: Any) -> Any:
+    text = soft_str(s)
+    pad = width if isinstance(width, int) else _text_size(width)
+    _check_render_size(len(text) + max(pad, 0) * (text.count("\n") + 1))
+    return do_indent(s, width, *args, **kwargs)
+
+
+@pass_environment
+def _bounded_wordwrap(
+    environment: Environment,
+    s: Any,
+    width: Any = 79,
+    break_long_words: bool = True,
+    wrapstring: Any = None,
+    break_on_hyphens: bool = True,
+) -> str:
+    _check_width(width)
+    text = soft_str(s)
+    separator = environment.newline_sequence if wrapstring is None else wrapstring
+    step = width if isinstance(width, int) and width > 0 else 1
+    lines = len(text) // step + text.count("\n") + 1
+    _check_render_size(len(text) + lines * _text_size(separator))
+    return do_wordwrap(
+        environment, s, width, break_long_words, wrapstring, break_on_hyphens
+    )
+
+
+@pass_environment
+def _bounded_truncate(
+    environment: Environment,
+    s: Any,
+    length: Any = 255,
+    killwords: bool = False,
+    end: Any = "...",
+    leeway: Any = None,
+) -> str:
+    _check_width(length)
+    _check_render_size(_text_size(end))
+    return do_truncate(environment, s, length, killwords, end, leeway)
+
+
+@pass_eval_context
+def _bounded_join(
+    eval_ctx: EvalContext, value: Any, d: Any = "", attribute: Any = None
+) -> Any:
+    getter: Callable[[Any], Any] = (
+        (lambda item: item)
+        if attribute is None
+        else make_attrgetter(eval_ctx.environment, attribute)
+    )
+    separator = _text_size(d)
+    items: list[Any] = []
+    total = 0
+    for item in value:
+        items.append(item)
+        total += _text_size(getter(item)) + separator
+        _check_render_size(total)
+    return do_join(eval_ctx, items, d, attribute)
+
+
+class _BoundedCodeGenerator(CodeGenerator):
+    """Compiles the "~" operator to a join whose size is checked first."""
+
+    def visit_Concat(self, node: Concat, frame: Frame) -> None:
+        if frame.eval_ctx.volatile:
+            join = "(markup_join if context.eval_ctx.volatile else str_join)"
+        elif frame.eval_ctx.autoescape:
+            join = "markup_join"
+        else:
+            join = "str_join"
+        self.write(f"environment.bounded_join({join}, (")
+        for part in node.nodes:
+            self.visit(part, frame)
+            self.write(", ")
+        self.write("))")
+
+
 class _PromptSandbox(SandboxedEnvironment):
     """Sandbox that keeps values built by a template within the render limit."""
 
     intercepted_binops = frozenset({"*", "+", "%"})
+    code_generator_class = _BoundedCodeGenerator
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.filters["format"] = _bounded_format_filter
+        self.filters["replace"] = _bounded_replace
+        self.filters["center"] = _bounded_center
+        self.filters["indent"] = _bounded_indent
+        self.filters["wordwrap"] = _bounded_wordwrap
+        self.filters["truncate"] = _bounded_truncate
+        self.filters["join"] = _bounded_join
+
+    def bounded_join(
+        self, join: Callable[[Iterable[Any]], Any], parts: tuple[Any, ...]
+    ) -> Any:
+        _check_render_size(sum(_lower_bound_size(part) for part in parts))
+        return join(parts)
 
     def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
         if operator == "*":

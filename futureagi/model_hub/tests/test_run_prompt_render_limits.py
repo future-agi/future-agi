@@ -89,9 +89,86 @@ def test_format_spec_width_must_fit(template: str) -> None:
     assert_over_limit(template)
 
 
+class Unrendered(list[object]):
+    """Reports a size above the limit and fails if anything renders it."""
+
+    def __len__(self) -> int:
+        return 9
+
+    def __str__(self) -> str:
+        pytest.fail("An over-limit value must be rejected before it is built.")
+
+
+def test_namespace_loop_concatenation_must_fit() -> None:
+    template = (
+        "{% set ns = namespace(x='') %}"
+        "{% for i in range(100) %}{% set ns.x = ns.x ~ word %}{% endfor %}"
+    )
+    assert_over_limit(template)
+
+
+def test_concatenation_is_checked_before_it_is_joined() -> None:
+    template = "{{ (big ~ 'x') | length }}"
+    with pytest.raises(run_prompt.PromptRenderLimitError):
+        run_prompt.render_template(template, {"big": Unrendered()})
+
+
+# Each filter builds its result with one of these, so the limit has to reject
+# the call before it is reached.
+_FILTER_BUILDERS = [
+    "do_replace",
+    "do_center",
+    "do_indent",
+    "do_wordwrap",
+    "do_join",
+    "do_truncate",
+]
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        pytest.param(
+            "{{ (word | replace('a', 'xxxxxxxxxx')) | length }}", id="replace"
+        ),
+        pytest.param("{{ (word | replace('', 'xx')) | length }}", id="replace-empty"),
+        pytest.param("{{ (([word] * 2) | join) | length }}", id="join-items"),
+        pytest.param("{{ (items | join('--')) | length }}", id="join-separators"),
+        pytest.param("{{ (word | center(9)) | length }}", id="center"),
+        pytest.param("{{ (word | indent(9)) | length }}", id="indent"),
+        pytest.param(
+            "{{ (word | indent('xxxxxxxxxx')) | length }}", id="indent-text"
+        ),
+        pytest.param("{{ (word | wordwrap(9)) | length }}", id="wordwrap-width"),
+        pytest.param(
+            "{{ (word | wordwrap(2, wrapstring='xxxxxxxx')) | length }}",
+            id="wordwrap-wrapstring",
+        ),
+        pytest.param("{{ (word | truncate(9)) | length }}", id="truncate-length"),
+        pytest.param("{{ (word | truncate(3, end='xxxxxxxxx')) | length }}", id="end"),
+    ],
+)
+def test_filter_result_must_fit(
+    template: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def build(*_args: object, **_kwargs: object) -> str:
+        pytest.fail("An over-limit result must be rejected before it is built.")
+
+    for name in _FILTER_BUILDERS:
+        monkeypatch.setattr(run_prompt, name, build)
+    assert_over_limit(template)
+
+
 @pytest.mark.parametrize(
     "template,expected",
     [
+        ("{{ word ~ 'xyz' }}", "abcdexyz"),
+        ("{{ word | replace('a', 'b') }}", "bbcde"),
+        ("{{ [1, 2, 3] | join('-') }}", "1-2-3"),
+        ("{{ 'ab' | center(8) }}", "   ab   "),
+        ("{{ word | indent(2) }}", "abcde"),
+        ("{{ 'ab cd' | wordwrap(3) }}", "ab\ncd"),
+        ("{{ word | truncate(5) }}", "abcde"),
         ("{{ word + 'xyz' }}", "abcdexyz"),
         ("{{ (items + [6, 7, 8]) | length }}", "8"),
         ("{{ (row + (6, 7, 8)) | length }}", "8"),
