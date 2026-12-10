@@ -611,9 +611,13 @@ class BulkAnnotationView(APIView):
                     observation_span_id=span_id,
                     label_id=label_id,
                 )
+            # Only scores in the default review context match: ones not yet
+            # attached to a queue item, or attached to a default queue's item.
+            # A score on another queue's item belongs to that queue's review.
             existing_duplicates = Score.objects.filter(
                 _project_workspace_scope_q(request, "observation_span__project__"),
                 tuple_filter,
+                Q(queue_item__isnull=True) | Q(queue_item__queue__is_default=True),
                 annotator_id=current_user_id,
                 organization=organization,
                 deleted=False,
@@ -664,7 +668,9 @@ class BulkAnnotationView(APIView):
         seen_keys = set()
         note_seen = set()
 
-        caller_org = getattr(request.user, "organization", None)
+        # The organization authentication resolved for this request, which is
+        # the one spans and labels were scoped to in the prefetch.
+        caller_org = _get_request_organization(request)
 
         with transaction.atomic():
             for idx, record in enumerate(records, start=1):
@@ -920,6 +926,13 @@ class BulkAnnotationView(APIView):
         if duplicate_key in existing_key_set:
             # Update existing Score
             existing_obj = existing_key_map[duplicate_key]
+            if existing_obj.value != value_fields:
+                # Keep the superseded value, stamped with when it was last set.
+                existing_obj.value_history = Score.appended_value_history(
+                    existing_obj.value,
+                    existing_obj.value_history,
+                    existing_obj.updated_at or existing_obj.created_at,
+                )
             existing_obj.value = value_fields
             # The span loaded from the primary above: the save's queue
             # step reads score.observation_span, and a lazy load would go
@@ -1265,7 +1278,7 @@ class BulkAnnotationView(APIView):
                 obj.updated_at = timezone.now()
             Score.objects.bulk_update(
                 annotations_to_update,
-                ["value", "updated_at"],
+                ["value", "value_history", "updated_at"],
             )
             annotations_updated = len(annotations_to_update)
 
