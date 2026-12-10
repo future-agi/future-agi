@@ -167,11 +167,18 @@ def _param_name(key: object) -> str:
 
 def _secret_param(key: object) -> bool:
     from tfc.logging.sentry import SENSITIVE_KEY_SUBSTRINGS
+    from tfc.telemetry.middleware import PRIVATE_SEARCH_PARAMS
 
     name = _param_name(key)
     return any(
         part in name
-        for part in (*SENSITIVE_KEY_SUBSTRINGS, "credential", "headers", "config_json")
+        for part in (
+            *SENSITIVE_KEY_SUBSTRINGS,
+            *PRIVATE_SEARCH_PARAMS,
+            "credential",
+            "headers",
+            "config_json",
+        )
     )
 
 

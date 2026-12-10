@@ -47,6 +47,12 @@ logger = structlog.get_logger(__name__)
 # Defaults
 DEFAULT_MAX_BODY_SIZE = 8192
 DEFAULT_MAX_ITEMS = 50
+# Parameter names whose value is a private search phrase, matched as a substring
+# of a lower-cased key. Masked in captured bodies here and kept out of MCP usage
+# records (mcp_server.usage_helpers).
+PRIVATE_SEARCH_PARAMS: tuple[str, ...] = ("content_search",)
+# The one route an MCP tool call posts to, with its tool arguments under "params".
+MCP_TOOL_CALL_PATH = "/mcp/internal/tool-call"
 # Paths whose bodies are never recorded. A "*" stands for one path segment,
 # such as an id.
 SENSITIVE_BODY_PATH_PREFIXES = (
@@ -180,6 +186,34 @@ def is_skill_content_search(request: HttpRequest) -> bool:
     return is_skill_library_path(request.path_info) and "content_search" in request.GET
 
 
+def _is_private_search_key(key: object) -> bool:
+    return any(name in str(key).lower() for name in PRIVATE_SEARCH_PARAMS)
+
+
+def is_private_tool_search(request: HttpRequest) -> bool:
+    """Whether this is an MCP tool call carrying a private search phrase.
+
+    The phrase sits in the body, not the query, so its answer is private too.
+    The result is kept on the request: the view may consume the body stream
+    before the response is captured, and an unreadable body counts as private.
+    """
+    if request.path_info.rstrip("/") != MCP_TOOL_CALL_PATH:
+        return False
+    cached: bool | None = getattr(request, "_otel_private_tool_search", None)
+    if cached is not None:
+        return cached
+    try:
+        body = json.loads(request.body)
+        params = body.get("params") if isinstance(body, dict) else None
+        private = isinstance(params, dict) and any(
+            _is_private_search_key(key) for key in params
+        )
+    except Exception:
+        private = True
+    request._otel_private_tool_search = private  # type: ignore[attr-defined]
+    return private
+
+
 def _safe_json(value: Any, max_size: int = DEFAULT_MAX_BODY_SIZE) -> str:
     """Safely serialize value to JSON string, truncating if needed."""
     try:
@@ -232,6 +266,7 @@ def _mask_sensitive(data: dict, depth: int = 0) -> dict:
         "apikey",
         "authorization",
         "_values",
+        *PRIVATE_SEARCH_PARAMS,
     }
     masked = {}
 
@@ -367,6 +402,9 @@ class OTelContextMiddleware:
             # A file-search phrase and the excerpts it finds are private text.
             # Also overwrite URL attributes populated by HTTP instrumentation.
             file_search = is_skill_content_search(request)
+            # An MCP tool call's phrase is in its body: decide now, while the body
+            # can still be read, so the response check below does not depend on it.
+            is_private_tool_search(request)
             if file_search:
                 span.set_attribute("http.target", request.path)
                 span.set_attribute("url.full", url)
@@ -456,6 +494,7 @@ class OTelContextMiddleware:
                 )
                 and not is_sensitive_body_path(request.path_info, request.method)
                 and not is_skill_content_search(request)
+                and not is_private_tool_search(request)
             )
 
             if should_capture and hasattr(response, "content"):
