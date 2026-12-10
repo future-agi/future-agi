@@ -5079,7 +5079,8 @@ class FullStackProductionTests(unittest.TestCase):
         out = self.killed_mid_rollout()
         # Round 6 (H4, U7): the update stopped is of another release than update.conf's manifest, so its finish
         # step checks that release out and runs its jobs first; the apply comes last, before the way back.
-        finish = self.printed(out, r"Finish it \(check out v1\.1\.0 with `git checkout v1\.1\.0`, .*?\bthen "
+        finish = self.printed(out, r"Finish it \(check out v1\.1\.0 with `git checkout v1\.1\.0` "
+                                   r"\(your env file stays as it is\), .*?\bthen "
                                    r"(\./bin/update --production apply --manifest '[^']+')\) or roll it back")
         code, out, err = self.paste(finish)
         self.assertEqual(code, 0, err)
@@ -5932,7 +5933,11 @@ class InstallRound4ServiceModelTests(TempRootTest):
         inst.overlay_env({"FRONTEND_VERSION": "v1.2.0"})
         model = inst.service_model()
         self.assertEqual(fake.calls(), ["active", "config --services", "profiles", "probe:all,full,observability,workers"])
-        active_env, probe_env = fake.runner.calls[0][1]["env"], fake.runner.calls[3][1]["env"]
+        active_env = dict(fake.runner.calls[0][1]["env"])
+        probe_env = dict(fake.runner.calls[3][1]["env"])
+        # Each Compose call gets its own private credential directory.
+        for selected in (active_env, probe_env):
+            self.assertFalse(Path(selected.pop("FI_ADMIN_ENV_DIR")).exists())
         self.assertEqual(active_env, {"PATH": "/bin", "COMPOSE_PROFILES": "observability", "FRONTEND_VERSION": "v1.2.0"})
         self.assertEqual(probe_env, {"PATH": "/bin", "COMPOSE_PROFILES": "all,full,observability,workers", **PROBE_ENV})
         self.assertEqual(model["services"]["frontend"], self.entry("futureagi/frontend:v1.2.0", "FRONTEND_VERSION"))

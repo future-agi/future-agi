@@ -119,6 +119,7 @@ class DownloadTests(UpdaterCase):
         from deploy.update.manifest import deployment_hashes
         from deploy.update.plan import build_plan
         from deploy.update.settings import load_settings
+        from deploy.update.trust import Verification
 
         relative = "deploy/.env.production.example"
         values = dict.fromkeys(example_keys(ROOT / relative), "fixture")
@@ -132,7 +133,8 @@ class DownloadTests(UpdaterCase):
         self.setup_download(manifest)
         plan = build_plan(
             manifest,
-            self.prepared.verification,
+            Verification(True, method="keyless", signer="release-update-manifest.yml",
+                         tool="cosign"),
             self.inst,
             load_settings(self.root, {"FUTURE_AGI_UPDATE_POLICY": "minor"}, environ={}),
         )
