@@ -1380,10 +1380,22 @@ def _key_bound_to(workspace, member):
     )
 
 
+def _selection_unavailable(response, *markers):
+    """Whether ``response`` is the 403 for a workspace that is no longer
+    available (``tenant_selection_unavailable``) and names none of
+    ``markers``."""
+    return (
+        response.status_code == status.HTTP_403_FORBIDDEN
+        and response.json().get("code") == "tenant_selection_unavailable"
+        and not any(str(marker) in response.content.decode() for marker in markers)
+    )
+
+
 def test_a_key_bound_to_a_deleted_workspace_reads_as_no_seat(organization, user):
     """A member's API key bound to a workspace deleted afterwards no longer
-    binds it: with no other seat, data routes answer 403 with
-    no_workspace_access."""
+    reads it: a key acts only in its own workspace, so with that workspace
+    gone every route answers 403 as an unavailable workspace and shows
+    nothing of it."""
     member, seated_in = _seat_in_a_workspace_to_delete(organization, user)
     key = _key_bound_to(seated_in, member)
     seated_in.delete()
@@ -1391,14 +1403,14 @@ def test_a_key_bound_to_a_deleted_workspace_reads_as_no_seat(organization, user)
     client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
 
     for path in ("/tracer/project/", "/model-hub/prompt-templates/"):
-        assert _refused(_get(client, path), seated_in.id), path
+        assert _selection_unavailable(_get(client, path), seated_in.id), path
 
 
 def test_a_key_bound_to_a_deleted_workspace_over_basic_auth_reads_as_no_seat(
     organization, user
 ):
-    """The same key sent over Basic auth no longer binds the deleted
-    workspace either."""
+    """The same key sent over Basic auth does not read the deleted workspace
+    either."""
     member, seated_in = _seat_in_a_workspace_to_delete(organization, user)
     key = _key_bound_to(seated_in, member)
     seated_in.delete()
@@ -1408,7 +1420,7 @@ def test_a_key_bound_to_a_deleted_workspace_over_basic_auth_reads_as_no_seat(
         APIClient(), "/api/public/traces", HTTP_AUTHORIZATION=f"Basic {pair}"
     )
 
-    assert _refused(response, seated_in.id), response.content
+    assert _selection_unavailable(response, seated_in.id), response.content
 
 
 def test_a_key_bound_to_a_live_workspace_still_binds_it(organization, user):
