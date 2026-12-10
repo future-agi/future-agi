@@ -33263,6 +33263,7 @@ export const ModelHubSkillsRuntimeComparisonListResponse = zod.object({
     truncated: zod.boolean(),
     totals_note: zod.string().min(1),
     consequence: zod.record(zod.string(), zod.string().nullable()).nullish(),
+    attribution: zod.record(zod.string(), zod.string().nullable()).nullish(),
   }),
 });
 

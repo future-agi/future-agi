@@ -11,12 +11,12 @@ import FailedLoadsLine, { ContentsWarningLine } from './FailedLoadsLine';
 import LinkedLoadsCell, { LibraryLoadsCell, LoadedNotLinkedList } from './LinkedLoadsCell';
 import LoadedByTable from './LoadedByTable';
 import { MoveStateChip } from './MoveStateChip';
-import { MoveCardBody } from './ProductionMoveCard';
+import { MoveAttribution, MoveCardBody } from './ProductionMoveCard';
 import ReceiptLoadsLine from './ReceiptLoadsLine';
 import RuntimeDiagnosis, { RuntimeNotes } from './RuntimeDiagnosis';
 import RuntimeTab from './RuntimeTab';
 import { setSkillTracesOverride } from './skillTracesFlag';
-import { MOVE, NOW, ROWS, RUNTIME, SKILL, renderRuntime, success } from './__tests__/fixtures';
+import { ATTRIBUTION, MOVE, NOW, ROWS, RUNTIME, SKILL, renderRuntime, success } from './__tests__/fixtures';
 
 const hooks = vi.hoisted(() => ({
   runtime: vi.fn(), comparison: vi.fn(), series: vi.fn(), agent: vi.fn(), context: vi.fn(), contextComparison: vi.fn(), latest: vi.fn(),
@@ -54,6 +54,19 @@ const DIAGNOSES = [
   { state: 'awaiting_loads', consumers: [{ label: 'k', channel: 'sdk', canRecord: true }] },
   { state: 'partially_recording', consumers: [{ label: 'k', channel: 'sdk', canRecord: false }] },
   { state: 'unknown_state', consumers: [] },
+];
+
+// Multi-skill attribution sentences, including zero counts and an empty side.
+const ATTRIBUTION_SAMPLES = [
+  copy.attributionCounts({ before: { traces: 300, multiSkillTraces: 60 }, after: { traces: 212, multiSkillTraces: 50 } }),
+  copy.attributionCounts({ before: { traces: 0, multiSkillTraces: 0 }, after: undefined }),
+  copy.attributionUnrecognized({ before: 20, after: 0 }),
+  copy.attributionUnrecognized({}),
+  copy.coLoadedLine({ beforeVersions: [1], afterVersions: [2], beforeTraces: 40, afterTraces: 32 }),
+  copy.coLoadedLine({ beforeVersions: [], afterVersions: [2, 3], beforeTraces: 0, afterTraces: 1 }),
+  copy.ONLY_THIS_SKILL_LEAD,
+  copy.onlyThisSkillAgents(1),
+  copy.onlyThisSkillAgents(5),
 ];
 
 beforeEach(() => {
@@ -94,8 +107,32 @@ describe('runtime copy (§2.1, UX-06)', () => {
       copy.mismatchSentence(31),
       copy.receiptLoads({ agents: 4, verdictText: 'Watching, 18 h left' }),
       copy.lastFetchReason({ sdkVersion: '0.9.2', language: 'futureagi-python', tracingMode: 'on', minVersion: '1.4.0' }),
+      ...ATTRIBUTION_SAMPLES,
     ];
     samples.forEach((text) => expect(forbiddenIn(text), text).toEqual([]));
+  });
+
+  it('words multi-skill attribution as what loaded alongside, never a cause', () => {
+    const cause = /\b(?:used|caused?|because)\b/i;
+    const texts = [
+      copy.ATTRIBUTION_TITLE, copy.ATTRIBUTION_UNAVAILABLE, copy.CO_LOADED, copy.CO_LOADED_CHANGED,
+      copy.ONLY_THIS_SKILL, copy.ONLY_THIS_SKILL_EMPTY, copy.ABOUT_LINES.at(-1), ...ATTRIBUTION_SAMPLES,
+    ];
+    texts.forEach((text) => {
+      expect(text, text).not.toMatch(cause);
+      expect(forbiddenIn(text), text).toEqual([]);
+    });
+    expect(copy.ATTRIBUTION_TITLE).toBe('Other skills in these traces');
+    expect(copy.ONLY_THIS_SKILL).toBe('Only this skill');
+    expect(copy.ABOUT_LINES).toContain('“Only this skill” counts traces where no other skill load was recorded in the trace.');
+    expect(copy.attributionCounts({ before: { traces: 300, multiSkillTraces: 60 }, after: { traces: 1, multiSkillTraces: 0 } }))
+      .toBe('Also loaded another skill: 60 of 300 traces before, 0 of 1 trace after');
+    expect(copy.coLoadedLine({ beforeVersions: [], afterVersions: [2, 3], beforeTraces: 0, afterTraces: 1 }))
+      .toBe('none before, v2, v3 after · 0 traces before, 1 trace after');
+    expect(copy.ONLY_THIS_SKILL_LEAD).toBe('Traces from the same agents with no other skill load recorded.');
+    expect(copy.onlyThisSkillAgents(1)).toBe('1 agent has such traces on both sides.');
+    expect(copy.onlyThisSkillAgents(5)).toBe('5 agents have such traces on both sides.');
+    expect(copy.ONLY_THIS_SKILL_EMPTY).toBe('No agent has traces with no other skill load on both sides of this move.');
   });
 
   it('the forbidden list covers every §9.1 word', () => {
@@ -119,6 +156,9 @@ describe('runtime copy (§2.1, UX-06)', () => {
     ['ContextRuntimeView', () => h(ContextRuntimeView, { context: { id: 'ctx-1', name: 'support-agent' } })],
     ['LoadedByTable', () => h(LoadedByTable, { skill: SKILL, rows: ROWS, productionVersion: 4, allVersions: [{ id: 'v1', number: 1 }] })],
     ['MoveCardBody', () => h(MoveCardBody, { data: MOVE, subjectId: SKILL.id })],
+    ['MoveAttribution', () => h(MoveAttribution, { attribution: { ...ATTRIBUTION, unrecognized: { before: 20, after: 0 } }, trigger: MOVE.trigger, showDeltas: true })],
+    ['MoveAttribution with no single-skill agents', () => h(MoveAttribution, { attribution: { ...ATTRIBUTION, onlyThisSkill: { ...ATTRIBUTION.onlyThisSkill, agents: 0 } }, trigger: MOVE.trigger, showDeltas: true })],
+    ['MoveAttribution unavailable', () => h(MoveAttribution, { attribution: { available: false, reason: 'overflow' } })],
     ['ContextReleaseCard', () => h(ContextReleaseCard, { contextId: 'ctx-1', eventId: 'e' })],
     ['MoveStateChip', () => h(MoveStateChip, { move: MOVE, skillId: SKILL.id, now: NOW })],
     ['AgentPanel', () => h(AgentPanel, { open: true, onClose: () => {}, agent: agentPanelInput(ROWS[2].agent) })],
