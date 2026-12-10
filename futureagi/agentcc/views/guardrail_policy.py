@@ -71,11 +71,15 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
         try:
             # Deliver the active version as read under its lock, so a newer
             # version committed after this save is what the gateway keeps.
-            synced, _ = push_active_org_config(org, push_org_config)
+            synced, pushed = push_active_org_config(org, push_org_config)
         except ActiveVersionConflictError:
             # The save is committed. A newer version replaced it before
             # delivery, and that version's own save delivers it.
             synced = False
+        else:
+            # A newer version delivered in this save's place is reported as
+            # not synced; that version's own save reports its delivery.
+            synced = synced and pushed == config.version
         return policy, synced
 
     def _serializer_context(self, request, org):

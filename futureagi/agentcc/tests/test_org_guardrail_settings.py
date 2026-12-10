@@ -802,6 +802,61 @@ def test_settings_save_is_kept_when_a_newer_version_wins_delivery(
 
 @pytest.mark.integration
 @pytest.mark.django_db(transaction=True)
+@patch("agentcc.services.config_push.get_gateway_client")
+def test_settings_save_reports_not_synced_when_a_newer_save_is_delivered(
+    client, auth_client, organization
+):
+    _saved_version(organization, {"fail_open": True})
+    newer_saves = []
+    scheduled = []
+
+    def save_newer_settings():
+        # Commits between the first save's write and its delivery.
+        newer_saves.append(
+            auth_client.post(
+                "/agentcc/org-configs/",
+                {"guardrails": {"fail_open": True}},
+                format="json",
+            )
+        )
+
+    def schedule_newer_save(sender, created, **kwargs):
+        # Once only, so the newer save cannot schedule another one.
+        if created and not scheduled:
+            scheduled.append(True)
+            transaction.on_commit(save_newer_settings)
+
+    post_save.connect(schedule_newer_save, sender=AgentccOrgConfig)
+    try:
+        response = auth_client.post(
+            "/agentcc/org-configs/",
+            {"guardrails": {"fail_open": False}},
+            format="json",
+        )
+    finally:
+        post_save.disconnect(schedule_newer_save, sender=AgentccOrgConfig)
+
+    assert scheduled == [True]
+    (newer,) = newer_saves
+    assert newer.status_code == 200, newer.json()
+    assert newer.json()["result"]["version"] == 3
+    assert newer.json()["result"]["gateway_synced"] is True
+    assert response.status_code == 200, response.json()
+    result = response.json()["result"]
+    assert result["version"] == 2
+    assert result["gateway_synced"] is False
+    assert result["gateway_warning"]
+    active = _active_config(organization)
+    assert active.version == 3
+    assert active.guardrails["fail_open"] is True
+    # Both deliveries carry the newer save's value; the older one is never sent
+    # after it.
+    sent = client.return_value.set_org_config.call_args_list
+    assert [call.args[1]["guardrails"]["fail_open"] for call in sent] == [True, True]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("save_at_sync_commit", [False, True])
 @patch("agentcc.services.guardrail_sync.logger")
 @patch("agentcc.services.config_push.get_gateway_client")
@@ -974,7 +1029,10 @@ def test_policy_save_racing_a_settings_save_delivers_the_newer_value(
     assert saved.status_code == 200, saved.json()
     assert saved.json()["result"]["gateway_synced"] is True
     assert response.status_code == 200, response.json()
-    assert response.json()["result"]["gateway_synced"] is True
+    # A newer version was delivered in the policy save's place, so the policy
+    # save reports the gateway as not synced to its own write.
+    assert response.json()["result"]["gateway_synced"] is False
+    assert response.json()["result"]["gateway_warning"]
     active = _active_config(organization)
     assert active.version == 2
     assert active.guardrails["fail_open"] is False

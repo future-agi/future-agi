@@ -205,11 +205,17 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 validate_org_config(config)
 
             try:
-                synced, _ = push_active_org_config(org, self._push_config_to_gateway)
+                synced, pushed = push_active_org_config(
+                    org, self._push_config_to_gateway
+                )
             except ActiveVersionConflictError:
                 # The save is committed. A newer version replaced it before
                 # delivery, and that version's own save delivers it.
                 synced = False
+            else:
+                # A newer version delivered in this save's place is reported as
+                # not synced; that version's own save reports its delivery.
+                synced = synced and pushed == config.version
 
             data = AgentccOrgConfigSerializer(config).data
             data["gateway_synced"] = synced
