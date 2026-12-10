@@ -759,7 +759,7 @@ class StandaloneEvalView_v2(APIView):
                 error_type=type(e).__name__,
                 exception_traceback=sanitized_exception_traceback(e),
             )
-            response =self._gm.internal_server_error_response(
+            response = self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
             )
             completed_results = getattr(e, "completed_results", None)
