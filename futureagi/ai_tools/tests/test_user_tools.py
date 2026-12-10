@@ -1970,16 +1970,26 @@ def test_an_invite_retried_as_its_block_ends_reports_one_row(tool_context, mocke
 def _first_lock_order(sqls, tables):
     """The names in ``tables`` (quoted table name to name), in the order a
     run first locks a row of each: a SELECT ... FOR UPDATE or FOR NO KEY
-    UPDATE, or an UPDATE, which locks the rows it writes."""
+    UPDATE locks rows of the table named after OF, or else of its first FROM
+    table, not of tables its subqueries only read; an UPDATE locks the rows
+    it writes."""
     order = []
     for sql in sqls:
         locking_select = sql.startswith("SELECT") and (
             "FOR UPDATE" in sql or "FOR NO KEY UPDATE" in sql
         )
-        if not (locking_select or sql.startswith("UPDATE")):
+        if locking_select:
+            of = sql.rfind("UPDATE OF ")
+            if of >= 0:
+                locked = sql[of + len("UPDATE OF ") :]
+            else:
+                locked = sql.split(" FROM ", 1)[1]
+        elif sql.startswith("UPDATE"):
+            locked = sql[len("UPDATE ") :]
+        else:
             continue
         for table, name in tables.items():
-            if table in sql and name not in order:
+            if locked.startswith(table) and name not in order:
                 order.append(name)
     return order
 
@@ -3998,6 +4008,13 @@ def test_a_role_change_answers_another_organizations_account_as_a_missing_one(
 
     elsewhere = _homed_elsewhere(tool_context, seat_here=False)
     missing = {"user_id": str(uuid.uuid4()), "new_role": "Viewer", "level": "org"}
+    # A first call, not measured, so neither measured call pays for loading
+    # the chat's context.
+    run_tool(
+        "update_user_role",
+        {"user_id": str(uuid.uuid4()), "new_role": "Viewer", "level": "org"},
+        tool_context,
+    )
 
     with CaptureQueriesContext(connection) as elsewhere_queries:
         elsewhere_result = run_tool(
@@ -4050,6 +4067,33 @@ def test_a_role_change_for_a_member_homed_elsewhere_leaves_their_home_role(
     )
     assert home.level == Level.OWNER
     assert home.is_active is True
+    target.refresh_from_db()
+    assert target.organization_id == home_id
+    assert target.organization_role == "Owner"
+
+
+def test_a_role_change_reaches_an_account_homed_elsewhere_that_waits_on_an_invite(
+    tool_context,
+):
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+
+    # Inactive here, waiting on a pending invite here, as on the Members page.
+    target = _homed_elsewhere(tool_context, active=False)
+    home_id = target.organization_id
+    invite = _pending_invite_for(
+        tool_context, target, level=Level.MEMBER, seats=[], invited_by=tool_context.user
+    )
+
+    result = run_tool("update_user_role", _role_change_params(target), tool_context)
+
+    assert not result.is_error, result.content
+    invite.refresh_from_db()
+    assert invite.level == Level.from_string("Viewer")
+    home = OrganizationMembership.no_workspace_objects.get(
+        user=target, organization_id=home_id
+    )
+    assert (home.level, home.is_active) == (Level.OWNER, True)
     target.refresh_from_db()
     assert target.organization_id == home_id
     assert target.organization_role == "Owner"
