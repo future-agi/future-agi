@@ -416,8 +416,6 @@ OWN_SIGN_IN_ONLY = (
     "idp-update",
     "idp-delete",
     "slack-install",
-    "github-install",
-    "github-install-complete",
 )
 
 
