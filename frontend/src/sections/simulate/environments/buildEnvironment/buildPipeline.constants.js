@@ -119,6 +119,54 @@ export const BUILD_PIPELINE = [
 
 export const STAGE_ORDER = ["understand", "build", "scenarios"];
 
+export const URL_GYM_CAPTURE_STAGES = [
+  {
+    id: "capturing_site",
+    stage: "capturing_site",
+    milestone: MILESTONE.UNDERSTAND,
+    label: "Capturing website",
+    detail:
+      "Crawling authorized pages, interactions, and network traffic in an isolated browser",
+  },
+  {
+    id: "classifying_site",
+    stage: "classifying_site",
+    milestone: MILESTONE.UNDERSTAND,
+    label: "Classifying capture",
+    detail:
+      "Analyzing site architecture to select offline replay, hybrid, or full clone",
+  },
+  {
+    id: "compiling_replay",
+    stage: "compiling_replay",
+    milestone: MILESTONE.UNDERSTAND,
+    label: "Compiling offline replay",
+    detail:
+      "Sealing captured assets, routes, and stateful handlers into an offline environment",
+  },
+];
+
+export const CAPTURE_FAILURE_COPY = {
+  capture_mfa_required: {
+    title: "Multi-factor authentication required",
+    detail:
+      "The website requested an MFA, OTP, or 2FA verification step during capture. Use a test account or sandbox tenant without interactive MFA.",
+    retryable: false,
+  },
+  capture_bot_wall: {
+    title: "Blocked by bot protection",
+    detail:
+      "The website returned a CAPTCHA or anti-bot challenge during capture. Retry from an authorized test environment or allowlist the capture browser.",
+    retryable: true,
+  },
+  capture_unsupported_auth: {
+    title: "Unsupported sign-in flow",
+    detail:
+      "The website redirected to an external SSO/OAuth provider or used an unsupported authentication challenge. Provide a test-tenant credential or session cookie bundle.",
+    retryable: false,
+  },
+};
+
 export const PIPELINE_PHASES = [
   { id: "setup", label: "Setup: building the environment" },
   { id: "run", label: "First run: putting the agent through it" },
@@ -162,7 +210,13 @@ export const pipelineStatus = (done = [], running = false, currentPhase = "setup
 // The backend stages that make up each build milestone — the same grouping as
 // harnessShared's EVENT_STAGE_GROUPS.
 const MILESTONE_STAGES = {
-  understand: ["acquiring_source", "understanding_agent"],
+  understand: [
+    "acquiring_source",
+    "understanding_agent",
+    "capturing_site",
+    "classifying_site",
+    "compiling_replay",
+  ],
   build: ["generating_environment", "building_environment", "generating_data"],
   scenarios: ["generating_scenarios", "validating_environment", "validating_scenarios"],
 };
@@ -207,22 +261,32 @@ export const jobToBuildProgress = (job) => {
     };
   } else if (stage === "failed") {
     const failStage = status.failure?.stage;
+    const failCode = status.failure?.code;
+    const captureCopy = failCode ? CAPTURE_FAILURE_COPY[failCode] : null;
     const milestone =
       Object.keys(MILESTONE_STAGES).find((m) =>
         MILESTONE_STAGES[m].includes(failStage),
       ) || BUILD_PIPELINE.find((s) => !done.includes(s.milestone))?.milestone;
     const step = BUILD_PIPELINE.find((s) => s.milestone === milestone);
-    failure = {
-      stepId: step?.id || BUILD_PIPELINE[0].id,
-      title: readable(failStage || "build"),
-      // A named cause, or our infrastructure, reads in plain words; a person also reads what
-      // their agent printed. Any other failure reads as recorded.
-      detail:
-        status.failure?.person_message ||
-        status.failure?.message ||
-        readable(failStage || ""),
-      retryable: status.failure?.domain === "infrastructure",
-    };
+    failure = captureCopy
+      ? {
+          stepId: step?.id || BUILD_PIPELINE[0].id,
+          code: failCode,
+          title: captureCopy.title,
+          detail: captureCopy.detail,
+          retryable: captureCopy.retryable,
+        }
+      : {
+          stepId: step?.id || BUILD_PIPELINE[0].id,
+          title: readable(failStage || "build"),
+          // A named cause, or our infrastructure, reads in plain words; a person also reads what
+          // their agent printed. Any other failure reads as recorded.
+          detail:
+            status.failure?.person_message ||
+            status.failure?.message ||
+            readable(failStage || ""),
+          retryable: status.failure?.domain === "infrastructure",
+        };
   }
 
   return { done, running, failure };
