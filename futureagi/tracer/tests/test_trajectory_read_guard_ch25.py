@@ -136,6 +136,8 @@ def _apply_schema_files(database: str, files: list[str]) -> None:
             os.environ.get("CH25_PASSWORD") or os.environ.get("CH_PASSWORD") or "",
             "--ch-database",
             database,
+            # Test databases carry the full schema, gated files included.
+            apply_schema.ALLOW_GATED_FLAG,
             "--files",
             *files,
         ]
