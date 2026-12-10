@@ -66,6 +66,11 @@ from accounts.serializers.contracts import (
     UserIdsRequestSerializer,
 )
 from accounts.serializers.user import UpdateUserSerializer
+from accounts.services.auth_security_rate import (
+    account_attempt_keys,
+    clear_signin_pair,
+    login_attempt_keys,
+)
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
     clear_account_limits,
@@ -99,7 +104,7 @@ from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
 from tfc.utils.api_contracts import validated_api_request
-from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
+from tfc.utils.client_ip import get_auth_peer, get_client_ip, trusted_proxies_configured
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.install_setup import manage_py_command
@@ -967,17 +972,9 @@ def reset_password_confirm(request, uidb64, token):
         if str(user_id) != str(user.id):
             return _gm.forbidden_response("Invalid token.")
 
-        # Set the new password and save the user object
-        try:
-            validate_password(new_password)
-        except ValidationError as e:
-            return _gm.bad_request("\n".join(e.messages))
-
         with transaction.atomic():
-            # Re-read the account under a lock so a deactivation or an SSO
-            # change since the link was issued is seen here. ``no_key`` still
-            # orders this against other updates of the account, but does not
-            # block a concurrent refresh from inserting an access row for it.
+            # Recheck the account under the same user-first lock used by pair
+            # issuance and refresh before consuming the link or retiring sessions.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
 
             # A deactivated account, or one that now signs in through SSO, has
@@ -986,6 +983,11 @@ def reset_password_confirm(request, uidb64, token):
             if not user.is_active or _signs_in_with_sso(user):
                 AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
                 return _gm.forbidden_response("Invalid token.")
+
+            try:
+                validate_password(new_password, user=user)
+            except ValidationError as e:
+                return _gm.bad_request("\n".join(e.messages))
 
             if check_password(new_password, user.password):
                 return _gm.bad_request(
@@ -1028,6 +1030,13 @@ def reset_password_confirm(request, uidb64, token):
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
+            # Once the reset commits, this peer signs in to the account again
+            # at once: its admission sign-in pair for the email is cleared.
+            # Other peers' pairs and every peer budget keep their counts.
+            transaction.on_commit(
+                partial(clear_signin_pair, user.email, get_auth_peer(request))
+            )
+
         for refresh_id in refresh_ids:
             cache.delete(f"refresh_token_{refresh_id}")
         for access_id in access_ids:
@@ -1035,6 +1044,15 @@ def reset_password_confirm(request, uidb64, token):
         # Verification attempts counted before the reset no longer count
         # against the account's second-factor limits.
         clear_account_limits(user)
+        # It also clears the account's sign-in count and block, and those of
+        # this peer for the account, so the owner signs in with the new
+        # password at once, from this peer as from any other.
+        cache.delete_many(
+            [
+                *account_attempt_keys(user.email),
+                *login_attempt_keys(user.email, get_auth_peer(request)),
+            ]
+        )
         # A sign-in that passed the old password and still waits for its
         # second factor cannot finish now (marked again, after the commit).
         invalidate_challenges(user)
@@ -1163,8 +1181,10 @@ def accept_invitation_mail(request, uidb64, token):
         if new_password != repeat_password:
             return _gm.bad_request("Passwords do not match.")
 
+        # The chosen password is checked against the invited account the link
+        # names, as one of the checks the locked re-read below comes after.
         try:
-            validate_password(new_password)
+            validate_password(new_password, user=user)
         except ValidationError as e:
             return _gm.bad_request("\n".join(e.messages))
 
@@ -1203,46 +1223,11 @@ def accept_invitation_mail(request, uidb64, token):
                 transaction.set_rollback(True)
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
-        # Set selected org so the auth layer picks it up on first request.
-        user.update_config(
-            selected_organization_id=str(org.id),
-            currentOrganizationId=str(org.id),
-        )
-
-        # Generate JWT tokens (same pattern as CustomTokenObtainPairView).
-        AuthToken.objects.filter(
-            user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
-        ).update(is_active=False)
-
-        refresh_obj = AuthToken.objects.create(
-            user=user,
-            auth_type=AuthTokenType.REFRESH.value,
-            last_used_at=timezone.now(),
-            is_active=True,
-        )
-        refresh_encrypted = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(refresh_obj.id)}
-        )
-        cache.set(
-            f"refresh_token_{refresh_obj.id}",
-            {"token": refresh_encrypted, "user": user},
-            timeout=7 * 24 * 60 * 60,  # 7 days in seconds
-        )
-
-        access_obj = AuthToken.objects.create(
-            user=user,
-            auth_type=AuthTokenType.ACCESS.value,
-            last_used_at=timezone.now(),
-            is_active=True,
-        )
-        access_encrypted = generate_encrypted_message(
-            {"user_id": str(user.id), "id": str(access_obj.id)}
-        )
-        cache.set(
-            f"access_token_{access_obj.id}",
-            {"token": access_encrypted, "user": user},
-            timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
-        )
+            user.update_config(
+                selected_organization_id=str(org.id),
+                currentOrganizationId=str(org.id),
+            )
+            tokens = issue_tokens(user, accept_invites=False)
 
         # Determine if user has completed onboarding (role questionnaire).
         # Invited users who haven't set a role yet should be shown the
@@ -1251,8 +1236,7 @@ def accept_invitation_mail(request, uidb64, token):
 
         return Response(
             {
-                "access": access_encrypted,
-                "refresh": refresh_encrypted,
+                **tokens,
                 "org_name": org_name,
                 "message": f"Welcome to {org_name}!",
                 "is_first_login": not onboarding_completed,

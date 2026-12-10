@@ -130,17 +130,15 @@ export function readDurations(file: string = DURATIONS_FILE): Record<string, num
  * splits evenly.
  */
 export const DB_REUSE_LOADS: Record<string, Record<number, number>> = {
-  // From three restore runs (46132309560, 46143864945, 46149428544), at 2.066
-  // units per second (planned units over suite wall time, restoring legs of
-  // 46143864945): shard 2's boot from zero took 305, 219 and 437 s more than a
-  // restoring leg's restore and boot, mean 320 s, so 660; shard 3's compare
-  // took 461, 394 and 415 s, mean 423 s, so 870. A boot from zero varies most:
-  // 393 to 638 s across the eight legs of one run (46144707882).
-  distributed: { 2: 660, 3: 870 },
-  // One restore run (46132312899), at the same 2.066: shard 2's boot from zero
-  // took 399 s more than a restoring leg's restore and boot (460 s against 50
-  // to 66 s), so 820; shard 3's compare took 435 s, so 900.
-  standalone: { 2: 820, 3: 900 },
+  // Post-#7986 fast migrate, measured across three green merge-group runs
+  // (48532266238, 48532271093, 48532278717) at 2.066 units/s:
+  // shard 2 cold-boot delta over restore+boot: 91.4, 83.4, 47.4 s (mean 74.1 s -> 155);
+  // shard 3 dump compare: 90, 91, 107 s (mean 96.0 s -> 200).
+  distributed: { 2: 155, 3: 200 },
+  // Same three runs at 2.066 units/s:
+  // shard 2 cold-boot delta over restore+boot: 60.8, 64.6, 42.4 s (mean 55.9 s -> 115);
+  // shard 3 dump compare: 131, 112, 101 s (mean 114.7 s -> 240).
+  standalone: { 2: 115, 3: 240 },
 };
 
 export const LAST_SHARD_LOADS: Record<string, number> = {

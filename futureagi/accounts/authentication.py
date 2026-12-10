@@ -45,6 +45,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.no_workspace_access import refuse_without_workspace
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.auth_security_rate import admission_route, admit
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.scope_selection import (
@@ -682,14 +683,18 @@ class APIKeyAuthentication(BaseAuthentication):
             if org is not None and user.can_access_organization(org):
                 logger.debug("org_resolved", source="explicit", org_id=str(org.id))
                 return org
-            if self._default_organization(user) is None:
+            if self._default_organization(request, user) is None:
                 return None
             raise selection_denied(request, "organization")
 
-        return self._default_organization(user)
+        return self._default_organization(request, user)
 
-    def _default_organization(self, user):
-        """The organization a request without a selection resolves to, if any."""
+    def _default_organization(self, request, user):
+        """The organization a request without a selection resolves to, if any.
+
+        ``request`` decides the profile reads, which describe current
+        memberships only.
+        """
         from accounts.models.organization_membership import OrganizationMembership
 
         logger = structlog.get_logger("auth.resolve_org")
@@ -732,6 +737,16 @@ class APIKeyAuthentication(BaseAuthentication):
                 org_id=str(first_membership.organization_id),
             )
             return first_membership.organization
+
+        # Profile reads describe current memberships only. In particular, do
+        # not provision a default workspace for a historical FK on these reads.
+        path = getattr(request, "path_info", getattr(request, "path", ""))
+        if path.removeprefix("/api/").lstrip("/") in {
+            "accounts/user-info/",
+            "accounts/first-checks/",
+            "accounts/organizations/current/",
+        }:
+            return None
 
         # 5. Legacy fallback: user.organization FK (for old accounts without membership records)
         # Only use if user has no memberships at all (truly legacy account)
@@ -1052,8 +1067,13 @@ class AuthMonitoringMiddleware:
         return JsonResponse(body, status=403)
 
     def __call__(self, request):
+        # The edition check comes first: the OSS edition skips admission too.
         if is_oss():
             return self.get_response(request)
+        route = admission_route(request.path_info)
+        if route is not None:
+            return admit(request, route, self.get_response)
+        # Other login forms (including Django admin) keep their own policy.
         try:
             refused = self._refuse_throttled(request)
         except _CACHE_UNAVAILABLE_ERRORS as exc:
