@@ -2044,6 +2044,20 @@ def _connectors_in(name: str, text: str) -> set[str]:
     return found
 
 
+def _strict_env_reads(name_pattern: str) -> tuple[re.Pattern[str], ...]:
+    """Strict env-var read patterns shared by ADC and API-key scans.
+
+    Matches Python ``os.environ["X"]`` (not nullable ``environ.get``/``getenv``) and
+    JS/TS ``process.env.X`` / ``process.env["X"]`` (deliberately treated as required
+    even though JS ``process.env`` returns ``undefined``, matching ``_API_KEY_READS``).
+    """
+    return (
+        re.compile(r"""\benviron\s*\[\s*["']""" + name_pattern + r"""["']"""),
+        re.compile(r"""\bprocess\.env\.""" + name_pattern + r"\b"),
+        re.compile(r"""\bprocess\.env\[\s*["'`]""" + name_pattern + r"""["'`]\s*\]"""),
+    )
+
+
 # Strong signals that the submitted agent expects Google Application Default
 # Credentials inside its own process.  Merely importing a Google SDK or mentioning
 # GOOGLE_APPLICATION_CREDENTIALS in a nullable read / provider catalog is not
@@ -2051,9 +2065,7 @@ def _connectors_in(name: str, text: str) -> set[str]:
 # These signatures intentionally match a strict code read, an explicit ADC
 # constructor/call, or an explicit Vertex switch.
 _VERTEX_ADC_SIGNATURES = (
-    re.compile(r"""\benviron\s*\[\s*["']GOOGLE_APPLICATION_CREDENTIALS["']"""),
-    re.compile(r"\bprocess\.env\.GOOGLE_APPLICATION_CREDENTIALS\b"),
-    re.compile(r"""\bprocess\.env\[\s*["'`]GOOGLE_APPLICATION_CREDENTIALS["'`]\s*\]"""),
+    *_strict_env_reads("GOOGLE_APPLICATION_CREDENTIALS"),
     re.compile(
         r"GOOGLE_GENAI_USE_VERTEXAI\s*[=:]\s*['\"]?(?:1|true|yes)", re.IGNORECASE
     ),
@@ -2064,11 +2076,15 @@ _VERTEX_ADC_SIGNATURES = (
     re.compile(r"\bvertexai\s*=\s*True\b"),
 )
 
-# Config-file declarations (.env, YAML, Dockerfile, JSON key) — never matched on
-# Python/JS/TS source files where string literals may be optional provider catalogs.
-# Use [ \t] (not \s) so a bare name in a YAML/JSON list cannot match across a newline.
+# Config-file declarations (.env.example, YAML, Dockerfile, JSON/TOML/cfg) — never
+# matched on Python/JS/TS source files, .txt data, or lockfiles where string literals
+# may be optional provider catalogs. Use [ \t] (not \s) so a bare name in a YAML/JSON
+# list cannot match across a newline, and require a same-line non-null value after ":".
 _ADC_DECLARATION = re.compile(
-    r"""(?mi)^[ \t]*(?:export[ \t]+|ENV[ \t]+|-[ \t]+)?["']?GOOGLE_APPLICATION_CREDENTIALS["']?(?:[ \t]*[=:]|[ \t]+\S)"""
+    r"""(?mi)^[ \t]*(?:"""
+    r"""ENV[ \t]+GOOGLE_APPLICATION_CREDENTIALS(?:[ \t]*=|[ \t]+\S)"""
+    r"""|(?:export[ \t]+|-[ \t]+)?["']?GOOGLE_APPLICATION_CREDENTIALS["']?[ \t]*(?:=|:[ \t]*(?!null\b|~(?![/\w]))\S)"""
+    r""")"""
 )
 
 TARGET_GOOGLE_ADC_ALIAS = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
@@ -2125,7 +2141,7 @@ def detect_source_credentials(
             found |= _connectors_in(name, text)
             code = _code_only(name, text)
             if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES) or (
-                not name.endswith((".py", *_SCRIPT_SUFFIXES))
+                not name.endswith((".py", *_SCRIPT_SUFFIXES, ".txt", ".lock"))
                 and _ADC_DECLARATION.search(code)
             ):
                 required_files.add(TARGET_GOOGLE_ADC_ALIAS)
@@ -2136,11 +2152,7 @@ def detect_source_credentials(
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
 # A read that fails without the key: ``os.environ["X"]``. These keys are required.
-_API_KEY_READS = (
-    re.compile(r"""\benviron\s*\[\s*["']""" + _API_KEY + r"""["']"""),
-    re.compile(r"""\bprocess\.env\.""" + _API_KEY + r"\b"),
-    re.compile(r"""\bprocess\.env\[\s*["'`]""" + _API_KEY + r"""["'`]\s*\]"""),
-)
+_API_KEY_READS = _strict_env_reads(_API_KEY)
 # A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
 # is listed as optional: asked for, never required.
 _OPTIONAL_API_KEY_READS = (

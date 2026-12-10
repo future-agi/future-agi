@@ -1607,7 +1607,9 @@ def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
         {"Dockerfile": "ENV GOOGLE_APPLICATION_CREDENTIALS=/app/sa.json\n"},
         {"Dockerfile": "ENV GOOGLE_APPLICATION_CREDENTIALS /app/sa.json\n"},
         {"config.yaml": "GOOGLE_APPLICATION_CREDENTIALS: /app/sa.json\n"},
+        {"config.yaml": "GOOGLE_APPLICATION_CREDENTIALS: ~/sa.json\n"},
         {"config.yaml": "env:\n  - GOOGLE_APPLICATION_CREDENTIALS=/app/sa.json\n"},
+        {"config.json": '{\n  "GOOGLE_APPLICATION_CREDENTIALS": "/app/sa.json"\n}\n'},
         {".env.example": "GOOGLE_APPLICATION_CREDENTIALS=\n"},
         {".env.example": "export GOOGLE_APPLICATION_CREDENTIALS=\n"},
     ):
@@ -1633,6 +1635,7 @@ def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
             )
         },
         {"providers.json": '{"env_var": "GOOGLE_APPLICATION_CREDENTIALS"}\n'},
+        {"providers.json": '{\n  "GOOGLE_APPLICATION_CREDENTIALS": null\n}\n'},
         {
             "catalog.yaml": (
                 "env_vars:\n"
@@ -1640,6 +1643,14 @@ def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
                 "  - GOOGLE_CLOUD_PROJECT\n"
             )
         },
+        {
+            "catalog.yaml": (
+                "GOOGLE_APPLICATION_CREDENTIALS:\n  description: optional\n"
+            )
+        },
+        {"catalog.yaml": "GOOGLE_APPLICATION_CREDENTIALS: null\n"},
+        {"catalog.yaml": "GOOGLE_APPLICATION_CREDENTIALS: ~\n"},
+        {"notes.txt": "GOOGLE_APPLICATION_CREDENTIALS - path to key (optional)\n"},
     ],
     ids=[
         "environ-get",
@@ -1647,7 +1658,12 @@ def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():
         "provider-catalog-kwarg",
         "env-name-tuple",
         "json-value",
+        "json-null",
         "yaml-name-list",
+        "yaml-mapping-header",
+        "yaml-null",
+        "yaml-tilde-null",
+        "txt-prose",
     ],
 )
 def test_source_scan_does_not_require_adc_for_nullable_or_catalog_mentions(files):

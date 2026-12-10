@@ -919,6 +919,70 @@ def test_preflight_ready_without_vertex_file_when_vertex_is_off():
     assert file_check["status"] == "skipped"
 
 
+def test_preflight_ready_when_connected_version_vault_turns_vertex_off():
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+    runtime = SimpleNamespace(
+        agent_version_id="ver-123",
+        source_kind="github",
+        credential_names=["GOOGLE_GENAI_USE_VERTEXAI", "OPENAI_API_KEY"],
+        credential_fingerprints={},
+        agent_payload={"connector": "auto", "config": {}},
+        preflight_report={},
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_provider._reused_build_runtime",
+            return_value=runtime,
+        ),
+        patch(
+            "simulate.services.harness_provider._with_reused_agent_names",
+            side_effect=lambda _rt, data: data,
+        ),
+        patch(
+            "simulate.services.harness_provider._check_connected_agent_keys",
+            return_value=[],
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.version_definition_id",
+            return_value="agent-123",
+        ),
+        patch(
+            "simulate.services.harness_agent_versions.stored_version_values",
+            return_value={
+                "GOOGLE_GENAI_USE_VERTEXAI": "false",
+                "OPENAI_API_KEY": "sk-stored",
+            },
+        ),
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+        ),
+        patch(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            return_value=[],
+        ) as probe_mock,
+    ):
+        response = HostedHarnessProvider().preflight(request)
+
+    assert response.status_code == 200
+    assert response.data["ready_to_submit"] is True
+    assert response.data["credential_files"] == []
+    file_check = next(
+        c for c in response.data["checks"] if c["id"] == "credential_files"
+    )
+    assert file_check["status"] == "skipped"
+    # Stored vault secrets must never be injected into the live credential probe.
+    probed_payload = probe_mock.call_args.args[0]
+    assert "OPENAI_API_KEY" not in (probed_payload.get("credential_values") or {})
+
+
 def test_auto_source_submission_does_not_require_unrelated_voice_credentials():
     payload = _v1_payload()
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
