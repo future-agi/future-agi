@@ -18,7 +18,6 @@ from urllib.parse import urlparse
 
 from aiohttp import ThreadedResolver, TraceConfig, TraceRequestRedirectParams
 from aiohttp.abc import AbstractResolver, ResolveResult
-
 from django.conf import settings
 from django.core import signing
 
