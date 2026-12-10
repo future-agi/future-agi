@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // On the native GenAI path upstream authenticates with the provider's
@@ -45,12 +47,12 @@ func TestNativeGenAI_ConfiguredCredentialIsTheOnlyOne(t *testing.T) {
 			defer server.Close()
 
 			p := &Provider{
-				id:         "native-test",
-				baseURL:    server.URL,
-				apiKey:     "provider-key",
-				vertexAI:   tc.vertexAI,
-				httpClient: &http.Client{Timeout: 10 * time.Second},
-				semaphore:  make(chan struct{}, 1),
+				id:           "native-test",
+				baseURL:      server.URL,
+				apiKey:       "provider-key",
+				vertexAI:     tc.vertexAI,
+				nativeClient: common.NewNativeRelayClient(server.Client().Transport, 10*time.Second),
+				semaphore:    make(chan struct{}, 1),
 			}
 			forwarded := map[string]string{
 				tc.keyHeader:          "caller-key",
@@ -110,11 +112,11 @@ func TestNativeGenAI_ProviderHeadersStillApply(t *testing.T) {
 	defer server.Close()
 
 	p := &Provider{
-		id:         "native-test",
-		baseURL:    server.URL,
-		apiKey:     "provider-key",
-		httpClient: &http.Client{Timeout: 10 * time.Second},
-		semaphore:  make(chan struct{}, 1),
+		id:           "native-test",
+		baseURL:      server.URL,
+		apiKey:       "provider-key",
+		nativeClient: common.NewNativeRelayClient(server.Client().Transport, 10*time.Second),
+		semaphore:    make(chan struct{}, 1),
 		headers: map[string]string{
 			"X-Operator-Tag": "configured",
 			"X-Goog-Api-Key": "configured-header-key",
