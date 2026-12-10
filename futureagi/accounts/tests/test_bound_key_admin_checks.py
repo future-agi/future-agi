@@ -888,6 +888,76 @@ def test_workspace_members_view_stays_in_the_keys_workspace(level):
     assert only_other.email in session_emails
 
 
+@pytest.mark.parametrize(
+    ("level", "role_text", "expected"),
+    [
+        (Level.ADMIN, OrganizationRoles.MEMBER, status.HTTP_200_OK),
+        (Level.MEMBER, OrganizationRoles.ADMIN, status.HTTP_403_FORBIDDEN),
+    ],
+    ids=["admin-level-member-text", "member-level-admin-text"],
+)
+def test_workspace_members_view_follows_the_session_callers_level(
+    level, role_text, expected
+):
+    organization, key, _, _ = _level_setup(Level.OWNER)
+    caller = add_user(organization, level=level)
+    OrganizationMembership.no_workspace_objects.filter(
+        user=caller, organization=organization
+    ).update(role=role_text)
+    User.objects.filter(pk=caller.pk).update(organization_role=role_text)
+
+    response = _session_client(caller).get(
+        f"/accounts/workspaces/{key.workspace_id}/members/"
+    )
+
+    assert response.status_code == expected, response.data
+
+
+def test_organization_member_list_filters_invites_for_a_bound_key():
+    organization, key, _, other = _level_setup(Level.ADMIN)
+
+    def invite(email: str, level: int, workspace: Workspace) -> OrganizationInvite:
+        access = [{"workspace_id": str(workspace.id), "level": Level.WORKSPACE_MEMBER}]
+        return OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=email,
+            level=level,
+            workspace_access=access,
+        )
+
+    invite("other-only@example.invalid", Level.MEMBER, other)
+    invite("own-workspace@example.invalid", Level.MEMBER, key.workspace)
+    invite("admin-level@example.invalid", Level.ADMIN, other)
+
+    response = _key_client(key).get("/accounts/organization/members/")
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    invites = {
+        row["email"]
+        for row in response.data["result"]["results"]
+        if row["type"] == "invite"
+    }
+    assert invites == {"own-workspace@example.invalid", "admin-level@example.invalid"}
+
+
+def test_team_list_for_a_bound_key_includes_only_active_organization_admins():
+    organization, key, _, _ = _level_setup(Level.OWNER)
+    active_admin = add_user(organization, level=Level.ADMIN)
+    deactivated_admin = add_user(
+        organization, level=Level.ADMIN, membership_active=False
+    )
+    assert not WorkspaceMembership.no_workspace_objects.filter(
+        user__in=(active_admin, deactivated_admin), workspace=key.workspace
+    ).exists()
+
+    response = _key_client(key).get("/accounts/team/users/")
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    emails = {row["email"] for row in response.data["result"]["results"]}
+    assert active_admin.email in emails
+    assert deactivated_admin.email not in emails
+
+
 def test_workspace_admin_key_reads_its_workspace_and_changes_nothing():
     organization = make_organization()
     owner = add_user(organization, level=Level.OWNER)
