@@ -438,7 +438,13 @@ def reading_required_names(
         names -= _names_the_run_supplies(runtime)
     except ValueError:
         return NoAnswer.UNREADABLE
-    return sorted(names - names_met_by_config(agent))
+    from simulate.credential_validation import is_reserved_environment_name
+
+    return sorted(
+        name
+        for name in (names - names_met_by_config(agent))
+        if not is_reserved_environment_name(name)
+    )
 
 
 def merge_required_names(

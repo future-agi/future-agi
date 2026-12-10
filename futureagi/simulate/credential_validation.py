@@ -1,6 +1,6 @@
 """Credential names and values shared by transport and stored-file decoding."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 RUNNER_RESERVED_ENVIRONMENT = {
     "DOCKER_HOST",
@@ -14,6 +14,26 @@ RUNNER_RESERVED_ENVIRONMENT = {
     "PATH",
     "PYTHONPATH",
 }
+
+PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
+
+
+def is_reserved_environment_name(name: object) -> bool:
+    """Whether ``name`` is owned by the runner/platform and must never be asked from users."""
+    if not isinstance(name, str) or not name:
+        return False
+    return name in RUNNER_RESERVED_ENVIRONMENT or name.startswith(
+        PLATFORM_MANAGED_ENVIRONMENT_PREFIXES
+    )
+
+
+def filter_user_environment_names(names: Iterable[object]) -> list[str]:
+    """Keep only non-empty string env names that are not runner-reserved or platform-managed."""
+    return [
+        name
+        for name in names
+        if isinstance(name, str) and name and not is_reserved_environment_name(name)
+    ]
 
 
 def check_variable_values(values: Mapping[str, object]) -> list[str]:

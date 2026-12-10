@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from simulate.credential_validation import filter_user_environment_names
 from simulate.models import AgentDefinition, AgentScan
 from simulate.serializers.requests.agent_connect import (
     AgentConnectRequestSerializer,
@@ -89,6 +90,7 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
     return [
         {
             **found,
+            "env_names": filter_user_environment_names(found.get("env_names") or ()),
             "connected_agent_id": (connected[0].id if connected is not None else None),
         }
         for found, connected in zip(agents, matches, strict=True)

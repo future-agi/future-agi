@@ -4,6 +4,7 @@ from typing import Any
 
 import structlog
 
+from simulate.credential_validation import filter_user_environment_names
 from simulate.serializers.agent_reading import AgentScanSerializer
 from simulate.services.agent_setup import AGENT_MAX_BYTES
 from simulate.services.hosted_harness_gateway import (
@@ -66,7 +67,15 @@ def collect_scan(sandbox) -> AgentScan:
             "agent_scan_invalid", path=AGENTS_FILE, errors=str(serializer.errors)[:2000]
         )
         raise ReadingResultInvalid("reading_file_invalid", AGENTS_FILE)
-    return AgentScan(failure=None, scan=serializer.validated_data)
+    data = dict(serializer.validated_data)
+    data["agents"] = [
+        {
+            **agent,
+            "env_names": filter_user_environment_names(agent.get("env_names") or ()),
+        }
+        for agent in data.get("agents") or ()
+    ]
+    return AgentScan(failure=None, scan=data)
 
 
 def collect_reading(sandbox) -> AgentReading:

@@ -6,6 +6,8 @@ from simulate.credential_validation import (
     RUNNER_RESERVED_ENVIRONMENT,
     check_credential_values,
     check_variable_values,
+    filter_user_environment_names,
+    is_reserved_environment_name,
 )
 
 
@@ -51,6 +53,33 @@ class CredentialValidationTests(unittest.TestCase):
         self.assertEqual(
             check_credential_values({"TOKEN": object(), "OTHER": None}),
             ["values must be strings: OTHER, TOKEN"],
+        )
+
+    def test_reserved_environment_helpers(self):
+        for name in (
+            "FI_API_KEY",
+            "FI_SECRET_KEY",
+            "FI_BASE_URL",
+            "HARNESS_PLATFORM_API_KEY",
+            "SIMULATOR_OPENAI_API_KEY",
+            "ALK_SCAN_MAX_SECONDS",
+            "PATH",
+        ):
+            self.assertTrue(is_reserved_environment_name(name))
+        for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DB_URL", "FI_PROJECT_NAME"):
+            self.assertFalse(is_reserved_environment_name(name))
+        self.assertEqual(
+            filter_user_environment_names(
+                [
+                    "OPENAI_API_KEY",
+                    "FI_API_KEY",
+                    "FI_SECRET_KEY",
+                    "SIMULATOR_TOKEN",
+                    "ALK_HARNESS",
+                    "DB_URL",
+                ]
+            ),
+            ["OPENAI_API_KEY", "DB_URL"],
         )
 
 
