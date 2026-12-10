@@ -1025,7 +1025,7 @@ export const AccountsOrganizationMembersRoleCreateResponse = zod.object({
 });
 
 /**
- * Get all organizations the user has access to.
+ * List organizations available to this session or key.
  */
 
 export const AccountsOrganizationsListResponse = zod.object({
@@ -19197,6 +19197,18 @@ export const ModelHubApiKeysListResponse = zod.object({
         .max(modelHubApiKeysListResponseResultsItemProviderMax),
       organization: zod.string().uuid().optional(),
       masked_actual_key: zod.object({}).passthrough().optional(),
+      auth_failed_at: zod
+        .string()
+        .datetime({ offset: true })
+        .optional()
+        .describe(
+          "When the provider last rejected this key; null once it is accepted or replaced.",
+        ),
+      auth_error_class: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The provider's error class for that rejection."),
     }),
   ),
 });
@@ -19223,6 +19235,18 @@ export const ModelHubApiKeysCreateResponse = zod.object({
       .max(modelHubApiKeysCreateResponseResultProviderMax),
     organization: zod.string().uuid().optional(),
     masked_actual_key: zod.object({}).passthrough().optional(),
+    auth_failed_at: zod
+      .string()
+      .datetime({ offset: true })
+      .optional()
+      .describe(
+        "When the provider last rejected this key; null once it is accepted or replaced.",
+      ),
+    auth_error_class: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The provider's error class for that rejection."),
   }),
 });
 
@@ -19242,6 +19266,18 @@ export const ModelHubApiKeysReadResponse = zod.object({
       .max(modelHubApiKeysReadResponseResultProviderMax),
     organization: zod.string().uuid().optional(),
     masked_actual_key: zod.object({}).passthrough().optional(),
+    auth_failed_at: zod
+      .string()
+      .datetime({ offset: true })
+      .optional()
+      .describe(
+        "When the provider last rejected this key; null once it is accepted or replaced.",
+      ),
+    auth_error_class: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The provider's error class for that rejection."),
   }),
 });
 
@@ -19266,6 +19302,18 @@ export const ModelHubApiKeysUpdateResponse = zod.object({
   provider: zod.string().min(1).max(modelHubApiKeysUpdateResponseProviderMax),
   organization: zod.string().uuid().optional(),
   masked_actual_key: zod.object({}).passthrough().optional(),
+  auth_failed_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "When the provider last rejected this key; null once it is accepted or replaced.",
+    ),
+  auth_error_class: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The provider's error class for that rejection."),
 });
 
 export const ModelHubApiKeysPartialUpdateParams = zod.object({
@@ -19295,6 +19343,18 @@ export const ModelHubApiKeysPartialUpdateResponse = zod.object({
     .max(modelHubApiKeysPartialUpdateResponseProviderMax),
   organization: zod.string().uuid().optional(),
   masked_actual_key: zod.object({}).passthrough().optional(),
+  auth_failed_at: zod
+    .string()
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "When the provider last rejected this key; null once it is accepted or replaced.",
+    ),
+  auth_error_class: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The provider's error class for that rejection."),
 });
 
 /**
@@ -22509,6 +22569,13 @@ export const ModelHubDevelopsProviderStatusListResponse = zod.object({
         logo_url: zod.string().optional(),
         type: zod.string().min(1),
         id: zod.string().uuid().optional(),
+        auth_failed_at: zod
+          .string()
+          .datetime({ offset: true })
+          .optional()
+          .describe(
+            "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
+          ),
       }),
     ),
   }),
@@ -65934,9 +66001,6 @@ export const SimulateApiAgentPromptOptimiserUpdateParams = zod.object({
 export const simulateApiAgentPromptOptimiserUpdateBodyModelMax = 255;
 
 export const SimulateApiAgentPromptOptimiserUpdateBody = zod.object({
-  agent_optimiser: zod.string().uuid(),
-  agent_optimiser_run: zod.string().uuid(),
-  test_execution: zod.string().uuid(),
   optimiser_type: zod.enum([
     "random_search",
     "gepa",
@@ -65950,8 +66014,6 @@ export const SimulateApiAgentPromptOptimiserUpdateBody = zod.object({
     .min(1)
     .max(simulateApiAgentPromptOptimiserUpdateBodyModelMax)
     .describe("LLM model used for the optimiser run"),
-  status: zod.enum(["pending", "running", "completed", "failed"]).optional(),
-  result: zod.object({}).passthrough().optional(),
   configuration: zod.object({}).passthrough().optional(),
 });
 
@@ -66046,9 +66108,6 @@ export const SimulateApiAgentPromptOptimiserPartialUpdateParams = zod.object({
 export const simulateApiAgentPromptOptimiserPartialUpdateBodyModelMax = 255;
 
 export const SimulateApiAgentPromptOptimiserPartialUpdateBody = zod.object({
-  agent_optimiser: zod.string().uuid(),
-  agent_optimiser_run: zod.string().uuid(),
-  test_execution: zod.string().uuid(),
   optimiser_type: zod.enum([
     "random_search",
     "gepa",
@@ -66062,8 +66121,6 @@ export const SimulateApiAgentPromptOptimiserPartialUpdateBody = zod.object({
     .min(1)
     .max(simulateApiAgentPromptOptimiserPartialUpdateBodyModelMax)
     .describe("LLM model used for the optimiser run"),
-  status: zod.enum(["pending", "running", "completed", "failed"]).optional(),
-  result: zod.object({}).passthrough().optional(),
   configuration: zod.object({}).passthrough().optional(),
 });
 

@@ -13,7 +13,9 @@ landed dev tip (merge_group_forks.py --save-gate). A fork could change a
 helper a migration imports, outside the key, and the control's fresh migrate
 runs that same code. A same-repo group that fails or leaves the queue still
 saved a dump its control checked, under its own migrate inputs: the trust of
-a same-repo pull request. E2E CI trusts its dev pushes only.
+a same-repo pull request. E2E CI trusts its dev pushes and its dev merge groups
+(where queue-forks proves every queued pull request comes from this repository
+before shard 3 saves).
 
 The job that saves a dump checks it first (a restore round trip, then a
 compare with a fresh migrate), so its success vouches for the dump even while
@@ -78,9 +80,16 @@ CANDIDATES = 10
 ANY_BRANCH_EVENTS = {WORKFLOW: frozenset({"push", "pull_request"})}
 # A merge group runs Backend CI through the queue entrypoint: the run reports
 # that file as its path, and the jobs API names each called job after the
-# entrypoint's calling job ("backend / <job>"). Only a group into dev.
+# entrypoint's calling job ("backend / <job>"). E2E CI runs on merge_group
+# directly, so its run path is E2E_WORKFLOW and its job names carry no prefix.
+# Only a group into dev, and only when the fork check from the landed dev tip
+# proved every queued pull request comes from this repository.
 QUEUE_WORKFLOW = ".github/workflows/backend-queue-ci.yml"
 QUEUE_JOB = "backend / "
+QUEUE_WORKFLOWS = {
+    WORKFLOW: (QUEUE_WORKFLOW, QUEUE_JOB),
+    E2E_WORKFLOW: (E2E_WORKFLOW, ""),
+}
 QUEUE_BRANCH = re.compile(r"gh-readonly-queue/dev/pr-[0-9]+-[0-9a-f]{40}")
 # Pages of 100 jobs read per run: a run of either workflow has well under 100.
 JOB_PAGES = 2
@@ -208,8 +217,8 @@ def _any_branch(workflow):
 
 
 def _queued(run, workflow):
-    """A merge group of the workflow's queue: its path is the entrypoint's."""
-    return workflow == WORKFLOW and run.get("event") == "merge_group"
+    """A merge group of a workflow that trusts dev queue runs."""
+    return workflow in QUEUE_WORKFLOWS and run.get("event") == "merge_group"
 
 
 def _queue_branch(run):
@@ -218,9 +227,11 @@ def _queue_branch(run):
 
 
 def _run_producer(run, workflow, producer):
-    """The dump job's name in this run: prefixed in a queue run, and only there."""
+    """The dump job's name in this run: prefixed when its queue wrapper prefixes it."""
     if producer is not None and _queued(run, workflow):
-        return re.compile(re.escape(QUEUE_JOB) + producer.pattern)
+        prefix = QUEUE_WORKFLOWS[workflow][1]
+        if prefix:
+            return re.compile(re.escape(prefix) + producer.pattern)
     return producer
 
 
@@ -234,13 +245,15 @@ def _trusted_event(run, workflow):
 
 def _path(run, workflow):
     """The workflow file a trusted run of this event reports as its path."""
-    return QUEUE_WORKFLOW if _queued(run, workflow) else workflow
+    return QUEUE_WORKFLOWS[workflow][0] if _queued(run, workflow) else workflow
 
 
 def _who(workflow):
     """The trusted runs, as the miss report names them."""
     if _any_branch(workflow):
         return "push, pull request or dev merge group"
+    if workflow in QUEUE_WORKFLOWS:
+        return "dev push or dev merge group"
     return "dev push"
 
 
@@ -276,8 +289,13 @@ def listed(artifact, workflow=WORKFLOW):
     repository ids are the fork check: a fork can name its branch anything.
     """
     run = artifact.get("workflow_run") or {}
+    branch_ok = (
+        _any_branch(workflow)
+        or run.get("head_branch") == "dev"
+        or (workflow in QUEUE_WORKFLOWS and _queue_branch(run))
+    )
     return (
-        (_any_branch(workflow) or run.get("head_branch") == "dev")
+        branch_ok
         and run.get("repository_id") is not None
         and run.get("head_repository_id") == run.get("repository_id")
     )
@@ -300,7 +318,11 @@ def rejected(
             reasons.append("not a push, pull request or merge group")
     else:
         if run.get("event") != "push":
-            reasons.append("not a push")
+            reasons.append(
+                "not a push or merge group"
+                if workflow in QUEUE_WORKFLOWS
+                else "not a push"
+            )
         if run.get("head_branch") != "dev":
             reasons.append("not dev")
     if run.get("path") != _path(run, workflow):
@@ -327,8 +349,15 @@ def dropped(artifact, name, workflow=WORKFLOW):
         reasons.append("other name")
     if artifact.get("expired"):
         reasons.append("expired")
-    if not _any_branch(workflow) and origin.get("head_branch") != "dev":
-        reasons.append("not dev")
+    branch_ok = (
+        _any_branch(workflow)
+        or origin.get("head_branch") == "dev"
+        or (workflow in QUEUE_WORKFLOWS and _queue_branch(origin))
+    )
+    if not branch_ok:
+        reasons.append(
+            "not dev or dev merge group" if workflow in QUEUE_WORKFLOWS else "not dev"
+        )
     if origin.get("repository_id") is None or origin.get(
         "head_repository_id"
     ) != origin.get("repository_id"):

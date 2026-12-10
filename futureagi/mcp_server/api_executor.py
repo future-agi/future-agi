@@ -280,10 +280,9 @@ class DjangoAPIExecutor:
 
         request_kwargs: dict[str, Any] = {
             "HTTP_X_ORGANIZATION_ID": str(context.organization.id),
-            "HTTP_X_WORKSPACE_ID": (
-                str(context.workspace.id) if context.workspace is not None else ""
-            ),
         }
+        if context.workspace is not None:
+            request_kwargs["HTTP_X_WORKSPACE_ID"] = str(context.workspace.id)
         for name, header in parameter_map.get("headers", {}).items():
             if arguments.get(name) is not None:
                 request_kwargs["HTTP_" + header.upper().replace("-", "_")] = str(
@@ -353,6 +352,9 @@ class DjangoAPIExecutor:
             if (
                 method in {"GET", "HEAD", "OPTIONS"}
                 and not tool.annotations["readOnlyHint"]
+                # This view checks write access itself, only where it would
+                # create the first draft, so viewers can open saved templates.
+                and tool.name != "get_prompt_template"
                 and request.workspace
                 and not authentication._can_write_to_workspace(
                     context.user, request.workspace
@@ -385,7 +387,17 @@ class DjangoAPIExecutor:
         try:
             return bounded_response(result)
         except ResponseTooLargeError as exc:
-            if not tool.annotations["readOnlyHint"] and not read_detail:
+            # Opening a prompt template writes only when this call created its
+            # first draft; opening any existing version is a read.
+            opened_without_insert = (
+                tool.name == "get_prompt_template"
+                and getattr(response, "created_first_draft", False) is not True
+            )
+            if (
+                not tool.annotations["readOnlyHint"]
+                and not read_detail
+                and not opened_without_insert
+            ):
                 return _oversized_write_receipt(tool, result, response.status_code)
             raise APIExecutionError(str(exc), status_code=413) from exc
 
@@ -433,14 +445,7 @@ class DjangoAPIExecutor:
 
     @staticmethod
     def _require_authenticated_tenant(request, context: MCPRequestContext) -> None:
-        """Refuse to execute anywhere other than the authenticated tenant.
-
-        ``APIKeyAuthentication._set_workspace_context`` is written for browser
-        sessions: when the requested organization or workspace is unavailable
-        it quietly falls back to whatever the user can still reach. For an MCP
-        credential that fallback would run the tool in a different tenant than
-        the one the caller was granted, so treat any drift as a denial.
-        """
+        """Require the resolved context to match the one granted to this tool."""
         organization = getattr(request, "organization", None)
         if organization is None or organization.id != context.organization.id:
             raise PermissionDenied("Access denied to this organization")

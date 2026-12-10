@@ -69196,13 +69196,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     AgentPromptOptimiserRun: {
-      required: [
-        "agent_optimiser",
-        "agent_optimiser_run",
-        "test_execution",
-        "optimiser_type",
-        "model",
-      ],
+      required: ["optimiser_type", "model"],
       type: "object",
       properties: {
         id: {
@@ -69215,16 +69209,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent optimiser",
           type: "string",
           format: "uuid",
+          readOnly: true,
         },
         agent_optimiser_run: {
           title: "Agent optimiser run",
           type: "string",
           format: "uuid",
+          readOnly: true,
         },
         test_execution: {
           title: "Test execution",
           type: "string",
           format: "uuid",
+          readOnly: true,
         },
         optimiser_type: {
           title: "Optimiser type",
@@ -69249,10 +69246,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           enum: ["pending", "running", "completed", "failed"],
+          readOnly: true,
         },
         result: {
           title: "Result",
           type: "object",
+          readOnly: true,
           "x-nullable": true,
         },
         configuration: {
@@ -73035,6 +73034,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         masked_actual_key: {
           title: "Masked actual key",
           type: "object",
+          "x-nullable": true,
+        },
+        auth_failed_at: {
+          title: "Auth failed at",
+          description:
+            "When the provider last rejected this key; null once it is accepted or replaced.",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        auth_error_class: {
+          title: "Auth error class",
+          description: "The provider's error class for that rejection.",
+          type: "string",
+          minLength: 1,
           "x-nullable": true,
         },
       },
@@ -188934,6 +188948,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
+        },
+        auth_failed_at: {
+          title: "Auth failed at",
+          description:
+            "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
+          type: "string",
+          format: "date-time",
           "x-nullable": true,
         },
       },
