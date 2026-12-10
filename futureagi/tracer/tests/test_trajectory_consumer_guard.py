@@ -759,8 +759,7 @@ def test_imagine_fetch_trace_data_full_or_failed_not_retried(
         def select_related(self, *_a):
             return self
 
-        def get(self, *_a, **_kw):
-            # The tool scopes the lookup with a positional Q (project_scope_q).
+        def get(self, **_kw):
             return trace
 
     monkeypatch.setattr(Trace, "objects", _Traces())
@@ -887,7 +886,8 @@ def test_explore_trace_legacy_summarizes_full_content_or_refuses(
         def select_related(self, *_a):
             return self
 
-        def get(self, **_kw):
+        def get(self, *_a, **_kw):
+            # The tool scopes the lookup with a positional Q (project_scope_q).
             return SimpleNamespace(id=TRACE_ID, project_id=PROJECT_ID)
 
     monkeypatch.setattr(Trace, "objects", _Traces())
