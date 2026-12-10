@@ -10475,7 +10475,9 @@
             "type": "string",
             "enum": [
               "voice",
-              "chat"
+              "chat",
+              "browser",
+              "computer"
             ]
           }
         },
@@ -10570,6 +10572,9 @@
           "security": {
             "$ref": "#/definitions/HarnessSecurity"
           },
+          "browser": {
+            "$ref": "#/definitions/HarnessBrowser"
+          },
           "retry": {
             "$ref": "#/definitions/HarnessRetry"
           },
@@ -10631,7 +10636,8 @@
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -10714,6 +10720,23 @@
                 "type": "integer",
                 "default": 1073741824,
                 "minimum": 0
+              }
+            }
+          },
+          "HarnessBrowser": {
+            "required": [
+              "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+              "allowed_sites": {
+                "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "maxItems": 100
               }
             }
           },
@@ -10917,6 +10940,7 @@
                 "enum": [
                   "github",
                   "archive",
+                  "bundle",
                   "remote",
                   "provider"
                 ]
@@ -10995,6 +11019,18 @@
                 "anyOf": [
                   {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bundle_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid"
                   },
@@ -11141,6 +11177,7 @@
             "seed",
             "runtime",
             "security",
+            "browser",
             "retry",
             "artifacts",
             "platform_run_id",
@@ -11215,6 +11252,9 @@
           "security": {
             "$ref": "#/definitions/HarnessSecurity"
           },
+          "browser": {
+            "$ref": "#/definitions/HarnessBrowser"
+          },
           "retry": {
             "$ref": "#/definitions/HarnessRetry"
           },
@@ -11283,7 +11323,8 @@
                   "phone",
                   "auto",
                   "hosted_agent",
-                  "mcp_client"
+                  "mcp_client",
+                  "cua_endpoint"
                 ]
               },
               "mode": {
@@ -11366,6 +11407,23 @@
                 "type": "integer",
                 "default": 1073741824,
                 "minimum": 0
+              }
+            }
+          },
+          "HarnessBrowser": {
+            "required": [
+              "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+              "allowed_sites": {
+                "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253
+                },
+                "maxItems": 100
               }
             }
           },
@@ -11569,6 +11627,7 @@
                 "enum": [
                   "github",
                   "archive",
+                  "bundle",
                   "remote",
                   "provider"
                 ]
@@ -11647,6 +11706,18 @@
                 "anyOf": [
                   {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bundle_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid"
                   },
@@ -11793,6 +11864,7 @@
             "seed",
             "runtime",
             "security",
+            "browser",
             "retry",
             "artifacts",
             "platform_run_id",

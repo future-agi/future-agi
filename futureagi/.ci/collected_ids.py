@@ -15,6 +15,7 @@ differ.
 import faulthandler
 import fcntl
 import hashlib
+import importlib.util
 import inspect
 import json
 import os
@@ -22,6 +23,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
@@ -30,6 +32,22 @@ from _pytest.mark.expression import Expression
 from _pytest.mark.structures import normalize_mark_list
 from _pytest.skipping import evaluate_skip_marks, evaluate_xfail_marks
 from pytest import SubtestReport
+
+
+def _load_ci_sibling(name):
+    if name in sys.modules:
+        return sys.modules[name]
+    path = Path(__file__).with_name(f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+suite_paths = _load_ci_sibling("suite_paths")
+shard_plan = _load_ci_sibling("shard_plan")
 
 # A few generated parameter ids are hundreds of kilobytes long. The digest
 # covers the whole id; the text is for the person who reads a difference.
@@ -70,8 +88,16 @@ def pytest_addoption(parser):
     # Receipt destinations belong to this invocation, not to child pytest
     # processes started by a test (including this plugin's own self-tests).
     parser.addoption("--ci-collected-ids", metavar="PATH")
+    parser.addoption("--ci-collected-shared-ids", metavar="PATH")
     parser.addoption("--ci-eligible-ids", metavar="PATH")
     parser.addoption("--ci-terminal-ids", metavar="PATH")
+    # Suite path pruning (metrics/agentic_eval/main) and hybrid file shard plan.
+    parser.addoption(
+        "--ci-suite", choices=suite_paths.SUITES, default=None, metavar="SUITE"
+    )
+    parser.addoption("--ci-shard-plan", metavar="PATH")
+    parser.addoption("--ci-shard-group", type=int, default=None, metavar="N")
+    parser.addoption("--ci-shard-plan-digest", metavar="PATH")
     # Full ids of the tests that failed, for the shard's one retry.
     parser.addoption("--ci-failed-ids", metavar="PATH")
     # The overlay hashes complete IDs from private local receipts. The shared
@@ -100,9 +126,296 @@ def pytest_load_initial_conftests(early_config, parser, args):
     return (yield)
 
 
+def _has_explicit_test_targets(config):
+    """Whether the CLI named explicit files, directories, or @file targets."""
+    args_source = getattr(config, "args_source", None)
+    if args_source is not None and args_source != pytest.Config.ArgsSource.ARGS:
+        return False
+    raw_args = getattr(config, "args", None) or []
+    rootpath = getattr(config, "rootpath", None)
+    resolved_root = Path(rootpath).resolve() if rootpath is not None else None
+    for arg in raw_args:
+        text = str(arg).strip()
+        if text in ("", "."):
+            continue
+        if resolved_root is not None and "::" not in text and not text.startswith("@"):
+            try:
+                if (resolved_root / text).resolve() == resolved_root:
+                    continue
+            except OSError:
+                pass
+        return True
+    return False
+
+
+def _resolve_suite(config):
+    """Resolve the active Backend CI suite for path pruning, or None."""
+    explicit = config.getoption("--ci-suite")
+    if explicit is not None:
+        return explicit
+    if _has_explicit_test_targets(config):
+        return None
+    # Auto-infer from -m only in the real backend root (which owns the suite
+    # conftests), so pinned GCE shards automatically get suite-path pruning
+    # without affecting synthetic unit-test directories.
+    if not (Path(config.rootpath) / "tracer/tests/conftest.py").is_file():
+        return None
+    return suite_paths.infer_suite_from_markexpr(
+        getattr(config.option, "markexpr", None)
+    )
+
+
+def _load_shard_plan_state(config, suite):
+    """Load, verify against disk, and resolve this shard's file-level plan."""
+    plan_path = config.getoption("--ci-shard-plan")
+    if not plan_path:
+        return None
+    if suite is None:
+        raise pytest.UsageError("--ci-shard-plan requires a known CI suite")
+    path = Path(plan_path)
+    if not path.is_file():
+        raise pytest.UsageError(f"--ci-shard-plan file not found: {plan_path}")
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        shared, shards_by_group, planned = shard_plan.verify_plan_covers_disk(
+            raw, Path(config.rootpath)
+        )
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        raise pytest.UsageError(f"invalid --ci-shard-plan {plan_path}: {exc}") from exc
+    if raw["suite"] != suite:
+        raise pytest.UsageError(
+            f"--ci-shard-plan is for suite {raw['suite']!r}, not {suite!r}"
+        )
+    splits = raw["splits"]
+    opt_splits = getattr(config.option, "splits", None)
+    opt_group = getattr(config.option, "group", None)
+    explicit_group = config.getoption("--ci-shard-group")
+    if opt_splits is not None and opt_splits != splits:
+        raise pytest.UsageError(
+            f"--splits={opt_splits} disagrees with --ci-shard-plan splits={splits}"
+        )
+    if (
+        opt_group is not None
+        and explicit_group is not None
+        and opt_group != explicit_group
+    ):
+        raise pytest.UsageError(
+            f"--group={opt_group} disagrees with --ci-shard-group={explicit_group}"
+        )
+    group = explicit_group if explicit_group is not None else opt_group
+    if group is None or not 1 <= group <= splits:
+        raise pytest.UsageError(
+            f"--ci-shard-plan requires --group or --ci-shard-group in 1..{splits}"
+        )
+    owned = shards_by_group[group]
+    my_files = owned | shared
+    return {
+        "suite": suite,
+        "splits": splits,
+        "group": group,
+        "shared": shared,
+        "owned": owned,
+        "my_files": my_files,
+        "planned": planned,
+        "kept_dirs": shard_plan.ancestor_dirs(my_files),
+        "digest": shard_plan.plan_digest(raw),
+    }
+
+
+class SuitePathFilter:
+    """Prunes collection to one CI suite (and optionally one hybrid shard plan).
+
+    Enforces fail-closed invariants:
+    - Any test collected for ``main`` outside ``suite_paths.py`` carrying a
+      ``metrics`` or ``agentic_eval`` marker stops the session immediately.
+    - When a shard plan is active, every test file on disk is verified against
+      the plan before collection, ``owned`` items run in full on their assigned
+      shard, and ``shared`` items split deterministically via least-duration.
+    """
+
+    def __init__(self, config, suite, plan_state=None):
+        self.config = config
+        self.root = Path(config.rootpath)
+        self.suite = suite
+        self.plan = plan_state
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_ignore_collect(self, collection_path, config):
+        # trylast: run AFTER pytest's built-in norecursedirs/--ignore/
+        # collect_ignore_glob and conftest.py's ee/cloud hook, so already-
+        # ignored files (such as _ch25_ignore.txt entries) never trip the
+        # unplanned-file fail-closed guard below.
+        rel = suite_paths.normalize_relpath(collection_path, self.root)
+        if rel is None:
+            return None
+        is_dir = collection_path.is_dir()
+        if suite_paths.should_ignore_for_suite(rel, is_dir=is_dir, suite=self.suite):
+            return True
+        if self.plan is None:
+            return None
+        if is_dir:
+            return rel not in self.plan["kept_dirs"]
+        name = collection_path.name
+        if not (name.startswith("test_") and name.endswith(".py")):
+            return None
+        if rel in self.plan["my_files"]:
+            return None
+        if rel in self.plan["planned"]:
+            return True
+        pytest.exit(
+            f"unplanned {self.suite} test file outside shard plan: {rel}",
+            returncode=1,
+        )
+
+    def _rel_of(self, item):
+        rel = suite_paths.normalize_relpath(item.path, self.root)
+        return rel if rel is not None else item.nodeid.split("::", 1)[0]
+
+    def pytest_collection_modifyitems(self, config, items):
+        # Runs in normal priority: AFTER conftest marker hooks (LIFO) and
+        # BEFORE built-in -m deselection. Fail closed if a test outside
+        # suite_paths.py carries a suite marker (otherwise neither suite would
+        # execute it).
+        for item in items:
+            has_metrics = item.get_closest_marker("metrics") is not None
+            has_ae = item.get_closest_marker("agentic_eval") is not None
+            if self.suite == "main" and (has_metrics or has_ae):
+                pytest.exit(
+                    f"test outside suite_paths.py carries suite marker: {item.nodeid}",
+                    returncode=1,
+                )
+            if self.suite == "metrics" and not has_metrics:
+                pytest.exit(
+                    f"metrics suite item missing metrics marker: {item.nodeid}",
+                    returncode=1,
+                )
+            if self.suite == "agentic_eval" and not has_ae:
+                pytest.exit(
+                    f"agentic_eval suite item missing agentic_eval marker: {item.nodeid}",
+                    returncode=1,
+                )
+        if self.plan is not None:
+            shared_path = config.getoption("--ci-collected-shared-ids")
+            worker = getattr(config, "workerinput", {}).get("workerid", "gw0")
+            if shared_path and worker == "gw0":
+                shared_files = self.plan["shared"]
+                record(
+                    (
+                        item.nodeid
+                        for item in items
+                        if self._rel_of(item) in shared_files
+                    ),
+                    shared_path,
+                    full_nodeids=config.getoption("--ci-full-nodeids"),
+                )
+
+
+class _ShardPlanSplitter:
+    """Applies hybrid owned + least-duration shared splitting after ``-m``."""
+
+    def __init__(self, root, plan_state):
+        self.root = root
+        self.plan = plan_state
+
+    def _rel_of(self, item):
+        rel = suite_paths.normalize_relpath(item.path, self.root)
+        return rel if rel is not None else item.nodeid.split("::", 1)[0]
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        if config.option.collectonly:
+            return
+        owned_files = self.plan["owned"]
+        shared_files = self.plan["shared"]
+        owned_items = []
+        shared_items = []
+        for item in items:
+            rel = self._rel_of(item)
+            if rel in owned_files:
+                owned_items.append(item)
+            elif rel in shared_files:
+                shared_items.append(item)
+            else:
+                pytest.exit(
+                    f"collected item outside shard plan: {item.nodeid}",
+                    returncode=1,
+                )
+        durations_path = getattr(config.option, "durations_path", None)
+        durations = (
+            shard_plan.load_durations(Path(durations_path)) if durations_path else {}
+        )
+        selected_shared, deselected_shared = shard_plan.least_duration_split(
+            shared_items,
+            self.plan["splits"],
+            self.plan["group"],
+            durations,
+            lambda item: item.nodeid,
+        )
+        keep_ids = {id(item) for item in owned_items} | {
+            id(item) for item in selected_shared
+        }
+        items[:] = [item for item in items if id(item) in keep_ids]
+        if deselected_shared:
+            config.hook.pytest_deselected(items=deselected_shared)
+
+
+@pytest.hookimpl(trylast=True)
+class _ModuleImportWorkspaceGuard:
+    """Execute lazy Python module imports with an empty workspace context.
+
+    ``tfc.settings.test`` omits ``WorkspaceContextMiddleware`` while ``conftest``
+    ``user``/``workspace`` fixtures bind a workspace ContextVar. Under hybrid
+    sharding, view modules are not imported during collection; the first plain
+    ``APIClient`` request or function-local ``from <app>.views... import ...``
+    would otherwise evaluate class-level ``queryset = Model.objects.all()``
+    while a test workspace is active, baking a dead workspace filter into the
+    ViewSet class for the rest of the worker process.
+    """
+
+    def __init__(self):
+        from importlib.machinery import SourceFileLoader
+
+        self._loader_cls = SourceFileLoader
+        self._original = SourceFileLoader.exec_module
+
+        def _clean_exec_module(loader_self, module):
+            ws_mod = sys.modules.get("tfc.middleware.workspace_context")
+            restore = getattr(ws_mod, "restored_workspace_context", None)
+            if restore is None:
+                return self._original(loader_self, module)
+            with restore(workspace=None, organization=None, user=None):
+                return self._original(loader_self, module)
+
+        SourceFileLoader.exec_module = _clean_exec_module
+
+    def pytest_unconfigure(self, config):
+        self._loader_cls.exec_module = self._original
+
+
 def pytest_configure(config):
+    config.pluginmanager.register(
+        _ModuleImportWorkspaceGuard(), "ci-module-import-workspace-guard"
+    )
     # workerinput, not PYTEST_XDIST_WORKER: a pytest a test starts inherits the
     # variable, and must not wait for the lock its parent holds.
+    suite = _resolve_suite(config)
+    plan_state = _load_shard_plan_state(config, suite)
+    if suite is not None:
+        config.pluginmanager.register(
+            SuitePathFilter(config, suite, plan_state), "ci-suite-path-filter"
+        )
+    if plan_state is not None:
+        # Replace pytest-split's item splitter only; keep pytestsplitcacheplugin
+        # (--store-durations) active so dev pushes keep measuring durations.
+        if split_plugin := config.pluginmanager.get_plugin("pytestsplitplugin"):
+            config.pluginmanager.unregister(split_plugin)
+        config.pluginmanager.register(
+            _ShardPlanSplitter(Path(config.rootpath), plan_state),
+            "ci-shard-plan-splitter",
+        )
+        digest_path = config.getoption("--ci-shard-plan-digest")
+        if digest_path and not hasattr(config, "workerinput"):
+            Path(digest_path).write_text(plan_state["digest"] + "\n", encoding="utf-8")
     if workerinput := getattr(config, "workerinput", None):
         config.pluginmanager.register(
             ExclusiveTests(xdist_lock_path(workerinput["testrunuid"])),
@@ -121,7 +434,14 @@ def pytest_configure(config):
             "ci-hang-watchdog",
         )
     if path := config.getoption("--ci-eligible-ids"):
-        config.pluginmanager.register(EligibleInventory(path, config.option.markexpr))
+        config.pluginmanager.register(
+            EligibleInventory(
+                path,
+                config.option.markexpr,
+                root=Path(config.rootpath),
+                plan_state=plan_state,
+            )
+        )
     if path := config.getoption("--ci-terminal-ids"):
         config.pluginmanager.register(
             TerminalRecorder(path, full_nodeids=config.getoption("--ci-full-nodeids"))
@@ -178,9 +498,11 @@ LIVE_EXAMPLES = {
 
 
 class EligibleInventory:
-    def __init__(self, path, markexpr):
+    def __init__(self, path, markexpr, *, root=None, plan_state=None):
         self.path = path
         self.expression = Expression.compile(markexpr) if markexpr else None
+        self.root = root
+        self.plan = plan_state
 
     @pytest.hookimpl(wrapper=True)
     def pytest_make_collect_report(self, collector):
@@ -234,13 +556,24 @@ class EligibleInventory:
         # collection_finish also runs after an interrupted partial collection.
         if exitstatus != pytest.ExitCode.OK:
             return
+        items = session.items
+        if self.plan is not None and self.plan["group"] > 1:
+            # Under a hybrid shard plan, shard 1 records owned[1] + all shared
+            # items; shards 2..N record only their disjoint owned[group] items.
+            owned = self.plan["owned"]
+            root = self.root or Path(session.config.rootpath)
+            items = [
+                item
+                for item in items
+                if (suite_paths.normalize_relpath(item.path, root) or "") in owned
+            ]
         eligible = [
             [
                 node_key(item.nodeid),
                 item.nodeid[:SHOWN_ID_LENGTH],
                 expected_outcome(item),
             ]
-            for item in session.items
+            for item in items
         ]
         with open(self.path, "w", encoding="utf-8") as out:
             json.dump(eligible, out)

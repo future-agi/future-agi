@@ -12,25 +12,39 @@ import json
 import math
 import re
 import uuid
-from collections.abc import Iterable
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any
+from typing import Any, TypedDict
 
 from django.db import connections, router
 from django.db.models import TextField
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
 
+from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.models import CallExecution, HarnessSuiteMember, TestExecution
-from simulate.models.hosted_harness import HostedHarnessJob
+from simulate.models.hosted_harness import (
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+)
 from simulate.models.scenarios import Scenarios
 from simulate.services.harness_scenarios import (
     AuthoredPick,
     authored_candidates,
     member_key,
 )
-from simulate.services.run_reliability_v3 import trial_number
+from simulate.services.run_reliability_v3 import (
+    ScenarioCounts,
+    TrialPass,
+    run_ended,
+    scenario_counts,
+    scenario_result,
+    trial_number,
+    trial_pass_from,
+)
 from simulate.services.run_results_v3 import _row_dimensions
 from simulate.services.run_results_v3_expressions import (
     NUMERIC_JSON_PATTERN,
@@ -56,6 +70,7 @@ from simulate.services.run_results_v3_scoring import (
     LiveEvals,
     judged_by_required_evals,
     live_eval_specs,
+    live_eval_specs_by_run_test,
     score_tokens,
 )
 from simulate.services.scoring_status import SCORING_ROW_FIELDS, scoring_sql
@@ -729,6 +744,9 @@ SELECT ce.id, ce.status, ce.duration_seconds,
     AND NOT t.deleted AND t.job_id = ANY(%s::uuid[])),
   NULLIF(ce.call_metadata ->> 'harness_scenario_key', ''),
   NULLIF(ce.call_metadata ->> 'use_case', ''),
+  NULLIF(ce.call_metadata #>> '{{surface_task,category}}', ''),
+  NULLIF(s.metadata #>> '{{surface_task,category}}', ''),
+  (ce.call_metadata ? 'alk_visual_artifacts'),
   NULLIF(ce.call_metadata ->> 'goal', ''),
   NULLIF(ce.call_metadata #>> '{{row_data,use_case}}', ''),
   NULLIF(ce.call_metadata #>> '{{row_data,goal}}', ''),
@@ -791,9 +809,15 @@ def _member_values(content: Any) -> dict[str, Any]:
     coverage = (
         content.get("coverage") if isinstance(content.get("coverage"), dict) else {}
     )
+    surface_task = (
+        content.get("surface_task")
+        if isinstance(content.get("surface_task"), dict)
+        else {}
+    )
     sub_goals = content.get("sub_goals")
     return {
         "use_case": _text_or_none(content.get("use_case")),
+        "surface_category": _text_or_none(surface_task.get("category")),
         "name": _text_or_none(content.get("name")),
         "instruction": _text_or_none(content.get("instruction")),
         "persona_name": _text_or_none(persona.get("name")),
@@ -1101,12 +1125,37 @@ def scan_call_values(
             row["result_scenario_name"] = values["name"] or ""
             row["result_situation"] = values["instruction"] or ""
         # Twin: ``result_goal``'s Coalesce in run_results_v3_queries; change both.
+        meta_use_case, meta_call_cat, meta_scen_cat, has_visual, *meta_tail = (
+            metadata_goals
+        )
+        visual_name = (
+            next(
+                (
+                    v
+                    for v in (
+                        None if values is None else _not_empty(values["name"]),
+                        _not_empty(fallbacks[2]),
+                    )
+                    if v is not None
+                ),
+                None,
+            )
+            if has_visual
+            else None
+        )
         row["result_goal"] = next(
             (
                 value
                 for value in (
                     None if values is None else _not_empty(values["use_case"]),
-                    *metadata_goals,
+                    None
+                    if values is None
+                    else _not_empty(values.get("surface_category")),
+                    meta_use_case,
+                    meta_call_cat,
+                    meta_scen_cat,
+                    visual_name,
+                    *meta_tail,
                 )
                 if value is not None
             ),
@@ -1129,3 +1178,239 @@ def scan_call_values(
             None,
         )
     return rows
+
+
+_HARNESS_ERROR_SQL = ", ".join(f"'{value}'" for value in HARNESS_ERROR)
+_NOT_COMPARABLE_STATES = frozenset({"differs", "unknown"})
+_VERDICTS_SCAN_SQL = """
+SELECT ce.test_execution_id, ce.id, ce.status, ce.row_id, ce.scenario_id,
+  NULLIF(ce.call_metadata ->> 'harness_scenario_key', ''),
+  NULLIF(ce.call_metadata #>> '{{hosted_harness_receipt,scenario_key}}', ''),
+  CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
+    THEN ce.call_metadata ->> 'harness_outcome_status' END,
+  ce.call_metadata #>> '{{hosted_harness_receipt,failure,domain}}',
+  ce.call_metadata #>> '{{{trial_state_key},start,state}}',
+  CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
+    AND (ce.call_metadata ->> 'harness_outcome_status') IN ({harness_error_sql})
+    AND COALESCE(ce.call_metadata #>> '{{hosted_harness_receipt,failure,domain}}', '') <> 'agent'
+    THEN (
+      EXISTS (
+        SELECT 1 FROM {scenario_reg_table} r
+        INNER JOIN {harness_job_table} j ON j.id = r.job_id
+        WHERE r.call_execution_id = ce.id AND NOT r.deleted
+          AND j.test_execution_id = ce.test_execution_id AND NOT j.deleted
+      ) OR EXISTS (
+        SELECT 1 FROM {harness_exec_table} t
+        INNER JOIN {harness_job_table} j ON j.id = t.job_id
+        WHERE t.call_execution_id = ce.id AND NOT t.deleted
+          AND j.test_execution_id = ce.test_execution_id AND NOT j.deleted
+      )
+    )
+    ELSE FALSE END,
+  CASE WHEN ce.status <> 'completed' THEN NULL
+  WHEN jsonb_typeof(ce.eval_outputs) = 'object' THEN chr(29) || COALESCE((
+    SELECT string_agg(
+      to_json(e.key)::text || chr(31) || '['
+      || COALESCE((e.value -> 'status')::text, 'null') || ','
+      || COALESCE((e.value -> 'output')::text, 'null') || ','
+      || COALESCE((e.value -> 'output_type')::text, 'null') || ','
+      || COALESCE((e.value -> 'source')::text, 'null') || ']',
+      chr(30))
+    FROM jsonb_each(ce.eval_outputs) e
+    -- A worker's own check is shown beside the task's verdict, never part of the call's outcome.
+    WHERE left(COALESCE(e.value ->> 'subject', ''), {worker_prefix_length}) <> '{worker_prefix}'), '')
+  ELSE ce.eval_outputs::text END
+FROM (
+  SELECT id, test_execution_id, status, row_id, scenario_id,
+    -- Decompress each large JSON column once per row, not once per reference.
+    jsonb_path_query_first(call_metadata, '$') AS call_metadata,
+    CASE WHEN status = 'completed'
+      THEN jsonb_path_query_first(eval_outputs, '$') END AS eval_outputs
+  FROM {calls_table}
+  WHERE test_execution_id = ANY(%s::uuid[]) AND NOT deleted{exclude_filter}
+  -- Keeps the planner from inlining this subquery and undoing the single read.
+  OFFSET 0
+) ce
+"""
+_EXCLUDE_CALLS_FILTER = " AND NOT (id = ANY(%s::uuid[]))"
+
+
+class RunVerdictRollup(TypedDict):
+    """All verdict-based counts for one run, computed in a single scan over its calls."""
+
+    trial_pass: TrialPass
+    scenario_outcomes: dict[str, list[str]]
+    scenario_counts: ScenarioCounts
+    graded_passed: int
+    graded_measured: int
+    graded_pass_rate: float | None
+
+
+def scan_run_verdicts(
+    executions: Sequence[Any],
+    specs: Mapping[Any, LiveEvals] | None = None,
+    *,
+    exclude_call_ids: Collection[Any] | None = None,
+) -> dict[Any, RunVerdictRollup]:
+    """Compute trial reliability, scenario outcomes/counts and graded pass rate for a batch of
+    runs in one fixed-size SQL scan, applying the exact ``_Judge`` / ``_outcome`` rules.
+
+    Replaces the multi-run ``CASE WHEN test_execution_id IN (...)`` ORM trees that otherwise
+    repeat every run test's configured eval expressions into ~1 MB SQL statements per list call.
+    """
+    if not executions:
+        return {}
+    if specs is None:
+        specs = live_eval_specs_by_run_test({one.run_test_id for one in executions})
+
+    judges: dict[Any, tuple[_Judge, bool]] = {}
+    exec_by_uuid: dict[uuid.UUID, Any] = {}
+    for execution in executions:
+        exec_uuid = (
+            execution.id
+            if isinstance(execution.id, uuid.UUID)
+            else uuid.UUID(str(execution.id))
+        )
+        exec_by_uuid[exec_uuid] = execution
+        test_id = execution.run_test_id
+        if test_id not in judges:
+            live_evals = specs.get(test_id) or LiveEvals()
+            live_evals.warn_invalid_thresholds()
+            required = live_evals.required_ids()
+            judges[test_id] = (
+                _Judge(
+                    {eval_id: live.spec for eval_id, live in live_evals.items()},
+                    [],
+                    required,
+                ),
+                judged_by_required_evals(required),
+            )
+
+    comparable_outcomes: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
+    excluded_not_comparable: dict[uuid.UUID, int] = defaultdict(int)
+    by_scenario: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    all_outcomes: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
+    env_errors: dict[uuid.UUID, int] = defaultdict(int)
+
+    run_id_strs = [str(one) for one in exec_by_uuid]
+    params: list[Any] = [run_id_strs]
+    exclude_filter = ""
+    if exclude_call_ids:
+        exclude_filter = _EXCLUDE_CALLS_FILTER
+        params.append([str(uuid.UUID(str(cid))) for cid in exclude_call_ids])
+
+    keys: dict[str, str] = {}
+    with connections[router.db_for_read(CallExecution)].cursor() as cursor:
+        cursor.execute(
+            _VERDICTS_SCAN_SQL.format(
+                trial_state_key=TRIAL_STATE_KEY,
+                harness_error_sql=_HARNESS_ERROR_SQL,
+                scenario_reg_table=HostedHarnessScenario._meta.db_table,
+                harness_exec_table=HostedHarnessExecution._meta.db_table,
+                harness_job_table=HostedHarnessJob._meta.db_table,
+                calls_table=_CALLS_TABLE,
+                exclude_filter=exclude_filter,
+                worker_prefix=WORKER_SUBJECT_PREFIX,
+                worker_prefix_length=len(WORKER_SUBJECT_PREFIX),
+            ),
+            params,
+        )
+        while batch := cursor.fetchmany(_SCAN_BATCH_SIZE):
+            for (
+                exec_id,
+                call_id,
+                status,
+                row_id,
+                scenario_id,
+                scenario_key,
+                receipt_key,
+                harness_status,
+                failure_domain,
+                start_state,
+                hosted,
+                eval_text,
+            ) in batch:
+                exec_uuid = (
+                    exec_id
+                    if isinstance(exec_id, uuid.UUID)
+                    else uuid.UUID(str(exec_id))
+                )
+                execution = exec_by_uuid[exec_uuid]
+                judge, by_required = judges[execution.run_test_id]
+                if status == "completed":
+                    _, failed, errored, passed, failed_required, errored_required = (
+                        judge.judge_entries(_entries(eval_text, keys))
+                        if eval_text is not None
+                        and eval_text.startswith(_ENTRIES_START)
+                        else judge.judge_value(
+                            MISSING if eval_text is None else _loads(eval_text)
+                        )
+                    )
+                else:
+                    failed = errored = passed = failed_required = errored_required = (
+                        False
+                    )
+                outcome = _outcome(
+                    status,
+                    harness_status,
+                    failed,
+                    errored,
+                    passed,
+                    failed_required,
+                    errored_required,
+                    agent_failed=failure_domain == "agent",
+                    by_required=by_required,
+                )
+                all_outcomes[exec_uuid][outcome] += 1
+                if (
+                    hosted
+                    and outcome == "error"
+                    and harness_status in _HARNESS_ERROR
+                    and failure_domain != "agent"
+                ):
+                    env_errors[exec_uuid] += 1
+                if start_state in _NOT_COMPARABLE_STATES:
+                    excluded_not_comparable[exec_uuid] += 1
+                else:
+                    comparable_outcomes[exec_uuid][outcome] += 1
+                # Matches ``scenario_ref()`` Coalesce order verbatim.
+                if scenario_key is not None:
+                    ref = str(scenario_key)
+                elif receipt_key is not None:
+                    ref = str(receipt_key)
+                elif row_id is not None:
+                    ref = str(row_id)
+                elif scenario_id is not None:
+                    ref = str(scenario_id)
+                else:
+                    ref = str(call_id)
+                by_scenario[exec_uuid][ref].append(outcome)
+
+    rollups: dict[Any, RunVerdictRollup] = {}
+    for exec_uuid, execution in exec_by_uuid.items():
+        ended = run_ended(execution)
+        scenarios_map = dict(by_scenario.get(exec_uuid) or {})
+        outcomes_counter = all_outcomes.get(exec_uuid) or Counter()
+        passed_count = outcomes_counter["passed"]
+        graded_failed = outcomes_counter["failed"] + max(
+            outcomes_counter["error"] - env_errors.get(exec_uuid, 0), 0
+        )
+        measured = passed_count + graded_failed
+        rollups[execution.id] = {
+            "trial_pass": trial_pass_from(
+                comparable_outcomes.get(exec_uuid) or {},
+                excluded_not_comparable.get(exec_uuid, 0),
+            ),
+            "scenario_outcomes": scenarios_map,
+            "scenario_counts": scenario_counts(
+                scenario_result(one, ended=ended) for one in scenarios_map.values()
+            ),
+            "graded_passed": passed_count,
+            "graded_measured": measured,
+            "graded_pass_rate": (
+                round(passed_count / measured * 100, 2) if measured else None
+            ),
+        }
+    return rollups
