@@ -1652,3 +1652,89 @@ def test_release_target_workspace_isolation_within_same_org(
         id=created.json()["evaluation_id"]
     )
     assert created_ev.workspace_id == workspace.id
+
+
+def test_compare_overlapping_ci_with_ten_point_delta_still_scores(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    tr_a = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="overlap-a",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+    tr_b = RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name="overlap-b",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+
+    # 12/20 (0.60, CI ~[0.39, 0.78]) vs 16/20 (0.80, CI ~[0.58, 0.92]):
+    # intervals overlap, yet >= 3 graded on each side and |delta| = 0.20 >= 0.10.
+    RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c-a",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=20,
+        graded=20,
+        passed=12,
+        failed=8,
+        training_run=tr_a,
+        request_digest="ov-a",
+    )
+    RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="c-b",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=20,
+        graded=20,
+        passed=16,
+        failed=4,
+        training_run=tr_b,
+        request_digest="ov-b",
+    )
+
+    imp = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{tr_a.id},tr_{tr_b.id}")
+    )
+    assert imp.status_code == 200
+    imp_body = imp.json()
+    assert imp_body["headline"]["basis"] == "held_out"
+    assert imp_body["headline"]["delta"] == 0.2
+    assert imp_body["headline"]["verdict"] == "improved"
+
+    worse = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{tr_b.id},tr_{tr_a.id}")
+    )
+    assert worse.status_code == 200
+    worse_body = worse.json()
+    assert worse_body["headline"]["basis"] == "held_out"
+    assert worse_body["headline"]["delta"] == -0.2
+    assert worse_body["headline"]["verdict"] == "worse"

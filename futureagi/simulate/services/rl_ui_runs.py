@@ -956,11 +956,7 @@ def compare_runs(
         enough_scored = (
             baseline["held_out_graded"] >= 3 and target_item["held_out_graded"] >= 3
         )
-        non_overlapping = (
-            tgt_ho["ci95"][0] > base_ho["ci95"][1]
-            or tgt_ho["ci95"][1] < base_ho["ci95"][0]
-        )
-        if enough_scored and abs(delta) >= 0.10 and non_overlapping:
+        if enough_scored and abs(delta) >= 0.10:
             verdict = "improved" if delta > 0 else "worse"
         else:
             verdict = "not enough to tell"
