@@ -5,6 +5,7 @@ import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
+from typing import Any
 
 import numpy as np
 import structlog
@@ -1545,7 +1546,8 @@ def _resolve_branch_tools(tools, dataset):
         return []
 
     error_message = "One or more tools are unavailable for this workspace."
-    entries = []
+    # ("inline", definition) or ("id", UUID), in the order the tools were chosen.
+    entries: list[tuple[str, Any]] = []
     for tool in tools:
         if (
             isinstance(tool, dict)

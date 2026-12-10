@@ -40,6 +40,7 @@ from model_hub.models.choices import (
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.openai_tools import Tools
 from model_hub.utils.api_column_request import (
     ADDRESS_REFUSED_MESSAGE,
     HOST_NOT_RESOLVED_MESSAGE,
@@ -59,7 +60,6 @@ from model_hub.utils.api_column_request import (
     vector_db_config_error,
     weaviate_cluster_url,
 )
-from model_hub.models.openai_tools import Tools
 from model_hub.views import develop_dataset as develop_dataset_views
 from model_hub.views.dynamic_columns import (
     AddApiColumnView,
