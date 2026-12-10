@@ -22,7 +22,7 @@ func TestOrgReloadBulkLoadNotifiesRemovedOrgs(t *testing.T) {
 	store := tenant.NewStore()
 	store.Set("synthetic-org", &tenant.OrgConfig{})
 	store.Set("dropped-org", &tenant.OrgConfig{})
-	h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
+	h := NewOrgConfigHandlers(store, testAdminBearerCheck("synthetic-admin"), nil)
 	notified := map[string]int{}
 	h.SetOnConfigChange(func(orgID string) { notified[orgID]++ })
 	if w := r5SubmitOrgConfig(h, []byte(`{}`), true); w.Code != http.StatusOK {
@@ -45,7 +45,7 @@ func TestOrgReloadBulkLoadNotifiesRemovedOrgs(t *testing.T) {
 // read and the swap; the many rounds make that likely.
 func TestOrgReloadBulkLoadNotifiesOrgsWrittenDuringTheLoad(t *testing.T) {
 	store := tenant.NewStore()
-	h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
+	h := NewOrgConfigHandlers(store, testAdminBearerCheck("synthetic-admin"), nil)
 	notified := map[string]bool{}
 	h.SetOnConfigChange(func(orgID string) { notified[orgID] = true })
 	for round := range 200 {
