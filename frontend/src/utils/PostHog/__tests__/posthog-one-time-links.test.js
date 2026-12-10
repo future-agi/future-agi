@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ONE_TIME_SECRET_PARAMS } from "src/utils/analytics-url";
 
 const mocks = vi.hoisted(() => ({
   posthog: { init: vi.fn() },
@@ -144,20 +145,7 @@ describe("PostHog one-time link codes in event text", () => {
     expect(JSON.stringify(sent)).not.toContain(CODE);
   });
 
-  it.each([
-    "sso_token",
-    "access_token",
-    "refresh_token",
-    "is_new_user",
-    "saml_code",
-    "oauth_code",
-    "onboarding_token",
-    "onboarding_gcp_token",
-    "code_challenge",
-    "SAMLResponse",
-    "SAMLRequest",
-    "RelayState",
-  ])(
+  it.each([...ONE_TIME_SECRET_PARAMS, "SAMLResponse", "RelayState"])(
     "replaces the value of the %s parameter in a link and keeps the others",
     async (name) => {
       const send = await beforeSend();
@@ -173,6 +161,22 @@ describe("PostHog one-time link codes in event text", () => {
           `Callback: ${APP}/dashboard/develop?tab=all&${name}=[one-time-code]&page=2`,
         ),
       );
+    },
+  );
+
+  it.each(["is_new_user", "code_challenge", "SAMLRequest"])(
+    "sends the value of the %s parameter unchanged in page URLs and element text",
+    async (name) => {
+      const send = await beforeSend();
+      const url = `${APP}/dashboard/develop?tab=all&${name}=${CODE}&page=2`;
+      const pageview = {
+        event: "$pageview",
+        properties: { $current_url: url, $referrer: url },
+      };
+      const click = dialogClick(`Callback: ${url}`);
+
+      expect(send(pageview)).toEqual(pageview);
+      expect(send(click)).toEqual(click);
     },
   );
 

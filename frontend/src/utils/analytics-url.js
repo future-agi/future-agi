@@ -4,8 +4,8 @@ import { matchPath } from "react-router";
 // shared links) or as a query parameter (sign-in landings and callbacks).
 // Analytics report such URLs by their route pattern and without those
 // parameters. The router and the address bar are not changed. PostHog events
-// use the same two lists to replace those codes in links shown in text
-// (PostHog/posthog.js).
+// use the page patterns and the secret parameters below to replace those codes
+// in their text, URL properties included (PostHog/posthog.js).
 
 export const TOKEN_PAGE_PATTERNS = [
   "/auth/jwt/invitation/accept/:uuid/:token",
@@ -28,6 +28,19 @@ export const ONE_TIME_PARAMS = new Set([
   "code_challenge",
   "samlresponse",
   "samlrequest",
+  "relaystate",
+]);
+
+// Secrets masked inside text and URL properties sent to analytics; ONE_TIME_PARAMS stays the list removed from analytics page addresses.
+export const ONE_TIME_SECRET_PARAMS = new Set([
+  "sso_token",
+  "access_token",
+  "refresh_token",
+  "saml_code",
+  "oauth_code",
+  "onboarding_token",
+  "onboarding_gcp_token",
+  "samlresponse",
   "relaystate",
 ]);
 

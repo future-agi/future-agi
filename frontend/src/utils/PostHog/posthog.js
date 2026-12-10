@@ -17,7 +17,7 @@ import {
   noteSentryReplayPath,
 } from "src/utils/saml-telemetry-urls";
 import {
-  ONE_TIME_PARAMS,
+  ONE_TIME_SECRET_PARAMS,
   TOKEN_PAGE_PATTERNS,
 } from "src/utils/analytics-url";
 import {
@@ -33,13 +33,14 @@ let replayBlocked = false;
 
 // The pages in TOKEN_PAGE_PATTERNS (invitation, set-password, verification and
 // shared links) name a one-time code in their path, and the query parameters
-// in ONE_TIME_PARAMS hold one (see analytics-url.js). Events keep such links
-// but never the code: every text value an event carries (page and referrer
-// URLs, person properties, the text and attributes of a clicked or copied
-// element, the autocapture element chain) has each code replaced before it is
-// sent. A link counts wherever it sits in the text: a full URL, a host followed
-// by a path, or a path on its own. The rest of the text, other links and other
-// query parameters are sent as they are.
+// in ONE_TIME_SECRET_PARAMS hold a one-time secret (see analytics-url.js).
+// Events keep such links but never the code or secret: every text value an
+// event carries (page and referrer URLs, person properties, the text and
+// attributes of a clicked or copied element, the autocapture element chain)
+// has each one replaced before it is sent. A link counts wherever it sits in
+// the text: a full URL, a host followed by a path, or a path on its own. The
+// rest of the text, other links and other query parameters (including the
+// other ONE_TIME_PARAMS, which are not secrets) are sent as they are.
 //
 // A link can also sit percent-encoded, once or more, inside another URL's
 // query value (a sign-in return path), so an encoded slash counts as a slash,
@@ -104,12 +105,12 @@ const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
   };
 });
 
-// A one-time parameter after ?, & or # (plain or encoded), and its value. The
-// value ends at & or # (plain or encoded), a quote, a backslash or whitespace;
-// it can hold /, = and ?, which do not end it.
+// A one-time secret parameter after ?, & or # (plain or encoded), and its
+// value. The value ends at & or # (plain or encoded), a quote, a backslash or
+// whitespace; it can hold /, = and ?, which do not end it.
 const ONE_TIME_PARAM_VALUE = new RegExp(
   `((?:[?&#]|%(?:25)*(?:3F|26|23))` +
-    `(?:${[...ONE_TIME_PARAMS].map(literalText).join("|")})` +
+    `(?:${[...ONE_TIME_SECRET_PARAMS].map(literalText).join("|")})` +
     `(?:=|%(?:25)*3D))` +
     `(?:(?!%(?:25)*(?:26|23))[^&#\\s"'\\\\])+`,
   "gi",
