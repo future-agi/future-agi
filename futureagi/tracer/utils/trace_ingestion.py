@@ -1058,10 +1058,10 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
             )
     except (DatabaseError, PgError) as e2:
         # Duplicates plus an unwritable row: ON CONFLICT cannot rescue it.
-        # COPY writes None as JSON null, so hand the spans back with None.
+        # Row isolation writes with COPY, which stores None as SQL NULL but a
+        # float that is not finite as JSON null, so give those fields one.
         for span, attname in json_nulls:
-            setattr(span, attname, None)
-        json_nulls = []
+            setattr(span, attname, math.nan)
         _insert_spans_with_row_isolation(spans_to_create, e2)
     finally:
         for span, attname in json_nulls:

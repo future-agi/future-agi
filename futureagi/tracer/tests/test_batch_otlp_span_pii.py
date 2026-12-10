@@ -612,6 +612,48 @@ def test_a_nonfinite_double_input_and_output_are_stored_as_json_null(
             assert getattr(rows.get(), column) is None, column
 
 
+def test_a_failed_duplicate_skipping_insert_still_stores_json_null(
+    organization, workspace, send_id_batch
+):
+    """When a span of the batch is already stored and the duplicate-skipping
+    insert then fails on another span, the spans are written one chunk at a
+    time, and a root span whose input and output are doubles that are not
+    finite still stores JSON null in both columns, not SQL NULL."""
+    project = _project(organization, workspace, redaction=False)
+    earlier, sent, nul = "00f067aa0ba902b7", "00f067aa0ba902b8", "00f067aa0ba902b9"
+
+    def amend(span):
+        attributes = span.attributes
+        attributes.add(key="input.value").value.double_value = float("nan")
+        attributes.add(key="output.value").value.double_value = float("-inf")
+        if span.span_id == bytes.fromhex(nul):
+            # The ORM insert refuses a NUL byte, which COPY strips.
+            span.name = "meter\x00reading"
+
+    isolate = mock.patch.object(
+        trace_ingestion,
+        "_insert_spans_with_row_isolation",
+        wraps=trace_ingestion._insert_spans_with_row_isolation,
+    )
+    send_id_batch((project, earlier))
+    with capture_logs() as logs, isolate as isolated:
+        send_id_batch((project, earlier), (project, sent), (project, nul), amend=amend)
+
+    events = [entry["event"] for entry in logs]
+    assert "observation_span_copy_pk_violation_falling_back" in events
+    assert isolated.call_count == 1
+    assert "observation_span_dropped_unwritable_row" not in events
+    stored = ObservationSpan.all_objects.filter(project=project)
+    assert set(stored.values_list("pk", flat=True)) == {earlier, sent, nul}
+    assert stored.get(pk=nul).name == "meterreading"
+    for raw in (sent, nul):
+        rows = stored.filter(pk=raw)
+        for column in ("input", "output"):
+            # SQL NULL matches isnull; JSON null does not, and reads as None.
+            assert rows.filter(**{f"{column}__isnull": False}).exists(), raw
+            assert getattr(rows.get(), column) is None, raw
+
+
 @pytest.mark.parametrize("repeat", [False, True], ids=["copy", "orm"])
 def test_a_langfuse_object_with_a_nonfinite_double_is_stored_as_an_object(
     organization, workspace, send_id_batch, repeat
