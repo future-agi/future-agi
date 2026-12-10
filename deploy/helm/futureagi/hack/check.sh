@@ -137,6 +137,10 @@ refused=(
   "backend plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string backend.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
   "gateway plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string agentccGateway.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
   "worker plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string worker.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "frontend plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string frontend.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "collector plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string fiCollector.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "serving plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string serving.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "executor plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string codeExecutor.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
   "queue plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set worker.queues[0].name=tasks_s --set-string worker.queues[0].extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
   "recaptcha without its key|config.recaptcha needs secrets.extra.RECAPTCHA_SECRET_KEY|--set config.recaptcha=true"
   "gateway replicas without Redis|agentccGateway runs more than one replica without Redis|--set agentccGateway.replicas=2 --set agentccGateway.redis.enabled=false"
@@ -255,35 +259,99 @@ for set in "${value_sets[@]}"; do
   done
 done
 
-# Both receivers read the same optional app Secret key, whether the chart
-# manages the Secret (with or without the key set) or the operator supplies it.
+for ownership in managed existing; do
+  args=(-f "$chart/examples/bundled.yaml")
+  if [[ $ownership == existing ]]; then
+    args+=(-f "$chart/ci/gitops.yaml")
+  fi
+  "$helm" template futureagi "$chart" "${args[@]}" \
+    --set 'config.extraEnvFrom[0].secretRef.name=other-env' \
+    --set 'agentccGateway.extraEnvFrom[0].secretRef.name=other-env' \
+    >"$out/$ownership-envfrom.yaml"
+done
+
 "$python" - "$out" <<'PY'
+import base64
 import sys
 from pathlib import Path
 
 import yaml
 
 key = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
-for render, secret in (
-    ("bundled", "futureagi-secrets"),
-    ("overrides", "futureagi-secrets"),
-    ("gitops", "futureagi-app"),
-):
+empty = {"name": key, "value": ""}
+other = {"secretRef": {"name": "other-env"}}
+receivers = {
+    ("Deployment", f"futureagi-{name}", "containers", name)
+    for name in ("backend", "agentcc-gateway")
+}
+for render in ("bundled", "overrides", "gitops", "managed-envfrom", "existing-envfrom"):
+    existing = render in {"gitops", "existing-envfrom"}
+    secret = "futureagi-app" if existing else "futureagi-secrets"
     with (Path(sys.argv[1]) / f"{render}.yaml").open() as manifest:
-        pods = {
-            doc["metadata"]["name"]: doc["spec"]["template"]["spec"]
-            for doc in yaml.safe_load_all(manifest)
-            if doc and doc["kind"] == "Deployment"
+        docs = {
+            (doc["kind"], doc["metadata"]["name"]): doc
+            for doc in yaml.safe_load_all(manifest) if doc
         }
-    ref = {"name": secret, "key": key, "optional": True}
-    for receiver in ("backend", "agentcc-gateway"):
-        containers = pods[f"futureagi-{receiver}"]["containers"]
-        container = next(c for c in containers if c["name"] == receiver)
-        entries = [e for e in container["env"] if e["name"] == key]
-        assert entries == [{"name": key, "valueFrom": {"secretKeyRef": ref}}], (
-            render, receiver, key
-        )
+    if not existing:
+        data = docs["Secret", secret]["data"]
+        if render == "overrides":
+            fixtures = {"AGENTCC_ADMIN_TOKEN": b"current-ci", key: b"rotation-ci"}
+            for name, value in fixtures.items():
+                expected = base64.b64encode(value).decode("ascii")
+                assert data.get(name) == expected, (render, name)
+        else:
+            assert key not in data, (render, key)
+    ref = {"name": secret, "key": key}
+    if existing:
+        ref["optional"] = True
+    secret_entry = {"name": key, "valueFrom": {"secretKeyRef": ref}}
+    seen = set()
+    for (kind, name), doc in docs.items():
+        spec = doc.get("spec") or {}
+        if kind == "CronJob":
+            spec = spec["jobTemplate"]["spec"]
+        pod = spec.get("template", {}).get("spec", spec)
+        for group in ("containers", "initContainers"):
+            for container in pod.get(group, []):
+                identity = (kind, name, group, container["name"])
+                entries = [e for e in container.get("env", []) if e["name"] == key]
+                sources = container.get("envFrom", [])
+                if identity not in receivers:
+                    assert entries == ([empty] if other in sources else []), (
+                        render, identity, key
+                    )
+                    continue
+                seen.add(identity)
+                if render == "overrides":
+                    current = "AGENTCC_ADMIN_TOKEN"
+                    refs = [e for e in container["env"] if e["name"] == current]
+                    assert refs == [{"name": current, "valueFrom": {
+                        "secretKeyRef": {"name": secret, "key": current}
+                    }}], (render, identity, current)
+                expected = secret_entry if existing or render == "overrides" else empty
+                assert entries == [expected], (render, identity, key)
+                if existing:
+                    defaults = sources[-1]["configMapRef"]["name"]
+                    assert sources[-1] == {"configMapRef": {"name": defaults}}, (
+                        render, identity, key
+                    )
+                    assert docs["ConfigMap", defaults]["data"] == {key: ""}, (
+                        render, identity, key
+                    )
+                if render.endswith("-envfrom"):
+                    assert sources[0] == other, (render, identity, key)
+                    # Model a restarted pod: other-env has the old token and the
+                    # app Secret has no key. Kubernetes imports sources in order.
+                    inherited = {key: "retired-ci"}
+                    for source in sources[1:]:
+                        source_name = source["configMapRef"]["name"]
+                        inherited.update(docs["ConfigMap", source_name]["data"])
+                    assert entries[0].get("value", inherited[key]) == "", (
+                        render, identity, key
+                    )
+    assert seen == receivers, (render, key)
 PY
+rm -f "$out/managed-envfrom.yaml" "$out/existing-envfrom.yaml"
 
 # A saved listener override moves the Pod port, not the client-facing port.
 # The GKE policy is checked against the probe in rendered_checks.py.

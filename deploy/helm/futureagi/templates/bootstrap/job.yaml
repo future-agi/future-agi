@@ -94,6 +94,8 @@ spec:
             {{- end }}
             {{- end }}
           {{- with .Values.config.extraEnvFrom }}
+            - name: AGENTCC_ADMIN_TOKEN_PREVIOUS
+              value: ""
           envFrom:
             {{- toYaml . | nindent 12 }}
           {{- end }}

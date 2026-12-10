@@ -214,6 +214,16 @@ def test_every_compose_variable_is_documented() -> None:
     )
 
 
+def test_optional_admin_token_documents_its_deployment_modes() -> None:
+    [row] = [
+        row
+        for row in env_reference.rows(reference())
+        if "AGENTCC_ADMIN_TOKEN_PREVIOUS" in row["keys"]
+    ]
+    assert row["default"] == "empty"
+    assert set(row["setups"]) == {"D", "H"}
+
+
 def test_every_env_example_key_is_documented() -> None:
     missing = sorted(env_example_keys() - documented_keys())
     assert not missing, (

@@ -1058,6 +1058,11 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `PROPERTY_CATALOG_API_PASSWORD`, `PROPERTY_CATALOG_CONSUMER_PASSWORD` | ClickHouse users of the observed-attribute index (the API reads it, fi-collector writes it) | the bootstrap job resets them |
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
 
+For an admin token rotation, set `AGENTCC_ADMIN_TOKEN_PREVIOUS` only in the
+Secret named by `secrets.existingSecret`, or in `secrets.extra` when Helm
+manages the app Secret. Keep it out of all `extraEnvFrom` sources. Remove or
+empty the key and roll the backend and gateway Deployments to end the overlap.
+
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
 `postgres.password` before the first install if you want a specific one.

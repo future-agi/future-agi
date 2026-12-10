@@ -163,6 +163,10 @@ backup taken at `apply --stage` is the one to restore from: run the jobs soon
 after staging, or take a fresh backup first if the old release kept writing
 data in between. To abandon a staged update, roll it back.
 
+For the production admin-token rotation overlay, check out the target release,
+including its updater and production Compose helper, before staging or running
+initialization. Do not pair an older updater with the target overlay alone.
+
 `apply --stage` and `check` print the Compose command to run the jobs with:
 it carries this install's `--env-file` and both compose files, which matters
 when your env file is not `deploy/.env.production` (the docs' `$COMPOSE`

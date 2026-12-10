@@ -66,10 +66,8 @@ spec:
           {{- include "futureagi.block" (dict "text" (include "futureagi.preStop" (dict "root" . "seconds" $g.preStopSleepSeconds "native" true)) "indent" 10) }}
           env:
             {{- include "futureagi.env.gateway" (dict "root" .) | trim | nindent 12 }}
-          {{- with $g.extraEnvFrom }}
-          envFrom:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
+            {{- include "futureagi.env.previousAdminToken" . | nindent 12 }}
+          {{- include "futureagi.env.adminEnvFrom" (dict "root" . "sources" $g.extraEnvFrom) | nindent 10 }}
           readinessProbe:
             httpGet:
               path: /readyz

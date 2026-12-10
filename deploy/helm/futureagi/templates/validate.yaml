@@ -182,7 +182,7 @@ schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- $errors = append $errors "agentccGateway runs more than one replica without Redis, so each replica would count rate limits and budgets on its own: set agentccGateway.redis.enabled=true (or auto), set AGENTCC_REDIS_ADDRESS in agentccGateway.extraEnv, or run one replica" -}}
 {{- end -}}
 {{- end -}}
-{{- range $source := concat (list $v.config $v.backend $v.worker $gw) ($v.worker.queues | default list) -}}
+{{- range $source := concat (list $v.config $v.backend $v.worker $gw $v.frontend $v.fiCollector $v.serving $v.codeExecutor) ($v.worker.queues | default list) -}}
 {{- if hasKey ($source.extraEnv | default dict) "AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
 {{- $errors = append $errors (printf "put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret %s, not in extraEnv" (include "futureagi.appSecretName" $)) -}}
 {{- end -}}

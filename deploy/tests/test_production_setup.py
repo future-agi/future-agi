@@ -1,8 +1,10 @@
 """Fake Docker/OpenSSL setup tests; one real daemon-free Compose dotenv roundtrip."""
 
+import gzip
 import json
 import os
 import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,7 +15,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MANUAL_COMPOSE_PREFIX = ("env", "-u", "AGENTCC_ADMIN_TOKEN_PREVIOUS")
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from deploy.update.admin_tokens import DIRECTORY, admin_environment  # noqa: E402
+from deploy.update.envfile import read_env  # noqa: E402
+
+CURRENT = "AGENTCC_ADMIN_TOKEN"
+PREVIOUS = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+MANUAL_COMPOSE_PREFIX = ("python3", "-I", "deploy/update/production_compose.py")
 APPLICATION_SECRETS = (
     "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN",
     "AGENTCC_ADMIN_TOKEN_PREVIOUS", "AGENTCC_WEBHOOK_SECRET",
@@ -34,6 +44,11 @@ class ProductionSetupTests(unittest.TestCase):
         deploy.mkdir()
         for name in ("setup.sh", ".env.production.example"):
             shutil.copyfile(ROOT / "deploy" / name, deploy / name)
+        shutil.copytree(
+            ROOT / "deploy/update",
+            deploy / "update",
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
         self.config = deploy / ".env.production"
         self.record = self.root / "calls.jsonl"
         executables = self.root / "fake-bin"
@@ -57,6 +72,7 @@ elif tool == "docker":
     if args[1:] == ["version"]:
         sys.exit(0)
     assert "--env-file" in args
+    assert (Path(os.environ["FI_ADMIN_ENV_DIR"]) / "backend.env").is_file()
     if os.environ.get("SETUP_TEST_FILE_CREDENTIALS_ONLY") and any(
         name in os.environ for name in ("PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD")
     ):
@@ -174,16 +190,74 @@ else:
         self.assert_no_lifecycle()
 
     def test_manual_production_commands_select_the_file_token(self):
-        compose = "docker compose --env-file deploy/.env.production"
-        guarded = " ".join((*MANUAL_COMPOSE_PREFIX, compose))
+        guarded = (
+            f"{' '.join(MANUAL_COMPOSE_PREFIX)} docker compose "
+            "--env-file deploy/.env.production -f docker-compose.distributed.yml "
+            "-f deploy/docker-compose.production.yml"
+        )
         for filename in (
-            "README.md", "docker-compose.production.yml", ".env.production.example"
+            "README.md",
+            "docker-compose.production.yml",
+            ".env.production.example",
+            "backup-postgres.sh",
         ):
             with self.subTest(filename=filename):
                 text = (ROOT / "deploy" / filename).read_text()
-                count = text.count(compose)
+                joined = text.replace("\\\n# ", "").replace("\\\n", "")
+                examples = " ".join(joined.split())
+                count = examples.count("docker compose ")
                 self.assertGreater(count, 0)
-                self.assertEqual(text.count(guarded), count)
+                self.assertEqual(examples.count(guarded), count)
+                if filename == "README.md":
+                    self.assertIn(
+                        f"{guarded} -f docker-compose.native-tls.yml up -d", examples
+                    )
+                    self.assertIn(
+                        "0 2 * * * cd /opt/futureagi && "
+                        "/bin/bash deploy/backup-postgres.sh /backups",
+                        text,
+                    )
+                elif filename == "backup-postgres.sh":
+                    self.assertIn(
+                        f"{guarded} exec -T postgres pg_dump -U futureagi futureagi",
+                        examples,
+                    )
+
+    def test_nightly_backup_publishes_only_a_complete_dump(self):
+        backups = self.root / "backups"
+        backups.mkdir()
+        docker = self.root / "fake-bin/docker"
+        docker.write_text("#!/bin/sh\necho 'fixture dump'\n")
+
+        def backup():
+            return subprocess.run(
+                ["/bin/bash", str(ROOT / "deploy/backup-postgres.sh"), str(backups)],
+                cwd=self.root,
+                env=self.env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+
+        def assert_launcher_refusal():
+            result = backup()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot read deploy/.env.production", result.stderr)
+
+        assert_launcher_refusal()
+        self.assertEqual(list(backups.iterdir()), [])
+
+        self.config.write_text(f"{CURRENT}=installed-fixture\n")
+        self.assertEqual(backup().returncode, 0)
+        [archive] = backups.iterdir()
+        self.assertRegex(archive.name, r"^pg-\d{4}-\d{2}-\d{2}\.sql\.gz$")
+        saved = archive.read_bytes()
+        self.assertEqual(gzip.decompress(saved), b"fixture dump\n")
+
+        self.config.unlink()
+        assert_launcher_refusal()
+        self.assertEqual(list(backups.iterdir()), [archive])
+        self.assertEqual(archive.read_bytes(), saved)
 
     def test_overlay_start_command_matches_manual_upgrade(self):
         deploy = ROOT / "deploy"
@@ -205,34 +279,206 @@ else:
         ]
         self.assertIn(upgrade_command, commands)
 
-    def test_previous_admin_token_reaches_backend_and_gateway(self):
-        result = self.run_setup("--non-interactive", "--skip-up")
+    def test_fresh_install_leaves_the_overlap_token_empty(self):
+        result = self.run_setup(
+            "--non-interactive",
+            "--skip-up",
+            SETUP_TEST_ABSENT_ENV=json.dumps([PREVIOUS]),
+            **{PREVIOUS: "other-install-fixture"},
+        )
         self.assertEqual(result.returncode, 0)
-        key = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+        installed = self.config.read_text()
+        self.assertTrue("other-install-fixture" not in installed)
+        self.assertNotIn("FI_ADMIN_ENV_DIR=", installed)
+        self.assert_token_render(previous="")
+
+    def assert_token_render(self, *, previous, current=None, previous_entry=None, **kw):
+        if current is None:
+            current = read_env(self.config)[CURRENT]
+        [current_entry] = [
+            line
+            for line in self.config.read_text().splitlines()
+            if line.startswith(f"{CURRENT}=")
+        ]
+        self.assertTrue(
+            current_entry in (f"{CURRENT}={current}", f'{CURRENT}="{current}"')
+        )
+        overlap = previous if previous_entry is None else previous_entry
+        shared = f"{current_entry}\n{PREVIOUS}={overlap}\n"
+        sync = "AGENTCC_CONTROL_PLANE_TOKEN"
+        (self.root / "backend.env").write_text(shared)
+        (self.root / "gateway.env").write_text(
+            shared + current_entry.replace(CURRENT, sync, 1) + "\n"
+        )
+        services = self.render_production_stack(check_projection=True, **kw)
+        directory = Path((self.root / "projection-dir").read_text())
+        receivers = (("backend", "backend.env"), ("agentcc-gateway", "gateway.env"))
+        for name, filename in receivers:
+            service = services[name]
+            expected = {CURRENT: current, PREVIOUS: previous}
+            if name == "agentcc-gateway":
+                expected[sync] = current
+            env = service["environment"]
+            if "env_file" in service:
+                # The last service env file takes precedence over the optional .env.
+                entry = service["env_file"][-1]
+                path = entry["path"] if isinstance(entry, dict) else entry
+                self.assertEqual(Path(path), directory / filename)
+                self.assertTrue(expected.keys().isdisjoint(env), name)
+            else:
+                for key, value in expected.items():
+                    self.assertTrue(env.get(key) == value, (name, key))
+        return services
+
+    def test_rotation_reads_both_admin_tokens_from_the_installed_file(self):
+        old = "original-fixture"
+        current = "rotated-current-fixture"
+        result = self.run_setup("--non-interactive", "--skip-up", **{CURRENT: old})
+        self.assertEqual(result.returncode, 0)
         lines = self.config.read_text().splitlines(keepends=True)
-        base = "".join(line for line in lines if not line.startswith(f"{key}="))
-        exports = {key: "shell-fixture"}
-        for state, value in (
-            ("set", "rotation-fixture"),
-            ("empty", ""),
-            ("absent", None),
-        ):
-            with self.subTest(state=state):
-                entry = "" if value is None else f"{key}={value}\n"
-                self.config.write_text(base + entry)
+        base = "".join(
+            line
+            for line in lines
+            if not line.startswith((f"{CURRENT}=", f"{PREVIOUS}="))
+        )
+        exports = {CURRENT: old, PREVIOUS: "other-install-fixture"}
+        for value in (old, "", None):
+            with self.subTest(present=value is not None, empty=value == ""):
+                entry = "" if value is None else f"{PREVIOUS}={value}\n"
+                self.config.write_text(f"{base}{CURRENT}={current}\n{entry}")
                 result = self.run_setup(
                     "--non-interactive",
                     "--skip-up",
-                    SETUP_TEST_ABSENT_ENV=json.dumps([key]),
+                    SETUP_TEST_ABSENT_ENV=json.dumps(list(exports)),
                     **exports,
                 )
                 self.assertEqual(result.returncode, 0)
-                services = self.render_production_stack(**exports)
-                for name in ("backend", "agentcc-gateway"):
-                    actual = services[name]["environment"].get(key)
-                    self.assertTrue(actual == (value or ""), name)
+                self.assert_token_render(
+                    current=current, previous=value or "", **exports
+                )
 
-    def render_production_stack(self, **exports):
+    def test_token_values_do_not_expand_shell_references(self):
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(result.returncode, 0)
+        with self.config.open("a") as stream:
+            stream.write(f"{PREVIOUS}=${{OTHER_TOKEN}}\n")
+        result = self.run_setup(
+            "--non-interactive", "--skip-up", OTHER_TOKEN="other-install-fixture"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_no_lifecycle()
+
+    def test_quoted_token_dollars_are_literal_during_render(self):
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(result.returncode, 0)
+        base = self.config.read_text()
+        for token in (r'"\$OTHER_TOKEN"', '"$$OTHER_TOKEN"'):
+            with self.subTest(token=token):
+                self.config.write_text(f"{base}{PREVIOUS}={token}\n")
+                # Compose doubles literal dollars in reusable config output.
+                self.assert_token_render(
+                    previous="$$OTHER_TOKEN",
+                    previous_entry=token,
+                    OTHER_TOKEN="exported-fixture",
+                )
+        self.config.write_text(base + PREVIOUS + r'="\$${OTHER_TOKEN}"' + "\n")
+        self.render_production_stack(
+            expected_error=f"set {PREVIOUS} to a literal",
+            OTHER_TOKEN="exported-fixture",
+        )
+
+    def test_host_status_help_selects_both_file_tokens(self):
+        current = "installed-fixture"
+        result = self.run_setup("--non-interactive", "--skip-up", **{CURRENT: current})
+        self.assertEqual(result.returncode, 0)
+        result = subprocess.run(
+            ["/bin/bash", str(ROOT / "bin/install"), "--host-status-help"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        [line] = [
+            line
+            for line in result.stdout.splitlines()
+            if "--env-file" in line and "config --quiet" in line
+        ]
+        words = shlex.split(line)
+        self.assertEqual(
+            words[-4:],
+            [
+                "-f",
+                "deploy/docker-compose.host-status.distributed.yml",
+                "config",
+                "--quiet",
+            ],
+        )
+        self.assert_token_render(
+            current=current,
+            previous="",
+            command=words[:-2],
+            FI_HOST_UPDATE_STATUS_DIR=str(self.root / "slot"),
+            FI_HOST_UPDATE_STATUS_SLOT="1" * 32,
+            **{CURRENT: "retired-fixture", PREVIOUS: "other-install-fixture"},
+        )
+
+    def test_receivers_take_only_the_projected_credentials(self):
+        current = "installed-current-fixture"
+        previous = "installed-overlap-fixture"
+        result = self.run_setup("--non-interactive", "--skip-up", **{CURRENT: current})
+        self.assertEqual(result.returncode, 0)
+        with self.config.open("a") as stream:
+            stream.write(f"{PREVIOUS}={previous}\n")
+
+        # Render with conflicting exports even while the projection is available.
+        # The service env files, not Compose project interpolation, supply the keys.
+        with admin_environment(self.config, {}) as env:
+            directory = Path(env[DIRECTORY])
+            services = self.assert_token_render(
+                current=current,
+                previous=previous,
+                prefix=(),
+                **{
+                    **env,
+                    CURRENT: "retired-fixture",
+                    PREVIOUS: "other-install-fixture",
+                    "FI_ADMIN_TOKENS_FROM_FILE": "1",
+                },
+            )
+            if "env_file" not in services["backend"]:
+                self.assertTrue(str(directory) not in json.dumps(services))
+                (directory / "backend.env").unlink()
+                self.render_production_stack(
+                    prefix=(), expected_error="backend.env", **env
+                )
+        self.assertFalse(directory.exists())
+
+    def test_base_updater_command_requires_the_target_release_helper(self):
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(result.returncode, 0)
+        for exports in (
+            {},
+            {
+                CURRENT: "retired-fixture",
+                PREVIOUS: "other-install-fixture",
+                "FI_ADMIN_TOKENS_FROM_FILE": "1",
+            },
+        ):
+            with self.subTest(inherited=bool(exports)):
+                self.render_production_stack(
+                    prefix=(), expected_error="use the target release updater", **exports
+                )
+
+    def render_production_stack(
+        self,
+        *,
+        command=None,
+        prefix=MANUAL_COMPOSE_PREFIX,
+        expected_error=None,
+        check_projection=False,
+        **exports,
+    ):
         # Resolve outside the fake PATH. Only parse config: never a daemon call.
         try:
             from .compose_test_tools import compose_command
@@ -240,26 +486,41 @@ else:
             from compose_test_tools import compose_command
 
         env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME")}
+        if command is None:
+            command = [
+                *prefix, "docker", "compose", "--env-file", "deploy/.env.production",
+                "-f", "docker-compose.distributed.yml",
+                "-f", "deploy/docker-compose.production.yml",
+            ]
+        docker = command.index("docker")
+        self.assertEqual(command[docker + 1], "compose")
+        command[docker : docker + 2] = compose_command()
+        command[command.index("deploy/.env.production")] = str(self.config)
+        if check_projection:
+            # Compare inside the launcher, before it removes the service env files.
+            command[docker:docker] = [
+                "/bin/sh",
+                "-ec",
+                "for file in backend.env gateway.env; do\n"
+                '  cmp -s "$1/$file" "$FI_ADMIN_ENV_DIR/$file" || exit 1\n'
+                "done\n"
+                'printf %s "$FI_ADMIN_ENV_DIR" > "$1/projection-dir"\n'
+                'shift; exec "$@"',
+                "check-projection",
+                str(self.root),
+            ]
         rendered = subprocess.run(
-            [
-                *MANUAL_COMPOSE_PREFIX,
-                *compose_command(),
-                "--env-file",
-                str(self.config),
-                "-f",
-                "docker-compose.distributed.yml",
-                "-f",
-                "deploy/docker-compose.production.yml",
-                "config",
-                "--format",
-                "json",
-            ],
+            [*command, "config", "--format", "json"],
             cwd=ROOT,
             env={**env, **exports},
             text=True,
             capture_output=True,
             timeout=60,
         )
+        if expected_error:
+            self.assertNotEqual(rendered.returncode, 0)
+            self.assertIn(expected_error, rendered.stderr)
+            return None
         self.assertEqual(rendered.returncode, 0)  # Never print the rendered secrets.
         return json.loads(rendered.stdout)["services"]
 
@@ -312,7 +573,11 @@ else:
         self.assert_no_lifecycle()
 
     def test_explicit_new_application_and_provider_secrets_are_preserved(self):
-        expected = {key: "supplied-" + key + "-$ # \\\"'\\" for key in APPLICATION_SECRETS}
+        expected = {
+            key: "supplied-" + key + "-$ # \\\"'\\"
+            for key in APPLICATION_SECRETS
+            if key != "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+        }
         result = self.run_setup("--non-interactive", "--skip-up", **expected)
         self.assertEqual(result.returncode, 0)
         self.assert_compose_credentials(expected)
@@ -438,6 +703,20 @@ else:
         self.assertEqual(up[0][up[0].index("up"):],
                          ["up", "-d", "--no-build", "--wait", "--wait-timeout", "1200"])
         self.assertFalse(any("--apply" in c or "--remove-orphans" in c for c in calls))
+        commands = [
+            shlex.split(line)
+            for line in result.stdout.splitlines()
+            if line.lstrip().startswith("cd ")
+        ]
+        compose_args = up[0][: up[0].index("up")]
+        prefix = ["cd", str(self.root), "&&", *MANUAL_COMPOSE_PREFIX, *compose_args]
+        self.assertEqual(
+            commands,
+            [
+                [*prefix, "ps"],
+                [*prefix, "exec", "backend", "python", "manage.py", "create_user"],
+            ],
+        )
 
     def test_local_or_latest_collector_image_is_rejected_before_pull(self):
         self.config.write_text("# supplied retained configuration\n")

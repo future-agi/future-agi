@@ -5536,7 +5536,7 @@ class StaleCheckScopeTests(UpdaterCase):
 
 # ------------------------------------------------------------------ round 3 --
 
-PRODUCTION_ENV_GUARD = "env -u AGENTCC_ADMIN_TOKEN_PREVIOUS"
+PRODUCTION_ENV_GUARD = "python3 -I deploy/update/production_compose.py"
 PRODUCTION_COMPOSE = (
     f"{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/.env.production "
     "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"

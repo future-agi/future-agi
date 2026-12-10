@@ -38,7 +38,6 @@ never through postgres.pooler or a read replica.
       (dict "name" "INTEGRATION_ENCRYPTION_KEY" "secret" $appSecret "key" "INTEGRATION_ENCRYPTION_KEY")
       (dict "name" "AGENTCC_INTERNAL_API_KEY" "secret" $appSecret "key" "AGENTCC_INTERNAL_API_KEY")
       (dict "name" "AGENTCC_ADMIN_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN")
-      (dict "name" "AGENTCC_ADMIN_TOKEN_PREVIOUS" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN_PREVIOUS" "optional" true)
       (dict "name" "PROPERTY_CATALOG_CH_PASSWORD" "secret" $appSecret "key" "PROPERTY_CATALOG_API_PASSWORD") -}}
 {{- if .catalogWriter -}}
 {{- $secretEnv = append $secretEnv (dict "name" "PROPERTY_CATALOG_CONSUMER_PASSWORD" "secret" $appSecret "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") -}}
@@ -46,7 +45,11 @@ never through postgres.pooler or a read replica.
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
-{{- range $name := keys (omit $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS") | sortAlpha -}}
+{{- $extra := omit $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- if not $v.secrets.existingSecret -}}
+{{- $extra = omit $extra "AGENTCC_ADMIN_TOKEN" -}}
+{{- end -}}
+{{- range $name := keys $extra | sortAlpha -}}
 {{- $secretEnv = append $secretEnv (dict "name" $name "secret" $chartSecret "key" $name) -}}
 {{- end -}}
 {{- /* The pod's IP, before ALLOWED_HOSTS: Kubernetes expands $(POD_IP) only
@@ -397,6 +400,30 @@ redis.external.tls. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* An existing app Secret is external to the render. Put the empty default
+last in envFrom, before Kubernetes resolves its optional explicit key. */}}
+{{- define "futureagi.env.adminEnvFrom" -}}
+{{- $sources := .sources | default list -}}
+{{- if .root.Values.secrets.existingSecret -}}
+{{- $name := printf "%s-admin-env-defaults" (include "futureagi.fullname" .root) -}}
+{{- $sources = append $sources (dict "configMapRef" (dict "name" $name)) -}}
+{{- end -}}
+{{- with $sources -}}
+envFrom:
+  {{- toYaml . | nindent 2 }}
+{{- end -}}
+{{- end -}}
+
+{{- define "futureagi.env.previousAdminToken" -}}
+{{- $key := "AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
+{{- if or .Values.secrets.existingSecret (hasKey .Values.secrets.extra $key) -}}
+{{ include "futureagi.secretEnv" (dict "name" $key "key" $key "secret" (include "futureagi.appSecretName" .) "optional" .Values.secrets.existingSecret) }}
+{{- else -}}
+- name: {{ $key }}
+  value: ""
+{{- end -}}
+{{- end -}}
+
 {{- define "futureagi.env.gateway" -}}
 {{- $root := .root -}}
 {{- $v := $root.Values -}}
@@ -406,8 +433,7 @@ redis.external.tls. */}}
 {{- $backend := include "futureagi.component" (dict "root" $root "component" "backend") -}}
 {{- $secretEnv := list
       (dict "name" "AGENTCC_INTERNAL_API_KEY" "secret" $appSecret "key" "AGENTCC_INTERNAL_API_KEY")
-      (dict "name" "AGENTCC_ADMIN_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN")
-      (dict "name" "AGENTCC_ADMIN_TOKEN_PREVIOUS" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN_PREVIOUS" "optional" true) -}}
+      (dict "name" "AGENTCC_ADMIN_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- if $g.controlPlaneSync -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_CONTROL_PLANE_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- end -}}

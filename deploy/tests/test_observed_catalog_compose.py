@@ -52,16 +52,28 @@ def compose(
         from .compose_test_tools import compose_command
     except ImportError:
         from compose_test_tools import compose_command
-    args = [*compose_command(), "--env-file", env_file, "-f", base_file]
-    for overlay in overlays:
-        args.extend(["-f", overlay])
-    result = subprocess.run(
-        [*args, "config", "--format", "json"],
-        cwd=ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-    )
+    with tempfile.TemporaryDirectory() as directory:
+        command = compose_command()
+        if "deploy/docker-compose.production.yml" in overlays:
+            selected = Path(directory) / "production.env"
+            selected.write_bytes(Path(env_file).read_bytes())
+            with selected.open("a") as stream:
+                current = env.pop("AGENTCC_ADMIN_TOKEN", "")
+                stream.write(f"\nAGENTCC_ADMIN_TOKEN={current}\n")
+            env_file = str(selected)
+            command = [
+                sys.executable, "-I", "deploy/update/production_compose.py", *command
+            ]
+        args = [*command, "--env-file", env_file, "-f", base_file]
+        for overlay in overlays:
+            args.extend(["-f", overlay])
+        result = subprocess.run(
+            [*args, "config", "--format", "json"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
     if result.returncode:
         raise AssertionError(result.stderr)
     return json.loads(result.stdout)
