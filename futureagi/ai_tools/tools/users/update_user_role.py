@@ -50,8 +50,7 @@ def _role_targets(org):
         target_email__iexact=OuterRef("email"),
     )
     return User.objects.filter(
-        Q(id__in=org_member_user_ids(org))
-        | (Q(id__in=rows_here) & Exists(invite_here))
+        Q(id__in=org_member_user_ids(org)) | (Q(id__in=rows_here) & Exists(invite_here))
     )
 
 
