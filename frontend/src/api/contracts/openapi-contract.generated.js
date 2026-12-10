@@ -46792,6 +46792,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: "",
             },
           },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
+            },
+          },
           prompt_template_id: {
             required: false,
             schema: {
@@ -47406,6 +47413,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
               enum: ["", "agent_definition", "prompt"],
               default: "",
+            },
+          },
+          agent_type: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["voice", "text"],
             },
           },
           prompt_template_id: {
