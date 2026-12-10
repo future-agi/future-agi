@@ -7,13 +7,19 @@
  * stamp (stripTraceContent drops it), since its widgets were saved from that
  * view's own project.
  *
- * Three kinds of widget, as resolveBindings renders them:
+ * Four kinds of widget, by where what they show comes from:
  *   - dynamic: a markdown widget with `dynamicAnalysis`, whose summary is
  *     written per trace and never saved;
  *   - bound: a `dataBinding` that resolveBindings fills from the trace on
  *     screen (see boundTraceKeys);
+ *   - live trace: a type that draws the spans of the trace on screen, its
+ *     config holding display options only (see LIVE_TRACE_TYPES);
  *   - static: anything else, shown with the config Falcon wrote into it.
  */
+
+// Widget types drawn from the spans of the trace on screen. Their config
+// holds display options, nothing written for one trace.
+export const LIVE_TRACE_TYPES = ["timeline", "agent_graph", "span_tree"];
 
 // The config keys resolveBindings fills from the trace on screen, by widget
 // type, for a given binding. None when the binding reads nothing from the
@@ -80,17 +86,25 @@ export function isBoundWidget(widget) {
   return boundTraceKeys(widget).length > 0;
 }
 
+export function isLiveTraceWidget(widget) {
+  return LIVE_TRACE_TYPES.includes(widget?.type);
+}
+
 export function isStaticWidget(widget) {
-  return !isDynamicWidget(widget) && !isBoundWidget(widget);
+  return (
+    !isDynamicWidget(widget) &&
+    !isBoundWidget(widget) &&
+    !isLiveTraceWidget(widget)
+  );
 }
 
 /**
  * Whether a view on `origin` ({ traceId, projectId, saved }) may show and
  * save `widget`. Nothing written for another project ever may. A static
  * widget carries what Falcon wrote for one trace, so it may only on that same
- * trace; a bound or dynamic one is a definition that reads the trace on
- * screen, so any trace of the project will do. A widget with no stamp may
- * only as a saved view's own widget.
+ * trace; a bound, live-trace or dynamic one is a definition that reads the
+ * trace on screen, so any trace of the project will do. A widget with no
+ * stamp may only as a saved view's own widget.
  */
 export function showsInView(widget, origin) {
   const source = widget?._source;

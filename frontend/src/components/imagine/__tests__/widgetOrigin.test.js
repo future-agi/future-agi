@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { boundTraceKeys, isSameSource, showsInView } from "../widgetOrigin";
+import {
+  LIVE_TRACE_TYPES,
+  boundTraceKeys,
+  isSameSource,
+  showsInView,
+} from "../widgetOrigin";
 import { stripTraceContent } from "../consolidatePrompts";
 
 const A1 = { traceId: "trace-a", projectId: "project-1" };
@@ -48,6 +53,16 @@ const summary = (source) => ({
   title: "Summary",
   config: { content: "Trace A has no errors." },
   dynamicAnalysis: { prompt: "Summarize this trace" },
+  ...stamp(source),
+});
+
+// A span tree draws the spans of the trace on screen; its config is display
+// options only.
+const spanTree = (source) => ({
+  id: "tree",
+  type: "span_tree",
+  title: "Span tree",
+  config: { showMetrics: true },
   ...stamp(source),
 });
 
@@ -113,6 +128,12 @@ describe("showsInView", () => {
     expect(showsInView(summary(A1), unsaved(A2))).toBe(false);
   });
 
+  it.each(LIVE_TRACE_TYPES)("shows a %s on its project's traces", (type) => {
+    const widget = { ...spanTree(A1), type };
+    expect(showsInView(widget, unsaved(B1))).toBe(true);
+    expect(showsInView(widget, unsaved(A2))).toBe(false);
+  });
+
   it("shows a chart given its data outright only on its own trace", () => {
     expect(showsInView(writtenChart(A1), unsaved(A1))).toBe(true);
     expect(showsInView(writtenChart(A1), unsaved(B1))).toBe(false);
@@ -159,6 +180,10 @@ describe("stripTraceContent", () => {
     expect(saved.dynamicAnalysis).toEqual({ prompt: "Summarize this trace" });
     expect(saved.config).toEqual({});
     expect(saved).not.toHaveProperty("_source");
+  });
+
+  it("keeps a span tree's display options, without its stamp", () => {
+    expect(stripTraceContent([spanTree(A1)])).toEqual([spanTree()]);
   });
 
   it("keeps a static widget as written, without its stamp", () => {

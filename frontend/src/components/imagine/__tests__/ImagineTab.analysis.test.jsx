@@ -806,6 +806,26 @@ describe("ImagineTab analysis", () => {
 
       expect(screen.queryByText("Unscoped notes text")).not.toBeInTheDocument();
     });
+
+    it("shows and saves a span tree on another trace of its project, but not in another project", async () => {
+      // A span tree draws the trace on screen; its config is display options.
+      const spanTree = {
+        id: "tree",
+        type: "span_tree",
+        title: "Span tree",
+        config: { showMetrics: true },
+      };
+      const view = render(tab());
+      await ask();
+      deliver(spanTree);
+
+      view.rerender(tab({ projectId: PROJECT_2 }));
+      expect(screen.queryByText("Span tree")).not.toBeInTheDocument();
+
+      view.rerender(tab({ traceId: TRACE_B }));
+      expect(screen.getByText("Span tree")).toBeInTheDocument();
+      expect(saveView().config.widgets).toEqual([spanTree]);
+    });
   });
 
   describe("two unsaved drawers open at once", () => {
