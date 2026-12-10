@@ -57,6 +57,15 @@ from simulate.views.rl_front_door import (
     SplitsView,
     TasksView,
 )
+from simulate.views.rl_ui import (
+    RlUiAttemptDetailView,
+    RlUiAttemptLogView,
+    RlUiAttemptsView,
+    RlUiPassRulesView,
+    RlUiRunLogsView,
+    RlUiScenariosView,
+    RlUiSupportView,
+)
 from simulate.views.run_test import (
     AddEvalConfigView,
     AllActiveTestsView,
@@ -436,6 +445,76 @@ urlpatterns = [
         "api/rl-access/ready/<uuid:suite_release_id>/",
         ReadyRlAccessView.as_view(),
         name="rl-access-ready",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/support/",
+        RlUiSupportView.as_view(),
+        name="rl-ui-support",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/support/",
+        RlUiSupportView.as_view(),
+        name="rl-ui-ready-support",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/scenarios/",
+        RlUiScenariosView.as_view(),
+        name="rl-ui-scenarios",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/scenarios/",
+        RlUiScenariosView.as_view(),
+        name="rl-ui-ready-scenarios",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/pass-rules/",
+        RlUiPassRulesView.as_view(),
+        name="rl-ui-pass-rules",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/pass-rules/",
+        RlUiPassRulesView.as_view(),
+        name="rl-ui-ready-pass-rules",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/attempts/",
+        RlUiAttemptsView.as_view(),
+        name="rl-ui-attempts",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/attempts/",
+        RlUiAttemptsView.as_view(),
+        name="rl-ui-ready-attempts",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/attempts/<str:attempt_ref>/",
+        RlUiAttemptDetailView.as_view(),
+        name="rl-ui-attempt-detail",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/attempts/<str:attempt_ref>/",
+        RlUiAttemptDetailView.as_view(),
+        name="rl-ui-ready-attempt-detail",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/attempts/<str:attempt_ref>/log/",
+        RlUiAttemptLogView.as_view(),
+        name="rl-ui-attempt-log",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/attempts/<str:attempt_ref>/log/",
+        RlUiAttemptLogView.as_view(),
+        name="rl-ui-ready-attempt-log",
+    ),
+    path(
+        "api/rl-ui/<uuid:environment_id>/runs/<str:run_ref>/logs/",
+        RlUiRunLogsView.as_view(),
+        name="rl-ui-run-logs",
+    ),
+    path(
+        "api/rl-ui/ready/<uuid:suite_release_id>/runs/<str:run_ref>/logs/",
+        RlUiRunLogsView.as_view(),
+        name="rl-ui-ready-run-logs",
     ),
     re_path(_RL + r"sessions/?$", SessionsView.as_view(), name="rl-sessions"),
     re_path(

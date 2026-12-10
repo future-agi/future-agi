@@ -1,0 +1,677 @@
+"""Targeted unit tests for PR #4: RL UI read endpoints A (support, lock add_scenarios,
+scenarios, pass-rules, attempts, attempt replay, and logs)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from django.core.cache import cache
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
+from simulate.models import (
+    CallExecution,
+    CallLogEntry,
+    ChatMessageModel,
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+    RlEvaluation,
+    RlSession,
+    RunTest,
+    TestExecution,
+)
+from simulate.models.harness_versioning import (
+    HarnessLockedVersion,
+    HarnessTaskSplit,
+    TaskSplit,
+)
+from simulate.services import rl_built, rl_runs
+from simulate.services.harness_versioning.locked_versions import (
+    MIN_TEST_TASKS,
+    Task,
+    _add_scenarios_needed,
+    plan_with_choices,
+)
+from simulate.services.hosted_harness import HostedHarnessError
+from simulate.tests.test_rl_front_door import _key
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture(autouse=True)
+def _enable_versioning(settings):
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+
+def _user_client(workspace, user) -> APIClient:
+    key = _key(workspace.organization, workspace, user, "user")
+    client = APIClient()
+    client.credentials(
+        HTTP_X_API_KEY=key.api_key,
+        HTTP_X_SECRET_KEY=key.secret_key,
+    )
+    return client
+
+
+def _create_hosted_run(
+    lock: HarnessLockedVersion,
+    *,
+    scenario_keys: list[str],
+    split: str = TaskSplit.TRAIN,
+    rl_test_eval: bool = False,
+    created_at=None,
+) -> tuple[HostedHarnessJob, list[HostedHarnessExecution]]:
+    env = lock.environment
+    metadata: dict[str, object] = {"policy_endpoint": "https://example.com/v1"}
+    if rl_test_eval:
+        metadata["rl_test_eval"] = str(uuid.uuid4())
+    run = HostedHarnessJob.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        locked_version=lock,
+        split=split,
+        state=HostedHarnessJob.State.SUCCEEDED,
+        payload={"metadata": metadata},
+    )
+    if created_at is not None:
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            created_at=created_at
+        )
+        run.refresh_from_db()
+
+    run_test = RunTest.objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        name=f"run-{run.id}",
+    )
+    test_exec = TestExecution.objects.create(run_test=run_test)
+    executions: list[HostedHarnessExecution] = []
+    for idx, key in enumerate(scenario_keys):
+        source = HostedHarnessScenario.no_workspace_objects.filter(
+            job=env, scenario_key=key
+        ).first()
+        if source is None:
+            source = HostedHarnessScenario.no_workspace_objects.create(
+                job=env, scenario_key=key, name=key
+            )
+        call_exec = CallExecution.objects.create(test_execution=test_exec)
+        ex = HostedHarnessExecution.no_workspace_objects.create(
+            job=run,
+            source_scenario=source,
+            execution_key=key,
+            trial_index=idx,
+            call_execution=call_exec,
+        )
+        executions.append(ex)
+    return run, executions
+
+
+def _attach_receipt(
+    execution: HostedHarnessExecution,
+    *,
+    passed: bool,
+    sub_goals: list[dict[str, object]],
+    status: str = "completed",
+):
+    from simulate.models import HostedHarnessReceipt
+
+    policy_calls = 1 if passed else 0
+    receipt = HostedHarnessReceipt.objects.create(
+        execution=execution,
+        status=status,
+        body={
+            "call": {
+                "policy_calls": policy_calls,
+                "reward_definition": rl_runs.REWARD_DEFINITION,
+            },
+            "sub_goals": sub_goals,
+        },
+    )
+    return receipt
+
+
+class _FakeLogStorage:
+    def __init__(self, payload: bytes):
+        self.payload = payload
+
+    def get_object(self, bucket_name: str, object_name: str):
+        data = self.payload
+
+        class _Obj:
+            def read(self):
+                return data
+
+            def close(self):
+                return None
+
+            def release_conn(self):
+                return None
+
+        return _Obj()
+
+
+def test_support_not_locked_other_org_and_trainer_refused(
+    environment, lock, user, workspace, monkeypatch
+):
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+
+    # Trainer key is refused.
+    trainer_key = _key(workspace.organization, workspace, user, "rl_trainer")
+    trainer_client = APIClient()
+    trainer_client.credentials(
+        HTTP_X_API_KEY=trainer_key.api_key,
+        HTTP_X_SECRET_KEY=trainer_key.secret_key,
+    )
+    assert trainer_client.get(f"{base}/support/").status_code == 403
+
+    # Other organization gets 404.
+    other_org = type(workspace.organization).objects.create(name="Other Org")
+    other_ws = Workspace.objects.create(organization=other_org, name="Other WS")
+    other_user = User.objects.create_user(
+        email="other@example.com", password="pw", organization=other_org
+    )
+    other_client = _user_client(other_ws, other_user)
+    assert other_client.get(f"{base}/support/").status_code == 404
+    assert other_client.get(f"{base}/scenarios/").status_code == 404
+
+    # Locked support response.
+    res = client.get(f"{base}/support/")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["locked"] is True
+    assert body["lock"]["label"] == lock.label
+    assert body["outside_agent"]["supported"] is True
+    assert body["outside_agent"]["unserved_scenarios"] == {
+        "known": False,
+        "count": 0,
+        "items": [],
+    }
+    assert body["held_out"]["available"] is False
+    assert body["held_out"]["reason_code"] == "setting_off"
+
+    # Unlocking -> support returns locked=False, others return 409 not_locked.
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+        unlocked_at=timezone.now()
+    )
+    unlocked_res = client.get(f"{base}/support/")
+    assert unlocked_res.status_code == 200
+    assert unlocked_res.json()["locked"] is False
+    assert unlocked_res.json()["lock"] is None
+    missing_id = uuid.uuid4()
+    for subpath in (
+        "scenarios/",
+        "pass-rules/",
+        "attempts/",
+        f"attempts/s_{missing_id}/",
+        f"attempts/s_{missing_id}/log/",
+        "runs/untagged/logs/",
+    ):
+        r = client.get(f"{base}/{subpath}")
+        assert r.status_code == 409
+        assert r.json()["error"] == "not_locked"
+
+
+def test_support_unserved_scenarios_known_and_bundle_change(
+    environment, lock, user, workspace, monkeypatch
+):
+    cache.clear()
+    client = _user_client(workspace, user)
+    monkeypatch.setattr(rl_built, "is_built", lambda _lock: True)
+    monkeypatch.setattr(rl_built, "_bundle_key", lambda _lock: "bundle-v1")
+
+    res1 = client.get(f"/simulate/api/rl-ui/{environment.id}/support/")
+    assert res1.status_code == 200
+    assert res1.json()["outside_agent"]["unserved_scenarios"] == {
+        "known": False,
+        "count": 0,
+        "items": [],
+    }
+
+    rl_built.remember_unserved(lock, {"refund-over-limit": "tool missing"})
+    res2 = client.get(f"/simulate/api/rl-ui/{environment.id}/support/")
+    assert res2.status_code == 200
+    assert res2.json()["outside_agent"]["unserved_scenarios"] == {
+        "known": True,
+        "count": 1,
+        "items": [{"scenario": "refund-over-limit", "why": "tool missing"}],
+    }
+
+    # Bundle key changes -> known becomes False again.
+    monkeypatch.setattr(rl_built, "_bundle_key", lambda _lock: "bundle-v2")
+    res3 = client.get(f"/simulate/api/rl-ui/{environment.id}/support/")
+    assert res3.status_code == 200
+    assert res3.json()["outside_agent"]["unserved_scenarios"] == {
+        "known": False,
+        "count": 0,
+        "items": [],
+    }
+
+
+def test_add_scenarios_real_planner_and_ready_lock_refusal(
+    environment, lock, user, workspace
+):
+    # Verify real planner computation for 3, 7, and 10 runnable scenarios.
+    for n in (3, 7, 10):
+        tasks = [
+            Task(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"task-{n}-{i}"),
+                f"sc-{i}",
+                "routine",
+            )
+            for i in range(n)
+        ]
+        k = _add_scenarios_needed(tasks, str(environment.id))
+        assert k is not None and k >= 1
+        plan = plan_with_choices(
+            tasks
+            + [
+                Task(
+                    uuid.uuid5(uuid.NAMESPACE_URL, f"extra-{i}"),
+                    f"extra-{i}",
+                    "",
+                )
+                for i in range(k)
+            ],
+            str(environment.id),
+        )
+        assert plan.test >= MIN_TEST_TASKS
+        if k > 1:
+            prev_plan = plan_with_choices(
+                tasks
+                + [
+                    Task(
+                        uuid.uuid5(uuid.NAMESPACE_URL, f"extra-{i}"),
+                        f"extra-{i}",
+                        "",
+                    )
+                    for i in range(k - 1)
+                ],
+                str(environment.id),
+            )
+            assert prev_plan.test < MIN_TEST_TASKS
+
+    # Re-lock with retained test tasks: retained test tasks count toward MIN_TEST_TASKS.
+    retained_tasks = [
+        Task(
+            uuid.uuid5(uuid.NAMESPACE_URL, f"retained-{i}"),
+            f"ret-{i}",
+            "routine",
+        )
+        for i in range(5)
+    ]
+    # Simulate 2 retained test tasks from an earlier lock.
+    for i in range(2):
+        HarnessTaskSplit.no_workspace_objects.create(
+            environment=environment,
+            scenario_id=retained_tasks[i].scenario_id,
+            split=TaskSplit.TEST,
+            first_locked_version=lock,
+        )
+    k_relock = _add_scenarios_needed(retained_tasks, str(environment.id))
+    assert k_relock is not None
+    assert k_relock >= 1
+
+
+def test_lock_too_few_test_and_ready_test_details(
+    environment, user, workspace, monkeypatch
+):
+    from simulate.services.harness_versioning import locked_versions
+
+    # Mock _plan_lock inputs for user-built environment with 3 runnable tasks.
+    tasks_3 = [
+        Task(uuid.uuid5(uuid.NAMESPACE_URL, f"t-{i}"), f"sc-{i}", "routine")
+        for i in range(3)
+    ]
+    pair = SimpleNamespace(
+        environment=SimpleNamespace(id=uuid.uuid4()),
+        suite=SimpleNamespace(id=uuid.uuid4()),
+    )
+    monkeypatch.setattr(locked_versions, "default_run_pins", lambda _job: None)
+    monkeypatch.setattr(
+        locked_versions, "production_bound", lambda _job, _pins: set()
+    )
+    monkeypatch.setattr(
+        locked_versions, "scorable_tasks", lambda *_args, **_kwargs: tasks_3
+    )
+    monkeypatch.setattr(locked_versions, "ready_line", lambda _job: None)
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        locked_versions._plan_lock(environment, pair)
+    assert exc_info.value.code == "lock_too_few_test"
+    assert exc_info.value.details["min_test_tasks"] == 4
+    assert exc_info.value.details["runnable"] == 3
+    assert exc_info.value.details["add_scenarios"] >= 1
+
+    # Ready environment refusal has min_test_tasks=4 and NO add_scenarios.
+    ready_line = SimpleNamespace(
+        comparable=True,
+        splits={t.key: TaskSplit.TEST for t in tasks_3[:1]},
+    )
+    monkeypatch.setattr(locked_versions, "ready_line", lambda _job: ready_line)
+    monkeypatch.setattr(
+        locked_versions,
+        "_ready_plan",
+        lambda _tasks, _assigned, _line: locked_versions.SplitPlan(
+            train=2, test=1, test_target=1, assign={}, splits={}
+        ),
+    )
+    with pytest.raises(HostedHarnessError) as ready_exc:
+        locked_versions._plan_lock(environment, pair)
+    assert ready_exc.value.code == "lock_too_few_ready_test"
+    assert ready_exc.value.details["min_test_tasks"] == 4
+    assert "add_scenarios" not in ready_exc.value.details
+
+
+def test_scenarios_pass_rules_attempts_and_leak_prevention(
+    environment, lock, user, workspace, monkeypatch
+):
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    train_keys = [
+        k for k, v in lock.splits.items() if v == TaskSplit.TRAIN
+    ]
+    test_keys = [
+        k for k, v in lock.splits.items() if v == TaskSplit.TEST
+    ]
+    assert len(train_keys) >= 2 and len(test_keys) >= 1
+    sc_a, sc_b = train_keys[0], train_keys[1]
+    sc_test = test_keys[0]
+
+    # Attach scenario title/category and sub-goal metadata.
+    HostedHarnessScenario.no_workspace_objects.filter(
+        job=environment, scenario_key=sc_a
+    ).update(name="Scenario A Title", use_case="billing")
+    monkeypatch.setattr(
+        "simulate.services.rl_ui.environment_sub_goals",
+        lambda _env: {
+            "rule_alpha": {"what": "Alpha check", "kind": "checkpoint"},
+            "rule_beta": {"what": "Beta judge", "kind": "judge"},
+        },
+    )
+
+    now = timezone.now()
+    # Outside-agent sessions: 2 on sc_a (newest failed, older passed), 1 running (null in last_20).
+    s_old = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(minutes=30),
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(minutes=29),
+        reward=1.0,
+        grading={
+            "graded": True,
+            "ended": "done",
+            "observations": {"sub_goals": {"rule_alpha": True, "rule_beta": True}},
+        },
+        speech_tool="say_",
+        first_message="Hello from customer",
+        moves=[
+            {"tool": "say_", "arguments": {"message": "Hi"}, "ok": True, "output": "Need help"},
+            {"tool": "lookup_order", "arguments": {"id": "1"}, "ok": True, "output": "ok"},
+            {"tool": "end_conversation", "arguments": {"message": "Bye"}, "ok": True, "output": ""},
+        ],
+    )
+    RlSession.no_workspace_objects.filter(id=s_old.id).update(
+        created_at=now - timedelta(minutes=30)
+    )
+
+    s_new = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(minutes=10),
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(minutes=9),
+        reward=0.0,
+        grading={
+            "graded": True,
+            "ended": "done",
+            "observations": {
+                "sub_goals": {"rule_alpha": False, "rule_beta": False},
+                "sub_goal_reasons": {
+                    "rule_alpha": "Alpha missed",
+                    "rule_beta": "Beta missed",
+                },
+            },
+        },
+        log_key=f"rl-logs/{workspace.organization_id}/s_new.jsonl",
+    )
+    RlSession.no_workspace_objects.filter(id=s_new.id).update(
+        created_at=now - timedelta(minutes=10)
+    )
+
+    s_running = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        sandbox_token="tok",
+        state=RlSession.State.READY,
+        last_seen_at=now - timedelta(minutes=5),
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+    )
+    RlSession.no_workspace_objects.filter(id=s_running.id).update(
+        created_at=now - timedelta(minutes=5)
+    )
+
+    # Hosted-agent run (train) on sc_b, plus a previous hosted run for change_vs_previous.
+    prev_run, prev_execs = _create_hosted_run(
+        lock, scenario_keys=[sc_b], created_at=now - timedelta(hours=2)
+    )
+    _attach_receipt(
+        prev_execs[0],
+        passed=False,
+        sub_goals=[{"name": "rule_alpha", "held": False, "reason": "Earlier fail"}],
+    )
+    run, execs = _create_hosted_run(
+        lock, scenario_keys=[sc_b], created_at=now - timedelta(minutes=2)
+    )
+    _attach_receipt(
+        execs[0],
+        passed=True,
+        sub_goals=[{"name": "rule_alpha", "held": True, "reason": ""}],
+    )
+
+    # LEAK OBJECTS: blind evaluation session + test-split session + rl_test_eval hosted run.
+    evaluation = RlEvaluation.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        trials=1,
+    )
+    leak_session = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        test_evaluation=evaluation,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task=sc_test,
+        split=TaskSplit.TEST,
+        finished_at=now,
+        reward=0.0,
+        grading={
+            "graded": True,
+            "observations": {
+                "sub_goals": {"secret_test_rule": False},
+                "sub_goal_reasons": {"secret_test_rule": "LEAKED SENTENCE"},
+            },
+        },
+        log_key="rl-logs/leak.jsonl",
+    )
+    _, leak_execs = _create_hosted_run(
+        lock, scenario_keys=[sc_test], split=TaskSplit.TEST, rl_test_eval=True
+    )
+    _attach_receipt(
+        leak_execs[0],
+        passed=False,
+        sub_goals=[{"name": "secret_test_rule", "held": False, "reason": "LEAKED HOSTED"}],
+    )
+
+    # 1. scenarios/
+    sc_res = client.get(f"{base}/scenarios/")
+    assert sc_res.status_code == 200
+    sc_rows = {row["scenario"]: row for row in sc_res.json()["results"]}
+    assert sc_test not in sc_rows
+    assert sc_a in sc_rows and sc_b in sc_rows
+    assert sc_rows[sc_a]["title"] == "Scenario A Title"
+    assert sc_rows[sc_a]["category"] == "billing"
+    assert sc_rows[sc_a]["attempts"] == 3
+    assert sc_rows[sc_a]["scored"] == 2
+    assert sc_rows[sc_a]["passed"] == 1
+    assert sc_rows[sc_a]["not_scored"] == 1
+    assert sc_rows[sc_a]["pass_rate"] == 0.5
+    # last_20 newest first: running (null), failed (0), passed (1).
+    assert sc_rows[sc_a]["last_20"] == [None, 0, 1]
+    # Tie between rule_alpha (1) and rule_beta (1) breaks alphabetically -> rule_alpha.
+    assert sc_rows[sc_a]["most_common_failure"] == {
+        "rule": "rule_alpha",
+        "what": "Alpha check",
+        "kind": "code",
+        "missed": 1,
+        "sentence": "Alpha missed",
+    }
+
+    # 2. pass-rules/ (whole lock + hosted run delta)
+    pr_res = client.get(f"{base}/pass-rules/")
+    assert pr_res.status_code == 200
+    rules = {row["rule"]: row for row in pr_res.json()["results"]}
+    assert "secret_test_rule" not in rules
+    assert rules["rule_alpha"]["checked"] == 3  # 2 outside + 1 hosted
+    assert rules["rule_alpha"]["passed"] == 2
+    assert rules["rule_alpha"]["common_sentence"] == "Alpha missed"
+    assert rules["rule_alpha"]["change_vs_previous"] is None
+
+    pr_hosted = client.get(f"{base}/pass-rules/?run=hr_{run.id}")
+    assert pr_hosted.status_code == 200
+    hosted_rules = {row["rule"]: row for row in pr_hosted.json()["results"]}
+    assert hosted_rules["rule_alpha"]["pass_rate"] == 1.0
+    assert hosted_rules["rule_alpha"]["change_vs_previous"] == 1.0
+
+    # 3. attempts/ (list, filtering, leak check)
+    att_res = client.get(f"{base}/attempts/")
+    assert att_res.status_code == 200
+    att_refs = {row["attempt_ref"]: row for row in att_res.json()["results"]}
+    assert f"s_{leak_session.id}" not in att_refs
+    assert f"e_{leak_execs[0].call_execution_id}" not in att_refs
+    assert f"s_{s_old.id}" in att_refs
+    assert f"e_{execs[0].call_execution_id}" in att_refs
+
+    # 4. attempts/<ref>/ replay (say_ + first_message + end_conversation) + leak 404
+    detail = client.get(f"{base}/attempts/s_{s_old.id}/")
+    assert detail.status_code == 200
+    assert detail.json()["replay"] == [
+        {"role": "customer", "text": "Hello from customer"},
+        {"role": "agent", "text": "Hi"},
+        {"role": "customer", "text": "Need help"},
+        {"role": "tool", "tool": "lookup_order", "arguments": {"id": "1"}, "ok": True, "output": "ok"},
+        {"role": "agent", "text": "Bye"},
+    ]
+    assert client.get(f"{base}/attempts/s_{leak_session.id}/").status_code == 404
+    assert client.get(f"{base}/attempts/e_{leak_execs[0].call_execution_id}/").status_code == 404
+
+    # 5. logs (attempt log + run logs + leak 404)
+    log_payload = (
+        json.dumps({"at": "2026-12-10T00:00:00Z", "level": "error", "text": "boom"})
+        + "\n"
+    ).encode()
+    monkeypatch.setattr(
+        "tfc.utils.storage_client.get_storage_client",
+        lambda: _FakeLogStorage(log_payload),
+    )
+    log_res = client.get(f"{base}/attempts/s_{s_new.id}/log/")
+    assert log_res.status_code == 200
+    assert log_res.json() == {
+        "lines": [{"at": "2026-12-10T00:00:00Z", "level": "error", "text": "boom"}],
+        "truncated": False,
+    }
+    assert client.get(f"{base}/attempts/s_{s_old.id}/log/").status_code == 404
+    assert client.get(f"{base}/attempts/s_{leak_session.id}/log/").status_code == 404
+
+    run_logs_res = client.get(f"{base}/runs/untagged/logs/")
+    assert run_logs_res.status_code == 200
+    assert run_logs_res.json()["count"] == 1
+    assert run_logs_res.json()["results"][0]["attempt_ref"] == f"s_{s_new.id}"
+    assert run_logs_res.json()["results"][0]["errors"] == 1
+
+
+def test_hosted_attempt_replay_and_logs(environment, lock, user, workspace):
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    train_keys = [
+        k for k, v in lock.splits.items() if v == TaskSplit.TRAIN
+    ]
+    sc = train_keys[0]
+    run, execs = _create_hosted_run(lock, scenario_keys=[sc])
+    ex = execs[0]
+    _attach_receipt(
+        ex,
+        passed=False,
+        sub_goals=[{"name": "g1", "held": False, "reason": "Wrong answer"}],
+    )
+    ChatMessageModel.objects.create(
+        call_execution=ex.call_execution,
+        role="user",
+        content=[{"role": "user", "content": "Where is my refund?"}],
+    )
+    ChatMessageModel.objects.create(
+        call_execution=ex.call_execution,
+        role="assistant",
+        content=[
+            {
+                "kind": "tool_calls",
+                "tool_calls": [{"name": "get_refund", "arguments": {"id": "9"}}],
+            },
+            {"kind": "tool_call_result", "content": "pending"},
+            {"role": "assistant", "content": "It is pending."},
+        ],
+    )
+    CallLogEntry.objects.create(
+        call_execution=ex.call_execution,
+        source=CallLogEntry.LogSource.CUSTOMER,
+        logged_at=timezone.now(),
+        level=40,
+        severity_text="ERROR",
+        body="sandbox failed",
+        payload={},
+    )
+
+    detail = client.get(f"{base}/attempts/e_{ex.call_execution_id}/")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["has_log"] is True
+    assert body["replay"] == [
+        {"role": "customer", "text": "Where is my refund?"},
+        {"role": "tool", "tool": "get_refund", "arguments": {"id": "9"}, "ok": True, "output": "pending"},
+        {"role": "agent", "text": "It is pending."},
+    ]
+    assert body["rules"][0]["sentence"] == "Wrong answer"
+
+    log_res = client.get(f"{base}/attempts/e_{ex.call_execution_id}/log/")
+    assert log_res.status_code == 200
+    assert log_res.json()["lines"][0]["level"] == "error"
+    assert log_res.json()["lines"][0]["text"] == "sandbox failed"
+
+    run_logs = client.get(f"{base}/runs/hr_{run.id}/logs/")
+    assert run_logs.status_code == 200
+    assert run_logs.json()["count"] == 1
+    assert run_logs.json()["results"][0]["errors"] == 1
