@@ -1,0 +1,262 @@
+{
+  "run_test": {
+    "status": true,
+    "result": [
+      {
+        "name": "Payload gate",
+        "id": "00000000-0000-0000-0000-00000000000b",
+        "output_type": "Pass/Fail",
+        "result": [
+          {
+            "name": null,
+            "id": "00000000-0000-0000-0000-000000000015",
+            "total_cells": 2,
+            "output": {
+              "pass": 50.0,
+              "fail": 50.0,
+              "pass_count": 1,
+              "fail_count": 1,
+              "not_applicable_count": 0,
+              "inconclusive_count": 0
+            }
+          },
+          {
+            "name": "",
+            "id": "00000000-0000-0000-0000-000000000016",
+            "total_cells": 1,
+            "output": {
+              "pass": 100.0,
+              "fail": 0.0,
+              "pass_count": 1,
+              "fail_count": 0,
+              "not_applicable_count": 1,
+              "inconclusive_count": 0
+            }
+          }
+        ],
+        "total_pass_rate": 66.67
+      },
+      {
+        "name": "Payload score",
+        "id": "00000000-0000-0000-0000-00000000000c",
+        "output_type": "score",
+        "result": [
+          {
+            "name": "Score",
+            "id": "00000000-0000-0000-0000-000000000017",
+            "total_cells": 1,
+            "output": {
+              "p5": 80.0,
+              "p10": 80.0,
+              "p20": 80.0,
+              "p30": 80.0,
+              "p40": 80.0,
+              "p50": 80.0,
+              "p60": 80.0,
+              "p70": 80.0,
+              "p80": 80.0,
+              "p90": 80.0,
+              "p95": 80.0,
+              "p100": 80.0
+            },
+            "avg_score": 80.0
+          }
+        ],
+        "total_avg": 80.0
+      },
+      {
+        "name": "Payload choice",
+        "id": "00000000-0000-0000-0000-00000000000d",
+        "output_type": "choices",
+        "result": [
+          {
+            "name": "Mood",
+            "id": "00000000-0000-0000-0000-000000000018",
+            "total_cells": 1,
+            "output": {
+              "warm": 100.0
+            },
+            "avg_score": null
+          }
+        ],
+        "total_choices_avg": {
+          "warm": 100.0
+        }
+      }
+    ]
+  },
+  "comparison": {
+    "status": true,
+    "result": {
+      "00000000-0000-0000-0000-00000000001f": [
+        {
+          "name": "Payload gate",
+          "id": "00000000-0000-0000-0000-00000000000b",
+          "output_type": "Pass/Fail",
+          "result": [
+            {
+              "name": null,
+              "id": "00000000-0000-0000-0000-000000000015",
+              "total_cells": 2,
+              "output": {
+                "pass": 50.0,
+                "fail": 50.0,
+                "pass_count": 1,
+                "fail_count": 1,
+                "not_applicable_count": 0,
+                "inconclusive_count": 0
+              }
+            },
+            {
+              "name": "",
+              "id": "00000000-0000-0000-0000-000000000016",
+              "total_cells": 1,
+              "output": {
+                "pass": 100.0,
+                "fail": 0.0,
+                "pass_count": 1,
+                "fail_count": 0,
+                "not_applicable_count": 1,
+                "inconclusive_count": 0
+              }
+            }
+          ],
+          "total_pass_rate": 66.67
+        },
+        {
+          "name": "Payload score",
+          "id": "00000000-0000-0000-0000-00000000000c",
+          "output_type": "score",
+          "result": [
+            {
+              "name": "Score",
+              "id": "00000000-0000-0000-0000-000000000017",
+              "total_cells": 1,
+              "output": {
+                "p5": 80.0,
+                "p10": 80.0,
+                "p20": 80.0,
+                "p30": 80.0,
+                "p40": 80.0,
+                "p50": 80.0,
+                "p60": 80.0,
+                "p70": 80.0,
+                "p80": 80.0,
+                "p90": 80.0,
+                "p95": 80.0,
+                "p100": 80.0
+              },
+              "avg_score": 80.0
+            }
+          ],
+          "total_avg": 80.0
+        },
+        {
+          "name": "Payload choice",
+          "id": "00000000-0000-0000-0000-00000000000d",
+          "output_type": "choices",
+          "result": [
+            {
+              "name": "Mood",
+              "id": "00000000-0000-0000-0000-000000000018",
+              "total_cells": 1,
+              "output": {
+                "warm": 100.0
+              },
+              "avg_score": null
+            }
+          ],
+          "total_choices_avg": {
+            "warm": 100.0
+          }
+        }
+      ]
+    }
+  },
+  "agent_version": {
+    "status": true,
+    "result": [
+      {
+        "name": "Payload gate",
+        "id": "00000000-0000-0000-0000-00000000000b",
+        "output_type": "Pass/Fail",
+        "result": [
+          {
+            "name": null,
+            "id": "00000000-0000-0000-0000-000000000015",
+            "total_cells": 2,
+            "output": {
+              "pass": 50.0,
+              "fail": 50.0,
+              "pass_count": 1,
+              "fail_count": 1,
+              "not_applicable_count": 0,
+              "inconclusive_count": 0
+            }
+          },
+          {
+            "name": "",
+            "id": "00000000-0000-0000-0000-000000000016",
+            "total_cells": 1,
+            "output": {
+              "pass": 100.0,
+              "fail": 0.0,
+              "pass_count": 1,
+              "fail_count": 0,
+              "not_applicable_count": 1,
+              "inconclusive_count": 0
+            }
+          }
+        ],
+        "total_pass_rate": 66.67
+      },
+      {
+        "name": "Payload score",
+        "id": "00000000-0000-0000-0000-00000000000c",
+        "output_type": "score",
+        "result": [
+          {
+            "name": "Score",
+            "id": "00000000-0000-0000-0000-000000000017",
+            "total_cells": 1,
+            "output": {
+              "p5": 80.0,
+              "p10": 80.0,
+              "p20": 80.0,
+              "p30": 80.0,
+              "p40": 80.0,
+              "p50": 80.0,
+              "p60": 80.0,
+              "p70": 80.0,
+              "p80": 80.0,
+              "p90": 80.0,
+              "p95": 80.0,
+              "p100": 80.0
+            },
+            "avg_score": 80.0
+          }
+        ],
+        "total_avg": 80.0
+      },
+      {
+        "name": "Payload choice",
+        "id": "00000000-0000-0000-0000-00000000000d",
+        "output_type": "choices",
+        "result": [
+          {
+            "name": "Mood",
+            "id": "00000000-0000-0000-0000-000000000018",
+            "total_cells": 1,
+            "output": {
+              "warm": 100.0
+            },
+            "avg_score": null
+          }
+        ],
+        "total_choices_avg": {
+          "warm": 100.0
+        }
+      }
+    ]
+  }
+}
