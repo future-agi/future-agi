@@ -1622,10 +1622,18 @@ def test_runs_pinning_release_digest_when_scenarios_changed(
         assert run.locked_version_id == older_lock.id
         assert run.suite_version_id == older_lock.suite_version_id
 
-    # Digest-only env_digest matches both active locks, so it resolves to the newest active lock.
+    # Env-only release_digest is ambiguous when active locks have different suites: refuse 409.
     env_only = _start(trainer, {"release_digest": env_digest})
-    assert env_only.status_code == 201
-    env_only_run = HostedHarnessJob.no_workspace_objects.get(
-        id=env_only.json()["run_id"]
-    )
-    assert env_only_run.locked_version_id == newer_lock.id
+    assert env_only.status_code == 409
+    assert env_only.json()["error"] == "lock_mismatch"
+    assert "lock_id" in env_only.json()["message"]
+
+    from simulate.services import rl_sessions
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        rl_sessions.verify_playable_pin(
+            Playable.of(newer_lock), release_digest=env_digest
+        )
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "lock_mismatch"

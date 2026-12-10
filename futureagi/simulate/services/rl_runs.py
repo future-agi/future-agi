@@ -220,17 +220,22 @@ def _authored_lock(
             )
         return match
     if release_digest is not None:
-        match = next(
-            (lock for lock in named if _lock_matches_digest(lock, release_digest)),
-            None,
-        )
-        if match is None:
+        matches = [lock for lock in named if _lock_matches_digest(lock, release_digest)]
+        if not matches:
             raise _refuse(
                 "lock_mismatch",
                 f"Environment {env_name!r} is not on release digest {release_digest!r}.",
                 409,
             )
-        return match
+        if len({lock.suite_version_id for lock in matches}) > 1:
+            raise _refuse(
+                "lock_mismatch",
+                f"Environment {env_name!r} has multiple active locks for release digest"
+                f" {release_digest!r} with different suites; pass"
+                " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
+                409,
+            )
+        return matches[0]
     return named[0]
 
 

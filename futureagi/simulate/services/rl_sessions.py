@@ -642,6 +642,7 @@ def _verify_pin_values(
     lock_id: str | None,
     release_digest: str | None,
     subject: str,
+    environment_id: Any = None,
 ) -> None:
     if lock_id is not None:
         normalized_lock_id = normalize_lock_id(lock_id)
@@ -651,16 +652,38 @@ def _verify_pin_values(
                 f"{subject} is not on locked version {lock_id!r}.",
                 409,
             )
-    if release_digest is not None and release_digest not in (
-        env_digest,
-        suite_digest,
-        f"{env_digest}:{suite_digest}",
-    ):
-        raise _refuse(
-            "lock_mismatch",
-            f"{subject} is not on release digest {release_digest!r}.",
-            409,
-        )
+    if release_digest is not None:
+        if release_digest not in (
+            env_digest,
+            suite_digest,
+            f"{env_digest}:{suite_digest}",
+        ):
+            raise _refuse(
+                "lock_mismatch",
+                f"{subject} is not on release digest {release_digest!r}.",
+                409,
+            )
+        if (
+            lock_id is None
+            and release_digest == env_digest
+            and env_digest != suite_digest
+            and environment_id is not None
+        ):
+            matching_suites = set(
+                HarnessLockedVersion.no_workspace_objects.filter(
+                    environment_id=environment_id,
+                    unlocked_at__isnull=True,
+                    environment_version__hash=release_digest,
+                ).values_list("suite_version_id", flat=True)
+            )
+            if len(matching_suites) > 1:
+                raise _refuse(
+                    "lock_mismatch",
+                    f"{subject} has multiple active locks for release digest"
+                    f" {release_digest!r} with different suites; pass"
+                    " '<env_digest>:<suite_digest>' or 'lock_id' to select one.",
+                    409,
+                )
 
 
 def verify_lock_pin(request, lock: HarnessLockedVersion) -> None:
@@ -673,6 +696,7 @@ def verify_lock_pin(request, lock: HarnessLockedVersion) -> None:
         lock_id=lock_id,
         release_digest=release_digest,
         subject=f"Lock {lock.id}",
+        environment_id=lock.environment_id,
     )
 
 
@@ -691,6 +715,9 @@ def verify_playable_pin(
         lock_id=lock_id,
         release_digest=release_digest,
         subject=f"Environment {playable.public_name!r}",
+        environment_id=playable.lock.environment_id
+        if playable.lock is not None
+        else None,
     )
 
 
