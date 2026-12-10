@@ -62442,6 +62442,10 @@ export const simulateApiAgentFixRunsListResponseResultsItemReportOneStoppedAtBud
 
 export const simulateApiAgentFixRunsListResponseResultsItemReportOneStoppedAtBudgetOneOfMin = 0;
 
+export const simulateApiAgentFixRunsListResponseResultsItemQueueOneAheadMin = 0;
+
+export const simulateApiAgentFixRunsListResponseResultsItemQueueOneEstimatedWaitSecondsOneMin = 0;
+
 export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneTargetCountMin = 0;
 
 export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneSubmittedCountMin = 0;
@@ -62453,10 +62457,6 @@ export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOne
 export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneCheckTotalMin = 0;
 
 export const simulateApiAgentFixRunsListResponseResultsItemVariationsProgressOneElapsedSecondsMin = 0;
-
-export const simulateApiAgentFixRunsListResponseResultsItemQueueOneAheadMin = 0;
-
-export const simulateApiAgentFixRunsListResponseResultsItemQueueOneEstimatedWaitSecondsOneMin = 0;
 
 export const simulateApiAgentFixRunsListResponseResultsItemCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
@@ -63812,6 +63812,10 @@ export const simulateApiAgentFixRunsReadResponseReportOneStoppedAtBudgetOneTried
 
 export const simulateApiAgentFixRunsReadResponseReportOneStoppedAtBudgetOneOfMin = 0;
 
+export const simulateApiAgentFixRunsReadResponseQueueOneAheadMin = 0;
+
+export const simulateApiAgentFixRunsReadResponseQueueOneEstimatedWaitSecondsOneMin = 0;
+
 export const simulateApiAgentFixRunsReadResponseVariationsProgressOneTargetCountMin = 0;
 
 export const simulateApiAgentFixRunsReadResponseVariationsProgressOneSubmittedCountMin = 0;
@@ -63823,10 +63827,6 @@ export const simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckedCoun
 export const simulateApiAgentFixRunsReadResponseVariationsProgressOneCheckTotalMin = 0;
 
 export const simulateApiAgentFixRunsReadResponseVariationsProgressOneElapsedSecondsMin = 0;
-
-export const simulateApiAgentFixRunsReadResponseQueueOneAheadMin = 0;
-
-export const simulateApiAgentFixRunsReadResponseQueueOneEstimatedWaitSecondsOneMin = 0;
 
 export const simulateApiAgentFixRunsReadResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
@@ -64595,6 +64595,10 @@ export const simulateApiAgentFixRunsDispositionResponseReportOneStoppedAtBudgetO
 
 export const simulateApiAgentFixRunsDispositionResponseReportOneStoppedAtBudgetOneOfMin = 0;
 
+export const simulateApiAgentFixRunsDispositionResponseQueueOneAheadMin = 0;
+
+export const simulateApiAgentFixRunsDispositionResponseQueueOneEstimatedWaitSecondsOneMin = 0;
+
 export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneTargetCountMin = 0;
 
 export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneSubmittedCountMin = 0;
@@ -64606,10 +64610,6 @@ export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneChec
 export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneCheckTotalMin = 0;
 
 export const simulateApiAgentFixRunsDispositionResponseVariationsProgressOneElapsedSecondsMin = 0;
-
-export const simulateApiAgentFixRunsDispositionResponseQueueOneAheadMin = 0;
-
-export const simulateApiAgentFixRunsDispositionResponseQueueOneEstimatedWaitSecondsOneMin = 0;
 
 export const simulateApiAgentFixRunsDispositionResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
@@ -65493,6 +65493,10 @@ export const simulateApiAgentFixRunsStopResponseReportOneStoppedAtBudgetOneTried
 
 export const simulateApiAgentFixRunsStopResponseReportOneStoppedAtBudgetOneOfMin = 0;
 
+export const simulateApiAgentFixRunsStopResponseQueueOneAheadMin = 0;
+
+export const simulateApiAgentFixRunsStopResponseQueueOneEstimatedWaitSecondsOneMin = 0;
+
 export const simulateApiAgentFixRunsStopResponseVariationsProgressOneTargetCountMin = 0;
 
 export const simulateApiAgentFixRunsStopResponseVariationsProgressOneSubmittedCountMin = 0;
@@ -65504,10 +65508,6 @@ export const simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckedCoun
 export const simulateApiAgentFixRunsStopResponseVariationsProgressOneCheckTotalMin = 0;
 
 export const simulateApiAgentFixRunsStopResponseVariationsProgressOneElapsedSecondsMin = 0;
-
-export const simulateApiAgentFixRunsStopResponseQueueOneAheadMin = 0;
-
-export const simulateApiAgentFixRunsStopResponseQueueOneEstimatedWaitSecondsOneMin = 0;
 
 export const simulateApiAgentFixRunsStopResponseCandidatesItemVerdictOneMustPassWithinNoiseDefault =
   [];
