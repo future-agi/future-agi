@@ -8,6 +8,7 @@ when one of them is down. It never calls reCAPTCHA, never reads a user and
 never writes to the database.
 """
 
+import re
 import socket
 import time
 from unittest.mock import MagicMock, patch
@@ -44,6 +45,18 @@ REFUSED_ADDRESS = "203.0.113.41"
 # A proxy range that does not list REFUSED_ADDRESS, so admission keys it on its
 # own address and the peer budget applies.
 PROXIES = "198.51.100.0/24"
+
+
+# One comment that ends a statement, such as the trace context that SQL
+# commenting adds when instrumentation is on. It cannot span a "*/", so an
+# earlier comment and the text after it are kept.
+_TRAILING_COMMENT = re.compile(r"\s*/\*(?:(?!\*/).)*\*/\s*$", re.DOTALL)
+
+
+def _statements(captured):
+    """The captured SQL statements, each without a trailing comment."""
+    sql = (query["sql"] for query in captured.captured_queries)
+    return [_TRAILING_COMMENT.sub("", statement) for statement in sql]
 
 
 def _closed_port():
@@ -223,16 +236,18 @@ def test_auth_health_answers_head(anon_client):
 
 
 @pytest.mark.django_db
-def test_auth_health_runs_one_query_and_reads_no_user(
-    anon_client, django_assert_num_queries
-):
+def test_auth_health_runs_one_query_and_reads_no_user(anon_client):
     """The only query is the database probe: no user lookup, no write."""
-    with django_assert_num_queries(1) as captured:
+    # The first request in a process can also run one-time setup that queries
+    # the database. It is made first, so only this request's own queries are
+    # measured; every request probes afresh here.
+    assert anon_client.get(URL).status_code == 200
+    with CaptureQueriesContext(connection) as captured:
         response = anon_client.get(URL)
 
     assert response.status_code == 200
-    sql = [query["sql"] for query in captured.captured_queries]
-    assert sql == [PROBE_SQL]
+    sql = _statements(captured)
+    assert sql == [PROBE_SQL], sql
 
 
 @pytest.mark.django_db
@@ -245,8 +260,8 @@ def test_auth_health_reads_no_user_and_writes_nothing_through_deployed_middlewar
         response = anon_client.get(URL)
 
     assert response.status_code == 200
-    sql = [query["sql"] for query in captured.captured_queries]
-    assert PROBE_SQL in sql
+    sql = _statements(captured)
+    assert PROBE_SQL in sql, sql
     assert all(statement.lstrip().upper().startswith("SELECT") for statement in sql)
     assert not any("user" in statement.lower() for statement in sql)
 

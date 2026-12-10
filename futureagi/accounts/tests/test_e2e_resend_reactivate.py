@@ -29,7 +29,6 @@ from accounts.models.user import (
 )
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.utils import build_invite_links, persist_pending_org_invite
-from accounts.views import signup as signup_views
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -1622,7 +1621,7 @@ class TestFirstActivationStillWorks:
         signed_in, _token, _scope = decode_token(resp.json()["access"])
         assert signed_in.pk == invitee.pk
 
-    def test_new_invitee_with_an_expired_invite_still_activates(
+    def test_new_invitee_with_an_expired_invite_is_refused(
         self, owner_client, org, default_ws
     ):
         email = "first_time_late@test.com"
@@ -1631,19 +1630,25 @@ class TestFirstActivationStillWorks:
             created_at=timezone.now() - timedelta(days=30)
         )
         invitee = User.objects.get(email=email)
+        password = invitee.password
+        tokens = AuthToken.objects.filter(user=invitee).count()
 
         resp = _anonymous().post(
             _accept_url(invitee, _invite_token(invitee)), ACCEPT_BODY, format="json"
         )
 
-        assert resp.status_code == status.HTTP_200_OK, resp.content
+        # The invalid link answer: nothing activated and no tokens issued.
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+        assert resp.json()["message"] == "Invitation link is invalid or has expired."
         invitee.refresh_from_db()
-        assert invitee.is_active is True
-        assert invitee.activated_at is not None
-        assert _has_active_membership(invitee, org)
-        # The invite is marked expired, not accepted, and names no account.
+        assert invitee.is_active is False
+        assert invitee.activated_at is None
+        assert invitee.password == password
+        assert AuthToken.objects.filter(user=invitee).count() == tokens
+        assert not _has_active_membership(invitee, org)
+        # The invite is left as it was: pending, and naming no account.
         invite = OrganizationInvite.objects.get(organization=org, target_email=email)
-        assert invite.status == InviteStatus.EXPIRED
+        assert invite.status == InviteStatus.PENDING
         assert invite.accepted_by_id is None
 
     def test_invite_cancelled_before_the_accept_lock_grants_nothing(
@@ -1657,6 +1662,8 @@ class TestFirstActivationStillWorks:
             user=invitee, organization=org, is_active=False
         ).exists()
         assert not _has_active_membership(invitee, org)
+        password = invitee.password
+        tokens = AuthToken.objects.filter(user=invitee).count()
         real_accept = OrganizationInvite.accept
 
         def cancel_then_accept(invite, user):
@@ -1667,23 +1674,23 @@ class TestFirstActivationStillWorks:
             )
             return real_accept(invite, user)
 
-        with (
-            patch.object(OrganizationInvite, "accept", cancel_then_accept),
-            patch(
-                "accounts.views.signup._activate_memberships",
-                wraps=signup_views._activate_memberships,
-            ) as activate,
-        ):
+        with patch.object(OrganizationInvite, "accept", cancel_then_accept):
             resp = _anonymous().post(
                 _accept_url(invitee, _invite_token(invitee)), ACCEPT_BODY, format="json"
             )
 
-        assert resp.status_code == status.HTTP_200_OK, resp.content
-        activate.assert_not_called()
+        # The invalid link answer. The view's transaction is rolled back, the
+        # status update above with it, so the account and its memberships are
+        # what this checks: nothing activated and no tokens issued.
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+        assert resp.json()["message"] == "Invitation link is invalid or has expired."
         invite = OrganizationInvite.objects.get(organization=org, target_email=email)
-        assert invite.status == InviteStatus.CANCELLED
         assert invite.accepted_by_id is None
         assert not _has_active_membership(invitee, org)
+        invitee.refresh_from_db()
+        assert invitee.is_active is False
+        assert invitee.password == password
+        assert AuthToken.objects.filter(user=invitee).count() == tokens
 
     def test_unstamped_invitee_without_history_still_accepts(
         self, owner, org, default_ws

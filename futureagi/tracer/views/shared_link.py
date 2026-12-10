@@ -22,6 +22,8 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
+    restored_workspace_context,
     set_workspace_context,
 )
 from tfc.utils.api_contracts import validated_request
@@ -272,8 +274,10 @@ def resolve_shared_link(request, token):
     if error is not None:
         return error
 
-    # Resolve the resource
-    resource_data = _resolve_resource(link)
+    # Resolve the resource. The link decides what it shows, so a signed-in
+    # viewer with no workspace reads it as an anonymous viewer does.
+    with restored_workspace_context(no_workspace_access=False):
+        resource_data = _resolve_resource(link)
     if resource_data is None:
         return _gm.not_found("The shared resource no longer exists")
 
@@ -599,18 +603,30 @@ def _resolve_shared_call_execution(link):
 
 
 def _in_link_workspace(link, build, *args):
-    """Run ``build`` scoped to the link's workspace, not the viewer's."""
+    """Run ``build`` scoped to the link's workspace, not the viewer's.
+
+    A viewer whose own request reads no workspace rows still reads the link's
+    resource as any other viewer does.
+    """
     previous = (
         get_current_workspace(),
         get_current_organization(),
         get_current_user(),
+        no_workspace_access_bound(),
     )
-    set_workspace_context(workspace=link.workspace, organization=link.organization)
+    set_workspace_context(
+        workspace=link.workspace,
+        organization=link.organization,
+        no_workspace_access=False,
+    )
     try:
         return build(*args)
     finally:
         set_workspace_context(
-            workspace=previous[0], organization=previous[1], user=previous[2]
+            workspace=previous[0],
+            organization=previous[1],
+            user=previous[2],
+            no_workspace_access=previous[3],
         )
 
 
