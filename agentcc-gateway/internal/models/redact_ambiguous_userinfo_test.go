@@ -112,6 +112,38 @@ func TestRemoveMisreadUserinfo_SOCKSAndEscapedForms(t *testing.T) {
 	}
 }
 
+// A long chain of "->" is read in time that grows with its length, and its
+// text is kept.
+func TestRemoveMisreadUserinfo_LongArrowChainStaysLinear(t *testing.T) {
+	pieces := map[string]bool{"pass->word": true, "misreadhost": true}
+	chain := strings.Repeat("a->", 200000) + "a"
+	msg := "lookup " + chain + " then misreadhost"
+	start := time.Now()
+	got := removeMisreadUserinfo(msg, pieces)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("a long \"->\" chain took %s", elapsed)
+	}
+	want := "lookup " + chain + " then " + redacted
+	if got != want {
+		t.Errorf("chain text changed: got %d bytes, want %d", len(got), len(want))
+	}
+}
+
+// A misread host that holds "->", or that sits in markup with punctuation
+// after it, is removed; the text around it is kept.
+func TestRemoveMisreadUserinfo_ArrowHostAndMarkupPunctuation(t *testing.T) {
+	pieces := map[string]bool{"pass->word": true, "misreadhost": true}
+	for _, c := range [][2]string{
+		{"lookup pass->word: no such host", "lookup " + redacted + ": no such host"},
+		{"said <i>misreadhost,</i> twice", "said <i>" + redacted + ",</i> twice"},
+		{"socks 192.0.2.1:1080->misreadhost", "socks 192.0.2.1:1080->" + redacted},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
 // assertNoUserinfo fails when text holds any of fragments.
 func assertNoUserinfo(t *testing.T, where, text string, fragments []string) {
 	t.Helper()

@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf16"
 )
 
 // redacted replaces a credential wherever one is found.
@@ -48,17 +50,15 @@ var keyShapes = regexp.MustCompile(tokenStart + `(?:` +
 // wherever their underscores fall.
 var bearerToken = regexp.MustCompile(`(?i)` + tokenStart + `(bearer\s+)[A-Za-z0-9._~+/\-]{16,}=*`)
 
-// namedSecret matches a registered value byte for byte, either as supplied or
-// as encoding/json writes it inside a string. Add another spelling only when
-// an upstream error demonstrates it; preserve the diagnostic outside matches.
-//
-// The card and its comments cite no provider error showing plus-for-space
-// without percent escapes, base64, HTML entities, %uXXXX escapes, case folding,
-// mixed JSON- and percent-escaped slashes, or JSON Unicode escapes for plus,
-// equals, or apostrophe. None of these forms warrants an additional spelling.
+// namedSecret matches a registered value byte for byte, as supplied, as
+// encoding/json writes it inside a string, or in the other JSON escape forms
+// a serializer may use: an escaped slash, and a \uXXXX escape for each
+// character that is not a letter or a digit, in lower or upper case hex.
+// Other encodings are not matched, so the diagnostic outside matches is kept.
 type namedSecret struct {
 	raw     string
-	escaped string // "" when the JSON-escaped form is the value itself
+	escaped string   // "" when the JSON-escaped form is the value itself
+	others  []string // further JSON escape spellings, distinct from the above
 }
 
 // newNamedSecret prepares an already trimmed secret for removeNamed.
@@ -69,7 +69,40 @@ func newNamedSecret(secret string) namedSecret {
 			named.escaped = e
 		}
 	}
+	seen := map[string]bool{named.raw: true, named.escaped: true}
+	add := func(form string) {
+		if !seen[form] {
+			seen[form] = true
+			named.others = append(named.others, form)
+		}
+	}
+	if strings.Contains(secret, "/") {
+		add(strings.ReplaceAll(secret, "/", `\/`))
+		if named.escaped != "" {
+			add(strings.ReplaceAll(named.escaped, "/", `\/`))
+		}
+	}
+	add(unicodeEscaped(secret, "%04x"))
+	add(unicodeEscaped(secret, "%04X"))
 	return named
+}
+
+// unicodeEscaped writes s with every character other than an ASCII letter or
+// digit as a JSON \uXXXX escape, hex digits formatted with verb. Characters
+// beyond the basic plane become a surrogate pair, as JSON writes them.
+func unicodeEscaped(s, verb string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			b.WriteRune(r)
+			continue
+		}
+		for _, u := range utf16.Encode([]rune{r}) {
+			b.WriteString(`\u`)
+			b.WriteString(fmt.Sprintf(verb, u))
+		}
+	}
+	return b.String()
 }
 
 // configSecrets are the credentials in the gateway's own provider config, kept
@@ -172,6 +205,9 @@ func removeNamed(message string, secrets []namedSecret) string {
 		if secret.escaped != "" {
 			message = strings.ReplaceAll(message, secret.escaped, redacted)
 		}
+		for _, form := range secret.others {
+			message = strings.ReplaceAll(message, form, redacted)
+		}
 	}
 	return message
 }
@@ -259,13 +295,14 @@ const misreadWrapping = `"'.,;()[]{}<>`
 // message[i], or 0 when none does. A boundary ends a host or a port in a
 // message: one of the bytes no host url.Parse accepts, or a port, can hold;
 // the "->" between "proxy:port" and "host:port" in a SOCKS dial error; or a
-// JSON \uXXXX escape, the form a JSON body gives such a byte.
-func misreadBoundary(message string, i int) int {
+// JSON \uXXXX escape, the form a JSON body gives such a byte. With arrow
+// false the "->" is not a boundary, which reads a host that holds one whole.
+func misreadBoundary(message string, i int, arrow bool) int {
 	switch message[i] {
 	case ' ', '\t', '\n', '\r', ':', '/', '@', '?', '#':
 		return 1
 	case '-':
-		if i+1 < len(message) && message[i+1] == '>' {
+		if arrow && i+1 < len(message) && message[i+1] == '>' {
 			return 2
 		}
 	case '\\':
@@ -295,55 +332,93 @@ func removeMisreadUserinfo(message string, pieces map[string]bool) string {
 	if len(pieces) == 0 {
 		return message
 	}
+	maxLen := 0
+	for piece := range pieces {
+		if len(piece) > maxLen {
+			maxLen = len(piece)
+		}
+	}
 	var out strings.Builder
 	out.Grow(len(message))
+	// wordEnd is where the word that holds i ends with "->" not a boundary, and
+	// coreEnd is that end less the misreadWrapping bytes at its tail. Both are
+	// found once per word, not once per segment of it.
+	wordEnd, coreEnd := 0, 0
 	for i := 0; i < len(message); {
-		if n := misreadBoundary(message, i); n > 0 {
+		if n := misreadBoundary(message, i, true); n > 0 {
 			out.WriteString(message[i : i+n])
 			i += n
 			continue
 		}
+		if i >= wordEnd {
+			wordEnd = i
+			for wordEnd < len(message) && misreadBoundary(message, wordEnd, false) == 0 {
+				wordEnd++
+			}
+			coreEnd = wordEnd
+			for coreEnd > i && strings.IndexByte(misreadWrapping, message[coreEnd-1]) >= 0 {
+				coreEnd--
+			}
+		}
+		// A host that holds "->" is one word; try that before splitting there.
+		// A word longer than every piece, once its wrapping is off, is not one.
+		if strings.Contains(message[i:wordEnd], "->") {
+			start := i
+			for start < coreEnd && strings.IndexByte(misreadWrapping, message[start]) >= 0 {
+				start++
+			}
+			if wordEnd-i <= maxLen || coreEnd-start <= maxLen {
+				if text, ok := redactMisreadWord(message[i:wordEnd], pieces, maxLen); ok {
+					out.WriteString(text)
+					i = wordEnd
+					continue
+				}
+			}
+		}
 		j := i
-		for j < len(message) && misreadBoundary(message, j) == 0 {
+		for j < len(message) && misreadBoundary(message, j, true) == 0 {
 			j++
 		}
 		word := message[i:j]
-		switch {
-		case pieces[word]:
-			out.WriteString(redacted)
-		default:
-			lead := len(word) - len(strings.TrimLeft(word, misreadWrapping))
-			core := strings.TrimRight(word[lead:], misreadWrapping)
-			if core != "" && pieces[core] {
-				out.WriteString(word[:lead])
-				out.WriteString(redacted)
-				out.WriteString(word[lead+len(core):])
-			} else if strings.ContainsAny(word, "<>") {
-				out.WriteString(removeMisreadAngleParts(word, pieces))
-			} else {
-				out.WriteString(word)
-			}
+		if text, ok := redactMisreadWord(word, pieces, maxLen); ok {
+			out.WriteString(text)
+		} else if strings.ContainsAny(word, "<>") {
+			out.WriteString(removeMisreadAngleParts(word, pieces, maxLen))
+		} else {
+			out.WriteString(word)
 		}
 		i = j
 	}
 	return out.String()
 }
 
+// redactMisreadWord replaces word when it is one of pieces, on its own or
+// inside misreadWrapping, and reports whether it did. No piece is longer than
+// maxLen, so a longer word or core is not looked up.
+func redactMisreadWord(word string, pieces map[string]bool, maxLen int) (string, bool) {
+	if len(word) <= maxLen && pieces[word] {
+		return redacted, true
+	}
+	lead := len(word) - len(strings.TrimLeft(word, misreadWrapping))
+	core := strings.TrimRight(word[lead:], misreadWrapping)
+	if core != "" && len(core) <= maxLen && pieces[core] {
+		return word[:lead] + redacted + word[lead+len(core):], true
+	}
+	return word, false
+}
+
 // removeMisreadAngleParts replaces each part of word between '<' and '>' that
 // is one of pieces. A host can hold '<' or '>', so a whole word is tried first;
 // this covers a misread host that touches markup, as in "<b>host</b>".
-func removeMisreadAngleParts(word string, pieces map[string]bool) string {
+func removeMisreadAngleParts(word string, pieces map[string]bool, maxLen int) string {
 	var out strings.Builder
 	start := 0
 	for i := 0; i <= len(word); i++ {
 		if i < len(word) && word[i] != '<' && word[i] != '>' {
 			continue
 		}
-		if part := word[start:i]; pieces[part] {
-			out.WriteString(redacted)
-		} else {
-			out.WriteString(part)
-		}
+		part, _ := redactMisreadWord(word[start:i], pieces, maxLen)
+		out.WriteString(part)
 		if i < len(word) {
 			out.WriteByte(word[i])
 		}
