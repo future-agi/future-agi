@@ -750,6 +750,36 @@ def test_agentcc_preflight_readiness_marks_detected_key_missing():
     assert "AGENTCC_API_KEY" in readiness["missing"]
 
 
+def test_readiness_requires_only_the_given_model_key():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "OPENAI_API_KEY": "agent-version-secret:OPENAI_API_KEY"
+                },
+            },
+        },
+        source_api_keys=["AGENTCC_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        nullable_source_api_keys=[
+            "AGENTCC_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+        ],
+    )
+    assert readiness["missing"] == []
+    required_names = {
+        item["environment_name"]
+        for item in readiness["report"]["requirements"]
+        if item["required"]
+    }
+    assert required_names == {"OPENAI_API_KEY"}
+
+
 def test_webrtc_cidrs_apply_only_to_voice_connectors(settings):
     settings.ALK_HOSTED_WEBRTC_EGRESS_CIDRS = [
         "143.223.88.0/21",
@@ -1681,11 +1711,37 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
     ]
     assert detect_source_api_keys(b"not a tarball") == []
     # They are optional instead; comments and docstrings still don't count.
-    assert detect_source_api_key_reads(archive)[1] == [
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+    assert required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"]
+    assert optional == [
         "FI_API_KEY",
         "GROQ_API_KEY",
         "TOGETHER_API_KEY",
     ]
+    # JS/TS process.env reads are nullable; Python os.environ[...] stays hard-required.
+    assert nullable_required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY"]
+
+
+def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js():
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                "openai_key = os.environ['OPENAI_API_KEY']\n"
+                "anthropic_key = os.environ['ANTHROPIC_API_KEY']\n"
+            ),
+            "web/client.ts": (
+                "const a = process.env.OPENAI_API_KEY;\n"
+                "const g = process.env.GEMINI_API_KEY;\n"
+            ),
+        }
+    )
+
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+
+    assert required == ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
+    assert optional == []
+    assert nullable_required == ["GEMINI_API_KEY"]
 
 
 _LIVEKIT_GOOGLE_AGENT = (
