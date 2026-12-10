@@ -108,6 +108,8 @@ def test_probe_entrypoint_rejects_with_its_own_exit(tmp_path):
         [sys.executable, "-I", "-S", str(script), str(bad)],
         capture_output=True,
         check=False,
+        # Below the CI per-test watchdog: a stuck child fails this test by name.
+        timeout=60,
     )
     assert completed.returncode == REJECTED_EXIT and completed.stdout == b""
 
@@ -437,6 +439,8 @@ def _sandbox_unusable():
         ],
         capture_output=True,
         check=False,
+        # A stuck trial raises TimeoutExpired (an error), never a skip reason.
+        timeout=30,
     )
     if trial.returncode != 0:
         return "bubblewrap cannot create namespaces here"
@@ -467,6 +471,9 @@ def busy_uid():
             child.wait()
 
 
+# busy_uid fills the runner UID's process count, which every xdist worker
+# shares: run these alone so sibling workers' forks are never squeezed.
+@pytest.mark.exclusive
 @pytest.mark.usefixtures("real_sandbox", "busy_uid")
 def test_real_sandbox_validates_for_a_busy_non_root_uid(tmp_path):
     good = FIXTURES / "tone.ogg"
@@ -477,6 +484,7 @@ def test_real_sandbox_validates_for_a_busy_non_root_uid(tmp_path):
         validation.sandbox_probe(bad)
 
 
+@pytest.mark.exclusive
 @pytest.mark.usefixtures("real_sandbox", "busy_uid")
 def test_real_sandbox_still_caps_processes(monkeypatch, tmp_path):
     calls = []
@@ -517,4 +525,7 @@ def test_real_sandbox_still_caps_processes(monkeypatch, tmp_path):
         bwrap = command.index("/usr/bin/bwrap")
         old = command[: bwrap - 1] + [f"--nproc={validation.SANDBOX_NPROC}", "--"]
         old += command[bwrap:]
-        assert real_run(old, capture_output=True, check=False).returncode != 0
+        # A timeout raises TimeoutExpired; it never counts as a nonzero exit.
+        assert (
+            real_run(old, capture_output=True, check=False, timeout=60).returncode != 0
+        )

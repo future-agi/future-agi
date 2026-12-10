@@ -11331,7 +11331,8 @@
         "/agentcc/gateways/{id}/update-mcp-guardrails/": {
             "post": {
                 "operationId": "agentcc_gateways_update_mcp_guardrails",
-                "description": "Stateless proxy to the Go gateway (configured via env vars).\nNo DB model — returns a virtual singleton gateway with live health.",
+                "summary": "Save the org's MCP guardrail settings.",
+                "description": "Text the config cannot store is refused before anything is written:\na NUL character, or text that is not valid UTF-8 (a lone surrogate),\nin a key or a value.",
                 "parameters": [
                     {
                         "name": "data",
@@ -198427,6 +198428,11 @@
                     "type": "integer",
                     "readOnly": true
                 },
+                "display_number": {
+                    "title": "Display number",
+                    "type": "integer",
+                    "readOnly": true
+                },
                 "agent_version_id": {
                     "title": "Agent version id",
                     "type": "string",
@@ -199801,6 +199807,11 @@
                 },
                 "attempt": {
                     "title": "Attempt",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "display_number": {
+                    "title": "Display number",
                     "type": "integer",
                     "readOnly": true
                 },

@@ -9,6 +9,7 @@ vi.mock("src/utils/Mixpanel", () => ({ resetUser: vi.fn() }));
 
 import axios from "src/utils/axios";
 import { setSession } from "src/auth/context/jwt/utils";
+import { SS_KEY_ORG_ID } from "src/utils/sessionKeys";
 import { resolveAttachments } from "../client";
 import { resetMediaSessions } from "../mediaSession";
 import { grant, occurrenceId, parent, projectId } from "./fixtures";
@@ -73,12 +74,16 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   localStorage.setItem("refreshToken", "synthetic-refresh");
   localStorage.setItem("rememberMe", "true");
+  // The tab's organization lives in sessionStorage, as OrganizationContext
+  // keeps it; the 401 refresh re-applies the default from there alone.
+  sessionStorage.setItem(SS_KEY_ORG_ID, organization);
   setSession("synthetic-access-a", organization);
   resetMediaSessions();
 });
 afterEach(() => {
   axios.defaults.adapter = originalAdapter;
   setSession(null);
+  sessionStorage.removeItem(SS_KEY_ORG_ID);
   localStorage.clear();
   vi.restoreAllMocks();
 });

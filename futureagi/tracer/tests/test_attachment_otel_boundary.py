@@ -94,6 +94,7 @@ def test_real_trace_detail_and_voice_use_identical_authorized_projection():
     from tracer.services.clickhouse.v2.query_builders.trace_detail import (
         retrieve_trace_detail_ch,
     )
+    from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
 
     request = SimpleNamespace(
         organization=SimpleNamespace(id=A), workspace=SimpleNamespace(id=B)
@@ -113,14 +114,16 @@ def test_real_trace_detail_and_voice_use_identical_authorized_projection():
         "status": "OK",
         "provider": "pipecat",
     }
-    detail = SimpleNamespace(
+    # The real read type, so every field the assembler reads (and any it
+    # gains) has the reader's own default rather than a stand-in's gap.
+    detail = TraceDetailRead(
         project_id=C,
-        spans=[storage_row],
+        spans=(storage_row,),
         eval_config_ids=(),
         evals=(),
         annotations=(),
-        eval_unavailable=False,
-        annotation_unavailable=False,
+        query_count=0,
+        elapsed_ms=0.0,
     )
     manager = getattr(Project, "no_workspace_objects", Project.objects)
     with (

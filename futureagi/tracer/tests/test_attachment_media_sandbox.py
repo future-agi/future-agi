@@ -52,6 +52,8 @@ def test_negative_controls_are_killed_by_seccomp(operation):
         env={},
         capture_output=True,
         check=False,
+        # Below the CI per-test watchdog: a stuck child fails this test by name.
+        timeout=60,
     )
     assert completed.returncode == -signal.SIGSYS
     assert completed.stdout == completed.stderr == b""
