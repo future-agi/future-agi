@@ -145,7 +145,7 @@ class RerunCoordinatorWorkflow:
         """
         flags = input.call_eval_only
         if flags is not None and len(flags) == len(input.call_execution_ids):
-            return list(zip(input.call_execution_ids, flags))
+            return list(zip(input.call_execution_ids, flags, strict=True))
         return [(call_id, input.eval_only) for call_id in input.call_execution_ids]
 
     def _initialize_from_input(self, input: RerunCoordinatorInput) -> None:
@@ -590,7 +590,7 @@ class RerunCoordinatorWorkflow:
 
         # Extract call_ids from pending tuples for continue-as-new
         remaining_call_ids = [call_id for call_id, _ in self._pending_calls]
-        call_eval_only: Optional[list[bool]] = None
+        call_eval_only: list[bool] | None = None
         if workflow.patched(PER_CALL_EVAL_ONLY_PATCH):
             call_eval_only = [eval_only for _, eval_only in self._pending_calls]
 
