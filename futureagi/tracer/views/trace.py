@@ -162,6 +162,7 @@ from tracer.services.clickhouse.v2.query_builders.agent_graph import (
     AgentGraphQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.saved_tags_overlay import parse_tags
 from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_TRACE,
     MAX_TAGS,
@@ -493,6 +494,13 @@ def _trace_row_gate(
         memo=memo,
     )
     return _TraceRowGate(gate, read=read)
+
+
+def _trace_list_row_tags(row: dict) -> list:
+    """A trace list row's tags as a list, from the JSON text ClickHouse
+    returns. Items keep their stored shape; unreadable text gives no tags."""
+
+    return parse_tags(row.get("trace_tags")) or []
 
 
 def _format_trace_list_created_at(value: datetime) -> str:
@@ -6342,7 +6350,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 "status": row.get("status"),
                 "model": row.get("model"),
                 "provider": row.get("provider"),
-                "tags": row.get("trace_tags") or [],
+                "tags": _trace_list_row_tags(row),
                 "user_id": user_id_map.get(
                     (str(row.get("project_id") or project_id or ""), trace_id)
                 ),
@@ -8104,7 +8112,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     if str(row.get("trace_session_id", "")) == NIL_UUID
                     else row.get("trace_session_id")
                 ),
-                "tags": row.get("trace_tags") or [],
+                "tags": _trace_list_row_tags(row),
                 "user_id": user_id_map.get(
                     (str(row.get("project_id") or project_id), trace_id)
                 ),
