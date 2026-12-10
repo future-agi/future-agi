@@ -7,6 +7,7 @@ the row via PeerDB CDC after the PG transaction commits. There is no
 CH-write path by design; CHSpanReader cannot be applied here.
 """
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -179,14 +180,33 @@ def _unreadable() -> UnreadableSpanEventsError:
     return UnreadableSpanEventsError("span_events is not readable")
 
 
+def _is_plain_time(value: str) -> bool:
+    """True for a string of ASCII digits or an ISO timestamp."""
+    if value.isascii() and value.isdigit():
+        return True
+    try:
+        datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    except ValueError:
+        return False
+    return True
+
+
 def _require_readable_event(event: Any) -> None:
     if not isinstance(event, dict) or not set(event) <= _EVENT_KEYS:
         raise _unreadable()
     for key in _EVENT_SCALAR_KEYS:
         value = event.get(key)
-        if value is not None and (
-            isinstance(value, bool) or not isinstance(value, str | int | float)
-        ):
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, str | int | float):
+            raise _unreadable()
+        if not isinstance(value, str):
+            continue
+        if key == "name":
+            # A name the scrubber would change carries the data itself.
+            if scrub_pii_in_value(value, strict=True) != value:
+                raise _unreadable()
+        elif not _is_plain_time(value):
             raise _unreadable()
     dropped = event.get("dropped_attributes_count")
     if dropped is not None and (

@@ -571,6 +571,9 @@ _DATA_OUTSIDE_VALUES = [
     [{"attributes": {}, "body": {"text": _FAKE}}],
     [{"name": "exception", "attributes": {_FAKE: "x"}}],
     [{"name": {"x": _FAKE}, "attributes": {}}],
+    [{"name": "Failed for " + _FAKE, "attributes": {}}],
+    [{"name": "exception", "timestamp": _FAKE, "attributes": {}}],
+    [{"name": "exception", "time_unix_nano": "12ab", "attributes": {}}],
 ]
 
 
@@ -587,6 +590,27 @@ def test_single_span_create_refuses_data_outside_event_attribute_values(
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert _FAKE not in json.dumps(response.json())
     assert not ObservationSpan.objects.filter(id=payload["id"]).exists()
+
+
+@pytest.mark.django_db
+def test_single_span_create_accepts_plain_string_event_times(
+    auth_client, organization, workspace, engines
+):
+    project = _project(organization, workspace, redaction=True)
+    events = [
+        {
+            "name": "exception",
+            "timestamp": "2026-12-10T10:00:00Z",
+            "time_unix_nano": "1733824800000000000",
+            "attributes": {},
+        }
+    ]
+    payload = _create_payload(project, events)
+
+    response = auth_client.post("/tracer/observation-span/", payload, format="json")
+
+    assert response.status_code == status.HTTP_201_CREATED
+    assert ObservationSpan.objects.filter(id=payload["id"]).exists()
 
 
 @pytest.mark.django_db
