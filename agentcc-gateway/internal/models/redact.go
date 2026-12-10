@@ -551,9 +551,12 @@ func (r *misreadRedactor) word(from, to int) {
 				r.replace(p, lead, coreEnd, to)
 				return
 			}
-			// Then a host in markup: from after a cut before next to the cut
-			// after it, or to the end of the word. The hosts read lie between
-			// cuts, and cut moves past each, so none is read twice.
+			// Then a host in markup that holds the arrow at next: from after a
+			// cut before next to the cut after it, or to the end of the word. A
+			// host that ends before next is left to the segment, which tries
+			// the whole segment first, so no part of a longer piece is shown.
+			// The hosts read lie between cuts, and cut moves past each, so none
+			// is read twice.
 			c, hit := max(cut, p), false
 			for c < next && !hit {
 				if !angleCut(m, c) {
@@ -567,6 +570,9 @@ func (r *misreadRedactor) word(from, to int) {
 				c = host
 				for c < to && !angleCut(m, c) {
 					c++
+				}
+				if c <= next {
+					continue
 				}
 				if start, end, ok := r.matchPiece(host, c); ok {
 					r.out.WriteString(removeMisreadAngleParts(m[p:host], r.pieces, r.maxLen))

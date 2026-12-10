@@ -341,6 +341,21 @@ func TestRemoveMisreadUserinfo_PieceWithSpelledArrow(t *testing.T) {
 	}
 }
 
+// A host in markup that ends before the arrow is not taken on its own: the
+// segment it sits in is tried whole first, so a piece that holds markup is
+// replaced entirely instead of showing its outer part around a shorter piece.
+func TestRemoveMisreadUserinfo_MarkupHostBeforeArrowLeftToSegment(t *testing.T) {
+	pieces := map[string]bool{"w<b>": true, "b": true, "q->r": true}
+	for _, c := range [][2]string{
+		{"x w<b>->z", "x " + redacted + "->z"},
+		{"x a<b>->z", "x a<" + redacted + ">->z"},
+	} {
+		if got := removeMisreadUserinfo(c[0], pieces); got != c[1] {
+			t.Errorf("removeMisreadUserinfo(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
 // When a core that ends in '-' is replaced, the '>' after it is written back
 // as it was spelled, in a word and in markup.
 func TestRemoveMisreadUserinfo_SpellingKeptAfterCore(t *testing.T) {
