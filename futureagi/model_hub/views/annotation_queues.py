@@ -171,6 +171,7 @@ from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
+from tracer.models.trace import Trace
 from tracer.services.clickhouse.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
@@ -1862,6 +1863,10 @@ def _serialize_eval_log(log):
     }
 
 
+# Item ids keyed by owner (project id, organization id), then by span or trace id.
+_ItemIdsByOwner = dict[tuple[uuid.UUID, uuid.UUID], dict[str, list[object]]]
+
+
 def _eval_metrics_for_queue_items(items):
     from collections import defaultdict
 
@@ -1870,16 +1875,25 @@ def _eval_metrics_for_queue_items(items):
 
     metrics_by_item = {item.id: {} for item in items}
 
-    span_item_ids = defaultdict(list)
-    trace_item_ids = defaultdict(list)
+    # Span and trace items are grouped by owner (project, organization). A
+    # result is attached only to an item of the owner that holds it, so each
+    # owner is one query and a span or trace id shared across owners never
+    # crosses them. An item with no project has no owner evidence.
+    span_item_ids_by_owner: _ItemIdsByOwner = defaultdict(lambda: defaultdict(list))
+    trace_item_ids_by_owner: _ItemIdsByOwner = defaultdict(lambda: defaultdict(list))
     for item in items:
+        owner = (item.project_id, item.organization_id)
         if (
             item.source_type == QueueItemSourceType.OBSERVATION_SPAN.value
             and item.observation_span_id
         ):
-            span_item_ids[str(item.observation_span_id)].append(item.id)
+            if item.project_id:
+                span_item_ids_by_owner[owner][str(item.observation_span_id)].append(
+                    item.id
+                )
         elif item.source_type == QueueItemSourceType.TRACE.value and item.trace_id:
-            trace_item_ids[str(item.trace_id)].append(item.id)
+            if item.project_id:
+                trace_item_ids_by_owner[owner][str(item.trace_id)].append(item.id)
         elif (
             item.source_type == QueueItemSourceType.CALL_EXECUTION.value
             and item.call_execution_id
@@ -1889,35 +1903,57 @@ def _eval_metrics_for_queue_items(items):
                 item.call_execution
             )
 
-    eval_filter = Q()
-    if span_item_ids:
-        eval_filter |= Q(observation_span_id__in=list(span_item_ids))
-    if trace_item_ids:
-        eval_filter |= Q(trace_id__in=list(trace_item_ids))
-    if not eval_filter:
-        return metrics_by_item
-
     seen_by_item = {item.id: set() for item in items}
-    eval_logs = (
-        EvalLogger.objects.filter(eval_filter, deleted=False)
-        .select_related("custom_eval_config")
-        .order_by("created_at")
-    )
-    for log in eval_logs:
-        matched_item_ids = []
-        if log.observation_span_id:
-            matched_item_ids.extend(span_item_ids.get(str(log.observation_span_id), []))
-        if log.trace_id:
-            matched_item_ids.extend(trace_item_ids.get(str(log.trace_id), []))
+    owners = set(span_item_ids_by_owner) | set(trace_item_ids_by_owner)
+    for owner in owners:
+        project_id, org_id = owner
+        span_item_ids = span_item_ids_by_owner.get(owner, {})
+        trace_item_ids = trace_item_ids_by_owner.get(owner, {})
+        eval_filter = Q()
+        if span_item_ids:
+            eval_filter |= Q(observation_span_id__in=list(span_item_ids))
+        if trace_item_ids:
+            eval_filter |= Q(trace_id__in=list(trace_item_ids))
 
-        for item_id in matched_item_ids:
-            if log.id in seen_by_item[item_id]:
-                continue
-            seen_by_item[item_id].add(log.id)
-            key = _eval_metric_key(log)
-            metrics_by_item[item_id].setdefault(key, []).append(
-                _serialize_eval_log(log)
-            )
+        # A result is owned by the item's project and organization through its
+        # eval config or, with no eval config, through the live Trace row its
+        # own trace id names. That is a subquery on the result's trace id, not
+        # a join through the trace relation, which would drop a config-backed
+        # result whose trace has no Trace row.
+        owned_trace_ids = Trace.no_workspace_objects.using("default").filter(
+            project_id=project_id,
+            project__organization_id=org_id,
+        )
+        owned_by = Q(
+            custom_eval_config__project_id=project_id,
+            custom_eval_config__project__organization_id=org_id,
+        ) | Q(
+            custom_eval_config__isnull=True,
+            trace_id__in=owned_trace_ids.values("id"),
+        )
+        eval_logs = (
+            EvalLogger.objects.using("default")
+            .filter(owned_by, eval_filter, deleted=False)
+            .select_related("custom_eval_config")
+            .order_by("created_at")
+        )
+        for log in eval_logs:
+            matched_item_ids: list[object] = []
+            if log.observation_span_id:
+                matched_item_ids.extend(
+                    span_item_ids.get(str(log.observation_span_id), [])
+                )
+            if log.trace_id:
+                matched_item_ids.extend(trace_item_ids.get(str(log.trace_id), []))
+
+            for item_id in matched_item_ids:
+                if log.id in seen_by_item[item_id]:
+                    continue
+                seen_by_item[item_id].add(log.id)
+                key = _eval_metric_key(log)
+                metrics_by_item[item_id].setdefault(key, []).append(
+                    _serialize_eval_log(log)
+                )
 
     return metrics_by_item
 
@@ -2629,12 +2665,12 @@ def _is_queue_manager(queue, user):
     return AnnotatorRole.MANAGER.value in annotation_queue_effective_roles(queue, user)
 
 
-def _can_remove_other_queue_members(queue, request):
+def _can_configure_queue(queue, request):
     """Org/workspace admins, or queue managers who can write to the workspace.
 
-    Editing the annotator list needs workspace write access too. Default
-    queues give every active requester a manager row, so the role alone would
-    let a workspace viewer remove other members.
+    Changing a queue's settings, labels or other members needs workspace write
+    access too. Default queues give every active requester a manager row, so
+    the role alone would let a workspace viewer change them.
     """
     user = request.user
     workspace = getattr(request, "workspace", None)
@@ -3298,7 +3334,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def update(self, request, *args, **kwargs):
         """Only managers of the queue may update queue settings."""
         instance = self.get_object()
-        if not _is_queue_manager(instance, request.user):
+        if not _can_configure_queue(instance, request):
             return self._gm.forbidden_response(
                 "Only queue managers can update queue settings."
             )
@@ -3372,11 +3408,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     @action(detail=True, methods=["post"], url_path="restore")
     def restore(self, request, pk=None):
         try:
-            queue = AnnotationQueue.all_objects.get(
-                pk=pk,
-                deleted=True,
-                organization=request.organization,
-            )
+            queue = self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(deleted=True)
+            ).get(pk=pk)
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found or not archived.")
 
@@ -3901,13 +3935,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
             except Dataset.DoesNotExist:
                 return self._gm.not_found("Dataset not found.")
-        else:
-            dataset = Dataset.objects.create(
-                name=dataset_name,
-                organization=request.organization,
-                workspace=queue.workspace,
-                user=request.user,
-            )
 
         # Tracer sources resolve CH-native via CollectorSourceCache below — no PG
         # select_related on trace / observation_span / trace_session (a join to the
@@ -3971,6 +3998,14 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 
         if not column_mapping:
             return self._gm.bad_request("Select at least one export column.")
+
+        if not dataset_id:
+            dataset = Dataset.objects.create(
+                name=dataset_name,
+                organization=request.organization,
+                workspace=queue.workspace,
+                user=request.user,
+            )
 
         existing_columns = {
             col.name.lower(): col
@@ -4297,6 +4332,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         Queue items are created lazily when someone actually annotates.
         """
         queue = self.get_object()
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
         data = request.validated_data
         label_id = data.get("label_id")
         required = _is_truthy(data.get("required", False))
@@ -4367,6 +4404,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def remove_label(self, request, pk=None):
         """Remove a label from an annotation queue."""
         queue = self.get_object()
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
         label_id = request.validated_data.get("label_id")
 
         deleted_count = AnnotationQueueLabel.objects.filter(
@@ -4425,7 +4464,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if member is None:
             return self._gm.not_found("Member not found in this queue.")
 
-        if member.user_id != request.user.id and not _can_remove_other_queue_members(
+        if member.user_id != request.user.id and not _can_configure_queue(
             queue, request
         ):
             return self._gm.forbidden_response(
