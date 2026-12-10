@@ -206,6 +206,21 @@ def test_cross_kind_training_run_is_refused_with_409(
     assert resp2.json()["error"] == "training_run_kind_mismatch"
 
 
+def test_cancelled_training_run_refuses_new_attempts_with_409(
+    trainer, lock, provider, started
+):
+    resp1 = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="cancelled-run")
+    assert resp1.status_code == 200
+
+    RlTrainingRun.no_workspace_objects.filter(name="cancelled-run").update(
+        state=RlTrainingRun.State.CANCELLED
+    )
+
+    resp2 = _open_with_headers(trainer, HTTP_X_FI_TRAINING_RUN="cancelled-run")
+    assert resp2.status_code == 409
+    assert resp2.json()["error"] == "training_run_cancelled"
+
+
 def test_finish_training_run_without_policy_and_unknown_404(trainer, lock, provider):
     unknown = trainer.post(
         f"{BASE}/training_runs/finish",

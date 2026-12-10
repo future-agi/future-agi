@@ -176,14 +176,46 @@ def resolve_ui_target(
     raise _refuse("environment_not_found", "No such environment.", 404)
 
 
-def _paginate(
-    items: list[Any], page: int, page_size: int
-) -> tuple[int, int, int, list[Any]]:
+_DEFAULT_PAGE_SIZE = 50
+_MAX_PAGE_SIZE = 200
+
+
+def parse_pagination(request) -> tuple[int, int]:
+    """Parse ``page`` (>= 1) and ``page_size`` (1..200) query params."""
+    params = getattr(request, "validated_query_data", None)
+    if not isinstance(params, dict):
+        params = getattr(request, "query_params", {}) or {}
+    try:
+        page = max(1, int(params.get("page") or 1))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        raw_size = int(params.get("page_size") or _DEFAULT_PAGE_SIZE)
+    except (TypeError, ValueError):
+        raw_size = _DEFAULT_PAGE_SIZE
+    page_size = max(1, min(_MAX_PAGE_SIZE, raw_size))
+    return page, page_size
+
+
+def paginate_items(items: list[Any], page: int, page_size: int) -> dict[str, Any]:
     page = max(1, page)
-    page_size = max(1, min(200, page_size))
+    page_size = max(1, min(_MAX_PAGE_SIZE, page_size))
     total = len(items)
     start = (page - 1) * page_size
-    return total, page, page_size, items[start : start + page_size]
+    return {
+        "count": total,
+        "page": page,
+        "page_size": page_size,
+        "results": items[start : start + page_size],
+    }
+
+
+def paginate_queryset(qs, page: int, page_size: int) -> tuple[int, int, int, list[Any]]:
+    page = max(1, page)
+    page_size = max(1, min(_MAX_PAGE_SIZE, page_size))
+    total = qs.count()
+    start = (page - 1) * page_size
+    return total, page, page_size, list(qs[start : start + page_size])
 
 
 def target_sessions_qs(
@@ -621,11 +653,11 @@ def list_runs(
     request, target: UiTarget, *, page: int = 1, page_size: int = 50
 ) -> dict[str, Any]:
     entries = _build_run_entries(target)
-    count, page, page_size, page_entries = _paginate(entries, page, page_size)
+    paged = paginate_items(entries, page, page_size)
     return {
-        "count": count,
-        "page": page,
-        "page_size": page_size,
+        "count": paged["count"],
+        "page": paged["page"],
+        "page_size": paged["page_size"],
         "results": [
             {
                 "run_ref": e["run_ref"],
@@ -647,7 +679,7 @@ def list_runs(
                 "started_at": e["started_at"].isoformat(),
                 "ended_at": e["ended_at"].isoformat() if e["ended_at"] else None,
             }
-            for e in page_entries
+            for e in paged["results"]
         ],
     }
 
@@ -719,13 +751,12 @@ def list_held_out(
             qs = qs.filter(source_run=entry["hosted_job"])
         else:
             qs = qs.none()
-    items = [held_out_view(ev, run_ref=run_ref) for ev in qs]
-    count, page, page_size, page_items = _paginate(items, page, page_size)
+    count, page, page_size, page_evals = paginate_queryset(qs, page, page_size)
     return {
         "count": count,
         "page": page,
         "page_size": page_size,
-        "results": page_items,
+        "results": [held_out_view(ev, run_ref=run_ref) for ev in page_evals],
     }
 
 

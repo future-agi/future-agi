@@ -748,3 +748,72 @@ def test_delete_view_fetches_episode_log_before_relaying_delete(
     session.refresh_from_db()
     assert session.log_key == f"rl-logs/{organization.id}/{session.id}.jsonl"
     assert session.log_error_count == 1
+
+
+def test_delete_view_returns_200_when_put_object_raises_server_error(
+    lock, organization, workspace, trainer, monkeypatch
+):
+    """Blocker B1: a Minio ServerError during episode log upload must not break /delete."""
+    from minio.error import ServerError
+    from urllib3.response import HTTPResponse
+
+    from simulate.models import RlSession
+    from simulate.services import rl_sessions
+
+    now = timezone.now()
+    session = RlSession.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        locked_version=lock,
+        state=RlSession.State.READY,
+        provider_ref="sbx-b1",
+        sandbox_session_id="sbx-sess-b1",
+        task="s1",
+        split="train",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+    )
+
+    class FakePreview:
+        url = "http://sandbox.local"
+        headers = {}
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"rows": [{"level": "info", "text": "ok"}]}
+
+    class FailingStorage:
+        def bucket_exists(self, *args, **kwargs):
+            return True
+
+        def put_object(self, *args, **kwargs):
+            raise ServerError(HTTPResponse(status=500))
+
+    monkeypatch.setattr(rl_sessions, "_preview", lambda ref: FakePreview())
+    monkeypatch.setattr(
+        "simulate.services.rl_sessions.requests.get",
+        lambda *args, **kwargs: FakeResp(),
+    )
+    monkeypatch.setattr(
+        "tfc.utils.storage_client.get_storage_client",
+        lambda: FailingStorage(),
+    )
+    monkeypatch.setattr(
+        "tfc.utils.storage_client.ensure_bucket",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        rl_sessions,
+        "relay_buffered",
+        lambda *args, **kwargs: (200, b"{}", "application/json"),
+    )
+
+    res = trainer.post(
+        "/simulate/api/rl/v1/delete",
+        HTTP_X_SESSION_ID=str(session.id),
+    )
+    assert res.status_code == 200
+    session.refresh_from_db()
+    assert session.log_key == ""

@@ -55344,7 +55344,7 @@ export const simulateAgentDefinitionsCreateCreateBodyObservabilityEnabledDefault
   false;
 export const simulateAgentDefinitionsCreateCreateBodyLivekitUrlMax = 500;
 
-export const simulateAgentDefinitionsCreateCreateBodyLivekitMaxConcurrencyMax = 5;
+export const simulateAgentDefinitionsCreateCreateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateAgentDefinitionsCreateCreateBody = zod.object({
   production_project_id: zod.string().uuid().optional(),
@@ -55985,7 +55985,7 @@ export const simulateAgentDefinitionsEditUpdateBodyAgentNameMax = 255;
 
 export const simulateAgentDefinitionsEditUpdateBodyLivekitUrlMax = 500;
 
-export const simulateAgentDefinitionsEditUpdateBodyLivekitMaxConcurrencyMax = 5;
+export const simulateAgentDefinitionsEditUpdateBodyLivekitMaxConcurrencyMax = 25;
 
 export const simulateAgentDefinitionsEditUpdateBodyEpochConstraintsLockedPathsItemMax = 512;
 
@@ -57017,7 +57017,7 @@ export const simulateAgentDefinitionsVersionsCreateCreateBodyLivekitApiSecretMax
 
 export const simulateAgentDefinitionsVersionsCreateCreateBodyLivekitAgentNameMax = 255;
 
-export const simulateAgentDefinitionsVersionsCreateCreateBodyLivekitMaxConcurrencyMax = 5;
+export const simulateAgentDefinitionsVersionsCreateCreateBodyLivekitMaxConcurrencyMax = 25;
 
 export const simulateAgentDefinitionsVersionsCreateCreateBodyCommitMessageDefault = ``;
 
@@ -59428,7 +59428,7 @@ export const simulateApiAgentDefinitionOperationsCreateBodyLivekitApiKeyMax = 25
 
 export const simulateApiAgentDefinitionOperationsCreateBodyLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsCreateBodyLivekitMaxConcurrencyMax = 5;
+export const simulateApiAgentDefinitionOperationsCreateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsCreateBody = zod.object({
   agent_name: zod
@@ -59861,7 +59861,7 @@ export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitApiKeyMax = 25
 
 export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitMaxConcurrencyMax = 5;
+export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsUpdateBody = zod.object({
   agent_name: zod
@@ -60038,7 +60038,7 @@ export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitApiKeyMax 
 
 export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitMaxConcurrencyMax = 5;
+export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -60232,7 +60232,7 @@ export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitApiKeyM
 
 export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitMaxConcurrencyMax = 5;
+export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateBody = zod.object(
   {
@@ -60419,7 +60419,7 @@ export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitApi
 
 export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitAgentNameMax = 255;
 
-export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitMaxConcurrencyMax = 5;
+export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateResponse =
   zod.object({

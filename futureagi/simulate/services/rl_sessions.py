@@ -3001,7 +3001,7 @@ def fetch_episode_log(session_id) -> bool:
     ``grading.observations.sub_goal_reasons`` for train trainer sessions) on ``RlSession``.
     Never raises on network or storage failures so it can run safely before sandbox delete.
     """
-    from minio.error import S3Error
+    from minio.error import MinioException
     from urllib3.exceptions import HTTPError
 
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -3078,7 +3078,7 @@ def fetch_episode_log(session_id) -> bool:
             length=len(payload),
             content_type="application/x-ndjson",
         )
-    except (S3Error, HTTPError, OSError):
+    except (MinioException, HTTPError, OSError):
         logger.warning(
             "rl_episode_log_upload_failed",
             session_id=str(session_id),

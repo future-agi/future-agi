@@ -24960,7 +24960,7 @@ export interface AgentDefinitionCreateRequestApi {
   livekit_config_json?: AgentDefinitionCreateRequestApiLivekitConfigJson;
   /**
    * @minimum 1
-   * @maximum 5
+   * @maximum 25
    */
   livekit_max_concurrency?: number;
 }
@@ -25608,7 +25608,7 @@ export interface AgentDefinitionEditRequestApi {
   livekit_config_json?: AgentDefinitionEditRequestApiLivekitConfigJson;
   /**
    * @minimum 1
-   * @maximum 5
+   * @maximum 25
    */
   livekit_max_concurrency?: number;
   epoch_constraints?: AgentEpochConstraintsPatchApi;
@@ -26160,7 +26160,7 @@ export interface AgentVersionCreateRequestApi {
   livekit_config_json?: AgentVersionCreateRequestApiLivekitConfigJson;
   /**
    * @minimum 1
-   * @maximum 5
+   * @maximum 25
    */
   livekit_max_concurrency?: number;
   source_version_id?: string;
@@ -27504,7 +27504,7 @@ export interface AgentDefinitionApi {
   livekit_config_json?: AgentDefinitionApiLivekitConfigJson;
   /**
    * @minimum 1
-   * @maximum 5
+   * @maximum 25
    */
   livekit_max_concurrency?: number;
 }

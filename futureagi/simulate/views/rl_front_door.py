@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from urllib.parse import urlencode
 
+import structlog
 from django.http import HttpResponse, JsonResponse
 from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.negotiation import BaseContentNegotiation
@@ -48,6 +49,8 @@ from simulate.services.sandbox_relay import request_body
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
 from tfc.utils.errors import format_validation_error
+
+logger = structlog.get_logger(__name__)
 
 
 def _sid(request) -> str | None:
@@ -363,7 +366,12 @@ class DeleteView(_OrsView):
                 and session.sandbox_session_id
                 and session.test_evaluation_id is None
             ):
-                rl_sessions.fetch_episode_log(session.id)
+                try:
+                    rl_sessions.fetch_episode_log(session.id)
+                except Exception:  # noqa: BLE001 - a failed log fetch never blocks episode release
+                    logger.warning(
+                        "rl_episode_log_pre_delete_failed", session_id=str(session.id)
+                    )
             status, content, content_type = rl_sessions.relay_buffered(
                 session, "POST", "delete", b""
             )

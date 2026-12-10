@@ -138,6 +138,12 @@ def join_or_create_training_run(
                     f"This training run trains {kind_label}; use another name.",
                     status_code=409,
                 )
+            if run.state == RlTrainingRun.State.CANCELLED:
+                raise HostedHarnessError(
+                    "training_run_cancelled",
+                    "This training run was cancelled; use another name.",
+                    status_code=409,
+                )
             update_fields: list[str] = []
             if run.state == RlTrainingRun.State.FINISHED:
                 run.state = RlTrainingRun.State.RUNNING

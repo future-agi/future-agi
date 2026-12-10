@@ -53,10 +53,7 @@ class _RlUiView(APIView):
 
     @staticmethod
     def _page_args(request) -> tuple[int, int]:
-        params = getattr(request, "validated_query_data", None)
-        if isinstance(params, dict):
-            return int(params.get("page") or 1), int(params.get("page_size") or 50)
-        return 1, 50
+        return rl_ui_runs.parse_pagination(request)
 
 
 def _held_out_refused(errors: dict) -> Response:

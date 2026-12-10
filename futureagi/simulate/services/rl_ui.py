@@ -36,9 +36,6 @@ from simulate.services.hosted_harness import HostedHarnessError
 
 logger = structlog.get_logger(__name__)
 
-_DEFAULT_PAGE_SIZE = 50
-_MAX_PAGE_SIZE = 200
-
 
 def _not_locked() -> HostedHarnessError:
     return HostedHarnessError(
@@ -88,29 +85,11 @@ def _resolve_target(
 
 
 def _parse_pagination(request) -> tuple[int, int]:
-    """Parse ``page`` (>= 1) and ``page_size`` (1..200) query params."""
-    try:
-        page = max(1, int(request.query_params.get("page") or 1))
-    except (TypeError, ValueError):
-        page = 1
-    try:
-        raw_size = int(request.query_params.get("page_size") or _DEFAULT_PAGE_SIZE)
-    except (TypeError, ValueError):
-        raw_size = _DEFAULT_PAGE_SIZE
-    page_size = max(1, min(_MAX_PAGE_SIZE, raw_size))
-    return page, page_size
+    return rl_ui_runs.parse_pagination(request)
 
 
 def _paginate(items: list[Any], page: int, page_size: int) -> dict[str, Any]:
-    total = len(items)
-    start = (page - 1) * page_size
-    end = start + page_size
-    return {
-        "count": total,
-        "page": page,
-        "page_size": page_size,
-        "results": items[start:end],
-    }
+    return rl_ui_runs.paginate_items(items, page, page_size)
 
 
 def _parse_uuid(raw: str) -> uuid.UUID | None:
