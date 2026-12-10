@@ -1168,4 +1168,34 @@ describe("GitHubConnectFlow", () => {
 
     expect(connectBody().files).toEqual([ref]);
   });
+
+  it("keeps Connect agent in the bottom footer with preflight above it", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+
+    const footer = screen.getByTestId("form-footer");
+    expect(footer).toContainElement(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    );
+    expect(footer.parentElement.lastElementChild).toBe(footer);
+    const preflight = screen.getByTestId("preflight-row");
+    expect(footer).not.toContainElement(preflight);
+    expect(
+      Boolean(
+        preflight.compareDocumentPosition(footer) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(screen.getByTestId("form-source-line")).toHaveTextContent(
+      "acme/one · Change",
+    );
+  });
 });

@@ -85,3 +85,6 @@ export const envValuesNote = ({ found, withCredentialFile }) =>
   found
     ? `We found these keys in your agent's code. If your agent needs other keys to run, add them with ${envActions(withCredentialFile)}.`
     : `We didn't find any keys in your agent's code. If your agent needs keys to run, add them with ${envActions(withCredentialFile)}.`;
+
+export const NAME_FIRST_REASON =
+  "Name the agent, then preflight checks it and its values.";

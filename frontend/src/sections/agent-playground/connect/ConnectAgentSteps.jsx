@@ -14,6 +14,7 @@ import { useAgentScanLogs } from "src/api/simulate-environments/sandboxLogs";
 import { LogsDrawer } from "src/sections/simulate/components/logs";
 import Field from "src/sections/simulate/environments/components/Field";
 import CodeEnvValues from "src/sections/simulate/environments/buildDrawer/forms/CodeEnvValues";
+import { Field as FormField } from "src/sections/simulate/environments/buildDrawer/forms/formBits";
 import { TextLink } from "./connectBits";
 import { frameworkLabel } from "./frameworkLabels";
 import { MONO } from "./connectStyles";
@@ -335,8 +336,8 @@ export function AgentDetails({
       .forEach((envName) => onValue(envName, ""));
   };
   return (
-    <Stack spacing={1.5}>
-      <Field
+    <Stack spacing={1.75}>
+      <FormField
         label="Name"
         required
         value={name}

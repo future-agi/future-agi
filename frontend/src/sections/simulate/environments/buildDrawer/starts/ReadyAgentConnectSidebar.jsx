@@ -7,6 +7,10 @@ import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConne
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
 import PlatformConnectFlow from "src/sections/agent-playground/connect/PlatformConnectFlow";
 import { AGENT_CONNECT_ITEMS } from "src/sections/agent-playground/connect/connectSources";
+import {
+  FOLDER_KIND,
+  uploadTitleFor,
+} from "src/sections/agent-playground/connect/uploadKind";
 import SideDrawer from "../../components/SideDrawer";
 import ConnectSection from "../ConnectSection";
 
@@ -29,6 +33,7 @@ export default function ReadyAgentConnectSidebar({
   }, [requestedSource]);
   const source = requestedSource || lastSource;
   const [busy, setBusy] = useState(false);
+  const [uploadKind, setUploadKind] = useState(FOLDER_KIND);
   const { data, isPending, isError } = useConnectAvailability();
   const readingEnabled = data?.readingEnabled === true;
   const allowed =
@@ -93,7 +98,9 @@ export default function ReadyAgentConnectSidebar({
             </Button>
           )}
           <Typography sx={{ typography: "m2", fontWeight: 600 }}>
-            {opened?.name || "Connect a new agent"}
+            {opened?.id === "upload"
+              ? uploadTitleFor(uploadKind)
+              : opened?.name || "Connect a new agent"}
           </Typography>
         </Stack>
         <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
@@ -105,7 +112,11 @@ export default function ReadyAgentConnectSidebar({
               outcome={params.get("github") || undefined}
             />
           ) : opened?.id === "upload" ? (
-            <UploadConnectFlow {...common} draftKey={draftKey} />
+            <UploadConnectFlow
+              {...common}
+              draftKey={draftKey}
+              onSourceKind={setUploadKind}
+            />
           ) : opened ? (
             <PlatformConnectFlow
               key={source}

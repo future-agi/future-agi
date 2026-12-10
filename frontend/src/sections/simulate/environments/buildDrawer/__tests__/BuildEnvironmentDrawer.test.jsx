@@ -419,6 +419,60 @@ describe("agent reading availability", () => {
     await waitFor(() => expect(createHarnessJob).toHaveBeenCalled());
     expect(createHarnessJob.mock.calls[0][0].source).toMatchObject(source);
   });
+
+  it("keeps Connect and build environment in the bottom footer with preflight above it", async () => {
+    const { uploadHarnessSource } = await import("src/api/harness/harness");
+    uploadHarnessSource.mockResolvedValue({ source_id: "src-1" });
+    startScan.mockImplementation((_source, handlers) =>
+      handlers.onSuccess({ id: "scan-1" }),
+    );
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: true,
+      credentials: { scanned_files: 1, requirements: [], probe: [] },
+    });
+    render();
+    const file = new File(["pass"], "agent.py");
+    Object.defineProperty(file, "webkitRelativePath", {
+      value: "support/agent.py",
+    });
+    fireEvent.change(
+      document.querySelector('input[type="file"][webkitdirectory]'),
+      { target: { files: [file] } },
+    );
+    fireEvent.click(
+      within(await screen.findByTestId("found-agent-Support")).getByRole(
+        "radio",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    const card = screen.getByTestId("form-card");
+    const footer = within(card).getByTestId("form-footer");
+    const build = screen.getByRole("button", {
+      name: "Connect and build environment",
+    });
+    expect(footer).toContainElement(build);
+    expect(card.lastElementChild).toBe(footer);
+
+    const preflight = within(card).getByTestId("preflight-row");
+    expect(footer).not.toContainElement(preflight);
+    const follows = (a, b) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const sourceLine = within(card).getByTestId("form-source-line");
+    const name = within(card).getByPlaceholderText("Support agent");
+    expect(follows(sourceLine, name)).toBe(true);
+    expect(follows(name, preflight)).toBe(true);
+    expect(follows(preflight, footer)).toBe(true);
+
+    fireEvent.click(
+      within(preflight).getByRole("button", { name: "Run preflight" }),
+    );
+    await within(card).findByText("Ready to build");
+    expect(follows(within(card).getByTestId("preflight-row"), footer)).toBe(
+      true,
+    );
+    expect(build).toBeEnabled();
+  });
 });
 
 describe("BuildEnvironmentDrawer catalog", () => {

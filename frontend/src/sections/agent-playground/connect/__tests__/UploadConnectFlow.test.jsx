@@ -50,6 +50,11 @@ vi.mock("src/pages/dashboard/harness/sourceUpload", () => ({
     files,
     totalBytes: 10,
   }),
+  prepareSourceZip: (file) => ({
+    archive: file,
+    name: file.name,
+    totalBytes: 10,
+  }),
   uploadSourceFolder: (...args) => mockUpload(...args),
   uploadErrorText: () => "The upload failed",
 }));
@@ -287,6 +292,38 @@ describe("UploadConnectFlow", () => {
     renderUpload();
 
     expect(screen.getByTestId("connect-upload-dropzone")).toBeDisabled();
+  });
+
+  it("reports a ZIP pick and says the ZIP is uploading", async () => {
+    mockUpload.mockReturnValue(new Promise(() => {}));
+    const onSourceKind = vi.fn();
+    renderUpload({ onSourceKind });
+    expect(onSourceKind).toHaveBeenLastCalledWith("folder");
+
+    fireEvent.change(
+      document.querySelector('input[type="file"][accept*=".zip"]'),
+      { target: { files: [new File(["PK"], "support-desk.zip")] } },
+    );
+
+    await waitFor(() => expect(onSourceKind).toHaveBeenLastCalledWith("zip"));
+    expect(screen.getByText("Uploading the ZIP")).toBeInTheDocument();
+  });
+
+  it("reports the kind of an upload kept from before", () => {
+    sessionStorage.setItem(
+      "agents.connect.upload.draft",
+      JSON.stringify({
+        stage: "pick",
+        folder: { ...FOLDER, kind: "zip", name: "support-agent.zip" },
+      }),
+    );
+    const onSourceKind = vi.fn();
+    renderUpload({ onSourceKind });
+
+    expect(onSourceKind).toHaveBeenLastCalledWith("zip");
+    expect(
+      screen.getByRole("button", { name: "Use a folder instead" }),
+    ).toBeInTheDocument();
   });
 
   it("forgets the first upload once another folder is picked", async () => {
@@ -587,5 +624,37 @@ describe("UploadConnectFlow", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /^Connect agent/ }));
     expect(mockConnect.mock.calls[0][0].files).toEqual([ref]);
+  });
+
+  it("keeps Connect agent in the bottom footer with preflight above it, after the fields", () => {
+    startAt({ status: "completed", agents: [] });
+    fireEvent.click(screen.getByText("Connect the uploaded folder anyway"));
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    const footer = screen.getByTestId("form-footer");
+    expect(footer).toContainElement(
+      screen.getByRole("button", { name: /^Connect agent/ }),
+    );
+    expect(
+      within(footer).getByRole("button", { name: /^Back/ }),
+    ).toBeInTheDocument();
+    expect(footer.parentElement.lastElementChild).toBe(footer);
+
+    const preflight = screen.getByTestId("preflight-row");
+    expect(footer).not.toContainElement(preflight);
+    expect(
+      within(preflight).getByRole("button", { name: "Run preflight" }),
+    ).toBeEnabled();
+
+    const follows = (a, b) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const source = screen.getByTestId("form-source-line");
+    const name = screen.getByPlaceholderText("Support agent");
+    const tracing = screen.getByTestId("connect-tracing-project-line");
+    expect(source).toHaveTextContent("support-agent · Change");
+    expect(follows(source, name)).toBe(true);
+    expect(follows(name, tracing)).toBe(true);
+    expect(follows(tracing, preflight)).toBe(true);
+    expect(follows(preflight, footer)).toBe(true);
   });
 });

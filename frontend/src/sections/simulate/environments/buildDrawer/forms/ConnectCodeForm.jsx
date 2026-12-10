@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
 import { Link as RouterLink, useLocation } from "react-router-dom";
-import { Box, Link, Typography } from "@mui/material";
+import { Link, Typography } from "@mui/material";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
 import {
@@ -12,13 +12,14 @@ import {
   shownEnvValues,
 } from "src/sections/agent-playground/connect/connectDraft";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
+import { uploadTitleFor } from "src/sections/agent-playground/connect/uploadKind";
 import usePanelBuild from "../../hooks/usePanelBuild";
 import { buildDraftKey, readBuildDraft, saveBuildDraft } from "../buildDraft";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
 import { T12 } from "../drawerStyles";
 import CodeEnvValues from "./CodeEnvValues";
-import { Field, FormCard, MONO, ToggleRow } from "./formBits";
-import TextLink from "./shared/TextLink";
+import { NAME_FIRST_REASON } from "../../panels/preflightCopy";
+import { Field, FormCard, SourceLine, ToggleRow } from "./formBits";
 
 const connectedAgentOf = (kind, picked) =>
   kind === "github" ? picked?.connectedAgentId || null : null;
@@ -88,12 +89,14 @@ export default function ConnectCodeForm({
   onBusyChange,
   layerAt,
   onBackStep,
+  onTitle,
 }) {
   const way = item?.id || kind;
   const formKey = buildDraftKey(way, "form");
   const [saved] = useState(() => readBuildDraft(formKey));
   const [picked, setPicked] = useState(saved?.picked || null);
   const [form, setForm] = useState(() => restoredForm(saved));
+  const [flowKind, setFlowKind] = useState(null);
   const [preflightRequired, setPreflightRequired] = useState([]);
   const [preflightFeedback, setPreflightFeedback] = useState({
     missing: [],
@@ -135,12 +138,21 @@ export default function ConnectCodeForm({
     return () => onBackStep(layerAt, null);
   }, [picked, onBackStep, layerAt]);
 
+  const titleKind =
+    kind === "upload" ? (picked ? picked.sourceKind : flowKind) : null;
+  useEffect(() => {
+    if (!titleKind || !onTitle || layerAt == null) return undefined;
+    onTitle(layerAt, uploadTitleFor(titleKind));
+    return () => onTitle(layerAt, null);
+  }, [titleKind, onTitle, layerAt]);
+
   if (!picked) {
     const Flow = kind === "upload" ? UploadConnectFlow : GitHubConnectFlow;
     return (
       <Flow
         draftKey={buildDraftKey(way, "flow")}
         outcome={outcome}
+        {...(kind === "upload" ? { onSourceKind: setFlowKind } : {})}
         onComplete={(next) => {
           build.resetPreflight();
           setPreflightRequired([]);
@@ -207,6 +219,7 @@ export default function ConnectCodeForm({
 
   return (
     <FormCard
+      fill
       intro={
         connectedAgentId
           ? "This agent is connected already, so the environment is built from it in our sandbox."
@@ -216,32 +229,25 @@ export default function ConnectCodeForm({
       scenarioCount={form.scenarioCount}
       onScenarioCount={set("scenarioCount")}
       canRun={!!form.name.trim()}
-      blockedReason="Name the agent, then preflight checks it and its values."
+      blockedReason={NAME_FIRST_REASON}
       onRun={() =>
         build.runPreflight(draftFor(kind, picked, form, requiredNames))
       }
       onBusyChange={onBusyChange}
     >
-      <Typography component="div" sx={{ ...T12, color: "text.secondary" }}>
-        <Box component="span" sx={{ fontFamily: MONO, color: "text.primary" }}>
-          {whereOf(kind, picked)}
-        </Box>
-        {" · "}
-        <TextLink
-          onClick={() => {
-            setPreflightRequired([]);
-            setPreflightFeedback({
-              missing: [],
-              missingFiles: [],
-              rejected: [],
-            });
-            setPicked(null);
-            setForm(null);
-          }}
-        >
-          Change
-        </TextLink>
-      </Typography>
+      <SourceLine
+        where={whereOf(kind, picked)}
+        onChange={() => {
+          setPreflightRequired([]);
+          setPreflightFeedback({
+            missing: [],
+            missingFiles: [],
+            rejected: [],
+          });
+          setPicked(null);
+          setForm(null);
+        }}
+      />
       <Field
         label="Name"
         required
@@ -301,6 +307,7 @@ ConnectCodeForm.propTypes = {
   onBusyChange: PropTypes.func,
   layerAt: PropTypes.number,
   onBackStep: PropTypes.func,
+  onTitle: PropTypes.func,
 };
 
 export function GitHubCodeForm(props) {

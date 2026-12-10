@@ -32,6 +32,7 @@ import {
   hasConnectDraft,
   saveConnectDraft,
 } from "./connectDraft";
+import { FOLDER_KIND, uploadTitleFor } from "./uploadKind";
 
 export default function ConnectAgentPage() {
   const navigate = useNavigate();
@@ -50,6 +51,7 @@ export default function ConnectAgentPage() {
   const drawerOpen = onGitHub || onUpload || onPlatform;
   const opened = drawerOpen ? connectItemOf(source) : null;
   const [confirmClose, setConfirmClose] = useState(false);
+  const [uploadKind, setUploadKind] = useState(FOLDER_KIND);
   const close = () => {
     if (hasConnectDraft(source)) {
       setConfirmClose(true);
@@ -152,7 +154,7 @@ export default function ConnectAgentPage() {
                 size={32}
               />
               <Typography noWrap sx={{ typography: "m2", fontWeight: 600 }}>
-                {onUpload ? "Upload a folder" : opened?.name}
+                {onUpload ? uploadTitleFor(uploadKind) : opened?.name}
               </Typography>
             </Stack>
             <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
@@ -165,6 +167,7 @@ export default function ConnectAgentPage() {
                 />
               ) : onUpload ? (
                 <UploadConnectFlow
+                  onSourceKind={setUploadKind}
                   prefillProjectId={prefillProjectId}
                   prefillProjectName={prefillProjectName}
                 />

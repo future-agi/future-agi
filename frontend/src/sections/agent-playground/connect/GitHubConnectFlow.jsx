@@ -40,10 +40,21 @@ import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import useGitHubInstallWindow from "src/sections/settings/integrations/useGitHubInstallWindow";
 import Field from "src/sections/simulate/environments/components/Field";
-import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
+import {
+  FormFooter,
+  PreflightRow,
+  SourceLine,
+} from "src/sections/simulate/environments/buildDrawer/forms/formBits";
+import {
+  BTN_SX,
+  FILL_SX,
+} from "src/sections/simulate/environments/buildDrawer/drawerStyles";
 import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
 import KeysNotChecked from "src/sections/simulate/environments/components/KeysNotChecked";
-import { DISABLED_FALLBACK } from "src/sections/simulate/environments/panels/preflightCopy";
+import {
+  DISABLED_FALLBACK,
+  NAME_FIRST_REASON,
+} from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
 import useSoleAgentPick from "./useSoleAgentPick";
@@ -1014,6 +1025,7 @@ export default function GitHubConnectFlow({
   let body;
   let action;
   let hint;
+  let actionDisabled;
   if (stage === "pick") {
     let found = null;
     if (scanError) {
@@ -1111,6 +1123,7 @@ export default function GitHubConnectFlow({
       </>
     );
     const ready = scanCurrent && (manual ? !subfolderError : !!picked);
+    actionDisabled = !ready || !canConnect;
     if (!canConnect) {
       hint = "You don't have permission to connect agents";
     } else if (!source) {
@@ -1127,12 +1140,13 @@ export default function GitHubConnectFlow({
     }
     action = (
       <Button
+        size="medium"
         variant="contained"
         color="primary"
-        disabled={!ready || !canConnect}
+        disabled={actionDisabled}
         onClick={toDetails}
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={ACTION_SX}
+        sx={{ ...BTN_SX, ...ACTION_SX }}
       >
         Continue
       </Button>
@@ -1140,20 +1154,10 @@ export default function GitHubConnectFlow({
   } else {
     body = (
       <>
-        <Typography
-          component="div"
-          sx={{ typography: "s3", color: "text.secondary" }}
-        >
-          <Box
-            component="span"
-            sx={{ fontFamily: MONO, color: "text.primary" }}
-          >
-            {scanSource?.repository}
-          </Box>
-          {chosenFolder ? ` · ${chosenFolder}/` : " · repository root"}
-          {" · "}
-          <TextLink onClick={backToPick}>Change</TextLink>
-        </Typography>
+        <SourceLine
+          where={`${scanSource?.repository || ""}${scanSource?.ref ? ` at ${scanSource.ref}` : ""}${chosenFolder ? ` · ${chosenFolder}/` : ""}`}
+          onChange={backToPick}
+        />
         <AgentDetails
           name={name}
           onName={setName}
@@ -1209,19 +1213,25 @@ export default function GitHubConnectFlow({
           busy={connect.isPending}
           onConfirmMove={() => connectAgent(true)}
         />
-        <RuntimePreflight
-          status={check.status}
-          canRun={!!name.trim() && canConnect}
-          blockedReason={name.trim() ? null : "Name the agent first."}
-          onRun={() => check.run(checkSource())}
-          result={check.result}
-          error={check.error}
-        />
-        {!check.ready &&
-          check.keys?.proceed &&
-          check.keys.unchecked.length > 0 && (
-            <KeysNotChecked names={check.keys.unchecked} />
-          )}
+        <Stack spacing={1.25}>
+          <PreflightRow
+            build={{
+              status: check.status,
+              result: check.result,
+              error: check.error,
+              readyToSubmit: check.ready,
+            }}
+            canRun={!!name.trim() && canConnect}
+            blockedReason={name.trim() ? null : NAME_FIRST_REASON}
+            onRun={() => check.run(checkSource())}
+            readyTitle="Ready to connect"
+          />
+          {!check.ready &&
+            check.keys?.proceed &&
+            check.keys.unchecked.length > 0 && (
+              <KeysNotChecked names={check.keys.unchecked} />
+            )}
+        </Stack>
       </>
     );
     hint = !name.trim()
@@ -1241,6 +1251,7 @@ export default function GitHubConnectFlow({
       !canConnect ||
       connect.isPending ||
       Boolean(projectConflict?.activePoller);
+    actionDisabled = connectDisabled;
     action = (
       <DisabledReason
         disabled={connectDisabled && !connect.isPending}
@@ -1253,12 +1264,13 @@ export default function GitHubConnectFlow({
         }
       >
         <Button
+          size="medium"
           variant="contained"
           color="primary"
           disabled={connectDisabled}
           onClick={() => connectAgent(false)}
-          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-          sx={ACTION_SX}
+          startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
+          sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Connect agent
         </Button>
@@ -1267,45 +1279,33 @@ export default function GitHubConnectFlow({
   }
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
+    <Box sx={FILL_SX}>
       <Stack spacing={1.75} sx={{ p: 2.5, flex: 1 }}>
         {message && message.severity !== "success" && (
           <Alert severity={message.severity}>{message.text}</Alert>
         )}
         {body}
       </Stack>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={2}
-        sx={{
-          px: 2.5,
-          py: 1.5,
-          borderTop: "1px solid",
-          borderColor: "divider",
-          position: "sticky",
-          bottom: 0,
-          bgcolor: "background.paper",
-        }}
+      <FormFooter
+        start={
+          stage === "details" && (
+            <Button
+              color="inherit"
+              onClick={backToPick}
+              startIcon={
+                <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+              }
+              sx={{ flexShrink: 0, color: "text.secondary" }}
+            >
+              Back
+            </Button>
+          )
+        }
+        hint={actionDisabled ? hint : null}
+        busyLabel={connect.isPending ? "Connecting the agent…" : null}
       >
-        {stage === "details" && (
-          <Button
-            color="inherit"
-            onClick={backToPick}
-            startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
-            }
-            sx={{ flexShrink: 0, color: "text.secondary" }}
-          >
-            Back
-          </Button>
-        )}
-        <Box flex={1} />
-        <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-          {hint}
-        </Typography>
         {action}
-      </Stack>
+      </FormFooter>
     </Box>
   );
 }

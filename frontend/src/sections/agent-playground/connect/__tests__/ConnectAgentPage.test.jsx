@@ -592,6 +592,34 @@ describe("ConnectAgentPage", () => {
       ).toHaveLength(1),
     );
     expect(mockStartScan).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Upload a ZIP")).toBeNull();
+  });
+
+  it("titles the drawer Upload a ZIP when a ZIP is dropped on the page", async () => {
+    sessionStorage.clear();
+    mockUpload.mockResolvedValue({ source_id: "src-zip", file_count: 3 });
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-zip" }),
+    );
+    const { container } = renderPage();
+
+    fireEvent.change(
+      container.querySelector('input[type="file"][accept*=".zip"]'),
+      {
+        target: {
+          files: [
+            new File(["PK"], "support-desk.zip", { type: "application/zip" }),
+          ],
+        },
+      },
+    );
+
+    expect(await screen.findByText("Upload a ZIP")).toBeInTheDocument();
+    expect(screen.getByText("support-desk.zip")).toBeInTheDocument();
+    expect(screen.getByText(/^ZIP · 3 files · /)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Use a folder instead" }),
+    ).toBeInTheDocument();
   });
 
   it("connects Vapi and Retell AI as hosted platforms, nothing coming soon", () => {

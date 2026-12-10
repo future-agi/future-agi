@@ -40,8 +40,10 @@ import KeysNotChecked from "../../components/KeysNotChecked";
 import { sampleAgentFor, useConnectMode } from "../connectNewAgent";
 import BuildSourceFields from "./shared/BuildSourceFields";
 import RefusedValuesForm from "./RefusedValuesForm";
+import TextLink from "./shared/TextLink";
 import {
   BTN_SX,
+  FILL_SX,
   INPUT_SX,
   ROW_BOX_SX,
   T12,
@@ -610,6 +612,7 @@ export function PreflightRow({
     const running = status === "running";
     return (
       <Stack
+        data-testid="preflight-row"
         direction="row"
         alignItems="center"
         spacing={1.25}
@@ -677,7 +680,7 @@ export function PreflightRow({
       ? `${credentials.scanned_files ?? 0} source files scanned${credentials.detected_connectors?.length ? ` · Detected: ${credentials.detected_connectors.join(", ")}` : ""}`
       : null;
   return (
-    <Box sx={{ ...ROW_BOX_SX, overflow: "hidden" }}>
+    <Box data-testid="preflight-row" sx={{ ...ROW_BOX_SX, overflow: "hidden" }}>
       <Stack
         direction="row"
         alignItems="center"
@@ -865,6 +868,75 @@ export function useUiOnlyBuild(sampleChecks = []) {
   };
 }
 
+export function SourceLine({ where, onChange }) {
+  return (
+    <Typography
+      component="div"
+      data-testid="form-source-line"
+      sx={{ ...T12, color: "text.secondary" }}
+    >
+      <Box component="span" sx={{ fontFamily: MONO, color: "text.primary" }}>
+        {where}
+      </Box>
+      {" · "}
+      <TextLink onClick={onChange}>Change</TextLink>
+    </Typography>
+  );
+}
+SourceLine.propTypes = {
+  where: PropTypes.node,
+  onChange: PropTypes.func.isRequired,
+};
+
+export function FormFooter({ start, hint, busyLabel, children }) {
+  return (
+    <Stack
+      data-testid="form-footer"
+      direction="row"
+      alignItems="center"
+      spacing={2}
+      sx={{
+        px: 2.5,
+        py: 1.5,
+        borderTop: "1px solid",
+        borderColor: "divider",
+        position: "sticky",
+        bottom: 0,
+        zIndex: 2,
+        bgcolor: "background.paper",
+      }}
+    >
+      {start}
+      <Box flex={1} />
+      {busyLabel ? (
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <CircularProgress
+            size={13}
+            thickness={5}
+            sx={{ color: "text.secondary" }}
+          />
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {busyLabel}
+          </Typography>
+        </Stack>
+      ) : (
+        hint && (
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {hint}
+          </Typography>
+        )
+      )}
+      {children}
+    </Stack>
+  );
+}
+FormFooter.propTypes = {
+  start: PropTypes.node,
+  hint: PropTypes.node,
+  busyLabel: PropTypes.node,
+  children: PropTypes.node,
+};
+
 /**
  * The card every setup form sits in: its intro, its fields, the scenario
  * count, parallel worlds and preflight, then a footer that stays at the
@@ -889,6 +961,7 @@ export function FormCard({
   hint,
   onBusyChange,
   uiOnly = false,
+  fill = false,
 }) {
   const connect = useConnectMode();
   // An environment's Connect agent (UI only) finishes with a sample agent.
@@ -905,6 +978,7 @@ export function FormCard({
   );
   const { canEdit } = useSimulationAccess();
   const supported = !connect && !uiOnly;
+  const filled = fill && !connect;
   const reviewingSources = Boolean(build.sources?.selection);
   useEffect(() => {
     onBusyChange?.(build.committing);
@@ -951,15 +1025,20 @@ export function FormCard({
 
   return (
     <Box
-      sx={{
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: "8px",
-        bgcolor: "background.paper",
-        overflow: "clip",
-      }}
+      data-testid="form-card"
+      sx={
+        filled
+          ? FILL_SX
+          : {
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: "8px",
+              bgcolor: "background.paper",
+              overflow: "clip",
+            }
+      }
     >
-      <Box sx={{ p: 2.5 }}>
+      <Box sx={{ p: 2.5, ...(filled && { flex: 1 }) }}>
         {connect ? (
           <UiOnlyNotice text={CONNECT_NOTICE} />
         ) : (
@@ -1008,42 +1087,16 @@ export function FormCard({
           )}
         </Stack>
       </Box>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={2}
-        sx={{
-          px: 2.5,
-          py: 1.5,
-          borderTop: "1px solid",
-          borderColor: "divider",
-          position: "sticky",
-          bottom: 0,
-          zIndex: 2,
-          bgcolor: "background.paper",
-        }}
+      <FormFooter
+        hint={disabled ? footerHint : null}
+        busyLabel={
+          build.committing
+            ? reviewingSources
+              ? "Preparing source review…"
+              : "Building the environment…"
+            : null
+        }
       >
-        <Box flex={1} />
-        {build.committing ? (
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <CircularProgress
-              size={13}
-              thickness={5}
-              sx={{ color: "text.secondary" }}
-            />
-            <Typography sx={{ ...T12, color: "text.secondary" }}>
-              {reviewingSources
-                ? "Preparing source review…"
-                : "Building the environment…"}
-            </Typography>
-          </Stack>
-        ) : (
-          disabled && (
-            <Typography sx={{ ...T12, color: "text.secondary" }}>
-              {footerHint}
-            </Typography>
-          )
-        )}
         <DisabledReason
           disabled={disabled && !build.committing}
           reason={disabledReason}
@@ -1074,13 +1127,14 @@ export function FormCard({
                 : "Connect and build environment"}
           </Button>
         </DisabledReason>
-      </Stack>
+      </FormFooter>
     </Box>
   );
 }
 FormCard.propTypes = {
   // The design without its API yet: sample preflight, no real build.
   uiOnly: PropTypes.bool,
+  fill: PropTypes.bool,
   intro: PropTypes.node,
   children: PropTypes.node,
   build: PropTypes.object.isRequired,

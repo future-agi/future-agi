@@ -13,10 +13,21 @@ import {
   useStartScan,
 } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
+import {
+  FormFooter,
+  PreflightRow,
+  SourceLine,
+} from "src/sections/simulate/environments/buildDrawer/forms/formBits";
+import {
+  BTN_SX,
+  FILL_SX,
+} from "src/sections/simulate/environments/buildDrawer/drawerStyles";
 import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
 import KeysNotChecked from "src/sections/simulate/environments/components/KeysNotChecked";
-import { DISABLED_FALLBACK } from "src/sections/simulate/environments/panels/preflightCopy";
+import {
+  DISABLED_FALLBACK,
+  NAME_FIRST_REASON,
+} from "src/sections/simulate/environments/panels/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { AgentDetails, FoundAgents } from "./ConnectAgentSteps";
 import useSoleAgentPick from "./useSoleAgentPick";
@@ -36,9 +47,10 @@ import {
   shownEnvValues,
 } from "./connectDraft";
 import { UPLOAD_SOURCE } from "./connectSources";
-import { ACTION_SX, MONO } from "./connectStyles";
+import { ACTION_SX } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
 import FolderUploadField from "./FolderUploadField";
+import { ZIP_KIND, kindOf } from "./uploadKind";
 import ConnectTracingProjectLine from "./ConnectTracingProjectLine";
 import {
   PROJECT_KEPT_ON_RECONNECT,
@@ -65,6 +77,7 @@ export default function UploadConnectFlow({
   onComplete,
   onConnected,
   onBusyChange,
+  onSourceKind,
   draftKey,
   prefillProjectId: prefillProjectIdProp = null,
   prefillProjectName: prefillProjectNameProp = null,
@@ -84,6 +97,10 @@ export default function UploadConnectFlow({
     () => (keepsDraft && readConnectDraft(UPLOAD_SOURCE, draftKey)) || {},
   );
   const [folder, setFolder] = useState(draft.folder || null);
+  const [sourceKind, setSourceKind] = useState(() => kindOf(draft.folder));
+  useEffect(() => {
+    onSourceKind?.(sourceKind);
+  }, [sourceKind, onSourceKind]);
   const [uploading, setUploading] = useState(false);
   const [stage, setStage] = useState(
     draft.scanId ? stageOf(draft.stage) : "pick",
@@ -167,9 +184,11 @@ export default function UploadConnectFlow({
     setHeld(null);
   };
 
-  const uploadingChanged = (busy) => {
+  const uploadingChanged = (busy, kind) => {
     setUploading(busy);
-    if (busy) forgetUpload(null);
+    if (!busy) return;
+    if (kind) setSourceKind(kind);
+    forgetUpload(null);
   };
 
   const sourceId = folder?.sourceId || null;
@@ -298,6 +317,7 @@ export default function UploadConnectFlow({
       onComplete({
         source,
         folderName: folder?.name || "",
+        sourceKind,
         entry: chosenEntry,
         envNames,
         requiredEnvNames: scanRequiredEnvNames,
@@ -367,21 +387,16 @@ export default function UploadConnectFlow({
   };
 
   const folderLine = (
-    <Typography
-      component="div"
-      sx={{ typography: "s3", color: "text.secondary" }}
-    >
-      <Box component="span" sx={{ fontFamily: MONO, color: "text.primary" }}>
-        {folder?.name}
-      </Box>
-      {" · the whole folder · "}
-      <TextLink onClick={backToPick}>Change</TextLink>
-    </Typography>
+    <SourceLine
+      where={folder?.name || "Uploaded folder"}
+      onChange={backToPick}
+    />
   );
 
   let body;
   let hint;
   let action;
+  let actionDisabled;
   if (stage === "pick") {
     let found = null;
     if (scanFailed) {
@@ -445,10 +460,12 @@ export default function UploadConnectFlow({
       </>
     );
     const ready = !!scanId && (manual || !!picked);
+    actionDisabled = !ready || uploading || !canConnect;
     if (!canConnect) {
       hint = "You don't have permission to connect agents";
     } else if (uploading) {
-      hint = "Uploading the folder";
+      hint =
+        sourceKind === ZIP_KIND ? "Uploading the ZIP" : "Uploading the folder";
     } else if (!source) {
       hint = "Choose a folder";
     } else if (!ready) {
@@ -460,12 +477,13 @@ export default function UploadConnectFlow({
     }
     action = (
       <Button
+        size="medium"
         variant="contained"
         color="primary"
-        disabled={!ready || uploading || !canConnect}
+        disabled={actionDisabled}
         onClick={toDetails}
         endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={ACTION_SX}
+        sx={{ ...BTN_SX, ...ACTION_SX }}
       >
         Continue
       </Button>
@@ -529,19 +547,25 @@ export default function UploadConnectFlow({
           busy={connect.isPending}
           onConfirmMove={() => connectAgent(true)}
         />
-        <RuntimePreflight
-          status={check.status}
-          canRun={!!name.trim() && canConnect}
-          blockedReason={name.trim() ? null : "Name the agent first."}
-          onRun={() => check.run(checkSource())}
-          result={check.result}
-          error={check.error}
-        />
-        {!check.ready &&
-          check.keys?.proceed &&
-          check.keys.unchecked.length > 0 && (
-            <KeysNotChecked names={check.keys.unchecked} />
-          )}
+        <Stack spacing={1.25}>
+          <PreflightRow
+            build={{
+              status: check.status,
+              result: check.result,
+              error: check.error,
+              readyToSubmit: check.ready,
+            }}
+            canRun={!!name.trim() && canConnect}
+            blockedReason={name.trim() ? null : NAME_FIRST_REASON}
+            onRun={() => check.run(checkSource())}
+            readyTitle="Ready to connect"
+          />
+          {!check.ready &&
+            check.keys?.proceed &&
+            check.keys.unchecked.length > 0 && (
+              <KeysNotChecked names={check.keys.unchecked} />
+            )}
+        </Stack>
       </>
     );
     hint = !name.trim()
@@ -561,6 +585,7 @@ export default function UploadConnectFlow({
       !canConnect ||
       connect.isPending ||
       Boolean(projectConflict?.activePoller);
+    actionDisabled = connectDisabled;
     action = (
       <DisabledReason
         disabled={connectDisabled && !connect.isPending}
@@ -573,12 +598,13 @@ export default function UploadConnectFlow({
         }
       >
         <Button
+          size="medium"
           variant="contained"
           color="primary"
           disabled={connectDisabled}
           onClick={() => connectAgent(false)}
-          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-          sx={ACTION_SX}
+          startIcon={<Iconify icon="solar:link-circle-linear" width={14} />}
+          sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Connect agent
         </Button>
@@ -587,42 +613,30 @@ export default function UploadConnectFlow({
   }
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
+    <Box sx={FILL_SX}>
       <Stack spacing={1.75} sx={{ p: 2.5, flex: 1 }}>
         {body}
       </Stack>
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={2}
-        sx={{
-          px: 2.5,
-          py: 1.5,
-          borderTop: "1px solid",
-          borderColor: "divider",
-          position: "sticky",
-          bottom: 0,
-          bgcolor: "background.paper",
-        }}
+      <FormFooter
+        start={
+          stage === "details" && (
+            <Button
+              color="inherit"
+              onClick={backToPick}
+              startIcon={
+                <Iconify icon="solar:alt-arrow-left-linear" width={14} />
+              }
+              sx={{ flexShrink: 0, color: "text.secondary" }}
+            >
+              Back
+            </Button>
+          )
+        }
+        hint={actionDisabled ? hint : null}
+        busyLabel={connect.isPending ? "Connecting the agent…" : null}
       >
-        {stage === "details" && (
-          <Button
-            color="inherit"
-            onClick={backToPick}
-            startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
-            }
-            sx={{ flexShrink: 0, color: "text.secondary" }}
-          >
-            Back
-          </Button>
-        )}
-        <Box flex={1} />
-        <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-          {hint}
-        </Typography>
         {action}
-      </Stack>
+      </FormFooter>
     </Box>
   );
 }
@@ -632,6 +646,7 @@ UploadConnectFlow.propTypes = {
   // Embedded drawers take the new agent back instead of opening it.
   onConnected: PropTypes.func,
   onBusyChange: PropTypes.func,
+  onSourceKind: PropTypes.func,
   draftKey: PropTypes.string,
   prefillProjectId: PropTypes.string,
   prefillProjectName: PropTypes.string,
