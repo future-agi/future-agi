@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, timedelta
 from math import isfinite
 from time import monotonic
+from typing import Any
 from uuid import UUID
 
 from django.utils import timezone
@@ -58,6 +59,8 @@ from tracer.services.clickhouse import runtime_cohorts
 from tracer.services.clickhouse.query_builders.base import _unix_microseconds
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
+    MEMBER_LOAD_LIMIT,
+    MEMBER_TRACE_ID_MAX_LENGTH,
     RuntimeReadSession,
     SkillRuntimeQueryBuilder,
 )
@@ -1779,6 +1782,216 @@ def move_consequence_verdict(
     }
 
 
+# The most co-loaded skills one card lists; changed rows come first.
+ATTRIBUTION_CO_LOADED_LIMIT = 20
+# Fixed, public reasons for a soft-failed attribution; never a raw message.
+ATTRIBUTION_REASONS = {
+    "runtime_read_budget_exceeded": "deadline",
+    "runtime_read_too_large": "overflow",
+    "runtime_read_unavailable": "unavailable",
+}
+
+
+def multi_skill_attribution(
+    *,
+    before: RuntimeFacts,
+    after: RuntimeFacts,
+    cohorts: MoveCohorts,
+    event: HubSkillLabelEvent | None,
+    window: str,
+) -> dict[str, Any]:
+    """Context for the move card: which other skills loaded in the same traces.
+
+    Association only. It reads the cohorts move_cohorts already judged and never
+    changes them or the verdict. A failed read (deadline, overflow, store
+    unavailable) answers {available: False, reason} and nothing else changes.
+    """
+    try:
+        return _multi_skill_attribution(
+            before=before, after=after, cohorts=cohorts, event=event, window=window
+        )
+    except SkillsHubError as exc:
+        reason = ATTRIBUTION_REASONS.get(exc.code)
+        if reason is None:
+            raise
+        return {"available": False, "reason": reason}
+
+
+def _multi_skill_attribution(
+    *,
+    before: RuntimeFacts,
+    after: RuntimeFacts,
+    cohorts: MoveCohorts,
+    event: HubSkillLabelEvent | None,
+    window: str,
+) -> dict[str, Any]:
+    # The same-agent cohort drives the verdict; attribute exactly that one.
+    sides = {
+        "before": (
+            before,
+            [row for row in cohorts.old_loads if agent_key(row) in cohorts.common],
+        ),
+        "after": (
+            after,
+            [row for row in cohorts.new_loads if agent_key(row) in cohorts.common],
+        ),
+    }
+    members = sorted({trace_key(row) for _, loads in sides.values() for row in loads})
+    rows: list[dict[str, Any]] = []
+    if any(
+        not isinstance(trace_id, str)
+        or not trace_id
+        or len(trace_id) > MEMBER_TRACE_ID_MAX_LENGTH
+        for _, trace_id in members
+    ):
+        # Dropping such a trace would make it read as single-skill; reject.
+        raise SkillsHubError(
+            "runtime_read_too_large", "Too many contexts for this read.", status=503
+        )
+    if members:
+        builder = SkillRuntimeQueryBuilder(
+            project_ids=sorted({project for project, _ in members}),
+            start=min(before.start, after.start),
+            end=max(before.end, after.end),
+        )
+        rows = read_runtime_statement(
+            before.session,
+            builder.build_member_loads(members=members),
+            max_rows=MEMBER_LOAD_LIMIT,
+        )
+    member_set = set(members)
+    by_trace: defaultdict[tuple[str, str], set[tuple[str, str, str]]] = defaultdict(set)
+    for row in rows:
+        if trace_key(row) in member_set:
+            by_trace[trace_key(row)].add(
+                (
+                    str(row["skill_id"]),
+                    str(row["skill_version_id"]),
+                    str(row["skill_digest"]),
+                )
+            )
+    # Rows of the moved skill itself are judged against its own versions first,
+    # so an archived moved skill cannot make every trace look multi-skill.
+    own = {(str(v.skill_id), str(v.pk), v.digest) for v in before.versions.values()}
+    others: set[tuple[str, str, str]] = set()
+    for identities in by_trace.values():
+        others |= identities - own
+    # Names come only from live skills in the request's own workspace scope,
+    # looked up for these version ids. Nothing read from ClickHouse is echoed.
+    catalogue = (
+        {
+            str(version.pk): version
+            for version in HubSkillVersion.objects.filter(
+                skill__in=resources_for_scope(scope=before.scope, kind="skill"),
+                pk__in=sorted(uuid_values(version for _, version, _ in others)),
+            ).select_related("skill")
+        }
+        if others
+        else {}
+    )
+
+    def resolve(identity: tuple[str, str, str]) -> HubSkillVersion | None:
+        skill_id, version_id, digest = identity
+        known = catalogue.get(version_id)
+        if known is None or str(known.skill_id) != skill_id or known.digest != digest:
+            return None
+        return known
+
+    summary: dict[str, dict[str, Any]] = {}
+    unrecognized: dict[str, int] = {}
+    co_loaded_by_side: dict[str, dict[str, dict[str, Any]]] = {}
+    multi_traces: dict[str, set[tuple[str, str]]] = {}
+    for side, (_, loads) in sides.items():
+        traces = {trace_key(row) for row in loads}
+        multi: set[tuple[str, str]] = set()
+        unknown_traces: set[tuple[str, str]] = set()
+        co_loaded: dict[str, dict[str, Any]] = {}
+        for trace in sorted(traces):
+            for identity in sorted(by_trace.get(trace, set()) - own):
+                # Any other identity, named or not, ends "only this skill".
+                multi.add(trace)
+                known = resolve(identity)
+                if known is None:
+                    unknown_traces.add(trace)
+                    continue
+                entry = co_loaded.setdefault(
+                    str(known.skill_id),
+                    {"name": known.skill.name, "versions": set(), "traces": set()},
+                )
+                entry["versions"].add(known.number)
+                entry["traces"].add(trace)
+        summary[side] = {"traces": len(traces), "multi_skill_traces": len(multi)}
+        unrecognized[side] = len(unknown_traces)
+        co_loaded_by_side[side] = co_loaded
+        multi_traces[side] = multi
+
+    co_rows: list[dict[str, Any]] = []
+    for skill_id in set(co_loaded_by_side["before"]) | set(co_loaded_by_side["after"]):
+        old = co_loaded_by_side["before"].get(skill_id)
+        new = co_loaded_by_side["after"].get(skill_id)
+        present = new if new is not None else old
+        if present is None:
+            continue
+        old_versions = sorted(old["versions"]) if old else []
+        new_versions = sorted(new["versions"]) if new else []
+        co_rows.append(
+            {
+                "skill_id": skill_id,
+                "name": present["name"],
+                "before_versions": old_versions,
+                "after_versions": new_versions,
+                "before_traces": len(old["traces"]) if old else 0,
+                "after_traces": len(new["traces"]) if new else 0,
+                "changed": set(old_versions) != set(new_versions),
+            }
+        )
+    co_rows.sort(
+        key=lambda row: (
+            not row["changed"],
+            -(row["before_traces"] + row["after_traces"]),
+            row["name"],
+            row["skill_id"],
+        )
+    )
+    alone = {
+        side: [row for row in loads if trace_key(row) not in multi_traces[side]]
+        for side, (_, loads) in sides.items()
+    }
+    event_id = str(event.pk) if event else None
+    links = {
+        "before": before.metric_links(
+            alone["before"],
+            event_id=event_id,
+            side="before",
+            version_id=cohorts.old_id,
+        ),
+        "after": after.metric_links(
+            alone["after"],
+            event_id=event_id,
+            side="after",
+            version_id=cohorts.new_id,
+        ),
+    }
+    comparison_snapshots(links, event=event, window=window)
+    return {
+        "available": True,
+        "before": summary["before"],
+        "after": summary["after"],
+        "co_loaded": co_rows[:ATTRIBUTION_CO_LOADED_LIMIT],
+        "unrecognized": unrecognized,
+        "only_this_skill": {
+            "agents": len(
+                {agent_key(row) for row in alone["before"]}
+                & {agent_key(row) for row in alone["after"]}
+            ),
+            "metrics": compare_metrics(
+                before.metrics(alone["before"]), after.metrics(alone["after"])
+            ),
+            "links": links,
+        },
+    }
+
+
 def comparison(*, principal, workspace, query):
     # A cursor page reuses the move and clock page 1 resolved. A newer move or a
     # later "now" would change the rows the cursor's page key walks. Each page
@@ -1998,7 +2211,7 @@ def comparison(*, principal, workspace, query):
         }
     for links in [all_links, same_links, *(row["links"] for row in rows)]:
         comparison_snapshots(links, event=event, window=query["window"])
-    return {
+    result = {
         "event_id": str(event.pk) if event else None,
         "label": query["label"],
         "from_version": event.from_version if event else None,
@@ -2037,3 +2250,17 @@ def comparison(*, principal, workspace, query):
         "totals_note": TOTALS_NOTE,
         "consequence": consequence_payload(event),
     }
+    # Last, after every other field: the member read spends the request's one
+    # deadline, and a failed read must leave the rest of the card as it was.
+    result["attribution"] = (
+        multi_skill_attribution(
+            before=before,
+            after=after,
+            cohorts=cohorts,
+            event=event,
+            window=query["window"],
+        )
+        if resource.kind == "skill"
+        else None
+    )
+    return result

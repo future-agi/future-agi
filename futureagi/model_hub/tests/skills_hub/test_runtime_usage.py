@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from model_hub.services.skills_hub import runtime_api
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.runtime_usage import (
     ProjectScope,
@@ -13,7 +14,10 @@ from model_hub.services.skills_hub.runtime_usage import (
     read_runtime_statement,
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.clickhouse.v2.query_builders import skill_runtime
 from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
+    MEMBER_LOAD_LIMIT,
+    MEMBER_TRACE_ID_MAX_LENGTH,
     RuntimeDependencyUnavailable,
     RuntimeReadSession,
     SkillRuntimeQueryBuilder,
@@ -737,3 +741,240 @@ def test_latest_load_replays_corrections_and_ignores_stamped_children(runtime_ch
         version_from_created_at=True,
     )
     assert execute(runtime_ch, statement) == []
+
+
+OTHER_SKILL = "44444444-4444-4444-8444-444444444444"
+OTHER_VERSION = "55555555-5555-4555-8555-555555555555"
+OTHER_DIGEST = "sha256:" + "b" * 64
+OLD_VERSION = "66666666-6666-4666-8666-666666666666"
+NEW_VERSION = "77777777-7777-4777-8777-777777777777"
+THIRD_SKILL = "88888888-8888-4888-8888-888888888888"
+THIRD_VERSION = "99999999-9999-4999-8999-999999999999"
+THIRD_DIGEST = "sha256:" + "c" * 64
+IDENTITY_COLUMNS = {
+    "project_id",
+    "trace_id",
+    "skill_id",
+    "skill_version_id",
+    "skill_digest",
+}
+
+
+def other_load(project, trace, **changes):
+    row = span(project, trace, **changes)
+    row["span_attributes"].update(
+        {
+            "fi.skill.id": OTHER_SKILL,
+            "fi.skill.version_id": OTHER_VERSION,
+            "fi.skill.digest": OTHER_DIGEST,
+            "fi.skill.name": "other",
+        }
+    )
+    return row
+
+
+def member_key_row(project, trace):
+    return {
+        "project_id": project,
+        "trace_id": trace,
+        "id": "span",
+        "observation_type": "unknown",
+        "service_name": "support",
+        "skill_hour": 0,
+    }
+
+
+@pytest.mark.integration
+def test_member_loads_return_only_identities_of_live_loads_in_member_traces(
+    runtime_ch,
+):
+    project, foreign = str(uuid4()), str(uuid4())
+    trace, outside = str(uuid4()), str(uuid4())
+    mine, other = span(project, trace), other_load(project, trace)
+    # An identity no live row carries, so electing the deleted revision would
+    # surface it in the result.
+    tombstoned = other_load(project, trace)
+    tombstoned["span_attributes"].update(
+        {
+            "fi.skill.id": THIRD_SKILL,
+            "fi.skill.version_id": THIRD_VERSION,
+            "fi.skill.digest": THIRD_DIGEST,
+        }
+    )
+    reversioned = span(project, trace)
+    reversioned["span_attributes"]["fi.skill.version_id"] = OLD_VERSION
+    seed_ch_spans(
+        [
+            mine,
+            other,
+            tombstoned,
+            reversioned,
+            # Not a member: another trace, and the same trace id in another project.
+            other_load(project, outside),
+            other_load(foreign, trace),
+        ],
+        client=runtime_ch,
+        version_from_created_at=True,
+    )
+    later = START + timedelta(seconds=1)
+    seed_ch_spans(
+        [
+            {
+                **tombstoned,
+                "deleted": True,
+                "created_at": later,
+                "span_attributes": {},
+            },
+            {
+                **reversioned,
+                "created_at": later,
+                "span_attributes": {
+                    **reversioned["span_attributes"],
+                    "fi.skill.version_id": NEW_VERSION,
+                },
+            },
+        ],
+        client=runtime_ch,
+        version_from_created_at=True,
+    )
+    rows = execute(
+        runtime_ch, builder(project).build_member_loads(members=[(project, trace)])
+    )
+    # Identity columns only: no span id, name, label, agent or attribute text.
+    assert all(set(row) == IDENTITY_COLUMNS for row in rows)
+    assert sorted(
+        (
+            str(row["project_id"]),
+            row["trace_id"],
+            row["skill_id"],
+            row["skill_version_id"],
+            row["skill_digest"],
+        )
+        for row in rows
+    ) == sorted(
+        [
+            (project, trace, SKILL, VERSION, DIGEST),
+            (project, trace, OTHER_SKILL, OTHER_VERSION, OTHER_DIGEST),
+            # The re-versioned load is judged on its winning revision only.
+            (project, trace, SKILL, NEW_VERSION, DIGEST),
+        ]
+    )
+
+
+def test_member_loads_read_one_project_per_statement_in_byte_bounded_batches():
+    projects = sorted([str(uuid4()), str(uuid4())])
+    traces = {
+        project: [f"{index:04d}-" + "t" * 200 for index in range(600)]
+        for project in projects
+    }
+    query = SkillRuntimeQueryBuilder(project_ids=projects, start=START, end=END)
+    members = [(project, trace) for project in projects for trace in traces[project]]
+    sql, pages = query.build_member_loads(members=members)
+    calls = []
+
+    def read_keys(key_sql, binds):
+        (project,) = binds["project_ids"]
+        calls.append((project, binds["member_trace_ids"]))
+        return [member_key_row(project, binds["member_trace_ids"][0])]
+
+    statements = list(pages.statements(sql, read_keys))
+    assert len(statements) == len(calls) >= 6
+    for project in projects:
+        batches = [ids for owner, ids in calls if owner == project]
+        assert len(batches) >= 3
+        # Disjoint batches that together hold every trace of the project, once.
+        assert [trace for ids in batches for trace in ids] == traces[project]
+        for ids in batches:
+            escaped = 2 + sum(4 + 4 + 2 * len(trace.encode()) for trace in ids)
+            assert escaped <= 96 * 1024
+    for statement_sql, binds in statements:
+        assert len(binds["project_ids"]) == 1 and binds["project_ids"][0] in projects
+        assert len(binds["skill_replay_keys"]) == 1
+        # Values are bound, never rendered into the statement.
+        assert "tttt" not in statement_sql
+        assert binds["project_ids"][0] not in statement_sql
+    assert {binds["project_ids"][0] for _, binds in statements} == set(projects)
+
+
+@pytest.mark.parametrize("count,rejected", [(3, False), (4, True)])
+def test_member_loads_sentinel_rejects_instead_of_truncating(
+    monkeypatch, count, rejected
+):
+    monkeypatch.setattr(skill_runtime, "_MEMBER_LOAD_SENTINEL", 4)
+    project, trace = str(uuid4()), str(uuid4())
+    sql, pages = builder(project).build_member_loads(members=[(project, trace)])
+    assert "LIMIT 4" in sql and pages.sentinel == 4
+    reads = []
+
+    class Service:
+        supports_per_query_read_settings = True
+
+        def execute_ch_query(self, query, params, **kwargs):
+            reads.append(params)
+            if "skill_page_limit" in params:
+                rows = [member_key_row(project, trace)]
+            else:
+                rows = [
+                    {
+                        "project_id": project,
+                        "trace_id": trace,
+                        "skill_id": SKILL,
+                        "skill_version_id": str(uuid4()),
+                        "skill_digest": DIGEST,
+                    }
+                    for _ in range(count)
+                ]
+            return SimpleNamespace(data=rows, row_count=len(rows))
+
+    session = RuntimeReadSession(Service(), deadline=ReadDeadline.start(60_000))
+    # The caller's limit is one below the sentinel: the extra row only signals.
+    statement = (sql, pages)
+    if rejected:
+        with pytest.raises(SkillsHubError) as error:
+            read_runtime_statement(session, statement, max_rows=3)
+        assert error.value.code == "runtime_read_too_large"
+    else:
+        assert len(read_runtime_statement(session, statement, max_rows=3)) == 3
+
+
+def test_member_load_limit_pairs_with_its_sentinel():
+    project = str(uuid4())
+    sql, pages = builder(project).build_member_loads(members=[(project, "trace")])
+    assert skill_runtime._MEMBER_LOAD_SENTINEL == MEMBER_LOAD_LIMIT + 1
+    assert pages.sentinel == MEMBER_LOAD_LIMIT + 1
+    assert f"LIMIT {MEMBER_LOAD_LIMIT + 1}" in sql
+    # The request reader accepts exactly the rows the builder lets through.
+    assert runtime_api.MEMBER_LOAD_LIMIT == MEMBER_LOAD_LIMIT
+
+
+def test_member_loads_refuse_unauthorized_projects_and_empty_cohorts():
+    project = str(uuid4())
+    query = builder(project)
+    with pytest.raises(ValueError):
+        query.build_member_loads(members=[(str(uuid4()), "trace")])
+    with pytest.raises(ValueError):
+        query.build_member_loads(members=[])
+    with pytest.raises(ValueError):
+        query.build_member_loads(members=[(project, "")])
+
+
+@pytest.mark.parametrize("trace_id", ["", "t" * (MEMBER_TRACE_ID_MAX_LENGTH + 1)])
+def test_attribution_answers_unavailable_for_an_unreadable_trace_id(trace_id):
+    row = {
+        "project_id": str(uuid4()),
+        "trace_id": trace_id,
+        "service_name": "svc",
+        "agent_name": "agent",
+    }
+    cohorts = SimpleNamespace(
+        old_loads=[row], new_loads=[], common={runtime_api.agent_key(row)}
+    )
+    # The id check runs before any read, so no facts or session are needed.
+    result = runtime_api.multi_skill_attribution(
+        before=SimpleNamespace(),
+        after=SimpleNamespace(),
+        cohorts=cohorts,
+        event=None,
+        window="1h",
+    )
+    assert result == {"available": False, "reason": "overflow"}

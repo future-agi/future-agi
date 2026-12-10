@@ -6,6 +6,7 @@ Project permissions and catalogue identities are resolved by the caller.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from datetime import datetime
 from itertools import product
@@ -36,6 +37,13 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 # A runtime fact statement returns this extra row solely to signal overflow.
 _FACT_SENTINEL = 20_001
 _TRACE_LOAD_SENTINEL = 10_001
+# Member loads (other skills in cohort traces): a caller accepts at most
+# MEMBER_LOAD_LIMIT rows; the statement returns one more only to signal overflow.
+MEMBER_LOAD_LIMIT = 20_000
+_MEMBER_LOAD_SENTINEL = MEMBER_LOAD_LIMIT + 1
+# Cohort trace ids come from stored rows; the builder refuses longer ones and
+# callers must check first so one odd id cannot fail a whole comparison.
+MEMBER_TRACE_ID_MAX_LENGTH = 256
 # The native driver renders %(...)s before sending the SQL, even for an array.
 # At most two arrays per replay, leaving 64 KiB of the 256 KiB query budget
 # for the fixed statement, settings, and up to 50 authorized project IDs.
@@ -80,6 +88,17 @@ def _array_batches(values):
         size += cost
     if batch:
         yield batch
+
+
+def _member_load_order(row: dict[str, Any]) -> tuple[str, str, str, str, str]:
+    # Physical discovery order is not stable; publish identities in one order.
+    return (
+        str(row["project_id"]),
+        row["trace_id"],
+        row["skill_id"],
+        row["skill_version_id"],
+        row["skill_digest"],
+    )
 
 
 def iter_runtime_load_replays(
@@ -498,6 +517,84 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             statements,
             sentinel=_TRACE_LOAD_SENTINEL,
             order_key=itemgetter("start_time", "span_id"),
+        )
+
+    def build_member_loads(
+        self, *, members: Iterable[tuple[Any, str]]
+    ) -> tuple[str, _FactPages]:
+        """Identities of every live skill.load in the given cohort traces.
+
+        Members are (project, trace) pairs inside this builder's projects and
+        window. Every statement reads ONE project (trace ids collide across
+        projects), with its trace ids and its replay keys each bounded by
+        escaped bytes. Only identity columns return: no names, inputs, outputs
+        or attributes. Elections replay every revision, so a tombstoned or
+        re-versioned load is judged on its winning row, as in build_trace_loads.
+
+        The row cap is a rejection sentinel, not a partial success. The caller
+        must reject MEMBER_LOAD_LIMIT + 1 rows, never publish a prefix as all.
+        """
+        by_project: dict[str, list[str]] = {}
+        for project_id, trace_id in members:
+            project = str(UUID(str(project_id)))
+            if project not in self.project_ids:
+                raise ValueError("Member is outside the authorized project scope")
+            if (
+                not isinstance(trace_id, str)
+                or not trace_id
+                or len(trace_id) > MEMBER_TRACE_ID_MAX_LENGTH
+            ):
+                raise ValueError("Invalid trace id")
+            by_project.setdefault(project, []).append(trace_id)
+        if not by_project:
+            raise ValueError("Member loads require at least one trace")
+        projects = sorted(by_project)
+        sentinel = _MEMBER_LOAD_SENTINEL
+        # The base binds describe the first project's statement only; the paged
+        # statements below carry their own project and trace ids.
+        params: dict[str, Any] = {
+            **self.params,
+            "project_ids": (projects[0],),
+            "member_trace_ids": tuple(dict.fromkeys(by_project[projects[0]])),
+        }
+
+        def compiler_for(project: str) -> ClickHouseFilterBuilderV2:
+            return ClickHouseFilterBuilderV2(
+                project_ids=[project],
+                candidate_ids_param="member_trace_ids",
+                skill_window=self.skill_window,
+            )
+
+        def loads(source: str) -> str:
+            return f"""
+                SELECT DISTINCT project_id, trace_id, skill_id, skill_version_id, skill_digest
+                FROM ({source}) LIMIT {sentinel}
+            """
+
+        def statements(
+            _sql: str,
+            read_keys: Callable[[str, dict[str, Any]], Iterable[dict[str, Any]]],
+        ) -> Iterator[tuple[str, dict[str, Any]]]:
+            for project in projects:
+                compiler = compiler_for(project)
+                for trace_ids in _array_batches(by_project[project]):
+                    binds: dict[str, Any] = {
+                        **params,
+                        "project_ids": (project,),
+                        "member_trace_ids": tuple(trace_ids),
+                    }
+                    for source, replay in compiler.iter_skill_load_replays(
+                        read_keys, skill_window=self.skill_window, params=binds
+                    ):
+                        for keys in _array_batches(replay["skill_replay_keys"]):
+                            yield (
+                                _append_v2_settings(loads(source)),
+                                {**replay, "skill_replay_keys": keys},
+                            )
+
+        first = compiler_for(projects[0])
+        return loads(first.skill_live_rows_sql()), _FactPages(
+            params, statements, sentinel=sentinel, order_key=_member_load_order
         )
 
     def build_latest_load(self, *, resource_id, kind, version_ids):
