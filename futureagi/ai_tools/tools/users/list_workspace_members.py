@@ -40,6 +40,8 @@ class ListWorkspaceMembersTool(BaseTool):
         from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
         from ai_tools.tools.users._membership import org_member_user_ids
+        from tfc.constants.levels import Level
+        from tfc.permissions.utils import get_effective_workspace_level
 
         org = context.organization
 
@@ -55,6 +57,19 @@ class ListWorkspaceMembersTool(BaseTool):
                 return ToolResult.not_found("Workspace", str(params.workspace_id))
         else:
             workspace = context.workspace
+
+        # The roster is for an active Organization Admin or an effective
+        # Workspace Admin of the workspace being listed.
+        effective_level = get_effective_workspace_level(
+            context.user, workspace.id, organization=org
+        )
+        if effective_level is None or effective_level < Level.WORKSPACE_ADMIN:
+            return ToolResult.error(
+                "You do not have permission to list this workspace's members. "
+                "Only Organization Admins and Workspace Admins of the workspace "
+                "can list its members.",
+                error_code="PERMISSION_DENIED",
+            )
 
         # A workspace row counts only for a member of the workspace's
         # organization, as in User.get_membership_level.

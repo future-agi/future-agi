@@ -68788,6 +68788,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        queue: {
+          $ref: "#/definitions/AgentFixQueue",
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -69038,6 +69041,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           readOnly: true,
           "x-nullable": true,
         },
+        queue: {
+          $ref: "#/definitions/AgentFixQueue",
+        },
         notify_me: {
           title: "Notify me",
           type: "boolean",
@@ -69259,6 +69265,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           default: "",
           maxLength: 2000,
+        },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
         },
       },
     },
@@ -108279,6 +108290,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "running",
         "waiting",
         "ungraded_by",
+        "per_task",
         "pass_rate",
         "pass_rate_wilson_95",
         "coverage_too_low",
@@ -108370,6 +108382,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           additionalProperties: {
             type: "integer",
+          },
+        },
+        per_task: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlEvaluationPerTask",
           },
         },
         pass_rate: {
@@ -128097,6 +128115,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           readOnly: true,
         },
+        display_number: {
+          title: "Display number",
+          type: "integer",
+          readOnly: true,
+        },
         agent_version_id: {
           title: "Agent version id",
           type: "string",
@@ -128254,6 +128277,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Title",
           type: "string",
           minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    AgentFixQueue: {
+      required: ["position", "ahead", "reason", "estimated_wait_seconds"],
+      type: "object",
+      properties: {
+        position: {
+          title: "Position",
+          type: "integer",
+          minimum: 1,
+        },
+        ahead: {
+          title: "Ahead",
+          type: "integer",
+          minimum: 0,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+          enum: ["org_limit", "platform_capacity"],
+        },
+        estimated_wait_seconds: {
+          title: "Estimated wait seconds",
+          type: "integer",
+          minimum: 0,
           "x-nullable": true,
         },
       },
@@ -128466,6 +128517,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         attempt: {
           title: "Attempt",
+          type: "integer",
+          readOnly: true,
+        },
+        display_number: {
+          title: "Display number",
           type: "integer",
           readOnly: true,
         },
@@ -137954,7 +138010,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     EvalTemplateSummary: {
-      required: ["name", "id", "total_cells", "output"],
+      required: ["name", "id", "output_type", "result"],
       type: "object",
       properties: {
         name: {
@@ -137967,13 +138023,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
-        total_cells: {
-          title: "Total cells",
-          type: "integer",
+        output_type: {
+          title: "Output type",
+          type: "string",
+          minLength: 1,
         },
-        output: {
-          title: "Output",
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvalBindingSummary",
+          },
+        },
+        total_pass_rate: {
+          title: "Total pass rate",
+          type: "number",
+          "x-nullable": true,
+        },
+        total_avg: {
+          title: "Total avg",
+          type: "number",
+          "x-nullable": true,
+        },
+        total_choices_avg: {
+          title: "Total choices avg",
           type: "object",
+          additionalProperties: {
+            type: "number",
+          },
+          "x-nullable": true,
         },
       },
     },
@@ -158769,6 +158846,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       default: {},
+    },
+    RlEvaluationPerTask: {
+      required: ["task_id", "trials", "passed", "failed", "ungraded"],
+      type: "object",
+      properties: {
+        task_id: {
+          title: "Task id",
+          type: "string",
+          minLength: 1,
+        },
+        trials: {
+          title: "Trials",
+          type: "integer",
+        },
+        passed: {
+          title: "Passed",
+          type: "integer",
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+        },
+        ungraded: {
+          title: "Ungraded",
+          type: "integer",
+        },
+      },
     },
     RlEvaluationProvenance: {
       required: ["environment", "suite"],
@@ -179869,6 +179973,35 @@ export const OPENAPI_CONTRACT = Object.freeze({
         run_config: {
           title: "Run config",
           type: "object",
+        },
+      },
+    },
+    EvalBindingSummary: {
+      required: ["name", "id", "total_cells", "output"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        total_cells: {
+          title: "Total cells",
+          type: "integer",
+        },
+        output: {
+          title: "Output",
+          type: "object",
+        },
+        avg_score: {
+          title: "Avg score",
+          type: "number",
+          "x-nullable": true,
         },
       },
     },

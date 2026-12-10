@@ -36,8 +36,7 @@ from typing import Any
 import structlog
 from django.http import HttpRequest, HttpResponse
 
-from tfc.utils.client_ip import get_client_ip as resolve_client_ip
-from tfc.utils.client_ip import trusted_proxies_configured
+from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
 
 from .context import set_request_context, set_user_context
@@ -530,14 +529,8 @@ class OTelContextMiddleware:
 
         return headers
 
-    def _get_client_ip(self, request: HttpRequest) -> str | None:
-        """Get client IP, handling proxies."""
-        if trusted_proxies_configured():
-            return str(resolve_client_ip(request)[0])
-        x_forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
-        if x_forwarded:
-            return x_forwarded.split(",")[0].strip()
-        return request.META.get("HTTP_X_REAL_IP") or request.META.get("REMOTE_ADDR")
+    def _get_client_ip(self, request: HttpRequest) -> str:
+        return str(get_client_ip(request)[0])
 
 
 __all__ = ["OTelContextMiddleware", "recorded_path"]

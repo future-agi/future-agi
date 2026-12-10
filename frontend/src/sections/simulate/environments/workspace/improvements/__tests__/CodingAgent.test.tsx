@@ -645,9 +645,7 @@ describe("The candidates table of an attempt", () => {
     expect(group.label).toBe(
       "Your coding agent's change didn't hold on scenarios it wasn't given",
     );
-    expect(group.rows[0].result).toBe(
-      "25% → 25% on scenarios your coding agent wasn't given, not a clear gain.",
-    );
+    expect(group.rows[0].result).toBe("Not a clear gain.");
     expect(JSON.stringify(group)).not.toMatch(/never saw/);
   });
 
@@ -655,9 +653,7 @@ describe("The candidates table of an attempt", () => {
     const engineFix = structuredClone(fixtureFixRun("fix-ready-archive"));
     const [group] = candidateGroups(heldBackRejected(engineFix));
     expect(group.label).toBe("Didn't hold on the held-back scenarios");
-    expect(group.rows[0].result).toBe(
-      "25% → 25% on scenarios the epoch never saw, not a clear gain.",
-    );
+    expect(group.rows[0].result).toBe("Not a clear gain.");
   });
 });
 
