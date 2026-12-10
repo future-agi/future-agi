@@ -8,7 +8,7 @@ covered by test_ch25_trace_detail_v2.py.
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import DEFAULT, MagicMock
 from uuid import UUID
 
 import pytest
@@ -99,6 +99,37 @@ def execute(reader, **changes):
     )
 
 
+SAVED_TAGS_MARKER = "FROM saved_tags"
+
+
+def reader_mock(saved_rows=()):
+    """A reader mock for the winner query plus the saved-tags query.
+
+    Set the winner answer with ``reader.execute_ch_query.return_value``. The
+    saved-tags query (found by its ``FROM saved_tags`` text, the way
+    test_span_reader_tenancy.py and test_trajectory_hydration.py tell that read
+    apart) answers ``saved_rows``: no rows by default, so ingested tags show.
+    """
+    reader = MagicMock()
+
+    def execute_ch_query(sql, params, *, settings):
+        if SAVED_TAGS_MARKER in sql:
+            return SimpleNamespace(data=list(saved_rows))
+        return DEFAULT  # the mock's return_value
+
+    reader.execute_ch_query.side_effect = execute_ch_query
+    return reader
+
+
+def winner_calls(reader):
+    """The calls of ``reader`` that are not the saved-tags query."""
+    return [
+        call
+        for call in reader.execute_ch_query.call_args_list
+        if SAVED_TAGS_MARKER not in call.args[0]
+    ]
+
+
 @pytest.mark.parametrize("missing", selector())
 def test_selector_is_all_or_none(missing):
     query = selector()
@@ -183,12 +214,13 @@ def test_timezone_normalization_and_literal_blank_discriminators():
 
 
 def test_sql_has_only_complete_immutable_identity_and_no_statement_abort_caps():
-    reader = MagicMock()
+    reader = reader_mock()
     reader.execute_ch_query.return_value = SimpleNamespace(data=[winner()])
     assert execute(reader)["start_time"] == WINNER
-    sql, params = reader.execute_ch_query.call_args.args
-    settings = reader.execute_ch_query.call_args.kwargs["settings"]
-    assert set(reader.execute_ch_query.call_args.kwargs) == {"settings"}
+    (call,) = winner_calls(reader)
+    sql, params = call.args
+    settings = call.kwargs["settings"]
+    assert set(call.kwargs) == {"settings"}
     assert "FROM spans FINAL" in sql
     assert "toJSONString(resource_attrs) AS resource_attrs" in sql
     assert "GROUP BY" not in sql and "LIMIT" not in sql
@@ -239,11 +271,11 @@ def test_sql_has_only_complete_immutable_identity_and_no_statement_abort_caps():
     ],
 )
 def test_read_failures_never_fall_back_or_publish_partial(data, complete, code):
-    reader = MagicMock()
+    reader = reader_mock()
     reader.execute_ch_query.return_value = SimpleNamespace(data=data, complete=complete)
     with pytest.raises(reads.PhysicalSpanDetailError, match=code):
         execute(reader)
-    reader.execute_ch_query.assert_called_once()
+    reader.execute_ch_query.assert_called_once()  # no saved-tags read follows
 
 
 def public_get(monkeypatch, query, reader, *, allowed=True):
@@ -281,7 +313,7 @@ def public_get(monkeypatch, query, reader, *, allowed=True):
 
 
 def test_public_reference_envelope_authority_and_explicit_unverified_evals(monkeypatch):
-    reader = MagicMock()
+    reader = reader_mock()
     reader.execute_ch_query.return_value = SimpleNamespace(data=[winner()])
     response, manager, _ = public_get(monkeypatch, selector(), reader)
     assert response.status_code == 200, response.data
@@ -318,7 +350,7 @@ def test_public_reference_envelope_authority_and_explicit_unverified_evals(monke
     assert kwargs["id"] == UUID(PROJECT) and kwargs["deleted"] is False
     assert "organization" in kwargs
     assert {key for key, _ in args[0].children} == {"organization", "workspace"}
-    reader.execute_ch_query.assert_called_once()
+    assert len(winner_calls(reader)) == 1
 
 
 def test_unauthorized_project_cannot_construct_ch_service(monkeypatch):
@@ -393,7 +425,7 @@ def test_wrapped_bare_get_keeps_legacy_reader_and_enrichment_shape(monkeypatch):
 def test_public_reference_failures_are_explicit(
     monkeypatch, rows, expected_status, code
 ):
-    reader = MagicMock()
+    reader = reader_mock()
     reader.execute_ch_query.return_value = SimpleNamespace(data=rows)
     response, _, _ = public_get(monkeypatch, selector(), reader)
     assert response.status_code == expected_status
@@ -426,7 +458,7 @@ def test_arbitrary_query_failure_is_unavailable_not_mislabeled_timeout(monkeypat
 def test_exact_resource_attributes_are_parsed_without_extra_reads(
     monkeypatch, raw, expected
 ):
-    reader = MagicMock()
+    reader = reader_mock()
     reader.execute_ch_query.return_value = SimpleNamespace(
         data=[winner(resource_attrs=raw)]
     )
@@ -434,14 +466,14 @@ def test_exact_resource_attributes_are_parsed_without_extra_reads(
     assert response.status_code == 200, response.data
     span = response.data["result"]["observation_span"]
     assert span["resource_attributes"] == expected
-    reader.execute_ch_query.assert_called_once()
+    assert len(winner_calls(reader)) == 1
 
 
 @pytest.mark.parametrize(
     "cost", [0.123456789012, 0.000000012345, 0, -0.123456789012, None]
 )
 def test_exact_context_cost_has_no_display_rounding(monkeypatch, cost):
-    reader = MagicMock()
+    reader = reader_mock()
     reader.execute_ch_query.return_value = SimpleNamespace(data=[winner(cost=cost)])
     response, _, _ = public_get(monkeypatch, selector(), reader)
     assert response.status_code == 200, response.data
@@ -451,8 +483,76 @@ def test_exact_context_cost_has_no_display_rounding(monkeypatch, cost):
     assert span["cost"] == cost
 
 
+RED = {"name": "red", "color": "#EF4444"}
+
+
+def saved_row(tags, entity_id="span"):
+    """One row of the saved-tags query: ``tags`` as the stored JSON text."""
+    return {"entity_id": entity_id, "latest_tags": json.dumps(tags)}
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        ["a", "b"],
+        [RED],
+        [{"name": "plain"}],
+        ["a", RED, {"name": "plain"}],
+        [],
+    ],
+    ids=["strings", "objects", "object-no-color", "mixed", "cleared"],
+)
+def test_saved_tags_of_either_shape_replace_ingested_tags(saved):
+    reader = reader_mock([saved_row(saved)])
+    reader.execute_ch_query.return_value = SimpleNamespace(
+        data=[winner(tags='["ingested"]')]
+    )
+    assert json.loads(execute(reader)["tags"]) == saved
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        '{"name": "a"}',
+        '["a", 3]',
+        '[""]',
+        '[{"color": "#EF4444"}]',
+        '[{"name": "a", "extra": "x"}]',
+        '[{"name": "a", "color": 1}]',
+        '[{"name": 1}]',
+        "[[]]",
+        "not json",
+        "null",
+    ],
+)
+def test_malformed_saved_row_falls_back_to_ingested_tags(stored):
+    reader = reader_mock([{"entity_id": "span", "latest_tags": stored}])
+    reader.execute_ch_query.return_value = SimpleNamespace(
+        data=[winner(tags='["ingested"]')]
+    )
+    assert json.loads(execute(reader)["tags"]) == ["ingested"]
+
+
+def test_saved_tags_row_of_another_span_does_not_apply():
+    reader = reader_mock([saved_row(["foreign"], entity_id="other-span")])
+    reader.execute_ch_query.return_value = SimpleNamespace(
+        data=[winner(tags='["ingested"]')]
+    )
+    assert json.loads(execute(reader)["tags"]) == ["ingested"]
+
+
+def test_public_reference_returns_object_tags_as_stored(monkeypatch):
+    reader = reader_mock([saved_row(["a", RED])])
+    reader.execute_ch_query.return_value = SimpleNamespace(
+        data=[winner(tags='["ingested"]')]
+    )
+    response, _, _ = public_get(monkeypatch, selector(), reader)
+    assert response.status_code == 200, response.data
+    assert response.data["result"]["observation_span"]["tags"] == ["a", RED]
+
+
 def test_exact_attributes_follow_canonical_mixed_map_precedence(monkeypatch):
-    reader = MagicMock()
+    reader = reader_mock()
     reader.execute_ch_query.return_value = SimpleNamespace(
         data=[
             winner(
@@ -472,7 +572,7 @@ def test_exact_attributes_follow_canonical_mixed_map_precedence(monkeypatch):
     attrs = response.data["result"]["observation_span"]["span_attributes"]
     assert attrs == {"bool_wins": False, "number_wins": 0, "extra_wins": {"nested": 0}}
     assert attrs["bool_wins"] is False and type(attrs["number_wins"]) is int
-    reader.execute_ch_query.assert_called_once()
+    assert len(winner_calls(reader)) == 1
 
 
 @pytest.mark.parametrize(
@@ -490,7 +590,7 @@ def test_exact_attributes_follow_canonical_mixed_map_precedence(monkeypatch):
     ],
 )
 def test_exact_context_preserves_typed_or_plain_payloads(monkeypatch, raw, expected):
-    reader = MagicMock()
+    reader = reader_mock()
     reader.execute_ch_query.return_value = SimpleNamespace(
         data=[winner(input=raw, output=raw)]
     )
@@ -506,7 +606,7 @@ def test_exact_context_preserves_typed_or_plain_payloads(monkeypatch, raw, expec
 def test_exact_voice_promotions_use_selected_payload_without_losing_identity(
     monkeypatch,
 ):
-    reader = MagicMock()
+    reader = reader_mock()
     transcript = [
         {"role": "user", "content": "hello"},
         {"role": "bot", "content": "first"},
@@ -574,7 +674,7 @@ def test_exact_voice_promotions_use_selected_payload_without_losing_identity(
     assert span["start_hour"] == "2026-08-08T12:00:00.000000Z"
     assert span["start_time"] == "2026-08-08T12:20:00.123456Z"
     assert span["_version"] == "2"
-    reader.execute_ch_query.assert_called_once()
+    assert len(winner_calls(reader)) == 1
 
 
 @pytest.mark.parametrize(
@@ -584,7 +684,7 @@ def test_exact_voice_promotions_use_selected_payload_without_losing_identity(
 def test_exact_voice_detection_and_raw_log_transcript_fallback(
     monkeypatch, trigger, keep_content
 ):
-    reader = MagicMock()
+    reader = reader_mock()
     attrs = {
         "raw_log": json.dumps(
             {
@@ -634,7 +734,7 @@ def test_exact_voice_detection_and_raw_log_transcript_fallback(
     assert span["stereo_recording_url"] == "https://example.test/stereo.wav"
     assert span["provider_call_id"] == "raw-call"
     assert span["ended_reason"] == "done" and span["duration_seconds"] == 4.5
-    reader.execute_ch_query.assert_called_once()
+    assert len(winner_calls(reader)) == 1
 
 
 def test_eval_id_resolution_and_exact_get_share_the_same_context_helper(monkeypatch):
@@ -646,7 +746,7 @@ def test_eval_id_resolution_and_exact_get_share_the_same_context_helper(monkeypa
     monkeypatch.setattr(
         v2, "get_reader", MagicMock(side_effect=AssertionError("No ID context lookup"))
     )
-    reader = MagicMock()
+    reader = reader_mock()
     reader.execute_ch_query.return_value = SimpleNamespace(
         data=[
             winner(
@@ -668,7 +768,7 @@ def test_eval_id_resolution_and_exact_get_share_the_same_context_helper(monkeypa
         assert span[key] == value
     assert "is_voice" not in span
     v2.get_reader.assert_not_called()
-    reader.execute_ch_query.assert_called_once()
+    assert len(winner_calls(reader)) == 1
 
 
 @pytest.fixture
@@ -696,6 +796,10 @@ def detail_engine(request):
             self.calls = []
 
         def execute_ch_query(self, sql, params, *, settings):
+            if SAVED_TAGS_MARKER in sql:
+                # This engine has no saved_tags table: no saved rows, not
+                # recorded, so the ingested tags show.
+                return SimpleNamespace(data=[])
             self.calls.append((sql, params, settings))
             sql += " SETTINGS " + ", ".join(
                 f"{key}={value!r}" for key, value in settings.items()

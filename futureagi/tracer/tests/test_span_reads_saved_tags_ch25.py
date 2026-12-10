@@ -20,6 +20,9 @@ from tracer.services.clickhouse.v2.physical_span_detail_reads import (
 )
 from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
+    SAVED_TAGS_COLUMNS,
+    build_saved_tags_row,
+    database_clock_now,
     write_saved_tags,
 )
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
@@ -108,6 +111,37 @@ def _save(project, span_id, tags, *, project_id=None):
 
 def _tags(value):
     return json.loads(value) if isinstance(value, str) else value
+
+
+RED = {"name": "red", "color": "#EF4444"}
+# Both stored shapes: a tag name, or an object with a name and optional color.
+SHAPES = [
+    pytest.param(["a", "b"], id="strings"),
+    pytest.param([RED, {"name": "plain"}], id="objects"),
+    pytest.param(["a", RED, {"name": "plain"}], id="mixed"),
+]
+# Saved rows a reader cannot show: the ingested tags must show instead.
+MALFORMED = [
+    '{"name": "a"}',
+    '["a", 3]',
+    '[{"color": "#EF4444"}]',
+    '[{"name": "a", "extra": "x"}]',
+    "not json",
+]
+
+
+def _save_raw(ch, project, span_id, raw):
+    """Store ``raw`` as the saved tags text, bypassing the writer's checks."""
+    row = build_saved_tags_row(
+        project_id=project.id,
+        entity_type=ENTITY_SPAN,
+        entity_id=span_id,
+        tags=[],
+        organization_id=project.organization_id,
+        version=database_clock_now(),
+    )
+    row[SAVED_TAGS_COLUMNS.index("tags")] = raw
+    ch.insert("saved_tags", [row], column_names=list(SAVED_TAGS_COLUMNS))
 
 
 def test_list_by_ids_shows_saved_cleared_and_ingested_tags(reader, saved_ch, project):
@@ -268,3 +302,69 @@ def test_physical_span_detail_shows_saved_tags(saved_ch, project, saved, expecte
     )
 
     assert _tags(row["tags"]) == expected
+
+
+def _physical_detail(ch, project, span_id):
+    return read_physical_span_detail(
+        analytics=_Analytics(ch),
+        span_id=span_id,
+        reference=_reference(ch, project.id, span_id),
+        authorized_project_id=project.id,
+    )
+
+
+@pytest.mark.parametrize("saved", SHAPES)
+def test_both_shapes_round_trip_through_list_get_and_physical_detail(
+    reader, saved_ch, project, saved
+):
+    span_id = uuid4().hex[:16]
+    _seed_span(saved_ch, project.id, span_id, tags=["ingested"])
+    _save(project, span_id, saved)
+
+    listed = reader.list_by_ids([span_id], project_id=str(project.id))
+    got = reader.get(span_id, project_id=str(project.id))
+    detail = _physical_detail(saved_ch, project, span_id)
+
+    assert [_tags(span.tags) for span in listed] == [saved]
+    assert _tags(got.tags) == saved
+    assert _tags(detail["tags"]) == saved
+
+
+@pytest.mark.parametrize("raw", MALFORMED)
+def test_malformed_saved_row_shows_ingested_tags(reader, saved_ch, project, raw):
+    span_id = uuid4().hex[:16]
+    _seed_span(saved_ch, project.id, span_id, tags=["ingested"])
+    _save_raw(saved_ch, project, span_id, raw)
+
+    listed = reader.list_by_ids([span_id], project_id=str(project.id))
+    got = reader.get(span_id, project_id=str(project.id))
+    detail = _physical_detail(saved_ch, project, span_id)
+
+    assert [_tags(span.tags) for span in listed] == [["ingested"]]
+    assert _tags(got.tags) == ["ingested"]
+    assert _tags(detail["tags"]) == ["ingested"]
+
+
+@pytest.mark.parametrize(
+    ("saved", "names"),
+    [
+        (["a", "b"], ["a", "b"]),
+        ([RED, {"name": "plain"}], ["red", "plain"]),
+        (["a", RED, {"name": "plain"}], ["a", "red", "plain"]),
+    ],
+    ids=["strings", "objects", "mixed"],
+)
+def test_exports_write_tag_names_never_objects(
+    reader, saved_ch, project, saved, names
+):
+    span_id, trace_id = uuid4().hex[:16], str(uuid4())
+    _seed_span(saved_ch, project.id, span_id, tags=["ingested"], trace_id=trace_id)
+    _save(project, span_id, saved)
+
+    out = reader.export_fields_by_ids(
+        [span_id], {"tags", "name"}, project_id=str(project.id)
+    )
+    tree = reader.child_tree_spans_by_trace_ids([trace_id], project_id=str(project.id))
+
+    assert _tags(out[span_id]["tags"]) == names
+    assert [_tags(row["tags"]) for row in tree[trace_id]] == [names]
