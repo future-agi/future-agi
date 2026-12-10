@@ -147,11 +147,11 @@ describe("RunAgentPanel - node detail wiring", () => {
     });
   });
 
-  it("does not mount the step detail when the run read was refused", () => {
+  it("leaves the step detail unmounted while the run read is refused", () => {
     runState.isRunning = true;
     renderPanel(execution("running", "running"), { runRefused: true });
 
-    expect(detailProps).not.toHaveBeenCalled();
+    expect(detailProps).toHaveBeenCalledTimes(0);
   });
 });
 
