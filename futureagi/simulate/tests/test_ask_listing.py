@@ -47,11 +47,10 @@ CRITERIA = "Judge {{agent_prompt}}. Answer Yes or No."
 
 def _eval(organization, workspace, user, name, **options):
     """An evaluation of the organisation under its own name (the helper's names come
-    from the type and the output alone, so two would be one)."""
-    choices = options.pop("choices", None)
+    from the type and the output alone, so two would be one). Its choices are its
+    first version's, as the product saves them."""
     template = configured._agent_template(organization, workspace, user, **options)
-    changes = {"name": name} if choices is None else {"name": name, "choices": choices}
-    EvalTemplate.no_workspace_objects.filter(id=template.id).update(**changes)
+    EvalTemplate.no_workspace_objects.filter(id=template.id).update(name=name)
     template.refresh_from_db()
     return template
 
