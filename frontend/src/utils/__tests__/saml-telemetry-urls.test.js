@@ -404,6 +404,54 @@ describe("known Sentry protocol URL fields", () => {
     expect(scrubSamlTelemetryEvent(other)).toEqual(other);
   });
 
+  it("drops the library search text from every URL field of an event and of Replay", () => {
+    const marker = "synthetic-private-name";
+    const pageUrl = `https://app.example.invalid/dashboard/skills?search=${marker}&tag=support`;
+    const keptUrl = "https://app.example.invalid/dashboard/skills?tag=support";
+    const listUrl = `/model-hub/skills/?search=${marker}&page=2`;
+    const event = {
+      type: "transaction",
+      transaction: `/dashboard/skills?search=${marker}`,
+      request: { url: pageUrl, method: "GET" },
+      breadcrumbs: [
+        { category: "navigation", data: { from: pageUrl, to: keptUrl } },
+        { category: "fetch", data: { method: "GET", url: listUrl } },
+        { category: "console", message: `GET ${listUrl}` },
+      ],
+      spans: [
+        {
+          op: "browser.load",
+          description: pageUrl,
+          data: { "url.full": pageUrl },
+        },
+      ],
+      contexts: { trace: { op: "pageload", description: pageUrl } },
+    };
+    const original = JSON.stringify(event);
+    const safe = scrubSamlTelemetryEvent(event);
+    expect(JSON.stringify(safe)).not.toContain(marker);
+    expect(safe.request).toEqual({ url: keptUrl, method: "GET" });
+    expect(safe.transaction).toBe("/dashboard/skills");
+    expect(safe.breadcrumbs[1].data).toEqual({
+      method: "GET",
+      url: "/model-hub/skills/?page=2",
+    });
+    expect(safe.breadcrumbs[2].message).toBe("GET /model-hub/skills/?page=2");
+    expect(JSON.stringify(event)).toBe(original);
+
+    // Replay sends the page URLs it saw and its own page records.
+    const replay = samlUrlPrivacyIntegration().processEvent({
+      type: "replay_event",
+      urls: [pageUrl],
+    });
+    expect(replay.urls).toEqual([keptUrl]);
+    const meta = scrubSamlRecordingEvent({
+      type: 4,
+      data: { href: pageUrl, width: 1280, height: 720 },
+    });
+    expect(meta.data).toEqual({ href: keptUrl, width: 1280, height: 720 });
+  });
+
   it("removes the file-text search from breadcrumb messages and data", () => {
     const failed = scrubSamlBreadcrumb({
       category: "console",
@@ -422,6 +470,132 @@ describe("known Sentry protocol URL fields", () => {
       data: { method: "GET", content_search: typedPhrase },
     });
     expect(request.data).toEqual({ method: "GET" });
+  });
+
+  // AuthGuard sends a signed-out visit to the sign-in page with the page's
+  // path and query in returnTo.
+  const signInUrl = (returnTo) =>
+    `/auth/jwt/login?${new URLSearchParams({ returnTo })}`;
+
+  it.each([
+    [
+      signInUrl("/dashboard/skills?search=acme%20merger&tag=ops"),
+      "/auth/jwt/login",
+    ],
+    [
+      `https://app.example.invalid${signInUrl("/dashboard/skills/?tag=ops&Search=acme-merger")}&utm_source=mail`,
+      "https://app.example.invalid/auth/jwt/login?utm_source=mail",
+    ],
+    [
+      "GET /auth/jwt/login?utm_source=mail&returnTo=%2Fdashboard%2Fskills%3Fsearch%3Dacme-merger",
+      "GET /auth/jwt/login?utm_source=mail",
+    ],
+    [
+      "/auth/jwt/login?next=https%3A%2F%2Fapp.example.invalid%2Fmodel-hub%2Fskills%2F%3Fsearch%3Dacme-merger#ordinary",
+      "/auth/jwt/login#ordinary",
+    ],
+  ])("drops a return URL with library search: %s", (input, expected) => {
+    expect(scrubProtocolUrl(input)).toBe(expected);
+    expect(scrubProtocolUrl(expected)).toBe(expected);
+  });
+
+  it("drops a return URL with library search behind a malformed outer path", () => {
+    const value = `/auth/jwt/login%ZZ?${new URLSearchParams({
+      returnTo: "/dashboard/skills?search=acme-merger",
+    })}`;
+    expect(scrubProtocolUrl(value)).not.toContain("acme-merger");
+  });
+
+  it.each([
+    signInUrl("/dashboard/observe?search=policy"),
+    signInUrl("/dashboard/skills/skill-1?search=policy"),
+    signInUrl("/dashboard/skills?tag=ops"),
+    `Redirecting to ${signInUrl("/dashboard/observe?search=policy")}`,
+    "Navigating to /dashboard/observe?search=policy",
+    "Navigating to /dashboard/skills?tag=support",
+  ])("keeps text and return URLs without library search: %s", (value) => {
+    expect(scrubProtocolUrl(value)).toBe(value);
+    const crumb = { category: "console", message: value };
+    expect(scrubSamlBreadcrumb(crumb)).toEqual(crumb);
+  });
+
+  it("drops a sign-in return URL with the library search text from breadcrumbs, spans, events and Replay URLs", () => {
+    const loginPath = signInUrl("/dashboard/skills?search=acme-merger&tag=ops");
+    const loginUrl = `https://app.example.invalid${loginPath}`;
+    const keptUrl = "https://app.example.invalid/auth/jwt/login";
+    const crumb = {
+      category: "navigation",
+      data: { from: "/dashboard/observe", to: loginPath },
+    };
+    const event = scrubSamlTelemetryEvent({
+      request: { url: loginUrl, method: "GET" },
+      breadcrumbs: [crumb],
+      spans: [
+        {
+          op: "navigation",
+          description: loginPath,
+          data: { "url.full": loginUrl },
+        },
+      ],
+      urls: [loginUrl],
+    });
+    expect(event.request).toEqual({ url: keptUrl, method: "GET" });
+    expect(event.breadcrumbs[0].data).toEqual({
+      from: "/dashboard/observe",
+      to: "/auth/jwt/login",
+    });
+    expect(event.spans[0]).toEqual({
+      op: "navigation",
+      description: "/auth/jwt/login",
+      data: { "url.full": keptUrl },
+    });
+    expect(event.urls).toEqual([keptUrl]);
+    expect(JSON.stringify(event)).not.toContain("acme-merger");
+    expect(crumb.data.to).toBe(loginPath);
+
+    // A query recorded without its URL is checked on its own.
+    const returnTo = "/dashboard/skills?search=acme-merger";
+    const lone = {
+      "http.query": new URLSearchParams({ returnTo }).toString(),
+      "http.method": "GET",
+    };
+    expect(scrubSamlSpan({ data: lone }).data).toEqual({
+      "http.method": "GET",
+    });
+    const request = {
+      url: "/auth/jwt/login",
+      query_string: [["returnTo", returnTo]],
+    };
+    expect(scrubSamlTelemetryEvent({ request }).request).toEqual({
+      url: "/auth/jwt/login",
+    });
+    const otherQuery = new URLSearchParams({
+      returnTo: "/dashboard/observe?search=policy",
+    }).toString();
+    const kept = { data: { "http.query": otherQuery } };
+    expect(scrubSamlSpan(kept)).toEqual(kept);
+  });
+
+  it.each([
+    "Navigating to /dashboard/skills?search=acme-merger",
+    "Request failed: https://api.example.invalid/model-hub/skills/?page=2&search=acme-merger",
+    `Redirecting to ${signInUrl("/dashboard/skills?search=acme-merger")}`,
+    // Fully encoded, the URL is found one decoding level deep.
+    "Cannot navigate to %2Fdashboard%2Fskills%3Fsearch%3Dacme-merger",
+  ])("filters text naming a library search: %s", (message) => {
+    expect(scrubProtocolUrl(message)).toBe("[Filtered protocol URL]");
+    const crumb = scrubSamlBreadcrumb({ category: "console", message });
+    expect(crumb.message).toBe("[Filtered protocol URL]");
+    const event = {
+      message,
+      exception: { values: [{ type: "Error", value: message }] },
+    };
+    expect(scrubSamlTelemetryEvent(event)).toEqual({
+      message: "[Filtered protocol URL]",
+      exception: {
+        values: [{ type: "Error", value: "[Filtered protocol URL]" }],
+      },
+    });
   });
 
   it("covers actual event/transaction/performance fields without mutating input", () => {

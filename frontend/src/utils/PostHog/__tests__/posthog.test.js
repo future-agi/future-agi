@@ -219,4 +219,65 @@ describe("PostHog page URLs on the Skills library", () => {
     expect(scrubLibrarySearch(bare)).toBe(bare);
     expect(scrubLibrarySearch(null)).toBeNull();
   });
+
+  // AuthGuard sends a signed-out visit to the sign-in page with the page's
+  // path and query in returnTo.
+  const signInUrl = (returnTo) =>
+    `${origin}/auth/jwt/login?${new URLSearchParams({ returnTo })}`;
+
+  it("drops a sign-in return URL that carries the library search", async () => {
+    const { scrubLibrarySearch, scrubLibrarySearchUrl } = await import(
+      "../posthog"
+    );
+    const loginUrl = `${signInUrl("/dashboard/skills?search=acme%20merger-playbook&tag=support")}&utm_source=mail`;
+    const keptLoginUrl = `${origin}/auth/jwt/login?utm_source=mail`;
+    const event = {
+      event: "$pageview",
+      properties: {
+        $current_url: loginUrl,
+        $pathname: "/auth/jwt/login",
+        $session_entry_url: loginUrl,
+        $referrer: "$direct",
+      },
+      $set_once: { $initial_current_url: loginUrl },
+    };
+
+    const scrubbed = scrubLibrarySearch(event);
+
+    expect(scrubbed).toEqual({
+      event: "$pageview",
+      properties: {
+        $current_url: keptLoginUrl,
+        $pathname: "/auth/jwt/login",
+        $session_entry_url: keptLoginUrl,
+        $referrer: "$direct",
+      },
+      $set_once: { $initial_current_url: keptLoginUrl },
+    });
+    expect(JSON.stringify(scrubbed)).not.toContain("merger-playbook");
+    expect(event.properties.$current_url).toBe(loginUrl);
+    expect(
+      scrubLibrarySearchUrl(
+        "/auth/jwt/login?next=https%3A%2F%2Fapp.example.test%2Fdashboard%2Fskills%2F%3FSearch%3Dacme-merger-playbook",
+      ),
+    ).toBe("/auth/jwt/login");
+  });
+
+  it.each([
+    signInUrl("/dashboard/observe?search=policy"),
+    signInUrl("/dashboard/skills/skill-1?search=policy"),
+    signInUrl("/dashboard/skills?tag=support"),
+  ])("keeps a return URL without library search: %s", async (url) => {
+    const { scrubLibrarySearch, scrubLibrarySearchUrl } = await import(
+      "../posthog"
+    );
+    const event = {
+      event: "$pageview",
+      properties: { $current_url: url, $referrer: url },
+      $set_once: { $initial_current_url: url },
+    };
+
+    expect(scrubLibrarySearchUrl(url)).toBe(url);
+    expect(scrubLibrarySearch(event)).toBe(event);
+  });
 });

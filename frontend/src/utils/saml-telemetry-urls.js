@@ -1,7 +1,9 @@
 // Normalizes sign-in callback URLs and drops the Skills library's file-text
-// search and search box text in the Sentry URL fields listed below. It does
-// not rewrite other strings or DOM content; normal diagnostics and the Replay
-// text/media masking are unchanged.
+// search and search box text in the Sentry URL fields listed below, also when
+// a library URL sits in another URL's parameter, such as the sign-in page's
+// returnTo. Error and console text that names such a library URL is replaced
+// with the filtered marker. Other strings and DOM content are not rewritten;
+// normal diagnostics and the Replay text/media masking are unchanged.
 const FILTERED = "[Filtered protocol URL]";
 const CAPABILITY_KEYS = new Set([
   "saml_code",
@@ -52,8 +54,12 @@ const decodeOnce = (value) =>
 const hasMarker = (pattern, value) =>
   pattern.test(value) ||
   (value.includes("%") && pattern.test(decodeOnce(value)));
+// A library URL with the search box text named anywhere in the value counts
+// too (hasLibrarySearchMarker below).
 const hasCapabilityMarker = (value) =>
-  hasMarker(MARKER, value) || hasMarker(FILE_SEARCH_MARKER, value);
+  hasMarker(MARKER, value) ||
+  hasMarker(FILE_SEARCH_MARKER, value) ||
+  hasLibrarySearchMarker(value);
 const BASE = "https://protocol-url.invalid/";
 const isCallbackPath = (pathname) =>
   pathname === "/saml2_auth" || pathname.includes("/saml2_auth/");
@@ -63,6 +69,45 @@ const isCallbackPath = (pathname) =>
 const LIBRARY_SEARCH_KEY = "search";
 const isLibraryPath = (pathname) =>
   /\/(?:model-hub|dashboard)\/skills\/?$/.test(pathname);
+// Whether a URL or path to the library carries `search` in its query or
+// fragment. With `nested`, a URL with such a library URL as a parameter value
+// counts too: a library link opened while signed out reaches the sign-in page
+// as ?returnTo=%2Fdashboard%2Fskills%3Fsearch%3D... Nesting is read one level
+// deep.
+function hasLibrarySearch(value, nested) {
+  if (typeof value !== "string" || !/[?#]/.test(value)) return false;
+  let parsed;
+  try {
+    parsed = new URL(value, BASE);
+  } catch {
+    return false;
+  }
+  // A malformed escape in the outer path must not hide a nested library URL.
+  let library;
+  try {
+    library = isLibraryPath(decodeURIComponent(parsed.pathname));
+  } catch {
+    library = isLibraryPath(parsed.pathname);
+  }
+  const params = [
+    ...parsed.searchParams,
+    ...new URLSearchParams(parsed.hash.slice(1)),
+  ];
+  return params.some(
+    ([key, inner]) =>
+      (library && key.toLowerCase() === LIBRARY_SEARCH_KEY) ||
+      (nested && hasLibrarySearch(inner, false)),
+  );
+}
+// Error and console text can name such a URL among other words. It is read
+// as written and one decoding level deep, like the parameter names above.
+const libraryUrlIn = (text) =>
+  Array.from(text.matchAll(/(?:https?:\/\/|\/)[^\s<>"']+/gi)).some(([raw]) =>
+    hasLibrarySearch(raw, true),
+  );
+const hasLibrarySearchMarker = (value) =>
+  libraryUrlIn(value) ||
+  (value.includes("%") && libraryUrlIn(decodeOnce(value)));
 const hasCallbackMarker = (value) => {
   // Error diagnostics can contain a URL rather than be one. Classify its
   // decoded pathname, not the whole message/query, just as for URL fields.
@@ -129,10 +174,18 @@ export function scrubProtocolUrl(value) {
   }
   const callback = isCallbackPath(pathname);
   const library = isLibraryPath(pathname);
+  // On any path, a parameter whose value is a library URL with `search`, like
+  // the sign-in page's returnTo, is dropped as a whole.
+  const nestedSearch = new Set(
+    Array.from(parsed.searchParams)
+      .filter(([, inner]) => hasLibrarySearch(inner, false))
+      .map(([key]) => key),
+  );
   const secretKey = (key) =>
     CAPABILITY_KEYS.has(key.toLowerCase()) ||
     key.toLowerCase() === FILE_SEARCH_KEY ||
     (library && key.toLowerCase() === LIBRARY_SEARCH_KEY) ||
+    nestedSearch.has(key) ||
     (callback && CALLBACK_KEYS.has(key.toLowerCase()));
   let changed = false;
   for (const key of Array.from(parsed.searchParams.keys())) {
@@ -185,6 +238,20 @@ function queryHasKey(query, key) {
   );
 }
 
+// Whether such a query holds a parameter whose value is a library URL with
+// `search`, as the sign-in page's returnTo can.
+function queryHasLibrarySearch(query) {
+  let values = [];
+  if (typeof query === "string") {
+    values = Array.from(new URLSearchParams(query).values());
+  } else if (Array.isArray(query)) {
+    values = query.map((entry) => entry?.[1]);
+  } else if (query && typeof query === "object") {
+    values = Object.values(query);
+  }
+  return values.some((value) => hasLibrarySearch(value, false));
+}
+
 // Whether a URL field, with or without a leading HTTP method, points at the
 // library page or the library list API.
 function isLibraryUrl(value) {
@@ -205,7 +272,8 @@ function urlsIn(data) {
   const result = { ...data };
   // Once a URL field loses a parameter, a query recorded beside that URL holds
   // the same parameter, so the query is dropped as well. Beside a library URL
-  // a query that names `search` is dropped too, even when the URL has none.
+  // a query that names `search` is dropped too, even when the URL has none,
+  // and on any path so is a query holding a library URL with `search`.
   let urlScrubbed = false;
   let libraryUrl = false;
   for (const field of URL_FIELDS) {
@@ -218,7 +286,8 @@ function urlsIn(data) {
     field in result &&
     (urlScrubbed ||
       queryHasKey(result[field], FILE_SEARCH_KEY) ||
-      (libraryUrl && queryHasKey(result[field], LIBRARY_SEARCH_KEY)));
+      (libraryUrl && queryHasKey(result[field], LIBRARY_SEARCH_KEY)) ||
+      queryHasLibrarySearch(result[field]));
   for (const field of QUERY_FIELDS.filter(dropQuery)) delete result[field];
   delete result[FILE_SEARCH_KEY];
   return result;
