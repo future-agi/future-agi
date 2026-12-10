@@ -1446,9 +1446,6 @@ RunDetail.propTypes = {
     source: PropTypes.shape({
       kind: PropTypes.string,
     }),
-    testSubject: PropTypes.shape({
-      name: PropTypes.string,
-    }),
     platform: PropTypes.shape({
       runTestId: PropTypes.string,
       testExecutionId: PropTypes.string,
