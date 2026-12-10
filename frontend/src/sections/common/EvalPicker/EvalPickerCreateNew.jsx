@@ -1326,6 +1326,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     useWorkingCopy={!isComposite}
                     localFilters={localApiFilters}
                     allowCustomFieldPath
+                    evalType={evalType}
                   />
                 )}
                 {source === "tracing" && (
@@ -1342,6 +1343,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     isComposite={isComposite}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={!isComposite}
+                    evalType={evalType}
                   />
                 )}
                 {(source === "simulation" ||

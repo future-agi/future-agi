@@ -85,6 +85,8 @@ import {
 } from "src/components/multimodal/extractMediaSrc";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import SingleImageViewerProvider from "src/sections/develop-detail/Common/SingleImageViewer/SingleImageViewerProvider";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import { resolveSpanUsageMetrics } from "./traceUsageTotals";
 
 /* ── helpers ──────────────────────────────────────────── */
@@ -684,6 +686,7 @@ const LogViewRow = ({
           >
             {name}
           </Typography>
+          <ContentUnavailableChip sides={span?.content_unavailable} compact />
           {childCount > 0 && (
             <Typography
               sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}
@@ -896,6 +899,8 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
   const handleCopyAll = useCallback(() => {
     const data = filtered.map((item) => {
       const s = item.span;
+      // Mark copied previews so they are never mistaken for full content.
+      const isMarked = knownUnavailableSides(s.content_unavailable).length > 0;
       return {
         name: s.name,
         type: s.observation_type,
@@ -904,6 +909,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         cost: s.cost,
         input: s.input,
         output: s.output,
+        ...(isMarked && { content_unavailable: s.content_unavailable }),
       };
     });
     navigator.clipboard.writeText(JSON.stringify(data, null, 2)).then(() => {
@@ -2232,6 +2238,7 @@ const SpanDetailPane = ({
           {chips.map((c) => (
             <MetricChip key={c.label} label={c.label} value={c.value} />
           ))}
+          <ContentUnavailableChip sides={span?.content_unavailable} />
         </Stack>
 
         {/* Tags — span-level, inline add/remove */}

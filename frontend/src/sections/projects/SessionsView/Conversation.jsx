@@ -7,13 +7,20 @@ import SvgColor from "src/components/svg-color";
 import { useTraceDrawerStore } from "../TracesDrawer/useTraceDrawerStore";
 import { getVisiblePercentage } from "./common";
 import { throttle } from "lodash";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 
-const Conversation = ({ human, ai, activeSessionId }) => {
+const Conversation = ({ human, ai, activeSessionId, contentUnavailable }) => {
   const { viewType } = useTraceDrawerStore();
   const containerRef = useRef(null);
   const humanRef = useRef(null);
   const aiRef = useRef(null);
   const [showButton, setShowButton] = useState(null); // 'human' or 'ai' or null
+
+  // The Human card shows the input side, the AI card the output side. A
+  // listed side's text is only the stored preview; unknown names are ignored.
+  const sides = { content_unavailable: contentUnavailable };
+  const humanUnavailable = isSideUnavailable(sides, "input");
+  const aiUnavailable = isSideUnavailable(sides, "output");
 
   const Inputvalue = {
     cellValue: human,
@@ -169,7 +176,11 @@ const Conversation = ({ human, ai, activeSessionId }) => {
                 Human
               </Typography>
             </Stack>
-            <ConversationCard value={Inputvalue} column={Inputcolumn} />
+            <ConversationCard
+              value={Inputvalue}
+              column={Inputcolumn}
+              contentUnavailable={humanUnavailable}
+            />
           </Box>
         </Box>
 
@@ -230,7 +241,11 @@ const Conversation = ({ human, ai, activeSessionId }) => {
                 AI
               </Typography>
             </Stack>
-            <ConversationCard value={Outputvalue} column={Outputcolumn} />
+            <ConversationCard
+              value={Outputvalue}
+              column={Outputcolumn}
+              contentUnavailable={aiUnavailable}
+            />
           </Box>
         </Box>
 
@@ -292,6 +307,7 @@ Conversation.propTypes = {
   human: PropTypes.any,
   ai: PropTypes.any,
   activeSessionId: PropTypes.string,
+  contentUnavailable: PropTypes.arrayOf(PropTypes.string),
 };
 
 export default Conversation;

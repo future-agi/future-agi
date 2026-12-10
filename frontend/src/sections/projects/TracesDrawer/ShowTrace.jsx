@@ -88,7 +88,12 @@ const ShowTrace = ({
             </Box>
           </Box>
         )}
-        <Conversation activeSessionId={activeSessionId} human={human} ai={ai} />
+        <Conversation
+          activeSessionId={activeSessionId}
+          human={human}
+          ai={ai}
+          contentUnavailable={contentUnavailable}
+        />
       </Grid>
 
       {/* Right Section */}

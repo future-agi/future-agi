@@ -79,6 +79,11 @@ import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import {
   buildAutoCtx,
   buildCompositeCtx,
+  contentUnavailableContextMessage,
+  contentUnavailableRunMessage,
+  findUnavailableMappedVariables,
+  findUnavailableWholeContextSides,
+  mappedPaths,
   resolveMappingFromRow,
 } from "../utils/evalExecution";
 import {
@@ -555,6 +560,11 @@ const TracingTestMode = React.forwardRef(
       allowCustomFieldPath = false,
       taskMapping = false,
       useWorkingCopy = false,
+      // The eval's type (agent / llm / code) and the evaluator the template
+      // runs (config.eval_type_id). An agent or custom-code eval reads a Span
+      // row's span_context whole, not only the mapped values.
+      evalType = null,
+      evalTypeId = null,
     },
     ref,
   ) => {
@@ -1802,11 +1812,50 @@ const TracingTestMode = React.forwardRef(
         for (const variable of variables) {
           if (mapping[variable]) scopedMapping[variable] = mapping[variable];
         }
+
+        // Never evaluate a stored preview as the full content: a mapped value
+        // read from a side listed in `content_unavailable` refuses the run
+        // before any request. The server re-checks every run.
+        const unavailableVariables = findUnavailableMappedVariables(
+          scopedMapping,
+          spanDetail,
+          rowFields,
+          currentRow,
+        );
+        if (unavailableVariables.length > 0) {
+          const message = contentUnavailableRunMessage(unavailableVariables);
+          setError(message);
+          onTestResult?.(false, message);
+          return;
+        }
+        // An agent or custom-code eval reads the posted span_context whole,
+        // whatever the mapping reads. A composite's children are checked by
+        // the server.
+        if (!isComposite) {
+          const unavailableSides = findUnavailableWholeContextSides({
+            evalTypeId,
+            evalType,
+            rowType,
+            spanDetail,
+          });
+          if (unavailableSides.length > 0) {
+            const message = contentUnavailableContextMessage(unavailableSides);
+            setError(message);
+            onTestResult?.(false, message);
+            return;
+          }
+        }
+
         const evalMapping = resolveMappingFromRow(
           scopedMapping,
           spanDetail,
           rowFields,
         );
+        // The path each mapped value was read from, so the server re-checks
+        // only the sides actually read. Session values are resolved by the
+        // server from session_id, so no paths are sent.
+        const paths = rowType === "Session" ? {} : mappedPaths(scopedMapping);
+        const hasPaths = Object.keys(paths).length > 0;
 
         const autoCtx = buildAutoCtx({ rowType, currentRow, spanDetail });
         const compositeCtx = buildCompositeCtx({
@@ -1818,6 +1867,9 @@ const TracingTestMode = React.forwardRef(
         const compositeConfig = buildCompositeRuntimeConfig({
           codeParams,
         });
+        // The server pops `mapping_paths` out of the config before the
+        // children run.
+        if (hasPaths) compositeConfig.mapping_paths = paths;
 
         const { data } = isComposite
           ? compositeAdhocConfig
@@ -1852,6 +1904,7 @@ const TracingTestMode = React.forwardRef(
               config: {
                 ...(runConfig ? { run_config: runConfig } : {}),
                 mapping: evalMapping,
+                ...(hasPaths ? { mapping_paths: paths } : {}),
                 ...(Object.keys(codeParams || {}).length > 0
                   ? { params: codeParams }
                   : {}),
@@ -1912,6 +1965,8 @@ const TracingTestMode = React.forwardRef(
       runConfig,
       model,
       useWorkingCopy,
+      evalType,
+      evalTypeId,
     ]);
 
     useImperativeHandle(
@@ -2724,6 +2779,8 @@ TracingTestMode.propTypes = {
   allowCustomFieldPath: PropTypes.bool,
   taskMapping: PropTypes.bool,
   useWorkingCopy: PropTypes.bool,
+  evalType: PropTypes.string,
+  evalTypeId: PropTypes.string,
 };
 
 export default TracingTestMode;
