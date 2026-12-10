@@ -21,6 +21,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "create_user",
         "createsuperuser",
         "reset_password",
+        # Lists the staff accounts the admin code step would refuse, before
+        # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
+        "admin_staff_without_authenticator",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
@@ -46,8 +49,11 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        "ingest_alk_local_run",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
+        # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
+        "bootstrap_postgres",
         "createcachetable",
         "drop_legacy_observation_span",
         "harness_versions_backfill",
