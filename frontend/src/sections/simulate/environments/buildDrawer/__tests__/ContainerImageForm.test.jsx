@@ -8,9 +8,13 @@ import {
   within,
 } from "src/utils/test-utils";
 
+const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+}));
+
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
-  return { ...actual, useNavigate: () => vi.fn() };
+  return { ...actual, useNavigate: () => mocks.navigate };
 });
 
 vi.mock("notistack", async () => {
@@ -40,21 +44,20 @@ vi.mock("src/api/simulate-environments/containerImageWorlds", async (orig) => {
     getImageWorld: vi.fn(),
     listImageWorlds: vi.fn(),
     reviewImageWorld: vi.fn(),
-    proveImageWorld: vi.fn(),
-    publishImageWorld: vi.fn(),
+    buildImageWorld: vi.fn(),
   };
 });
 
-const { HARNESS_RELEASES_KEY } = await import("src/api/harness/releases");
+const { myEnvironmentsListKey } = await import(
+  "src/api/simulate-environments/environments"
+);
 const {
   ACTIVE_IMAGE_WORLD_STORAGE_KEY,
   inspectImageWorld,
   getImageWorld,
   reviewImageWorld,
-  proveImageWorld,
-  publishImageWorld,
+  buildImageWorld,
 } = await import("src/api/simulate-environments/containerImageWorlds");
-const { enqueueSnackbar } = await import("notistack");
 const { default: BuildEnvironmentDrawer } = await import(
   "../BuildEnvironmentDrawer"
 );
@@ -69,13 +72,6 @@ const NOT_RUN_CHECKS = {
   resets_to_same_state_twice: "not_run",
   reference_solution_passes: "not_run",
   wrong_answer_fails: "not_run",
-};
-
-const ALL_PASSED_CHECKS = {
-  starts_from_pinned_image: "passed",
-  resets_to_same_state_twice: "passed",
-  reference_solution_passes: "passed",
-  wrong_answer_fails: "passed",
 };
 
 const SAMPLE_WORLD = {
@@ -190,9 +186,8 @@ beforeEach(() => {
   inspectImageWorld.mockReset();
   getImageWorld.mockReset();
   reviewImageWorld.mockReset();
-  proveImageWorld.mockReset();
-  publishImageWorld.mockReset();
-  enqueueSnackbar.mockClear();
+  buildImageWorld.mockReset();
+  mocks.navigate.mockReset();
 });
 
 afterEach(() => {
@@ -217,26 +212,24 @@ describe("ContainerImageForm (World from your image)", () => {
       ),
     ).toBeInTheDocument();
 
-    // All 3 supported runtimes available in Runtime select
+    // Detect automatically + all 6 supported runtimes available in Runtime select
     const runtimeSelect = screen.getByRole("combobox", { name: "Runtime" });
-    expect(runtimeSelect).toHaveTextContent("Postgres database + REST API");
+    expect(runtimeSelect).toHaveTextContent("Detect automatically");
     fireEvent.mouseDown(runtimeSelect);
     const listbox = screen.getByRole("listbox");
-    expect(
-      within(listbox).getByRole("option", {
-        name: "Postgres database + REST API",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(listbox).getByRole("option", {
-        name: "MySQL database + REST API",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(listbox).getByRole("option", {
-        name: "SQLite database + MCP server",
-      }),
-    ).toBeInTheDocument();
+    for (const label of [
+      "Detect automatically",
+      "Postgres database + REST API",
+      "Postgres database + MCP server",
+      "MySQL database + REST API",
+      "MySQL database + MCP server",
+      "SQLite database + REST API",
+      "SQLite database + MCP server",
+    ]) {
+      expect(
+        within(listbox).getByRole("option", { name: label }),
+      ).toBeInTheDocument();
+    }
     fireEvent.click(
       within(listbox).getByRole("option", {
         name: "SQLite database + MCP server",
@@ -247,7 +240,7 @@ describe("ContainerImageForm (World from your image)", () => {
     const inspectBtn = screen.getByRole("button", { name: "Inspect image" });
     expect(inspectBtn).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Publish private release" }),
+      screen.getByRole("button", { name: "Build environment" }),
     ).toBeDisabled();
 
     // Tag-only ref gets Vel's specific message
@@ -255,10 +248,11 @@ describe("ContainerImageForm (World from your image)", () => {
     fireEvent.change(imageInput, {
       target: { value: "ghcr.io/acme/returns-desk:latest" },
     });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Pin it by digest (…@sha256:…). A tag can point at a different image tomorrow.",
-    );
-    expect(inspectBtn).toBeDisabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByText("We'll pin this tag to its current digest."),
+    ).toBeInTheDocument();
+    expect(inspectBtn).toBeEnabled();
 
     // Uppercase sha256 hex digest gets specific lowercase guidance
     fireEvent.change(imageInput, {
@@ -330,33 +324,8 @@ describe("ContainerImageForm (World from your image)", () => {
       },
     );
 
-    proveImageWorld.mockResolvedValue({
-      ...SAMPLE_WORLD,
-      status: "proved",
-      reviews: {
-        tables: true,
-        tools: true,
-        personal_data: true,
-        relationships: true,
-      },
-      checks: ALL_PASSED_CHECKS,
-      check_details: {
-        starts_from_pinned_image: { digest: PINNED_IMAGE },
-      },
-    });
-
-    publishImageWorld.mockResolvedValue({
-      ...SAMPLE_WORLD,
-      status: "published",
-      reviews: {
-        tables: true,
-        tools: true,
-        personal_data: true,
-        relationships: true,
-      },
-      checks: ALL_PASSED_CHECKS,
-      release_digest: RELEASE_DIGEST,
-      starter_scenario_count: 6,
+    buildImageWorld.mockResolvedValue({
+      job: { job_id: "job-1" },
     });
 
     const { invalidateSpy } = renderDrawer();
@@ -374,7 +343,7 @@ describe("ContainerImageForm (World from your image)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
     expect(
       screen.getByText(
-        "Starting the image in isolation and reading its schema and API…",
+        "Reading the image's files (the image is never started)…",
       ),
     ).toBeInTheDocument();
     const progressList = screen.getByRole("list", {
@@ -396,7 +365,7 @@ describe("ContainerImageForm (World from your image)", () => {
 
     expect(inspectImageWorld).toHaveBeenCalledWith({
       image_ref: PINNED_IMAGE,
-      runtime: "postgres_rest",
+      runtime: "auto",
       name: "returns_desk",
     });
 
@@ -460,13 +429,9 @@ describe("ContainerImageForm (World from your image)", () => {
       screen.getByText("Live external services & network traffic"),
     ).toBeInTheDocument();
 
-    // Step 6 checks + dynamic remaining-review hint
-    const runChecksBtn = screen.getByRole("button", { name: "Run checks" });
-    const publishBtn = screen.getByRole("button", {
-      name: "Publish private release",
-    });
-    expect(runChecksBtn).toBeDisabled();
-    expect(publishBtn).toBeDisabled();
+    // Build environment footer stays disabled until all 4 reviews are ticked
+    const buildBtn = screen.getByRole("button", { name: "Build environment" });
+    expect(buildBtn).toBeDisabled();
 
     const tick = async (label, section) => {
       fireEvent.click(
@@ -483,7 +448,7 @@ describe("ContainerImageForm (World from your image)", () => {
     await tick("Tables", "tables");
     expect(
       screen.getByText(
-        "Tick Looks right on Tools, Personal data and Relationships first (1 of 4 reviewed).",
+        "Next: tick Looks right on Tools, Personal data and Relationships first (1 of 4 reviewed).",
       ),
     ).toBeInTheDocument();
 
@@ -491,61 +456,147 @@ describe("ContainerImageForm (World from your image)", () => {
     await tick("Personal data", "personal_data");
 
     // Still blocked at 3/4, naming only Relationships!
-    expect(runChecksBtn).toBeDisabled();
-    expect(publishBtn).toBeDisabled();
+    expect(buildBtn).toBeDisabled();
     expect(
       screen.getByText(
-        "Tick Looks right on Relationships first (3 of 4 reviewed).",
+        "Next: tick Looks right on Relationships first (3 of 4 reviewed).",
       ),
     ).toBeInTheDocument();
 
-    // 4th tick unlocks Run checks, NOT Publish yet
+    // 4th tick unlocks Build environment
     await tick("Relationships", "relationships");
-    await waitFor(() => expect(runChecksBtn).toBeEnabled());
-    expect(publishBtn).toBeDisabled();
-
-    // Screen 5: Run checks -> all 4 pass, button becomes Run again, footer shows Ready hint
-    fireEvent.click(runChecksBtn);
-    await waitFor(() =>
-      expect(proveImageWorld).toHaveBeenCalledWith("img-world-1"),
-    );
-    expect(await screen.findAllByText("Passed")).toHaveLength(4);
-    expect(
-      screen.getByRole("button", { name: "Run again" }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(buildBtn).toBeEnabled());
     expect(
       screen.getByText(
-        "Ready: it resets and grades. Only your organization will see it.",
+        "Building proves it resets and grades (4 checks) and writes starter scenarios.",
       ),
     ).toBeInTheDocument();
-    expect(publishBtn).toBeEnabled();
 
-    // Screen 9: Publish private release -> banner with digests, inspect date, starter count, Re-inspect
-    fireEvent.click(publishBtn);
+    // Click Build environment -> starts hosted design job, keeps active id until published, navigates to workspace
+    fireEvent.click(buildBtn);
     await waitFor(() =>
-      expect(publishImageWorld).toHaveBeenCalledWith("img-world-1", {
+      expect(buildImageWorld).toHaveBeenCalledWith("img-world-1", {
         name: "returns_desk",
       }),
     );
-    expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Published as a private environment release in your organization.",
-      { variant: "success" },
-    );
     expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: HARNESS_RELEASES_KEY,
+      queryKey: myEnvironmentsListKey(),
     });
-    expect(sessionStorage.getItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY)).toBeNull();
-    expect(screen.getByText("6 starter scenarios")).toBeInTheDocument();
-    expect(screen.getByText("Dec 3, 2026")).toBeInTheDocument();
-    expect(
-      screen.getByText(`${RELEASE_DIGEST.slice(0, 19)}…`),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(`${IMAGE_DIGEST.slice(0, 19)}…`),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Published" })).toBeDisabled();
+    expect(sessionStorage.getItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY)).toBe(
+      "img-world-1",
+    );
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments/job-1",
+    );
+  });
 
-    // Re-inspect a new digest keeps world name & runtime, resets image & review state
+  it("keeps Build clickable if an inspection is building without a bound design_job_id", async () => {
+    sessionStorage.setItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY, "img-world-1");
+    getImageWorld.mockResolvedValueOnce({
+      ...SAMPLE_WORLD,
+      status: "building",
+      design_job_id: null,
+      reviews: {
+        tables: true,
+        tools: true,
+        personal_data: true,
+        relationships: true,
+      },
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+
+    const retryBtn = await screen.findByRole("button", {
+      name: "Building…",
+    });
+    expect(retryBtn).toBeEnabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Tables: Looks right" }),
+    ).toBeEnabled();
+  });
+
+  it("resumes a building or stopped inspection with direct Open environment links", async () => {
+    sessionStorage.setItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY, "img-world-1");
+    getImageWorld.mockResolvedValueOnce({
+      ...SAMPLE_WORLD,
+      status: "building",
+      design_job_id: "job-building-2",
+      reviews: {
+        tables: true,
+        tools: true,
+        personal_data: true,
+        relationships: true,
+      },
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+
+    const openBtn = await screen.findByRole("button", {
+      name: "Open environment",
+    });
+    expect(screen.getByRole("button", { name: "Building…" })).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Tables: Looks right" }),
+    ).toBeDisabled();
+    fireEvent.click(openBtn);
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments/job-building-2",
+    );
+  });
+
+  it("shows Last build stopped link when previous build failed and allows re-building", async () => {
+    sessionStorage.setItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY, "img-world-1");
+    getImageWorld.mockResolvedValueOnce({
+      ...SAMPLE_WORLD,
+      status: "inspected",
+      design_job_id: "job-prev-9",
+      reviews: {
+        tables: true,
+        tools: true,
+        personal_data: true,
+        relationships: true,
+      },
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+
+    const openStoppedBtn = await screen.findByRole("button", {
+      name: "Last build stopped — open it",
+    });
+    expect(
+      screen.getByRole("button", { name: "Build environment" }),
+    ).toBeEnabled();
+    fireEvent.click(openStoppedBtn);
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments/job-prev-9",
+    );
+  });
+
+  it("shows PublishedWorldBanner and Re-inspect action for published inspections", async () => {
+    sessionStorage.setItem(ACTIVE_IMAGE_WORLD_STORAGE_KEY, "img-world-1");
+    getImageWorld.mockResolvedValueOnce({
+      ...SAMPLE_WORLD,
+      status: "published",
+      design_job_id: "job-done-3",
+      release_digest: RELEASE_DIGEST,
+      starter_scenario_count: 6,
+      reviews: {
+        tables: true,
+        tools: true,
+        personal_data: true,
+        relationships: true,
+      },
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+
+    expect(await screen.findByText("6 starter scenarios")).toBeInTheDocument();
+    expect(screen.getByText("Dec 3, 2026")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Published" })).toBeDisabled();
     fireEvent.click(
       screen.getByRole("button", { name: "Re-inspect a new digest" }),
     );
@@ -554,58 +605,6 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(
       screen.getByRole("textbox", { name: "World name (optional)" }),
     ).toHaveValue("returns_desk");
-    expect(screen.getByRole("combobox", { name: "Runtime" })).toHaveTextContent(
-      "Postgres database + REST API",
-    );
-  });
-
-  it("Screen 6 (checkfail): shows an inline monospace log block under the failing check and keeps Publish disabled", async () => {
-    const allReviewed = {
-      ...SAMPLE_WORLD,
-      reviews: {
-        tables: true,
-        tools: true,
-        personal_data: true,
-        relationships: true,
-      },
-    };
-    inspectImageWorld.mockResolvedValue(allReviewed);
-    proveImageWorld.mockResolvedValue({
-      ...allReviewed,
-      checks: {
-        starts_from_pinned_image: "passed",
-        resets_to_same_state_twice: "failed",
-        reference_solution_passes: "passed",
-        wrong_answer_fails: "passed",
-      },
-      check_details: {
-        resets_to_same_state_twice:
-          "Reset check failed:\n  run 1 orders=120\n  run 2 orders=121 (row count drifted)",
-      },
-    });
-
-    renderDrawer();
-    openContainerImageForm();
-    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
-      target: { value: PINNED_IMAGE },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
-
-    const runChecksBtn = await screen.findByRole("button", {
-      name: "Run checks",
-    });
-    fireEvent.click(runChecksBtn);
-
-    const logBlock = await screen.findByRole("log", {
-      name: "It resets to the same state twice failure log",
-    });
-    expect(logBlock).toHaveTextContent(/row count drifted/);
-    expect(screen.getByText("Failed")).toBeInTheDocument();
-    expect(screen.getAllByText("Passed")).toHaveLength(3);
-    expect(
-      screen.getByRole("button", { name: "Publish private release" }),
-    ).toBeDisabled();
-    expect(publishImageWorld).not.toHaveBeenCalled();
   });
 
   it("Refusal 1 (notfound): stops stepper at resolve_digest and explains image or digest not found", async () => {
@@ -777,7 +776,7 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(await screen.findByText("2. Tables (2)")).toBeInTheDocument();
     expect(inspectImageWorld).toHaveBeenNthCalledWith(2, {
       image_ref: PINNED_IMAGE,
-      runtime: "postgres_rest",
+      runtime: "auto",
       name: undefined,
       registry_auth: { username: "ci-bot", token: "ghp_secret_readonly" },
     });
@@ -821,33 +820,34 @@ describe("ContainerImageForm (World from your image)", () => {
     ).toBeInTheDocument();
     expect(tablesCheckbox).not.toBeChecked();
 
-    const provedWorld = {
+    const allReviewedWorld = {
       ...SAMPLE_WORLD,
-      status: "proved",
       reviews: {
         tables: true,
         tools: true,
         personal_data: true,
         relationships: true,
       },
-      checks: ALL_PASSED_CHECKS,
     };
-    reviewImageWorld.mockResolvedValueOnce(provedWorld);
-    publishImageWorld.mockRejectedValueOnce({
+    reviewImageWorld.mockResolvedValueOnce(allReviewedWorld);
+    buildImageWorld.mockRejectedValueOnce({
       response: {
-        data: { detail: "Release sealing failed: digest mismatch." },
+        status: 409,
+        data: { detail: "Re-inspect this container image before building." },
       },
     });
     fireEvent.click(tablesCheckbox);
-    const publishBtn = await screen.findByRole("button", {
-      name: "Publish private release",
+    const buildBtn = await screen.findByRole("button", {
+      name: "Build environment",
     });
-    await waitFor(() => expect(publishBtn).toBeEnabled());
-    fireEvent.click(publishBtn);
+    await waitFor(() => expect(buildBtn).toBeEnabled());
+    fireEvent.click(buildBtn);
     expect(
-      await screen.findByText("Release sealing failed: digest mismatch."),
+      await screen.findByText(
+        "Re-inspect this container image before building.",
+      ),
     ).toBeInTheDocument();
-    expect(publishBtn).toBeEnabled();
+    expect(buildBtn).toBeEnabled();
   });
 
   it("clears stale inspection results on image edit while preserving world on rename", async () => {
@@ -882,19 +882,17 @@ describe("ContainerImageForm (World from your image)", () => {
     );
   });
 
-  it("resets checks to Not run and disables Publish when unticking a review after prove", async () => {
-    const provedWorld = {
+  it("disables Build environment when unticking a review", async () => {
+    const allReviewedWorld = {
       ...SAMPLE_WORLD,
-      status: "proved",
       reviews: {
         tables: true,
         tools: true,
         personal_data: true,
         relationships: true,
       },
-      checks: ALL_PASSED_CHECKS,
     };
-    inspectImageWorld.mockResolvedValue(provedWorld);
+    inspectImageWorld.mockResolvedValue(allReviewedWorld);
     reviewImageWorld.mockResolvedValue({
       ...SAMPLE_WORLD,
       status: "inspected",
@@ -904,8 +902,6 @@ describe("ContainerImageForm (World from your image)", () => {
         personal_data: true,
         relationships: true,
       },
-      checks: NOT_RUN_CHECKS,
-      check_details: {},
     });
 
     renderDrawer();
@@ -915,11 +911,10 @@ describe("ContainerImageForm (World from your image)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
 
-    const publishBtn = await screen.findByRole("button", {
-      name: "Publish private release",
+    const buildBtn = await screen.findByRole("button", {
+      name: "Build environment",
     });
-    expect(publishBtn).toBeEnabled();
-    expect(screen.getAllByText("Passed")).toHaveLength(4);
+    expect(buildBtn).toBeEnabled();
 
     fireEvent.click(
       screen.getByRole("checkbox", { name: "Tables: Looks right" }),
@@ -930,9 +925,7 @@ describe("ContainerImageForm (World from your image)", () => {
         approved: false,
       }),
     );
-    expect(await screen.findAllByText("Not run")).toHaveLength(4);
-    expect(publishBtn).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Run checks" })).toBeDisabled();
+    await waitFor(() => expect(buildBtn).toBeDisabled());
   });
 
   it("resumes an active world from sessionStorage via getImageWorld on reopen", async () => {
@@ -1047,5 +1040,48 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(screen.getByRole("combobox", { name: "Runtime" })).toHaveTextContent(
       "MySQL database + REST API",
     );
+  });
+
+  it("forwards optional supplied OpenAPI and schema_sql and renders Supplied badges in review", async () => {
+    inspectImageWorld.mockResolvedValueOnce({
+      ...SAMPLE_WORLD,
+      artifact_sources: { tables: "supplied", tools: "supplied" },
+    });
+
+    renderDrawer();
+    openContainerImageForm();
+    fireEvent.change(screen.getByRole("textbox", { name: "Image" }), {
+      target: { value: "ghcr.io/acme/returns-desk:v1.2" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Supply OpenAPI, schema, or MCP tools (optional)",
+      }),
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Supplied OpenAPI spec" }),
+      { target: { value: "openapi: '3.0.3'\npaths: {}\n" } },
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Supplied SQL schema" }),
+      { target: { value: "CREATE TABLE items (id SERIAL PRIMARY KEY);" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Inspect image" }));
+
+    expect(await screen.findByText("2. Tables (2)")).toBeInTheDocument();
+    expect(inspectImageWorld).toHaveBeenCalledWith({
+      image_ref: "ghcr.io/acme/returns-desk:v1.2",
+      runtime: "auto",
+      name: undefined,
+      openapi_spec: "openapi: '3.0.3'\npaths: {}\n",
+      schema_sql: "CREATE TABLE items (id SERIAL PRIMARY KEY);",
+    });
+    expect(screen.getAllByText("Supplied").length).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.getByText(/Supplied schema \(not found in image\)/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Supplied specification \(not found in image\)/i),
+    ).toBeInTheDocument();
   });
 });
