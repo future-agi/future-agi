@@ -1147,6 +1147,26 @@ def test_xl_failure_records_a_fixed_reason_and_logs_only_the_class(
 
 @pytest.mark.django_db
 @patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
+def test_xl_credit_failure_records_the_fixed_credit_message_not_the_returned_text(
+    run_test, call_execution, transcript_data, eval_template
+):
+    from model_hub.views.utils import evals as evals_mod
+    from tfc.utils.error_codes import get_error_message
+
+    ec = _make_eval({"x": "call.transcript"}, run_test, eval_template)
+    returned = f"insufficient_credits: {_JUDGE_TEXT}"
+    with patch.object(evals_mod, "run_eval_func", return_value=returned):
+        with pytest.raises(ValueError):
+            _run_xl(ec, call_execution, transcript_data)
+
+    call_execution.refresh_from_db()
+    row = call_execution.eval_outputs[str(ec.id)]
+    assert row["reason"] == get_error_message("INSUFFICIENT_CREDITS")
+    assert _JUDGE_TEXT not in repr(call_execution.eval_outputs)
+
+
+@pytest.mark.django_db
+@patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
 def test_xl_loop_logs_only_the_class_of_a_failed_eval(
     run_test, call_execution, transcript_data, eval_template, capsys
 ):

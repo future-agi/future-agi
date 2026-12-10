@@ -1105,12 +1105,17 @@ def _run_single_evaluation(eval_config, call_execution, transcript_data):
         )
 
         if isinstance(eval_result, str):
-            if (
-                "insufficient_credits" in eval_result.lower()
-                or "limit reached" in eval_result.lower()
-            ):
-                raise ValueError(eval_result)
-            raise ValueError("Evaluation failed. Please contact Future AGI support.")
+            # The string is not recorded: each failure gets the backend's own
+            # fixed text, which the shared reason keeps.
+            from tfc.utils.error_codes import get_error_message
+
+            if "insufficient_credits" in eval_result.lower():
+                raise EvalConfigError(get_error_message("INSUFFICIENT_CREDITS"))
+            if "limit reached" in eval_result.lower():
+                raise EvalConfigError(get_error_message("RATE_LIMIT_REACHED"))
+            raise EvalConfigError(
+                "Evaluation failed. Please contact Future AGI support."
+            )
 
         # Store evaluation result
         if eval_result:

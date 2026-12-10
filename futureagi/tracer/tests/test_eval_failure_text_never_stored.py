@@ -419,7 +419,20 @@ def test_a_span_missing_attribute_is_a_skip(
 # -- 6. _run_failure_text -----------------------------------------------------
 
 
-class _InputTooLarge(Exception):
+# Stands in for the enterprise refusal class, matched by its module and name.
+_InputTooLarge = type(
+    "InputTooLargeNotSent",
+    (Exception,),
+    {
+        "__module__": "ee.evals.llm.agent_evaluator.evaluator",
+        "code": INPUT_TOO_LARGE_NOT_SENT,
+    },
+)
+
+
+class _CodedOnly(Exception):
+    """Carries the refusal's code but is not the refusal."""
+
     code = INPUT_TOO_LARGE_NOT_SENT
 
 
@@ -453,6 +466,19 @@ def test_an_error_wrapping_a_refusal_records_only_the_refusal_text():
 
     assert reason == text
     assert MARKER not in reason
+
+
+def test_an_error_that_only_carries_the_refusal_code_gives_the_fixed_reason():
+    try:
+        try:
+            raise _CodedOnly(f"provider replied 500: {MARKER}")
+        except _CodedOnly as coded:
+            raise RuntimeError("wrapped") from coded
+    except RuntimeError as wrapped:
+        reason = _run_failure_text(wrapped)
+
+    assert reason == EVALUATION_FAILED_REASON
+    assert _run_failure_text(_CodedOnly(MARKER)) == EVALUATION_FAILED_REASON
 
 
 def test_a_judge_error_gives_the_fixed_reason():

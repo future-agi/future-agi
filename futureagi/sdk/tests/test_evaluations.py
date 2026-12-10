@@ -1066,6 +1066,41 @@ class TestStandaloneEvalV2ErrorMapping:
         assert row.status == APICallStatusChoices.ERROR.value
         assert row.save.call_count == 2  # config write, then status-only fallback
 
+    def test_a_failed_cost_row_save_does_not_log_the_judge_text(
+        self,
+        user,
+        workspace,
+        eval_template,
+        standalone_billing_unavailable,
+        monkeypatch,
+    ):
+        """The save error is raised inside the judge's handler, so it chains it."""
+        from structlog.testing import capture_logs
+
+        from sdk.utils import evaluations
+
+        row = _processing_row()
+        row.save.side_effect = RuntimeError("db down")
+        monkeypatch.setattr(
+            evaluations, "log_and_deduct_cost_for_api_request", Mock(return_value=row)
+        )
+        engine_error = RuntimeError(f"provider replied 500: {MARKER}")
+
+        with (
+            capture_logs() as logs,
+            patch("evaluations.engine.run_eval", side_effect=engine_error),
+        ):
+            with pytest.raises(evaluations.StandaloneEvaluationError):
+                evaluations._run_eval(
+                    eval_template, {"input": "a", "output": "b"}, None, user, workspace
+                )
+
+        events = {e["event"] for e in logs}
+        assert "Standalone Eval | Could not record error on cost row" in events
+        assert "Standalone Eval | Could not save ERROR status" in events
+        assert MARKER not in repr(logs)
+        assert not [e for e in logs if e.get("exc_info")]
+
     def test_engine_error_with_failing_row_save_is_still_the_typed_400(
         self,
         user,

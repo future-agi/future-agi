@@ -28,7 +28,20 @@ MARKER = "synthetic-provider-body-7f3a"
 REFUSAL_TEXT = "This input is too large to grade. Nothing was sent or charged."
 
 
-class InputTooLarge(Exception):
+# Stands in for the enterprise refusal class, matched by its module and name.
+InputTooLarge = type(
+    "InputTooLargeNotSent",
+    (Exception,),
+    {
+        "__module__": "ee.evals.llm.agent_evaluator.evaluator",
+        "code": INPUT_TOO_LARGE_NOT_SENT,
+    },
+)
+
+
+class CodedOnly(Exception):
+    """Carries the refusal's code but is not the refusal."""
+
     code = INPUT_TOO_LARGE_NOT_SENT
 
 
@@ -240,6 +253,23 @@ def test_a_refused_dataset_runner_row_keeps_the_refusal_text(monkeypatch):
     assert refused["log_level"] == "warning"
 
 
+def test_an_error_that_only_carries_the_refusal_code_is_an_ordinary_failure(
+    monkeypatch,
+):
+    try:
+        try:
+            raise CodedOnly(f"provider replied 500: {MARKER}")
+        except CodedOnly as coded:
+            raise RuntimeError("wrapped") from coded
+    except RuntimeError as wrapped:
+        runner = _row_runner(monkeypatch, wrapped)
+
+    response, _status, _value, logs = _run_row(runner)
+
+    assert response == {"reason": EVALUATION_FAILED_REASON}
+    assert_no_live_exception_or_text(logs)
+
+
 @pytest.mark.parametrize(
     "error",
     [
@@ -256,6 +286,38 @@ def test_a_dataset_runner_row_keeps_the_text_of_an_input_the_user_can_fix(
     response, _status, _value, _logs = _run_row(runner)
 
     assert response == {"reason": str(error)}
+
+
+def test_a_row_without_a_mapping_keeps_the_backends_own_reason(monkeypatch):
+    runner = _row_runner(monkeypatch, judge_value_error())
+
+    with capture_logs():
+        response, _status, _value = runner._process_eval_result(
+            SimpleNamespace(id=1, dataset_id=1), None
+        )
+
+    assert response == {"reason": runner_module.EVAL_NO_MAPPING_REASON}
+    runner._run_evaluation.assert_not_called()
+
+
+def test_a_column_that_cannot_be_read_does_not_carry_the_nested_text(monkeypatch):
+    def unreadable(*_args, **_kwargs):
+        raise judge_value_error()
+
+    monkeypatch.setattr(runner_module, "_resolve_column_reference", unreadable)
+    runner = object.__new__(runner_module.EvaluationRunner)
+    runner.replace_column_id = None
+    runner.column = SimpleNamespace(id=1)
+    runner.dataset = SimpleNamespace(id=1)
+
+    with capture_logs() as logs:
+        with pytest.raises(EvalConfigError) as raised:
+            row = SimpleNamespace(dataset_id=1)
+            runner._replace_dynamic_ids("{{some_column}}", row)
+
+    assert "some_column" in str(raised.value)
+    assert MARKER not in str(raised.value)
+    assert MARKER not in repr(logs)
 
 
 def test_a_failed_dataset_row_task_logs_only_the_error_class(monkeypatch):
@@ -467,6 +529,20 @@ def test_a_refused_composite_child_keeps_the_refusal_text(
 
     assert child_result.status == "failed"
     assert child_result.error == REFUSAL_TEXT
+
+
+@pytest.mark.django_db
+def test_a_coded_composite_child_error_is_an_ordinary_failure(
+    organization, composite_child_link, caplog
+):
+    parent, link = composite_child_link
+
+    child_result, outcome = _run_composite_child(
+        parent, link, organization, CodedOnly(f"provider: {MARKER}"), caplog
+    )
+
+    assert child_result.error == EVALUATION_FAILED_REASON
+    assert MARKER not in repr(outcome)
 
 
 def test_a_failed_composite_dataset_row_records_a_fixed_reason(monkeypatch, caplog):

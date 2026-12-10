@@ -1567,7 +1567,7 @@ class EvaluationRunner:
 
         try:
             if not isinstance(mappings, dict):
-                raise ValueError(EVAL_NO_MAPPING_REASON)
+                raise EvalConfigError(EVAL_NO_MAPPING_REASON)
             # Extract base column IDs from mappings (remove JSON paths like uuid.field)
             # Skip special mapping values like "output" and "prompt_chain"
             base_column_ids = []
@@ -1918,11 +1918,13 @@ class EvaluationRunner:
         )
 
         if not api_call_log_row:
-            raise ValueError("API call not allowed : Error validating the api call.")
+            raise EvalConfigError(
+                "API call not allowed : Error validating the api call."
+            )
 
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             error_message = get_error_for_api_status(api_call_log_row.status)
-            raise ValueError(error_message)
+            raise EvalConfigError(error_message)
 
         return api_call_log_row
 
@@ -2271,7 +2273,7 @@ class EvaluationRunner:
                 elif key == "comparator" and isinstance(value, str):
                     comparator_class = globals().get(value)
                     if comparator_class is None:
-                        raise ValueError(f"Comparator '{value}' not found.")
+                        raise EvalConfigError(f"Comparator '{value}' not found.")
                     config[key] = comparator_class()  # Instantiate comparator
                 # Handle both string and list values for dynamic ID replacement
                 if isinstance(value, str):
@@ -2322,7 +2324,7 @@ class EvaluationRunner:
                                 column_ref, self.dataset.id
                             )
                             if not column:
-                                raise ValueError(
+                                raise EvalConfigError(
                                     f"Column '{column_ref}' not found in dataset"
                                 )
 
@@ -2343,7 +2345,7 @@ class EvaluationRunner:
                                 str(cell_value) if cell_value is not None else "",
                             )
                         except Cell.DoesNotExist:
-                            raise ValueError(  # noqa: B904
+                            raise EvalConfigError(  # noqa: B904
                                 f"Cell with column='{column_ref}' and row={row} not found."
                             )
                         except Exception as e:
@@ -2353,8 +2355,8 @@ class EvaluationRunner:
                                 raise ValueError(  # noqa: B904
                                     get_error_message("EVALUATION_NOT_FOR_ERROR_CELL")
                                 )
-                            raise ValueError(  # noqa: B904
-                                f"Error resolving column '{column_ref}': {str(e)}"
+                            raise EvalConfigError(  # noqa: B904
+                                f"Error resolving column '{column_ref}'."
                             )
                     else:
                         value = value.replace(f"{{{{{match}}}}}", match)
@@ -2673,7 +2675,7 @@ class EvaluationRunner:
                         if isinstance(column_type, str)
                         else str(column_type).title()
                     )
-                    raise ValueError(
+                    raise EvalConfigError(
                         f"Input type mismatch for parameter '{key}': "
                         f"Expected {allowed}, but received {received}. "
                         f"Please check your evaluation mapping configuration and ensure "
@@ -2747,7 +2749,7 @@ class EvaluationRunner:
 
         eval_result = eval_instance.run(**_mapped)
         if _evaluator_returned_no_result(eval_result):
-            raise ValueError(EVAL_NO_RESULT_REASON)
+            raise EvalConfigError(EVAL_NO_RESULT_REASON)
 
         return (
             eval_result,
@@ -3121,7 +3123,7 @@ class EvaluationRunner:
         )
 
         if not api_key:
-            raise ValueError(
+            raise EvalConfigError(
                 f"No API key found for organization {self.user_eval_metric.organization.id}"
             )
 
@@ -3694,7 +3696,7 @@ class EvaluationRunner:
                     )
 
                     _mark_cells_usage_limit_error(self.user_eval_metric, usage_check)
-                    raise ValueError(usage_check.reason or "Usage limit exceeded")
+                    raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
             self.update_cell(row_ids=row_ids)
             logger.info(
