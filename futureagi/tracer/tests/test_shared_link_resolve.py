@@ -1551,3 +1551,78 @@ def test_shared_issue_trace_reads_the_issue_project_among_the_link_projects(
     span_ids = [node["observation_span"]["id"] for node in result["observation_spans"]]
     assert span_ids == [observation_span.id]
     assert replay_span not in span_ids
+
+
+def _client_for(workspace, member):
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=member)
+    client.set_workspace(workspace)
+    return client
+
+
+@pytest.mark.django_db
+def test_only_creator_or_admin_can_change_or_revoke_a_shared_link(
+    auth_client,
+    organization,
+    workspace,
+    trace,
+):
+    created = auth_client.post(
+        "/tracer/shared-links/",
+        data={
+            "resource_type": "trace",
+            "resource_id": str(trace.id),
+            "access_type": "restricted",
+        },
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED
+    link_id = created.json()["result"]["id"]
+    url = f"/tracer/shared-links/{link_id}/"
+
+    colleague = User.objects.create_user(
+        email="link-colleague@example.com",
+        password="testpassword123",
+        name="Link Colleague",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    colleague_client = _client_for(workspace, colleague)
+    try:
+        patched = colleague_client.patch(
+            url, data={"access_type": "public"}, format="json"
+        )
+        added = colleague_client.post(
+            f"{url}access/", data={"emails": ["x@example.com"]}, format="json"
+        )
+        revoked = colleague_client.delete(url)
+    finally:
+        colleague_client.stop_workspace_injection()
+    assert patched.status_code == status.HTTP_403_FORBIDDEN
+    assert added.status_code == status.HTTP_403_FORBIDDEN
+    assert revoked.status_code == status.HTTP_403_FORBIDDEN
+    link = SharedLink.objects.get(id=link_id)
+    assert link.access_type == "restricted"
+    assert link.is_active
+
+    admin = User.objects.create_user(
+        email="link-admin@example.com",
+        password="testpassword123",
+        name="Link Admin",
+        organization=organization,
+        organization_role=OrganizationRoles.ADMIN,
+    )
+    admin_client = _client_for(workspace, admin)
+    try:
+        by_admin = admin_client.patch(
+            url, data={"access_type": "public"}, format="json"
+        )
+    finally:
+        admin_client.stop_workspace_injection()
+    assert by_admin.status_code == status.HTTP_200_OK, by_admin.json()
+
+    by_creator = auth_client.delete(url)
+    assert by_creator.status_code == status.HTTP_200_OK
+    assert not SharedLink.objects.get(id=link_id).is_active
