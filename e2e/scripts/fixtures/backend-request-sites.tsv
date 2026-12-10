@@ -118,6 +118,7 @@ flows/observe/native-session-accounting-navigation.spec.ts	binding page,request,
 flows/observe/native-trace-desktop-detail.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/observed-catalog.spec.ts	factory req=request	1	collector
 flows/observe/openrouter-usage.spec.ts	factory req=request	1	collector
+flows/observe/saved-tags-collector.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-preset-dates.spec.ts	factory req=request	7	collector
 flows/observe/session-conversation.spec.ts	factory req=request	1	collector
