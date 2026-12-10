@@ -119,7 +119,7 @@ def _contract(agent_version: AgentVersion) -> dict[str, Any]:
     from simulate.services.agent_contracts import stored_version_contract
 
     contract = stored_version_contract(agent_version.id)
-    if not isinstance(contract, dict) or not contract.get("tools"):
+    if not isinstance(contract, dict) or not isinstance(contract.get("tools"), list):
         raise _error(
             "agent_tools_unavailable",
             "this agent's tools haven't been read from its code yet; check its Definition "

@@ -92485,6 +92485,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
         },
+        retry_reading: {
+          title: "Retry reading",
+          type: "boolean",
+          default: false,
+        },
         pairing: {
           title: "Pairing",
           type: "object",

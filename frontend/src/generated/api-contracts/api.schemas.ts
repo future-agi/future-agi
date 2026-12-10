@@ -41328,6 +41328,7 @@ export type HarnessReleaseFitRequestApiPairing = { [key: string]: string };
 export interface HarnessReleaseFitRequestApi {
   suite_id: string;
   agent_version_id: string;
+  retry_reading?: boolean;
   pairing?: HarnessReleaseFitRequestApiPairing;
 }
 

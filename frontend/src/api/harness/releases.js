@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -115,22 +116,29 @@ export const fitHarnessRelease = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-releases/fit/"), payload))
     .data;
 
-// A code agent's tools are read from its code a few minutes after it connects; until then the
-// fit refuses with this code, so it's asked again for up to 10 minutes.
+// Poll a preparation attempt until the backend completes or times it out. Retain the
+// bounded wait for older servers that only report tools as unavailable.
 const FIT_READ_POLL_MS = 10000;
 const FIT_READ_POLLS = 60;
 export const fitStillReading = (error, errorCount) =>
-  error?.error === "agent_tools_unavailable" && errorCount < FIT_READ_POLLS;
+  error?.error === "agent_reading_pending" ||
+  (error?.error === "agent_tools_unavailable" && errorCount < FIT_READ_POLLS);
 
 export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
-  return useQuery({
+  const retryRequest = useRef(null);
+  const choice = `${suiteId}:${agentVersionId}`;
+  const query = useQuery({
     queryKey: ["harness-release-fit", suiteId, agentVersionId, pairing || null],
-    queryFn: () =>
-      fitHarnessRelease({
+    queryFn: () => {
+      const retryReading = retryRequest.current === choice;
+      if (retryReading) retryRequest.current = null;
+      return fitHarnessRelease({
         suite_id: suiteId,
         agent_version_id: agentVersionId,
         ...(pairing ? { pairing } : {}),
-      }),
+        ...(retryReading ? { retry_reading: true } : {}),
+      });
+    },
     enabled: Boolean(suiteId && agentVersionId),
     // A changed pairing keeps the table in place while it is counted again; another suite or
     // version starts over.
@@ -146,6 +154,13 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
         : false,
     meta: { errorHandled: true },
   });
+  return {
+    ...query,
+    retryReading: () => {
+      retryRequest.current = choice;
+      return query.refetch();
+    },
+  };
 }
 
 // Review the design: what an adaptation takes from the ready world, the pairing, the cases it
