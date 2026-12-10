@@ -1454,13 +1454,20 @@ def test_an_organization_bound_sign_in_reads_a_deleted_seat_as_no_seat(
 def test_a_deleted_seat_is_not_counted_when_another_workspace_is_requested(
     organization, user, team
 ):
-    """A member whose only seat is in a deleted workspace and who asks for a
-    live workspace they have no seat in is treated as a member with no seat:
-    the allowlisted reads answer and data routes answer no_workspace_access."""
+    """A member whose only seat is in a deleted workspace is a member with no
+    seat: asking for a live workspace they have no seat in is refused, and
+    without a selection the allowlisted reads answer and data routes answer
+    no_workspace_access."""
     member, seated_in = _seat_in_a_workspace_to_delete(organization, user)
     seated_in.delete()
-    client = _signed_in_client(member, organization, team)
 
+    selecting = _signed_in_client(member, organization, team)
+    for path in ("/accounts/workspace/list/", "/tracer/project/"):
+        asked = _get(selecting, path)
+        assert asked.status_code == status.HTTP_403_FORBIDDEN, asked.content
+        assert "Access denied to this workspace" in asked.content.decode()
+
+    client = _signed_in_client(member, organization)
     listed = _get(client, "/accounts/workspace/list/")
     refused = _get(client, "/tracer/project/")
 
@@ -1549,16 +1556,21 @@ def test_an_organization_bound_request_for_a_deleted_workspace_is_refused(
 def test_a_request_for_a_deleted_workspace_reads_in_the_live_seat(
     organization, user, team
 ):
-    """A sign-in seated in a deleted workspace and in a live one that asks
-    for the deleted one by X-Workspace-Id reads in the live one."""
+    """A sign-in seated in a deleted workspace and in a live one: asking for
+    the deleted one by X-Workspace-Id is refused as an unavailable selection,
+    and without a selection it reads in the live one."""
     member, seated_in = _seats_in_a_deleted_and_a_live_workspace(
         organization, user, team
     )
 
     try:
-        request = _authenticate(
-            member, organization, path="/tracer/project/", workspace=seated_in
-        )
+        with pytest.raises(PermissionDenied) as refused:
+            _authenticate(
+                member, organization, path="/tracer/project/", workspace=seated_in
+            )
+        assert refused.value.get_codes() == "tenant_selection_unavailable"
+
+        request = _authenticate(member, organization, path="/tracer/project/")
 
         assert request.workspace == team
         assert getattr(request, NO_WORKSPACE_ACCESS, False) is False

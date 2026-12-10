@@ -471,13 +471,22 @@ class TestWorkspaceMembershipRemoval:
         ):
             cache.delete(f"access_token_{token.id}")
 
-        # Ask the removed workspace by id. The member has no seat left in the
-        # organization, so authentication resolves no workspace (only an
-        # organization Admin or Owner gets the default one bootstrapped).
+        # Asking for the removed workspace by id is refused: the member can no
+        # longer open it.
         resp = api_client.get(
             "/accounts/user-info/",
             **_auth_header(access),
             HTTP_X_WORKSPACE_ID=str(workspace.id),
+            HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
+        )
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.content
+
+        # Without a selection, the member has no seat left in the organization,
+        # so authentication resolves no workspace (only an organization Admin
+        # or Owner gets the default one bootstrapped).
+        resp = api_client.get(
+            "/accounts/user-info/",
+            **_auth_header(access),
             HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
         )
 
