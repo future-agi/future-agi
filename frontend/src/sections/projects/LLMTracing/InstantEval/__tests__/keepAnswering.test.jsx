@@ -199,6 +199,30 @@ describe("Keep answering", () => {
     );
   });
 
+  it.each([
+    [
+      true,
+      " Every answer is billed as one eval run; TypeSafe bills its tokens to your own key.",
+    ],
+    [false, " TypeSafe bills its tokens to your own key."],
+  ])(
+    "says what resuming a paused session task answers and costs before Resume is clicked (billed: %s)",
+    async (billed, billing) => {
+      serve({
+        tasks: [{ ...LIVE_ROW, row_type: "sessions", status: "paused" }],
+      });
+      await start({ unit: "sessions", billed });
+      // Resumed, it answers what had activity while it was paused too: the
+      // notice says so, and what answers cost, before anything is resumed.
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "A matching task is saved but paused. Resume it to keep answering. Besides new sessions, it answers the sessions that had activity while it was stopped and any it hadn't answered yet." +
+          billing,
+      );
+      expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+      expect(http.post).not.toHaveBeenCalled();
+    },
+  );
+
   it("resumes a stopped matching task where asked to, and creates none", async () => {
     serve({ tasks: [{ ...LIVE_ROW, status: "paused" }] });
     const onSaved = vi.fn();

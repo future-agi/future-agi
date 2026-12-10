@@ -46,11 +46,16 @@ export default function KeepAnswering({
       ? `these ${run.items.length} questions`
       : "this question";
   // Besides new rows, a stopped task resumed answers what came while it was
-  // stopped: its confirm says so, before the line on what answers cost.
+  // stopped: wherever it can be resumed (its confirm, the paused notice) the
+  // page says so, before the line on what answers cost.
   const backlog =
     unit === "sessions"
       ? "sessions that had activity while it was stopped"
       : `${noun.plural} that arrived while it was stopped`;
+  const backlogLine = `Besides new ${noun.plural}, it answers the ${backlog} and any it hadn't answered yet.`;
+  const billingLine = `${
+    billed ? " Every answer is billed as one eval run;" : ""
+  } TypeSafe bills its tokens to your own key.`;
   // Where a stopped task is resumed (the hub), the matching task is looked up
   // before the confirm, so the confirm says what Start does: resume that task,
   // and what it will answer, or save a new one. Start looks again and does
@@ -213,7 +218,9 @@ export default function KeepAnswering({
           </Stack>
         }
       >
-        A matching task is saved but paused. Resume it to keep answering.
+        A matching task is saved but paused. Resume it to keep answering.{" "}
+        {backlogLine}
+        {billingLine}
       </Alert>
     );
   if (state.step === "done")
@@ -248,14 +255,13 @@ export default function KeepAnswering({
         }
       >
         {state.resume
-          ? `Resume the stopped task that matches this view? Besides new ${noun.plural}, it answers the ${backlog} and any it hadn't answered yet.`
+          ? `Resume the stopped task that matches this view? ${backlogLine}`
           : `Jev will answer ${subject} ${
               unit === "sessions"
                 ? "for each session that matches this view's filters the next time it has activity, including sessions that started earlier. Each session is answered once; later turns don't change its answer."
                 : `for every new ${noun.noun} that matches this view's filters.`
             }`}
-        {billed ? " Every answer is billed as one eval run;" : ""} TypeSafe
-        bills its tokens to your own key.
+        {billingLine}
       </Alert>
     );
   return (
