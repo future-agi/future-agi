@@ -162,7 +162,10 @@ class ShardRetryTest(unittest.TestCase):
                 at = first.index("-n") if "-n" in first else len(first)
                 self.assertEqual(first[at : at + 2], expected)
                 if expected:
-                    self.assertEqual(first[at + 2], "--max-worker-restart=0")
+                    self.assertEqual(
+                        first[at + 2 : at + 5],
+                        ["--max-worker-restart=0", "--dist", "worksteal"],
+                    )
                     self.assertIn("Pytest workers: 4\n", summary)
                 self.assertEqual(retry[retry.index("-n") + 1], "0")
                 self.assertEqual(retry.count("-n"), 1)
