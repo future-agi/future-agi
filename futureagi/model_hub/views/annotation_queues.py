@@ -2665,12 +2665,12 @@ def _is_queue_manager(queue, user):
     return AnnotatorRole.MANAGER.value in annotation_queue_effective_roles(queue, user)
 
 
-def _can_remove_other_queue_members(queue, request):
+def _can_configure_queue(queue, request):
     """Org/workspace admins, or queue managers who can write to the workspace.
 
-    Editing the annotator list needs workspace write access too. Default
-    queues give every active requester a manager row, so the role alone would
-    let a workspace viewer remove other members.
+    Changing a queue's settings, labels or other members needs workspace write
+    access too. Default queues give every active requester a manager row, so
+    the role alone would let a workspace viewer change them.
     """
     user = request.user
     workspace = getattr(request, "workspace", None)
@@ -3334,7 +3334,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def update(self, request, *args, **kwargs):
         """Only managers of the queue may update queue settings."""
         instance = self.get_object()
-        if not _is_queue_manager(instance, request.user):
+        if not _can_configure_queue(instance, request):
             return self._gm.forbidden_response(
                 "Only queue managers can update queue settings."
             )
@@ -3408,11 +3408,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     @action(detail=True, methods=["post"], url_path="restore")
     def restore(self, request, pk=None):
         try:
-            queue = AnnotationQueue.all_objects.get(
-                pk=pk,
-                deleted=True,
-                organization=request.organization,
-            )
+            queue = self._scope_all_objects_to_request(
+                AnnotationQueue.all_objects.filter(deleted=True)
+            ).get(pk=pk)
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found or not archived.")
 
@@ -3937,13 +3935,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
             except Dataset.DoesNotExist:
                 return self._gm.not_found("Dataset not found.")
-        else:
-            dataset = Dataset.objects.create(
-                name=dataset_name,
-                organization=request.organization,
-                workspace=queue.workspace,
-                user=request.user,
-            )
 
         # Tracer sources resolve CH-native via CollectorSourceCache below — no PG
         # select_related on trace / observation_span / trace_session (a join to the
@@ -4007,6 +3998,14 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 
         if not column_mapping:
             return self._gm.bad_request("Select at least one export column.")
+
+        if not dataset_id:
+            dataset = Dataset.objects.create(
+                name=dataset_name,
+                organization=request.organization,
+                workspace=queue.workspace,
+                user=request.user,
+            )
 
         existing_columns = {
             col.name.lower(): col
@@ -4333,6 +4332,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         Queue items are created lazily when someone actually annotates.
         """
         queue = self.get_object()
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
         data = request.validated_data
         label_id = data.get("label_id")
         required = _is_truthy(data.get("required", False))
@@ -4403,6 +4404,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     def remove_label(self, request, pk=None):
         """Remove a label from an annotation queue."""
         queue = self.get_object()
+        if not _can_configure_queue(queue, request):
+            return self._gm.forbidden_response("Only queue managers can change labels.")
         label_id = request.validated_data.get("label_id")
 
         deleted_count = AnnotationQueueLabel.objects.filter(
@@ -4461,7 +4464,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if member is None:
             return self._gm.not_found("Member not found in this queue.")
 
-        if member.user_id != request.user.id and not _can_remove_other_queue_members(
+        if member.user_id != request.user.id and not _can_configure_queue(
             queue, request
         ):
             return self._gm.forbidden_response(
