@@ -204,9 +204,7 @@ _FILTER_BUILDERS = [
         pytest.param("{{ (items | join('--')) | length }}", id="join-separators"),
         pytest.param("{{ (word | center(9)) | length }}", id="center"),
         pytest.param("{{ (word | indent(9)) | length }}", id="indent"),
-        pytest.param(
-            "{{ (word | indent('xxxxxxxxxx')) | length }}", id="indent-text"
-        ),
+        pytest.param("{{ (word | indent('xxxxxxxxxx')) | length }}", id="indent-text"),
         pytest.param("{{ (word | wordwrap(9)) | length }}", id="wordwrap-width"),
         pytest.param(
             "{{ (word | wordwrap(2, wrapstring='xxxxxxxx')) | length }}",
@@ -216,9 +214,7 @@ _FILTER_BUILDERS = [
         pytest.param("{{ (word | truncate(3, end='xxxxxxxxx')) | length }}", id="end"),
     ],
 )
-def test_filter_result_must_fit(
-    template: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_filter_result_must_fit(template: str, monkeypatch: pytest.MonkeyPatch) -> None:
     def build(*_args: object, **_kwargs: object) -> str:
         pytest.fail("An over-limit result must be rejected before it is built.")
 

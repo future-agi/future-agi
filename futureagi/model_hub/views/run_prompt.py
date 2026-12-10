@@ -687,7 +687,9 @@ def _measured_size(value: Any) -> int:
         if isinstance(item, str):
             total += len(item) if top else max(1, len(item))
         elif isinstance(item, int):
-            total += item.bit_length() * 3 // 10 + 1
+            bits = item.bit_length()
+            # Exact text length for ordinary numbers; an upper bound for long ones.
+            total += len(str(item)) if bits <= 64 else bits * 30103 // 100000 + 2
         elif isinstance(item, (list, tuple, set, frozenset)):
             if item:
                 stack.extend((child, False) for child in item)
@@ -841,7 +843,7 @@ class _PromptSandbox(SandboxedEnvironment):
         self.filters["join"] = _bounded_join
         # Compiled templates join every captured body (set blocks, filter
         # blocks, macro and caller bodies) with environment.concat.
-        self.concat = self._bounded_concat
+        self.concat = self._bounded_concat  # type: ignore[method-assign]
 
     def _bounded_concat(self, parts: Iterable[str]) -> str:
         collected: list[str] = []
