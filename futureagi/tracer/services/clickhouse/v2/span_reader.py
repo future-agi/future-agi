@@ -1668,7 +1668,6 @@ class CHSpanReader:
         askers, aliases = self.resolve_ids("trace_session_id_remap", session_ids)
         if not askers or limit <= 0:
             return []
-        root = "(parent_span_id IS NULL OR parent_span_id = '')"
         # A span's trace and parent are the same in every version, so the
         # roots are found first and then reduced to their latest versions.
         sql = (
@@ -1680,9 +1679,11 @@ class CHSpanReader:
             " argMax(start_time, _version) AS root_start,"
             " argMax(is_deleted, _version) AS root_deleted"
             " FROM spans"
-            f" WHERE project_id = %(pid)s AND {root}"
+            " WHERE project_id = %(pid)s"
+            " AND (parent_span_id IS NULL OR parent_span_id = '')"
             " AND trace_id IN (SELECT trace_id FROM spans"
-            f" WHERE project_id = %(pid)s AND trace_session_id IN %(raw)s AND {root})"
+            " WHERE project_id = %(pid)s AND trace_session_id IN %(raw)s"
+            " AND (parent_span_id IS NULL OR parent_span_id = ''))"
             " GROUP BY trace_id, id"
             ") WHERE root_deleted = 0 AND root_session IN %(raw)s"
             " ORDER BY trace_id, root_start, id"

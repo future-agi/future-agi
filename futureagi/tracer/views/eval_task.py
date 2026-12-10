@@ -1510,7 +1510,7 @@ def _continuous_scope_key(filters, row_type):
             bounded_trace_root=True,
             include_legacy_date_range=False,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - saved filters of any shape that cannot be read match nothing
         # Unreadable saved filters match nothing; a new task is saved instead.
         return None
     return tuple(
@@ -1530,7 +1530,8 @@ def _locked_matching_live_task(validated_data, *, can_see_project):
 
     A match has the same row type, evaluators and sampling, and its saved
     filters select the same rows. A paused match is still returned, with its
-    status, so the caller can say so instead of saving a second task.
+    status, so the caller can say so instead of saving a second task; a
+    running or pending match is preferred to it, whichever is older.
     """
 
     if validated_data.get("run_type") != RunType.CONTINUOUS:
@@ -1574,7 +1575,19 @@ def _locked_matching_live_task(validated_data, *, can_see_project):
             ),
         )
         .filter(eval_total=len(eval_ids), eval_wanted=len(eval_ids))
-        .order_by("created_at", "id")
+        # A task already answering (running or pending) comes before a paused
+        # one, so a paused match is handed back only when none is answering.
+        .annotate(
+            reuse_rank=models.Case(
+                models.When(
+                    status__in=[EvalTaskStatus.RUNNING, EvalTaskStatus.PENDING],
+                    then=Value(0),
+                ),
+                default=Value(1),
+                output_field=models.IntegerField(),
+            )
+        )
+        .order_by("reuse_rank", "created_at", "id")
         .values_list("id", "status", "filters")
     )
     offset = 0

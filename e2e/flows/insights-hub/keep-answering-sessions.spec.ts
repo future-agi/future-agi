@@ -6,9 +6,10 @@ import { E2E } from '../../lib/env';
 import { POLL } from '../../lib/state-probe';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// The E2E frontend is built with VITE_INSIGHTS_HUB=on (e2e-ci.yml, docker-bake.hcl),
-// and the licensed customer's org may use Instant eval, so the hub's Ask tab mounts
-// the Ask page itself. A session question keeps answering only there.
+// The E2E frontend runs with VITE_INSIGHTS_HUB=on (e2e-ci.yml job env, written into
+// config.js at container start), and the licensed customer's org may use Instant
+// eval, so the hub's Ask tab mounts the Ask page itself. A session question keeps
+// answering only there.
 
 // README's browser first-paint ceiling, not the default 10-second expect budget.
 const UI_READY = 60_000;
@@ -222,8 +223,10 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
     await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/ask\\?`));
     await page.getByRole('button', { name: KEEP_ANSWERING, exact: true }).click();
-    await confirm().getByRole('button', { name: 'Start', exact: true }).click();
+    // The saved task is already answering, so the page says so at once: there
+    // is nothing to save and so no confirm to accept (KeepAnswering.jsx start).
     await ui(page.getByText(ALREADY_SAVED, { exact: true })).toBeVisible();
+    await expect(confirm()).toHaveCount(0);
     expect(creates).toHaveLength(1);
     const tasks = await liveSessionTasks(projectId);
     expect(tasks).toHaveLength(1);

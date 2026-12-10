@@ -60,6 +60,7 @@ import {
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
+import { problemAnswer as namedProblemAnswer } from "./viz/askAnswers";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { runScopeWords, runTime } from "./askFormat";
@@ -114,9 +115,10 @@ const LIVE_STATES = new Set(["running", "preparing", "loading"]);
 const PAUSED_STATES = new Set(["paused", "pausing"]);
 // Jev reading the run's rows; "loading" is the page, not the run.
 const ANSWERING_STATES = new Set(["running", "preparing", "pausing"]);
-// A live task that is answering new rows, or about to.
+// A live task that is answering new rows, or about to. This reads the status
+// only; useInstantEval's isLiveTask also checks the run type and name.
 const LIVE_TASK_STATES = new Set(["running", "pending"]);
-const isLiveTask = (task) => LIVE_TASK_STATES.has(task?.status ?? "");
+const hasLiveStatus = (task) => LIVE_TASK_STATES.has(task?.status ?? "");
 // Runs whose finish the hub has said, so a run started here says it once,
 // even when it is already done by the time its page first reads it.
 const finishAnnounced = new Set();
@@ -152,9 +154,10 @@ const DELETABLE_STATES = new Set([
 ]);
 
 /**
- * The answer Explain in Reports asks about: the one in focus, else "No" for
- * a Yes/No question, else the most common category. `{answer, count}`, or
- * null before anything is answered.
+ * The answer Explain in Reports asks about: the one in focus, else the one
+ * the question names as the answer you want less of (the one the charts
+ * mark), else "No" for a Yes/No question, else the most common category.
+ * `{answer, count}`, or null before anything is answered.
  */
 function problemAnswer(question, split, focusAnswer) {
   const labels = split?.labels || [];
@@ -163,6 +166,8 @@ function problemAnswer(question, split, focusAnswer) {
   if (focusAnswer && !String(focusAnswer).startsWith("__"))
     return { answer: focusAnswer, count: countOf(focusAnswer) };
   if (!question) return null;
+  const named = namedProblemAnswer(question);
+  if (named) return { answer: named, count: countOf(named) };
   if (question.answerType !== ANSWER_TYPES.CATEGORY)
     return { answer: "No", count: countOf("No") };
   const top = [...labels].sort((a, b) => b.count - a.count)[0];
@@ -1408,12 +1413,12 @@ export default function AskRunView({
         unit,
         userId: user?.id,
         bound: liveFiltersBound,
-        accept: isLiveTask,
+        accept: hasLiveStatus,
       })) ?? null,
     staleTime: 60_000,
     retry: false,
   });
-  const answeredLive = inHub && isLiveTask(liveTask.data);
+  const answeredLive = inHub && hasLiveStatus(liveTask.data);
 
   // Inside the hub, a run seen answering, or started here, says so once when
   // it finishes. A run opened already finished, or one that answered

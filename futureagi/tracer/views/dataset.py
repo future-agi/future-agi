@@ -93,10 +93,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return None
         return export_scope(organization, workspace, request.user)
 
-    @swagger_auto_schema(
-        request_body=AddToNewDatasetObserveSerializer,
-        responses={503: DatasetLimitCheckFailedErrorSerializer},
-    )
+    @swagger_auto_schema(responses={503: DatasetLimitCheckFailedErrorSerializer})
     @action(detail=False, methods=["post"])
     def add_to_new_dataset(self, request, *args, **kwargs):
         try:

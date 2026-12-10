@@ -360,6 +360,45 @@ describe("Explain in Reports", () => {
     expect(seed.label).toBe("No · Was the issue resolved? · 300 of 380");
   });
 
+  // The answer the charts mark as the one you want less of, not "No".
+  it.each([
+    ["names", { problemAnswer: "Yes" }],
+    [
+      "is an example asked as offered, which names",
+      { question: "Is the customer frustrated or upset?" },
+    ],
+  ])(
+    "asks about the answer a question that %s as the one to have less of",
+    async (_why, extra) => {
+      const question = { ...QUESTION, ...extra };
+      http.get.mockImplementation((url, { params }) =>
+        Promise.resolve(
+          params.compact
+            ? response([row(1, "Yes"), row(2, "Yes")], 2)
+            : response([], 0),
+        ),
+      );
+      renderRun(runOf({ questions: [question] }));
+      openMenu();
+      expect(
+        screen.queryByRole("menuitem", { name: "Explain “No” in Reports" }),
+      ).toBeNull();
+      await act(async () => fireEvent.click(item("Explain “Yes” in Reports")));
+      await waitFor(() =>
+        expect(handoff().path).toBe("/dashboard/observe/project-1/insights"),
+      );
+      const [, { params }] = compactCalls()[0];
+      expect(params).toMatchObject({
+        eval_task_id: "task-1",
+        config_id: CONFIG,
+        answer: "Yes",
+      });
+      expect(handoff().seed.question).toBe(
+        `Why did these sessions get “Yes” for “${question.question}”?`,
+      );
+    },
+  );
+
   it("asks about the most common category of a category question", async () => {
     const question = {
       ...QUESTION,

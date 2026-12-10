@@ -7,6 +7,7 @@ Tests for /tracer/eval-task/ endpoints.
 import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier, Lock
 
 import pytest
@@ -1587,6 +1588,49 @@ def test_live_session_start_hands_back_a_paused_task_with_its_status(
     paused.refresh_from_db()
     assert paused.status == EvalTaskStatus.PAUSED
     assert _live_session_tasks(project).count() == 1
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("live_status", ["running", "pending"])
+def test_live_session_start_prefers_an_answering_task_to_an_older_paused_one(
+    auth_client, project, custom_eval_config, live_status
+):
+    """An older paused task and a newer one still answering, over the same
+    view: a start gets the one answering back, and the paused one is left as
+    it is."""
+    paused = EvalTask.objects.create(
+        project=project,
+        name="Weekly help check",
+        filters={"project_id": str(project.id)},
+        sampling_rate=100,
+        run_type="continuous",
+        row_type="sessions",
+        status=EvalTaskStatus.PAUSED,
+    )
+    paused.evals.add(custom_eval_config)
+    live = EvalTask.objects.create(
+        project=project,
+        name="Instant eval (live) · Did the user get help?",
+        filters={"project_id": str(project.id)},
+        sampling_rate=100,
+        run_type="continuous",
+        row_type="sessions",
+        status=live_status,
+    )
+    live.evals.add(custom_eval_config)
+    # The paused task is the older one, whatever order their ids fall in.
+    EvalTask.objects.filter(id=paused.id).update(
+        created_at=live.created_at - timedelta(hours=1)
+    )
+
+    response = _session_reuse_post(auth_client, project, custom_eval_config)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert get_result(response) == {"id": str(live.id), "matched_status": live_status}
+    paused.refresh_from_db()
+    assert paused.status == EvalTaskStatus.PAUSED
+    assert _live_session_tasks(project).count() == 2
 
 
 @pytest.mark.integration

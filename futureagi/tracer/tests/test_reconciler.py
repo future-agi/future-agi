@@ -1182,9 +1182,7 @@ class TestLifecycleFlows:
         # One emitted usage event per answer, each for its own charge.
         first_usage = session_usage()
         assert len(first_usage) == 2
-        assert {event.org_id for event in first_usage} == {
-            str(project.organization_id)
-        }
+        assert {event.org_id for event in first_usage} == {str(project.organization_id)}
         assert len({event.properties["log_id"] for event in first_usage}) == 2
         answers = _live(task, status=EvalEntryStatus.COMPLETED, error=False)
         assert answers.count() == 2

@@ -138,6 +138,7 @@ function serve(tables, answered = 42) {
 }
 
 const listCalls = () => http.get.mock.calls.filter(([url]) => isList(url));
+const logCalls = () => http.get.mock.calls.filter(([url]) => isLogs(url));
 const STOP = `Stop answering: ${QUESTION}`;
 const PAUSE_PATH = "/tracer/eval-task/pause_eval_task/";
 
@@ -292,12 +293,16 @@ describe("the rail's Always on group", () => {
       // Answers land: a minute on, the card counts them.
       answered = 57;
       await wait(60_000);
-      await wait(0);
+      // Read again within the minute. React Query hands the result to React
+      // with setTimeout(0), and on the fake clock a 0 ms timer set during an
+      // advance falls due 1 ms later: the next ms renders it.
+      expect(logCalls()).toHaveLength(2);
+      await wait(1);
       expect(within(group).getByText("Live · 57 answered")).toBeInTheDocument();
       // Stopped from its task page: a minute on, the card is gone.
       status = "paused";
       await wait(60_000);
-      await wait(0);
+      await wait(1);
       expect(screen.queryByRole("region", { name: "Always on" })).toBeNull();
     } finally {
       vi.useRealTimers();
