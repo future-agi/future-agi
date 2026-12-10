@@ -13,7 +13,7 @@ from typing import Any, get_args
 
 import structlog
 from django.db.models import QuerySet
-from django.http import Http404
+from django.http import Http404, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_yasg import openapi
@@ -24,10 +24,6 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.stream_access import (
-    IncrementalStreamingHttpResponse,
-    stream_while_member,
-)
 from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
 from simulate.models import CallExecution, TestExecution
 from simulate.models.harness_versioning import TaskSplit
@@ -1896,13 +1892,8 @@ class RunExportV3View(APIView):
         queryset = apply_run_call_query(
             run_calls_queryset(execution), request.validated_data
         )
-        response = IncrementalStreamingHttpResponse(
-            # The export stops once the requester leaves the organization.
-            stream_while_member(
-                _csv_rows_from_queryset(execution, queryset),
-                request,
-                execution.run_test.organization_id,
-            ),
+        response = StreamingHttpResponse(
+            _csv_rows_from_queryset(execution, queryset),
             content_type="text/csv; charset=utf-8",
             status=status.HTTP_200_OK,
         )

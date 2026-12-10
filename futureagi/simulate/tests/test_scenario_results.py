@@ -1049,30 +1049,6 @@ def test_export_reads_each_trial_s_scenario_over_the_whole_run(
 
 
 @pytest.mark.django_db
-def test_an_open_export_stops_once_the_member_is_removed(
-    auth_client, user, graded, settings
-):
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.tests._asgi_stream import asgi_bodies
-
-    settings.STREAM_ACCESS_RECHECK_SECONDS = 0
-    _, (run_a, _) = graded
-    response = auth_client.post(EXPORT.format(run_a.id), {}, format="json")
-    assert response.status_code == 200, response.content[:500]
-
-    def remove_member():
-        OrganizationMembership.no_workspace_objects.filter(user=user).update(
-            is_active=False
-        )
-
-    # Sent through Django's ASGI handler, as production serves it. The run's
-    # call rows never go out after the header.
-    bodies = asgi_bodies(response, remove_member)
-    assert len(bodies) == 1
-    assert bodies[0].decode().startswith("call_id,")
-
-
-@pytest.mark.django_db
 def test_compare_and_the_run_page_read_the_same_cause(auth_client, graded):
     environment, (run_a, run_b) = graded
     compared = _compare(auth_client, environment, [run_a, run_b])
