@@ -280,10 +280,9 @@ class DjangoAPIExecutor:
 
         request_kwargs: dict[str, Any] = {
             "HTTP_X_ORGANIZATION_ID": str(context.organization.id),
-            "HTTP_X_WORKSPACE_ID": (
-                str(context.workspace.id) if context.workspace is not None else ""
-            ),
         }
+        if context.workspace is not None:
+            request_kwargs["HTTP_X_WORKSPACE_ID"] = str(context.workspace.id)
         for name, header in parameter_map.get("headers", {}).items():
             if arguments.get(name) is not None:
                 request_kwargs["HTTP_" + header.upper().replace("-", "_")] = str(
@@ -446,14 +445,7 @@ class DjangoAPIExecutor:
 
     @staticmethod
     def _require_authenticated_tenant(request, context: MCPRequestContext) -> None:
-        """Refuse to execute anywhere other than the authenticated tenant.
-
-        ``APIKeyAuthentication._set_workspace_context`` is written for browser
-        sessions: when the requested organization or workspace is unavailable
-        it quietly falls back to whatever the user can still reach. For an MCP
-        credential that fallback would run the tool in a different tenant than
-        the one the caller was granted, so treat any drift as a denial.
-        """
+        """Require the resolved context to match the one granted to this tool."""
         organization = getattr(request, "organization", None)
         if organization is None or organization.id != context.organization.id:
             raise PermissionDenied("Access denied to this organization")
