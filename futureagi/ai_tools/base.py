@@ -59,6 +59,9 @@ class ToolContext:
     background_execution_scope: BackgroundExecutionScope | None = field(
         default=None, kw_only=True
     )
+    # Set when the session's credential is bound to one organization. A plain
+    # id copied from the transport, never the credential itself.
+    scoped_organization_id: UUID | None = field(default=None, kw_only=True)
 
     def require_foreground_execution(self) -> None:
         # An assignment (even without its captured credential) is not an
