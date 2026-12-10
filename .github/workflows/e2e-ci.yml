@@ -546,14 +546,15 @@ jobs:
         # (futureagi/.ci/e2e-db-control.sh). Each stack has its own dump;
         # Error Feed restores Distributed's (e2e_db.py CONSUMERS).
         #
-        # Only a dump saved by a dev push of this workflow whose saving leg
-        # (the stack's shard 3, which checks the dump before it saves it)
-        # succeeded is fetched, even while the rest of that run goes on:
-        # on a dev push for every stack, on any other run only for
-        # the stacks the switch names. No dump, or any failure here, means
-        # every leg migrates from zero; it never fails the plan. The scripts
-        # come out of Git at the policy commit, as the migration check's do:
-        # nothing of a pull request's own runs with this job's token.
+        # Only a dump saved by a dev push or a fork-free dev merge group of
+        # this workflow whose saving leg (the stack's shard 3, which checks
+        # the dump before it saves it) succeeded is fetched, even while the
+        # rest of that run goes on: on a dev push or dev merge group for every
+        # stack, on any other run only for the stacks the switch names. No
+        # dump, or any failure here, means every leg migrates from zero; it
+        # never fails the plan. The scripts come out of Git at the policy
+        # commit, as the migration check's do: nothing of a pull request's own
+        # runs with this job's token.
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -562,6 +563,7 @@ jobs:
           TOTALS: ${{ steps.shards.outputs.totals }}
           E2E_DB_REUSE: ${{ vars.E2E_DB_REUSE }}
           DEV_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          DEV_MERGE_GROUP: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
           BASE_REF: ${{ github.event.merge_group.base_ref }}
           # "on" lets a stack with no exact dump restore an ancestor's.
@@ -615,7 +617,7 @@ jobs:
           fi
           for stack in $(jq -r '.[]' <<< "$STACKS"); do
             key=$(jq -r --arg stack "$stack" '.[$stack].key' <<< "$db")
-            [[ $DEV_PUSH == true || $named == *" $stack "* ]] || continue
+            [[ $DEV_PUSH == true || ${DEV_MERGE_GROUP:-false} == true || $named == *" $stack "* ]] || continue
             dump=
             if python3 -I "$tools/fetch_migrated_db.py" "$records/$stack" --workflow .github/workflows/e2e-ci.yml --name "$key" &&
               python3 -I "$tools/e2e_db.py" verify "$records/$stack" "$key"; then
@@ -1649,17 +1651,19 @@ jobs:
           if-no-files-found: error
 
       # The scratch control (futureagi/.ci/e2e-db-control.sh), on shard 3 of
-      # each stack, after its suite: on a dev push it saves or checks the
-      # dump; in any other run that restores the stack it checks the dump
-      # the legs restored. Not shard 1, which always gets the longest spec
-      # file, and not the last, which runs the once-per-stack steps. It runs
-      # when the suite failed too, and when this leg's own restore fell back:
-      # a wrong dump is one reason a suite fails. The step's environment
-      # holds no secret; the migrate runs with the stack's committed settings
-      # (e2e/stack/e2e.env, or standalone-e2e.env on Standalone).
+      # each stack, after its suite: on a dev push, or a fork-free dev merge
+      # group with no saved dump yet (proved by queue-forks from the landed dev
+      # tip), it saves or checks the dump; in any other run that restores the
+      # stack it checks the dump the legs restored. Not shard 1, which always
+      # gets the longest spec file, and not the last, which runs the
+      # once-per-stack steps. It runs when the suite failed too, and when this
+      # leg's own restore fell back: a wrong dump is one reason a suite fails.
+      # The step's environment holds no secret; the migrate runs with the
+      # stack's committed settings (e2e/stack/e2e.env, or standalone-e2e.env on
+      # Standalone).
       - name: Compare the saved database dump with a fresh migrate, and save one
         id: db-control
-        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.shard == 3 && (github.event_name == 'push' && github.ref == 'refs/heads/dev' || fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true) }}
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.shard == 3 && (github.event_name == 'push' && github.ref == 'refs/heads/dev' || fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.queue-forks.outputs.forks == 'false' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found != true)) }}
         # Two migrates from zero when there is no saved dump yet, one when
         # there is. Measured on dev pushes (1 Dec): 758 to 1085 s to save (9
         # legs), 509 s to compare. The limit below ends the script before
@@ -1670,7 +1674,8 @@ jobs:
           # The key the record was saved under, when it is an ancestor's.
           DUMP_KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].dump }}
           FOUND: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
-          PRODUCE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          DEV_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+          PRODUCE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev') || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.queue-forks.outputs.forks == 'false' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found != true) }}
           RECORD: ${{ runner.temp }}/e2e-db-record/${{ matrix.stack }}
           OUT: ${{ runner.temp }}/e2e-db-out
         # Exit 3 (the saved dump differs from a fresh migrate) fails every
@@ -1681,10 +1686,10 @@ jobs:
         run: |
           status=0
           timeout 1700 bash futureagi/.ci/e2e-db-control.sh || status=$?
-          if [[ $status == 0 || $status == 3 || $PRODUCE == true || -n $DUMP_KEY ]]; then exit "$status"; fi
+          if [[ $status == 0 || $status == 3 || $DEV_PUSH == true || -n $DUMP_KEY ]]; then exit "$status"; fi
           echo "::warning title=E2E database dump::The check of the saved dump could not run (exit $status). This run's legs restored a dump that was not compared."
       - name: Save the database dump for later dev runs
-        if: ${{ !cancelled() && steps.db-control.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && matrix.shard == 3 }}
+        if: ${{ !cancelled() && steps.db-control.outcome == 'success' && matrix.shard == 3 && (github.event_name == 'push' && github.ref == 'refs/heads/dev' || (github.event_name == 'merge_group' && github.event.merge_group.base_ref == 'refs/heads/dev' && needs.queue-forks.outputs.forks == 'false' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found != true)) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # Named by its migrate inputs. Public: the E2E image holds no
@@ -2085,10 +2090,11 @@ jobs:
       # The saved database (futureagi/.ci/e2e_db.py), as on the ordinary legs:
       # restored here before the boot when this run restores the stack. The
       # run's e2e shard 2 still boots from zero and its shard 3 still checks
-      # the dump, so every cohort here restores. Not the native cohort, whose
-      # driver boots its own stack, nor the JavaScript executor's leg.
+      # the dump, so every cohort here restores (including native, whose driver
+      # boots on the same futureagi-e2e-standalone Postgres volume). Not the
+      # JavaScript executor's leg.
       - name: Download the saved database dump
-        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -2104,7 +2110,7 @@ jobs:
         # is left after that (exit 5): its boot would run on the database
         # that was refused. The e2e job's count of each leg's result reads
         # the ordinary legs alone, so no result is uploaded from here.
-        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
           # The key the record was saved under, when it is an ancestor's.
@@ -2515,10 +2521,11 @@ jobs:
       # The saved database (futureagi/.ci/e2e_db.py), as on the ordinary legs:
       # restored here before the boot when this run restores the stack. The
       # run's e2e shard 2 still boots from zero and its shard 3 still checks
-      # the dump, so every cohort here restores. Not the native cohort, whose
-      # driver boots its own stack, nor the JavaScript executor's leg.
+      # the dump, so every cohort here restores (including native, whose driver
+      # boots on the same futureagi-e2e-standalone Postgres volume). Not the
+      # JavaScript executor's leg.
       - name: Download the saved database dump
-        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].found == true }}
         # A missing copy makes the restore fall back; it never fails the leg.
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -2534,7 +2541,7 @@ jobs:
         # is left after that (exit 5): its boot would run on the database
         # that was refused. The e2e job's count of each leg's result reads
         # the ordinary legs alone, so no result is uploaded from here.
-        if: ${{ matrix.cohort != 'campaign-executor' && matrix.cohort != 'native' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
+        if: ${{ matrix.cohort != 'campaign-executor' && fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].restore == true }}
         env:
           KEY: ${{ fromJSON(needs.changes.outputs.db || '{}')[matrix.stack].key }}
           # The key the record was saved under, when it is an ancestor's.
@@ -3120,6 +3127,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: e2e
 
       - uses: actions/setup-node@v4
         with:
@@ -3131,23 +3139,30 @@ jobs:
         run: yarn install --frozen-lockfile
 
       - name: Download verified shard and once-per-stack receipts
-        # A hang fails here, not on the job timeout (arithmetic above).
+        # Overlaps the independent unsharded suite listing (CPU/disk, writes
+        # listed-suite.json) with concurrent receipt downloads and report merge
+        # (network + all-blob-reports/ + merged-report.json). Every exit code
+        # fails closed. A hang fails here, not on the job timeout (arithmetic above).
         timeout-minutes: 13
         env:
           GH_TOKEN: ${{ github.token }}
           SHARD_TOTAL: ${{ fromJSON(needs.changes.outputs.shard_totals)[matrix.stack] }}
-        run: node scripts/shard-report.mjs receipts
-
-      - name: Merge the shards into one report
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: merged-report.json
-          PLAYWRIGHT_HTML_OPEN: never
-        run: npx playwright merge-reports --reporter html,json all-blob-reports
-
-      - name: List the unsharded suite
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: listed-suite.json
-        run: npx playwright test --list --reporter json > /dev/null
+        run: |
+          PLAYWRIGHT_JSON_OUTPUT_NAME=listed-suite.json \
+            npx playwright test --list --reporter json > /dev/null &
+          list_pid=$!
+          rc_receipts=0
+          node scripts/shard-report.mjs receipts || rc_receipts=$?
+          rc_merge=0
+          if (( rc_receipts == 0 )); then
+            PLAYWRIGHT_JSON_OUTPUT_NAME=merged-report.json PLAYWRIGHT_HTML_OPEN=never \
+              npx playwright merge-reports --reporter html,json all-blob-reports || rc_merge=$?
+          fi
+          rc_list=0
+          wait "$list_pid" || rc_list=$?
+          (( rc_receipts == 0 )) || exit "$rc_receipts"
+          (( rc_merge == 0 )) || exit "$rc_merge"
+          (( rc_list == 0 )) || exit "$rc_list"
 
       - name: The shards ran every test exactly once
         # Only tests independently listed to pass but skipped at runtime are phased.
