@@ -2064,11 +2064,15 @@ def _connectors_in(name: str, text: str) -> set[str]:
 
 
 # Strong signals that the submitted agent expects Google Application Default
-# Credentials inside its own process.  Merely importing a Google SDK is not
-# enough: many agents support both API-key and Vertex modes.  These signatures
-# intentionally match an explicit ADC path/read or an explicit Vertex switch.
+# Credentials inside its own process.  Merely importing a Google SDK or mentioning
+# GOOGLE_APPLICATION_CREDENTIALS in a nullable read / provider catalog is not
+# enough: many agents support multiple providers or both API-key and Vertex modes.
+# These signatures intentionally match a strict code read, an explicit ADC
+# constructor/call, or an explicit Vertex switch.
 _VERTEX_ADC_SIGNATURES = (
-    re.compile(r"GOOGLE_APPLICATION_CREDENTIALS", re.IGNORECASE),
+    re.compile(r"""\benviron\s*\[\s*["']GOOGLE_APPLICATION_CREDENTIALS["']"""),
+    re.compile(r"\bprocess\.env\.GOOGLE_APPLICATION_CREDENTIALS\b"),
+    re.compile(r"""\bprocess\.env\[\s*["'`]GOOGLE_APPLICATION_CREDENTIALS["'`]\s*\]"""),
     re.compile(
         r"GOOGLE_GENAI_USE_VERTEXAI\s*[=:]\s*['\"]?(?:1|true|yes)", re.IGNORECASE
     ),
@@ -2077,6 +2081,13 @@ _VERTEX_ADC_SIGNATURES = (
     # Any constructor switched to Vertex: genai.Client(vertexai=True), LiveKit's
     # google.LLM(vertexai=True), langchain's ChatGoogleGenerativeAI(vertexai=True).
     re.compile(r"\bvertexai\s*=\s*True\b"),
+)
+
+# Config-file declarations (.env, YAML, Dockerfile, JSON key) — never matched on
+# Python/JS/TS source files where string literals may be optional provider catalogs.
+# Use [ \t] (not \s) so a bare name in a YAML/JSON list cannot match across a newline.
+_ADC_DECLARATION = re.compile(
+    r"""(?mi)^[ \t]*(?:export[ \t]+|ENV[ \t]+|-[ \t]+)?["']?GOOGLE_APPLICATION_CREDENTIALS["']?(?:[ \t]*[=:]|[ \t]+\S)"""
 )
 
 TARGET_GOOGLE_ADC_ALIAS = "GOOGLE_APPLICATION_CREDENTIALS_JSON"
@@ -2132,7 +2143,10 @@ def detect_source_credentials(
             scanned += 1
             found |= _connectors_in(name, text)
             code = _code_only(name, text)
-            if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES):
+            if any(signature.search(code) for signature in _VERTEX_ADC_SIGNATURES) or (
+                not name.endswith((".py", *_SCRIPT_SUFFIXES))
+                and _ADC_DECLARATION.search(code)
+            ):
                 required_files.add(TARGET_GOOGLE_ADC_ALIAS)
     except (tarfile.TarError, OSError, EOFError):
         return [], [], scanned

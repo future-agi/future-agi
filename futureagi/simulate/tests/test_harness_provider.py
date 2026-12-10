@@ -849,6 +849,77 @@ def test_daytona_launch_guard_rejects_missing_detected_vertex_file():
     assert "upload GOOGLE_APPLICATION_CREDENTIALS JSON" in str(exc_info.value)
 
 
+@pytest.mark.parametrize("off_value", ["false", "0", "no", " FALSE "])
+@pytest.mark.parametrize("channel", ["environment_values", "credential_values"])
+def test_launch_guard_waives_vertex_file_when_vertex_is_off(off_value, channel):
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    values = None
+    if channel == "environment_values":
+        payload["source"]["environment_values"] = {
+            "GOOGLE_GENAI_USE_VERTEXAI": off_value
+        }
+    else:
+        values = {"GOOGLE_GENAI_USE_VERTEXAI": off_value}
+
+    with patch(
+        "simulate.services.harness_provider._preflight_source_connectors",
+        return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+    ):
+        _validate_required_credential_files(SimpleNamespace(), payload, values=values)
+
+
+@pytest.mark.parametrize("on_value", ["true", "1", ""])
+def test_launch_guard_still_requires_vertex_file_when_vertex_is_on(on_value):
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+
+    with (
+        patch(
+            "simulate.services.harness_provider._preflight_source_connectors",
+            return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        _validate_required_credential_files(
+            SimpleNamespace(),
+            payload,
+            values={"GOOGLE_GENAI_USE_VERTEXAI": on_value},
+        )
+
+    assert exc_info.value.code == "credential_file_required"
+    assert exc_info.value.status_code == 422
+
+
+def test_preflight_ready_without_vertex_file_when_vertex_is_off():
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    payload["credential_values"] = {"GOOGLE_GENAI_USE_VERTEXAI": "false"}
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+
+    with patch(
+        "simulate.services.harness_provider._preflight_source_connectors",
+        return_value=([], ["GOOGLE_APPLICATION_CREDENTIALS_JSON"], 7),
+    ):
+        response = HostedHarnessProvider().preflight(request)
+
+    assert response.status_code == 200
+    assert response.data["ready_to_submit"] is True
+    assert response.data["credential_files"] == []
+    assert not any(
+        item.get("kind") == "file"
+        for item in response.data["credentials"]["requirements"]
+    )
+    file_check = next(
+        c for c in response.data["checks"] if c["id"] == "credential_files"
+    )
+    assert file_check["status"] == "skipped"
+
+
 def test_auto_source_submission_does_not_require_unrelated_voice_credentials():
     payload = _v1_payload()
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}

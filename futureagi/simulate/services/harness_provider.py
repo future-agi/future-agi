@@ -1460,15 +1460,45 @@ def scan_parts(
     )
 
 
+_VERTEX_OFF = frozenset({"0", "false", "no", "off"})
+
+
+def _required_files_for(
+    payload: Mapping[str, Any],
+    required_files: Iterable[str],
+    values: Mapping[str, Any] | None = None,
+) -> list[str]:
+    """The scan's credential files, less Google ADC when the user turned GOOGLE_GENAI_USE_VERTEXAI off."""
+    from simulate.services.hosted_harness_gateway import TARGET_GOOGLE_ADC_ALIAS
+
+    configured = {
+        **(payload.get("source", {}).get("environment_values") or {}),
+        **(payload.get("credential_values") or {} if values is None else values),
+    }
+    vertex = {
+        str(k).upper(): str(v).strip().lower() for k, v in configured.items()
+    }.get("GOOGLE_GENAI_USE_VERTEXAI")
+    return [
+        f
+        for f in required_files
+        if not (vertex in _VERTEX_OFF and f == TARGET_GOOGLE_ADC_ALIAS)
+    ]
+
+
 def _validate_required_credential_files(
-    organization, payload, workspace_id=None, available_names=()
+    organization,
+    payload,
+    workspace_id=None,
+    available_names=(),
+    *,
+    values: Mapping[str, Any] | None = None,
 ):
     """Refuse a launch whose source explicitly requires an absent credential file:
     one neither its refs nor ``available_names`` (a connected version's) hold."""
     from simulate.services.hosted_harness import HostedHarnessError
 
     analysis = _preflight_source_connectors(organization, payload, workspace_id)
-    required_files = scan_parts(analysis)[1]
+    required_files = _required_files_for(payload, scan_parts(analysis)[1], values)
     present = {
         str(alias).upper()
         for alias in (*(payload["agent"].get("secret_refs") or {}), *available_names)
@@ -1861,8 +1891,9 @@ def run_preflight_checks(
     detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
         analysis
     )
+    gated_files = _required_files_for(secret_payload, required_files)
     secret_readiness = _connector_credential_readiness(
-        secret_payload, detected, scanned, required_files, api_keys, optional_api_keys
+        secret_payload, detected, scanned, gated_files, api_keys, optional_api_keys
     )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
@@ -1871,7 +1902,7 @@ def run_preflight_checks(
         source_error,
         scanned,
         secret_readiness["missing"],
-        required_files,
+        gated_files,
         secret_probe,
         str(secret_payload["agent"].get("connector") or ""),
     )
@@ -3325,6 +3356,7 @@ class HostedHarnessProvider:
                 payload,
                 getattr(workspace, "id", None),
                 available_names=available_names,
+                values=secret_values,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -3735,7 +3767,11 @@ class HostedHarnessProvider:
             "checks": checks,
             "credentials": credentials["report"],
             "rejected": rejected,
-            "credential_files": sorted(str(name) for name in analysis[1]),
+            "credential_files": sorted(
+                str(item["environment_name"])
+                for item in (credentials["report"].get("requirements") or [])
+                if item.get("kind") == "file" and item.get("environment_name")
+            ),
             "parallelism_enabled": not denied_at_2
             and parallel_capacity.parallelism > 1,
             "effective_parallelism": admitted,
