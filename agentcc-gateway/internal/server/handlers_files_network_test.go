@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -149,6 +150,59 @@ func TestFileUploadHonoursNetworkRules(t *testing.T) {
 			}
 			if h.fileStore.Count() != 1 {
 				t.Error("allowed upload did not store the file")
+			}
+		})
+	}
+}
+
+// With key auth off and licence auth on, no caller owns stored files, so every
+// file route answers 401 and the stored file stays as it was.
+func TestFileRoutesRefuseEveryCallerOnALicenceOnlyGateway(t *testing.T) {
+	routes := []struct {
+		name   string
+		method string
+		path   string
+		call   func(h *Handlers) http.HandlerFunc
+	}{
+		{"upload", http.MethodPost, "/v1/files", func(h *Handlers) http.HandlerFunc { return h.UploadFile }},
+		{"list", http.MethodGet, "/v1/files", func(h *Handlers) http.HandlerFunc { return h.ListFiles }},
+		{"get", http.MethodGet, "/v1/files/f", func(h *Handlers) http.HandlerFunc { return h.GetFile }},
+		{"content", http.MethodGet, "/v1/files/f/content", func(h *Handlers) http.HandlerFunc { return h.GetFileContent }},
+		{"delete", http.MethodDelete, "/v1/files/f", func(h *Handlers) http.HandlerFunc { return h.DeleteFile }},
+	}
+	for _, route := range routes {
+		t.Run(route.name, func(t *testing.T) {
+			s := asyncNetworkTestServer(t, config.IPACLConfig{}, nil, nil, true)
+			h := s.handlers
+			// As server wiring sets up a licence-only gateway.
+			h.keyStore = nil
+			h.asyncKeyRequired = true
+			newRequest := func(fileID string) *http.Request {
+				r := httptest.NewRequest(route.method, route.path+"?file_id="+fileID, strings.NewReader("request-bytes"))
+				r.RemoteAddr = "192.0.2.10:1234"
+				return r
+			}
+			meta := h.fileStore.Upload(extractOrgID(newRequest(""), h), "a.txt", "assistants", []byte("stored-bytes"))
+
+			w := httptest.NewRecorder()
+			r := newRequest(meta.ID)
+			route.call(h)(w, r)
+			if w.Code != http.StatusUnauthorized {
+				t.Errorf("licence-only gateway got %d %s; want 401", w.Code, w.Body.String())
+			}
+			if h.fileStore.Count() != 1 || h.fileStore.Get(meta.ID, extractOrgID(r, h)) == nil {
+				t.Error("a refused request changed the stored files")
+			}
+
+			// Control: with no authentication at all the same list is served,
+			// so the 401 above comes from the licence-only setting.
+			if route.name == "list" {
+				h.asyncKeyRequired = false
+				w = httptest.NewRecorder()
+				route.call(h)(w, newRequest(""))
+				if w.Code != http.StatusOK {
+					t.Errorf("gateway with no authentication got %d on list; want 200", w.Code)
+				}
 			}
 		})
 	}
