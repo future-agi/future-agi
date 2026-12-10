@@ -48400,6 +48400,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/ScenarioDeleteResponse",
           },
+          400: {
+            $ref: "#/definitions/ScenarioErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ScenarioErrorResponse",
           },
