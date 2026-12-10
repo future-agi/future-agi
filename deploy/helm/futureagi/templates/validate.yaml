@@ -190,6 +190,9 @@ schema has already matched the syntax; sum its number-and-unit elements. */ -}}
 {{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN_PREVIOUS") -}}
 {{- $errors = append $errors "put AGENTCC_ADMIN_TOKEN_PREVIOUS in the Secret named by secrets.existingSecret and remove secrets.extra.AGENTCC_ADMIN_TOKEN_PREVIOUS" -}}
 {{- end -}}
+{{- if and $v.secrets.existingSecret (hasKey $v.secrets.extra "AGENTCC_ADMIN_TOKEN") -}}
+{{- $errors = append $errors "put AGENTCC_ADMIN_TOKEN in the Secret named by secrets.existingSecret and remove secrets.extra.AGENTCC_ADMIN_TOKEN" -}}
+{{- end -}}
 {{- if and $v.config.recaptcha (not (hasKey $v.secrets.extra "RECAPTCHA_SECRET_KEY")) (not (hasKey $v.config.extraEnv "RECAPTCHA_SECRET_KEY")) (not $v.config.extraEnvFrom) -}}
 {{- $errors = append $errors "config.recaptcha needs secrets.extra.RECAPTCHA_SECRET_KEY (or a config.extraEnvFrom source with it): without it every login from outside localhost is refused" -}}
 {{- end -}}

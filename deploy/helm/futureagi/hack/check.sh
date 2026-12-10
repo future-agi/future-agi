@@ -133,6 +133,7 @@ refused=(
   "a gateway reload interval with an unknown unit|re:reloadInterval.*oes not match pattern|--set agentccGateway.tls.reloadInterval=30sec"
   "a gateway reload interval that is not a duration|re:reloadInterval.*oes not match pattern|--set-string agentccGateway.tls.reloadInterval=30"
   "two sources for the previous admin token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the Secret named by secrets.existingSecret|--set secrets.existingSecret=app --set-string secrets.extra.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
+  "two sources for the admin token|put AGENTCC_ADMIN_TOKEN in the Secret named by secrets.existingSecret|--set secrets.existingSecret=app --set-string secrets.extra.AGENTCC_ADMIN_TOKEN=fixture"
   "shared plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string config.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
   "backend plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string backend.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
   "gateway plain rotation token|put AGENTCC_ADMIN_TOKEN_PREVIOUS in the app Secret|--set-string agentccGateway.extraEnv.AGENTCC_ADMIN_TOKEN_PREVIOUS=fixture"
