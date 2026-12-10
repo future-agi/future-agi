@@ -892,9 +892,16 @@ def apply_report(fix_run: AgentFixRun, report: EngineReport) -> AgentFixRun:
                 updated_at=timezone.now(),
             )
         if report.winner_candidate_id:
-            AgentFixCandidate.no_workspace_objects.filter(
+            now_winner = timezone.now()
+            promoted = AgentFixCandidate.no_workspace_objects.filter(
                 fix_run=locked, id=report.winner_candidate_id
-            ).update(outcome=CandidateOutcome.WINNER, updated_at=timezone.now())
+            ).update(outcome=CandidateOutcome.WINNER, updated_at=now_winner)
+            if promoted:
+                AgentFixCandidate.no_workspace_objects.filter(
+                    fix_run=locked, outcome=CandidateOutcome.WINNER
+                ).exclude(id=report.winner_candidate_id).update(
+                    outcome=CandidateOutcome.FINALIST, updated_at=now_winner
+                )
             _grade_winner(locked, report.winner_candidate_id)
         if report.ending is not None and report.ending not in (
             Ending.OUT_OF_BUDGET,

@@ -241,7 +241,7 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixCodingAgentBrief: ["agent", "blocked"],
   AgentFixAttemptVerdict: ["failure"],
   AgentFixContinue: [],
-  AgentFixEngineReport: ["stopped_at_budget"],
+  AgentFixEngineReport: ["plan", "diagnosis", "failure", "stopped_at_budget"],
 };
 // A locked version's locker and unlocker, and a lock preview's refusal, are sent as null,
 // as is the ready release of a lock that takes no ready release's split.

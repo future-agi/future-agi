@@ -1870,7 +1870,8 @@ def recheck_preview(fix_run: AgentFixRun) -> dict[str, Any] | None:
     """Cost and baseline-reuse preview for re-checking a stale unshipped winner on the
     environment's current agent version. Computed on detail reads only."""
     if (
-        fix_run.state not in (AgentFixRun.State.READY, *AgentFixRun.PAUSE_STATES)
+        fix_run.state in AgentFixRun.ACTIVE_STATES
+        or (is_outside_attempt(fix_run) and fix_run.state != AgentFixRun.State.READY)
         or fix_run.closed_as
         or bool((fix_run.request or {}).get("variation_parents"))
         or not agent_moved_on(fix_run)

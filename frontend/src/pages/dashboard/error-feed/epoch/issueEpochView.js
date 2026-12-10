@@ -4,6 +4,7 @@
 import {
   STATE_LABEL,
   fixName,
+  isReadyToShip,
   isShipped,
   noSafeHeadline,
   shipLabel,
@@ -203,6 +204,13 @@ function failedText(fix) {
   return `${name} stopped on something only you can change: ${sentence(fix.failure.message)}`;
 }
 
+function earlierWinnerNote(fix) {
+  const winner = winnerOf(fix);
+  if (winner?.pull_request_url) return "Its pull request is open.";
+  if (isShipped(fix, winner)) return "It is the environment's default now.";
+  return "An earlier candidate passed every check and is ready to ship.";
+}
+
 function epochText(fix) {
   const name = fixName(fix);
   switch (fix.state) {
@@ -217,6 +225,8 @@ function epochText(fix) {
     case "ready":
       return readyText(fix);
     case "no_improvement":
+      if (isReadyToShip(fix))
+        return `${name} found no better change. ${earlierWinnerNote(fix)}`;
       return `${noSafeHeadline(fix) || "No safe improvement: no candidate passed every check."} Nothing changed.`;
     case "not_reproduced":
       return "The issue's scenarios did not fail often enough on the current version. It may already be fixed, or the scenarios miss what triggers it.";
@@ -226,6 +236,8 @@ function epochText(fix) {
           return `${name} reached its budget with a candidate ready to ship. Add credits or time to continue, or open it to ship.`;
         return `${name} reached its budget${whenEnded(fix)}. Nothing changed. Add credits or time to continue, or run a new epoch.`;
       }
+      if (isReadyToShip(fix))
+        return `${name} reached its budget. ${earlierWinnerNote(fix)}`;
       return `${name} reached its budget${whenEnded(fix)}. Nothing changed. Run Epoch again with a larger budget.`;
     case "out_of_time":
       if (fix.continuable) {
@@ -233,12 +245,18 @@ function epochText(fix) {
           return `${name} ran out of its time limit with a candidate ready to ship. Add time to continue, or open it to ship.`;
         return `${name} ran out of its time limit${whenEnded(fix)}. Nothing changed. Add time to continue, or run a new epoch.`;
       }
+      if (isReadyToShip(fix))
+        return `${name} ran out of its time limit. ${earlierWinnerNote(fix)}`;
       return `${name} ran out of its time limit${whenEnded(fix)}. Nothing changed. Run Epoch again with a longer time limit.`;
     case "stopped":
+      if (isReadyToShip(fix))
+        return `${name} was stopped${whenEnded(fix)}. ${earlierWinnerNote(fix)}`;
       return `${name} was stopped${whenEnded(fix)}. Nothing changed.`;
     case "too_few_cases":
       return "Too few of the issue's scenarios failed on the current version to search for a change. Run Epoch again and pick other traces.";
     case "failed":
+      if (isReadyToShip(fix))
+        return `${name} stopped early. ${earlierWinnerNote(fix)}`;
       return failedText(fix);
     default:
       return null;
@@ -292,7 +310,13 @@ export function primaryAction(status) {
   const fix = status.epoch;
   if (!fix) return AGAIN;
   if (FIX_LIVE_STATES.has(key)) return view(fix);
-  if (key === "ready") {
+  if ((key === "out_of_budget" || key === "out_of_time") && fix.continuable) {
+    return {
+      kind: "continue",
+      label: key === "out_of_time" ? "Extend & continue" : "Continue epoch",
+    };
+  }
+  if (key === "ready" || isReadyToShip(fix)) {
     const winner = winnerOf(fix);
     // An uploaded agent's winner, once it is the default, has nothing left to ship.
     if (!winner || (isShipped(fix, winner) && !winner.pull_request_url))
@@ -300,12 +324,6 @@ export function primaryAction(status) {
     return {
       kind: "ship",
       label: winner.pull_request_url ? "View pull request" : shipLabel(fix),
-    };
-  }
-  if ((key === "out_of_budget" || key === "out_of_time") && fix.continuable) {
-    return {
-      kind: "continue",
-      label: key === "out_of_time" ? "Extend & continue" : "Continue epoch",
     };
   }
   if (key === "failed" && fix.retryable)

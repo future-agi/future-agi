@@ -207,6 +207,24 @@ describe("EpochLifecycle", () => {
       },
     };
     expect(isReadyToShip(finalistFix)).toBe(false);
+
+    // Proven winner stays shippable even if a later resumed segment ends stopped / failed / no_improvement
+    for (const laterState of ["stopped", "failed", "no_improvement"]) {
+      const resumedEnded = { ...readyFixture, state: laterState };
+      expect(isReadyToShip(resumedEnded)).toBe(true);
+      expect(displayState(resumedEnded)).toBe("ready");
+    }
+    // Outside attempts ship only when ready
+    expect(
+      isReadyToShip({
+        ...readyFixture,
+        state: "stopped",
+        request: {
+          ...readyFixture.request,
+          outside_candidate: { number: 1, limit: 3, summary: "ext-1" },
+        },
+      }),
+    ).toBe(false);
     expect(endingText(finalistFix)).toMatch(/passed its screens/i);
     expect(endingText(finalistFix)).toMatch(/2 of 4 candidates/i);
   });

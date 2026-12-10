@@ -18,14 +18,17 @@ from simulate.models import AgentFixRun
 from simulate.pydantic_schemas.agent_fix import FixRequest, Surface
 from simulate.selectors.agent_fix import is_retryable
 from simulate.services import agent_fix_sandbox
+from simulate.services.agent_fix_runs import close_fix_run, continue_fix_run
 from simulate.services.agent_fix_sandbox import (
     CAPABILITY_PATH,
     LEASE_SECONDS,
+    claim,
     launch,
     observe,
     release,
     rotate_credentials,
 )
+from simulate.services.agent_fix_variations import advance as advance_variations
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     create_hosted_job,
@@ -36,7 +39,7 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderConfigurationError,
     SandboxProviderError,
 )
-from simulate.temporal.types.agent_fix import Observation
+from simulate.temporal.types.agent_fix import Observation, VariationsStep
 from simulate.tests.e2b_commands import E2BBackedSandbox
 from simulate.tests.test_harness_versioning_backfill import _agent_version, _definition
 from simulate.tests.test_hosted_harness_gateway import _payload
@@ -756,3 +759,90 @@ def test_an_engine_that_stopped_without_an_error_keeps_the_plain_message(
     assert fix_run.failure["message"] == (
         "the engine stopped 2 times before it finished"
     )
+
+
+def test_stale_segment_watch_release_claim_and_close_are_ignored_after_continue(
+    fix_run, provider, monkeypatch
+):
+    """Segment 0's workflow waking after continue_fix_run bumped resume_segment to 1
+    must no-op across observe, claim, launch, variations, release, and close without
+    raising on heartbeat_at=None or deleting segment 1's sandbox."""
+    first_launch = launch(str(fix_run.id), segment=0)
+    assert first_launch.observation == Observation.RUNNING
+    assert "sandbox-1" in provider.live
+
+    close_fix_run(fix_run.id, AgentFixRun.State.OUT_OF_BUDGET)
+    # Give fix_run a non-deleted source_run so is_continuable() returns True.
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+        source_run=fix_run.environment
+    )
+    fix_run.refresh_from_db()
+    assert fix_run.sandbox_ref == "sandbox-1"
+
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_runs.require_agent_fix_usage", lambda _org: None
+    )
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_runs.launch_blocker",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_runs.require_tree_within_limits",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.agent_fix_runs.start_agent_fix_workflow",
+        lambda *_args, **_kwargs: "wf-s1",
+    )
+
+    resumed = continue_fix_run(fix_run, budget_credits=2500, user=fix_run.created_by)
+    assert resumed.state == AgentFixRun.State.QUEUED
+    assert resumed.heartbeat_at is None
+    assert resumed.sandbox_ref == "sandbox-1"
+    assert resumed.engine_notes["resume_segment"] == 1
+
+    # Segment 0 wakes before segment 1 claims: heartbeat_at is None, must NOT fail the run!
+    assert (
+        observe(str(resumed.id), first_launch.command_id, segment=0)
+        == Observation.ENDED
+    )
+    assert claim(str(resumed.id), segment=0) == Observation.ENDED
+    assert launch(str(resumed.id), segment=0) == agent_fix_sandbox.AgentFixLaunch(
+        observation=Observation.ENDED
+    )
+    assert advance_variations(str(resumed.id), segment=0) == VariationsStep.ENDED
+    close_fix_run(
+        resumed.id,
+        AgentFixRun.State.FAILED,
+        failure={"code": "stale", "message": "stale"},
+        expected_segment=0,
+    )
+    release(str(resumed.id), segment=0)
+
+    resumed.refresh_from_db()
+    assert resumed.state == AgentFixRun.State.QUEUED
+    assert resumed.failure is None
+    assert resumed.sandbox_ref == "sandbox-1"
+    assert "sandbox-1" in provider.live
+    assert provider.deleted == []
+
+    # Segment 1 launches: cleanly deletes prior sandbox-1 and starts sandbox-2.
+    second_launch = launch(str(resumed.id), segment=1)
+    assert second_launch.observation == Observation.RUNNING
+    resumed.refresh_from_db()
+    assert resumed.state == AgentFixRun.State.RUNNING
+    assert resumed.sandbox_ref == "sandbox-2"
+    assert provider.deleted == ["sandbox-1"]
+    assert "sandbox-2" in provider.live
+
+    # Late segment-0 watch & release must NOT touch segment 1's live sandbox-2.
+    assert (
+        observe(str(resumed.id), first_launch.command_id, segment=0)
+        == Observation.ENDED
+    )
+    release(str(resumed.id), segment=0)
+    resumed.refresh_from_db()
+    assert resumed.state == AgentFixRun.State.RUNNING
+    assert resumed.sandbox_ref == "sandbox-2"
+    assert provider.deleted == ["sandbox-1"]
+    assert "sandbox-2" in provider.live

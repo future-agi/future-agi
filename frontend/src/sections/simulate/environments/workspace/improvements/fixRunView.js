@@ -311,16 +311,13 @@ export const winnerOf = (fix) =>
 export const finalistOf = (fix) =>
   [...(fix.candidates || [])].reverse().find((c) => c.outcome === "finalist");
 
-// A regular Epoch is ready to ship when it finished with a verified winner
-// (including paused states when a winner was already proven before the cap hit).
-// A Verify a change chain keeps an earlier attempt's winner shippable even if a
-// later attempt ended in no_improvement / failed / stopped.
+// A non-outside Epoch is ready to ship once it finished with a proven winner,
+// even if a later resumed segment ended stopped, failed, or with no_improvement.
+// Outside attempts ship only when ready.
 export const isReadyToShip = (fix) =>
   Boolean(winnerOf(fix)) &&
-  (fix.state === "ready" ||
-    ((fix.state === "out_of_budget" || fix.state === "out_of_time") &&
-      !isOutsideAttempt(fix)) ||
-    (isVerifyChange(fix) && !FIX_LIVE_STATES.has(fix.state)));
+  !FIX_LIVE_STATES.has(fix.state) &&
+  (fix.state === "ready" || !isOutsideAttempt(fix));
 
 export const displayState = (fix) =>
   fix.state === "out_of_budget" || fix.state === "out_of_time"

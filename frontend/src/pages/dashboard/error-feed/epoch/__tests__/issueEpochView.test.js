@@ -369,8 +369,6 @@ describe("a launched epoch", () => {
       );
     }
   });
-});
-
 
   it("offers primary continue action on paused continuable epochs", () => {
     const budgetPaused = launched({ state: "out_of_budget", continuable: true });
@@ -387,3 +385,20 @@ describe("a launched epoch", () => {
     });
     expect(epochSentence(timePaused)).toMatch(/Add time to continue/);
   });
+
+  it.each(["stopped", "failed", "no_improvement", "out_of_budget", "out_of_time"])(
+    "keeps a proven earlier winner shippable when %s is not continuable",
+    (state) => {
+      const status = launched({
+        state,
+        continuable: false,
+        candidates: [winner()],
+      });
+      expect(primaryAction(status)).toEqual({
+        kind: "ship",
+        label: "Ship Candidate 1",
+      });
+      expect(epochSentence(status)).toMatch(/ready to ship/);
+    },
+  );
+});

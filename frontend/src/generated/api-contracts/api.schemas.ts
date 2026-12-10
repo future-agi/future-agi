@@ -27728,8 +27728,8 @@ export interface AgentFixEngineReportApi {
    */
   stage: string;
   step?: "variations" | "reproduce" | "search" | "verify" | "done" | null;
-  plan?: AgentFixPlanApi;
-  diagnosis?: AgentFixDiagnosisApi;
+  plan?: AgentFixPlanApi | null;
+  diagnosis?: AgentFixDiagnosisApi | null;
   candidates?: AgentFixCandidateUpdateApi[];
   ending?:
     | "ready"
@@ -27740,7 +27740,7 @@ export interface AgentFixEngineReportApi {
     | "failed"
     | null;
   summary?: string;
-  failure?: AgentFixEngineFailureApi;
+  failure?: AgentFixEngineFailureApi | null;
   winner_candidate_id?: string | null;
   flaky_protected?: AgentFixFlakyProtectedApi[];
   /** @maxItems 50 */

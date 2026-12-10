@@ -79,21 +79,29 @@ def _redaction_cache_key(fix_run_id: Any, attempt: int) -> str:
     return f"epoch:{fix_run_id}:{attempt}"
 
 
-def launch(fix_run_id: str) -> AgentFixLaunch:
+def launch(fix_run_id: str, *, segment: int | None = None) -> AgentFixLaunch:
     """Start the fix's engine in a new sandbox: the first time, or again after the previous
     engine died. Says why instead when there is none."""
-    refusal = claim(fix_run_id)
+    refusal = claim(fix_run_id, segment=segment)
     if refusal is not None:
         return AgentFixLaunch(observation=refusal)
-    release(fix_run_id)
+    release(fix_run_id, segment=segment)
     provider = _provider()
     fix_run = AgentFixRun.no_workspace_objects.get(id=fix_run_id)
+    if segment is not None and resume_segment(fix_run) != segment:
+        logger.info(
+            "agent_fix_launch_stale_segment",
+            fix_run=str(fix_run.id),
+            expected_segment=segment,
+            current_segment=resume_segment(fix_run),
+        )
+        return AgentFixLaunch(observation=Observation.ENDED)
     spec = _launch_spec(fix_run, provider)
     sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
     AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
         sandbox_ref=sandbox.id, updated_at=timezone.now()
     )
-    credentials = rotate_credentials(fix_run.id)
+    credentials = rotate_credentials(fix_run.id, segment=segment)
     if credentials is None:
         # The user stopped the run while its sandbox was created; the workflow deletes it.
         return AgentFixLaunch(observation=Observation.STOPPING)
@@ -326,7 +334,9 @@ def _capture_fix_diagnostics(
     return None
 
 
-def rotate_credentials(fix_run_id: str) -> EngineCredentials | None:
+def rotate_credentials(
+    fix_run_id: str, *, segment: int | None = None
+) -> EngineCredentials | None:
     """A new token for the sandbox about to run the engine; the previous sandbox's stops
     working. None when the run is no longer running."""
     token = f"fagi_ep_{secrets.token_urlsafe(32)}"
@@ -334,7 +344,9 @@ def rotate_credentials(fix_run_id: str) -> EngineCredentials | None:
         fix_run = AgentFixRun.no_workspace_objects.select_for_update().get(
             id=fix_run_id
         )
-        if fix_run.state != AgentFixRun.State.RUNNING:
+        if fix_run.state != AgentFixRun.State.RUNNING or (
+            segment is not None and resume_segment(fix_run) != segment
+        ):
             return None
         fix_run.token_hash = hash_secret(token)
         fix_run.token_expires_at = _credentials_expiry(fix_run)
@@ -351,11 +363,13 @@ def rotate_credentials(fix_run_id: str) -> EngineCredentials | None:
     return EngineCredentials(token=token, expires_at=fix_run.token_expires_at)
 
 
-def observe(fix_run_id: str, command_id: str) -> Observation:
+def observe(
+    fix_run_id: str, command_id: str, *, segment: int | None = None
+) -> Observation:
     """One look at a running fix. Raises only what a later look can outlive; any other
     error ends the run as failed, since looking again would hit it again."""
     try:
-        return _look(fix_run_id, command_id)
+        return _look(fix_run_id, command_id, segment=segment)
     except Exception as exc:
         if isinstance(exc, _TRANSIENT_WATCH_ERRORS) and not isinstance(
             exc, SandboxProviderConfigurationError
@@ -369,15 +383,26 @@ def observe(fix_run_id: str, command_id: str) -> Observation:
                 "code": "fix_watch_failed",
                 "message": "the platform could not watch the engine",
             },
+            expected_segment=segment,
         )
         return Observation.ENDED
 
 
-def _look(fix_run_id: str, command_id: str) -> Observation:
+def _look(
+    fix_run_id: str, command_id: str, *, segment: int | None = None
+) -> Observation:
     """The run's state, deadline and last report are read before the sandbox, so a
     sandbox API outage cannot hide a late run or a dead engine. Renews the sandbox's
     lease while the engine runs."""
     fix_run = AgentFixRun.no_workspace_objects.get(id=fix_run_id)
+    if segment is not None and resume_segment(fix_run) != segment:
+        logger.info(
+            "agent_fix_watch_stale_segment",
+            fix_run=str(fix_run.id),
+            expected_segment=segment,
+            current_segment=resume_segment(fix_run),
+        )
+        return Observation.ENDED
     settled = _settled(fix_run)
     if settled is not None:
         return settled
@@ -390,8 +415,11 @@ def _look(fix_run_id: str, command_id: str) -> Observation:
                 "code": "fix_deadline",
                 "message": "the epoch ran out of the time it was given",
             },
+            expected_segment=segment,
         )
         return Observation.ENDED
+    if fix_run.heartbeat_at is None:
+        return Observation.ENGINE_GONE
     silent_for = now - fix_run.heartbeat_at
     if silent_for > timedelta(seconds=settings.AGENT_FIX_HEARTBEAT_TIMEOUT_SECONDS):
         if fix_run.sandbox_ref:
@@ -477,9 +505,21 @@ def _look(fix_run_id: str, command_id: str) -> Observation:
     return Observation.RUNNING
 
 
-def release(fix_run_id: str) -> None:
+def release(fix_run_id: str, *, segment: int | None = None) -> None:
     """Delete the fix's sandbox, if it has one. Safe to repeat."""
     fix_run = AgentFixRun.no_workspace_objects.filter(id=fix_run_id).first()
+    if (
+        fix_run is not None
+        and segment is not None
+        and resume_segment(fix_run) != segment
+    ):
+        logger.info(
+            "agent_fix_release_stale_segment",
+            fix_run=str(fix_run.id),
+            expected_segment=segment,
+            current_segment=resume_segment(fix_run),
+        )
+        return
     attempt_num = (
         max(1, int(fix_run.sandbox_attempt or 1)) if fix_run is not None else 1
     )
@@ -561,7 +601,7 @@ def _start_engine(sandbox, capability: EngineCapability) -> str:
     return str(command.cmd_id)
 
 
-def claim(fix_run_id: str) -> Observation | None:
+def claim(fix_run_id: str, *, segment: int | None = None) -> Observation | None:
     """Take the run's next step (a sandbox, or its first step writing variations), or say
     why it gets none. The previous sandbox's credentials stop working here, before anything
     new exists. A fix held back by the caps stays queued, and its deadline has not started."""
@@ -569,6 +609,14 @@ def claim(fix_run_id: str) -> Observation | None:
         fix_run = AgentFixRun.no_workspace_objects.select_for_update().get(
             id=fix_run_id
         )
+        if segment is not None and resume_segment(fix_run) != segment:
+            logger.info(
+                "agent_fix_claim_stale_segment",
+                fix_run=str(fix_run.id),
+                expected_segment=segment,
+                current_segment=resume_segment(fix_run),
+            )
+            return Observation.ENDED
         settled = _settled(fix_run)
         if settled is not None:
             return settled
@@ -635,7 +683,7 @@ def claim(fix_run_id: str) -> Observation | None:
         failure = {"code": "fix_engine_died", "message": message}
     else:
         return None
-    close_fix_run(fix_run.id, end_state, failure=failure)
+    close_fix_run(fix_run.id, end_state, failure=failure, expected_segment=segment)
     return Observation.ENDED
 
 

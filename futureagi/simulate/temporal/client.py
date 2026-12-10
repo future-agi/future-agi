@@ -748,7 +748,7 @@ async def _start_agent_fix_workflow_async(fix_run_id: str, *, segment: int = 0) 
     workflow_id = agent_fix_workflow_id(fix_run_id, segment)
     await client.start_workflow(
         AgentFixWorkflow.run,
-        AgentFixInput(fix_run_id=fix_run_id),
+        AgentFixInput(fix_run_id=fix_run_id, segment=segment),
         id=workflow_id,
         task_queue=QUEUE_RUNNER,
         id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,

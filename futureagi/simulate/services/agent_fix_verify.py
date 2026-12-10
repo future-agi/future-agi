@@ -48,6 +48,7 @@ from simulate.selectors.agent_fix import (
     agent_moved_on,
     default_max_minutes,
     fix_winner,
+    is_outside_attempt,
     recheck_required_keys,
     reusable_recheck_baseline,
     scenario_results,
@@ -474,9 +475,8 @@ def start_recheck_fix_run(
     ``AgentFixVerifyWorkflow`` with ``needs_recheck_prepare=True`` so patch validation
     and ``git apply`` run inside the ``prepare_agent_fix_recheck`` Temporal activity.
     """
-    if original.state not in (
-        AgentFixRun.State.READY,
-        *AgentFixRun.PAUSE_STATES,
+    if original.state in AgentFixRun.ACTIVE_STATES or (
+        is_outside_attempt(original) and original.state != AgentFixRun.State.READY
     ):
         raise HostedHarnessError(
             "fix_recheck_not_ready",

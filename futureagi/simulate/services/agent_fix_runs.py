@@ -59,6 +59,7 @@ from simulate.selectors.agent_fix import (
     source_run_usage,
     variations_blocker,
     was_the_retry,
+    with_spend,
     written_variations,
 )
 from simulate.selectors.evidence_import import evidence_origins
@@ -100,6 +101,10 @@ from simulate.temporal.client import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Minimum remaining wall-time floor when continuing a budget-paused Epoch without
+# adding extra minutes, so the resumed sandbox does not immediately hit OUT_OF_TIME.
+_MIN_CONTINUE_SEGMENT_MINUTES = 15
 
 
 def locked_test_keys(source_run: HostedHarnessJob) -> frozenset[str]:
@@ -444,10 +449,13 @@ def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:
         )
         if not is_retryable(locked):
             raise _retry_refused(locked)
+        retry_request = dict(original.request or {})
+        if int(retry_request.get("max_minutes") or 0) > MAX_MINUTES_MAX:
+            retry_request["max_minutes"] = MAX_MINUTES_MAX
         return create_fix_run(
             source_run,
             base_version_id=original.base_agent_version_id,
-            request=original.request,
+            request=retry_request,
             user=user,
             suite_version_id=original.suite_version_id,
             retried_from=original,
@@ -554,7 +562,23 @@ def continue_fix_run(
                     status_code=409,
                 )
             prior_spent_usd = lineage_spent_usd(locked)
-            prior_committed_usd = max(prior_spent_usd, committed_usd(locked))
+            if locked.retried_from_id is not None:
+                own_row = with_spend(
+                    AgentFixRun.no_workspace_objects.filter(id=locked.id).only(
+                        "id", "spent_usd"
+                    )
+                ).first()
+                own_spent_usd = (
+                    Decimal(getattr(own_row, "fix_spent_usd", None) or 0)
+                    if own_row is not None
+                    else Decimal(0)
+                )
+                ancestor_spent_usd = max(Decimal(0), prior_spent_usd - own_spent_usd)
+            else:
+                ancestor_spent_usd = Decimal(0)
+            prior_committed_usd = max(
+                prior_spent_usd, ancestor_spent_usd + committed_usd(locked)
+            )
             prev_budget_usd = lineage_budget_usd(locked)
             if locked.state == AgentFixRun.State.OUT_OF_BUDGET:
                 if budget_credits is None:
@@ -596,6 +620,14 @@ def continue_fix_run(
                 else:
                     new_total_usd = prev_budget_usd
 
+            if locked.retried_from_id is not None and new_total_usd <= prior_spent_usd:
+                min_needed = max(prev_budget_usd, prior_committed_usd)
+                raise HostedHarnessError(
+                    "fix_budget_too_low",
+                    f"Choose a budget higher than {math.ceil(float(min_needed) * 100):,} credits.",
+                    status_code=400,
+                )
+
             now = timezone.now()
             prev_request = dict(locked.request or {})
             prev_max_minutes = int(prev_request.get("max_minutes") or 0)
@@ -604,22 +636,32 @@ def continue_fix_run(
                 remaining_minutes = 0
             elif locked.started_at is None:
                 remaining_minutes = int(
-                    notes.get("segment_max_minutes") or prev_max_minutes or 1
+                    notes.get("segment_max_minutes")
+                    or prev_max_minutes
+                    or _MIN_CONTINUE_SEGMENT_MINUTES
                 )
             else:
                 paused_at = locked.finished_at or now
                 remaining_seconds = max(
                     0.0, (fix_deadline(locked) - paused_at).total_seconds()
                 )
-                remaining_minutes = max(1, math.ceil(remaining_seconds / 60))
+                remaining_minutes = max(
+                    _MIN_CONTINUE_SEGMENT_MINUTES,
+                    math.ceil(remaining_seconds / 60),
+                )
             added_minutes = int(extra_minutes or 0)
             new_segment_minutes = min(
                 MAX_MINUTES_MAX, remaining_minutes + added_minutes
             )
 
+            row_budget_usd = (
+                new_total_usd - ancestor_spent_usd
+                if locked.retried_from_id is not None
+                else new_total_usd
+            )
             next_request = {
                 **prev_request,
-                "budget_usd": float(new_total_usd),
+                "budget_usd": float(row_budget_usd),
                 "lineage_budget_usd": float(new_total_usd),
                 "max_minutes": prev_max_minutes + added_minutes,
             }
@@ -652,8 +694,9 @@ def continue_fix_run(
             locked.engine_notes = notes
             locked.failure = None
             locked.report = None
+            # Keep any lingering prior-segment sandbox_ref intact so segment N+1's
+            # launch()/release() cleans it up instead of orphaning the live sandbox.
             locked.finished_at = None
-            locked.sandbox_ref = ""
             locked.token_hash = ""
             locked.token_expires_at = None
             locked.heartbeat_at = None
@@ -669,7 +712,6 @@ def continue_fix_run(
                     "failure",
                     "report",
                     "finished_at",
-                    "sandbox_ref",
                     "token_hash",
                     "token_expires_at",
                     "heartbeat_at",
@@ -858,6 +900,7 @@ def _start_workflow(fix_run_id: Any, *, segment: int = 0) -> None:
                 "code": "fix_dispatch_failed",
                 "message": "the epoch could not be scheduled; try again",
             },
+            expected_segment=segment,
         )
 
 
@@ -883,7 +926,7 @@ def _signal_stop(fix_run_id: Any, *, segment: int = 0) -> None:
             cancel_agent_fix_workflow(str(fix_run_id))
     except Exception:
         logger.exception("agent_fix_stop_signal_failed", fix_run=str(fix_run_id))
-        close_fix_run(fix_run_id, AgentFixRun.State.STOPPED)
+        close_fix_run(fix_run_id, AgentFixRun.State.STOPPED, expected_segment=segment)
 
 
 def close_fix_run(
@@ -891,6 +934,7 @@ def close_fix_run(
     state: AgentFixRun.State,
     *,
     failure: dict[str, Any] | None = None,
+    expected_segment: int | None = None,
 ) -> AgentFixRun:
     """Move a fix run to its ending once. The sandbox's token stops working, open
     check runs are canceled, rejected candidates are set aside (never deleted), and the
@@ -898,6 +942,14 @@ def close_fix_run(
     so a close that failed halfway finishes on the next."""
     with transaction.atomic():
         locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run_id)
+        if expected_segment is not None and resume_segment(locked) != expected_segment:
+            logger.info(
+                "agent_fix_close_stale_segment",
+                fix_run=str(locked.id),
+                expected_segment=expected_segment,
+                current_segment=resume_segment(locked),
+            )
+            return locked
         if locked.state in AgentFixRun.ACTIVE_STATES:
             locked.state = state
             locked.failure = failure
@@ -1045,12 +1097,13 @@ def require_shippable(candidate: AgentFixCandidate, *, override_reason: str) -> 
             "Reopen this epoch before shipping it.",
             status_code=409,
         )
-    # Only verified winners on ready or budget-stopped epochs ship without an override;
-    # a finalist passed its screens only and stays unshippable.
+    # A verified winner on a finished non-outside Epoch stays shippable even if a
+    # later resumed segment ended stopped, failed, or with no_improvement; outside
+    # attempts ship only when ready. A finalist passed its screens only and never ships.
     if candidate.outcome == AgentFixCandidate.Outcome.WINNER:
-        if candidate.fix_run.state not in (
-            AgentFixRun.State.READY,
-            *AgentFixRun.PAUSE_STATES,
+        if (
+            is_outside_attempt(candidate.fix_run)
+            and candidate.fix_run.state != AgentFixRun.State.READY
         ):
             raise HostedHarnessError(
                 "fix_candidate_not_proven",

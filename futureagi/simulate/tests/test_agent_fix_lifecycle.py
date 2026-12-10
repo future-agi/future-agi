@@ -132,6 +132,7 @@ def _attach_winner(
     environment: HostedHarnessJob,
     *,
     outcome: str = CandidateOutcome.WINNER.value,
+    attempt: int = 1,
     base_files: dict[str, bytes] | None = None,
     cand_files: dict[str, bytes] | None = None,
     pull_request_url: str = "",
@@ -143,7 +144,7 @@ def _attach_winner(
     patch_key = store_candidate_patch(fix_run, 1, patch_bytes)
     return AgentFixCandidate.no_workspace_objects.create(
         fix_run=fix_run,
-        attempt=1,
+        attempt=attempt,
         agent_version=cand_ver,
         patch_object_key=patch_key,
         summary="Fix greeting handling",
@@ -578,7 +579,8 @@ class TestBudgetPreservationAndContinue:
         fix.refresh_from_db()
         assert fix.engine_notes["segment_max_minutes"] == 60
         assert fix.engine_notes["resume_segment"] == 2
-        assert fix.sandbox_ref == ""
+        # Prior sandbox_ref stays recorded so segment 2's launch()/release() deletes it cleanly.
+        assert fix.sandbox_ref == "sbx-2"
         assert fix.notified_at is None
 
         # On OUT_OF_BUDGET, cap at BUDGET_CREDITS_MAX makes is_continuable False
@@ -843,9 +845,182 @@ class TestBudgetPreservationAndContinue:
             resumed.environment, f"fix:{resumed.id}:c1-held:r1"
         )
 
+        # Also prove a settled CANCELED check run is skipped (never replayed) on resume.
+        HostedHarnessJob.no_workspace_objects.filter(id=fresh_held.id).update(
+            state=HostedHarnessJob.State.CANCELED
+        )
+        third_held = start_check_run(
+            resumed,
+            CheckRunRequest(
+                label="c1-held",
+                agent_version_id=resumed.base_agent_version_id,
+                scenario_keys=[KEYS[0]],
+                trials=1,
+                repeat=1,
+            ),
+        )
+        assert third_held.id not in (paused_check.id, fresh_held.id)
+        assert third_held.fix_label == "c1-held"
+        assert third_held.idempotency_key == run_idempotency_key(
+            resumed.environment, f"fix:{resumed.id}:c1-held:r2"
+        )
+
         with TestCase.captureOnCommitCallbacks(execute=True):
             request_stop(resumed)
         temporal.cancel.assert_called_once_with(str(resumed.id), segment=1)
+
+    @pytest.mark.parametrize(
+        "ending_state",
+        [
+            AgentFixRun.State.STOPPED,
+            AgentFixRun.State.FAILED,
+            AgentFixRun.State.NO_IMPROVEMENT,
+        ],
+    )
+    def test_already_proven_winner_remains_shippable_when_resumed_segment_ends_without_ready(
+        self, environment, source_run, user, storage, ending_state
+    ):
+        fix = _fix_run(source_run, state=ending_state, created_by=user)
+        winner = _attach_winner(fix, environment, outcome=CandidateOutcome.WINNER.value)
+        require_shippable(winner, override_reason="")
+
+        # Outside attempts still ship only when READY.
+        outside_fix = _fix_run(
+            source_run,
+            state=ending_state,
+            created_by=user,
+        )
+        AgentFixRun.no_workspace_objects.filter(id=outside_fix.id).update(
+            request={
+                **outside_fix.request,
+                "outside_candidate": {"number": 1, "limit": 3, "summary": "ext-1"},
+            }
+        )
+        outside_fix.refresh_from_db()
+        outside_winner = _attach_winner(
+            outside_fix, environment, outcome=CandidateOutcome.WINNER.value
+        )
+        with pytest.raises(HostedHarnessError) as exc_info:
+            require_shippable(outside_winner, override_reason="")
+        assert exc_info.value.status_code == 422
+        assert exc_info.value.code == "fix_candidate_not_proven"
+
+    def test_legacy_continuation_child_deducts_ancestor_spend_from_row_budget(
+        self, environment, source_run, user, temporal
+    ):
+        parent = _fix_run(
+            source_run,
+            state=AgentFixRun.State.OUT_OF_BUDGET,
+            budget_usd=10.0,
+            created_by=user,
+        )
+        AgentFixRun.no_workspace_objects.filter(id=parent.id).update(
+            spent_usd=Decimal("8.50")
+        )
+        child = _fix_run(
+            source_run,
+            state=AgentFixRun.State.OUT_OF_BUDGET,
+            budget_usd=6.5,
+            created_by=user,
+            retried_from=parent,
+        )
+        AgentFixRun.no_workspace_objects.filter(id=child.id).update(
+            spent_usd=Decimal("6.50"),
+            request={
+                **child.request,
+                "budget_usd": 6.5,
+                "lineage_budget_usd": 15.0,
+                "continued_from_budget_usd": 10.0,
+                "max_minutes": 30,
+            },
+        )
+        child.refresh_from_db()
+
+        with (
+            patch("simulate.services.agent_fix_runs.require_agent_fix_usage"),
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            resumed = continue_fix_run(child, budget_credits=2500, user=user)
+
+        assert resumed.id == child.id
+        # Ancestor spent $8.50 -> row budget must be $25.00 - $8.50 = $16.50,
+        # leaving exact headroom $16.50 - $6.50 = $10.00 (no ancestor overspend).
+        assert resumed.request["lineage_budget_usd"] == pytest.approx(25.0)
+        assert resumed.request["budget_usd"] == pytest.approx(16.5)
+        assert resumed.request["budget_usd"] - float(
+            committed_usd(resumed)
+        ) == pytest.approx(10.0)
+
+        # Legacy child in OUT_OF_TIME whose lineage spend already exceeds its budget
+        # refuses time-only continue without raising budget.
+        AgentFixRun.no_workspace_objects.filter(id=child.id).update(
+            state=AgentFixRun.State.OUT_OF_TIME,
+            spent_usd=Decimal("17.00"),
+        )
+        child.refresh_from_db()
+        with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
+            with pytest.raises(HostedHarnessError) as exc_info:
+                continue_fix_run(child, extra_minutes=30, user=user)
+        assert exc_info.value.status_code == 400
+        assert exc_info.value.code == "fix_budget_too_low"
+
+    def test_new_winner_in_resumed_segment_demotes_prior_winner_to_finalist(
+        self, environment, source_run, user, storage
+    ):
+        fix = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=user)
+        first_winner = _attach_winner(
+            fix, environment, outcome=CandidateOutcome.WINNER.value
+        )
+        second_cand = _attach_winner(
+            fix, environment, outcome=CandidateOutcome.FINALIST.value, attempt=2
+        )
+
+        apply_report(
+            fix,
+            EngineReport(
+                stage="done",
+                step=FixStep.DONE,
+                ending=Ending.READY,
+                winner_candidate_id=second_cand.id,
+                summary="Found stronger candidate on resumed segment.",
+            ),
+        )
+
+        first_winner.refresh_from_db()
+        second_cand.refresh_from_db()
+        assert second_cand.outcome == CandidateOutcome.WINNER.value
+        assert first_winner.outcome == CandidateOutcome.FINALIST.value
+        assert (
+            AgentFixCandidate.no_workspace_objects.filter(
+                fix_run=fix, outcome=CandidateOutcome.WINNER.value
+            ).count()
+            == 1
+        )
+
+    def test_budget_only_continue_enforces_minimum_remaining_time_floor(
+        self, source_run, user, temporal
+    ):
+        now = timezone.now()
+        fix = _fix_run(
+            source_run,
+            state=AgentFixRun.State.OUT_OF_BUDGET,
+            budget_usd=10.0,
+            created_by=user,
+        )
+        # Started 29.5 minutes ago on a 30-minute limit -> only 30s remained at pause.
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            started_at=now - timedelta(minutes=29, seconds=30),
+            finished_at=now,
+        )
+        fix.refresh_from_db()
+
+        with (
+            patch("simulate.services.agent_fix_runs.require_agent_fix_usage"),
+            TestCase.captureOnCommitCallbacks(execute=True),
+        ):
+            resumed = continue_fix_run(fix, budget_credits=2500, user=user)
+
+        assert resumed.engine_notes["segment_max_minutes"] == 15
 
     def test_issue_epoch_continuable_and_state_filter_out_of_time(
         self,

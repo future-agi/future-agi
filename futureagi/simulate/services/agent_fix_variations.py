@@ -46,6 +46,7 @@ from simulate.selectors.agent_fix import (
     VARIATIONS_LABEL,
     environment_split_history,
     fresh_draft_pieces,
+    resume_segment,
     scenario_results,
     split_seed,
     unlocked_held_back,
@@ -123,13 +124,13 @@ def failing_targets(fix_run: AgentFixRun) -> dict[str, list[str]]:
     return {key: ran[key] for key in request.target_scenario_keys if ran.get(key)}
 
 
-def advance(fix_run_id: str) -> VariationsStep:
+def advance(fix_run_id: str, *, segment: int | None = None) -> VariationsStep:
     """One look at a fix's first step, which also takes it as far as it can go now. Each
     part is done once and found done on the next look, so a look is safe to repeat.
     Raises only what a later look can outlive; any other error ends the fix as failed,
     since looking again would hit it again."""
     try:
-        return _advance(fix_run_id)
+        return _advance(fix_run_id, segment=segment)
     except Exception as exc:
         if isinstance(exc, _TRANSIENT) or (
             isinstance(exc, HostedHarnessError) and exc.retryable
@@ -144,6 +145,7 @@ def advance(fix_run_id: str) -> VariationsStep:
                 "message": "the platform could not write variations of the failing"
                 " cases",
             },
+            expected_segment=segment,
         )
         return VariationsStep.ENDED
 
@@ -163,13 +165,21 @@ def step_minutes(fix_run_id: str, step: VariationsStep) -> int:
     )
 
 
-def _advance(fix_run_id: str) -> VariationsStep:
+def _advance(fix_run_id: str, *, segment: int | None = None) -> VariationsStep:
     fix_run = AgentFixRun.no_workspace_objects.get(id=fix_run_id)
+    if segment is not None and resume_segment(fix_run) != segment:
+        logger.info(
+            "agent_fix_variations_stale_segment",
+            fix_run=str(fix_run.id),
+            expected_segment=segment,
+            current_segment=resume_segment(fix_run),
+        )
+        return VariationsStep.ENDED
     if not FixRequest.model_validate(fix_run.request).variations_pending:
         return VariationsStep.DONE
     if fix_run.state != AgentFixRun.State.RUNNING:
         # Room under the running-fix caps, or why there is none.
-        refusal = claim(fix_run_id)
+        refusal = claim(fix_run_id, segment=segment)
         if refusal is not None:
             return _CLAIMED[refusal]
         fix_run.refresh_from_db()
@@ -178,7 +188,7 @@ def _advance(fix_run_id: str) -> VariationsStep:
             step=FixStep.VARIATIONS, updated_at=timezone.now()
         )
     if fix_run.suite_version_id is None:
-        return _write(fix_run)
+        return _write(fix_run, segment=segment)
     variations = written_variations(fix_run.suite_version)
     run = (
         HostedHarnessJob.no_workspace_objects.filter(
@@ -215,7 +225,7 @@ def _advance(fix_run_id: str) -> VariationsStep:
             if exc.code == "fix_budget_exhausted"
             else AgentFixRun.State.FAILED
         )
-        return _end(fix_run, state, exc.code, exc.message)
+        return _end(fix_run, state, exc.code, exc.message, expected_segment=segment)
     if run.state not in FINISHED_RUN_STATES:
         return VariationsStep.CHECKING
     if run.state != HostedHarnessJob.State.COMPLETED:
@@ -224,11 +234,12 @@ def _advance(fix_run_id: str) -> VariationsStep:
             AgentFixRun.State.FAILED,
             "fix_variations_run_failed",
             "the current version's run on the variations did not finish",
+            expected_segment=segment,
         )
-    return _settle(fix_run, run, variations)
+    return _settle(fix_run, run, variations, segment=segment)
 
 
-def _write(fix_run: AgentFixRun) -> VariationsStep:
+def _write(fix_run: AgentFixRun, *, segment: int | None = None) -> VariationsStep:
     """Ask the builder for the variations once, then wait for its save to land."""
     command = HostedHarnessConversationMessage.no_workspace_objects.filter(
         conversation__job_id=fix_run.environment_id,
@@ -244,12 +255,23 @@ def _write(fix_run: AgentFixRun) -> VariationsStep:
             id=fix_run.environment_id
         )
         if unsaved := unsaved_changes(fresh_draft_pieces(environment)):
-            return _end(fix_run, AgentFixRun.State.FAILED, *_draft_opened(unsaved))
+            return _end(
+                fix_run,
+                AgentFixRun.State.FAILED,
+                *_draft_opened(unsaved),
+                expected_segment=segment,
+            )
     if command is None:
         # The builder writes from the environment as it is now: it must be as it ran.
         moved = variations_source_moved(environment, _source_run(fix_run))
         if moved is not None:
-            return _end(fix_run, AgentFixRun.State.FAILED, moved.code, moved.message)
+            return _end(
+                fix_run,
+                AgentFixRun.State.FAILED,
+                moved.code,
+                moved.message,
+                expected_segment=segment,
+            )
         _ask_builder(fix_run)
         return VariationsStep.WRITING
     turn = HostedHarnessConversationEvent.no_workspace_objects.filter(
@@ -265,6 +287,7 @@ def _write(fix_run: AgentFixRun) -> VariationsStep:
             AgentFixRun.State.FAILED,
             "fix_variations_failed",
             "the environment's builder could not write the variations",
+            expected_segment=segment,
         )
     # The turn's save lands just after it ends; a turn that saved nothing never lands.
     if turn is not None and timezone.now() - turn.emitted_at > _LANDING_GRACE:
@@ -273,6 +296,7 @@ def _write(fix_run: AgentFixRun) -> VariationsStep:
             AgentFixRun.State.FAILED,
             "fix_variations_failed",
             "the environment's builder finished without saving the variations",
+            expected_segment=segment,
         )
     return VariationsStep.WRITING
 
@@ -654,7 +678,11 @@ def _outdate_workspace(
 
 
 def _settle(
-    fix_run: AgentFixRun, run: HostedHarnessJob, variations: Mapping[str, str]
+    fix_run: AgentFixRun,
+    run: HostedHarnessJob,
+    variations: Mapping[str, str],
+    *,
+    segment: int | None = None,
 ) -> VariationsStep:
     """Keep the variations the base version failed as targets, held back with the cases
     they vary, and start the fix's time. Too few failing cases even so ends the fix, with
@@ -672,6 +700,8 @@ def _settle(
     # below the floor, where its next look would start the engine.
     with transaction.atomic():
         locked = AgentFixRun.no_workspace_objects.select_for_update().get(id=fix_run.id)
+        if segment is not None and resume_segment(locked) != segment:
+            return VariationsStep.ENDED
         if locked.state != AgentFixRun.State.RUNNING:
             return (
                 VariationsStep.STOPPING
@@ -727,6 +757,7 @@ def _settle(
                 f" builder wrote {_count(len(variations), 'variation')} of them, and"
                 f" {len(kept)} failed on the current version:"
                 f" {_count(len(failing), 'failing case')}, and an epoch needs {floor}.",
+                expected_segment=segment,
             )
     logger.info(
         "agent_fix_variations_settled",
@@ -814,7 +845,17 @@ def _count(number: int, noun: str) -> str:
 
 
 def _end(
-    fix_run: AgentFixRun, state: AgentFixRun.State, code: str, message: str
+    fix_run: AgentFixRun,
+    state: AgentFixRun.State,
+    code: str,
+    message: str,
+    *,
+    expected_segment: int | None = None,
 ) -> VariationsStep:
-    close_fix_run(fix_run.id, state, failure={"code": code, "message": message})
+    close_fix_run(
+        fix_run.id,
+        state,
+        failure={"code": code, "message": message},
+        expected_segment=expected_segment,
+    )
     return VariationsStep.ENDED
