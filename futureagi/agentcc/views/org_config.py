@@ -10,6 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.guardrail_config_validation import guardrails_remediation_error
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
@@ -279,6 +280,9 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             reason = reason or alerting_settings_error(
                 instance.alerting or {}, lookups=lookups
             )
+            # Nor with a remediation the gateway does not support, which would
+            # detect matches without redacting them.
+            reason = reason or guardrails_remediation_error(instance.guardrails or {})
             if reason:
                 return self._gm.bad_request(reason)
             # Fail closed: an older version can hold keys the gateway contract

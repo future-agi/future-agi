@@ -9,6 +9,7 @@ from agentcc.guardrail_config_validation import (
     builtin_config_error,
     colliding_check_names,
     duplicate_check_identity,
+    remediation_error,
 )
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
@@ -415,6 +416,10 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     f"Check at index {i} has invalid enabled"
                 )
+            if check.get("enabled", True) and (
+                reason := remediation_error(check["name"], check.get("config"))
+            ):
+                raise serializers.ValidationError(f"Check at index {i}: {reason}")
             # Defer selected builtin config to effective-state validation so
             # malformed config cannot block deactivation/disable recovery. Keep
             # nonselected public envelope rules (and the existing keyword rule).
