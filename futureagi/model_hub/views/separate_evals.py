@@ -5407,6 +5407,9 @@ class CompositeEvalDetailView(APIView):
           aggregation_enabled, aggregation_function,
           child_template_ids (replaces the child list),
           child_weights (map of child_id -> weight).
+
+        Child pins merge per child: omitted, null, {}, or unnamed retained children
+        keep live pins; null/"" clears; deleted or mismatched retained pins return 400.
         """
         import re
 
@@ -5600,14 +5603,47 @@ class CompositeEvalDetailView(APIView):
                     )
                     parent_update_fields.append("eval_type")
                     try:
-                        pinned_versions = (
-                            _resolve_child_pinned_versions(
-                                req.child_template_ids, req.child_pinned_versions
-                            )
-                            or {}
+                        resolved_pins = _resolve_child_pinned_versions(
+                            req.child_template_ids, req.child_pinned_versions
                         )
                     except ValueError as ve:
                         return self._gm.bad_request(str(ve))
+
+                    explicit_pins = resolved_pins or {}
+                    uncovered_child_ids = [
+                        child_id
+                        for child_id in req.child_template_ids
+                        if child_id not in explicit_pins
+                    ]
+                    existing_pins: dict[str, EvalTemplateVersion | None] = {}
+                    if uncovered_child_ids:
+                        existing_pins = {
+                            str(link.child_id): link.pinned_version
+                            for link in CompositeEvalChild.objects.filter(
+                                parent=parent,
+                                deleted=False,
+                                child_id__in=uncovered_child_ids,
+                            ).select_related("pinned_version")
+                        }
+                        for child_id in uncovered_child_ids:
+                            existing_pin = existing_pins.get(child_id)
+                            if existing_pin is not None and (
+                                existing_pin.deleted
+                                or str(existing_pin.eval_template_id) != child_id
+                            ):
+                                return self._gm.bad_request(
+                                    f"Pinned version {existing_pin.id} is invalid "
+                                    f"for child template {child_id}."
+                                )
+
+                    effective_pins = {
+                        child_id: (
+                            explicit_pins[child_id]
+                            if child_id in explicit_pins
+                            else existing_pins.get(child_id)
+                        )
+                        for child_id in req.child_template_ids
+                    }
 
                     # Soft-delete existing children links, then recreate
                     CompositeEvalChild.objects.filter(
@@ -5623,7 +5659,7 @@ class CompositeEvalDetailView(APIView):
                                 child=child_map[child_id],
                                 order=i,
                                 weight=weights.get(child_id, 1.0),
-                                pinned_version=pinned_versions.get(child_id),
+                                pinned_version=effective_pins.get(child_id),
                                 config=child_configs.get(child_id) or {},
                             )
                             for i, child_id in enumerate(req.child_template_ids)
