@@ -298,13 +298,18 @@ class FeedAlertRuleSerializer(serializers.Serializer):
             recheck = current is None or (
                 merged.get("enabled", True) and not current.enabled
             )
-            if not recheck and _same_id(merged.get("project_id"), current.project_id):
+            if (
+                current is not None
+                and not recheck
+                and _same_id(merged.get("project_id"), current.project_id)
+            ):
                 project = current.project
             else:
                 project = _project(merged.get("project_id"), organization, workspace)
             channel_id = merged.get("slack_channel_id")
             if (
-                not recheck
+                current is not None
+                and not recheck
                 and _same_id(
                     merged.get("slack_connection_id"), current.slack_connection_id
                 )
