@@ -488,3 +488,24 @@ def test_detail_span_tags_and_project_scope(saved_ch):
     span = detail["observation_spans"][0]["observation_span"]
     assert span["tags"] == ["span-saved"]
     assert detail["trace"]["tags"] == ["ingested"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ('["plain"]', ["plain"]),
+        (
+            '["plain", {"name": "styled", "color": "#ff0000"}]',
+            ["plain", {"name": "styled", "color": "#ff0000"}],
+        ),
+        ("[]", []),
+        (["already", "parsed"], ["already", "parsed"]),
+        ("not json", []),
+        (None, []),
+    ],
+)
+def test_list_row_tags_are_a_list(raw, expected):
+    from tracer.views.trace import _trace_list_row_tags
+
+    # The list grid's Tags cell only shows a list; ClickHouse returns JSON text.
+    assert _trace_list_row_tags({"trace_tags": raw}) == expected
