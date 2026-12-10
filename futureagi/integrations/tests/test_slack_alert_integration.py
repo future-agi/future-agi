@@ -193,6 +193,89 @@ class TestSlackIntegrationAPI:
         assert replay.status_code == status.HTTP_302_FOUND
         assert "slack=error" in replay["Location"]
 
+    def test_callback_with_another_browsers_cookie_is_refused_and_stores_nothing(
+        self, settings, api_client, organization, workspace, user
+    ):
+        settings.SLACK_CLIENT_ID = "client-id"
+        settings.SLACK_CLIENT_SECRET = "client-secret"
+        settings.APP_BASE_URL = "https://app.example.com"
+        started = slack_oauth.start_slack_install(
+            organization=organization, workspace=workspace, user=user
+        )
+        state_value = parse_qs(urlparse(started["authorization_url"]).query)["state"][0]
+
+        api_client.cookies[slack_oauth.browser_cookie_name()] = (
+            slack_oauth.new_browser_value()
+        )
+        with patch("integrations.views.slack.exchange_slack_code") as exchange:
+            response = api_client.get(
+                "/integrations/slack/callback/",
+                {"state": state_value, "code": "temporary-code"},
+            )
+
+        assert response.status_code == status.HTTP_302_FOUND
+        assert response["Location"].endswith(
+            "/dashboard/settings/integrations?slack=error"
+        )
+        exchange.assert_not_called()
+        assert not IntegrationConnection.no_workspace_objects.filter(
+            organization=organization, platform=IntegrationPlatform.SLACK
+        ).exists()
+        # The refused attempt did not use up the state.
+        context = slack_oauth.consume_slack_state(
+            state_value, browser_value=started["browser_value"]
+        )
+        assert context["workspace_id"] == str(workspace.id)
+
+    def test_install_keeps_a_valid_cookie_and_replaces_a_malformed_one(
+        self, settings, signed_in_client
+    ):
+        settings.SLACK_CLIENT_ID = "client-id"
+        settings.SLACK_CLIENT_SECRET = "client-secret"
+        name = slack_oauth.browser_cookie_name()
+        existing = slack_oauth.new_browser_value()
+
+        signed_in_client.cookies[name] = existing
+        kept = signed_in_client.post("/integrations/slack/install/", {}, format="json")
+        assert kept.status_code == status.HTTP_200_OK
+        assert kept.cookies[name].value == existing
+
+        signed_in_client.cookies[name] = "not-a-valid-value"
+        replaced = signed_in_client.post(
+            "/integrations/slack/install/", {}, format="json"
+        )
+        assert replaced.status_code == status.HTTP_200_OK
+        assert replaced.cookies[name].value != "not-a-valid-value"
+        assert slack_oauth._BROWSER_VALUE.fullmatch(replaced.cookies[name].value)
+
+    @pytest.mark.parametrize(
+        ("base_url", "name", "secure"),
+        [
+            ("https://app.example.com", "__Host-fai_slack_b", True),
+            ("http://localhost:8000", "fai_slack_b", False),
+        ],
+    )
+    def test_install_cookie_flags_follow_the_scheme(
+        self, settings, signed_in_client, base_url, name, secure
+    ):
+        settings.SLACK_CLIENT_ID = "client-id"
+        settings.SLACK_CLIENT_SECRET = "client-secret"
+        settings.BASE_URL = base_url
+
+        response = signed_in_client.post(
+            "/integrations/slack/install/", {}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert slack_oauth.browser_cookie_name() == name
+        cookie = response.cookies[name]
+        assert bool(cookie["secure"]) is secure
+        assert cookie["httponly"]
+        assert cookie["samesite"] == "Lax"
+        assert cookie["path"] == "/"
+        assert not cookie["domain"]
+        assert int(cookie["max-age"]) == slack_oauth.STATE_TTL_SECONDS
+
     def test_channels_are_scoped_to_the_current_workspace_and_decrypt_server_side(
         self, monkeypatch, auth_client, slack_connection
     ):
