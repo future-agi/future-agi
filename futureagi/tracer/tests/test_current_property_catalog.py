@@ -2525,7 +2525,11 @@ def test_catalog_decides_each_url_again_on_every_read(
     trace = uuid4().hex
     catalog_sources.span(project, trace, at=_AT, value=url)
     catalog_sources.index(scope, {url: (_AT, _AT)})
-    reader = catalog_sources.reader(organization)
+    # One reader for both reads, on purpose: its read budget is given room for
+    # two reads, as each request's reader has room for one.
+    reader = catalog_sources.reader(
+        organization, deadline=read_budget.ReadDeadline.start(20_000)
+    )
     assert _served(_read_all(reader, scope)) == [url]
 
     # Another span of the same trace now links a call whose run keeps no
