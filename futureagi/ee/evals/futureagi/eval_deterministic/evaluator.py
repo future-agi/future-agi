@@ -345,12 +345,15 @@ class DeterministicEvaluator(LLM):
         self._validate_protect_input_types()
 
         metric = self._resolve_protect_metric(eval_name, call_type)
+        # The request's organization: audio in the platform's own bucket is
+        # read for it only.
         self.llm = LLM(
             is_judge=True,
             model_name=metric,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
             provider=call_type,
+            org_id=self.kwargs.get("organization_id"),
         )
         protect_result = self.llm._get_completion_content(chat_history)
         if isinstance(protect_result, dict):
