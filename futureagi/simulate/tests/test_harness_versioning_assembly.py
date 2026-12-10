@@ -974,15 +974,18 @@ class TestTodaysPath:
         }
         assert uploads["/work/authoring.tar.gz"] == storage.objects[default_pair]
         assert run.payload["metadata"]["authoring_object_key"] == default_pair
-        assert set(gateway.client.params.allowed_domains) == set(
-            gateway_module._resolved_egress_domains(
+        # A simulation-only code run also reaches the package indexes it installs from.
+        assert set(gateway.client.params.allowed_domains) == {
+            *gateway_module._resolved_egress_domains(
                 run.payload,
                 {},
                 {"AGENTCC_BASE_URL": "https://gateway.example.test"},
                 "platform.example.com",
                 browser_sites=(),
-            )
-        )
+            ),
+            "pypi.org",
+            "files.pythonhosted.org",
+        }
 
 
 class TestLaunchFailure:
@@ -1366,6 +1369,73 @@ class TestLaunchMiss:
         assert gateway.client.params is None
         assert run.state == HostedHarnessJob.State.FAILED
         assert run.failure["code"] == "bundle_cache_miss_egress"
+
+    def test_a_cache_hit_run_reaches_the_package_indexes_but_not_the_source_hosts(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-install", storage)
+        run = _run(environment)
+        assert run.payload["source"]["kind"] == "github"
+        assert run.payload["metadata"]["simulation_only"] is True
+
+        _launch(gateway, run)
+
+        assert run.payload["metadata"]["assembly"]["outcome"] == "hit"
+        dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
+        packages = {"pypi.org", "files.pythonhosted.org"}
+        sources = {
+            "github.com",
+            "codeload.github.com",
+            "api.github.com",
+            "objects.githubusercontent.com",
+            "raw.githubusercontent.com",
+        }
+        assert packages <= set(gateway.client.params.allowed_domains)
+        assert packages <= set(dispatched["metadata"]["egress_allowed_hosts"])
+        assert not sources & set(gateway.client.params.allowed_domains)
+        assert not sources & set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    def test_a_cache_miss_run_keeps_the_authoring_hosts(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(user, workspace, "asm-miss-install", storage)
+        _uncache(environment)
+        run = _off_defaults(_run(environment))
+
+        _launch(gateway, run)
+
+        assert run.payload["metadata"]["assembly"]["outcome"] == "miss"
+        assert {"github.com", "pypi.org", "files.pythonhosted.org"} <= set(
+            gateway.client.params.allowed_domains
+        )
+
+    def test_too_many_egress_domains_for_the_package_install_fail_the_run(
+        self, user, workspace, storage, gateway, settings
+    ):
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        environment = _environment(user, workspace, "asm-hit-install-cap", storage)
+        run = _run(environment)
+        own = gateway_module._resolved_egress_domains(
+            run.payload,
+            {},
+            {"AGENTCC_BASE_URL": "https://gateway.example.test"},
+            "platform.example.com",
+            browser_sites=(),
+        )
+        # The run's own domains fit; adding the two package hosts does not.
+        gateway.client.max_egress_domains = len(own) + 1
+
+        attempt = _launch(gateway, run)
+
+        assert attempt.terminal_failure["code"] == "agent_install_egress"
+        assert attempt.terminal_failure["stage"] == "validating_environment"
+        assert attempt.terminal_failure["domain"] == "environment"
+        assert gateway.client.params is None
+        assert run.state == HostedHarnessJob.State.FAILED
+        assert run.failure["code"] == "agent_install_egress"
 
 
 class TestOverlay:
