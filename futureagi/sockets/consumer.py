@@ -7,6 +7,7 @@ import structlog
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.db import DatabaseError
 
+from sockets.exceptions import WebsocketSendAfterClose, live_update_send
 from sockets.membership import MembershipSocketGuard, user_socket_group
 from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import resolve_socket_organization
@@ -479,10 +480,15 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 return
         else:
             return
+        token = live_update_send.set(True)
         try:
             await self.send_json(data)
-        except Exception:
+        except WebsocketSendAfterClose:
+            logger.warning("websocket_send_after_close")
+        except Exception:  # noqa: BLE001 - keep send failures local to this event
             logger.exception("websocket_send_failed")
+        finally:
+            live_update_send.reset(token)
 
     async def membership_changed(self, event):
         """Revalidate now; one of this user's memberships has changed."""

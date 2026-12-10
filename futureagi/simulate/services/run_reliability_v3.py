@@ -437,7 +437,7 @@ def trial_passes(
             run_id: rollup["trial_pass"]
             for run_id, rollup in scan_run_verdicts(missed, specs).items()
         },
-        shape="trials:v1",
+        shape="trials:v2",
         key_inputs=key_inputs,
     )
 
@@ -661,7 +661,7 @@ def scenario_summaries(
         everyone,
         lambda missed: _scenario_counts_of(missed, specs),
         # v4: a trial that never finished in an ended run is not scored.
-        shape="scenarios:v4",
+        shape="scenarios:v5",
         key_inputs=shared_keys,
     )
     trial_rates = {
@@ -792,7 +792,7 @@ def run_verdict_summaries(
     cached = cached_run_values(
         everyone,
         _read_missed,
-        shape="run-verdicts:v1",
+        shape="run-verdicts:v2",
         key_inputs=shared_keys,
     )
 
@@ -839,3 +839,125 @@ def run_verdict_summaries(
             ),
         }
     return trials, scenario_rollups, graded, run_numbers
+
+
+BASELINE_CANDIDATES_PER_PIN = 20
+VersionPin = tuple[str | None, str | None]  # (environment_version_id, suite_version_id)
+
+
+def pin_of(held: Mapping[str, Any] | None) -> VersionPin | None:
+    """A run's (environment version, suite version) ids; None when unpinned."""
+    env = ((held or {}).get("environment_version") or {}).get("id")
+    suite = ((held or {}).get("suite_version") or {}).get("id")
+    return (
+        (str(env) if env else None, str(suite) if suite else None)
+        if env or suite
+        else None
+    )
+
+
+def default_baseline_candidates(
+    run_test_id: Any, version_labels: Mapping[str, Mapping[str, Any]]
+) -> dict[VersionPin, list[Any]]:
+    """The earliest completed runs of the run test on each pin the page shows,
+    oldest first, at most BASELINE_CANDIDATES_PER_PIN each. Two queries."""
+    from simulate.models import HostedHarnessJob, TestExecution
+    from simulate.selectors.runs import user_executions
+
+    pins: set[VersionPin] = {
+        pin for held in version_labels.values() if (pin := pin_of(held)) is not None
+    }
+    if not pins:
+        return {}
+
+    env_ids = {env for env, _ in pins if env}
+    suite_ids = {suite for _, suite in pins if suite}
+    pin_filter = Q()
+    if env_ids:
+        pin_filter |= Q(environment_version_id__in=env_ids)
+    if suite_ids:
+        pin_filter |= Q(suite_version_id__in=suite_ids)
+
+    completed_ids = (
+        user_executions()
+        .filter(
+            run_test_id=run_test_id,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+        )
+        .values("id")
+    )
+    rows = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            pin_filter,
+            test_execution__in=completed_ids,
+        )
+        .exclude(
+            environment_version__isnull=True,
+            suite_version__isnull=True,
+            locked_version__isnull=True,
+        )
+        .order_by("test_execution__created_at", "test_execution_id", "created_at")
+        .values_list("test_execution_id", "environment_version_id", "suite_version_id")
+    )
+
+    newest: dict[Any, VersionPin] = {}
+    for execution_id, env_id, suite_id in rows:
+        newest[execution_id] = (
+            str(env_id) if env_id else None,
+            str(suite_id) if suite_id else None,
+        )
+
+    picked: dict[VersionPin, list[Any]] = defaultdict(list)
+    for execution_id, pin in newest.items():
+        if pin in pins and len(picked[pin]) < BASELINE_CANDIDATES_PER_PIN:
+            picked[pin].append(execution_id)
+
+    all_picked_ids = [
+        execution_id for group in picked.values() for execution_id in group
+    ]
+    if not all_picked_ids:
+        return {}
+
+    by_id = {
+        execution.id: execution
+        for execution in user_executions().filter(id__in=all_picked_ids)
+    }
+    return {
+        pin: [by_id[eid] for eid in ids if eid in by_id] for pin, ids in picked.items()
+    }
+
+
+def default_baselines(
+    version_labels: Mapping[str, Mapping[str, Any]],
+    candidates: Mapping[VersionPin, list[Any]],
+    scenario_rollups: Mapping[Any, Mapping[str, Any]],
+    graded: Mapping[Any, Mapping[str, Any]],
+    run_numbers: Mapping[Any, int | None],
+) -> dict[str, dict[str, Any] | None]:
+    """Each listed run's default baseline: the earliest completed, scored run on its pin."""
+    by_pin: dict[VersionPin, dict[str, Any] | None] = {}
+    for pin, group in candidates.items():
+        chosen: dict[str, Any] | None = None
+        for execution in group:
+            grade = graded.get(execution.id) or {}
+            rollup = scenario_rollups.get(execution.id) or {}
+            if (
+                grade.get("graded_pass_rate") is not None
+                or rollup.get("scenario_pass_rate") is not None
+            ):
+                chosen = {
+                    "id": str(execution.id),
+                    "run_number": run_numbers.get(execution.id),
+                    "graded_pass_rate": grade.get("graded_pass_rate"),
+                    "scenario_pass_rate": rollup.get("scenario_pass_rate"),
+                    "scenarios_flaky": rollup.get("scenarios_flaky"),
+                }
+                break
+        by_pin[pin] = chosen
+
+    return {
+        execution_id: (
+            by_pin.get(held_pin) if (held_pin := pin_of(held)) is not None else None
+        )
+        for execution_id, held in version_labels.items()
+    }
