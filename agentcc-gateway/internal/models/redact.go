@@ -377,19 +377,16 @@ func misreadUserinfo(u *url.URL) []string {
 const misreadWrapping = `"'.,;()[]{}<>`
 
 // misreadBoundary returns the length of the boundary that starts at
-// message[i], or 0 when none does. A boundary ends a host or a port in a
-// message: one of the bytes no host url.Parse accepts, or a port, can hold;
-// the "->" between "proxy:port" and "host:port" in a SOCKS dial error; or a
-// JSON \uXXXX escape, the form a JSON body gives such a byte. With arrow
-// false the "->" is not a boundary, which reads a host that holds one whole.
-func misreadBoundary(message string, i int, arrow bool) int {
+// message[i], or 0 when none does. A boundary ends a word that may be a host
+// or a port in a message: one of the bytes no host url.Parse accepts, or a
+// port, can hold, or a JSON \uXXXX escape, the form a JSON body gives such a
+// byte. The "->" between "proxy:port" and "host:port" in a SOCKS dial error is
+// not one, since a host can hold it; removeMisreadUserinfo splits a word there
+// itself.
+func misreadBoundary(message string, i int) int {
 	switch message[i] {
 	case ' ', '\t', '\n', '\r', ':', '/', '@', '?', '#':
 		return 1
-	case '-':
-		if arrow && i+1 < len(message) && message[i+1] == '>' {
-			return 2
-		}
 	case '\\':
 		if i+5 < len(message) && message[i+1] == 'u' && isHex4(message[i+2:i+6]) {
 			return 6
@@ -411,116 +408,404 @@ func isHex4(s string) bool {
 }
 
 // removeMisreadUserinfo replaces each word of message that is one of pieces,
-// on its own or inside misreadWrapping. It reads message once, so its cost
-// stays linear however many pieces there are.
+// on its own or inside misreadWrapping. A word runs to the next
+// misreadBoundary. A "->" in a word splits it, as between "proxy:port" and
+// "host:port" in a SOCKS dial error, but a host can hold "->" too: while one
+// lies ahead, the rest of the word, then its core, then a host in markup after
+// a '<' or a '>' (as in "<b>pass->word</b>") is tried before the split. A "->"
+// whose '>' is spelled as an HTML entity or a JSON escape is read as "->", in
+// the message and in each piece, and written back as it was spelled.
+//
+// Each byte of message is read a constant number of times by the forward
+// passes: the spellings, the words and their arrows, the segments between
+// arrows, the runs of misreadWrapping and the markup cuts, each read behind a
+// cursor that only moves forward. Each word's backward walks read at most the
+// word, each step a binary search over the pieces still matching. So the cost
+// is O(n log P) for n message bytes and P pieces, with no term in words times
+// pieces or segments times length. Preparing the pieces reads each a constant
+// number of times and sorts those that can hold an arrow, each comparison
+// reading at most the shorter of two, so O(m log P) for m bytes of pieces.
 func removeMisreadUserinfo(message string, pieces map[string]bool) string {
 	if len(pieces) == 0 {
 		return message
 	}
-	// A "-&gt;" is read as the "->" it stands for; escapedArrows marks where, so
-	// the text written back keeps the spelling it had.
-	var escapedArrows map[int]bool
-	if strings.Contains(message, escapedArrow) {
-		message, escapedArrows = readEscapedArrows(message)
+	message, spellings := readArrowSpellings(message)
+	if len(spellings.at) > 0 {
+		// Each piece is read the same way, so one spelled as the message was
+		// still matches it, and two spellings of one piece become one.
+		read := make(map[string]bool, len(pieces))
+		for piece := range pieces {
+			text, _ := readArrowSpellings(piece)
+			read[text] = true
+		}
+		pieces = read
 	}
-	maxLen := 0
-	// arrowLens holds the lengths a word or a core must have to be a piece that
-	// holds "->" (or ends in '-', which a core cut before a '>' leaves). Only a
-	// word of such a length is looked up, so a long word is not hashed once per
-	// segment of it.
-	arrowLens := make(map[int]bool)
+	r := &misreadRedactor{message: message, pieces: pieces, spellings: spellings}
 	for piece := range pieces {
-		maxLen = max(maxLen, len(piece))
+		r.maxLen = max(r.maxLen, len(piece))
+		// Only such a piece can be the rest of a word from before a "->", or
+		// the core of that rest, which ends in '-' when cut before the '>'.
 		if strings.Contains(piece, "->") || strings.HasSuffix(piece, "-") {
-			arrowLens[len(piece)] = true
+			r.reversed = append(r.reversed, reversedBytes(piece))
 		}
 	}
-	var out strings.Builder
-	out.Grow(len(message))
-	// wordEnd is where the word that holds i ends with "->" not a boundary, and
-	// coreEnd is that end less the misreadWrapping bytes at its tail. Both are
-	// found once per word, not once per segment of it.
-	wordEnd, coreEnd, lastArrow := 0, 0, -1
+	slices.Sort(r.reversed)
+	r.out.Grow(len(message))
 	for i := 0; i < len(message); {
-		if n := misreadBoundary(message, i, true); n > 0 {
-			if escapedArrows[i] {
-				out.WriteString(escapedArrow)
-			} else {
-				out.WriteString(message[i : i+n])
-			}
+		// No '>' read for another spelling is part of a boundary.
+		if n := misreadBoundary(message, i); n > 0 {
+			r.out.WriteString(message[i : i+n])
 			i += n
 			continue
 		}
-		if len(arrowLens) > 0 {
-			if i >= wordEnd {
-				wordEnd = i
-				for wordEnd < len(message) && misreadBoundary(message, wordEnd, false) == 0 {
-					wordEnd++
-				}
-				coreEnd = trimWrapping(message, i, wordEnd)
-				// Found once per word, so a long word with no arrow left in
-				// the rest of it is not scanned again at every segment.
-				lastArrow = strings.LastIndex(message[i:wordEnd], "->")
-				if lastArrow >= 0 {
-					lastArrow += i
-				}
+		end := i
+		r.arrows = r.arrows[:0]
+		for end < len(message) && misreadBoundary(message, end) == 0 {
+			if message[end] == '-' && end+1 < len(message) && message[end+1] == '>' {
+				r.arrows = append(r.arrows, end)
 			}
-			// A host that holds "->" is one word; try that before splitting there.
-			if lastArrow >= i {
-				if text, ok := redactArrowWord(message, i, wordEnd, coreEnd, pieces, arrowLens); ok {
-					out.WriteString(text)
-					i = wordEnd
-					continue
-				}
-				if prefix, text, end, ok := redactArrowInMarkup(message, i, wordEnd, pieces, arrowLens); ok {
-					out.WriteString(removeMisreadAngleParts(prefix, pieces, maxLen))
-					out.WriteString(text)
-					i = end
-					continue
-				}
-			}
+			end++
 		}
-		j := i
-		for j < len(message) && misreadBoundary(message, j, true) == 0 {
-			j++
-		}
-		word := message[i:j]
-		if text, ok := redactMisreadWord(word, pieces, maxLen); ok {
-			out.WriteString(text)
-		} else if strings.ContainsAny(word, "<>") {
-			out.WriteString(removeMisreadAngleParts(word, pieces, maxLen))
-		} else {
-			out.WriteString(word)
-		}
-		i = j
+		r.word(i, end)
+		i = end
 	}
-	return out.String()
+	return r.out.String()
 }
 
-// escapedArrow is the "->" of a SOCKS dial error as HTML writes it.
-const escapedArrow = "-&gt;"
+// misreadRedactor is what removeMisreadUserinfo keeps while it writes one
+// message.
+type misreadRedactor struct {
+	message string
+	pieces  map[string]bool
+	maxLen  int
+	out     strings.Builder
 
-// readEscapedArrows is message with each escapedArrow written as "->", and the
-// offsets in that text where one stood.
-func readEscapedArrows(message string) (string, map[int]bool) {
-	var b strings.Builder
-	b.Grow(len(message))
-	arrows := make(map[int]bool)
-	for {
-		i := strings.Index(message, escapedArrow)
-		if i < 0 {
-			b.WriteString(message)
-			return b.String(), arrows
-		}
-		b.WriteString(message[:i])
-		arrows[b.Len()] = true
-		b.WriteString("->")
-		message = message[i+len(escapedArrow):]
+	// reversed is each piece that holds "->" or ends in '-', written
+	// backwards, in sorted order.
+	reversed []string
+
+	// spellings is where the message had a '>' spelled another way, and
+	// spelled is how many of those have been written or passed over.
+	spellings arrowSpellings
+	spelled   int
+
+	// Kept from word to word: where each "->" of the word starts, and where a
+	// piece in reversed starts when it runs to the end of the word (wordHits)
+	// or to the end of its core (coreHits).
+	arrows, wordHits, coreHits []int
+}
+
+// word writes message[from:to], a word whose arrows start at r.arrows, with
+// the pieces in it replaced.
+func (r *misreadRedactor) word(from, to int) {
+	m, arrows := r.message, r.arrows
+	if len(arrows) == 0 {
+		r.segment(from, to)
+		return
 	}
+	// With no piece that can hold an arrow, the word is only split at each.
+	tryRest := len(r.reversed) > 0
+	coreEnd := to
+	var wordHits, coreHits []int
+	if tryRest {
+		coreEnd = trimWrapping(m, from, to)
+		r.wordHits = r.suffixHits(r.wordHits, from, to)
+		wordHits, coreHits = r.wordHits, r.wordHits
+		if coreEnd < to {
+			r.coreHits = r.suffixHits(r.coreHits, from, coreEnd)
+			coreHits = r.coreHits
+		}
+	}
+	// p is how far the word is written, and arrows[a] is the first arrow at or
+	// after p. cut is how far markup has been read for hosts, and lead is where
+	// the last run of misreadWrapping read from p ended. None of them moves
+	// back.
+	p, a, cut, lead := from, 0, from, -1
+	for p < to {
+		if a < len(arrows) && arrows[a] == p {
+			r.writeSpelled(p, p+2)
+			p += 2
+			a++
+			continue
+		}
+		if a == len(arrows) {
+			r.segment(p, to)
+			return
+		}
+		next := arrows[a]
+		if tryRest {
+			// The rest of the word is tried whole, then as its core: from past
+			// the run of misreadWrapping at p, which ends before the '-' at
+			// next, to coreEnd. A run already read is not read again.
+			if _, ok := slices.BinarySearch(wordHits, p); ok {
+				r.replace(p, p, to, to)
+				return
+			}
+			if lead < p {
+				lead = p
+				for lead < to && strings.IndexByte(misreadWrapping, m[lead]) >= 0 {
+					lead++
+				}
+			}
+			if _, ok := slices.BinarySearch(coreHits, lead); ok {
+				r.replace(p, lead, coreEnd, to)
+				return
+			}
+			// Then a host in markup: from after a cut before next to the cut
+			// after it, or to the end of the word. The hosts read lie between
+			// cuts, and cut moves past each, so none is read twice.
+			c, hit := max(cut, p), false
+			for c < next && !hit {
+				if !angleCut(m, c) {
+					c++
+					continue
+				}
+				host := c + 1
+				for host < to && angleCut(m, host) {
+					host++
+				}
+				c = host
+				for c < to && !angleCut(m, c) {
+					c++
+				}
+				if start, end, ok := r.matchPiece(host, c); ok {
+					r.out.WriteString(removeMisreadAngleParts(m[p:host], r.pieces, r.maxLen))
+					r.replace(host, start, end, c)
+					hit = true
+				}
+			}
+			cut = c
+			if hit {
+				p = c
+				for a < len(arrows) && arrows[a] < p {
+					a++
+				}
+				continue
+			}
+		}
+		r.segment(p, next)
+		p = next
+	}
+}
+
+// suffixHits is hits, emptied, then filled in ascending order with each s in
+// [from, end) at which message[s:end] is a piece in r.reversed. It reads
+// message backwards from end once, keeping the range of r.reversed that
+// matches what it has read. The pieces in that range share the d bytes read
+// so far, so they are in order of their byte at d, after the one piece of
+// exactly d bytes, if there is one (pieces are distinct); each step narrows
+// the range with a binary search on that byte. The walk stops when the range
+// is empty or from is reached.
+func (r *misreadRedactor) suffixHits(hits []int, from, end int) []int {
+	hits = hits[:0]
+	lo, hi := 0, len(r.reversed)
+	for s := end - 1; s >= from && lo < hi; s-- {
+		d, c, in := end-1-s, r.message[s], r.reversed[lo:hi]
+		first := sort.Search(len(in), func(k int) bool { return len(in[k]) > d && in[k][d] >= c })
+		last := sort.Search(len(in), func(k int) bool { return len(in[k]) > d && in[k][d] > c })
+		lo, hi = lo+first, lo+last
+		if lo < hi && len(r.reversed[lo]) == d+1 {
+			hits = append(hits, s)
+		}
+	}
+	slices.Reverse(hits)
+	return hits
+}
+
+// matchPiece reports which part of message[from:to] is one of pieces: all of
+// it, or else its core, what is left with the misreadWrapping bytes at both
+// ends taken off. A part longer than every piece is not looked up.
+func (r *misreadRedactor) matchPiece(from, to int) (int, int, bool) {
+	m := r.message
+	if from < to && to-from <= r.maxLen && r.pieces[m[from:to]] {
+		return from, to, true
+	}
+	end := trimWrapping(m, from, to)
+	start := from
+	for start < end && strings.IndexByte(misreadWrapping, m[start]) >= 0 {
+		start++
+	}
+	if start < end && end-start <= r.maxLen && r.pieces[m[start:end]] {
+		return start, end, true
+	}
+	return 0, 0, false
+}
+
+// replace writes message[from:to] with message[start:end] written as
+// redacted. What follows end can hold a '>' read for another spelling, the
+// '>' after a piece that ends in '-', so it goes through writeSpelled; what
+// comes before start is misreadWrapping after a boundary, an arrow or a cut,
+// and cannot.
+func (r *misreadRedactor) replace(from, start, end, to int) {
+	r.out.WriteString(r.message[from:start])
+	r.out.WriteString(redacted)
+	r.writeSpelled(end, to)
+}
+
+// writeSpelled writes message[from:to] with each '>' that was read for
+// another spelling written back as that spelling. Writes come in increasing
+// order, so r.spelled only moves forward; it passes over the spellings in
+// text that was replaced.
+func (r *misreadRedactor) writeSpelled(from, to int) {
+	at := r.spellings.at
+	for r.spelled < len(at) && at[r.spelled] < from {
+		r.spelled++
+	}
+	for ; r.spelled < len(at) && at[r.spelled] < to; r.spelled++ {
+		k := at[r.spelled]
+		r.out.WriteString(r.message[from:k])
+		r.out.WriteString(r.spellings.table[r.spellings.index[r.spelled]])
+		from = k + 1
+	}
+	r.out.WriteString(r.message[from:to])
+}
+
+// segment writes message[from:to], a part of a word with no "->" in it, as
+// redacted when it is one of pieces, on its own or inside misreadWrapping,
+// and otherwise with each part of it between '<' and '>' that is one
+// replaced. Every '>' read for another spelling is the second byte of a
+// "->", so none is in it.
+func (r *misreadRedactor) segment(from, to int) {
+	part := r.message[from:to]
+	if text, ok := redactMisreadWord(part, r.pieces, r.maxLen); ok {
+		r.out.WriteString(text)
+	} else if strings.ContainsAny(part, "<>") {
+		r.out.WriteString(removeMisreadAngleParts(part, r.pieces, r.maxLen))
+	} else {
+		r.out.WriteString(part)
+	}
+}
+
+// arrowSpellings is where readArrowSpellings wrote a '>' for another spelling
+// of it, and what that spelling was.
+type arrowSpellings struct {
+	at    []int    // offsets of those '>' in the text returned, ascending
+	index []uint8  // for each offset, where its spelling is in table
+	table []string // each spelling seen, once; gtSpelling reads 80 at most
+}
+
+// readArrowSpellings is text with each '-' that is followed by a spelling of
+// '>' written as "->", and where it wrote those. A SOCKS dial error's "->"
+// can reach a message as "-&gt;", "-&#62;", "-&#x3e;" or with a JSON escape,
+// and each is read as the arrow it stands for. Text with neither "-&" nor a
+// '-' before a JSON escape in it is returned as it is.
+func readArrowSpellings(text string) (string, arrowSpellings) {
+	var spellings arrowSpellings
+	if !strings.Contains(text, "-&") && !strings.Contains(text, `-\u`) {
+		return text, spellings
+	}
+	var b strings.Builder
+	var seen map[string]uint8
+	done := 0 // text[:done] is in b
+	for i := 0; i+1 < len(text); i++ {
+		if text[i] != '-' {
+			continue
+		}
+		n := gtSpelling(text[i+1:])
+		if n == 0 {
+			continue
+		}
+		if seen == nil {
+			seen = make(map[string]uint8)
+			b.Grow(len(text))
+		}
+		spelling := text[i+1 : i+1+n]
+		k, ok := seen[spelling]
+		if !ok {
+			k = uint8(len(spellings.table))
+			seen[spelling] = k
+			spellings.table = append(spellings.table, spelling)
+		}
+		b.WriteString(text[done : i+1])
+		spellings.at = append(spellings.at, b.Len())
+		spellings.index = append(spellings.index, k)
+		b.WriteByte('>')
+		done = i + 1 + n
+		i = done - 1
+	}
+	if done == 0 {
+		return text, spellings
+	}
+	b.WriteString(text[done:])
+	return b.String(), spellings
+}
+
+// jsonGT is the JSON escape of '>', a backslash and then "u003e", as
+// encoding/json writes it.
+const jsonGT = `\` + "u003e"
+
+// gtSpelling is the length of the spelling of '>', other than '>' itself,
+// that s starts with, or 0 when it starts with none. The spellings are the
+// entity "&gt" in any letter case, and the numeric entities "&#62" and
+// "&#x3e" with at most eight digits, leading zeros included, each with or
+// without a closing ';'; and jsonGT, its last digit in either case. That
+// makes 80 spellings in all.
+func gtSpelling(s string) int {
+	if n := len(jsonGT); len(s) >= n && s[:n-1] == jsonGT[:n-1] && (s[n-1] == 'e' || s[n-1] == 'E') {
+		return n
+	}
+	if len(s) < 3 || s[0] != '&' {
+		return 0
+	}
+	n := 0
+	switch {
+	case (s[1] == 'g' || s[1] == 'G') && (s[2] == 't' || s[2] == 'T'):
+		n = len("&gt")
+	case s[1] == '#' && (s[2] == 'x' || s[2] == 'X'):
+		n = gtDigits(s, len("&#x"), 16)
+	case s[1] == '#':
+		n = gtDigits(s, len("&#"), 10)
+	}
+	if n > 0 && n < len(s) && s[n] == ';' {
+		n++
+	}
+	return n
+}
+
+// gtDigits is where the digits that start at s[from] end, read in base, when
+// there are one to eight of them and their value is that of '>', and 0
+// otherwise. The whole run is read, up to a ninth digit, so "&#621" is not
+// taken for "&#62" and a run longer than eight is refused.
+func gtDigits(s string, from, base int) int {
+	end, value := from, 0
+	for end < len(s) && end-from <= 8 {
+		d := hexValue(s[end])
+		if d < 0 || d >= base {
+			break
+		}
+		value = value*base + d
+		end++
+	}
+	if end == from || end-from > 8 || value != '>' {
+		return 0
+	}
+	return end
+}
+
+// hexValue is the value of c as a hexadecimal digit, or -1 when it is none.
+func hexValue(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	case c >= 'A' && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return -1
+}
+
+// reversedBytes is s written backwards, byte by byte.
+func reversedBytes(s string) string {
+	b := make([]byte, len(s))
+	for i := range len(s) {
+		b[len(b)-1-i] = s[i]
+	}
+	return string(b)
 }
 
 // trimWrapping is end less the misreadWrapping bytes at the tail of
-// message[from:end]. Callers find it once for a word, not once per segment.
+// message[from:end].
 func trimWrapping(message string, from, end int) int {
 	for end > from && strings.IndexByte(misreadWrapping, message[end-1]) >= 0 {
 		end--
@@ -532,54 +817,6 @@ func trimWrapping(message string, from, end int) int {
 // from a host. The '>' of a "->" does not.
 func angleCut(message string, i int) bool {
 	return message[i] == '<' || message[i] == '>' && (i == 0 || message[i-1] != '-')
-}
-
-// redactArrowWord is redactMisreadWord for message[i:end], whose core ends at
-// coreEnd, when it holds "->". Both bounds are found by the caller, and a word
-// or core is only looked up when its length is one a piece with an arrow has,
-// so the cost of a call does not grow with the rest of a long word.
-func redactArrowWord(message string, i, end, coreEnd int, pieces map[string]bool, arrowLens map[int]bool) (string, bool) {
-	if arrowLens[end-i] && pieces[message[i:end]] {
-		return redacted, true
-	}
-	start := i
-	for start < coreEnd && strings.IndexByte(misreadWrapping, message[start]) >= 0 {
-		start++
-	}
-	if coreEnd > start && arrowLens[coreEnd-start] && pieces[message[start:coreEnd]] {
-		return message[i:start] + redacted + message[coreEnd:end], true
-	}
-	return "", false
-}
-
-// redactArrowInMarkup looks for a host that holds "->" and starts after a '<'
-// or a '>' in the segment of the word message[i:wordEnd] that starts at i, as
-// in "<b>pass->word</b>", and ends before the next one. It returns the text
-// from i up to the host, what the host becomes, and where it ends.
-func redactArrowInMarkup(message string, i, wordEnd int, pieces map[string]bool, arrowLens map[int]bool) (string, string, int, bool) {
-	segEnd := i
-	for segEnd < wordEnd && misreadBoundary(message, segEnd, true) == 0 {
-		segEnd++
-	}
-	for c := i; c < segEnd; c++ {
-		if !angleCut(message, c) {
-			continue
-		}
-		start := c + 1
-		for start < wordEnd && angleCut(message, start) {
-			start++
-		}
-		end := start
-		for end < wordEnd && !angleCut(message, end) {
-			end++
-		}
-		if text, ok := redactArrowWord(message, start, end, trimWrapping(message, start, end), pieces, arrowLens); ok {
-			return message[i:start], text, end, true
-		}
-		// No cut lies inside what was just read.
-		c = max(c, end-1)
-	}
-	return "", "", 0, false
 }
 
 // redactMisreadWord replaces word when it is one of pieces, on its own or
