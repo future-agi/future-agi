@@ -351,7 +351,10 @@ class HarnessReleaseFitRowSerializer(serializers.Serializer):
 
 class HarnessReleaseFitToolSerializer(serializers.Serializer):
     name = serializers.CharField()
-    fields = serializers.ListField(child=serializers.CharField(), required=False)
+    # DRF's metaclass collects this API field before Serializer.fields is accessed.
+    fields = serializers.ListField(  # type: ignore[assignment]
+        child=serializers.CharField(), required=False
+    )
     description = serializers.CharField(allow_null=True, required=False)
 
 
