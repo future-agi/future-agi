@@ -21,6 +21,9 @@ def concrete_path(template):
             return "production"
         if name == "source":
             return "skills_text"
+        if name == "operation_key":
+            # A rollback receipt is read by the operation key the rollback was sent with.
+            return "22222222-2222-4222-8222-222222222222"
         assert name.endswith("_id"), (template, name)
         return "11111111-1111-4111-8111-111111111111"
 
