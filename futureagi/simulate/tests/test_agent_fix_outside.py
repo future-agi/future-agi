@@ -67,6 +67,7 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
+    attempts_used,
     outside_attempt_request,
     readable_cases,
 )
@@ -276,7 +277,9 @@ def _grade(fix_run, winner_id, *, evals=("relevance",), queued=1, lands=True):
     configs = _Configs(SimpleNamespace(id=name) for name in evals)
     sent = []
 
-    def queue(execution, chosen):
+    def queue(execution, chosen, *, keep_replaced):
+        # A fix's own check is a machine regrade: it never keeps a replaced answer.
+        assert keep_replaced is False
         sent.append(execution.id)
         if queued and lands:
             CallExecution.objects.filter(test_execution=execution).update(
@@ -984,14 +987,20 @@ class TestSubmit:
             payload=payload
         )
 
-        response = _submit(auth_client, source_run, base_commit=sent)
+        # The run now names a commit: its tree's listing is not asked of GitHub here.
+        with patch(
+            "simulate.services.agent_fix_tree.listed_tree_size", return_value=None
+        ):
+            response = _submit(auth_client, source_run, base_commit=sent)
+            started = AgentFixRun.no_workspace_objects.exists()
+            accepted = _submit(auth_client, source_run, base_commit="a" * 40)
 
         assert (response.status_code, response.json()["error"]) == (
             409,
             "fix_base_commit_moved",
         )
-        assert not AgentFixRun.no_workspace_objects.exists()
-        assert _submit(auth_client, source_run, base_commit="a" * 40).status_code == 201
+        assert not started
+        assert accepted.status_code == 201
 
     def test_a_run_takes_four_attempts(self, auth_client, source_run, temporal):
         previous = None
@@ -2668,6 +2677,36 @@ class TestCodingAgentKey:
         assert submitted.status_code == 422, submitted.content
         assert submitted.json()["error"] == "fix_targets_held_back"
         assert not AgentFixRun.no_workspace_objects.exists()
+        # A run the key starts is one its routes cannot read: a person starts it.
+        for message in (body["blocked"]["message"], submitted.json()["message"]):
+            assert "Ask a person to run the environment again" in message
+
+    def test_a_key_whose_run_had_its_attempts_is_told_a_person_runs_it_again(
+        self, coding_client, both_failing
+    ):
+        previous = None
+        for number in range(1, 5):
+            previous = _attempt(both_failing, number, previous=previous)
+
+        response = _submit(coding_client, both_failing)
+
+        assert (response.status_code, response.json()["error"]) == (
+            409,
+            "fix_attempts_used",
+        )
+        assert "Ask a person to run the environment again" in response.json()["message"]
+
+    @pytest.mark.parametrize("reader", ["coding_agent_key", "coding_agent_mcp", None])
+    def test_only_a_coding_agent_is_told_a_person_runs_it_again(self, reader):
+        message = attempts_used(4, reader=reader).message
+
+        if reader is None:
+            assert message == (
+                "This run has had its 4 attempts. Run the environment again, then fix"
+                " the new run."
+            )
+        else:
+            assert "Ask a person to run the environment again" in message
 
     def test_the_key_never_reads_another_callers_verdict(
         self, coding_client, both_failing

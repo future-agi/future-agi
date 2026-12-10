@@ -1871,6 +1871,71 @@ class TestGetMultiDatasetsColumnConfigs:
 
         assert_unknown_field_error(response, "legacyFilter")
 
+    def _column_config_ids(self, client, *scenarios):
+        import json
+
+        response = client.get(
+            "/simulate/scenarios/get-columns/",
+            {"scenarios": json.dumps([str(item.id) for item in scenarios])},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        return {item["id"] for item in response.json()["column_configs"]}
+
+    def test_get_columns_returns_own_scenario(self, auth_client, scenario):
+        assert self._column_config_ids(auth_client, scenario) == {str(scenario.id)}
+
+    def test_get_columns_excludes_other_organization(self, auth_client, scenario, db):
+        from accounts.models.organization import Organization
+
+        other_org = Organization.objects.create(name="Other Org")
+        # The workspace stays the caller's, so only the organization filter
+        # can exclude the row.
+        Scenarios.no_workspace_objects.filter(id=scenario.id).update(
+            organization=other_org
+        )
+        scenario.refresh_from_db()
+        assert scenario.workspace_id is not None
+
+        assert self._column_config_ids(auth_client, scenario) == set()
+
+    def test_get_columns_mixed_ids_keep_only_own(
+        self, auth_client, scenario, workspace, db
+    ):
+        from accounts.models.organization import Organization
+
+        other_org = Organization.objects.create(name="Other Org")
+        # Same workspace id as the caller, so only the organization filter
+        # can exclude this row.
+        foreign = Scenarios.no_workspace_objects.create(
+            name="Foreign Scenario",
+            description="Belongs to another organization",
+            source="Foreign source",
+            scenario_type=Scenarios.ScenarioTypes.DATASET,
+            organization=other_org,
+            workspace=workspace,
+            status=StatusType.COMPLETED.value,
+        )
+
+        assert self._column_config_ids(auth_client, scenario, foreign) == {
+            str(scenario.id)
+        }
+
+    def test_get_columns_excludes_other_workspace(
+        self, auth_client, scenario, organization, user
+    ):
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other Columns Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        Scenarios.no_workspace_objects.filter(id=scenario.id).update(
+            workspace=other_workspace
+        )
+
+        assert self._column_config_ids(auth_client, scenario) == set()
+
 
 # ============================================================================
 # Cross-workspace 404 scope for Scenarios write endpoints

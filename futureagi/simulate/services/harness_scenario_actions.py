@@ -33,6 +33,7 @@ from simulate.services.hosted_harness import (
     PICK_OUT_OF_LINEAGE,
     HostedHarnessError,
     not_pickable,
+    refuse_ungradable_suite_version,
 )
 
 logger = structlog.get_logger(__name__)
@@ -368,6 +369,7 @@ def validate_scenarios(
             "This agent version can't be validated here: validation is not enabled for it",
             422,
         )
+    refuse_ungradable_suite_version(suite_version, environment_version, keys=keys)
     if body.get("if_fresh") and keys is None:
         newest = (
             HostedHarnessJob.no_workspace_objects.filter(

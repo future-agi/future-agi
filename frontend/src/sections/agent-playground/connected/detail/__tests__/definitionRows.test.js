@@ -371,21 +371,23 @@ describe("storedAgentRows", () => {
     expect(rows.Gaps.items).toEqual(["Flow not described"]);
   });
 
-  it("says Prompts when the stored Agent has several behaviours", () => {
+  it("hands several behaviours to the agents section, not one joined prompt", () => {
+    const behaviour = [
+      { id: "main", instructions: "Greet the caller." },
+      { id: "refund", instructions: "Handle the refund." },
+    ];
     const rows = byLabel(
       storedAgentRows({
         ...details,
-        agent: {
-          ...details.agent,
-          behaviour: [
-            { id: "main", instructions: "Greet the caller." },
-            { id: "refund", instructions: "Handle the refund." },
-          ],
-        },
+        agent: { ...details.agent, behaviour },
       }),
     );
     expect(rows.Prompt).toBeUndefined();
-    expect(rows.Prompts.value).toBe("Greet the caller.\n\nHandle the refund.");
+    expect(rows.Prompts).toBeUndefined();
+    expect(rows["Agents · 2"].flow).toEqual({
+      behaviour,
+      gaps: ["flow_not_described"],
+    });
   });
 
   it("has no provider block for a code agent", () => {
@@ -559,10 +561,10 @@ describe("storedAgentRows", () => {
 
   it("says when no framework is used or none was detected", () => {
     expect(withFramework({ name: "none", version: null }).value).toBe(
-      "No framework",
+      "No agent framework",
     );
     expect(withFramework({ name: "unknown", version: null }).value).toBe(
-      "Framework not detected",
+      "Couldn't tell the framework",
     );
   });
 
