@@ -337,7 +337,7 @@ class TestDistributionScopeOnRealClickHouse:
         ]
         # One of A's traces has a result that carries no number.
         seeded.append((org, workspace, project_a, project_a, {}))
-        specs = list(zip(a_trace_ids, seeded))
+        specs = list(zip(a_trace_ids, seeded, strict=True))
         # Project B in the same workspace, outside A's range.
         for score in (0.5, 5.0, 5.0):
             specs.append(
