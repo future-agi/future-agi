@@ -19,7 +19,7 @@ from typing import cast
 
 import structlog
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 from pydantic import ValidationError
 
@@ -191,6 +191,40 @@ def turn_message(
         "stand-in and say in the scenario's instruction that it is synthetic. Never "
         "claim the scenario replays the recorded state exactly.\n"
     )
+    if source_kind == EvidenceImport.SourceKind.FAILING_CASE:
+        listed = "\n".join(
+            f"- case {case.id}: submit its scenario with name {scenario_key_for(case)} "
+            f"(variation {case.variant or 1} of failing parent scenario "
+            f"`{case.source_scenario_key}` in the evidence)"
+            for case in cases
+        )
+        return (
+            f"Draft one variation scenario for each failing-case entry below using the "
+            f"failing transcripts and failure reasons in {EVIDENCE_PATH}. Read the whole "
+            "file first.\n\n"
+            "Each variation must test the same failure mode as its parent scenario so the "
+            "same failure can show again under realistic new details.\n\n"
+            "For each variation:\n"
+            "- Keep these fields identical to the parent scenario in this workspace: "
+            "sub_goals, use_case, max_turns, keywords, and the coverage levels of task, "
+            "disposition, overlay, overlay_vector and overlay_intensity.\n"
+            "- Give each variation a distinct coverage cell (change interface, interaction, "
+            "or counterparty where the suite grid allows).\n"
+            "- Change the persona (name, location, age group, occupation, personality, "
+            "communication style), the wording of the instruction and opening message, "
+            "and concrete data values (names, dates, ids, amounts, counts) drawn from "
+            "the seeded world.\n"
+            "- Keep the same kind of request as the parent (nonexistent id stays "
+            "nonexistent, unsupported request stays unsupported).\n"
+            f"- Beside each scenario.json, write {NOTES_FILE} as "
+            '{"happened": what the parent failure showed in one sentence, '
+            '"assumptions": [each detail varied from the parent]}.\n'
+            "- Give each scenario a clear human title in `name` (never a raw UUID), and "
+            "save its folder under the exact key listed below.\n"
+            "- Never change the world, contract, existing checks, or existing scenarios. "
+            "Do not run scenarios.\n\n"
+            f"Cases:\n{listed}"
+        )
     if source_kind == "transcript":
         source = (
             "Draft one regression scenario for each case below from the transcripts "
@@ -210,6 +244,11 @@ def turn_message(
             else "Draft one scenario for each case below from the dataset rows in "
             f"{EVIDENCE_PATH}. A person picked them and did not say they come from "
             "production: never write a case as something a customer did."
+        )
+    elif source_kind == EvidenceImport.SourceKind.ERROR_FEED:
+        source = (
+            "Draft one regression scenario for each production Error Feed failure below "
+            f"from the redacted evidence in {EVIDENCE_PATH}."
         )
     elif production:
         source = (
@@ -246,7 +285,8 @@ def turn_message(
         "duplicates.\n"
         "- Give each scenario exactly the name its case lists below, though it reads "
         "as a code: this import finds a scenario by that name alone, and one under "
-        "any other name is lost.\n"
+        "any other name is lost. Use a concise plain-English summary in `tests` and "
+        "never paste a raw 36-character trace UUID into scenario prose.\n"
         "- Do not run scenarios.\n\n"
         f"Cases:\n{listed}"
     )
@@ -821,11 +861,22 @@ def _next_batch(evidence_import_id: str, *, settled: bool) -> None:
             drafting_batches_done=F("drafting_batches_done") + 1
         )
     try:
-        start_next_batch(evidence_import_id)
+        started = start_next_batch(evidence_import_id)
     except Exception:  # noqa: BLE001 - the sweep starts it on its next pass
         logger.exception(
             "evidence_next_batch_failed", evidence_import=evidence_import_id
         )
+        return
+    if started is None:
+        from simulate.services.evidence_reproduce import maybe_start_reproduce
+
+        try:
+            maybe_start_reproduce(evidence_import_id)
+        except Exception:  # noqa: BLE001 - logged; sweep retries
+            logger.exception(
+                "evidence_reproduce_trigger_failed",
+                evidence_import=evidence_import_id,
+            )
 
 
 def _drafting_job(
@@ -1088,6 +1139,42 @@ def sweep() -> dict[str, int]:
             _block(list(waiting), TIMED_OUT)
             timed_out += 1
         forgotten += _forgotten(evidence_import)
+    pending_cutoff = timezone.now() - timedelta(minutes=2)
+    stalled_reproduce = (
+        EvidenceImport.no_workspace_objects.filter(
+            reproduce_trials__gt=0,
+            drafting_job__isnull=True,
+            drafting_stopped_at__isnull=True,
+            cases__status=EvidenceImportCase.Status.DRAFTED,
+        )
+        .filter(
+            Q(cases__reproduction__isnull=True)
+            | Q(
+                cases__reproduction__status="pending",
+                cases__updated_at__lte=pending_cutoff,
+                reproduce_runs__isnull=True,
+            )
+        )
+        .exclude(
+            cases__status__in=[
+                EvidenceImportCase.Status.PENDING,
+                EvidenceImportCase.Status.QUEUED,
+            ]
+        )
+        .values_list("id", flat=True)
+        .distinct()
+    )
+    if stalled_reproduce:
+        from simulate.services.evidence_reproduce import maybe_start_reproduce
+
+        for import_id in stalled_reproduce:
+            try:
+                maybe_start_reproduce(str(import_id), recover_stale=True)
+            except Exception:  # noqa: BLE001 - logged; the next sweep tries again
+                logger.exception(
+                    "evidence_reproduce_sweep_failed",
+                    evidence_import=str(import_id),
+                )
     return {"timed_out": timed_out, "forgotten": forgotten}
 
 

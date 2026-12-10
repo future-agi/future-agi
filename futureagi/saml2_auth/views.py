@@ -5,6 +5,7 @@ import secrets
 import traceback
 from urllib.parse import urlencode
 
+import jwt
 import requests
 import structlog
 from django.conf import settings
@@ -22,7 +23,6 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 
 from accounts.authentication import generate_encrypted_message
-from accounts.gcp_marketplace_utils import encode_oauth_state, read_oauth_state
 from accounts.gcp_marketplace_utils import process_signup as marketplace_signup
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -44,6 +44,7 @@ from saml2_auth.models import (
     SAMLMetadataModel,
     SamlResponseCandidate,
 )
+from saml2_auth.oauth_state import begin_oauth_login, consume_oauth_login
 from saml2_auth.permissions import SAMLConfigPermission
 from saml2_auth.serializers import (
     SAMLAuthLoginQuerySerializer,
@@ -191,10 +192,103 @@ def _saml_denial_redirect(reason):
     return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
 
 
+OAUTH_DENIED_WORK_EMAIL = "work_email_required"
+
+
 def _work_email_required_redirect(provider, exc):
-    logger.info("oauth_signup_rejected_personal_email", provider=provider)
+    logger.info(
+        "oauth_signup_rejected_personal_email",
+        provider=provider,
+        reason_code=OAUTH_DENIED_WORK_EMAIL,
+        email_class="personal",
+    )
     encoded = urlsafe_base64_encode(str(exc).encode())
-    return HttpResponseRedirect(f"{default_error_next_url}&reason={encoded}")
+    return HttpResponseRedirect(
+        f"{default_error_next_url}&reason={encoded}"
+        f"&reason_code={OAUTH_DENIED_WORK_EMAIL}"
+    )
+
+
+OAUTH_FAILED_MESSAGE = "Unable to process OAuth callback"
+OAUTH_CANCELLED_MESSAGE = "Sign-in was cancelled. Please try again."
+OAUTH_CODE_REJECTED_MESSAGE = (
+    "This sign-in has expired or was already used. Please sign in again."
+)
+OAUTH_ACCOUNT_INACTIVE_MESSAGE = (
+    "Your account is inactive. Please contact your administrator."
+)
+OAUTH_ACCOUNT_EXISTS_MESSAGE = "An account with this email already exists"
+
+
+class OAuthDenied(Exception):
+    """A sign-in refused because of the user's own action or account state.
+
+    Logged at warning, not error: it is not a server fault. ``reason`` is a
+    code-owned constant and ``message`` the text the login page shows; neither
+    carries provider data, the email address or a token.
+    """
+
+    def __init__(self, reason, message=OAUTH_FAILED_MESSAGE):
+        super().__init__(reason)
+        self.reason = reason
+        self.message = message
+
+
+# Authorize-step error codes from RFC 6749 section 4.1.2.1, other than
+# access_denied. Only these literal values are ever logged.
+OAUTH_AUTHORIZE_ERROR_CODES = frozenset(
+    {
+        "invalid_request",
+        "unauthorized_client",
+        "unsupported_response_type",
+        "invalid_scope",
+        "server_error",
+        "temporarily_unavailable",
+    }
+)
+
+
+class OAuthStageFailed(Exception):
+    """A server-side sign-in failure at a known stage.
+
+    Logged at error under its own event name, so the error tracker titles the
+    issue by stage. ``fields`` hold only code-owned values such as a status
+    code or an exception class name.
+    """
+
+    def __init__(self, event, **fields):
+        super().__init__(event)
+        self.event = event
+        self.fields = fields
+
+
+def _oauth_error_redirect(message, reason_code=None):
+    encoded = urlsafe_base64_encode(message.encode())
+    url = f"{default_error_next_url}&reason={encoded}"
+    if reason_code:
+        url += f"&reason_code={reason_code}"
+    return HttpResponseRedirect(url)
+
+
+def _oauth_denied_redirect(provider, exc):
+    logger.warning("oauth_callback_denied", provider=provider, reason=exc.reason)
+    return _oauth_error_redirect(exc.message, reason_code=exc.reason)
+
+
+def _code_refused(response):
+    """True when the token endpoint refused the authorization code itself.
+
+    ``invalid_grant`` (RFC 6749 section 5.2) means the code was already used,
+    has expired or was revoked: a reloaded or repeated callback, not a fault
+    here. Only that literal is compared; the response body is never logged.
+    """
+    if response.status_code != 400:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("error") == "invalid_grant"
 
 
 class ACSView(APIView):
@@ -710,7 +804,10 @@ class IDPUploadViews(viewsets.ModelViewSet):
 
 import urllib.parse  # noqa: E402
 
-from saml2_auth.google_oauth import verify_google_id_token  # noqa: E402
+from saml2_auth.google_oauth import (  # noqa: E402
+    UnverifiedEmailError,
+    verify_google_id_token,
+)
 from saml2_auth.microsoft_oauth import (  # noqa: E402
     PERSONAL_ACCOUNTS_TENANT_ID,
     email_domain_owner_verified,
@@ -738,54 +835,52 @@ class Auth0LoginView(APIView):
 
         onboarding_token = request.validated_query_data.get("onboarding_token") or ""
 
-        # Microsoft's callback does not read the state back, so it would build a
-        # second free organization and strand the paid one.
+        # Marketplace sign-up runs through resolve_sso_user, which the
+        # Microsoft callback does not use, so it would build a second free
+        # organization and strand the paid one.
         if onboarding_token and provider == "microsoft":
             return self._gm.bad_request(
                 "Marketplace sign-up supports Google and GitHub sign-in"
             )
 
         if provider == "google":
+            authorize_url = f"https://{AUTH0_DOMAIN}/auth"
             params = {
                 "response_type": "code",
                 "client_id": AUTH0_CLIENT_ID,
                 "redirect_uri": AUTH0_CALLBACK_URL,
                 "scope": "openid profile email",
             }
-            # A Marketplace customer who picks Google over the sign-up form must
-            # still land in the organization the procurement account created.
-            if onboarding_token:
-                params["state"] = encode_oauth_state(onboarding_token)
-            auth_url = f"https://{AUTH0_DOMAIN}/auth?" + urllib.parse.urlencode(params)
-            return self._gm.success_response({"url": auth_url})
         elif provider == "github":
+            authorize_url = f"{GITHUB_OAUTH_URL}/authorize"
             params = {
                 "client_id": GITHUB_CLIENT_ID,
                 "redirect_uri": GITHUB_CALLBACK_URL,
                 "scope": "user:email",  # adjust scopes as needed
             }
-            # A Marketplace customer who picks GitHub over the sign-up form must
-            # still land in the organization the procurement account created.
-            if onboarding_token:
-                params["state"] = encode_oauth_state(onboarding_token)
-            auth_url = f"{GITHUB_OAUTH_URL}/authorize?" + urllib.parse.urlencode(params)
-            logger.info("oauth_redirect_started", provider="github")
-            return self._gm.success_response({"url": auth_url})
         elif provider == "microsoft":
+            authorize_url = f"{MICROSOFT_OAUTH_URL}/authorize"
             params = {
                 "client_id": MICROSOFT_CLIENT_ID,
                 "redirect_uri": MICROSOFT_CALLBACK_URL,
                 "response_type": "code",
                 "scope": "openid profile email User.Read",
-                # "state": some_random_string,  # recommended: generate and store in session for CSRF protection
             }
-            auth_url = f"{MICROSOFT_OAUTH_URL}/authorize?" + urllib.parse.urlencode(
-                params
-            )
-            logger.info("oauth_redirect_started", provider="microsoft")
-            return self._gm.success_response({"url": auth_url})
         else:
             return self._gm.bad_request("Not Implemented")
+
+        # The state ties the callback to this browser. A Marketplace
+        # customer's onboarding token is kept with it on the server, so they
+        # still land in the organization the procurement account created.
+        login = begin_oauth_login(request, provider, onboarding_token)
+        params["state"] = login.state
+        if provider == "microsoft":
+            params["nonce"] = login.nonce
+        auth_url = f"{authorize_url}?" + urllib.parse.urlencode(params)
+        logger.info("oauth_redirect_started", provider=provider)
+        response = self._gm.success_response({"url": auth_url})
+        login.set_cookie(response)
+        return response
 
 
 def resolve_sso_user(user_email, name, onboarding_token, mode):
@@ -802,10 +897,10 @@ def resolve_sso_user(user_email, name, onboarding_token, mode):
     try:
         user_model = User.objects.get(email=user_email)
         if not user_model.is_active:
-            raise Exception("User is no longer active.")
+            raise OAuthDenied("account_inactive", OAUTH_ACCOUNT_INACTIVE_MESSAGE)
 
         if onboarding_token:
-            raise Exception("An account with this email already exists")
+            raise OAuthDenied("account_exists", OAUTH_ACCOUNT_EXISTS_MESSAGE)
 
         properties = get_mixpanel_properties(user=user_model, mode=mode)
         track_mixpanel_event(MixpanelEvents.SSO_LOGIN.value, properties)
@@ -837,9 +932,31 @@ class Auth0CallbackView(APIView):
             new_org = "false"
             code = request.validated_query_data.get("code")
             if not code:
-                logger.error("No code provided in callback.")
-                raise Exception("Authorization code not provided.")
+                # A user who cancels Google's consent screen comes back with
+                # error=access_denied and no code (RFC 6749 section 4.1.2.1).
+                # Only that literal is compared; the value is never logged.
+                error = request.query_params.get("error")
+                if error == "access_denied":
+                    raise OAuthDenied(
+                        "authorization_cancelled", OAUTH_CANCELLED_MESSAGE
+                    )
+                if error:
+                    # Any other authorize error is a provider or configuration
+                    # fault, so it stays an error. Only a known RFC code is
+                    # logged; anything else is logged as "other".
+                    raise OAuthStageFailed(
+                        "oauth_authorize_failed",
+                        error_code=(
+                            error if error in OAUTH_AUTHORIZE_ERROR_CODES else "other"
+                        ),
+                    )
+                raise OAuthDenied("code_missing")
             logger.info("oauth_callback_received", provider="auth0")
+
+            # Only a sign-in this browser started may exchange its code.
+            login = consume_oauth_login(
+                request, "google", request.validated_query_data.get("state")
+            )
 
             # Exchange code for access token
             token_url = f"https://{AUTH0_DOMAIN}/token"
@@ -860,21 +977,33 @@ class Auth0CallbackView(APIView):
             )
 
             if response.status_code != 200:
-                raise ValueError("Google token exchange failed")
+                if _code_refused(response):
+                    raise OAuthDenied("code_rejected", OAUTH_CODE_REJECTED_MESSAGE)
+                raise OAuthStageFailed(
+                    "oauth_token_exchange_failed", status_code=response.status_code
+                )
             tokens = response.json()
             id_token = tokens.get("id_token")
 
             if id_token:
                 access_token = tokens.get("access_token")
-                decoded = verify_google_id_token(
-                    id_token, AUTH0_CLIENT_ID, access_token
-                )
+                try:
+                    decoded = verify_google_id_token(
+                        id_token, AUTH0_CLIENT_ID, access_token
+                    )
+                except UnverifiedEmailError:
+                    # Still refused; only the log level and reason differ.
+                    raise OAuthDenied("email_unverified") from None
+                except jwt.InvalidTokenError as exc:
+                    # The token came straight from Google's token endpoint, so
+                    # a refusal here is a key, clock or configuration fault.
+                    raise OAuthStageFailed(
+                        "oauth_identity_rejected", error_class=type(exc).__name__
+                    ) from None
                 logger.info("oauth_identity_decoded", provider="auth0")
 
                 user_email = decoded.get("email")
-                onboarding_token = read_oauth_state(
-                    request.validated_query_data.get("state")
-                )
+                onboarding_token = login.onboarding_token
 
                 name = decoded.get("name")
                 if not name:
@@ -893,8 +1022,10 @@ class Auth0CallbackView(APIView):
                     if user_info_response.status_code == 200:
                         name = user_info_response.json().get("name")
                     else:
-                        # return self._gm.bad_request("Unable to fetch Name")
-                        raise Exception("Unable to fetch Name")
+                        raise OAuthStageFailed(
+                            "oauth_profile_exchange_failed",
+                            status_code=user_info_response.status_code,
+                        )
 
                 # if not is_work_email(user_email):
                 #     # return self._gm.bad_request("Email must be a work email")
@@ -935,20 +1066,30 @@ class Auth0CallbackView(APIView):
                 response["new_org"] = new_org
                 return response
 
-            encoded = urlsafe_base64_encode(b"Unable to Process your request currently")
-            redirect_url = f"{default_error_next_url}&reason={encoded}"
-            return HttpResponseRedirect(redirect_url)
+            # A 200 from the token endpoint without an ID token used to end
+            # here with no log line at all.
+            logger.error("oauth_id_token_missing", provider="auth0")
+            return _oauth_error_redirect(
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+            )
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("auth0", exc)
+        except OAuthDenied as exc:
+            return _oauth_denied_redirect("auth0", exc)
+        except OAuthStageFailed as exc:
+            logger.error(exc.event, provider="auth0", **exc.fields)
+            return _oauth_error_redirect(
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+            )
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",
                 provider="auth0",
                 error_class=type(exc).__name__,
             )
-            encoded = urlsafe_base64_encode(b"Unable to process OAuth callback")
-            redirect_url = f"{default_error_next_url}&reason={encoded}"
-            return HttpResponseRedirect(redirect_url)
+            return _oauth_error_redirect(
+                OAUTH_FAILED_MESSAGE, reason_code="oauth_callback_failed"
+            )
 
 
 class GithubCallbackView(APIView):
@@ -970,6 +1111,11 @@ class GithubCallbackView(APIView):
                 raise Exception("Authorization code not provided.")
 
             logger.info("oauth_callback_received", provider="github")
+
+            # Only a sign-in this browser started may exchange its code.
+            login = consume_oauth_login(
+                request, "github", request.validated_query_data.get("state")
+            )
 
             token_url = f"{GITHUB_OAUTH_URL}/access_token"
             token_payload = {
@@ -1037,14 +1183,10 @@ class GithubCallbackView(APIView):
             #     # return self._gm.bad_request("Email must be a work email")
             #     raise Exception("Email must be a work email")
 
-            onboarding_token = read_oauth_state(
-                request.validated_query_data.get("state")
-            )
-
             user_model, next_url, new_org = resolve_sso_user(
                 user_email,
                 name,
-                onboarding_token,
+                login.onboarding_token,
                 MixpanelModes.GITHUB.value,
             )
 
@@ -1078,6 +1220,9 @@ class GithubCallbackView(APIView):
 
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("github", exc)
+        except OAuthDenied as exc:
+            # Raised by resolve_sso_user, which GitHub shares with Google.
+            return _oauth_denied_redirect("github", exc)
         except Exception as exc:
             logger.error(
                 "oauth_callback_failed",
@@ -1309,6 +1454,11 @@ class MicrosoftCallbackView(APIView):
 
             logger.info("oauth_callback_received", provider="microsoft")
 
+            # Only a sign-in this browser started may exchange its code.
+            login = consume_oauth_login(
+                request, "microsoft", request.validated_query_data.get("state")
+            )
+
             # Exchange code for access token
             token_url = f"{MICROSOFT_OAUTH_URL}/token"
             token_payload = {
@@ -1340,9 +1490,11 @@ class MicrosoftCallbackView(APIView):
 
             # The account is the (tid, oid) pair from a verified ID token. A
             # profile address is not proof of identity: any directory admin can
-            # set it.
+            # set it. The token must also carry this sign-in's nonce.
             claims = verify_microsoft_id_token(
-                token_json.get("id_token"), MICROSOFT_CLIENT_ID
+                token_json.get("id_token"),
+                MICROSOFT_CLIENT_ID,
+                expected_nonce=login.nonce,
             )
             tenant_id = claims["tid"].lower()
             object_id = claims["oid"].lower()
