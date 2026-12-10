@@ -12,10 +12,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from simulate.temporal.types.activities import RunBridgeInput
-
 from ee.voice.services.livekit.bridge import connector as connector_module
 from ee.voice.temporal.activities import bridge
+from simulate.temporal.types.activities import RunBridgeInput
 
 
 class _FakeConnector:
