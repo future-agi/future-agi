@@ -16,7 +16,7 @@ from model_hub.models.experiments import (
     ExperimentPromptConfig,
     ExperimentsTable,
 )
-from model_hub.serializers.run_prompt import TEMPLATE_FORMATS
+from model_hub.serializers.run_prompt import validate_template_format
 from model_hub.utils.workspace_scope import (
     scoped_column_queryset,
     scoped_dataset_queryset,
@@ -60,7 +60,13 @@ class ExperimentsTableSerializer(serializers.ModelSerializer):
         self.fields["user_eval_template_ids"].child_relation.queryset = scoped_metrics
 
     def validate_prompt_config(self, value):
-        # Add any specific validation for prompt_config if needed
+        entries = value if isinstance(value, list) else [value]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            configuration = entry.get("configuration")
+            if isinstance(configuration, dict):
+                validate_template_format(configuration.get("template_format"))
         return value
 
     def to_representation(self, instance):
@@ -508,11 +514,7 @@ class PromptConfigurationSerializer(_ExtraFieldsMixin, serializers.Serializer):
         swagger_schema_fields = {"additionalProperties": True}
 
     def validate_template_format(self, value):
-        if value not in ("", *TEMPLATE_FORMATS):
-            raise serializers.ValidationError(
-                "template_format must be one of: " + ", ".join(TEMPLATE_FORMATS) + "."
-            )
-        return value
+        return validate_template_format(value)
 
 
 class PromptConfigEntrySerializer(serializers.Serializer):

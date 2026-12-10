@@ -12,7 +12,8 @@ import re
 import string
 from _string import formatter_field_name_split
 
-_LONG_NUMBER = re.compile(r"\d{4,}")
+# A nonzero decimal digit with three digits to its right denotes at least 1000.
+_THOUSANDS_DIGIT = re.compile(r"\d(?=\d{3})")
 
 
 class TemplateFieldNotAllowed(ValueError):
@@ -26,33 +27,53 @@ class TemplateFieldNotAllowed(ValueError):
 
 
 class _NamedFieldFormatter(string.Formatter):
-    def parse(self, format_string):
-        for literal, field, spec, conversion in super().parse(format_string):
-            if field is not None:
-                if conversion is not None:
+    def validate_paths(self, template, context):
+        paths = []
+        for _, field, spec, conversion in self.parse(template):
+            if field is None:
+                continue
+            first, rest = formatter_field_name_split(field)
+            if not isinstance(first, str) or not first or first.startswith("_"):
+                raise TemplateFieldNotAllowed()
+            path = [first]
+            for is_attribute, key in rest:
+                if (
+                    is_attribute
+                    or not isinstance(key, str)
+                    or not key
+                    or key.startswith("_")
+                ):
                     raise TemplateFieldNotAllowed()
-                if spec and ("{" in spec or "}" in spec):
+                path.append(key)
+            if conversion is not None or "{" in spec or "}" in spec:
+                raise TemplateFieldNotAllowed()
+            if any(int(m[0]) for m in _THOUSANDS_DIGIT.finditer(spec)):
+                raise TemplateFieldNotAllowed()
+            paths.append(path)
+
+        # Inspect parent dictionaries only. Formatting reads the leaves once
+        # every requested path is known to exist.
+        for path in paths:
+            parent = context
+            for key in path[:-1]:
+                if key not in parent:
+                    raise KeyError(key)
+                parent = dict.get(parent, key)
+                if not isinstance(parent, dict):
                     raise TemplateFieldNotAllowed()
-                # A width or precision of 1000+ would let one render allocate
-                # an arbitrarily large string.
-                if spec and _LONG_NUMBER.search(spec):
-                    raise TemplateFieldNotAllowed()
-            yield literal, field, spec, conversion
+            if path[-1] not in parent:
+                raise KeyError(path[-1])
 
     def get_field(self, field_name, args, kwargs):
         first, rest = formatter_field_name_split(field_name)
-        if not isinstance(first, str) or not first or first.startswith("_"):
-            raise TemplateFieldNotAllowed()
+        if first not in kwargs:
+            raise KeyError(first)
         value = kwargs[first]
-        for is_attribute, key in rest:
-            if (
-                is_attribute
-                or not isinstance(key, str)
-                or not key
-                or key.startswith("_")
-                or not isinstance(value, dict)
-            ):
+        for _, key in rest:
+            if not isinstance(value, dict):
                 raise TemplateFieldNotAllowed()
+            if key not in value:
+                raise KeyError(key)
             value = value[key]
         return value, first
 
@@ -65,10 +86,16 @@ class _NamedFieldFormatter(string.Formatter):
 _FORMATTER = _NamedFieldFormatter()
 
 
+def validate_named_fields(template: str, context: dict) -> None:
+    """Check field paths without retrieving their values for formatting."""
+    _FORMATTER.validate_paths(template, context)
+
+
 def render_named_fields(template: str, context: dict) -> str:
     """Render ``template`` from ``context`` by field name.
 
     A missing name raises ``KeyError`` as ``str.format`` does; a field that is
     not a plain name raises ``TemplateFieldNotAllowed``.
     """
+    validate_named_fields(template, context)
     return _FORMATTER.vformat(template, (), context)

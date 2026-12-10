@@ -28,6 +28,8 @@ class _Cell(dict):
         ("{row[address][zip]}", {"row": {"address": {"zip": "75001"}}}, "75001"),
         ("literal {{braces}} kept", {}, "literal {braces} kept"),
         ("{n:>3}", {"n": "a"}, "  a"),
+        ("{n:0100d}", {"n": 1}, "0" * 99 + "1"),
+        ("{text:.0002}", {"text": "abc"}, "ab"),
         ("{cell}", {"cell": _Cell({"k": "v"}, '{"k": "v"}')}, '{"k": "v"}'),
         ("no fields at all", {}, "no fields at all"),
     ],
@@ -37,9 +39,26 @@ def test_plain_fields_render_as_before(template, context, expected):
     assert render_named_fields(template, context) == template.format(**context)
 
 
-def test_a_missing_name_raises_key_error():
-    with pytest.raises(KeyError):
-        render_named_fields("{missing}", {"present": "x"})
+class _UnreadMapping(dict):
+    def __getitem__(self, key):
+        pytest.fail("No value lookup is expected")
+
+
+@pytest.mark.parametrize("field", ["row.keys", "row[0]", "row[city][_name]"])
+def test_all_field_paths_are_checked_before_context_lookup(field):
+    with pytest.raises(TemplateFieldNotAllowed):
+        render_named_fields("{title}: {" + field + "}", _UnreadMapping(title="x"))
+
+
+@pytest.mark.parametrize(
+    "template",
+    ["{missing}", "{row[missing]}", "{title}: {missing}", "{title}: {row[missing]}"],
+)
+def test_a_missing_name_raises_key_error_before_lookup(template):
+    context = _UnreadMapping(title="present", row=_UnreadMapping())
+    with pytest.raises(KeyError) as error:
+        render_named_fields(template, context)
+    assert error.value.args == ("missing",)
 
 
 @pytest.mark.parametrize(
@@ -58,6 +77,8 @@ def test_a_missing_name_raises_key_error():
         "{cell[0]}",
         "{text[k]}",
         "{text:>1000}",
+        "{text:>0001000}",
+        "{text:.0001000}",
         "{text:.99999}",
     ],
 )

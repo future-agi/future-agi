@@ -7,6 +7,14 @@ from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
 TEMPLATE_FORMATS = ("f-string", "mustache", "jinja2", "jinja")
 
 
+def validate_template_format(value):
+    if value not in (None, "", *TEMPLATE_FORMATS):
+        raise serializers.ValidationError(
+            "template_format must be one of: " + ", ".join(TEMPLATE_FORMATS) + "."
+        )
+    return value
+
+
 class ApiKeyCreateSerializer(serializers.Serializer):
     provider = serializers.CharField(max_length=50)
     key = serializers.CharField(max_length=2500, allow_blank=True, allow_null=True)
@@ -283,11 +291,7 @@ class PromptConfigSerializer(serializers.Serializer):
     #     return value
 
     def validate_run_prompt_config(self, value):
-        template_format = (value or {}).get("template_format")
-        if template_format not in (None, "", *TEMPLATE_FORMATS):
-            raise serializers.ValidationError(
-                "template_format must be one of: " + ", ".join(TEMPLATE_FORMATS) + "."
-            )
+        validate_template_format((value or {}).get("template_format"))
         return value
 
     def validate_messages(self, value):
