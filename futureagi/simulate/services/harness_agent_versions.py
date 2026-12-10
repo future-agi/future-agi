@@ -26,6 +26,7 @@ from django.db.models.expressions import RawSQL
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from simulate.credential_validation import is_reserved_environment_name
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -438,8 +439,6 @@ def reading_required_names(
         names -= _names_the_run_supplies(runtime)
     except ValueError:
         return NoAnswer.UNREADABLE
-    from simulate.credential_validation import is_reserved_environment_name
-
     return sorted(
         name
         for name in (names - names_met_by_config(agent))
@@ -4105,13 +4104,17 @@ def check_creation_credentials(
     payload: Mapping[str, Any],
     submitted: SubmittedCredentials,
     source_analysis: Any,
+    workspace: Any = None,
 ) -> CreationCheck:
     """Check a creation's credentials live, reusing its source scan; refused with 422
     when they fail."""
     from simulate.services.harness_provider import (
         _connector_credential_readiness,
+        _scan_required_env_names,
         scan_parts,
     )
+
+    workspace_id = getattr(workspace, "id", None)
 
     detected, required_files, scanned, api_keys, optional_api_keys = scan_parts(
         source_analysis
@@ -4137,6 +4140,7 @@ def check_creation_credentials(
                 },
             },
             scan=scan,
+            workspace_id=workspace_id,
         )
     except Exception as exc:  # noqa: BLE001 - its text may carry a value
         logger.warning("harness_creation_preflight_error error=%s", type(exc).__name__)
@@ -4156,6 +4160,9 @@ def check_creation_credentials(
         scan["scanned_files"],
         scan["required_files"],
         scan["api_keys"],
+        scan_required_envs=_scan_required_env_names(
+            organization, payload, workspace_id=workspace_id
+        ),
     )
     agent = payload["agent"]
     # A name public config meets (a LiveKit URL) is never asked of the credentials.

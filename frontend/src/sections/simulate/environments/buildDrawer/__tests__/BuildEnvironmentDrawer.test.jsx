@@ -642,14 +642,22 @@ describe("BuildEnvironmentDrawer setup", () => {
     ["upload", "support"],
     ["github", "billing"],
   ])(
-    "blocks a %s build for %s when another agent shares the source",
-    (way, name) => {
-      expect(
-        chooseScannedAgent(way, ["support", "billing"], name),
-      ).toBeDisabled();
-      expect(screen.getByText(/single agent/i)).toBeInTheDocument();
-      expect(preflightHarnessJob).not.toHaveBeenCalled();
-      expect(createHarnessJob).not.toHaveBeenCalled();
+    "runs preflight for a %s build of %s when another agent shares the source",
+    async (way, name) => {
+      preflightHarnessJob.mockResolvedValue({
+        ready_to_submit: true,
+        credentials: { scanned_files: 2, requirements: [], probe: [] },
+      });
+      const preflight = chooseScannedAgent(way, ["support", "billing"], name);
+      expect(preflight).toBeEnabled();
+      expect(screen.queryByText(/single agent/i)).not.toBeInTheDocument();
+      fireEvent.click(preflight);
+      await waitFor(() => expect(preflightHarnessJob).toHaveBeenCalledTimes(1));
+      expect(preflightHarnessJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          metadata: expect.objectContaining({ agent_entry: `${name}.py` }),
+        }),
+      );
     },
   );
 
@@ -698,7 +706,11 @@ describe("BuildEnvironmentDrawer setup", () => {
     );
   });
 
-  it("blocks a github build when two agents share the same subfolder", () => {
+  it("runs preflight for a github agent that shares its subfolder, sending its entry", async () => {
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: true,
+      credentials: { scanned_files: 2, requirements: [], probe: [] },
+    });
     const preflight = chooseScannedAgent("github", ["support", "billing"], "billing", {
       agents: [
         {
@@ -715,8 +727,17 @@ describe("BuildEnvironmentDrawer setup", () => {
         },
       ],
     });
-    expect(preflight).toBeDisabled();
-    expect(screen.getByText(/single agent/i)).toBeInTheDocument();
+    expect(preflight).toBeEnabled();
+    fireEvent.click(preflight);
+    await waitFor(() => expect(preflightHarnessJob).toHaveBeenCalledTimes(1));
+    expect(preflightHarnessJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: expect.objectContaining({ subfolder: "agents/shared" }),
+        metadata: expect.objectContaining({
+          agent_entry: "agents/shared/billing.py",
+        }),
+      }),
+    );
   });
 
   it.each(["upload", "github"])(
@@ -801,10 +822,10 @@ describe("BuildEnvironmentDrawer setup", () => {
     },
   );
 
-  it("does not treat a truncated scan as a single-agent source", () => {
+  it("allows a build from a truncated scan", () => {
     expect(
       chooseScannedAgent("upload", ["support"], "support", { truncated: true }),
-    ).toBeDisabled();
+    ).toBeEnabled();
   });
 
   it("reopens GitHub on its details with the name, and asks for values again", () => {
@@ -834,7 +855,7 @@ describe("BuildEnvironmentDrawer setup", () => {
     ).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Run preflight" }),
-    ).toBeDisabled();
+    ).toBeEnabled();
     expect(screen.getByDisplayValue("kept name")).toBeInTheDocument();
     expect(screen.getByText("acme/agent at main")).toBeInTheDocument();
     expect(

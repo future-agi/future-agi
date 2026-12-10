@@ -115,6 +115,7 @@ function ValueInput({ row, draft, editable, onValue, rejected }) {
       inputProps={{
         spellCheck: false,
         "aria-label": row.name,
+        "aria-required": Boolean(row.required),
         "data-testid": `agent-env-value-${row.name}`,
       }}
       sx={monoInputSx}
@@ -173,8 +174,13 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
           {row.required && (
             <Box
               component="span"
-              aria-label="Required"
-              sx={{ color: "status.danger.fg", typography: "s2", flexShrink: 0 }}
+              aria-hidden="true"
+              data-testid="required-mark"
+              sx={{
+                color: "status.danger.fg",
+                typography: "s2",
+                flexShrink: 0,
+              }}
             >
               *
             </Box>
@@ -573,7 +579,9 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               sx={{
                 typography: "s2",
                 fontWeight: 400,
-                color: "text.secondary",
+                color: count.missing.length
+                  ? "status.danger.fg"
+                  : "status.success.fg",
                 ml: 0.75,
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -719,6 +727,19 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
             />
           ))}
         </Box>
+      )}
+
+      {!loading && count.missing.length > 0 && (
+        <Typography
+          role="alert"
+          data-testid="agent-env-missing-summary"
+          sx={{ typography: "s2", color: "status.danger.fg", mt: 0.75 }}
+        >
+          Missing required:{" "}
+          <Box component="span" sx={{ fontFamily: MONO, fontWeight: 600 }}>
+            {count.missing.join(", ")}
+          </Box>
+        </Typography>
       )}
 
       {(editable || rows.some((row) => row.file)) && (

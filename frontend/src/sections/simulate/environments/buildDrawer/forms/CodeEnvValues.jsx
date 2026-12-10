@@ -320,7 +320,8 @@ export default function CodeEnvValues({
                     {required && (
                       <Box
                         component="span"
-                        aria-label="Required"
+                        aria-hidden="true"
+                        data-testid="required-mark"
                         sx={{
                           color: "status.danger.fg",
                           typography: "s2",
@@ -346,6 +347,7 @@ export default function CodeEnvValues({
                       inputProps={{
                         spellCheck: false,
                         "aria-label": name,
+                        "aria-required": required,
                         "data-testid": `env-value-${name}`,
                       }}
                       sx={monoInputSx}

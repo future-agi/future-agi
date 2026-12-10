@@ -7,7 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from simulate.credential_validation import filter_user_environment_names
+from simulate.credential_validation import user_agent_env_names
 from simulate.models import AgentDefinition, AgentScan
 from simulate.serializers.requests.agent_connect import (
     AgentConnectRequestSerializer,
@@ -89,17 +89,9 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
     )
     enriched = []
     for found, connected in zip(agents, matches, strict=True):
-        env_names = filter_user_environment_names(found.get("env_names") or ())
-        required_env_names = filter_user_environment_names(
-            found.get("required_env_names") or ()
+        env_names, required_env_names = user_agent_env_names(
+            found.get("env_names") or (), found.get("required_env_names") or ()
         )
-        if required_env_names:
-            merged_env = list(dict.fromkeys([*env_names, *required_env_names]))[:200]
-            env_set = set(merged_env)
-            required_env_names = [
-                name for name in required_env_names if name in env_set
-            ]
-            env_names = merged_env
         enriched.append(
             {
                 **found,

@@ -1570,19 +1570,61 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
     )
     names = detect_source_api_keys(archive)
 
-    # Nullable Python reads (getenv, environ.get) are not required: FI, GROQ, TOGETHER.
+    # Nullable Python reads (getenv, environ.get) are not required: GROQ, TOGETHER.
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
+        "FI_API_KEY",
         "OPENAI_API_KEY",
     ]
     assert detect_source_api_keys(b"not a tarball") == []
     # They are optional instead; comments and docstrings still don't count.
     assert detect_source_api_key_reads(archive)[1] == [
-        "FI_API_KEY",
         "GROQ_API_KEY",
         "TOGETHER_API_KEY",
     ]
+
+
+def test_source_scan_requires_a_nullable_read_passed_straight_to_a_key_argument():
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                "llm = anthropic.LLM(\n"
+                '    model="claude-sonnet-4",\n'
+                '    api_key=os.environ.get("ANTHROPIC_API_KEY"),\n'
+                ")\n"
+                'client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))\n'
+                'cohere = Cohere(model="c", api_key=os.getenv("COHERE_API_KEY"))\n'
+                'hub = Hub(token=getenv("HF_API_KEY"))\n'
+                'vault = Vault(secret=environ.get("VAULT_API_KEY"), region="eu")\n'
+                'groq = Groq(api_key=os.environ.get("GROQ_API_KEY", "x"))\n'
+                'deep = DeepSeek(api_key=os.getenv("DEEPSEEK_API_KEY") or settings.key)\n'
+                'xai = Grok(default_api_key=os.getenv("XAI_API_KEY"))\n'
+                'self.api_key = os.getenv("PERPLEXITY_API_KEY")\n'
+                'key = os.getenv("MISTRAL_API_KEY")\n'
+                'together = Together(api_key=os.environ["TOGETHER_API_KEY"])\n'
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == (
+        [
+            "ANTHROPIC_API_KEY",
+            "COHERE_API_KEY",
+            "HF_API_KEY",
+            "OPENAI_API_KEY",
+            "TOGETHER_API_KEY",
+            "VAULT_API_KEY",
+        ],
+        [
+            "DEEPSEEK_API_KEY",
+            "GROQ_API_KEY",
+            "MISTRAL_API_KEY",
+            "PERPLEXITY_API_KEY",
+            "XAI_API_KEY",
+        ],
+    )
 
 
 _LIVEKIT_GOOGLE_AGENT = (

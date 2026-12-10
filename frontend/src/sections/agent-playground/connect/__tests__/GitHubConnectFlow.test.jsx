@@ -70,6 +70,8 @@ const checkState = vi.hoisted(() => ({
 
 vi.mock("../useConnectPreflight", () => ({ default: () => checkState }));
 
+const resetClears = { on: false };
+
 vi.mock("src/sections/settings/integrations/useGitHubInstallWindow", () => ({
   default: () => ({ ...installWindow }),
 }));
@@ -156,6 +158,10 @@ beforeEach(() => {
   checkState.status = "idle";
   checkState.result = undefined;
   checkState.run.mockReset();
+  resetClears.on = false;
+  checkState.reset = vi.fn(() => {
+    if (resetClears.on) checkState.result = undefined;
+  });
   mockConnect.mockReset();
   mockStartScan.mockReset();
   mockUploadSecretFile.mockReset();
@@ -703,6 +709,39 @@ describe("GitHubConnectFlow", () => {
     });
   });
 
+  it("drops one agent's preflight-required values once another is picked", () => {
+    scanState.data = TWO_AGENTS;
+    checkState.result = {
+      ready_to_submit: false,
+      credentials: {
+        requirements: [
+          { environment_name: "ONLY_FOR_X", required: true, status: "missing" },
+        ],
+        probe: [],
+      },
+    };
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "details",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+      picked: TWO_AGENTS.agents[0],
+      name: "x",
+      named: JSON.stringify([SCANNED, "scan-1", "", "x.py", false]),
+    });
+    expect(screen.getByTestId("env-row-ONLY_FOR_X")).toBeInTheDocument();
+    resetClears.on = true;
+
+    fireEvent.click(screen.getAllByText("Change")[0]);
+    expect(checkState.reset).toHaveBeenCalled();
+    pick("y");
+    next();
+
+    expect(screen.getByTestId("env-row-Y_KEY")).toBeInTheDocument();
+    expect(screen.queryByTestId("env-row-ONLY_FOR_X")).toBeNull();
+  });
+
   it("prefills an existing tracing project from Flow D ?projectId and handles 409 move vs active_poller block", () => {
     mockProjects.current = [
       { id: "p-flow-d", name: "existing-prod", linked_agent: null },
@@ -889,24 +928,16 @@ describe("GitHubConnectFlow", () => {
     });
 
     expect(
-      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByLabelText(
-        "Required",
-      ),
+      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByTestId("required-mark"),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByLabelText(
-        "Required",
-      ),
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId("required-mark"),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-DEEPGRAM_API_KEY")).getByLabelText(
-        "Required",
-      ),
+      within(screen.getByTestId("env-row-DEEPGRAM_API_KEY")).getByTestId("required-mark"),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByLabelText(
-        "Required",
-      ),
+      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByTestId("required-mark"),
     ).toBeNull();
     expect(
       screen.queryByTestId("env-row-GOOGLE_APPLICATION_CREDENTIALS_JSON"),

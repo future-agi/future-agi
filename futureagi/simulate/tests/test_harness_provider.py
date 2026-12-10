@@ -8,11 +8,13 @@ from uuid import uuid4
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import DatabaseError
 from django.test import override_settings
 from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from simulate.models import (
+    AgentScan,
     CallExecution,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -24,6 +26,7 @@ from simulate.serializers.harness_job import (
     HarnessJobCreateSerializer,
     HarnessPreflightSerializer,
 )
+from simulate.services import harness_agent_versions, harness_provider
 from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.services.harness_provider import (
     HostedHarnessProvider,
@@ -1932,6 +1935,159 @@ def test_run_preflight_checks_uses_scan_required_env_names_from_matching_scan(
         "SUPPORT_DB_URL",
     ]
     assert readiness["missing"] == ["OPENAI_API_KEY", "SUPPORT_DB_URL"]
+
+
+def _two_agent_scan(organization, source):
+    return AgentScan.no_workspace_objects.create(
+        organization=organization,
+        status=AgentScan.Status.FOUND,
+        source=source,
+        report={
+            "agents": [
+                {"subfolder": "", "entry": "a.py", "required_env_names": ["A_KEY"]},
+                {"subfolder": "", "entry": "b.py", "required_env_names": ["B_KEY"]},
+            ]
+        },
+    )
+
+
+_ARCHIVE_SOURCE = {"kind": "archive", "archive_artifact_id": "artifact-1"}
+_GITHUB_SOURCE = {"kind": "github", "repository": "acme/agents"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source", [_ARCHIVE_SOURCE, _GITHUB_SOURCE])
+def test_scan_required_names_follow_the_entry_the_build_picked(organization, source):
+    _two_agent_scan(organization, source)
+    payload = {
+        "source": source,
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        "metadata": {"agent_entry": "b.py"},
+    }
+
+    assert harness_provider._scan_required_env_names(organization, payload) == ["B_KEY"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("metadata", "config"),
+    [({}, {"entry": "b.py"}), ({"agent_entry": "b.py"}, {"entry": "a.py"})],
+)
+def test_scan_required_names_fall_back_to_the_agent_config_entry(
+    organization, metadata, config
+):
+    _two_agent_scan(organization, _ARCHIVE_SOURCE)
+    payload = {
+        "source": _ARCHIVE_SOURCE,
+        "agent": {"connector": "auto", "config": config, "secret_refs": {}},
+        "metadata": metadata,
+    }
+
+    assert harness_provider._scan_required_env_names(organization, payload) == ["B_KEY"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source", [_ARCHIVE_SOURCE, _GITHUB_SOURCE])
+def test_scan_required_names_take_no_agent_when_several_share_a_folder(
+    organization, source
+):
+    _two_agent_scan(organization, source)
+    payload = {
+        "source": source,
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+
+    assert harness_provider._scan_required_env_names(organization, payload) == []
+
+
+def test_a_failed_scan_lookup_is_logged(monkeypatch, caplog):
+    class _BrokenManager:
+        def filter(self, *_args, **_kwargs):
+            raise DatabaseError("connection lost")
+
+    monkeypatch.setattr(
+        harness_provider.AgentScan, "no_workspace_objects", _BrokenManager()
+    )
+    payload = {
+        "source": _GITHUB_SOURCE,
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+
+    with caplog.at_level("WARNING", logger=harness_provider.logger.name):
+        names = harness_provider._scan_required_env_names(
+            SimpleNamespace(id="org-1"), payload
+        )
+
+    assert names == []
+    [record] = [
+        r
+        for r in caplog.records
+        if r.getMessage().startswith("harness_scan_required_names_lookup_failed")
+    ]
+    assert record.exc_info is not None
+
+
+def test_the_creation_check_requires_and_records_the_scan_names(monkeypatch):
+    asked = {}
+
+    def scan_names(_organization, _payload, workspace_id=None):
+        asked["scan"] = workspace_id
+        return ["SUPPORT_DB_URL"]
+
+    def preflight(*_args, workspace_id=None, **_kwargs):
+        asked["preflight"] = workspace_id
+        return True, {}
+
+    monkeypatch.setattr(harness_provider, "_scan_required_env_names", scan_names)
+    monkeypatch.setattr(harness_agent_versions, "_run_preflight", preflight)
+    submitted = SimpleNamespace(secret_set=SimpleNamespace(env={}), provider_secrets={})
+
+    check = harness_agent_versions.check_creation_credentials(
+        SimpleNamespace(id="org-1"),
+        {
+            "source": _GITHUB_SOURCE,
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        submitted,
+        ([], [], 3, [], []),
+        workspace=SimpleNamespace(id="ws-1"),
+    )
+
+    assert check.required_variable_names == ["SUPPORT_DB_URL"]
+    assert asked == {"scan": "ws-1", "preflight": "ws-1"}
+
+
+def test_the_environment_maker_checks_the_creation_in_its_workspace(monkeypatch):
+    seen = {}
+
+    def check(*_args, workspace=None):
+        seen["workspace"] = workspace
+        return harness_agent_versions.CreationCheck(
+            report={}, required_variable_names=[]
+        )
+
+    monkeypatch.setattr(harness_agent_versions, "check_creation_credentials", check)
+    monkeypatch.setattr(
+        harness_agent_versions,
+        "submitted_credentials",
+        lambda *_a, **_k: SimpleNamespace(),
+    )
+    monkeypatch.setattr(harness_provider, "_builds_connected_agent", lambda *_a: False)
+    workspace = SimpleNamespace(id="ws-1")
+
+    harness_provider._environment_agent_maker(
+        SimpleNamespace(id="org-1"),
+        {
+            "source": _GITHUB_SOURCE,
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        {},
+        None,
+        None,
+        workspace=workspace,
+    )
+
+    assert seen["workspace"] is workspace
 
 
 @pytest.mark.django_db

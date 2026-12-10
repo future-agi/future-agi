@@ -2,7 +2,6 @@ import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
 import { Link as RouterLink, useLocation } from "react-router-dom";
 import { Box, Link, Typography } from "@mui/material";
-import { codeSelectionError } from "src/api/simulate-environments/preflightPayload";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
 import {
@@ -27,7 +26,6 @@ const connectedAgentOf = (kind, picked) =>
 const draftFor = (kind, picked, form, requiredNames = []) => {
   const connected = !!connectedAgentOf(kind, picked);
   const shared = {
-    scannedEntry: picked.scannedEntry,
     displayName: form.name.trim(),
     envValues: connected
       ? {}
@@ -147,10 +145,10 @@ export default function ConnectCodeForm({
           build.resetPreflight();
           setPreflightRequired([]);
           setPreflightFeedback({
-              missing: [],
-              missingFiles: [],
-              rejected: [],
-            });
+            missing: [],
+            missingFiles: [],
+            rejected: [],
+          });
           setPicked(next);
           setForm(formFor(next));
         }}
@@ -158,7 +156,6 @@ export default function ConnectCodeForm({
     );
   }
 
-  const selectionError = codeSelectionError(picked);
   const connectedAgentId = connectedAgentOf(kind, picked);
   const requiredNames = [
     ...new Set([
@@ -218,11 +215,8 @@ export default function ConnectCodeForm({
       build={build}
       scenarioCount={form.scenarioCount}
       onScenarioCount={set("scenarioCount")}
-      canRun={!selectionError && !!form.name.trim()}
-      blockedReason={
-        selectionError ||
-        "Name the agent, then preflight checks it and its values."
-      }
+      canRun={!!form.name.trim()}
+      blockedReason="Name the agent, then preflight checks it and its values."
       onRun={() =>
         build.runPreflight(draftFor(kind, picked, form, requiredNames))
       }

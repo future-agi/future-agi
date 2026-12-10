@@ -2140,14 +2140,21 @@ def detect_source_credentials(
 
 
 _API_KEY = r"([A-Z][A-Z0-9_]*_API_KEY)"
-# A read that fails without the key: ``os.environ["X"]``. These keys are required.
+# A read that fails without the key, ``os.environ["X"]``, or a nullable read with no default
+# passed straight to a key argument, ``api_key=os.getenv("X")``. These keys are required.
 _API_KEY_READS = (
     re.compile(r"""\benviron\s*\[\s*["']""" + _API_KEY + r"""["']"""),
     re.compile(r"""\bprocess\.env\.""" + _API_KEY + r"\b"),
     re.compile(r"""\bprocess\.env\[\s*["'`]""" + _API_KEY + r"""["'`]\s*\]"""),
+    re.compile(
+        r"""[(,]\s*(?:api_key|api_secret|secret|token)\s*=\s*(?:os\.)?"""
+        r"""(?:environ\.get|getenv)\s*\(\s*["']"""
+        + _API_KEY
+        + r"""["']\s*\)(?=\s*[,)])"""
+    ),
 )
-# A nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so its key
-# is listed as optional: asked for, never required.
+# Any other nullable Python read (``environ.get``, ``getenv``) is often a dead fallback, so
+# its key is listed as optional: asked for, never required.
 _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )

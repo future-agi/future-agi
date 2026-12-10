@@ -44,20 +44,28 @@ describe("CodeEnvValues", () => {
     ]);
 
     expect(
-      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByLabelText(
-        "Required",
-      ),
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId("required-mark"),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByLabelText(
-        "Required",
-      ),
+      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByTestId("required-mark"),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByLabelText(
-        "Required",
-      ),
+      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByTestId("required-mark"),
     ).toBeNull();
+
+    expect(
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId(
+        "required-mark",
+      ),
+    ).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByLabelText("OPENAI_API_KEY")).toHaveAttribute(
+      "aria-required",
+      "true",
+    );
+    expect(screen.getByLabelText("LOG_LEVEL")).toHaveAttribute(
+      "aria-required",
+      "false",
+    );
 
     // No lock icon; secret inputs remain password-masked.
     expect(
@@ -105,9 +113,7 @@ describe("CodeEnvValues", () => {
 
     const input = screen.getByTestId("env-value-OPENAI_API_KEY");
     expect(
-      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByLabelText(
-        "Required",
-      ),
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId("required-mark"),
     ).toBeInTheDocument();
     fireEvent.change(input, { target: { value: "sk-test" } });
     expect(onValues).toHaveBeenCalledWith({ OPENAI_API_KEY: "sk-test" });

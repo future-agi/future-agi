@@ -65,6 +65,8 @@ const checkState = vi.hoisted(() => ({
 
 vi.mock("../useConnectPreflight", () => ({ default: () => checkState }));
 
+const resetClears = { on: false };
+
 vi.mock("src/api/project/observe-project-list", () => ({
   fetchAllObserveProjects: () => Promise.resolve([]),
 }));
@@ -116,6 +118,11 @@ beforeEach(() => {
   checkState.ready = true;
   checkState.keysUnchecked = null;
   checkState.status = "idle";
+  checkState.result = undefined;
+  resetClears.on = false;
+  checkState.reset = vi.fn(() => {
+    if (resetClears.on) checkState.result = undefined;
+  });
   sessionStorage.clear();
   mockConnect.mockReset();
   mockUpload.mockReset();
@@ -410,6 +417,48 @@ describe("UploadConnectFlow", () => {
     expect(startScanState.mutate).not.toHaveBeenCalled();
     expect(screen.getByTestId("found-agent-support")).toBeInTheDocument();
     expect(screen.getByTestId("connect-upload-dropzone")).toBeInTheDocument();
+  });
+
+  it("drops one agent's preflight-required values once another is picked", () => {
+    const agents = [
+      { name: "support", subfolder: "", entry: "support.py", envNames: ["S_KEY"] },
+      { name: "billing", subfolder: "", entry: "billing.py", envNames: ["B_KEY"] },
+    ];
+    scanState.data = { status: "found", agents };
+    checkState.result = {
+      ready_to_submit: false,
+      credentials: {
+        requirements: [
+          {
+            environment_name: "ONLY_FOR_SUPPORT",
+            required: true,
+            status: "missing",
+          },
+        ],
+        probe: [],
+      },
+    };
+    sessionStorage.setItem(
+      "agents.connect.upload.draft",
+      JSON.stringify({
+        stage: "details",
+        folder: FOLDER,
+        scanId: "scan-1",
+        picked: agents[0],
+        name: "support-agent",
+      }),
+    );
+    renderUpload();
+    expect(screen.getByTestId("env-row-ONLY_FOR_SUPPORT")).toBeInTheDocument();
+    resetClears.on = true;
+
+    fireEvent.click(screen.getAllByText("Change")[0]);
+    expect(checkState.reset).toHaveBeenCalled();
+    pick("billing");
+    fireEvent.click(screen.getByRole("button", { name: /^Continue/ }));
+
+    expect(screen.getByTestId("env-row-B_KEY")).toBeInTheDocument();
+    expect(screen.queryByTestId("env-row-ONLY_FOR_SUPPORT")).toBeNull();
   });
 
   it("uploads a credential file and submits its ref on upload connect", () => {

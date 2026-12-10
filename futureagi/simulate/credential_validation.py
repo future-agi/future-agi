@@ -16,6 +16,7 @@ RUNNER_RESERVED_ENVIRONMENT = {
 }
 
 PLATFORM_MANAGED_ENVIRONMENT_PREFIXES = ("SIMULATOR_", "ALK_")
+MAX_AGENT_ENV_NAMES = 200
 
 
 def is_reserved_environment_name(name: object) -> bool:
@@ -34,6 +35,18 @@ def filter_user_environment_names(names: Iterable[object]) -> list[str]:
         for name in names
         if isinstance(name, str) and name and not is_reserved_environment_name(name)
     ]
+
+
+def user_agent_env_names(
+    env_names: Iterable[object], required_env_names: Iterable[object]
+) -> tuple[list[str], list[str]]:
+    required = list(dict.fromkeys(filter_user_environment_names(required_env_names)))[
+        :MAX_AGENT_ENV_NAMES
+    ]
+    merged = list(
+        dict.fromkeys([*required, *filter_user_environment_names(env_names)])
+    )[:MAX_AGENT_ENV_NAMES]
+    return merged, required
 
 
 def check_variable_values(values: Mapping[str, object]) -> list[str]:

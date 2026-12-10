@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
@@ -31,8 +32,10 @@ from rest_framework import status
 from rest_framework.response import Response
 from temporalio.exceptions import TemporalError
 
+from simulate.credential_validation import filter_user_environment_names
 from simulate.models import (
     AgentDefinition,
+    AgentScan,
     HostedHarnessConversation,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -54,7 +57,7 @@ from simulate.services.hosted_harness_conversation import serialize_conversation
 from tfc.utils.api_errors import build_error_envelope
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable
 
     from accounts.models import Workspace
     from simulate.models import HarnessAgentVersionRuntime, HarnessSuiteVersion
@@ -1287,7 +1290,6 @@ def _connector_credential_readiness(
     ``optional`` so a chat agent, or a repository the scan could not classify, is not shown a
     wall of credentials it may never need.
     """
-    from simulate.credential_validation import filter_user_environment_names
     from simulate.serializers.harness_job import (
         CONNECTOR_ALIASES,
         complete_provider_families,
@@ -1337,11 +1339,7 @@ def _connector_credential_readiness(
     optional_api_keys = (
         []
         if remote
-        else sorted(
-            (safe_optional_keys & verifiable)
-            - required_files
-            - set(api_keys)
-        )
+        else sorted((safe_optional_keys & verifiable) - required_files - set(api_keys))
     )
     if connector == "auto":
         families = dict(CONNECTOR_ALIASES)
@@ -1862,11 +1860,6 @@ def _scan_required_env_names(
 ) -> list[str]:
     """Return LLM-classified `required_env_names` from the latest completed AgentScan
     matching this source and selected subfolder/entry, or `[]` when no scan matches."""
-    from django.db import DatabaseError
-
-    from simulate.credential_validation import filter_user_environment_names
-    from simulate.models.agent_scan import AgentScan
-
     source = payload.get("source") or {}
     kind = str(source.get("kind") or "").strip().lower()
     if kind not in {"github", "archive"}:
@@ -1897,7 +1890,12 @@ def _scan_required_env_names(
                 return []
             qs = qs.filter(source__kind="github", source__repository__iexact=repository)
         scans = list(qs.order_by("-created_at")[:10])
-    except (DatabaseError, ValueError, TypeError):
+    except DatabaseError:
+        logger.warning(
+            "harness_scan_required_names_lookup_failed organization=%s",
+            org_id,
+            exc_info=True,
+        )
         return []
     if not scans:
         return []
@@ -1906,7 +1904,9 @@ def _scan_required_env_names(
     wanted_ref = str(source.get("ref") or "").strip()
     wanted_subfolder = _normalize_scan_subfolder(source.get("subfolder"))
     wanted_entry = _normalize_scan_subfolder(
-        (payload.get("agent") or {}).get("config", {}).get("entry")
+        (payload.get("metadata") or {}).get("agent_entry")
+        or ((payload.get("agent") or {}).get("config") or {}).get("entry")
+        or source.get("entry")
     )
 
     def _scan_priority(scan: AgentScan) -> tuple[int, int]:
@@ -1940,12 +1940,9 @@ def _scan_required_env_names(
                 item
                 for item in agents
                 if isinstance(item, Mapping)
-                and _normalize_scan_subfolder(item.get("subfolder"))
-                == wanted_subfolder
+                and _normalize_scan_subfolder(item.get("subfolder")) == wanted_subfolder
             ]
             if len(folder_matches) == 1:
-                matched = folder_matches[0]
-            elif len(folder_matches) > 1 and not wanted_subfolder and kind == "archive":
                 matched = folder_matches[0]
         if matched is not None and isinstance(matched.get("required_env_names"), list):
             return filter_user_environment_names(matched["required_env_names"])
@@ -2418,7 +2415,7 @@ def _environment_agent_maker(
         CreationCheck(report={}, required_variable_names=None)
         if bound or agent_reused
         else check_creation_credentials(
-            organization, payload, secret_submitted, analysis
+            organization, payload, secret_submitted, analysis, workspace=workspace
         )
     )
 

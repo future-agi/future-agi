@@ -62,7 +62,19 @@ describe("AgentEnvValues", () => {
 
     expect(state.asked).toEqual(["agent-1", "v2"]);
     const row = screen.getByTestId(`agent-env-row-${KEY}`);
-    expect(within(row).getByLabelText("Required")).toHaveTextContent("*");
+    expect(within(row).getByTestId("required-mark")).toHaveTextContent("*");
+    expect(within(row).getByTestId("required-mark")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(screen.getByTestId(`agent-env-value-${KEY}`)).toHaveAttribute(
+      "aria-required",
+      "true",
+    );
+    expect(screen.getByTestId("agent-env-value-DB_URL")).toHaveAttribute(
+      "aria-required",
+      "false",
+    );
     expect(
       container.querySelector('[data-icon*="lock"], [icon*="lock"]'),
     ).toBeNull();
@@ -71,9 +83,7 @@ describe("AgentEnvValues", () => {
       "password",
     );
     expect(
-      within(screen.getByTestId("agent-env-row-DB_URL")).queryByLabelText(
-        "Required",
-      ),
+      within(screen.getByTestId("agent-env-row-DB_URL")).queryByTestId("required-mark"),
     ).toBeNull();
   });
 
@@ -88,6 +98,27 @@ describe("AgentEnvValues", () => {
       { kind: "credentials", secret_values: { [KEY]: "sk-new" } },
       expect.any(Object),
     );
+  });
+
+  it("lists the required values still missing, as the build drawer does", () => {
+    state.values.data.missingRequired = ["SUPPORT_DB_URL"];
+    show();
+
+    expect(screen.getByTestId("agent-env-required-count")).toHaveTextContent(
+      "1 of 2 required set",
+    );
+    expect(screen.getByTestId("agent-env-missing-summary")).toHaveTextContent(
+      "Missing required: SUPPORT_DB_URL",
+    );
+
+    fireEvent.change(screen.getByTestId("agent-env-value-SUPPORT_DB_URL"), {
+      target: { value: "postgres://db" },
+    });
+
+    expect(screen.getByTestId("agent-env-required-count")).toHaveTextContent(
+      "2 of 2 required set",
+    );
+    expect(screen.queryByTestId("agent-env-missing-summary")).toBeNull();
   });
 
   it("shows a rejected key under its row, and clears it once the value changes", () => {

@@ -4,7 +4,7 @@ from typing import Any
 
 import structlog
 
-from simulate.credential_validation import filter_user_environment_names
+from simulate.credential_validation import user_agent_env_names
 from simulate.serializers.agent_reading import AgentScanSerializer
 from simulate.services.agent_setup import AGENT_MAX_BYTES
 from simulate.services.hosted_harness_gateway import (
@@ -70,17 +70,9 @@ def collect_scan(sandbox) -> AgentScan:
     data = dict(serializer.validated_data)
     cleaned_agents = []
     for agent in data.get("agents") or ():
-        env_names = filter_user_environment_names(agent.get("env_names") or ())
-        required_env_names = filter_user_environment_names(
-            agent.get("required_env_names") or ()
+        env_names, required_env_names = user_agent_env_names(
+            agent.get("env_names") or (), agent.get("required_env_names") or ()
         )
-        if required_env_names:
-            merged_env = list(dict.fromkeys([*env_names, *required_env_names]))[:200]
-            env_set = set(merged_env)
-            required_env_names = [
-                name for name in required_env_names if name in env_set
-            ]
-            env_names = merged_env
         cleaned_agents.append(
             {
                 **agent,

@@ -334,7 +334,8 @@ export default function EnvValueRows({
                   {required && (
                     <Box
                       component="span"
-                      aria-label="Required"
+                      aria-hidden="true"
+                      data-testid="required-mark"
                       sx={{
                         color: "status.danger.fg",
                         typography: "s2",
@@ -354,7 +355,11 @@ export default function EnvValueRows({
                     onChange={(e) => setRow(name, e.target.value)}
                     placeholder={secret ? "Paste the key" : "Value"}
                     autoComplete={secret ? "new-password" : "off"}
-                    inputProps={{ spellCheck: false, "aria-label": name }}
+                    inputProps={{
+                      spellCheck: false,
+                      "aria-label": name,
+                      "aria-required": required,
+                    }}
                     sx={INPUT_SX}
                   />
                 </Box>

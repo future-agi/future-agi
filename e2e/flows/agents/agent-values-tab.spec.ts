@@ -11,7 +11,7 @@ const valuesPath = (agentId: string, versionId: string) =>
 // frontend/src/sections/agent-playground/connected/detail/AgentEnvValues.jsx ValueRow: one row per name.
 const ROW_PREFIX = 'agent-env-row-';
 // AgentEnvValues.jsx ValueRow: the red mark beside a required name.
-const REQUIRED_MARK = 'Required';
+const REQUIRED_MARK = 'required-mark';
 // AgentEnvValues.jsx ValueRow: shown under a required name marked for removal.
 const REQUIRED_WARNING = 'The agent needs this value: builds and runs warn that it is missing until it has one again.';
 const UI_READY = 60_000;
@@ -86,8 +86,8 @@ test(
     await test.step('Environment values shows exactly the two names, and no value', async () => {
       await expect(rows).toHaveCount(2, { timeout: UI_READY });
       await expect(page.getByTestId(`${ROW_PREFIX}${seeded.optionalName}`)).toBeVisible();
-      await expect(required.getByLabel(REQUIRED_MARK, { exact: true })).toBeVisible();
-      await expect(page.getByTestId(`${ROW_PREFIX}${seeded.optionalName}`).getByLabel(REQUIRED_MARK, { exact: true }))
+      await expect(required.getByTestId(REQUIRED_MARK)).toBeVisible();
+      await expect(page.getByTestId(`${ROW_PREFIX}${seeded.optionalName}`).getByTestId(REQUIRED_MARK))
         .toHaveCount(0);
       const text = await page.locator('body').innerText();
       for (const secret of secrets) expect(text).not.toContain(secret);

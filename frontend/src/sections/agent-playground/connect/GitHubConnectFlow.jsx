@@ -1,7 +1,6 @@
 import {
   isValidSubfolder,
   normalizeSubfolder,
-  soleScannedEntry,
 } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -512,6 +511,9 @@ PasteLink.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
+const NO_REQUIRED = { key: "", names: [] };
+const NO_FEEDBACK = { key: "", missing: [], missingFiles: [], rejected: [] };
+
 const stageOf = (saved) => (saved === "details" ? "details" : "pick");
 
 const lastSegment = (path) =>
@@ -585,16 +587,8 @@ export default function GitHubConnectFlow({
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
-  const [preflightRequired, setPreflightRequired] = useState({
-    key: "",
-    names: [],
-  });
-  const [preflightFeedback, setPreflightFeedback] = useState({
-    key: "",
-    missing: [],
-    missingFiles: [],
-    rejected: [],
-  });
+  const [preflightRequired, setPreflightRequired] = useState(NO_REQUIRED);
+  const [preflightFeedback, setPreflightFeedback] = useState(NO_FEEDBACK);
   const [scanFailed, setScanFailed] = useState(null);
   const scannedKey = useRef(resumable ? JSON.stringify(draft.scanSource) : "");
   const [tracingProject, setTracingProject] = useState(() =>
@@ -658,6 +652,12 @@ export default function GitHubConnectFlow({
   }, [connect.isPending, onBusyChange]);
   const connecting = useRef(false);
   const check = useConnectPreflight();
+  const backToPick = () => {
+    check.reset();
+    setPreflightRequired(NO_REQUIRED);
+    setPreflightFeedback(NO_FEEDBACK);
+    setStage("pick");
+  };
   const [installOutcome, setInstallOutcome] = useState(null);
   const installWindow = useGitHubInstallWindow({
     onFinished: setInstallOutcome,
@@ -842,11 +842,6 @@ export default function GitHubConnectFlow({
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
-  const scannedEntry = soleScannedEntry(
-    scan.data,
-    manual ? null : picked,
-    "github",
-  );
   const checkSource = () => ({
     kind: "repo",
     provider: "github",
@@ -855,8 +850,6 @@ export default function GitHubConnectFlow({
     subfolder: chosenFolder,
     commitSha: scan.data?.commitSha || "",
     entry: chosenEntry,
-    ...(chosenEntry ? { scannedEntry } : {}),
-    standalone: !onComplete,
     visibility: scanSource?.visibility || "public",
     installationId: scanSource?.installation_id || null,
     displayName: name.trim(),
@@ -875,7 +868,6 @@ export default function GitHubConnectFlow({
           ...(scan.data?.commitSha ? { commitSha: scan.data.commitSha } : {}),
         },
         entry: chosenEntry,
-        ...(manual ? {} : { scannedEntry }),
         envNames,
         requiredEnvNames: scanRequiredEnvNames,
         connectedAgentId: manual ? null : picked?.connectedAgentId || null,
@@ -1148,7 +1140,7 @@ export default function GitHubConnectFlow({
           </Box>
           {chosenFolder ? ` · ${chosenFolder}/` : " · repository root"}
           {" · "}
-          <TextLink onClick={() => setStage("pick")}>Change</TextLink>
+          <TextLink onClick={backToPick}>Change</TextLink>
         </Typography>
         <AgentDetails
           name={name}
@@ -1276,7 +1268,7 @@ export default function GitHubConnectFlow({
         {stage === "details" && (
           <Button
             color="inherit"
-            onClick={() => setStage("pick")}
+            onClick={backToPick}
             startIcon={
               <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             }

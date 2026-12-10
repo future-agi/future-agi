@@ -375,8 +375,22 @@ def test_collect_scan_preserves_sanitized_required_env_names_and_subset_invarian
     assert result.scan is not None
     agent = result.scan["agents"][0]
     assert agent["required_env_names"] == ["OPENAI_API_KEY", "SUPPORT_DB_URL"]
-    assert agent["env_names"] == ["LOG_LEVEL", "OPENAI_API_KEY", "SUPPORT_DB_URL"]
+    assert agent["env_names"] == ["OPENAI_API_KEY", "SUPPORT_DB_URL", "LOG_LEVEL"]
     assert set(agent["required_env_names"]).issubset(set(agent["env_names"]))
+
+
+def test_required_names_survive_the_env_name_cap():
+    payload = _agent(
+        env_names=[f"ENV_{i}" for i in range(200)],
+        required_env_names=["MUST_HAVE_KEY"],
+    )
+
+    result = collect_scan(_sandbox({AGENTS_FILE: payload}))
+
+    agent = result.scan["agents"][0]
+    assert agent["required_env_names"] == ["MUST_HAVE_KEY"]
+    assert "MUST_HAVE_KEY" in agent["env_names"]
+    assert len(agent["env_names"]) == 200
 
 
 def test_scan_body_sanitizes_required_env_names_and_merges_into_env_names(monkeypatch):
@@ -403,4 +417,4 @@ def test_scan_body_sanitizes_required_env_names_and_merges_into_env_names(monkey
     body = views._scan_body(scan)
     agent = body["agents"][0]
     assert agent["required_env_names"] == ["OPENAI_API_KEY", "DATABASE_URL"]
-    assert agent["env_names"] == ["LOG_LEVEL", "OPENAI_API_KEY", "DATABASE_URL"]
+    assert agent["env_names"] == ["OPENAI_API_KEY", "DATABASE_URL", "LOG_LEVEL"]

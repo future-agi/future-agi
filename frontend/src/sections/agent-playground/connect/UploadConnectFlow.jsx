@@ -1,4 +1,3 @@
-import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -48,6 +47,9 @@ const WHOLE_UPLOAD = "Connect the uploaded folder anyway";
 
 const defaultName = (picked, folder) => folder?.name || picked?.name || "";
 
+const NO_REQUIRED = { key: "", names: [] };
+const NO_FEEDBACK = { key: "", missing: [], missingFiles: [], rejected: [] };
+
 const stageOf = (saved) => (saved === "details" ? "details" : "pick");
 
 /**
@@ -89,16 +91,8 @@ export default function UploadConnectFlow({
   const [name, setName] = useState(draft.name || "");
   const [named, setNamed] = useState(draft.named || null);
   const [held, setHeld] = useState(null);
-  const [preflightRequired, setPreflightRequired] = useState({
-    key: "",
-    names: [],
-  });
-  const [preflightFeedback, setPreflightFeedback] = useState({
-    key: "",
-    missing: [],
-    missingFiles: [],
-    rejected: [],
-  });
+  const [preflightRequired, setPreflightRequired] = useState(NO_REQUIRED);
+  const [preflightFeedback, setPreflightFeedback] = useState(NO_FEEDBACK);
   const [scanFailed, setScanFailed] = useState(null);
   const scannedFor = useRef(draft.scanId ? draft.folder?.sourceId : null);
   const [tracingProject, setTracingProject] = useState(() =>
@@ -120,6 +114,12 @@ export default function UploadConnectFlow({
   }, [connect.isPending, onBusyChange]);
   const connecting = useRef(false);
   const check = useConnectPreflight();
+  const backToPick = () => {
+    check.reset();
+    setPreflightRequired(NO_REQUIRED);
+    setPreflightFeedback(NO_FEEDBACK);
+    setStage("pick");
+  };
 
   useEffect(() => {
     if (!keepsDraft) return;
@@ -278,17 +278,10 @@ export default function UploadConnectFlow({
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
-  const scannedEntry = soleScannedEntry(
-    scan.data,
-    manual ? null : picked,
-    "archive",
-  );
   const checkSource = () => ({
     kind: "upload",
     folderName: folder?.name || "",
     entry: chosenEntry,
-    ...(chosenEntry ? { scannedEntry } : {}),
-    standalone: !onComplete,
     archive_artifact_id: folder?.sourceId,
     displayName: name.trim(),
     envValues: shownEnvValues(credentials, allEnvNames),
@@ -303,7 +296,6 @@ export default function UploadConnectFlow({
         source,
         folderName: folder?.name || "",
         entry: chosenEntry,
-        ...(manual ? {} : { scannedEntry }),
         envNames,
         requiredEnvNames: scanRequiredEnvNames,
         name: defaultName(manual ? null : picked, folder),
@@ -380,7 +372,7 @@ export default function UploadConnectFlow({
         {folder?.name}
       </Box>
       {" · the whole folder · "}
-      <TextLink onClick={() => setStage("pick")}>Change</TextLink>
+      <TextLink onClick={backToPick}>Change</TextLink>
     </Typography>
   );
 
@@ -602,7 +594,7 @@ export default function UploadConnectFlow({
         {stage === "details" && (
           <Button
             color="inherit"
-            onClick={() => setStage("pick")}
+            onClick={backToPick}
             startIcon={
               <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             }

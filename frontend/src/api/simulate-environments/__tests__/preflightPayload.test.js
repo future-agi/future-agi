@@ -7,7 +7,6 @@ import {
   environmentNameFor,
   draftToPreflightPayload,
   isValidSubfolder,
-  soleScannedEntry,
 } from "../preflightPayload";
 
 const repoDraft = (over = {}) => ({
@@ -367,79 +366,23 @@ describe("draftToPreflightPayload — platform", () => {
 });
 
 describe("code build entry selection", () => {
-  const sha = "a".repeat(40);
-  const foundScan = (agents, over = {}) => ({
-    status: "found",
-    truncated: false,
-    commitSha: sha,
-    agents,
-    ...over,
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])("sends the picked entry of a $kind source as metadata.agent_entry", (source) => {
+    const result = draftToPreflightPayload({ ...source, entry: "agents/billing.py" });
+    expect(result.skipped).toBeUndefined();
+    expect(result.payload.metadata.agent_entry).toBe("agents/billing.py");
   });
 
   it.each([repoDraft(), { kind: "upload", archive_artifact_id: "art_1" }])(
-    "refuses an unverified manual entry on a $kind source",
+    "leaves agent_entry out of a $kind source with no picked entry",
     (source) => {
-      const result = draftToPreflightPayload({ ...source, entry: "billing.py" });
-      expect(result.payload).toBeUndefined();
-      expect(result.skipped).toMatch(/single agent/i);
+      const result = draftToPreflightPayload({ ...source, entry: "" });
+      expect(result.skipped).toBeUndefined();
+      expect(result.payload.metadata).not.toHaveProperty("agent_entry");
     },
   );
-
-  it("allows a GitHub agent that is the sole agent inside its subfolder", () => {
-    const support = { name: "support", subfolder: "agents/support", entry: "agents/support/agent.py" };
-    const billing = { name: "billing", subfolder: "agents/billing", entry: "agents/billing/agent.py" };
-    const scan = foundScan([support, billing]);
-
-    expect(soleScannedEntry(scan, support, "github")).toBe("agents/support/agent.py");
-    expect(soleScannedEntry(scan, billing, "github")).toBe("agents/billing/agent.py");
-  });
-
-  it("does not conflate sibling subfolders that share a prefix", () => {
-    const pay = { name: "pay", subfolder: "agents/pay", entry: "agents/pay/agent.py" };
-    const payments = { name: "payments", subfolder: "agents/payments", entry: "agents/payments/agent.py" };
-    const scan = foundScan([pay, payments]);
-
-    expect(soleScannedEntry(scan, pay, "github")).toBe("agents/pay/agent.py");
-    expect(soleScannedEntry(scan, payments, "github")).toBe("agents/payments/agent.py");
-  });
-
-  it("allows a nested subfolder agent while refusing its parent folder or repo root", () => {
-    const rootAgent = { name: "root", subfolder: "", entry: "main.py" };
-    const parentAgent = { name: "agents", subfolder: "agents", entry: "agents/a.py" };
-    const nestedAgent = { name: "billing", subfolder: "agents/billing", entry: "agents/billing/b.py" };
-
-    const rootAndSub = foundScan([rootAgent, nestedAgent]);
-    expect(soleScannedEntry(rootAndSub, nestedAgent, "github")).toBe("agents/billing/b.py");
-    expect(soleScannedEntry(rootAndSub, rootAgent, "github")).toBeNull();
-
-    const nestedScan = foundScan([parentAgent, nestedAgent]);
-    expect(soleScannedEntry(nestedScan, nestedAgent, "github")).toBe("agents/billing/b.py");
-    expect(soleScannedEntry(nestedScan, parentAgent, "github")).toBeNull();
-  });
-
-  it("refuses a subfolder when another scanned agent has an entry under it without a subfolder", () => {
-    const billing = { name: "billing", subfolder: "agents/billing", entry: "agents/billing/agent.py" };
-    const scan = foundScan([
-      { name: "other", subfolder: "", entry: "agents/billing/run.py" },
-      billing,
-    ]);
-
-    expect(soleScannedEntry(scan, billing, "github")).toBeNull();
-  });
-
-  it("refuses two agents sharing the same subfolder or uploaded archive", () => {
-    const sameFolder = foundScan([
-      { name: "a", subfolder: "agents/billing", entry: "agents/billing/a.py" },
-      { name: "b", subfolder: "agents/billing", entry: "agents/billing/b.py" },
-    ]);
-    expect(soleScannedEntry(sameFolder, sameFolder.agents[0], "github")).toBeNull();
-
-    const twoSubfolders = foundScan([
-      { name: "support", subfolder: "agents/support", entry: "agents/support/agent.py" },
-      { name: "billing", subfolder: "agents/billing", entry: "agents/billing/agent.py" },
-    ]);
-    expect(soleScannedEntry(twoSubfolders, twoSubfolders.agents[0], "archive")).toBeNull();
-  });
 });
 
 describe("draftToPreflightPayload — upload", () => {
@@ -448,7 +391,6 @@ describe("draftToPreflightPayload — upload", () => {
       kind: "upload",
       archive_artifact_id: "art_1",
       entry: "",
-      scannedEntry: null,
     });
     expect(skipped).toBeUndefined();
     expect(payload.source).toStrictEqual({ kind: "archive", archive_artifact_id: "art_1" });
@@ -459,7 +401,6 @@ describe("draftToPreflightPayload — upload", () => {
       kind: "upload",
       archive_artifact_id: "art_1",
       entry: "agent.py",
-      scannedEntry: "agent.py",
       files: [{ name: "agent.py" }],
     });
     expect(skipped).toBeUndefined();
@@ -482,7 +423,6 @@ describe("draftToPreflightPayload — upload", () => {
       kind: "upload",
       archive_artifact_id: "art_1",
       entry: "agent.py",
-      scannedEntry: "agent.py",
       files: [{ name: "agent.py" }],
       secret_refs: secretRefs,
     });
