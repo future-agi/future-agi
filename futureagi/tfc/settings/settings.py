@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 # Structured logging configuration
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
+from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
 )
@@ -1252,8 +1253,11 @@ ALK_HOSTED_EGRESS_UNRESTRICTED = os.getenv(
 ).lower() in ("1", "true", "yes")
 # Fresh hosted jobs perform contract, environment and scenario authoring before the call-runtime
 # budget begins. Keep that bounded work separate from the customer's maximum call duration.
-ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = int(
-    os.getenv("ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", "10800")
+# Values left unset are derived to fit ALK_E2B_MAX_TTL_SECONDS when it is set; a value an
+# operator sets is kept, and preflight refuses it when it exceeds the provider limit.
+_HOSTED_LIFETIMES = resolve_hosted_lifetimes(os.environ)
+ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = (
+    _HOSTED_LIFETIMES.authoring_max_duration_seconds
 )
 # How long a Validate (a check of an environment's cases) may run before it is stopped: generous, so a suite of a
 # thousand cases is proved; cases a stopped check did not reach keep their earlier proofs.
@@ -1261,15 +1265,11 @@ HARNESS_VALIDATION_CHECK_SECONDS = int(
     os.getenv("HARNESS_VALIDATION_CHECK_SECONDS", "") or 7200
 )
 # Derived from the budget above so the two cannot disagree.
-ALK_HOSTED_AUTHORING_TIMEOUT = int(
-    os.getenv("ALK_HOSTED_AUTHORING_TIMEOUT", "")
-    or ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS + 300
-)
+ALK_HOSTED_AUTHORING_TIMEOUT = _HOSTED_LIFETIMES.authoring_timeout_seconds
 # Sandbox lifetime is a separate infrastructure envelope. A customer's call-runtime limit must
-# never shorten fresh authoring; two hours is the hosted default/minimum.
-ALK_HOSTED_SANDBOX_TTL_SECONDS = int(
-    os.getenv("ALK_HOSTED_SANDBOX_TTL_SECONDS", "7200")
-)
+# never shorten fresh authoring; two hours is the hosted default, lowered only to fit a
+# provider limit below it.
+ALK_HOSTED_SANDBOX_TTL_SECONDS = _HOSTED_LIFETIMES.sandbox_ttl_seconds
 # Conversational sandboxes are replaceable warm caches. Their persistent ADK session and
 # workspace checkpoint survive deletion; this is the idle window after the user's latest
 # message before a post-run chat sandbox is reclaimed, and only trades cost against latency.
