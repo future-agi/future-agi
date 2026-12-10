@@ -1544,6 +1544,12 @@ RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", Fa
 RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
     "RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY", False
 )
+# When False, /health still refuses missing or "unavailable" isolation while allowing
+# "fixed_user" on templates that report it; True requires "per_user" isolation.
+RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+RL_READY_WITHHELD = [
+    w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
+]
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -2034,6 +2040,9 @@ if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
         _secrets.token_bytes(32)
     ).decode()
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
+PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
+    os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 

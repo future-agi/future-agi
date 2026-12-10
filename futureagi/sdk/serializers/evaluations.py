@@ -19,12 +19,16 @@ class ConfigureEvaluationsSerializer(serializers.Serializer):
         model_name = data.get("model_name")
         inputs = data.get("inputs")
 
-        request = self.context["request"]
-        organization = (
-            self.context.get("organization")
-            or getattr(request, "organization", None)
-            or request.user.organization
-        )
+        # Get organization and workspace from context: the ones authentication
+        # resolved. Both callers (StandaloneEvalView_v2 and
+        # ConfigureEvaluationsView) authenticate only with APIKeyAuthentication,
+        # which sets request.organization on every request it lets through
+        # outside /accounts/. The legacy User.organization FK is not read: it
+        # can name an organization the user does not work in.
+        request = self.context.get("request")
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            raise serializers.ValidationError("No organization for this request.")
         workspace = getattr(request, "workspace", None)
 
         try:

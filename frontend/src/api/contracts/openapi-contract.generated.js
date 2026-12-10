@@ -73037,6 +73037,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           "x-nullable": true,
         },
+        auth_failed_at: {
+          title: "Auth failed at",
+          description:
+            "When the provider last rejected this key; null once it is accepted or replaced.",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        auth_error_class: {
+          title: "Auth error class",
+          description: "The provider's error class for that rejection.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
       },
     },
     ApiKeySuccessResponse: {
@@ -129372,6 +129387,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             minLength: 1,
           },
+        },
+        calls: {
+          title: "Calls",
+          type: "integer",
+        },
+        limit: {
+          title: "Limit",
+          type: "integer",
         },
       },
       "x-nullable": true,
@@ -188926,6 +188949,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
+        },
+        auth_failed_at: {
+          title: "Auth failed at",
+          description:
+            "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
+          type: "string",
+          format: "date-time",
           "x-nullable": true,
         },
       },
