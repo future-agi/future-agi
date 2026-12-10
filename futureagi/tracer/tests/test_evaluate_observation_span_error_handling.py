@@ -2,16 +2,20 @@
 
 These no-task-ID entry points do not promise automatic retries: experiment
 reruns replace the live result, while Observe retains its existing result.
+A failure records the fixed reason, never the exception's own text.
 Task-bound execution and reconciliation are covered by their own suites.
 """
 
 import pytest
 
+from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
 from tracer.models.observation_span import EvalLogger
 from tracer.utils.eval import (
     evaluate_observation_span,
     evaluate_observation_span_observe,
 )
+
+FAILED_MESSAGE = f"Error during evaluation: {EVALUATION_FAILED_REASON}"
 
 
 @pytest.mark.integration
@@ -39,7 +43,8 @@ class TestEvaluateObservationSpanErrorHandling:
             observation_span=observation_span, custom_eval_config=custom_eval_config
         )
         assert row.error is True
-        assert "boom" in row.error_message
+        assert row.error_message == FAILED_MESSAGE
+        assert "boom" not in repr(row.output_metadata)
 
     def test_observe_variant_also_creates_error_eval_logger(
         self, mocker, observation_span, custom_eval_config
@@ -63,7 +68,8 @@ class TestEvaluateObservationSpanErrorHandling:
             observation_span=observation_span, custom_eval_config=custom_eval_config
         )
         assert row.error is True
-        assert "boom" in row.error_message
+        assert row.error_message == FAILED_MESSAGE
+        assert "boom" not in repr(row.output_metadata)
 
     @pytest.mark.parametrize("failure_stage", ["mapping", "execution"])
     @pytest.mark.parametrize("observe", [False, True], ids=["experiment", "observe"])
@@ -104,7 +110,7 @@ class TestEvaluateObservationSpanErrorHandling:
         assert first.error is True
         assert first.output_str == "ERROR"
         assert first.eval_task_id is None
-        assert first.output_metadata == {"error": "Synthetic evaluation unavailable"}
+        assert first.output_metadata == {"error": EVALUATION_FAILED_REASON}
         response = auth_client.get(
             "/tracer/observation-span/retrieve_loading/",
             {"observation_span_id": observation_span.id},
@@ -114,7 +120,8 @@ class TestEvaluateObservationSpanErrorHandling:
             f"{custom_eval_config.id}**{observation_span.id}"
         ]
         assert metric["error"] is True
-        assert "Synthetic evaluation unavailable" in metric["explanation"]
+        assert EVALUATION_FAILED_REASON in metric["explanation"]
+        assert "Synthetic evaluation unavailable" not in metric["explanation"]
         assert not metric.get("loading", False)
 
         repeated = evaluate(observation_span.id, custom_eval_config.id)
