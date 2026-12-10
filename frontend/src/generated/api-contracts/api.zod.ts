@@ -5857,8 +5857,10 @@ export const AgentccGatewaysUpdateGuardrailResponse = zod.object({
 });
 
 /**
- * Stateless proxy to the Go gateway (configured via env vars).
-No DB model — returns a virtual singleton gateway with live health.
+ * Text the config cannot store is refused before anything is written:
+a NUL character, or text that is not valid UTF-8 (a lone surrogate),
+in a key or a value.
+ * @summary Save the org's MCP guardrail settings.
  */
 export const AgentccGatewaysUpdateMcpGuardrailsParams = zod.object({
   id: zod.string(),
@@ -62856,6 +62858,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           zod.object({
             id: zod.string().uuid().optional(),
             attempt: zod.number().optional(),
+            display_number: zod.number().optional(),
             agent_version_id: zod.string().uuid(),
             version_number: zod.number(),
             summary: zod.string().optional(),
@@ -64117,6 +64120,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
       zod.object({
         id: zod.string().uuid().optional(),
         attempt: zod.number().optional(),
+        display_number: zod.number().optional(),
         agent_version_id: zod.string().uuid(),
         version_number: zod.number(),
         summary: zod.string().optional(),
@@ -64831,6 +64835,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
       zod.object({
         id: zod.string().uuid().optional(),
         attempt: zod.number().optional(),
+        display_number: zod.number().optional(),
         agent_version_id: zod.string().uuid(),
         version_number: zod.number(),
         summary: zod.string().optional(),
@@ -65642,6 +65647,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
       zod.object({
         id: zod.string().uuid().optional(),
         attempt: zod.number().optional(),
+        display_number: zod.number().optional(),
         agent_version_id: zod.string().uuid(),
         version_number: zod.number(),
         summary: zod.string().optional(),
@@ -103657,6 +103663,12 @@ Query Parameters:
 - search: search string to filter run tests by name
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
+- simulation_type: filter by source type (RunTest.SourceTypes values:
+    'agent_definition' or 'prompt')
+- prompt_template_id: filter by prompt template ID (used when
+    simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateApiRunTestsListQuerySearchDefault = ``;
@@ -103673,6 +103685,10 @@ export const SimulateApiRunTestsListQueryParams = zod.object({
   simulation_type: zod
     .enum(["", "agent_definition", "prompt"])
     .default(simulateApiRunTestsListQuerySimulationTypeDefault),
+  agent_type: zod
+    .enum(["voice", "text"])
+    .optional()
+    .describe("Filter by agent type. Text includes prompt simulations."),
   prompt_template_id: zod.string().uuid().optional(),
   page: zod
     .number()
@@ -106447,6 +106463,8 @@ Query Parameters:
     'agent_definition' or 'prompt')
 - prompt_template_id: filter by prompt template ID (used when
     simulation_type is 'prompt')
+- agent_type: filter by agent type ('voice' or 'text'); 'text' also
+    matches prompt simulations
 - summary: return the bounded list-card representation
  */
 export const simulateRunTestsListQuerySearchDefault = ``;
@@ -106463,6 +106481,10 @@ export const SimulateRunTestsListQueryParams = zod.object({
   simulation_type: zod
     .enum(["", "agent_definition", "prompt"])
     .default(simulateRunTestsListQuerySimulationTypeDefault),
+  agent_type: zod
+    .enum(["voice", "text"])
+    .optional()
+    .describe("Filter by agent type. Text includes prompt simulations."),
   prompt_template_id: zod.string().uuid().optional(),
   page: zod
     .number()
