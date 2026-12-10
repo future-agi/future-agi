@@ -370,9 +370,7 @@ def guardrails_remediation_error(guardrails, path="guardrails"):
             entries = guardrails.get("rules")
         if not isinstance(entries, list):
             return None
-        rows = [
-            (row.get("name"), row) for row in entries if isinstance(row, dict)
-        ]
+        rows = [(row.get("name"), row) for row in entries if isinstance(row, dict)]
     for name, row in rows:
         if not isinstance(row, dict) or row.get("enabled") is False:
             continue
