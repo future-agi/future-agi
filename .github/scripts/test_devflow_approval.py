@@ -999,8 +999,13 @@ class BackmergeFactsTests(unittest.TestCase):
             with self.subTest(name=name):
                 facts, api = read_facts(facts_routes(**{f"{API}/compare/{DEV_COMMIT}...{TAG_COMMIT}": answer}))
                 self.assertIsNone(facts["trees"]["base"])
-                # Only parent 1, parent 2, the head and dev's tip are requested.
-                self.assertEqual(len([p for p in api.paths if "/git/trees/" in p]), 4, api.paths)
+                # Exactly parent 1, parent 2, the head and dev's tip are requested,
+                # each once by its full sha, and nothing by the merge base's value.
+                self.assertEqual(
+                    sorted(p for p in api.paths if "/git/trees/" in p),
+                    sorted(f"{API}/git/trees/{sha}?recursive=1" for sha in (DEV_COMMIT, TAG_COMMIT, HEAD, DEV_TIP)),
+                    api.paths,
+                )
                 case = backmerge_case(**facts)
                 result = case.decide()
                 self.assertEqual(result["action"], "needs-human", result)

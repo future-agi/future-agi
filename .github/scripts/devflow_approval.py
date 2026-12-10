@@ -101,7 +101,7 @@ SHA = re.compile(r"[0-9a-f]{40}")  # fullmatch: a full lowercase commit sha, nev
 # A compare status that puts its first commit on the second's history.
 ON_BRANCH = ("identical", "ahead")
 LIST_CAP = 10  # paths named in one reason
-MODES =("devflow", "observe")
+MODES = ("devflow", "observe")
 TIERS = ("low", "medium", "high")  # ordinal
 # Changes to approval, reviewer assignment, CI or queue policy, their
 # workflows and the ruleset config always need a person, on either side of a
