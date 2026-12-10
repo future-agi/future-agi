@@ -28525,8 +28525,7 @@ export interface AgentFixQueueApi {
   /** @minimum 0 */
   ahead: number;
   reason: AgentFixQueueApiReason;
-  /** @minimum 0 */
-  estimated_wait_seconds: number;
+  estimated_wait_seconds: number | null;
 }
 
 export interface HarnessVersionPersonApi {
@@ -28621,7 +28620,7 @@ export interface AgentFixRunApi {
   readonly lineage_spent_credits?: number;
   readonly lineage_budget_credits?: number;
   readonly estimated_seconds_remaining?: number | null;
-  queue?: AgentFixQueueApi;
+  queue?: AgentFixQueueApi | null;
   readonly notify_me?: boolean;
   readonly agent_moved_on?: boolean;
   current_agent_version?: AgentFixCheckedVersionApi | null;
@@ -29086,7 +29085,7 @@ export interface AgentFixRunDetailApi {
   readonly lineage_spent_credits?: number;
   readonly lineage_budget_credits?: number;
   readonly estimated_seconds_remaining?: number | null;
-  queue?: AgentFixQueueApi;
+  queue?: AgentFixQueueApi | null;
   readonly notify_me?: boolean;
   readonly agent_moved_on?: boolean;
   current_agent_version?: AgentFixCheckedVersionApi | null;
