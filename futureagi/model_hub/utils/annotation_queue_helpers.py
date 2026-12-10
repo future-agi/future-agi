@@ -1760,6 +1760,20 @@ def _with_marks(attributes, marks):
     return merged
 
 
+class _ServedScore:
+    """A score as an export serves it beside a gated item: its value and notes
+    as given (:meth:`SourceRecordingGate.served_scores`), every other field
+    read from the score itself."""
+
+    def __init__(self, score, value, notes):
+        self._score = score
+        self.value = value
+        self.notes = notes
+
+    def __getattr__(self, name):
+        return getattr(self._score, name)
+
+
 class SourceRecordingGate:
     """Serves the span and trace content of queue items as the span detail
     serves a span: without its recordings, and with no URL at all, where its
@@ -1788,8 +1802,9 @@ class SourceRecordingGate:
         self._trace_rows: dict = {}
         self._deadline = None
         # The items this gate served without recordings, and those it decided
-        # to serve as they are, for their previews and eval values; and the
-        # recording URLs the content of each withheld item held.
+        # to serve as they are, for their previews and the text served beside
+        # them; and the recording URLs that text is cut of for each withheld
+        # item (its content's, its calls' and its trace row's).
         self._withheld_items: set = set()
         self._kept_items: set = set()
         self._content_urls: dict = {}
@@ -1808,34 +1823,65 @@ class SourceRecordingGate:
             QueueItemSourceType.TRACE.value,
         )
         if item.source_type in gated_types:
-            if item.id in self._kept_items:
+            # Kept only where no serve of it withheld it.
+            if item.id in self._kept_items and item.id not in self._withheld_items:
                 return preview
         elif item.id not in self._withheld_items:
             return preview
         served = without_urls(preview)
         return served if isinstance(served, dict) else {}
 
-    def evals(self, item, values):
-        """``values``, the eval results an export serves beside ``item``'s
-        content (their explanations and errors quote what they read), as
-        served: as they are only where :meth:`serve` decided to serve the
-        item's span or trace content as it is; otherwise with no URL at all
-        and no recording of the content quoted, as the span detail serves the
-        eval metrics of a withheld span. Any other source type is served as
-        it is."""
+    def _served_as_it_is(self, item):
+        """Whether the text an export serves beside ``item``'s content is
+        served as it is: for any source type but a span or a trace, and for a
+        span or trace only where :meth:`serve` decided to serve its content
+        as it is. An item that was also served withheld is not kept."""
+        gated_types = (
+            QueueItemSourceType.OBSERVATION_SPAN.value,
+            QueueItemSourceType.TRACE.value,
+        )
+        if item.source_type not in gated_types:
+            return True
+        return item.id in self._kept_items and item.id not in self._withheld_items
+
+    def served_text(self, item, values):
+        """``values``, the text an export serves beside ``item``'s content
+        (eval explanations and errors, score notes and text-label values,
+        item notes and review notes: they quote what they read), as served:
+        as they are only where :meth:`serve` decided to serve the item's span
+        or trace content as it is; otherwise with no URL at all and no
+        recording of the content quoted, as the span detail serves the eval
+        metrics of a withheld span. Any other source type is served as it
+        is."""
         from simulate.utils.recording_visibility import recording_urls_in, without_urls
         from tracer.services.clickhouse.v2.query_builders.trace_detail import (
             _without_quoted_recordings,
         )
 
-        gated_types = (
-            QueueItemSourceType.OBSERVATION_SPAN.value,
-            QueueItemSourceType.TRACE.value,
-        )
-        if item.source_type not in gated_types or item.id in self._kept_items:
+        if self._served_as_it_is(item):
             return values
         urls = self._content_urls.get(item.id, frozenset()) | recording_urls_in(values)
         return _without_quoted_recordings(without_urls(values), frozenset(urls))
+
+    def evals(self, item, values):
+        """``values``, the eval results an export serves beside ``item``'s
+        content, as :meth:`served_text` serves them."""
+        return self.served_text(item, values)
+
+    def served_scores(self, item, scores):
+        """``scores``, the scores of ``item`` as an export serves them: each
+        score's notes and value (a text label's value is free text) as
+        :meth:`served_text` serves them, every other field as it is. The
+        scores themselves are returned where the item's text is served as it
+        is."""
+        scores = list(scores)
+        if self._served_as_it_is(item):
+            return scores
+        served = []
+        for score in scores:
+            text = self.served_text(item, {"value": score.value, "notes": score.notes})
+            served.append(_ServedScore(score, text["value"], text["notes"]))
+        return served
 
     def listed_preview(self, item, preview, ch_cache=None):
         """``preview``, the grid payload of ``item`` as a list serves it, which
@@ -2160,6 +2206,38 @@ class SourceRecordingGate:
             self._evidence[key] = evidence
         return evidence, self._trace_rows[key]
 
+    def _withheld_urls(self, organization, content, gated, evidence, trace_metadata):
+        """The recording URLs the text served beside a withheld item is cut of,
+        as the span detail cuts them: those of the item's content, of its
+        trace row's metadata and of the calls its gate withholds, the gate
+        :func:`span_for_run` builds for it. Its lookups are in the shared
+        memo, so this asks nothing new. Where the trace is served in strict
+        mode, or the organization is unknown, the calls' own URLs are not
+        read (every URL is cut with ``without_urls`` there); where a lookup
+        fails, those of the content and the trace row are used."""
+        from model_hub.utils.eval_playground_span_context import _span_gate
+        from simulate.utils.recording_visibility import recording_urls_in
+        from tracer.services.simulation_recordings import RecordingLookupUnavailable
+
+        urls = recording_urls_in(content) | recording_urls_in(trace_metadata)
+        if evidence.strict or organization is None:
+            return frozenset(urls)
+        try:
+            gate = _span_gate(
+                gated,
+                organization,
+                self._memo,
+                (),
+                trace_metadata,
+                span_evidence=evidence.elements,
+            )
+            urls |= gate.call_urls()
+        except RecordingLookupUnavailable as exc:
+            logger.warning(
+                "source_recordings_urls_unavailable", error_type=type(exc).__name__
+            )
+        return frozenset(urls)
+
     def serve(self, item, content):
         """``content``, the span (or the root span of the trace) ``item``
         names as the annotation selectors build it, as served.
@@ -2214,14 +2292,22 @@ class SourceRecordingGate:
             if not self._withhold_when_unavailable:
                 raise SourceRecordingsUnavailable("no recording verdict") from exc
             self._withheld_items.add(item.id)
-            self._content_urls[item.id] = frozenset(recording_urls_in(content))
+            # No verdict was reached, so the trace row's URLs are those read so
+            # far, if any.
+            trace_key = (str(gated.get("project_id")), str(gated.get("trace_id")))
+            self._content_urls[item.id] = frozenset(
+                recording_urls_in(content)
+                | recording_urls_in(self._trace_rows.get(trace_key))
+            )
             withheld = without_urls(without_span_recordings(content, EVERY_URL_KEYS))
             return withheld if isinstance(withheld, dict) else {}
         if served is gated:
             self._kept_items.add(item.id)
             return content
         self._withheld_items.add(item.id)
-        self._content_urls[item.id] = frozenset(recording_urls_in(content))
+        self._content_urls[item.id] = self._withheld_urls(
+            organization, content, gated, evidence, trace_metadata
+        )
         if marks:
             # The marks were read for the verdict only; they are not served
             # where the span did not hold them itself.

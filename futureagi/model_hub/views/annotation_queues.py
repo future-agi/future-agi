@@ -1782,12 +1782,18 @@ def _serialize_score_for_export(score):
     }
 
 
-def _serialize_item_review(item):
+def _serialize_item_review(item, recording_gate=None):
+    """The review of ``item`` as an export writes it; with ``recording_gate``,
+    its notes (free text that may quote the item's content) are served as the
+    item's content is (``SourceRecordingGate.served_text``)."""
     reviewer = getattr(item, "reviewed_by", None)
+    notes = item.review_notes
+    if recording_gate is not None:
+        notes = recording_gate.served_text(item, notes)
     return {
         "requires_review": bool(getattr(item.queue, "requires_review", False)),
         "status": item.review_status,
-        "notes": item.review_notes,
+        "notes": notes,
         "reviewed_at": item.reviewed_at.isoformat() if item.reviewed_at else None,
         "reviewed_by_id": str(item.reviewed_by_id) if item.reviewed_by_id else None,
         "reviewed_by_name": reviewer.name if reviewer else None,
@@ -2633,6 +2639,8 @@ def _resolve_export_field_value(item, content, runtime, mapping):
         return content.get("duration_seconds")
     if field_id == "item_notes":
         return runtime["item_notes"]
+    if field_id == "review_notes":
+        return runtime["review_notes"]
     if field_id == "queue_requires_review":
         return bool(getattr(item.queue, "requires_review", False))
     if field_id == "review_status":
@@ -2647,8 +2655,6 @@ def _resolve_export_field_value(item, content, runtime, mapping):
         return str(item.reviewed_by_id) if item.reviewed_by_id else ""
     if field_id == "reviewed_at":
         return item.reviewed_at
-    if field_id == "review_notes":
-        return item.review_notes or ""
     if field_id == "annotation_metrics":
         return _annotation_metrics_for_scores(runtime["scores"])
     if field_id == "eval_metrics":
@@ -3705,11 +3711,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "Export is temporarily unavailable. Please retry.",
                     code="service_unavailable",
                 )
-            annotations = [
-                _serialize_score_for_export(score)
-                for score in scores_by_item.get(item.id, [])
-            ]
-            # Eval text quotes what it read: served as the item's content is.
+            # The scores' notes and values, the item notes and the review notes
+            # quote what the annotator read, as eval text does: served as the
+            # item's content is.
+            scores = recording_gate.served_scores(item, scores_by_item.get(item.id, []))
+            annotations = [_serialize_score_for_export(score) for score in scores]
             evals = recording_gate.evals(
                 item, _eval_metrics_export_value(eval_metrics_by_item.get(item.id, {}))
             )
@@ -3720,12 +3726,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "source_id": _source_id_for_queue_item(item),
                     "status": item.status,
                     "order": item.order,
-                    "review": _serialize_item_review(item),
-                    "item_notes": item_notes_by_id.get(item.id, ""),
-                    "annotations": annotations,
-                    "annotation_metrics": _annotation_metrics_for_scores(
-                        scores_by_item.get(item.id, [])
+                    "review": _serialize_item_review(item, recording_gate),
+                    "item_notes": recording_gate.served_text(
+                        item, item_notes_by_id.get(item.id, "")
                     ),
+                    "annotations": annotations,
+                    "annotation_metrics": _annotation_metrics_for_scores(scores),
                     "evals": evals,
                     "source": content,
                 }
@@ -4124,7 +4130,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 cell_cache=cell_cache,
                 recording_gate=recording_gate,
             )
-            scores = scores_by_item.get(item.id, [])
+            # The scores' notes and values, the item notes and the review notes
+            # quote what the annotator read, as eval text does: written as the
+            # item's content is.
+            scores = recording_gate.served_scores(item, scores_by_item.get(item.id, []))
             annotations_metadata = {}
             for score in scores:
                 label_id = str(score.label_id)
@@ -4142,14 +4151,19 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                         "source_type": item.source_type,
                         "source_id": _source_id_for_queue_item(item),
                         "annotations": annotations_metadata,
-                        "review": _serialize_item_review(item),
+                        "review": _serialize_item_review(item, recording_gate),
                     },
                 )
             )
             item_runtime[item.id] = {
                 "content": content,
                 "scores": scores,
-                "item_notes": item_notes_by_id.get(item.id, ""),
+                "item_notes": recording_gate.served_text(
+                    item, item_notes_by_id.get(item.id, "")
+                ),
+                "review_notes": recording_gate.served_text(
+                    item, item.review_notes or ""
+                ),
                 # Eval text quotes what it read: written as the content is.
                 "eval_metrics": recording_gate.evals(
                     item, eval_metrics_by_item.get(item.id, {})

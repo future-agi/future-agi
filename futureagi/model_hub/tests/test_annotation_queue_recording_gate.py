@@ -8,7 +8,9 @@ decided by every row of it (the evidence read), a mark or run reference held
 only in resource attributes included, and the resource attributes the content
 serves are served as the rest of the span is. A read that reaches no verdict
 serves nothing: the single-item read and the export are unavailable, and the
-dataset export reads the item withheld.
+dataset export reads the item withheld. The text served beside an item (its
+evals, the notes and text values of its scores, its item notes and review
+notes) is served as its content is, on both exports.
 
 The trace store is stood in for (its reader and its evidence read), as the
 other recording tests stand it in.
@@ -25,10 +27,20 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
-from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+from model_hub.models.annotation_queues import (
+    AnnotationQueue,
+    AnnotationQueueLabel,
+    QueueItem,
+    QueueItemNote,
+)
 from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
-from model_hub.models.develop_dataset import Cell
-from model_hub.tests.test_annotation_advanced_api import QUEUE_URL, _create_queue
+from model_hub.models.develop_dataset import Cell, Row
+from model_hub.models.score import Score
+from model_hub.tests.test_annotation_advanced_api import (
+    QUEUE_URL,
+    _create_label,
+    _create_queue,
+)
 from model_hub.tests.test_ch25_annotation_collector_source_resolution import (
     _make_chspan,
     _make_project,
@@ -46,9 +58,11 @@ from model_hub.utils.annotation_queue_helpers import (
     SourceRecordingsUnavailable,
 )
 from simulate.models import CallExecution, RunTest
+from simulate.utils.recording_visibility import recording_url_key
 from tracer.models.observation_span import EvalLogger
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.clickhouse.v2.query_builders import trace_detail
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 from tracer.services.simulation_recordings import TraceEvidence
 from tracer.services.simulation_visibility import (
@@ -834,11 +848,13 @@ def test_an_export_trace_set_aside_by_the_page_budget_is_read_on_its_own(
     assert sum(set_aside in pairs for pairs in named) >= 2
 
 
-def _item_with_eval_text(seed, organization, workspace, level):
-    """A span item linked to a call of a run at ``level``, whose span holds an
-    eval whose explanation and error quote a recording."""
+def _item_with_eval_text(
+    seed, organization, workspace, level, kind="span", quoted=RECORDING_URL
+):
+    """A span or trace item (``kind``) linked to a call of a run at ``level``,
+    whose span holds an eval whose explanation and error quote ``quoted``."""
     call = linked_call(organization, workspace, level)
-    queue, item, span, _ = seed("span", _with_docs(linked_attributes(call.id)))
+    queue, item, span, _ = seed(kind, _with_docs(linked_attributes(call.id)))
     # The project's live trace row owns the eval.
     Trace.no_workspace_objects.create(
         id=uuid.UUID(str(span.trace_id)), project=item.project
@@ -848,27 +864,55 @@ def _item_with_eval_text(seed, organization, workspace, level):
         trace_id=span.trace_id,
         eval_type_id="toxicity",
         output_float=0.1,
-        eval_explanation=f"Listened to {RECORDING_URL} to grade it",
+        eval_explanation=f"Listened to {quoted} to grade it",
         error=True,
-        error_message=f"Could not fetch {RECORDING_URL}",
+        error_message=f"Could not fetch {quoted}",
     )
     return queue, item
 
 
-def _assert_eval_text(text, kept):
+def _assert_eval_text(text, kept, url=RECORDING_URL):
     assert "toxicity" in text
     if kept:
-        assert RECORDING_URL in text
+        assert url in text
     else:
         assert "://" not in text
         assert "Listened to" in text
 
 
+def _dataset_export(auth_client, queue, item, name, mapping):
+    """Export the completed ``item`` of ``queue`` to a new dataset with the
+    columns of ``mapping`` (field id, column name) and return the dataset id."""
+    item.status = QueueItemStatus.COMPLETED.value
+    item.save(update_fields=["status"])
+    response = auth_client.post(
+        f"{QUEUE_URL}{queue.id}/export-to-dataset/",
+        {
+            "dataset_name": name,
+            "column_mapping": [
+                {"field": field, "column": column} for field, column in mapping
+            ],
+        },
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.data
+    return _unwrap(response.data)["dataset_id"]
+
+
+def _cell_text(dataset_id, column):
+    cell = Cell.objects.get(
+        row__dataset_id=dataset_id, column__name=column, deleted=False
+    )
+    return cell.value if isinstance(cell.value, str) else _text(cell.value)
+
+
 @pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_export_serves_an_items_eval_text_as_its_content(
-    seed, auth_client, organization, workspace, level, kept
+    seed, auth_client, organization, workspace, kind, level, kept
 ):
-    queue, _ = _item_with_eval_text(seed, organization, workspace, level)
+    # The trace item is the one that fails if only a span's eval text is cut.
+    queue, _ = _item_with_eval_text(seed, organization, workspace, level, kind)
 
     response = auth_client.get(f"{QUEUE_URL}{queue.id}/export/")
 
@@ -878,29 +922,252 @@ def test_the_export_serves_an_items_eval_text_as_its_content(
 
 
 @pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_dataset_export_writes_an_items_eval_text_as_its_content(
+    seed, auth_client, organization, workspace, kind, level, kept
+):
+    queue, item = _item_with_eval_text(seed, organization, workspace, level, kind)
+
+    dataset_id = _dataset_export(
+        auth_client,
+        queue,
+        item,
+        f"Evals of {kind} at {level}",
+        [("eval_metrics", "evals")],
+    )
+
+    _assert_eval_text(_cell_text(dataset_id, "evals"), kept)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_dataset_export_writes_an_item_with_no_verdict_eval_text_with_no_url(
+    seed, auth_client, organization, workspace, monkeypatch, kind
+):
+    # The run keeps its recordings, so only the missing verdict can withhold
+    # the item: the export is written withheld, not stopped, and the eval text
+    # it quotes holds no URL.
+    queue, item = _item_with_eval_text(seed, organization, workspace, "full", kind)
+
+    def down(*_args, **_kwargs):
+        raise RuntimeError("trace store unavailable")
+
+    monkeypatch.setattr("tracer.services.simulation_recordings.evidence_execute", down)
+
+    dataset_id = _dataset_export(
+        auth_client,
+        queue,
+        item,
+        f"No verdict of {kind}",
+        [("eval_metrics", "evals")],
+    )
+
+    _assert_eval_text(_cell_text(dataset_id, "evals"), False)
+
+
+# A URL the eval text quotes that the span does not hold.
+EVAL_ONLY_URL = "https://evals.example.test/only-in-the-eval"
+
+
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+def test_a_url_only_the_eval_text_holds_is_cut_for_a_withheld_item_only(
     seed, auth_client, organization, workspace, level, kept
 ):
-    queue, item = _item_with_eval_text(seed, organization, workspace, level)
-    item.status = QueueItemStatus.COMPLETED.value
-    item.save(update_fields=["status"])
-
-    response = auth_client.post(
-        f"{QUEUE_URL}{queue.id}/export-to-dataset/",
-        {
-            "dataset_name": f"Evals of {level}",
-            "column_mapping": [{"field": "eval_metrics", "column": "evals"}],
-        },
-        format="json",
+    queue, _ = _item_with_eval_text(
+        seed, organization, workspace, level, quoted=EVAL_ONLY_URL
     )
+
+    response = auth_client.get(f"{QUEUE_URL}{queue.id}/export/")
 
     assert response.status_code == status.HTTP_200_OK, response.data
-    result = _unwrap(response.data)
-    cell = Cell.objects.get(
-        row__dataset_id=result["dataset_id"], column__name="evals", deleted=False
+    (row,) = _unwrap(response.data)
+    _assert_eval_text(_text(row["evals"]), kept, EVAL_ONLY_URL)
+
+
+# The recording URL of a call that its span does not hold, and one held only in
+# the metadata of the span's trace row, both under a key that names a recording.
+CALL_ONLY_URL = "https://recordings.example.test/held-by-the-call-only.wav"
+TRACE_ROW_URL = "https://recordings.example.test/held-by-the-trace-row-only.wav"
+
+
+def test_the_urls_a_withheld_item_is_cut_of_are_those_its_span_detail_cuts(
+    seed, organization, workspace, monkeypatch
+):
+    call = linked_call(organization, workspace, "traces")
+    CallExecution._base_manager.filter(pk=call.pk).update(recording_url=CALL_ONLY_URL)
+    _, item, span, _ = seed("span", _with_docs(linked_attributes(call.id)))
+    Trace.no_workspace_objects.create(
+        id=uuid.UUID(str(span.trace_id)),
+        project=item.project,
+        metadata={"recording_url": TRACE_ROW_URL},
     )
-    written = cell.value if isinstance(cell.value, str) else _text(cell.value)
-    _assert_eval_text(written, kept)
+    cut_of: list = []
+    quoted = trace_detail._without_quoted_recordings
+
+    def spy(value, urls):
+        cut_of.append(urls)
+        return quoted(value, urls)
+
+    monkeypatch.setattr(trace_detail, "_without_quoted_recordings", spy)
+    gate = SourceRecordingGate()
+
+    content = helpers.resolve_source_content(item, recording_gate=gate)
+    cut_of.clear()
+    gate.served_text(item, {"explanation": "plain words"})
+
+    # The item is withheld, and its text is cut of the span's own recordings,
+    # of the withheld call's own and of the trace row's, which the span does
+    # not hold, as the span detail cuts them.
+    assert "://" not in _text(content["span_attributes"]["docs.note"])
+    (urls,) = cut_of
+    assert recording_url_key(RECORDING_URL) in urls
+    assert recording_url_key(CALL_ONLY_URL) in urls
+    assert recording_url_key(TRACE_ROW_URL) in urls
+
+
+def test_an_item_served_both_kept_and_withheld_is_not_kept(monkeypatch):
+    gate = SourceRecordingGate()
+    item = type(
+        "Item",
+        (),
+        {"id": uuid.uuid4(), "source_type": QueueItemSourceType.OBSERVATION_SPAN.value},
+    )()
+    content = {"span_attributes": {}, "metadata": {}}
+    monkeypatch.setattr(
+        "model_hub.utils.eval_playground_span_context.span_for_run",
+        lambda span, *_args, **_kwargs: span,
+    )
+    assert gate.serve(item, content) is content
+    # Served again, the span is withheld this time.
+    monkeypatch.setattr(
+        "model_hub.utils.eval_playground_span_context.span_for_run",
+        lambda span, *_args, **_kwargs: dict(span),
+    )
+    gate.serve(item, content)
+
+    served = gate.evals(item, {"explanation": f"Listened to {RECORDING_URL}"})
+    preview = gate.preview(item, {"input_preview": f"see {RECORDING_URL}"})
+
+    assert "://" not in _text(served)
+    assert "Listened to" in _text(served)
+    # Its preview is not kept either.
+    assert "://" not in _text(preview)
+
+
+# What the annotators wrote beside an item, each quoting a URL of its own.
+ANNOTATION_URLS = {
+    "value": "https://notes.example.test/value",
+    "score notes": "https://notes.example.test/score-notes",
+    "item notes": "https://notes.example.test/item-notes",
+    "review notes": "https://notes.example.test/review-notes",
+}
+
+
+def _quoted(field):
+    return f"Checked {ANNOTATION_URLS[field]} twice"
+
+
+def _annotated_item(seed, organization, workspace, level, kind):
+    """A span or trace item (``kind``) linked to a call of a run at ``level``,
+    annotated by a text label whose value and notes, the item's notes and its
+    review notes each quote a URL of their own. Returns the queue, the item and
+    the label."""
+    call = linked_call(organization, workspace, level)
+    queue, item, span, _ = seed(kind, _with_docs(linked_attributes(call.id)))
+    label = _create_label(organization, workspace, name="Remark", label_type="text")
+    AnnotationQueueLabel.objects.create(queue=queue, label=label, order=1)
+    source = (
+        {
+            "source_type": QueueItemSourceType.OBSERVATION_SPAN.value,
+            "observation_span_id": span.id,
+        }
+        if kind == "span"
+        else {
+            "source_type": QueueItemSourceType.TRACE.value,
+            "trace_id": span.trace_id,
+        }
+    )
+    Score.objects.create(
+        queue_item=item,
+        label=label,
+        value={"text": _quoted("value")},
+        notes=_quoted("score notes"),
+        organization=organization,
+        workspace=workspace,
+        **source,
+    )
+    QueueItemNote.objects.create(
+        queue_item=item,
+        notes=_quoted("item notes"),
+        organization=organization,
+        workspace=workspace,
+    )
+    item.review_notes = _quoted("review notes")
+    item.save(update_fields=["review_notes"])
+    return queue, item, label
+
+
+def _assert_annotation_text(text, fields, kept):
+    """``text`` quotes the URLs of ``fields`` as written where ``kept``, and
+    holds no URL at all, its words left, otherwise."""
+    assert "Checked" in text
+    for field in fields:
+        assert (ANNOTATION_URLS[field] in text) is kept
+    if not kept:
+        assert "://" not in text
+
+
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_export_serves_the_annotators_text_as_the_items_content(
+    seed, auth_client, organization, workspace, kind, level, kept
+):
+    # A score's notes and a text label's value (both in "annotations" and in
+    # "annotation_metrics"), the item's notes and its review notes.
+    queue, _, _ = _annotated_item(seed, organization, workspace, level, kind)
+
+    response = auth_client.get(f"{QUEUE_URL}{queue.id}/export/")
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    (row,) = _unwrap(response.data)
+    for scores in (row["annotations"], row["annotation_metrics"]):
+        _assert_annotation_text(_text(scores), ("value", "score notes"), kept)
+    _assert_annotation_text(_text(row["item_notes"]), ("item notes",), kept)
+    _assert_annotation_text(_text(row["review"]), ("review notes",), kept)
+
+
+@pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_dataset_export_writes_the_annotators_text_as_the_items_content(
+    seed, auth_client, organization, workspace, kind, level, kept
+):
+    queue, item, label = _annotated_item(seed, organization, workspace, level, kind)
+    scores = ("value", "score notes")
+    # Each column and the text it is written from.
+    columns = {
+        "label value": (f"label:{label.id}:value", ("value",)),
+        "label notes": (f"label:{label.id}:notes", ("score notes",)),
+        "label record": (f"label:{label.id}:annotation", scores),
+        "slot value": (f"label:{label.id}:slot:1:value", ("value",)),
+        "slot notes": (f"label:{label.id}:slot:1:notes", ("score notes",)),
+        "slot record": (f"label:{label.id}:slot:1:annotation", scores),
+        "metrics": ("annotation_metrics", scores),
+        "item notes": ("item_notes", ("item notes",)),
+        "review notes": ("review_notes", ("review notes",)),
+    }
+
+    dataset_id = _dataset_export(
+        auth_client,
+        queue,
+        item,
+        f"Annotations of {kind} at {level}",
+        [(field, column) for column, (field, _) in columns.items()],
+    )
+
+    for column, (_, fields) in columns.items():
+        _assert_annotation_text(_cell_text(dataset_id, column), fields, kept)
+    metadata = Row.objects.get(dataset_id=dataset_id).metadata
+    _assert_annotation_text(_text(metadata["annotations"]), scores, kept)
+    _assert_annotation_text(_text(metadata["review"]), ("review notes",), kept)
 
 
 def test_export_fields_read_the_traces_of_their_samples_at_once(
