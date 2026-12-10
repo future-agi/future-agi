@@ -1047,6 +1047,38 @@ describe("useRunDetail", () => {
     );
   });
 
+  it("maps execution status_reason timed_out into identity.runState ahead of stop", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        execution: {
+          id: "ex-timeout",
+          ordinal: 3,
+          agent_version: "v2",
+          agent_type: "TEXT",
+          status: "failed",
+          status_reason: "timed_out",
+          stop: { status: "confirmed" },
+          started_at: "2026-01-14T09:12:00.000Z",
+          summary: {
+            total: 4,
+            measured: 0,
+            pass_rate: null,
+            outcomes: { passed: 0, failed: 0, error: 0, inconclusive: 0 },
+          },
+        },
+      },
+    });
+
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-timeout", { envName: "Refund Copilot" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.identity.runState).toBe("timed_out");
+    expect(result.current.identity.statusReason).toBe("timed_out");
+  });
+
   it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
     axios.get.mockReset();
     axios.get.mockResolvedValue({

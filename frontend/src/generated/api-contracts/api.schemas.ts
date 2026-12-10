@@ -35097,6 +35097,20 @@ export interface RunStopApi {
 }
 
 /**
+ * Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.
+ */
+export type RunExecutionApiStatusReason =
+  (typeof RunExecutionApiStatusReason)[keyof typeof RunExecutionApiStatusReason];
+
+export const RunExecutionApiStatusReason = {
+  stopped: "stopped",
+  timed_out: "timed_out",
+  usage_limit: "usage_limit",
+  platform_error: "platform_error",
+  could_not_start: "could_not_start",
+} as const;
+
+/**
  * Chronological history of prior resume actions on this run.
  */
 export interface RunResumeEntryApi {
@@ -35252,6 +35266,8 @@ export interface RunExecutionApi {
    */
   build_notice?: string;
   stop?: RunStopApi;
+  /** Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs. */
+  status_reason?: RunExecutionApiStatusReason;
   selected_scenario_keys?: string[];
   /** @minimum 1 */
   trials?: number;
@@ -45117,6 +45133,31 @@ export interface RunUnfinishedApi {
   readonly resumable?: boolean;
 }
 
+/**
+ * Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs.
+ */
+export type TestExecutionItemResponseApiStatusReason =
+  (typeof TestExecutionItemResponseApiStatusReason)[keyof typeof TestExecutionItemResponseApiStatusReason];
+
+export const TestExecutionItemResponseApiStatusReason = {
+  stopped: "stopped",
+  timed_out: "timed_out",
+  usage_limit: "usage_limit",
+  platform_error: "platform_error",
+  could_not_start: "could_not_start",
+} as const;
+
+/**
+ * Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.
+ */
+export interface DefaultBaselineResponseApi {
+  readonly id?: string;
+  readonly run_number?: number;
+  readonly graded_pass_rate?: number;
+  readonly scenario_pass_rate?: number;
+  readonly scenarios_flaky?: number;
+}
+
 export interface TestExecutionItemResponseApi {
   /** Calls that passed. */
   graded_passed: number;
@@ -45217,6 +45258,11 @@ export interface TestExecutionItemResponseApi {
   readonly split?: TestExecutionItemResponseApiSplit | null;
   locked_version?: RunLockedVersionLabelApi | null;
   unfinished?: RunUnfinishedApi | null;
+  /** Why a failed or cancelled run ended (stopped, timed_out, usage_limit, platform_error, could_not_start); null for live, completed, or unclassified runs. */
+  readonly status_reason?: TestExecutionItemResponseApiStatusReason;
+  /** 1-based chronological ordinal of the run within its run test. */
+  readonly run_number?: number;
+  default_baseline?: DefaultBaselineResponseApi;
 }
 
 export interface RunTestExecutionsResponseApi {

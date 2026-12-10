@@ -7670,9 +7670,14 @@ export type accountsTokenRefreshCreateResponse500 = {
   status: 500;
 };
 
+export type accountsTokenRefreshCreateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
 export type accountsTokenRefreshCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500 | 503>;
 };
 
 export type accountsTokenRefreshCreateResponseSuccess =
@@ -7685,6 +7690,7 @@ export type accountsTokenRefreshCreateResponseError = (
   | accountsTokenRefreshCreateResponse403
   | accountsTokenRefreshCreateResponse404
   | accountsTokenRefreshCreateResponse500
+  | accountsTokenRefreshCreateResponse503
   | accountsTokenRefreshCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -83681,6 +83687,11 @@ export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse404 = {
   status: 404;
 };
 
+export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse413 = {
+  data: ApiTextErrorResponseApi;
+  status: 413;
+};
+
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -83689,7 +83700,7 @@ export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponse500 = {
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseDefault =
   {
     data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+    status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 413 | 500>;
   };
 
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseSuccess =
@@ -83699,6 +83710,7 @@ export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseSuccess =
 export type simulateApiAlkSimulateCallExecutionsRecordingUploadResponseError = (
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse400
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse404
+  | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse413
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponse500
   | simulateApiAlkSimulateCallExecutionsRecordingUploadResponseDefault
 ) & {
@@ -83716,9 +83728,8 @@ export const getSimulateApiAlkSimulateCallExecutionsRecordingUploadUrl = (
 };
 
 /**
- * Accept a multipart audio upload and hand it to the shared voice
-storage helper (``upload_audio_to_s3``). Matches the pattern the
-LiveKit and Vapi voice services already use for their recordings.
+ * A request body above the file limit plus the multipart allowance returns 413.
+ * @summary Store one multipart recording from its temporary file.
  */
 export const simulateApiAlkSimulateCallExecutionsRecordingUpload = async (
   callExecutionId: string,
@@ -100272,10 +100283,12 @@ export const getSimulateRunTestsExecutionsListUrl = (runTestId: string) => {
 Query Parameters:
 - search: search string to filter test executions by status or scenario name
 - status: filter by execution status
+- ids: optional comma-separated list of up to 100 run ids to include
 - limit: number of items per page (default: 10)
 - page: page number (default: 1)
-- summary: when true, each item carries only id, status and the pinned
-  versions, without reading the calls; search does not apply
+- summary: when true, each item carries id, status, agent version, stop,
+  status reason and the pinned versions, without reading the calls; search
+  does not apply
  */
 export const simulateRunTestsExecutionsList = async (
   runTestId: string,
@@ -101096,6 +101109,11 @@ export type simulateScenariosDeleteDeleteResponse200 = {
   status: 200;
 };
 
+export type simulateScenariosDeleteDeleteResponse400 = {
+  data: ScenarioErrorResponseApi;
+  status: 400;
+};
+
 export type simulateScenariosDeleteDeleteResponse404 = {
   data: ScenarioErrorResponseApi;
   status: 404;
@@ -101108,7 +101126,7 @@ export type simulateScenariosDeleteDeleteResponse500 = {
 
 export type simulateScenariosDeleteDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
 };
 
 export type simulateScenariosDeleteDeleteResponseSuccess =
@@ -101116,6 +101134,7 @@ export type simulateScenariosDeleteDeleteResponseSuccess =
     headers: ApiResponseHeaders;
   };
 export type simulateScenariosDeleteDeleteResponseError = (
+  | simulateScenariosDeleteDeleteResponse400
   | simulateScenariosDeleteDeleteResponse404
   | simulateScenariosDeleteDeleteResponse500
   | simulateScenariosDeleteDeleteResponseDefault
@@ -102583,6 +102602,11 @@ export type simulateTestExecutionsRerunCallsCreateResponse400 = {
   status: 400;
 };
 
+export type simulateTestExecutionsRerunCallsCreateResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
 export type simulateTestExecutionsRerunCallsCreateResponse404 = {
   data: ErrorResponseApi;
   status: 404;
@@ -102612,7 +102636,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 202 | 400 | 404 | 409 | 422 | 500 | 503
+    200 | 202 | 400 | 403 | 404 | 409 | 422 | 500 | 503
   >;
 };
 
@@ -102624,6 +102648,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseSuccess = (
 };
 export type simulateTestExecutionsRerunCallsCreateResponseError = (
   | simulateTestExecutionsRerunCallsCreateResponse400
+  | simulateTestExecutionsRerunCallsCreateResponse403
   | simulateTestExecutionsRerunCallsCreateResponse404
   | simulateTestExecutionsRerunCallsCreateResponse409
   | simulateTestExecutionsRerunCallsCreateResponse422
