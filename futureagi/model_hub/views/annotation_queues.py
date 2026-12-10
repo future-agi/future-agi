@@ -31,7 +31,6 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from model_hub.models.annotation_queues import (
     FULL_ACCESS_QUEUE_ROLES,
@@ -8161,32 +8160,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     "Only queue managers can import annotations for another annotator."
                 )
             try:
-                workspace = getattr(request, "workspace", None)
-                user_qs = User.objects.filter(pk=annotator_id)
-                if workspace:
-                    # A workspace row counts only alongside an active membership
-                    # of the workspace's organization.
-                    org_member_ids = OrganizationMembership.no_workspace_objects.filter(
-                        organization_id=workspace.organization_id,
-                        is_active=True,
-                    ).values("user_id")
-                    user_qs = user_qs.filter(
-                        pk__in=org_member_ids,
-                        workspace_memberships__workspace=workspace,
-                        workspace_memberships__is_active=True,
-                        workspace_memberships__deleted=False,
-                    )
-                else:
-                    # Without a workspace an active membership of the
-                    # organization is required; ``User.organization`` alone
-                    # does not count.
-                    user_qs = user_qs.filter(
-                        pk__in=OrganizationMembership.no_workspace_objects.filter(
-                            organization=request.organization,
-                            is_active=True,
-                        ).values("user_id")
-                    )
-                annotator = user_qs.distinct().get()
+                # Same scope rule as the other queue paths, which includes
+                # organization admins with global workspace access.
+                annotator = annotation_queue_scope_users(item.queue).get(
+                    pk=annotator_id
+                )
             except User.DoesNotExist:
                 return self._gm.bad_request("Annotator not found in this workspace.")
             if not _has_queue_role(
