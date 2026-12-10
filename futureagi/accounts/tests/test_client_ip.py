@@ -150,9 +150,16 @@ class TestMiddlewareWithMalformedForwardedFor:
         resp = self._middleware()(_request(forwarded_for))
         assert resp.status_code == 200
 
-    def test_block_applies_to_address_without_port(self):
-        cache.set("blocked_ip_198.51.100.9", True, 3600)
-        req = _request("198.51.100.9:5555", path="/api/accounts/token/")
-        resp = self._middleware()(req)
-        assert resp.status_code == 403
-        assert json.loads(resp.content)["result"]["error_code"] == "LOGIN_IP_BLOCKED"
+    def test_block_applies_to_address_without_port(self, settings):
+        settings.AUTH_TRUSTED_PROXY_CIDRS = REMOTE + "/32"
+        settings.AUTH_SECURITY_IP_LIMIT = 1
+        middleware = self._middleware()
+        for port, expected in [(5555, 200), (6666, 429)]:
+            req = RequestFactory().post(
+                "/api/accounts/signup/",
+                REMOTE_ADDR=REMOTE,
+                HTTP_X_FORWARDED_FOR=f"198.51.100.9:{port}",
+            )
+            resp = middleware(req)
+            assert resp.status_code == expected
+        assert json.loads(resp.content)["result"]["error_code"] == "AUTH_RATE_LIMITED"
