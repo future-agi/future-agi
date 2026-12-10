@@ -2413,13 +2413,18 @@ def _cap_jsonl_bytes(rows: list[Any], max_bytes: int = _LOG_MAX_BYTES) -> tuple[
     return b"".join(lines), truncated
 
 
+def allows_failure_sentences_for_lock(lock) -> bool:
+    """Fail closed: failure sentences are allowed only for user-built locks."""
+    return lock is not None and lock.ready_release_id is None
+
+
 def _allows_failure_sentences(session: RlSession) -> bool:
     """Fail closed: failure sentences are kept only for user-built train trainer sessions."""
     if session.test_evaluation_id is not None or session.split != "train":
         return False
     if session.locked_version_id is None:
         return False
-    return session.locked_version.ready_release_id is None
+    return allows_failure_sentences_for_lock(session.locked_version)
 
 
 def fetch_episode_log(session_id) -> bool:

@@ -57,6 +57,7 @@ class UiTarget:
     target_key: str
     run_target_key: str
     roster: dict[str, str]
+    ready_sessions: Any = None
 
 
 def resolve_ui_target(
@@ -99,7 +100,7 @@ def resolve_ui_target(
         found = rl_ready.ready_access_release(request, suite_release_id)
         if found is None:
             raise _refuse("environment_not_found", "No such environment.", 404)
-        suite, _ = found
+        suite, ready_sessions = found
         playable = rl_sessions.Playable.of_release(suite)
         org = rl_sessions.request_organization(request)
         ws = (
@@ -117,6 +118,7 @@ def resolve_ui_target(
             target_key=f"release:{suite.id}",
             run_target_key=f"release:{suite.id}",
             roster=dict(playable.roster),
+            ready_sessions=ready_sessions,
         )
 
     raise _refuse("environment_not_found", "No such environment.", 404)
@@ -141,8 +143,12 @@ def _target_sessions_qs(target: UiTarget):
     ).exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
     if target.environment is not None:
         return base.filter(locked_version__environment=target.environment)
-    release_qs = base.filter(
-        suite_release=target.suite_release, locked_version__isnull=True
+    release_qs = (
+        target.ready_sessions.filter(split=TaskSplit.TRAIN)
+        if target.ready_sessions is not None
+        else base.filter(
+            suite_release=target.suite_release, locked_version__isnull=True
+        )
     )
     if target.workspace is not None:
         return release_qs.filter(workspace=target.workspace)
