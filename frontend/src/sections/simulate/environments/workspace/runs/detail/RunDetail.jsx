@@ -263,13 +263,7 @@ export default function RunDetail({
     // run's grading, so the header then reads the run itself.
     callsShown: tab === "tasks" && countsWholeRun(tableQuery),
   });
-  const liveWebMetrics =
-    runLiveWebMetrics ??
-    stats?.liveWebMetrics ??
-    stats?.live_web_metrics ??
-    identity?.liveWebMetrics ??
-    identity?.live_web_metrics ??
-    null;
+  const liveWebMetrics = runLiveWebMetrics ?? null;
   const measuredPassRate = formatLiveWebRate(
     liveWebMetrics?.measured_pass_rate,
   );

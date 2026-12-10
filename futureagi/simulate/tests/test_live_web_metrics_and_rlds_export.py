@@ -15,6 +15,7 @@ from rest_framework import status
 
 from simulate.models import CallExecution, Scenarios, TestExecution
 from simulate.models.run_test import RunTest
+from simulate.services.browser_surface import build_visual_evidence
 from simulate.services.hosted_harness_ingestion import (
     _ingest_hosted_visual_artifacts,
     extract_bot_challenge_step,
@@ -22,10 +23,7 @@ from simulate.services.hosted_harness_ingestion import (
     live_web_run_metrics,
     sanitize_remote_browser_metadata,
 )
-from simulate.views.run_results_v3 import (
-    RunExportV3RequestSerializer,
-    _visual_evidence_for_call,
-)
+from simulate.views.run_results_v3 import RunExportV3RequestSerializer
 
 EXPORT_URL = "/simulate/v3/test-executions/{}/export/"
 CALLS_URL = "/simulate/v3/test-executions/{}/calls/"
@@ -152,13 +150,13 @@ class TestSurfaceMeasurementStatusModelAndIngestion:
         assert extract_bot_challenge_step(metadata) == 2
         assert visual["surface_measurement_status"] == "bot_challenge"
 
-        # Verify _visual_evidence_for_call surfaces live-web fields for VisualReplayPane.
+        # Verify build_visual_evidence surfaces live-web fields for VisualReplayPane.
         fake_call = SimpleNamespace(
             call_metadata=metadata,
             surface_measurement_status="bot_challenge",
             scenario=None,
         )
-        ev = _visual_evidence_for_call(fake_call)
+        ev = build_visual_evidence(fake_call)
         assert ev is not None
         assert ev["remote_browser"]["provider"] == "browserbase"
         assert ev["remote_browser"]["replay_ref"] == "bb-replay-123"
@@ -667,7 +665,7 @@ class TestRunExportV3AndSummaryMetrics:
         )
 
         with patch(
-            "simulate.views.run_results_v3.get_storage_client",
+            "simulate.services.run_export.get_storage_client",
             return_value=fake_storage,
         ):
             # Default include_unmeasured=False excludes bot_challenge & provider_error.
@@ -743,7 +741,7 @@ class TestRunExportV3AndSummaryMetrics:
         )
 
         with patch(
-            "simulate.views.run_results_v3.get_storage_client",
+            "simulate.services.run_export.get_storage_client",
             return_value=fake_storage,
         ):
             resp = auth_client.post(
@@ -780,7 +778,7 @@ class TestRunExportV3AndSummaryMetrics:
 
             # When recordings are withheld, no URLs leak into exported SFT JSONL.
             with patch(
-                "simulate.views.run_results_v3.run_test_recordings_kept",
+                "simulate.services.run_export.run_test_recordings_kept",
                 return_value=False,
             ):
                 resp_withheld = auth_client.post(
@@ -843,7 +841,7 @@ class TestRunExportV3AndSummaryMetrics:
         )
 
         with patch(
-            "simulate.views.run_results_v3.get_storage_client",
+            "simulate.services.run_export.get_storage_client",
             return_value=fake_storage,
         ):
             resp = auth_client.post(

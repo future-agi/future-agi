@@ -2057,6 +2057,7 @@ def build_run_reliability(execution: TestExecution) -> dict[str, Any]:
 
 
 def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
+    from simulate.services.hosted_harness_ingestion import live_web_run_metrics
     from simulate.services.run_dashboard_v3 import (
         build_run_dashboard,
         dashboard_call_rows,
@@ -2265,6 +2266,7 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
                     environment_errors=evaluation_values["environment_errors"],
                 ),
             )["outcome_status"],
+            "live_web_metrics": live_web_run_metrics(execution, only_if_present=True),
         },
         "scenario_risk": risk,
         "reliability": reliability,

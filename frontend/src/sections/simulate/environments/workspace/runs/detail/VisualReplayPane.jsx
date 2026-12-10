@@ -1665,38 +1665,24 @@ export default function VisualReplayPane({
               color={guards.stuck_loop_detected ? "warning" : "default"}
               label={`Stuck loop: ${guards.stuck_loop_detected ? "Detected" : "No"}`}
             />
-            {(guards.write_blocked_count != null ||
-              guards.agent_write_blocked_count != null) && (() => {
-              const writeBlockedCount =
-                guards.write_blocked_count ??
-                guards.agent_write_blocked_count ??
-                0;
-              return (
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  color={writeBlockedCount > 0 ? "warning" : "default"}
-                  data-testid="guard-chip-write-blocked"
-                  label={`Write blocked: ${writeBlockedCount}`}
-                />
-              );
-            })()}
-            {(guards.ssrf_blocked_count != null ||
-              guards.agent_ssrf_blocked_count != null) && (() => {
-              const ssrfBlockedCount =
-                guards.ssrf_blocked_count ??
-                guards.agent_ssrf_blocked_count ??
-                0;
-              return (
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  color={ssrfBlockedCount > 0 ? "error" : "default"}
-                  data-testid="guard-chip-ssrf-blocked"
-                  label={`SSRF blocked: ${ssrfBlockedCount}`}
-                />
-              );
-            })()}
+            {guards.write_blocked_count != null && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color={guards.write_blocked_count > 0 ? "warning" : "default"}
+                data-testid="guard-chip-write-blocked"
+                label={`Write blocked: ${guards.write_blocked_count}`}
+              />
+            )}
+            {guards.ssrf_blocked_count != null && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color={guards.ssrf_blocked_count > 0 ? "error" : "default"}
+                data-testid="guard-chip-ssrf-blocked"
+                label={`SSRF blocked: ${guards.ssrf_blocked_count}`}
+              />
+            )}
             {guards.subresource_dropped_count != null && (
               <Chip
                 size="small"

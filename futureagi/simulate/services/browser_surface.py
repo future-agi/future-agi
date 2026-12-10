@@ -47,6 +47,40 @@ class UrlGymSummaryOutput(TypedDict):
     origins_count: int | None
 
 
+class CuaGuardsSummary(TypedDict, total=False):
+    passed_guards: bool
+    egress_blocked_count: int
+    cdp_blocked_count: int
+    stuck_loop_detected: bool
+    write_blocked_count: int
+    ssrf_blocked_count: int
+    agent_write_blocked_count: int
+    agent_ssrf_blocked_count: int
+    telemetry_write_blocked_count: int
+    subresource_dropped_count: int
+    telemetry_blocked_count: int
+    blocked_actions: list[dict[str, Any]]
+    cua_sublayers: list[str]
+    live_web_health: dict[str, Any]
+
+
+def _normalize_cua_guards(raw: Any) -> CuaGuardsSummary | None:
+    if not isinstance(raw, Mapping):
+        return None
+    normalized: dict[str, Any] = dict(raw)
+    if (
+        "agent_write_blocked_count" in normalized
+        and "write_blocked_count" not in normalized
+    ):
+        normalized["write_blocked_count"] = normalized["agent_write_blocked_count"]
+    if (
+        "agent_ssrf_blocked_count" in normalized
+        and "ssrf_blocked_count" not in normalized
+    ):
+        normalized["ssrf_blocked_count"] = normalized["agent_ssrf_blocked_count"]
+    return normalized  # type: ignore[return-value]
+
+
 class CuaCertificationCheckOutput(TypedDict):
     name: str
     status: str
@@ -1856,7 +1890,22 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
             rlds_entry["url"] = rlds_url
         rlds_trajectory = rlds_entry
 
-    return {
+    from simulate.services.hosted_harness_ingestion import (
+        extract_bot_challenge_step,
+        extract_surface_measurement_status,
+        sanitize_remote_browser_metadata,
+    )
+
+    raw_remote = visual_map.get("remote_browser")
+    if raw_remote is None and isinstance(timeline, Mapping):
+        raw_remote = timeline.get("remote_browser")
+    remote_browser = sanitize_remote_browser_metadata(raw_remote)
+    measurement_status = getattr(
+        call_execution, "surface_measurement_status", None
+    ) or extract_surface_measurement_status(meta)
+    bot_challenge_step = extract_bot_challenge_step(meta)
+
+    evidence: dict[str, Any] = {
         "surface": str(surface or "browser"),
         "works_by": str(
             visual_map.get("works_by") or ("screen" if surface == "desktop" else "page")
@@ -1869,9 +1918,16 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         "steps": steps,
         "step_count": len(steps),
         "screenshots": screenshots,
-        "cua_guards": dict(cua_guards) if isinstance(cua_guards, Mapping) else None,
+        "cua_guards": _normalize_cua_guards(cua_guards),
         "rlds_trajectory": rlds_trajectory,
         "site_changes": list(site_changes) if isinstance(site_changes, list) else [],
         "allowed_sites": list(allowed_sites or []),
         "action_counts": action_counts,
     }
+    if remote_browser is not None:
+        evidence["remote_browser"] = remote_browser
+    if measurement_status is not None:
+        evidence["surface_measurement_status"] = measurement_status
+    if bot_challenge_step is not None:
+        evidence["bot_challenge_step"] = bot_challenge_step
+    return evidence

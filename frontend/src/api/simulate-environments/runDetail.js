@@ -208,12 +208,7 @@ export function useRunDetail(
   });
   const execution = query.data?.execution;
   const summary = execution?.summary;
-  const liveWebMetrics =
-    query.data?.summary?.live_web_metrics ??
-    summary?.live_web_metrics ??
-    execution?.live_web_metrics ??
-    query.data?.live_web_metrics ??
-    null;
+  const liveWebMetrics = query.data?.summary?.live_web_metrics ?? null;
   const { data: kpis } = useKpis(executionId, {
     enabled:
       !!execution &&
