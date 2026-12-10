@@ -99,3 +99,27 @@ def test_an_id_match_wins_over_a_name_that_is_loosely_the_same():
     )
 
     assert roster.match("BillingAgent")["id"] == "billingagent"
+
+
+def test_an_exact_name_wins_over_another_workers_loose_id():
+    roster = Roster(
+        [
+            {"id": "billing_agent", "name": "Billing"},
+            {"id": "b", "name": "BillingAgent"},
+        ],
+        RUN,
+    )
+
+    assert roster.match("BillingAgent")["id"] == "b"
+
+
+def test_a_loose_id_wins_over_another_workers_loose_name():
+    roster = Roster(
+        [
+            {"id": "billing_agent", "name": "Billing"},
+            {"id": "b", "name": "Billing Agent"},
+        ],
+        RUN,
+    )
+
+    assert roster.match("BillingAgent")["id"] == "billing_agent"
