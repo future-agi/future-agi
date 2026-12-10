@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { request, type BrowserContext, type Page, type Request, type Response } from '@playwright/test';
+import { request, type BrowserContext, type Locator, type Page, type Request, type Response } from '@playwright/test';
 import { test, expect, type ScopeActor } from '../../lib/scope-actors';
 import { authInitScript } from '../../lib/auth';
 import { sendTrace, type OtlpAttributes, type SeededTrace } from '../../lib/otlp';
@@ -210,10 +210,12 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
   // WorkspaceContext.switchWorkspace can invalidate even an eager body read
   // (isolated 10999 receipt); only SWITCH uses metadata plus PG/destination UI.
   // Its receipt omits bodyJSON; every body-reading caller remains body-required.
+  // `scope` is the UI actor unless the request is sent for another one (SWITCH
+  // names its destination workspace).
   const responseAfter = async <Mode extends CaptureMode = 'required'>(matches: (r: Response) => boolean,
-    action: () => Promise<unknown>, mode?: Mode): Promise<CapturedResponse<Mode>> => {
-    const expected = { organizationId: uiActor.organizationId, workspaceId: uiActor.workspaceId,
-      authorization: `Bearer ${uiActor.tokens.access}` };
+    action: () => Promise<unknown>, mode?: Mode, scope: ScopeActor = uiActor): Promise<CapturedResponse<Mode>> => {
+    const expected = { organizationId: scope.organizationId, workspaceId: scope.workspaceId,
+      authorization: `Bearer ${scope.tokens.access}` };
     const responses: { outcome?: { receipt: CapturedResponse<Mode> } | { error: unknown } }[] = [];
     const listener = (r: Response) => {
       if (r.request().method() === 'OPTIONS' || !matches(r)) return;
@@ -762,21 +764,33 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
         pending.push((async () => { captured.push({ status: r.status(), query, body: await r.json(), scope: await headers(r) }); })()
           .catch(error => { errors.push(String(error)); }));
       };
+      let deadline: number | undefined;
+      // A zero timeout disables the assertion timeout in Playwright.
+      const remaining = () => deadline === undefined ? UI_READY : Math.max(1, deadline - Date.now());
+      const chooseOption = async (name: string, finalOption: boolean) => {
+        const listbox = page.getByRole('listbox');
+        await listbox.getByRole('option', { name, exact: true }).click();
+        if (finalOption) deadline = Date.now() + UI_READY;
+        await expect(listbox).toBeHidden({ timeout: remaining() });
+      };
       page.on('response', listener);
       try {
+        let openPickerTrigger: Locator | undefined;
         await panel.getByRole('combobox').first().click();
-        await page.getByRole('option', { name: operatorLabels[config.filter_op] ?? config.filter_op, exact: true }).click();
-        if (!['is_null', 'is_not_null'].includes(config.filter_op)) {
+        const nullOperator = ['is_null', 'is_not_null'].includes(config.filter_op);
+        await chooseOption(operatorLabels[config.filter_op] ?? config.filter_op, nullOperator);
+        if (!nullOperator) {
           if (config.filter_type === 'number') await page.getByPlaceholder('Value', { exact: true }).fill(String(config.filter_value));
           else if (config.filter_type === 'boolean') {
             await panel.getByRole('combobox').last().click();
-            await page.getByRole('option', { name: String(config.filter_value), exact: true }).click();
+            await chooseOption(String(config.filter_value), true);
           } else if (config.filter_type === 'map') await page.getByPlaceholder('{"key":"value"}', { exact: true }).fill(JSON.stringify(config.filter_value));
           else {
             const valueScope = { source: config.col_type === 'SPAN_ATTRIBUTE' ? 'traces' : 'sessions',
               project_ids: project?.id ?? '', property_id: c.leaf.property_id };
+            const trigger = page.locator(`[data-filter-value-trigger=${JSON.stringify(field)}]`);
             const r = await catalogAfter(VALUES, { ...valueScope, search: '' },
-              () => page.locator(`[data-filter-value-trigger=${JSON.stringify(field)}]`).click(), response => settledValues(response, ''));
+              () => trigger.click(), response => settledValues(response, ''));
             await headers(r); expect(r.status()).toBe(200);
             const q = requestBody(r);
             expect(q.source).toBe(config.col_type === 'SPAN_ATTRIBUTE' ? 'traces' : 'sessions');
@@ -814,11 +828,21 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
               }
               await choice.click();
             }
-            await page.keyboard.press('Escape');
+            openPickerTrigger = trigger;
           }
         }
-        await page.keyboard.press('Escape'); filtered = true;
-        await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: UI_READY });
+        await test.step('Dismiss the filter panel', async () => {
+          deadline ??= Date.now() + UI_READY;
+          if (openPickerTrigger) {
+            await page.keyboard.press('Escape');
+            await expect(openPickerTrigger).toHaveAttribute('aria-expanded', 'false', { timeout: remaining() });
+            await expect(page.getByPlaceholder('Search values...')).toBeHidden({ timeout: remaining() });
+          }
+          await expect(panel.and(page.locator(':focus-within'))).toBeVisible({ timeout: remaining() });
+          await page.keyboard.press('Escape');
+          await expect(page.getByRole('tab', { name: 'Basic', exact: true })).toBeHidden({ timeout: remaining() });
+        });
+        filtered = true;
         await expect.poll(() => captured.length, { timeout: UI_READY }).toBeGreaterThan(0);
         await Promise.all(pending);
         expect(errors).toEqual([]);
@@ -1023,8 +1047,11 @@ test('OBS-E2E-007: Users discovery selects only authorized user activity', {
         await expect(trigger).toHaveCount(1, { timeout: UI_READY }); const displayed = (await trigger.textContent())!.trim();
         expect(await page.evaluate(() => sessionStorage.getItem('workspaceId'))).toBe(a1.workspaceId);
         await trigger.click(); await page.locator('.MuiPopover-root:visible').getByText(displayed, { exact: true }).hover();
+        // WorkspaceContext.jsx:switchWorkspace sends the destination as X-Workspace-Id: the
+        // workspace being left may no longer be available. AUTH-E2E-002 pins the same header.
         const response = await responseAfter(r => new URL(r.url()).pathname === SWITCH && r.request().method() === 'POST',
-          () => page.getByRole('tooltip').getByText(labels.find(l => l.id === a2.workspaceId)!.label, { exact: true }).click(), 'switch-metadata');
+          () => page.getByRole('tooltip').getByText(labels.find(l => l.id === a2.workspaceId)!.label, { exact: true }).click(),
+          'switch-metadata', memberA2);
         expect(response.status).toBe(200);
         expect(JSON.parse(response.requestJSON)).toEqual({ old_workspace_id: a1.workspaceId, new_workspace_id: a2.workspaceId });
         expect(await probe.pg("SELECT config->>'currentWorkspaceId' AS current_workspace FROM accounts_user WHERE id=$1", [scopes.member.userId]))

@@ -3026,7 +3026,7 @@
         "/accounts/organizations/": {
             "get": {
                 "operationId": "accounts_organizations_list",
-                "description": "Get all organizations the user has access to.",
+                "description": "List organizations available to this session or key.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -4664,6 +4664,12 @@
                         }
                     },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AccountsErrorResponse"
@@ -19784,6 +19790,82 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/QueueRemoveLabelResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this annotation queue.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
+        "/model-hub/annotation-queues/{id}/remove-member/": {
+            "post": {
+                "operationId": "model-hub_annotation-queues_remove_member",
+                "summary": "Remove one queue membership by its exact id.",
+                "description": "Works on active and archived queues: the queue is resolved through\n``all_objects`` scoped to the request's workspace and organization,\nnot ``get_object()`` (which only sees active queues). Any member may\nremove their own membership. Removing someone else takes org or\nworkspace admin access, or the queue manager role plus write access\nto the workspace.\n\nThe membership is soft-deleted (``deleted`` + ``deleted_at``). Item\nassignments to the removed user are left as they are, and a manager\ncan still unassign them. Score writes that resolve the default queue\n(no explicit queue item), get-or-create-default and item assignment\non a default queue add the writer back as a manager.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/QueueRemoveMemberRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueRemoveMemberResponse"
                         }
                     },
                     "400": {
@@ -75869,7 +75951,9 @@
                         "type": "string",
                         "enum": [
                             "voice",
-                            "chat"
+                            "chat",
+                            "browser",
+                            "computer"
                         ]
                     }
                 ],
@@ -79059,7 +79143,7 @@
         "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/": {
             "post": {
                 "operationId": "simulate_api_harness-environments_unreject_evidence_cases",
-                "description": "Restore rejected cases back to drafted (or blocked) so Remove is reversible.",
+                "description": "Restore rejected cases back to drafted (or blocked), all of them or none.\nWhen a rejection made another import's copy of any of the cases the one to\ndraft, nothing is restored and the answer is 409 ``case_copy_promoted``.",
                 "parameters": [
                     {
                         "name": "data",
@@ -79075,6 +79159,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/EvidenceImportReview"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/EvidenceImportRefusal"
                         }
                     },
                     "default": {
@@ -80677,6 +80767,56 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/secrets/compare/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_secrets_secret_compare",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSecretCompare"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSecretCompareResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/sources/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_sources",
@@ -80953,6 +81093,55 @@
                     "multipart/form-data",
                     "application/x-www-form-urlencoded"
                 ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/surface-sites/": {
+            "patch": {
+                "operationId": "simulate_api_harness-environments_surface_sites",
+                "description": "Update allowed/simulated sites and Browser/CUA surface overrides on an environment.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessEnvironmentSurfaceSites"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessEnvironmentSurfaceSitesResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
                 "tags": [
                     "simulate"
                 ],
@@ -81970,6 +82159,91 @@
                 }
             ]
         },
+        "/simulate/api/harness-image-worlds/{id}/build/": {
+            "post": {
+                "operationId": "simulate_api_harness-image-worlds_build",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessImageWorldBuildRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-image-worlds/{id}/prove/": {
             "post": {
                 "operationId": "simulate_api_harness-image-worlds_prove",
@@ -82283,6 +82557,51 @@
             },
             "parameters": []
         },
+        "/simulate/api/harness-jobs/bundles/": {
+            "post": {
+                "operationId": "simulate_api_harness-jobs_bundle_upload",
+                "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
+                "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
+                "parameters": [
+                    {
+                        "name": "file",
+                        "in": "formData",
+                        "description": "Environment authoring archive.",
+                        "required": true,
+                        "type": "file"
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessBundleUploadResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/simulate/api/harness-jobs/health/": {
             "get": {
                 "operationId": "simulate_api_harness-jobs_health",
@@ -82367,7 +82686,8 @@
                         "in": "formData",
                         "description": "Environment variable that will point to the mounted file.",
                         "required": true,
-                        "type": "string"
+                        "type": "string",
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -82395,7 +82715,9 @@
                 ],
                 "tags": [
                     "simulate"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -86711,9 +87033,40 @@
             ]
         },
         "/simulate/api/rl/v1/runs/": {
+            "get": {
+                "operationId": "simulate_api_rl_v1_runs_list",
+                "description": "List or start train-split runs whose agent calls the trainer's model; the split is not a field.",
+                "parameters": [
+                    {
+                        "name": "env_name",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlRuns"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
             "post": {
                 "operationId": "simulate_api_rl_v1_runs_create",
-                "description": "Start a train-split run whose agent calls the trainer's model; the split is not a field.",
+                "description": "List or start train-split runs whose agent calls the trainer's model; the split is not a field.",
                 "parameters": [
                     {
                         "name": "data",
@@ -86752,11 +87105,86 @@
             },
             "parameters": []
         },
+        "/simulate/api/rl/v1/runs/{run_id}/cancel/": {
+            "post": {
+                "operationId": "simulate_api_rl_v1_runs_cancel_create",
+                "description": "Cancel a live path-B run; idempotent if already cancelling or terminal.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/rl/v1/runs/{run_id}/episodes/": {
             "get": {
                 "operationId": "simulate_api_rl_v1_runs_episodes_list",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "finished",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 100,
+                        "maximum": 500,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "include_tool_calls",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -86774,6 +87202,7 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -91671,6 +92100,45 @@
                     "simulate"
                 ],
                 "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/": {
+            "get": {
+                "operationId": "simulate_v3_test_execution_ask_evaluations",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AskEvaluationsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -143244,6 +143712,53 @@
                 }
             }
         },
+        "QueueRemoveMemberRequest": {
+            "required": [
+                "member_id"
+            ],
+            "type": "object",
+            "properties": {
+                "member_id": {
+                    "title": "Member id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "QueueRemoveMemberResult": {
+            "required": [
+                "removed",
+                "member_id"
+            ],
+            "type": "object",
+            "properties": {
+                "removed": {
+                    "title": "Removed",
+                    "type": "boolean"
+                },
+                "member_id": {
+                    "title": "Member id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "QueueRemoveMemberResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueRemoveMemberResult"
+                }
+            }
+        },
         "EmptyRequest": {
             "type": "object",
             "properties": {},
@@ -145783,6 +146298,20 @@
                 "masked_actual_key": {
                     "title": "Masked actual key",
                     "type": "object",
+                    "x-nullable": true
+                },
+                "auth_failed_at": {
+                    "title": "Auth failed at",
+                    "description": "When the provider last rejected this key; null once it is accepted or replaced.",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "auth_error_class": {
+                    "title": "Auth error class",
+                    "description": "The provider's error class for that rejection.",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 }
             }
@@ -151197,6 +151726,13 @@
                     "title": "Id",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true
+                },
+                "auth_failed_at": {
+                    "title": "Auth failed at",
+                    "description": "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
                 }
             }
@@ -189478,6 +190014,14 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "calls": {
+                    "title": "Calls",
+                    "type": "integer"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
                 }
             },
             "x-nullable": true
@@ -198537,9 +199081,6 @@
         },
         "AgentPromptOptimiserRun": {
             "required": [
-                "agent_optimiser",
-                "agent_optimiser_run",
-                "test_execution",
                 "optimiser_type",
                 "model"
             ],
@@ -198554,17 +199095,20 @@
                 "agent_optimiser": {
                     "title": "Agent optimiser",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "readOnly": true
                 },
                 "agent_optimiser_run": {
                     "title": "Agent optimiser run",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "readOnly": true
                 },
                 "test_execution": {
                     "title": "Test execution",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "readOnly": true
                 },
                 "optimiser_type": {
                     "title": "Optimiser type",
@@ -198593,11 +199137,13 @@
                         "running",
                         "completed",
                         "failed"
-                    ]
+                    ],
+                    "readOnly": true
                 },
                 "result": {
                     "title": "Result",
                     "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "configuration": {
@@ -200057,7 +200603,8 @@
                         "phone",
                         "auto",
                         "hosted_agent",
-                        "mcp_client"
+                        "mcp_client",
+                        "cua_endpoint"
                     ]
                 },
                 "mode": {
@@ -200515,6 +201062,17 @@
                     "title": "Status",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "surface_kind": {
+                    "title": "Surface kind",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "surface_task": {
+                    "title": "Surface task",
+                    "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 }
             }
@@ -203188,7 +203746,9 @@
                     "type": "string",
                     "enum": [
                         "voice",
-                        "chat"
+                        "chat",
+                        "browser",
+                        "computer"
                     ],
                     "x-nullable": true
                 },
@@ -203898,6 +204458,15 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "artifact_sources": {
+                    "title": "Artifact sources",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -204033,7 +204602,9 @@
                     "type": "string",
                     "enum": [
                         "voice",
-                        "chat"
+                        "chat",
+                        "browser",
+                        "computer"
                     ],
                     "x-nullable": true
                 },
@@ -204212,6 +204783,35 @@
                 "sub_goal": {
                     "title": "Sub goal",
                     "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
+        "DesignUntestableRule": {
+            "required": [
+                "text",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "default": ""
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string"
+                },
+                "removed": {
+                    "title": "Removed",
+                    "type": "boolean",
+                    "default": false
                 }
             },
             "x-nullable": true
@@ -204635,11 +205235,12 @@
                 },
                 "status": {
                     "title": "Status",
-                    "description": "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+                    "description": "simulated: the world's door stands in front of it; in_process: it runs inside the agent; surface: it drives the simulated browser or desktop surface; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
                     "type": "string",
                     "enum": [
                         "simulated",
                         "in_process",
+                        "surface",
                         "unsupported",
                         "unknown"
                     ]
@@ -205160,6 +205761,13 @@
                     },
                     "x-nullable": true
                 },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
+                    },
+                    "x-nullable": true
+                },
                 "runtime": {
                     "title": "Runtime",
                     "type": "object",
@@ -205519,6 +206127,16 @@
                     "title": "Total rows",
                     "description": "The seeded rows across `tables`.",
                     "type": "integer"
+                },
+                "surface": {
+                    "title": "Surface",
+                    "description": "Browser/desktop surface configuration when present.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -205867,6 +206485,17 @@
                     "title": "Call execution id",
                     "type": "string",
                     "format": "uuid",
+                    "x-nullable": true
+                },
+                "surface_task": {
+                    "title": "Surface task",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
                     "x-nullable": true
                 }
             }
@@ -207082,6 +207711,13 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/HarnessEnvironmentContractItem"
+                    },
+                    "x-nullable": true
+                },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
                     },
                     "x-nullable": true
                 },
@@ -209707,6 +210343,27 @@
                     "title": "Origin",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "enum": [
+                        "bundle",
+                        "platform"
+                    ],
+                    "x-nullable": true
+                },
+                "bundle_digest": {
+                    "title": "Bundle digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "built_at": {
+                    "title": "Built at",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
                 },
                 "summary": {
@@ -212521,6 +213178,12 @@
                 "label": {
                     "title": "Label",
                     "type": "string"
+                },
+                "source_execution_id": {
+                    "title": "Source execution id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -212734,7 +213397,8 @@
                 },
                 "ordinal": {
                     "title": "Ordinal",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 },
                 "agent_version": {
                     "title": "Agent version",
@@ -214023,7 +214687,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 },
@@ -215034,6 +215700,13 @@
                         "$ref": "#/definitions/DesignUnsupported"
                     }
                 },
+                "untestable_rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignUntestableRule"
+                    },
+                    "default": []
+                },
                 "edits": {
                     "type": "array",
                     "items": {
@@ -215329,6 +216002,27 @@
                     "title": "Origin",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "enum": [
+                        "bundle",
+                        "platform"
+                    ],
+                    "x-nullable": true
+                },
+                "bundle_digest": {
+                    "title": "Bundle digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "built_at": {
+                    "title": "Built at",
+                    "type": "string",
+                    "format": "date-time",
                     "x-nullable": true
                 },
                 "summary": {
@@ -218555,6 +219249,31 @@
                     },
                     "maxItems": 6000,
                     "minItems": 1
+                }
+            }
+        },
+        "EvidenceImportRefusal": {
+            "required": [
+                "error",
+                "message",
+                "retryable"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "description": "case_copy_promoted: a rejection made another import's copy of a case the one to draft, so it can't be undone; evidence_case_not_reviewable: a case changed since it was read.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
                 }
             }
         },
@@ -221859,6 +222578,16 @@
             ],
             "type": "object",
             "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "description": "row: a seeded database row. file: a workspace/downloads input file written by setup_code.",
+                    "type": "string",
+                    "enum": [
+                        "row",
+                        "file"
+                    ],
+                    "default": "row"
+                },
                 "path": {
                     "description": "Where the fact sits in the scenario's fixture, one segment per level (a list position as digits).",
                     "type": "array",
@@ -221875,19 +222604,16 @@
                 },
                 "table": {
                     "title": "Table",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "key_field": {
                     "title": "Key field",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "key": {
                     "title": "Key",
                     "description": "The fact's value, as text.",
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                 },
                 "status": {
                     "title": "Status",
@@ -221902,7 +222628,6 @@
                     "title": "Summary",
                     "description": "The row in one line: its key, then up to 2 of its other values; null when missing.",
                     "type": "string",
-                    "minLength": 1,
                     "x-nullable": true
                 },
                 "fields": {
@@ -221910,7 +222635,8 @@
                     "description": "The row as the world is seeded with it.",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object"
+                        "type": "object",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -221918,7 +222644,6 @@
                     "title": "Note",
                     "description": "Why the record is missing, in words to show.",
                     "type": "string",
-                    "minLength": 1,
                     "x-nullable": true
                 },
                 "choices": {
@@ -222128,6 +222853,33 @@
                     "maxLength": 1024,
                     "minLength": 1
                 }
+            }
+        },
+        "HarnessSecretCompare": {
+            "required": [
+                "values"
+            ],
+            "type": "object",
+            "properties": {
+                "values": {
+                    "title": "Values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "HarnessSecretCompareResponse": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": {
+                "type": "string",
+                "enum": [
+                    "new",
+                    "unchanged",
+                    "different"
+                ]
             }
         },
         "HarnessSourceSummary": {
@@ -222424,6 +223176,93 @@
                 },
                 "capabilities": {
                     "$ref": "#/definitions/HarnessSourceCapabilities"
+                }
+            }
+        },
+        "HarnessEnvironmentSurfaceSites": {
+            "type": "object",
+            "properties": {
+                "browser_allowed_sites": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "browser_host_overrides": {
+                    "title": "Browser host overrides",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "browser_first_page": {
+                    "title": "Browser first page",
+                    "type": "string"
+                },
+                "browser_viewport": {
+                    "title": "Browser viewport",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "browser_local_world": {
+                    "title": "Browser local world",
+                    "type": "boolean"
+                },
+                "browser_read_only_writes": {
+                    "title": "Browser read only writes",
+                    "type": "boolean"
+                },
+                "surface_works_by": {
+                    "title": "Surface works by",
+                    "type": "string",
+                    "enum": [
+                        "page",
+                        "screen"
+                    ]
+                },
+                "simulated_sites": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "action_limit": {
+                    "title": "Action limit",
+                    "type": "integer",
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "max_parallel_browsers": {
+                    "title": "Max parallel browsers",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                }
+            }
+        },
+        "HarnessEnvironmentSurfaceSitesResponse": {
+            "required": [
+                "surface"
+            ],
+            "type": "object",
+            "properties": {
+                "surface": {
+                    "title": "Surface",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
                 }
             }
         },
@@ -223268,7 +224107,6 @@
                 "runtime",
                 "probe_source",
                 "resolved_image_digest",
-                "status",
                 "tables",
                 "tools",
                 "personal_data",
@@ -223318,7 +224156,14 @@
                 "status": {
                     "title": "Status",
                     "type": "string",
-                    "minLength": 1
+                    "readOnly": true
+                },
+                "design_job_id": {
+                    "title": "Design job id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
                 },
                 "tables": {
                     "type": "array",
@@ -223379,6 +224224,11 @@
                             "x-nullable": true
                         }
                     }
+                },
+                "artifact_sources": {
+                    "title": "Artifact sources",
+                    "type": "object",
+                    "readOnly": true
                 },
                 "reviews": {
                     "title": "Reviews",
@@ -223480,13 +224330,13 @@
             "properties": {
                 "image_ref": {
                     "title": "Image ref",
-                    "description": "Pinned OCI image reference with lowercase @sha256:<64-hex> digest.",
+                    "description": "OCI image reference pinned with @sha256:<64-hex> or a tagged ref (resolved and pinned to its digest during inspect).",
                     "type": "string",
                     "maxLength": 1024
                 },
                 "runtime": {
                     "title": "Runtime",
-                    "description": "Container world runtime (postgres_rest, mysql_rest, sqlite_mcp).",
+                    "description": "Container world runtime (auto, postgres_rest, postgres_mcp, mysql_rest, mysql_mcp, sqlite_rest, sqlite_mcp).",
                     "type": "string",
                     "maxLength": 64
                 },
@@ -223501,6 +224351,41 @@
                 },
                 "registry_auth": {
                     "$ref": "#/definitions/HarnessImageWorldRegistryAuth"
+                },
+                "openapi_spec": {
+                    "title": "Openapi spec",
+                    "description": "Optional customer-supplied OpenAPI spec (JSON or YAML string); marked 'supplied' in review and sealed metadata.",
+                    "type": "string",
+                    "maxLength": 5242880,
+                    "x-nullable": true
+                },
+                "mcp_tools": {
+                    "title": "Mcp tools",
+                    "description": "Optional customer-supplied MCP tools definition (JSON string); marked 'supplied' in review and sealed metadata.",
+                    "type": "string",
+                    "maxLength": 5242880,
+                    "x-nullable": true
+                },
+                "schema_sql": {
+                    "title": "Schema sql",
+                    "description": "Optional customer-supplied SQL DDL dump (schema only; row values are never kept); marked 'supplied' in review and sealed metadata.",
+                    "type": "string",
+                    "maxLength": 5242880,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessImageWorldBuildRequest": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "description": "Optional release slug matching ^[a-z][a-z0-9_]*$.",
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]*$",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -223565,6 +224450,7 @@
                     "enum": [
                         "github",
                         "archive",
+                        "bundle",
                         "remote",
                         "provider"
                     ]
@@ -223611,6 +224497,12 @@
                 },
                 "archive_artifact_id": {
                     "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "bundle_artifact_id": {
+                    "title": "Bundle artifact id",
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
@@ -223744,6 +224636,23 @@
                 "allow_privileged": false,
                 "allow_host_runtime_control": false,
                 "allowed_egress_domains": []
+            }
+        },
+        "HarnessBrowser": {
+            "required": [
+                "allowed_sites"
+            ],
+            "type": "object",
+            "properties": {
+                "allowed_sites": {
+                    "description": "The sites the environment's browser may open, apart from the additional egress domains. List every host the site needs: its sign-in, its API, its files. Host names such as example.com, with no scheme, port, path or address. At least one, at most 10.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 253
+                    },
+                    "maxItems": 100
+                }
             }
         },
         "HarnessRetry": {
@@ -223885,6 +224794,9 @@
                 "security": {
                     "$ref": "#/definitions/HarnessSecurity"
                 },
+                "browser": {
+                    "$ref": "#/definitions/HarnessBrowser"
+                },
                 "retry": {
                     "$ref": "#/definitions/HarnessRetry"
                 },
@@ -223918,6 +224830,37 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                }
+            }
+        },
+        "HarnessBundleUploadResponse": {
+            "required": [
+                "bundle_artifact_id",
+                "digest",
+                "source_digest",
+                "generator_version"
+            ],
+            "type": "object",
+            "properties": {
+                "bundle_artifact_id": {
+                    "title": "Bundle artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_digest": {
+                    "title": "Source digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "generator_version": {
+                    "title": "Generator version",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -223973,6 +224916,9 @@
                 },
                 "security": {
                     "$ref": "#/definitions/HarnessSecurity"
+                },
+                "browser": {
+                    "$ref": "#/definitions/HarnessBrowser"
                 },
                 "retry": {
                     "$ref": "#/definitions/HarnessRetry"
@@ -224193,7 +225139,7 @@
                 "size": {
                     "title": "Size",
                     "type": "integer",
-                    "minimum": 1
+                    "minimum": 0
                 }
             }
         },
@@ -224967,6 +225913,17 @@
                 "max_turns": {
                     "title": "Max turns",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "surface_kind": {
+                    "title": "Surface kind",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "surface_task": {
+                    "title": "Surface task",
+                    "type": "object",
+                    "readOnly": true,
                     "x-nullable": true
                 },
                 "status": {
@@ -226664,7 +227621,6 @@
             "required": [
                 "suite_id",
                 "name",
-                "change",
                 "idempotency_key"
             ],
             "type": "object",
@@ -226684,8 +227640,11 @@
                     "title": "Change",
                     "description": "What should change in the copy, in the person's words.",
                     "type": "string",
-                    "maxLength": 4000,
-                    "minLength": 1
+                    "default": "",
+                    "maxLength": 4000
+                },
+                "source_selection": {
+                    "$ref": "#/definitions/HarnessDesignSourceSelection"
                 },
                 "idempotency_key": {
                     "title": "Idempotency key",
@@ -227698,6 +228657,17 @@
                     "type": "integer",
                     "minimum": 0
                 },
+                "policy_attempted_calls": {
+                    "title": "Policy attempted calls",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "attempt_id": {
+                    "title": "Attempt id",
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "reward_definition": {
                     "title": "Reward definition",
                     "type": "string",
@@ -227727,7 +228697,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ]
                 },
                 "stage": {
@@ -228302,7 +229274,9 @@
                         "infrastructure",
                         "grading",
                         "artifact",
-                        "platform_sync"
+                        "platform_sync",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 }
@@ -230559,53 +231533,6 @@
                 }
             }
         },
-        "RlPolicy": {
-            "required": [
-                "base_url",
-                "api_key"
-            ],
-            "type": "object",
-            "properties": {
-                "base_url": {
-                    "title": "Base url",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "api_key": {
-                    "title": "Api key",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "RlRunRequest": {
-            "required": [
-                "policy"
-            ],
-            "type": "object",
-            "properties": {
-                "env_name": {
-                    "title": "Env name",
-                    "type": "string"
-                },
-                "task_specs": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    },
-                    "x-nullable": true
-                },
-                "trials": {
-                    "title": "Trials",
-                    "type": "integer",
-                    "default": 1
-                },
-                "policy": {
-                    "$ref": "#/definitions/RlPolicy"
-                }
-            }
-        },
         "RlPolicyView": {
             "required": [
                 "base_url"
@@ -230616,8 +231543,34 @@
                     "title": "Base url",
                     "type": "string",
                     "minLength": 1
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
+        },
+        "RlRunError": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
         },
         "RlRun": {
             "required": [
@@ -230626,9 +231579,12 @@
                 "split",
                 "task_specs",
                 "trials",
+                "parallelism",
                 "episodes",
                 "policy",
-                "state"
+                "state",
+                "cancel_reason",
+                "error"
             ],
             "type": "object",
             "properties": {
@@ -230658,6 +231614,10 @@
                     "title": "Trials",
                     "type": "integer"
                 },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer"
+                },
                 "episodes": {
                     "title": "Episodes",
                     "type": "integer"
@@ -230669,6 +231629,100 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cancel_reason": {
+                    "title": "Cancel reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/RlRunError"
+                }
+            }
+        },
+        "RlRuns": {
+            "required": [
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RlRun"
+                    }
+                }
+            }
+        },
+        "RlPolicy": {
+            "required": [
+                "base_url",
+                "api_key"
+            ],
+            "type": "object",
+            "properties": {
+                "base_url": {
+                    "title": "Base url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "url_mode": {
+                    "title": "Url mode",
+                    "type": "string",
+                    "enum": [
+                        "header",
+                        "path"
+                    ],
+                    "default": "header"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "RlRunRequest": {
+            "required": [
+                "policy"
+            ],
+            "type": "object",
+            "properties": {
+                "env_name": {
+                    "title": "Env name",
+                    "type": "string"
+                },
+                "task_specs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer",
+                    "maximum": 8,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "policy": {
+                    "$ref": "#/definitions/RlPolicy"
                 }
             }
         },
@@ -230777,6 +231831,17 @@
                 "content": {
                     "title": "Content",
                     "type": "string"
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tool_calls": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
                 }
             },
             "x-nullable": true
@@ -230786,6 +231851,8 @@
                 "episode_id",
                 "task_spec",
                 "trial_index",
+                "attempt_number",
+                "attempt_id",
                 "finished",
                 "reward",
                 "grading",
@@ -230807,6 +231874,17 @@
                 "trial_index": {
                     "title": "Trial index",
                     "type": "integer"
+                },
+                "attempt_number": {
+                    "title": "Attempt number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "attempt_id": {
+                    "title": "Attempt id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "finished": {
                     "title": "Finished",
@@ -230841,9 +231919,15 @@
                 "split",
                 "task_specs",
                 "trials",
+                "parallelism",
                 "episodes",
                 "policy",
-                "state"
+                "state",
+                "cancel_reason",
+                "error",
+                "total",
+                "has_more",
+                "next_offset"
             ],
             "type": "object",
             "properties": {
@@ -230873,6 +231957,10 @@
                     "title": "Trials",
                     "type": "integer"
                 },
+                "parallelism": {
+                    "title": "Parallelism",
+                    "type": "integer"
+                },
                 "episodes": {
                     "type": "array",
                     "items": {
@@ -230886,6 +231974,28 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cancel_reason": {
+                    "title": "Cancel reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "$ref": "#/definitions/RlRunError"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
+                },
+                "next_offset": {
+                    "title": "Next offset",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -242325,6 +243435,28 @@
                 }
             }
         },
+        "AskConfiguredEvalSummary": {
+            "required": [
+                "name",
+                "mapping"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "AskRate": {
             "required": [
                 "answered",
@@ -242408,6 +243540,7 @@
                 "answer_type",
                 "labels",
                 "kinds",
+                "configured_eval",
                 "counts"
             ],
             "type": "object",
@@ -242440,6 +243573,14 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "configured_eval": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/AskConfiguredEvalSummary"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "counts": {
                     "$ref": "#/definitions/AskCounts"
@@ -242590,11 +243731,26 @@
                 }
             }
         },
-        "AskQuestion": {
+        "AskConfiguredEvalRef": {
             "required": [
-                "question",
-                "kinds"
+                "name"
             ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "AskQuestion": {
             "type": "object",
             "properties": {
                 "question": {
@@ -242649,6 +243805,17 @@
                         ]
                     },
                     "minItems": 1
+                },
+                "configured_eval": {
+                    "$ref": "#/definitions/AskConfiguredEvalRef"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 255
+                    }
                 }
             }
         },
@@ -242668,6 +243835,11 @@
                     "title": "Credits estimate",
                     "type": "number",
                     "x-nullable": true
+                },
+                "answers": {
+                    "title": "Answers",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -242866,6 +244038,97 @@
                     "default": []
                 },
                 "refusal": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/AskRefusal"
+                        }
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "AskEvaluationInput": {
+            "required": [
+                "key",
+                "label",
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "transcript",
+                        "agent_instructions",
+                        "scenario",
+                        "tool_calls",
+                        "world_changes",
+                        "world_state_end",
+                        "world_state_start",
+                        "check_results",
+                        "agent_traces"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "AskEvaluation": {
+            "required": [
+                "name",
+                "description",
+                "eval_config_id",
+                "inputs"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "inputs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AskEvaluationInput"
+                    }
+                }
+            }
+        },
+        "AskEvaluationsResponse": {
+            "required": [
+                "evaluations",
+                "unavailable"
+            ],
+            "type": "object",
+            "properties": {
+                "evaluations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AskEvaluation"
+                    }
+                },
+                "unavailable": {
                     "allOf": [
                         {
                             "$ref": "#/definitions/AskRefusal"
@@ -243297,7 +244560,9 @@
                         "infrastructure",
                         "grading",
                         "platform_sync",
-                        "artifact"
+                        "artifact",
+                        "policy",
+                        "trainer"
                     ],
                     "x-nullable": true
                 },

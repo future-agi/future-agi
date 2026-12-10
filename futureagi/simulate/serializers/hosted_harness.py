@@ -167,6 +167,14 @@ class HarnessCallSerializer(serializers.Serializer):
     duplicate_commits = serializers.IntegerField(min_value=0, required=False)
     # RL path B: the agent's model calls the trainer's relay forwarded in this episode.
     policy_calls = serializers.IntegerField(min_value=0, required=False)
+    # RL path B: total model calls the relay attempted to forward (including failed attempts).
+    policy_attempted_calls = serializers.IntegerField(
+        required=False, min_value=0, allow_null=True
+    )
+    # RL path B: canonical attempt identifier minted by the platform/relay for trainer join.
+    attempt_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
     # The reward definition ALK scored the episode under, e.g. "futureagi.reward.v1".
     reward_definition = serializers.CharField(max_length=128, required=False)
 
@@ -180,6 +188,8 @@ HARNESS_FAILURE_DOMAINS = (
     "grading",
     "platform_sync",
     "artifact",
+    "policy",
+    "trainer",
 )
 
 

@@ -30,7 +30,12 @@ import { EvalCell, TraceCell } from "../detail/trace/traceRowCells";
 import { COMPARE_COPY } from "../../workspace.constants";
 import { wordDiff } from "./compareDiff";
 import { scenarioFigures } from "./scenarioFigures";
-import { CompareStatusCell, DiffArrow, RunDot } from "./compareCells";
+import {
+  CompareStatusCell,
+  DiffArrow,
+  RunDot,
+  compareRunName,
+} from "./compareCells";
 import ScenarioResult from "../ScenarioResult";
 
 // The figures a line shows for the picked run, in order, with the measure its
@@ -501,8 +506,12 @@ function CompareGrid({
               sx={{ ...headCellSx, width: RUN_COL_WIDTH }}
             >
               <Stack direction="row" alignItems="center" spacing={0.75}>
-                <RunDot ordinal={run.ordinal} colorIndex={run.colorIndex} />
-                <span>{COMPARE_COPY.run(run.ordinal)}</span>
+                <RunDot
+                  ordinal={run.ordinal}
+                  colorIndex={run.colorIndex}
+                  label={compareRunName(run)}
+                />
+                <span>{compareRunName(run)}</span>
               </Stack>
             </TableCell>
           ))}
@@ -605,6 +614,7 @@ CompareGrid.propTypes = {
     PropTypes.shape({
       id: PropTypes.string,
       ordinal: PropTypes.number,
+      checkLabel: PropTypes.string,
       colorIndex: PropTypes.number,
       isBaseline: PropTypes.bool,
     }),

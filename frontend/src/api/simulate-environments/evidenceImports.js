@@ -27,6 +27,8 @@ export const TRANSCRIPT_NAME_CHARS =
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemNameMax;
 // What one import keeps of its sources, in characters (MAX_IMPORT_CHARS).
 export const MAX_IMPORT_KEPT_CHARS = 60_000;
+// How often drafting progress and open imports are polled while a batch runs.
+export const REVIEW_POLL_MS = 10_000;
 
 const importsPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/evidence-imports/", {
@@ -77,9 +79,10 @@ const refreshImports = (queryClient, envId) => {
   });
 };
 // Every import review of the environment: one import's change can move another's
-// cases, as a discard that makes another import's repeat the case to draft. A read
-// still under way is dropped first, since it answers from before the change.
-const refreshReviews = async (queryClient, envId) => {
+// cases, as a discard or a Reject that makes another import's copy the case to
+// draft. A read still under way is dropped first, since it answers from before
+// the change.
+export const refreshReviews = async (queryClient, envId) => {
   const queryKey = evidenceImportKey(envId).slice(0, 2);
   await queryClient.cancelQueries({ queryKey });
   return queryClient.invalidateQueries({ queryKey });
@@ -311,11 +314,18 @@ export function useAddEvidenceCases(envId, importId) {
 }
 
 // Read from what each import stores, so it is cheap to ask again.
+// Poll while any import is still drafting so the Scenarios bar reflects
+// completion or blocks without waiting for a tab switch or reload.
 export function useEvidenceImports(envId) {
   return useQuery({
     queryKey: evidenceImportsKey(envId),
     queryFn: () => listEvidenceImports(envId),
     enabled: Boolean(envId),
+    refetchInterval: (query) =>
+      Array.isArray(query.state.data) &&
+      query.state.data.some((item) => item.status === "drafting")
+        ? REVIEW_POLL_MS
+        : false,
     meta: { errorHandled: true },
   });
 }

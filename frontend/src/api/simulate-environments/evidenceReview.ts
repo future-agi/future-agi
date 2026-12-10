@@ -28,9 +28,15 @@ import type {
   EvidenceSelectionApiFilterItem,
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
-import { evidenceImportKey, evidenceImportsKey } from "./evidenceImports";
+import {
+  REVIEW_POLL_MS,
+  evidenceImportKey,
+  evidenceImportsKey,
+  refreshReviews,
+} from "./evidenceImports";
 
 export type { ObserveKind };
+export { REVIEW_POLL_MS };
 
 // The drafting and review of an evidence import, read light: a progress count
 // and one row per case from the database only, and one case's draft when the
@@ -54,8 +60,6 @@ export type EvidencePeek = EvidencePeekApi;
 // The flat Error Feed launch body Run Epoch sends beside the kept cases.
 export type EpochLaunchBody = Omit<EvidenceImportRunEpochApi, "case_ids">;
 
-// How often drafting is read again while a batch runs.
-export const REVIEW_POLL_MS = 10_000;
 // The most sources one import takes: sessions, traces or calls.
 export const MAX_IMPORT_SOURCES =
   simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax;
@@ -177,6 +181,11 @@ export function useEvidenceCase(
   });
 }
 
+// Writes that can move another import's cases: a Reject makes another import's
+// copy of a rejected case the one to draft, and a Merge points repeats at the
+// case it keeps.
+const MOVES_OTHER_IMPORTS = new Set<ImportRoute>(["reject", "merge"]);
+
 // Every write here answers with the review: keep it, and let the strip of
 // draft imports and the full import read again.
 function useReviewWrite<TBody>(
@@ -194,7 +203,12 @@ function useReviewWrite<TBody>(
           body,
         )
       ).data,
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      if (MOVES_OTHER_IMPORTS.has(route)) {
+        // Every review of the environment reads again, as after a discard.
+        // This one then keeps the answer its write returned.
+        await refreshReviews(queryClient, envId);
+      }
       queryClient.setQueryData(evidenceReviewKey(envId, importId), data);
       queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
       queryClient.invalidateQueries({
