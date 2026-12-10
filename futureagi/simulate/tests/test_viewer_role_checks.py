@@ -210,6 +210,11 @@ VIEWER_REFUSALS = [
     ),
     (
         "post",
+        f"/simulate/api/harness-image-worlds/{ID}/build/",
+        "build a container image world",
+    ),
+    (
+        "post",
         f"/simulate/api/harness-image-worlds/{ID}/prove/",
         "prove a container image world",
     ),

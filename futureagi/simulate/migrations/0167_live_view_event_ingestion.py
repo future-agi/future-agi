@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0163_hostedharnessscenario_surface"),
+        ("simulate", "0166_harnessimageworldinspection_artifact_sources"),
     ]
 
     operations = [
