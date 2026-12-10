@@ -32,11 +32,15 @@ class HarnessImageWorldInspection(BaseModel):
 
     class Runtime(models.TextChoices):
         POSTGRES_REST = "postgres_rest", "Postgres + REST"
+        POSTGRES_MCP = "postgres_mcp", "Postgres + MCP"
         MYSQL_REST = "mysql_rest", "MySQL + REST"
+        MYSQL_MCP = "mysql_mcp", "MySQL + MCP"
+        SQLITE_REST = "sqlite_rest", "SQLite + REST"
         SQLITE_MCP = "sqlite_mcp", "SQLite + MCP"
 
     class Status(models.TextChoices):
         INSPECTED = "inspected", "Inspected"
+        BUILDING = "building", "Building"
         PROVED = "proved", "Proved"
         PUBLISHED = "published", "Published"
 
@@ -74,11 +78,20 @@ class HarnessImageWorldInspection(BaseModel):
     relationships = models.JSONField(default=list)
     stages = models.JSONField(default=list)
     not_read = models.JSONField(default=list)
+    artifact_sources = models.JSONField(default=dict)
     reviews = models.JSONField(default=dict)
     checks = models.JSONField(default=dict)
     check_details = models.JSONField(default=dict)
     inspected_at = models.DateTimeField(null=True, blank=True)
     schema_sql = models.TextField(blank=True, default="")
+    alk_inspection = models.JSONField(null=True, blank=True)
+    design_job = models.ForeignKey(
+        "simulate.HostedHarnessJob",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="image_world_inspections",
+    )
     release = models.ForeignKey(
         HarnessEnvironmentRelease,
         on_delete=models.SET_NULL,
