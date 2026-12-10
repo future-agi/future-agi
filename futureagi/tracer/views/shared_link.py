@@ -81,9 +81,9 @@ def _user_is_link_admin(user, link):
     """True when the user is an admin of the link's workspace or organization."""
     if link.workspace is not None:
         role = user.get_workspace_role(link.workspace)
-    else:
-        role = user.get_organization_role(link.organization)
-    return role in RolePermissions.ADMIN_ROLES
+        return role in RolePermissions.ADMIN_ROLES
+    # No workspace: only an organization-wide admin counts, as elsewhere.
+    return user.has_global_workspace_access(link.organization)
 
 
 def _can_manage_link(user, link):
@@ -110,6 +110,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             qs = qs.filter(resource_type=resource_type)
         if resource_id:
             qs = qs.filter(resource_id=resource_id)
+        # ?mine=true lists only the caller's own links.
+        if self.request.query_params.get("mine", "").lower() in {"true", "1"}:
+            qs = qs.filter(created_by=self.request.user)
         return qs
 
     def list(self, request, *args, **kwargs):
