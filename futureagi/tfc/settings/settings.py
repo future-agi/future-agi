@@ -1064,6 +1064,15 @@ VAPI_PHONE_NUMBER_ID = os.getenv("VAPI_PHONE_NUMBER_ID", "")
 # HMAC secret for webhook signature verification (configure in VAPI dashboard)
 VAPI_WEBHOOK_SECRET = os.getenv("VAPI_WEBHOOK_SECRET", "")
 
+# Span-row id redaction key: the backend and collector use it to key id tokens
+# in redacted spans. It is not an OIDC or sign-in token secret.
+ID_TOKEN_SECRET = os.getenv("ID_TOKEN_SECRET", "")
+# true: the tracer app refuses to start while ID_TOKEN_SECRET is empty. Default
+# false keeps plain entity tokens with one startup warning.
+FI_REQUIRE_ID_TOKEN_SECRET = os.getenv(
+    "FI_REQUIRE_ID_TOKEN_SECRET", "false"
+).strip().lower() in ("true", "1", "yes")
+
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
 
