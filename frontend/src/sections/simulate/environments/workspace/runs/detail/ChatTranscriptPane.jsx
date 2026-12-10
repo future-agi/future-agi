@@ -17,6 +17,7 @@ import { SegmentedTabs } from "src/components/tabs/tabs";
 import CallParticipants from "src/components/VoiceDetailDrawerV2/CallParticipants";
 import OtherPartyName from "src/components/VoiceDetailDrawerV2/OtherPartyName";
 import WorldActorAction from "src/components/VoiceDetailDrawerV2/WorldActorAction";
+import ToolCallGroup from "src/components/VoiceDetailDrawerV2/ToolCallGroup";
 import { DEFAULT_ROLE_LABELS } from "src/components/VoiceDetailDrawerV2/constants";
 import { isOtherRole } from "src/components/VoiceDetailDrawerV2/transcriptUtils";
 import { highlightMatches } from "src/components/VoiceDetailDrawerV2/highlightMatches";
@@ -41,49 +42,6 @@ function turnStamp(turn, index) {
   const s = Math.floor(turn.at % 60);
   return `${m}:${String(s).padStart(2, "0")}`;
 }
-
-// A single tool call rendered inline under the turn that made it. Chat messages
-// carry `tool_calls`; a voice/transcript row folds tool rows into the same
-// field. Absence is the common case, so this renders nothing unless present.
-function ToolCall({ call }) {
-  const fn = call?.function || call?.name || call;
-  const name = typeof fn === "object" ? fn?.name : fn;
-  const args = typeof fn === "object" ? fn?.arguments : call?.arguments;
-  return (
-    <Stack
-      direction="row"
-      spacing={1}
-      alignItems="flex-start"
-      sx={{
-        mt: 0.5,
-        px: 1,
-        py: 0.5,
-        borderRadius: "4px",
-        bgcolor: "background.neutral",
-      }}
-    >
-      <Iconify
-        icon="solar:code-linear"
-        width={13}
-        sx={{ color: "text.subtitle", mt: "2px", flexShrink: 0 }}
-      />
-      <Typography
-        sx={{
-          typography: "s3",
-          fontFamily: "ui-monospace, Menlo, monospace",
-          color: "text.secondary",
-          wordBreak: "break-word",
-        }}
-      >
-        {name || "tool"}
-        {args
-          ? `(${typeof args === "string" ? args : JSON.stringify(args)})`
-          : "()"}
-      </Typography>
-    </Stack>
-  );
-}
-ToolCall.propTypes = { call: PropTypes.any };
 
 const CLAMP_LINES = 4;
 
@@ -225,6 +183,128 @@ export default function ChatTranscriptPane({
       return true;
     });
 
+  // A run of tool rows between two messages reads as one group.
+  const segments = [];
+  shown.forEach((s, i) => {
+    const calls =
+      s.role === "tool" && Array.isArray(s.toolCalls) ? s.toolCalls : [];
+    if (!calls.length) {
+      segments.push({ kind: "turn", turn: s, position: i });
+      return;
+    }
+    const last = segments[segments.length - 1];
+    const group =
+      last?.kind === "tools" ? last : { kind: "tools", indices: [], items: [] };
+    if (group !== last) segments.push(group);
+    group.indices.push(s.index);
+    calls.forEach((call, ci) =>
+      group.items.push({
+        id: `${s.index}-${ci}`,
+        call,
+        time: turnStamp(s, i),
+        label: s.toolLabel || undefined,
+      }),
+    );
+  });
+
+  const renderTurn = (s, i) => (
+    <Box
+      key={s.index}
+      ref={(el) => {
+        rowRefs.current[s.index] = el;
+      }}
+      data-focused={String(s.index === focusIndex)}
+      sx={{
+        ...(s.index === focusIndex && {
+          outline: "2px solid",
+          outlineColor: "primary.main",
+          outlineOffset: -2,
+        }),
+        borderLeft: "2px solid",
+        // Each speaker keeps its own mark, so a tool call never reads as the customer.
+        borderColor: (t) =>
+          s.role === "agent"
+            ? t.palette.text.secondary
+            : s.role === "tool"
+              ? seriesColor(t, TOOL_SERIES)
+              : t.palette.text.disabled,
+        bgcolor:
+          s.role === "agent"
+            ? "action.hover"
+            : s.role === "tool"
+              ? "transparent"
+              : "background.neutral",
+        px: 1.75,
+        py: 1.25,
+      }}
+    >
+      <Typography
+        sx={{
+          typography: "s3",
+          color: "text.subtitle",
+          fontVariantNumeric: "tabular-nums",
+          display: "flex",
+          alignItems: "center",
+          gap: 0.5,
+          whiteSpace: "nowrap",
+        }}
+      >
+        {turnStamp(s, i)} ·{" "}
+        {/* A row of tool calls is named by the server, by what its calls recorded. */}
+        {s.role === "tool" && s.toolLabel ? (
+          s.toolLabel
+        ) : isOtherRole(s.role) ? (
+          <OtherPartyName party={s} color="text.subtitle" />
+        ) : (
+          ROLE_LABEL[s.role] || s.role
+        )}
+      </Typography>
+      {s.role === "world_actor" && s.text ? (
+        <Box sx={{ mt: 0.25 }}>
+          <WorldActorAction
+            text={s.text}
+            query={query}
+            renderText={(text) => highlightMatches(text, query)}
+          />
+        </Box>
+      ) : s.role === "tool" && s.text ? (
+        <ClampedText text={s.text} query={query} />
+      ) : (
+        s.text && (
+          <Typography sx={{ typography: "s1", mt: 0.25 }}>
+            {highlightMatches(s.text, query)}
+          </Typography>
+        )
+      )}
+      {/* Calls a message carries itself (OpenAI-style) hang under it. */}
+      {s.role !== "tool" &&
+        Array.isArray(s.toolCalls) &&
+        s.toolCalls.length > 0 && (
+          <Box sx={{ mt: 0.75 }}>
+            <ToolCallGroup
+              items={s.toolCalls.map((call, ci) => ({ id: ci, call }))}
+              query={query}
+            />
+          </Box>
+        )}
+      {s.agentTurnIdx >= 0 && errorTurns?.[s.agentTurnIdx] && onOpenLogLine && (
+        <ButtonBase
+          onClick={() => onOpenLogLine(errorTurns[s.agentTurnIdx])}
+          sx={{
+            mt: 0.5,
+            gap: 0.5,
+            color: "status.danger.fg",
+            typography: "s3",
+            "&:hover": { textDecoration: "underline" },
+          }}
+        >
+          <Iconify icon="solar:danger-triangle-linear" width={12} />
+          Error in log
+        </ButtonBase>
+      )}
+    </Box>
+  );
+
   return (
     <>
       {notice && (
@@ -282,96 +362,23 @@ export default function ChatTranscriptPane({
       </Stack>
 
       <Stack sx={{ px: 2, pb: 2 }}>
-        {shown.map((s, i) => (
-          <Box
-            key={s.index}
-            ref={(el) => {
-              rowRefs.current[s.index] = el;
-            }}
-            data-focused={String(s.index === focusIndex)}
-            sx={{
-              ...(s.index === focusIndex && {
-                outline: "2px solid",
-                outlineColor: "primary.main",
-                outlineOffset: -2,
-              }),
-              borderLeft: "2px solid",
-              // Each speaker keeps its own mark, so a tool call never reads as the customer.
-              borderColor: (t) =>
-                s.role === "agent"
-                  ? t.palette.text.secondary
-                  : s.role === "tool"
-                    ? seriesColor(t, TOOL_SERIES)
-                    : t.palette.text.disabled,
-              bgcolor:
-                s.role === "agent"
-                  ? "action.hover"
-                  : s.role === "tool"
-                    ? "transparent"
-                    : "background.neutral",
-              px: 1.75,
-              py: 1.25,
-            }}
-          >
-            <Typography
-              sx={{
-                typography: "s3",
-                color: "text.subtitle",
-                fontVariantNumeric: "tabular-nums",
-                display: "flex",
-                alignItems: "center",
-                gap: 0.5,
-                whiteSpace: "nowrap",
-              }}
-            >
-              {turnStamp(s, i)} ·{" "}
-              {/* A row of tool calls is named by the server, by what its calls recorded. */}
-              {s.role === "tool" && s.toolLabel ? (
-                s.toolLabel
-              ) : isOtherRole(s.role) ? (
-                <OtherPartyName party={s} color="text.subtitle" />
-              ) : (
-                ROLE_LABEL[s.role] || s.role
-              )}
-            </Typography>
-            {s.role === "world_actor" && s.text ? (
-              <Box sx={{ mt: 0.25 }}>
-                <WorldActorAction
-                  text={s.text}
-                  query={query}
-                  renderText={(text) => highlightMatches(text, query)}
-                />
-              </Box>
-            ) : s.role === "tool" && s.text ? (
-              <ClampedText text={s.text} query={query} />
-            ) : (
-              s.text && (
-                <Typography sx={{ typography: "s1", mt: 0.25 }}>
-                  {highlightMatches(s.text, query)}
-                </Typography>
-              )
-            )}
-            {Array.isArray(s.toolCalls) &&
-              s.toolCalls.map((c, ci) => <ToolCall key={ci} call={c} />)}
-            {s.agentTurnIdx >= 0 &&
-              errorTurns?.[s.agentTurnIdx] &&
-              onOpenLogLine && (
-                <ButtonBase
-                  onClick={() => onOpenLogLine(errorTurns[s.agentTurnIdx])}
-                  sx={{
-                    mt: 0.5,
-                    gap: 0.5,
-                    color: "status.danger.fg",
-                    typography: "s3",
-                    "&:hover": { textDecoration: "underline" },
-                  }}
-                >
-                  <Iconify icon="solar:danger-triangle-linear" width={12} />
-                  Error in log
-                </ButtonBase>
-              )}
-          </Box>
-        ))}
+        {segments.map((seg) =>
+          seg.kind === "tools" ? (
+            <Box key={`tools-${seg.indices[0]}`} sx={{ my: 0.75 }}>
+              <ToolCallGroup
+                ref={(el) => {
+                  seg.indices.forEach((index) => {
+                    rowRefs.current[index] = el;
+                  });
+                }}
+                items={seg.items}
+                query={query}
+              />
+            </Box>
+          ) : (
+            renderTurn(seg.turn, seg.position)
+          ),
+        )}
         {shown.length === 0 && (
           <Typography
             sx={{ px: 1.75, py: 2, typography: "s2", color: "text.subtitle" }}

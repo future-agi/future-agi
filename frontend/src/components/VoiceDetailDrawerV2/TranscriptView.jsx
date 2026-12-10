@@ -34,7 +34,7 @@ import {
   OTHER_PARTY_SERIES,
   WORLD_ACTOR_SERIES,
 } from "./constants";
-import FunctionCallContent from "./FunctionCallContent";
+import ToolCallGroup from "./ToolCallGroup";
 import OtherPartyName from "./OtherPartyName";
 import CallParticipants from "./CallParticipants";
 import WorldActorAction from "./WorldActorAction";
@@ -74,6 +74,9 @@ const useSpeakerColors = () => {
 // Fixed order matches the audio player's track order (top → bottom:
 // customer, assistant) so each wave's color visibly lines up with the
 // same role in this legend. Any other role still shows up but trails.
+const isFunctionCallTurn = (turn) =>
+  turn?.role === "tool" && turn.toolCalls?.length > 0;
+
 const TALK_ROLE_ORDER = ["user", "assistant", "system", "tool"];
 
 const TalkRatioBar = ({
@@ -448,9 +451,9 @@ const TurnRow = React.forwardRef(
           }}
         >
           {isFunctionCall ? (
-            <FunctionCallContent
-              calls={turn.toolCalls}
-              renderText={(text) => highlightMatches(text, query)}
+            <ToolCallGroup
+              items={turn.toolCalls.map((call, ci) => ({ id: ci, call }))}
+              query={query}
             />
           ) : turn.role === "world_actor" ? (
             <WorldActorAction
@@ -1000,33 +1003,80 @@ const TranscriptView = ({
             </Typography>
           </Box>
         ) : (
-          filteredTurns.map((turn, i) => (
-            <React.Fragment key={turn.id}>
-              {!hideSilenceMarkers &&
-                turn.silenceBefore != null &&
-                turn.silenceBefore > 0.3 && (
-                  <SilenceGap seconds={turn.silenceBefore} />
-                )}
-              <MemoTurnRow
-                ref={(el) => (rowRefs.current[i] = el)}
-                turn={turn}
-                colors={colors}
-                query={query}
-                isPlaying={i === playingIdx}
-                isFocused={i === focusIdx}
-                onSeek={handleSeek}
-                onCopy={handleCopyTurn}
-                onAnnotate={onAnnotate}
-                showTemporalMetadata={enableTemporalFeatures}
-                errorLineId={
-                  turn.agentTurnIdx >= 0
-                    ? errorTurns?.[turn.agentTurnIdx]
-                    : undefined
-                }
-                onOpenLogLine={onOpenLogLine}
-              />
-            </React.Fragment>
-          ))
+          filteredTurns.map((turn, i) => {
+            // A run of function calls reads as one group, drawn at its first turn.
+            if (
+              isFunctionCallTurn(turn) &&
+              isFunctionCallTurn(filteredTurns[i - 1])
+            )
+              return null;
+            if (isFunctionCallTurn(turn)) {
+              let last = i;
+              while (isFunctionCallTurn(filteredTurns[last + 1])) last += 1;
+              const run = filteredTurns.slice(i, last + 1);
+              return (
+                <React.Fragment key={turn.id}>
+                  {!hideSilenceMarkers &&
+                    turn.silenceBefore != null &&
+                    turn.silenceBefore > 0.3 && (
+                      <SilenceGap seconds={turn.silenceBefore} />
+                    )}
+                  <Box sx={{ px: 1, py: 0.5 }}>
+                    <ToolCallGroup
+                      ref={(el) => {
+                        for (let k = i; k <= last; k += 1)
+                          rowRefs.current[k] = el;
+                      }}
+                      items={run.flatMap((t) =>
+                        t.toolCalls.map((call, ci) => ({
+                          id: `${t.id}-${ci}`,
+                          call,
+                          time:
+                            enableTemporalFeatures && t.start != null
+                              ? formatClock(t.start)
+                              : undefined,
+                          start: enableTemporalFeatures
+                            ? t.start ?? undefined
+                            : undefined,
+                        })),
+                      )}
+                      query={query}
+                      active={playingIdx >= i && playingIdx <= last}
+                      focused={focusIdx >= i && focusIdx <= last}
+                      onSeek={(start) => handleSeek(start)}
+                    />
+                  </Box>
+                </React.Fragment>
+              );
+            }
+            return (
+              <React.Fragment key={turn.id}>
+                {!hideSilenceMarkers &&
+                  turn.silenceBefore != null &&
+                  turn.silenceBefore > 0.3 && (
+                    <SilenceGap seconds={turn.silenceBefore} />
+                  )}
+                <MemoTurnRow
+                  ref={(el) => (rowRefs.current[i] = el)}
+                  turn={turn}
+                  colors={colors}
+                  query={query}
+                  isPlaying={i === playingIdx}
+                  isFocused={i === focusIdx}
+                  onSeek={handleSeek}
+                  onCopy={handleCopyTurn}
+                  onAnnotate={onAnnotate}
+                  showTemporalMetadata={enableTemporalFeatures}
+                  errorLineId={
+                    turn.agentTurnIdx >= 0
+                      ? errorTurns?.[turn.agentTurnIdx]
+                      : undefined
+                  }
+                  onOpenLogLine={onOpenLogLine}
+                />
+              </React.Fragment>
+            );
+          })
         )}
 
         {/* Follow playback pill — floats over the list when auto-scroll is
