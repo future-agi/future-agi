@@ -13,8 +13,9 @@ from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from simulate.models import (
     CallExecution,
     CallLogEntry,
@@ -34,7 +35,7 @@ from simulate.models.harness_versioning import (
     HarnessTaskSplit,
     TaskSplit,
 )
-from simulate.services import rl_built, rl_runs
+from simulate.services import rl_built, rl_runs, rl_sessions
 from simulate.services.harness_versioning.locked_versions import (
     MIN_TEST_TASKS,
     Task,
@@ -187,8 +188,10 @@ class _FakeLogStorage:
 
 
 def test_support_not_locked_other_org_and_trainer_refused(
-    lock, user, workspace, monkeypatch
+    lock, user, workspace, monkeypatch, settings
 ):
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = False
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
     environment = lock.environment
     client = _user_client(workspace, user)
     base = f"/simulate/api/rl-ui/{environment.id}"
@@ -404,8 +407,14 @@ def test_lock_too_few_test_and_ready_test_details(
     with pytest.raises(HostedHarnessError) as ready_exc:
         locked_versions._plan_lock(environment, pair)
     assert ready_exc.value.code == "lock_too_few_ready_test"
-    assert ready_exc.value.details["min_test_tasks"] == 4
+    assert ready_exc.value.details == {
+        "train": 2,
+        "test": 1,
+        "min_test_tasks": 4,
+    }
     assert "add_scenarios" not in ready_exc.value.details
+    assert "runnable" not in ready_exc.value.details
+    assert "can't be locked" in ready_exc.value.message
 
 
 def test_scenarios_pass_rules_attempts_and_leak_prevention(
@@ -859,4 +868,687 @@ def test_labelled_run_filters_and_checkpoint_narrowing(
     assert det.json()["round"] == 2
     assert det.json()["checkpoint"] == "ckpt-2"
     assert det.json()["run_ref"] == f"tr_{tr.id}"
+
+
+def test_empty_locked_environment_all_endpoints(lock, user, workspace):
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    environment = lock.environment
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    train_keys = {
+        k
+        for k, v in locked_version_splits(lock.id).splits.items()
+        if v == TaskSplit.TRAIN
+    }
+
+    sup = client.get(f"{base}/support/")
+    assert sup.status_code == 200
+    sup_body = sup.json()
+    assert set(sup_body.keys()) == {
+        "locked",
+        "lock",
+        "outside_agent",
+        "hosted_agent",
+        "held_out",
+    }
+    assert set(sup_body["lock"].keys()) == {"label", "train_tasks", "test_tasks"}
+    assert set(sup_body["outside_agent"].keys()) == {
+        "supported",
+        "reason_code",
+        "reason",
+        "unserved_scenarios",
+    }
+    assert set(sup_body["hosted_agent"].keys()) == {
+        "supported",
+        "reason_code",
+        "reason",
+    }
+    assert set(sup_body["held_out"].keys()) == {
+        "available",
+        "reason_code",
+        "reason",
+    }
+
+    sc = client.get(f"{base}/scenarios/")
+    assert sc.status_code == 200
+    sc_body = sc.json()
+    assert set(sc_body.keys()) == {"count", "page", "page_size", "results"}
+    assert sc_body["count"] == len(train_keys)
+    assert sc_body["page"] == 1
+    assert sc_body["page_size"] == 50
+    for row in sc_body["results"]:
+        assert set(row.keys()) == {
+            "scenario",
+            "title",
+            "category",
+            "attempts",
+            "scored",
+            "passed",
+            "not_scored",
+            "pass_rate",
+            "last_20",
+            "most_common_failure",
+        }
+        assert row["attempts"] == 0
+        assert row["scored"] == 0
+        assert row["passed"] == 0
+        assert row["not_scored"] == 0
+        assert row["pass_rate"] is None
+        assert row["last_20"] == []
+        assert row["most_common_failure"] is None
+
+    pr = client.get(f"{base}/pass-rules/")
+    assert pr.status_code == 200
+    assert pr.json() == {"results": []}
+
+    att = client.get(f"{base}/attempts/")
+    assert att.status_code == 200
+    assert att.json() == {"count": 0, "page": 1, "page_size": 50, "results": []}
+
+    missing = uuid.uuid4()
+    for path, err in (
+        (f"attempts/s_{missing}/", "attempt_not_found"),
+        (f"attempts/e_{missing}/", "attempt_not_found"),
+        (f"attempts/s_{missing}/log/", "attempt_not_found"),
+        (f"attempts/e_{missing}/log/", "attempt_not_found"),
+        ("runs/bogus/logs/", "run_not_found"),
+        (f"runs/hr_{missing}/logs/", "run_not_found"),
+        (f"runs/tr_{missing}/logs/", "run_not_found"),
+    ):
+        res = client.get(f"{base}/{path}")
+        assert res.status_code == 404
+        assert res.json()["error"] == err
+
+    untagged_logs = client.get(f"{base}/runs/untagged/logs/")
+    assert untagged_logs.status_code == 200
+    assert untagged_logs.json() == {
+        "count": 0,
+        "page": 1,
+        "page_size": 50,
+        "results": [],
+    }
+
+
+def _other_org_client(name: str = "Other Org") -> APIClient:
+    from accounts.models.organization import Organization
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    other_org = Organization.objects.create(name=name)
+    other_user = User.objects.create_user(
+        email=f"other-{uuid.uuid4().hex[:8]}@example.com",
+        password="pw",
+        organization=other_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        organization=other_org,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    other_ws = Workspace.objects.create(
+        organization=other_org,
+        name=f"{name} WS",
+        is_default=True,
+        is_active=True,
+        created_by=other_user,
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        workspace=other_ws,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": membership,
+        },
+    )
+    other_client = APIClient()
+    other_client.force_authenticate(user=other_user)
+    return other_client
+
+
+def test_other_workspace_and_other_org_404_all_endpoints(lock, user, workspace):
+    from tfc.constants.levels import Level
+
+    environment = lock.environment
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    missing = uuid.uuid4()
+    all_paths = (
+        "support/",
+        "scenarios/",
+        "pass-rules/",
+        "attempts/",
+        f"attempts/s_{missing}/",
+        f"attempts/s_{missing}/log/",
+        "runs/untagged/logs/",
+    )
+
+    # Another workspace in the same organization cannot access this environment.
+    ws2 = Workspace.objects.create(
+        organization=workspace.organization,
+        name="Other Workspace Same Org",
+        is_active=True,
+        created_by=user,
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=ws2,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": OrganizationMembership.no_workspace_objects.get(
+                user=user, organization=workspace.organization
+            ),
+        },
+    )
+    ws2_client = APIClient()
+    ws2_client.force_authenticate(user=user)
+    ws2_client.credentials(HTTP_X_WORKSPACE_ID=str(ws2.id))
+    for path in all_paths:
+        res = ws2_client.get(f"{base}/{path}")
+        assert res.status_code == 404
+        assert res.json()["error"] == "environment_not_found"
+
+    # Another organization cannot access this environment.
+    other_client = _other_org_client("Other Org 2")
+    for path in all_paths:
+        res = other_client.get(f"{base}/{path}")
+        assert res.status_code == 404
+        assert res.json()["error"] == "environment_not_found"
+
+
+def test_log_not_kept_attempt_filters_pagination_and_train_eval_exclusion(
+    lock, user, workspace
+):
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    environment = lock.environment
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    train_keys = [
+        k
+        for k, v in locked_version_splits(lock.id).splits.items()
+        if v == TaskSplit.TRAIN
+    ]
+    sc_a, sc_b = train_keys[0], train_keys[1]
+    now = timezone.now()
+
+    # Outside session without log_key (passed).
+    s_pass = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(minutes=10),
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(minutes=9),
+        reward=1.0,
+        grading={"graded": True, "observations": {"sub_goals": {"r1": True}}},
+    )
+    # Outside session without log_key (failed).
+    s_fail = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(minutes=5),
+        expires_at=now + timedelta(hours=1),
+        task=sc_b,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(minutes=4),
+        reward=0.0,
+        grading={"graded": True, "observations": {"sub_goals": {"r1": False}}},
+    )
+    # Hosted execution without CallLogEntry.
+    _, execs = _create_hosted_run(lock, scenario_keys=[sc_a])
+    ex = execs[0]
+    _attach_receipt(ex, passed=True, sub_goals=[{"name": "r1", "held": True}])
+
+    # Evaluation session even with split=TRAIN must NEVER leak.
+    evaluation = RlEvaluation.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        test_tasks=1,
+        trials=1,
+    )
+    eval_train_leak = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        test_evaluation=evaluation,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+        finished_at=now,
+        reward=0.0,
+        grading={
+            "graded": True,
+            "observations": {
+                "sub_goals": {"secret_eval_rule": False},
+                "sub_goal_reasons": {"secret_eval_rule": "EVAL LEAK"},
+            },
+        },
+        log_key="rl-logs/eval-leak.jsonl",
+    )
+
+    # No log kept -> 404 log_not_kept for both outside and hosted attempts.
+    for ref in (f"s_{s_pass.id}", f"e_{ex.call_execution_id}"):
+        det = client.get(f"{base}/attempts/{ref}/")
+        assert det.status_code == 200
+        det_body = det.json()
+        assert set(det_body.keys()) == {
+            "attempt_ref",
+            "kind",
+            "scenario",
+            "title",
+            "result",
+            "reward",
+            "reward_version",
+            "credits",
+            "round",
+            "checkpoint",
+            "run_ref",
+            "rules",
+            "replay",
+            "not_scored_reason",
+            "has_log",
+        }
+        assert det_body["has_log"] is False
+
+        log_res = client.get(f"{base}/attempts/{ref}/log/")
+        assert log_res.status_code == 404
+        assert log_res.json()["error"] == "log_not_kept"
+
+    # Evaluation session with split=TRAIN is excluded everywhere.
+    assert client.get(f"{base}/attempts/s_{eval_train_leak.id}/").status_code == 404
+    assert client.get(f"{base}/attempts/s_{eval_train_leak.id}/log/").status_code == 404
+    pr = client.get(f"{base}/pass-rules/").json()["results"]
+    assert "secret_eval_rule" not in {r["rule"] for r in pr}
+
+    # attempts/ response shape + scenario/result/pagination filters.
+    all_att = client.get(f"{base}/attempts/")
+    assert all_att.status_code == 200
+    all_body = all_att.json()
+    assert all_body["count"] == 3
+    for row in all_body["results"]:
+        assert set(row.keys()) == {
+            "attempt_ref",
+            "kind",
+            "number",
+            "round",
+            "checkpoint",
+            "scenario",
+            "title",
+            "result",
+            "reward",
+            "status",
+            "not_scored_reason",
+            "steps",
+            "credits",
+            "opened_at",
+            "finished_at",
+        }
+        assert row["attempt_ref"] != f"s_{eval_train_leak.id}"
+
+    by_sc = client.get(f"{base}/attempts/?scenario={sc_b}")
+    assert [r["attempt_ref"] for r in by_sc.json()["results"]] == [f"s_{s_fail.id}"]
+
+    by_res = client.get(f"{base}/attempts/?result=failed")
+    assert [r["attempt_ref"] for r in by_res.json()["results"]] == [f"s_{s_fail.id}"]
+
+    paged = client.get(f"{base}/attempts/?page=2&page_size=2")
+    assert paged.status_code == 200
+    assert paged.json()["count"] == 3
+    assert paged.json()["page"] == 2
+    assert paged.json()["page_size"] == 2
+    assert len(paged.json()["results"]) == 1
+
+
+def test_labelled_run_logs_and_scenarios_checkpoint_filters(
+    lock, user, workspace, monkeypatch
+):
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    environment = lock.environment
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/{environment.id}"
+    train_keys = [
+        k
+        for k, v in locked_version_splits(lock.id).splits.items()
+        if v == TaskSplit.TRAIN
+    ]
+    sc_a, sc_b = train_keys[0], train_keys[1]
+    now = timezone.now()
+
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        environment=environment,
+        target_key=f"env:{environment.id}",
+        name="run-logs-test",
+        trains=RlTrainingRun.Trains.MODEL,
+    )
+    s_tr = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        training_run=tr,
+        round=1,
+        checkpoint="ckpt-2",
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+        finished_at=now,
+        reward=1.0,
+        grading={"graded": True, "observations": {"sub_goals": {"r1": True}}},
+        log_key=f"rl-logs/{workspace.organization_id}/tr_log.jsonl",
+    )
+    RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        locked_version=lock,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task=sc_b,
+        split=TaskSplit.TRAIN,
+        finished_at=now,
+        reward=0.0,
+        grading={"graded": True, "observations": {"sub_goals": {"r1": False}}},
+        log_key=f"rl-logs/{workspace.organization_id}/untagged_log.jsonl",
+    )
+
+    log_payload = (
+        json.dumps({"at": "2026-12-10T00:00:00Z", "level": "error", "text": "err1"})
+        + "\n"
+        + json.dumps({"at": "2026-12-10T00:00:01Z", "level": "info", "text": "ok"})
+        + "\n"
+    ).encode()
+    monkeypatch.setattr(
+        "tfc.utils.storage_client.get_storage_client",
+        lambda: _FakeLogStorage(log_payload),
+    )
+
+    # scenarios/ filtered by ?run=tr_ and ?checkpoint=
+    sc_tr = client.get(f"{base}/scenarios/?run=tr_{tr.id}&checkpoint=ckpt-2")
+    assert sc_tr.status_code == 200
+    by_key = {r["scenario"]: r for r in sc_tr.json()["results"]}
+    assert by_key[sc_a]["attempts"] == 1
+    assert by_key[sc_a]["passed"] == 1
+    assert by_key[sc_b]["attempts"] == 0
+
+    # runs/tr_<id>/logs/ includes only s_tr and counts errors.
+    tr_logs = client.get(f"{base}/runs/tr_{tr.id}/logs/")
+    assert tr_logs.status_code == 200
+    assert tr_logs.json()["count"] == 1
+    row = tr_logs.json()["results"][0]
+    assert set(row.keys()) == {
+        "attempt_ref",
+        "scenario",
+        "result",
+        "errors",
+        "finished_at",
+    }
+    assert row["attempt_ref"] == f"s_{s_tr.id}"
+    assert row["errors"] == 1
+
+
+def test_ready_suite_all_endpoints_isolation_and_leak_prevention(
+    user, workspace, monkeypatch
+):
+    from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
+    from simulate.services import harness_releases
+
+    archives = {
+        "ready/env": b"env archive",
+        "ready/suite": b"suite archive",
+    }
+    monkeypatch.setattr(harness_releases, "_download", archives.__getitem__)
+
+    env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=None,
+        digest="sha256:" + "a" * 64,
+        name="ready-ui-env",
+        object_key="ready/env",
+        manifest={},
+    )
+    suite_rel = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=None,
+        digest="sha256:" + "b" * 64,
+        name="ready-ui-suite",
+        environment=env_rel,
+        object_key="ready/suite",
+        manifest={
+            "scenarios": [
+                {
+                    "key": f"rt-{i:02d}",
+                    "name": f"Ready Title {i:02d}",
+                    "use_case": "support",
+                    "origin": "authored",
+                    "path": f"scenarios/rt-{i:02d}",
+                }
+                for i in range(20)
+            ]
+        },
+    )
+    HarnessEnvironmentRelease.no_workspace_objects.filter(id=env_rel.id).update(
+        organization=None
+    )
+    HarnessSuiteRelease.no_workspace_objects.filter(id=suite_rel.id).update(
+        organization=None
+    )
+    suite_rel.refresh_from_db()
+
+    roster = rl_sessions.release_roster(suite_rel)
+    train_keys = [k for k, v in roster.items() if v == TaskSplit.TRAIN]
+    test_keys = [k for k, v in roster.items() if v == TaskSplit.TEST]
+    assert len(train_keys) >= 2 and len(test_keys) >= 1
+    sc_a, sc_b = train_keys[0], train_keys[1]
+    sc_test = test_keys[0]
+
+    client = _user_client(workspace, user)
+    base = f"/simulate/api/rl-ui/ready/{suite_rel.id}"
+
+    # 1. Empty ready suite across all endpoints.
+    sup = client.get(f"{base}/support/")
+    assert sup.status_code == 200
+    sup_body = sup.json()
+    assert sup_body["locked"] is True
+    assert sup_body["outside_agent"]["supported"] is True
+    assert sup_body["hosted_agent"]["supported"] is False
+    assert sup_body["hosted_agent"]["reason_code"] == "policy_agent_not_source"
+    assert sup_body["held_out"]["available"] is True
+
+    empty_sc = client.get(f"{base}/scenarios/")
+    assert empty_sc.status_code == 200
+    assert empty_sc.json()["count"] == len(train_keys)
+    assert client.get(f"{base}/pass-rules/").json() == {"results": []}
+    assert client.get(f"{base}/attempts/").json()["count"] == 0
+    assert client.get(f"{base}/runs/untagged/logs/").json()["count"] == 0
+
+    # 2. Populate untagged, labelled (with previous run), no-log, and leak sessions.
+    now = timezone.now()
+    prev_tr = RlTrainingRun.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        suite_release=suite_rel,
+        target_key=f"ready:{suite_rel.id}",
+        name="ready-prev",
+        trains=RlTrainingRun.Trains.MODEL,
+    )
+    RlTrainingRun.no_workspace_objects.filter(id=prev_tr.id).update(
+        created_at=now - timedelta(hours=2)
+    )
+    tr = RlTrainingRun.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        suite_release=suite_rel,
+        target_key=f"ready:{suite_rel.id}",
+        name="ready-curr",
+        trains=RlTrainingRun.Trains.MODEL,
+    )
+
+    RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        suite_release=suite_rel,
+        training_run=prev_tr,
+        round=1,
+        checkpoint="ckpt-0",
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(hours=2),
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(hours=2),
+        reward=0.0,
+        grading={"graded": True, "observations": {"sub_goals": {"r_ready": False}}},
+    )
+    s_tr = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        suite_release=suite_rel,
+        training_run=tr,
+        round=2,
+        checkpoint="ckpt-1",
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(minutes=10),
+        expires_at=now + timedelta(hours=1),
+        task=sc_a,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(minutes=9),
+        reward=1.0,
+        grading={"graded": True, "observations": {"sub_goals": {"r_ready": True}}},
+        first_message="Hi",
+        speech_tool="say",
+        moves=[{"tool": "say", "arguments": {"message": "Hello"}, "ok": True, "output": ""}],
+        log_key=f"rl-logs/{workspace.organization_id}/ready_tr.jsonl",
+    )
+    s_untagged_nolog = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        suite_release=suite_rel,
+        sandbox_token="tok",
+        last_seen_at=now - timedelta(minutes=5),
+        expires_at=now + timedelta(hours=1),
+        task=sc_b,
+        split=TaskSplit.TRAIN,
+        finished_at=now - timedelta(minutes=4),
+        reward=0.0,
+        grading={
+            "graded": True,
+            "observations": {
+                "sub_goals": {"r_ready": False},
+                "sub_goal_reasons": {"r_ready": "Ready fail"},
+            },
+        },
+    )
+    evaluation = RlEvaluation.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        suite_release=suite_rel,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        test_tasks=1,
+        trials=1,
+    )
+    s_leak = RlSession.no_workspace_objects.create(
+        organization=workspace.organization,
+        workspace=workspace,
+        suite_release=suite_rel,
+        test_evaluation=evaluation,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task=sc_test,
+        split=TaskSplit.TEST,
+        finished_at=now,
+        reward=0.0,
+        grading={
+            "graded": True,
+            "observations": {"sub_goals": {"secret_ready_rule": False}},
+        },
+        log_key="rl-logs/ready_leak.jsonl",
+    )
+
+    log_payload = (
+        json.dumps({"at": "2026-12-10T00:00:00Z", "level": "error", "text": "boom"})
+        + "\n"
+    ).encode()
+    monkeypatch.setattr(
+        "tfc.utils.storage_client.get_storage_client",
+        lambda: _FakeLogStorage(log_payload),
+    )
+
+    # scenarios/ shows manifest title & category and excludes test split.
+    sc_res = client.get(f"{base}/scenarios/")
+    assert sc_res.status_code == 200
+    sc_rows = {r["scenario"]: r for r in sc_res.json()["results"]}
+    assert sc_test not in sc_rows
+    assert sc_rows[sc_a]["category"] == "support"
+    assert sc_rows[sc_a]["attempts"] == 2
+
+    # pass-rules/ with ?run=tr_ computes change_vs_previous and excludes leak.
+    pr_res = client.get(f"{base}/pass-rules/?run=tr_{tr.id}")
+    assert pr_res.status_code == 200
+    assert pr_res.json()["results"][0]["rule"] == "r_ready"
+    assert pr_res.json()["results"][0]["pass_rate"] == 1.0
+    assert pr_res.json()["results"][0]["change_vs_previous"] == 1.0
+
+    # attempts/ with ?run=tr_&checkpoint= and ?run=untagged.
+    tr_att = client.get(f"{base}/attempts/?run=tr_{tr.id}&checkpoint=ckpt-1")
+    assert [r["attempt_ref"] for r in tr_att.json()["results"]] == [f"s_{s_tr.id}"]
+    untagged_att = client.get(f"{base}/attempts/?run=untagged")
+    assert [r["attempt_ref"] for r in untagged_att.json()["results"]] == [
+        f"s_{s_untagged_nolog.id}"
+    ]
+
+    # attempts/<ref>/ and attempts/<ref>/log/ including log_not_kept & leak 404.
+    det = client.get(f"{base}/attempts/s_{s_tr.id}/")
+    assert det.status_code == 200
+    assert det.json()["has_log"] is True
+    assert det.json()["run_ref"] == f"tr_{tr.id}"
+    assert client.get(f"{base}/attempts/s_{s_tr.id}/log/").status_code == 200
+
+    nolog_res = client.get(f"{base}/attempts/s_{s_untagged_nolog.id}/log/")
+    assert nolog_res.status_code == 404
+    assert nolog_res.json()["error"] == "log_not_kept"
+
+    assert client.get(f"{base}/attempts/s_{s_leak.id}/").status_code == 404
+    assert client.get(f"{base}/attempts/s_{s_leak.id}/log/").status_code == 404
+
+    # runs/tr_<id>/logs/ and hr_<uuid> 404 on ready suite.
+    tr_logs = client.get(f"{base}/runs/tr_{tr.id}/logs/")
+    assert tr_logs.status_code == 200
+    assert [r["attempt_ref"] for r in tr_logs.json()["results"]] == [f"s_{s_tr.id}"]
+    assert client.get(f"{base}/runs/hr_{uuid.uuid4()}/logs/").status_code == 404
+
+    # 3. Cross-organization isolation on the same ready suite.
+    other_client = _other_org_client("Ready Other Org")
+    assert other_client.get(f"{base}/attempts/").json()["count"] == 0
+    assert other_client.get(f"{base}/pass-rules/").json() == {"results": []}
+    assert other_client.get(f"{base}/runs/untagged/logs/").json()["count"] == 0
+    assert other_client.get(f"{base}/attempts/s_{s_tr.id}/").status_code == 404
+    assert other_client.get(f"{base}/attempts/s_{s_tr.id}/log/").status_code == 404
+    assert other_client.get(f"{base}/runs/tr_{tr.id}/logs/").status_code == 404
 
