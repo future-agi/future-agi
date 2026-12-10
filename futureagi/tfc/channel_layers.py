@@ -149,7 +149,13 @@ def channel_layer_settings(
     redis_configured = bool(
         (env.get("CHANNEL_REDIS_URL") or env.get("REDIS_URL") or "").strip()
     )
-    backend = (env.get("CHANNEL_LAYER_BACKEND") or "").strip().lower() or "auto"
+    raw_backend = env.get("CHANNEL_LAYER_BACKEND")
+    if raw_backend is None and env.get("DJANGO_SETTINGS_MODULE", "").strip().endswith(
+        ".test"
+    ):
+        backend = "memory"
+    else:
+        backend = (raw_backend or "").strip().lower() or "auto"
     if backend == "inmemory":
         backend = "memory"
     if backend == "auto":

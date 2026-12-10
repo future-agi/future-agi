@@ -126,6 +126,23 @@ def rabbitmq_installed(monkeypatch):
             False,
             "memory",
         ),
+        (
+            {
+                "DJANGO_SETTINGS_MODULE": "tfc.settings.test",
+                "REDIS_URL": "redis://cache:6379/0",
+            },
+            False,
+            "memory",
+        ),
+        (
+            {
+                "DJANGO_SETTINGS_MODULE": "tfc.settings.test",
+                "CHANNEL_LAYER_BACKEND": "redis",
+                "REDIS_URL": "redis://cache:6379/0",
+            },
+            False,
+            "redis",
+        ),
     ],
 )
 def test_auto_picks_the_layer(env, cloud, expected, rabbitmq_installed):

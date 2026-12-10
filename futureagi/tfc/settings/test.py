@@ -22,7 +22,6 @@ os.environ.setdefault("EE_LICENSE_KEY", "test-license-key")
 # "Redis is not available" mid-test.
 os.environ.setdefault("REDIS_URL", "redis://localhost:16379/0")
 os.environ.setdefault("REDIS_LOCK_URL", "redis://localhost:16379/2")
-os.environ.setdefault("CHANNEL_LAYER_BACKEND", "memory")
 
 # Under pytest-xdist only: each worker gets its own ClickHouse database and
 # Redis db. Must run before the settings below read the environment.
