@@ -15,7 +15,7 @@ import logging
 import uuid
 from collections import Counter
 from collections.abc import Callable, Collection
-from typing import Any, TypedDict, cast
+from typing import Any, cast
 
 from django.core.cache import cache
 from django.db.models import Count, F, Func, JSONField, QuerySet
@@ -88,7 +88,10 @@ CALL_VALUE_FIELDS = (
 ROWS_SHAPE = "calls:v8"
 GRADING_RULES_VERSION = "v4"
 RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
-GRADED_PASS_SHAPE = f"graded-pass:{GRADING_RULES_VERSION}"
+RUN_VERDICTS_SHAPE = f"run-verdicts:v1:{GRADING_RULES_VERSION}"
+TRIALS_SHAPE = f"trials:v1:{GRADING_RULES_VERSION}"
+# scenarios v4: a trial that never finished in an ended run is not scored.
+SCENARIOS_SHAPE = f"scenarios:v4:{GRADING_RULES_VERSION}"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -502,42 +505,6 @@ def run_outcome_summaries(
     return {
         execution.id: summaries.get(execution.id, empty) for execution in executions
     }
-
-
-class GradedPass(TypedDict):
-    """A run's pass rate as its run page and compare read it, for the lists that show the run."""
-
-    # Calls that passed.
-    graded_passed: int
-    # Calls that passed or failed: the rate's base. An errored call counts as failed unless it is an environment
-    # error on its linked hosted run; inconclusive and unscored calls are counted apart.
-    graded_measured: int
-    # Percent, two places; None when no call passed or failed.
-    graded_pass_rate: float | None
-
-
-def graded_passes(executions: list[TestExecution]) -> dict[Any, GradedPass]:
-    """Each run's pass rate as the run page and compare show it, read in one fixed-size scan.
-
-    The runs list, the agent's runs and an environment's last run read this, so a run shows one pass rate on every
-    page. The trial pass (``trial_pass_rate``) stays in those payloads as the run's reliability read.
-    """
-    from simulate.services.run_results_v3_scan import scan_run_verdicts
-
-    if not executions:
-        return {}
-    return cached_run_values(
-        executions,
-        lambda missed: {
-            run_id: {
-                "graded_passed": one["graded_passed"],
-                "graded_measured": one["graded_measured"],
-                "graded_pass_rate": one["graded_pass_rate"],
-            }
-            for run_id, one in scan_run_verdicts(missed).items()
-        },
-        shape=GRADED_PASS_SHAPE,
-    )
 
 
 def _in_group(group_by: str, value: Any, key: str) -> bool:
