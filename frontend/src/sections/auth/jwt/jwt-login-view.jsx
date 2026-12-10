@@ -1,31 +1,23 @@
 import React, { useCallback, useEffect } from "react";
+import {
+  passkeyCredentialBody,
+  passkeyOptionsBody,
+} from "src/auth/passkey-requests";
 import * as Yup from "yup";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 
-import Link from "@mui/material/Link";
-import Alert from "@mui/material/Alert";
-import Stack from "@mui/material/Stack";
-import IconButton from "@mui/material/IconButton";
-import Typography from "@mui/material/Typography";
-import LoadingButton from "@mui/lab/LoadingButton";
-import InputAdornment from "@mui/material/InputAdornment";
-import Divider from "@mui/material/Divider";
-
 import { paths } from "src/routes/paths";
-import { RouterLink } from "src/routes/components";
 import { useRouter } from "src/routes/hooks";
 
-import { useBoolean } from "src/hooks/use-boolean";
 import { useAuthContext } from "src/auth/hooks";
 import { setSession, setRefreshToken } from "src/auth/context/jwt/utils";
 
-import Iconify from "src/components/iconify";
-import FormProvider, { RHFTextField } from "src/components/hook-form";
+import FormProvider from "src/components/hook-form";
 import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
+import { useRef } from "react";
 import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
-import { Box, Button, CircularProgress } from "@mui/material";
 import axiosInstance, { endpoints } from "src/utils/axios";
 import { LOGIN_ERROR_CODES } from "src/utils/constants";
 import { useSnackbar } from "src/components/snackbar";
@@ -33,14 +25,28 @@ import { useMutation } from "@tanstack/react-query";
 import { useParams } from "src/routes/hooks";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
 import logger from "src/utils/logger";
-import { FormCheckboxField } from "src/components/FormCheckboxField";
-import SvgColor from "src/components/svg-color";
 import RegionSelect from "src/components/RegionSelect";
 import {
   browserSupportsWebAuthn,
   startAuthentication,
 } from "@simplewebauthn/browser";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  clearPendingAuthMethod,
+  getLastAuthMethod,
+  markAuthMethodPending,
+} from "src/auth/last-auth-method";
+import {
+  Alert,
+  Button,
+  Ic,
+  LinkBtn,
+  Or,
+  Provider,
+  RHFCheck,
+  RHFField,
+  Wait,
+} from "src/sections/auth/signal/parts";
 import { consumePasswordSuccessNotice } from "./password-success-notice";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
@@ -51,16 +57,24 @@ import {
 } from "src/hooks/useDeploymentMode";
 import {
   CONTACT_US_URL,
+  MARKETPLACE_LINK_NOTICE,
   OAUTH_DENIAL,
   RETRYABLE_DENIALS,
   decodeReason,
   getOAuthDenial,
   lastSocialProvider,
+  marketplaceSignInLink,
+  marketplaceSignupStarted,
   rememberSocialProvider,
 } from "./social-signup";
 import RecaptchaAlert from "./recaptcha-alert";
 
 // ----------------------------------------------------------------------
+
+// Set below and matched when rendering, so both use the same text.
+const NO_ACCOUNT =
+  "No account found with this email. Please sign up to create one";
+const INVALID = "Enter a valid Email and password combination";
 
 export default function JwtLoginView() {
   const { login } = useAuthContext();
@@ -76,9 +90,13 @@ export default function JwtLoginView() {
       localStorage.setItem("redirectUrl", returnTo);
     }
   };
-  const password = useBoolean();
   const navigate = useNavigate();
   const { search } = useLocation();
+  // Messages the card shows above the form: a password set on the reset or
+  // invitation page, or a cancelled passkey prompt.
+  const [notice, setNotice] = useState(null);
+  const passkeyAttempt = useRef(0);
+  const lastUsed = getLastAuthMethod();
   const { enqueueSnackbar } = useSnackbar();
   const { uuid, token } = useParams();
 
@@ -120,6 +138,8 @@ export default function JwtLoginView() {
   const { mutate: acceptInvitation } = useMutation({
     mutationFn: () =>
       axiosInstance.get(endpoints.invite.accept_invitation(uuid, token)),
+    // onError shows the message on the card; skip the global error toast.
+    meta: { errorHandled: true },
     onSuccess: (response) => {
       // Replace the accept step, so Back never returns to a used link.
       navigate(`/auth/jwt/invitation/set-password/${uuid}/${token}`, {
@@ -127,6 +147,7 @@ export default function JwtLoginView() {
         state: {
           email: response.data?.email,
           orgName: response.data?.org_name,
+          invitedBy: response.data?.invited_by,
         },
       });
     },
@@ -140,13 +161,16 @@ export default function JwtLoginView() {
         });
         return;
       }
-      enqueueSnackbar(
-        error?.error ||
+      // Shown on the log-in card the user lands on, like the other
+      // messages on this page.
+      setNotice({
+        kind: "warn",
+        text:
+          error?.error ||
           error?.message ||
           error?.detail ||
           "Failed to accept invitation",
-        { variant: "error" },
-      );
+      });
     },
   });
 
@@ -188,6 +212,10 @@ export default function JwtLoginView() {
     const isDenied = params.get("denied");
     const oauthDenial = getOAuthDenial(params);
 
+    if (oauthDenial || isDenied === "true") {
+      // Back from a denied Google, GitHub or SSO sign-in.
+      clearPendingAuthMethod();
+    }
     if (oauthDenial) {
       setDenial(oauthDenial);
       setErrorMsg(oauthDenial.message);
@@ -206,7 +234,9 @@ export default function JwtLoginView() {
     if (token) {
       acceptInvitation();
     } else {
-      consumePasswordSuccessNotice(enqueueSnackbar);
+      // The reset and invitation pages hand over with a full page load; the
+      // card shows their notice once.
+      consumePasswordSuccessNotice((text) => setNotice({ kind: "ok", text }));
     }
   }, []);
 
@@ -237,8 +267,11 @@ export default function JwtLoginView() {
 
   const onSubmit = handleSubmit(async (data) => {
     persistReturnTo();
+    markAuthMethodPending("email");
+    setNotice(null);
+    setErrorMsg("");
     setRecaptchaFailed(false);
-    // isSubmitting keeps Continue spinning while the token is fetched; the
+    // isSubmitting keeps Log in spinning while the token is fetched; the
     // service bounds that wait, and never returns an empty token when a site
     // key is configured.
     let token;
@@ -291,6 +324,7 @@ export default function JwtLoginView() {
         }
       }
     } catch (error) {
+      clearPendingAuthMethod();
       const errorCode = error?.result?.error_code || error?.error_code;
       if (errorCode) {
         switch (errorCode) {
@@ -320,7 +354,7 @@ export default function JwtLoginView() {
             break;
 
           case LOGIN_ERROR_CODES.INVALID_CREDENTIALS:
-            setErrorMsg("Enter a valid Email and password combination");
+            setErrorMsg(INVALID);
             break;
 
           case LOGIN_ERROR_CODES.ACCOUNT_DEACTIVATED:
@@ -354,16 +388,14 @@ export default function JwtLoginView() {
         if (message.includes("IP address temporarily blocked")) {
           enqueueSnackbar(message, { variant: "error" });
         } else if (error?.detail === "User not found") {
-          setErrorMsg(
-            "No account found with this email. Please sign up to create one",
-          );
+          setErrorMsg(NO_ACCOUNT);
         } else if (error?.result?.error === "Account deactivated") {
           setErrorMsg(
             error?.result?.message ||
               "Your account has been deactivated. Please contact your organization admin.",
           );
         } else if (error?.result?.error === "Invalid credentials") {
-          setErrorMsg("Enter a valid Email and password combination");
+          setErrorMsg(INVALID);
         } else {
           setErrorMsg(
             typeof error === "string"
@@ -388,14 +420,24 @@ export default function JwtLoginView() {
   const [passkeyLoading, setPasskeyLoading] = useState(false);
 
   const handlePasskeyLogin = async () => {
+    const attempt = ++passkeyAttempt.current;
     try {
       persistReturnTo();
+      setNotice(null);
+      setErrorMsg("");
+      markAuthMethodPending("passkey");
       setPasskeyLoading(true);
       // Get authentication options from server
       const optionsRes = await axiosInstance.post(
         endpoints.passkey.authenticateOptions,
+        passkeyOptionsBody(),
       );
       const options = optionsRes.data;
+      // A newer attempt started while the options were loading.
+      if (attempt !== passkeyAttempt.current) {
+        clearPendingAuthMethod();
+        return;
+      }
 
       // Trigger browser WebAuthn ceremony
       const assertionResponse = await startAuthentication({
@@ -405,10 +447,9 @@ export default function JwtLoginView() {
       // Verify with server
       const verifyRes = await axiosInstance.post(
         endpoints.passkey.authenticateVerify,
-        {
-          credential: JSON.stringify(assertionResponse),
+        passkeyCredentialBody(assertionResponse, {
           session_id: options.session_id,
-        },
+        }),
       );
 
       if (verifyRes.status === 200) {
@@ -416,10 +457,9 @@ export default function JwtLoginView() {
         returnAfterSignIn();
       }
     } catch (error) {
+      clearPendingAuthMethod();
       if (error?.name === "NotAllowedError") {
-        enqueueSnackbar("Passkey sign-in was cancelled.", {
-          variant: "info",
-        });
+        setNotice({ kind: "warn", text: "Passkey sign-in was cancelled." });
       } else {
         enqueueSnackbar(
           error?.detail || error?.error || "Passkey sign-in failed.",
@@ -435,12 +475,14 @@ export default function JwtLoginView() {
         logger.error("Passkey login failed", error);
       }
     } finally {
-      setPasskeyLoading(false);
+      // A newer attempt owns the loading state.
+      if (attempt === passkeyAttempt.current) setPasskeyLoading(false);
     }
   };
 
   const handleSsoLogin = () => {
     persistReturnTo();
+    markAuthMethodPending("sso");
     // Navigate to SSO login page
     navigate(paths.auth.jwt.sso);
   };
@@ -449,6 +491,7 @@ export default function JwtLoginView() {
     if (socialLoading) return;
     setSocialLoading(provider);
     persistReturnTo();
+    markAuthMethodPending(provider);
     trackEvent(Events.ssoLoginClicked, {
       [PropertyName.mode]: provider,
     });
@@ -472,6 +515,7 @@ export default function JwtLoginView() {
         rememberSocialProvider(provider);
         window.location.href = response.data.result.url;
       } else {
+        clearPendingAuthMethod();
         setSocialLoading("");
         logger.error("Missing URL in response:", response.data);
         enqueueSnackbar("Invalid response from authentication service", {
@@ -479,6 +523,7 @@ export default function JwtLoginView() {
         });
       }
     } catch (error) {
+      clearPendingAuthMethod();
       setSocialLoading("");
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
@@ -513,471 +558,243 @@ export default function JwtLoginView() {
   const shownDenial =
     denial && errorMsg === denial.message ? denial.kind : null;
 
-  const renderHead = (
-    <Stack sx={{ mb: 4 }}>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.primary",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Welcome to FutureAGI
-      </Typography>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.secondary",
-          maxWidth: "440px",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Your AI Agent Engineering and Optimization Platform
-      </Typography>
-    </Stack>
+  // A Google Marketplace sign-up whose onboarding this page cannot keep: the
+  // callback says the onboarding can no longer finish, or this tab started a
+  // Marketplace sign-up and the callback could not tell which sign-in it
+  // ended, or the buyer followed the sign-up page's sign-in link, which
+  // carries only a marker and never the onboarding token. For as long as the
+  // page holds any of these, it sends the buyer back to their Marketplace
+  // link, under whatever message the banner shows, and offers no Google or
+  // GitHub sign-in and no sign-up: they would make a separate account outside
+  // the Marketplace subscription. Email, passkey and SSO sign-in only reach
+  // accounts that exist.
+  const marketplaceRefusal =
+    marketplaceSignInLink(searchParams) ||
+    denial?.kind === OAUTH_DENIAL.marketplaceExpired ||
+    (!!denial && marketplaceSignupStarted());
+  const showSocialSignIn = showSocial && !marketplaceRefusal;
+  // The refusal whose own next step the banner offers.
+  const nextStep = marketplaceRefusal ? null : shownDenial;
+
+  const noAccount = errorMsg === NO_ACCOUNT;
+  const showPasskey = showSocial && browserSupportsWebAuthn();
+  // Google and GitHub go when a Marketplace refusal is held; the rest fill
+  // the row.
+  const providerCount = (showSocialSignIn ? 2 : 0) + 1 + (showPasskey ? 1 : 0);
+  const providerGrid =
+    providerCount === 3
+      ? "sg-grid3"
+      : providerCount > 1
+        ? "sg-grid2"
+        : undefined;
+
+  const renderProviders = showSocial && (
+    <>
+      <div className={providerGrid}>
+        {showSocialSignIn && (
+          <Provider
+            icon={Ic.google(16)}
+            label="Google"
+            ariaLabel="Continue with Google"
+            last={lastUsed === "google"}
+            busy={socialLoading === "google"}
+            disabled={!!socialLoading || passkeyLoading}
+            onClick={() => handleServiceProvider("google")}
+          />
+        )}
+        {showSocialSignIn && (
+          <Provider
+            icon={Ic.github(16)}
+            label="GitHub"
+            ariaLabel="Continue with GitHub"
+            last={lastUsed === "github"}
+            busy={socialLoading === "github"}
+            disabled={!!socialLoading || passkeyLoading}
+            onClick={() => handleServiceProvider("github")}
+          />
+        )}
+        <Provider
+          icon={Ic.sso(16)}
+          label="SSO"
+          ariaLabel="Continue with SSO/SAML"
+          last={lastUsed === "sso"}
+          disabled={!!socialLoading || passkeyLoading}
+          onClick={handleSsoLogin}
+        />
+        {showPasskey && (
+          <Provider
+            icon={Ic.key(16)}
+            label="Passkey"
+            ariaLabel="Sign in with Passkey"
+            last={lastUsed === "passkey"}
+            busy={passkeyLoading}
+            disabled={!!socialLoading}
+            onClick={handlePasskeyLogin}
+          />
+        )}
+      </div>
+      <Or />
+    </>
   );
 
   const renderForm = (
-    <Stack spacing={2} sx={{ maxWidth: "440px" }}>
+    <>
+      <div>
+        <h1 className="sg-title">Log in to Future AGI</h1>
+        <div className="sg-sub">Welcome back. Log in to continue.</div>
+      </div>
       <RegionSelect />
-      <RHFTextField
-        name="email"
-        label="Email address"
-        placeholder="Enter email ID"
-        autoComplete="email"
-        sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-        size="medium"
-      />
-
-      <RHFTextField
-        name="password"
-        label="Password"
-        placeholder="Enter password"
-        type={password.value ? "text" : "password"}
-        autoComplete="current-password"
-        sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-        InputProps={{
-          endAdornment: (
-            <InputAdornment position="end">
-              <IconButton onClick={password.onToggle} edge="end">
-                <Iconify
-                  icon={
-                    password.value ? "solar:eye-bold" : "solar:eye-closed-bold"
-                  }
-                />
-              </IconButton>
-            </InputAdornment>
-          ),
-        }}
-        size="medium"
-      />
-      {!!errorMsg && (
-        <Alert
-          icon={
-            <Iconify
-              icon="solar:danger-triangle-linear"
-              color="status.danger.fg"
-            />
-          }
-          severity="error"
-          action={
-            RETRYABLE_DENIALS.has(shownDenial) && retryProvider ? (
-              <Button
-                color="inherit"
-                size="small"
-                disabled={!!socialLoading}
-                onClick={handleRetrySocial}
-              >
-                Try again
-              </Button>
-            ) : undefined
-          }
-        >
+      {renderProviders}
+      {notice && <Alert kind={notice.kind}>{notice.text}</Alert>}
+      {!!errorMsg && !noAccount && (
+        <Alert kind={/different tab/i.test(errorMsg) ? "warn" : "bad"}>
           {/* Own element, so the refusal text stays a whole match apart from
               the next-step line below it. */}
-          <Box>{errorMsg}</Box>
-          {shownDenial === OAUTH_DENIAL.callbackFailed && (
-            <Typography variant="body2" sx={{ mt: 0.5 }}>
+          <span className="sg-alert-line">{errorMsg}</span>
+          {marketplaceRefusal && (
+            <span className="sg-alert-line">{MARKETPLACE_LINK_NOTICE}</span>
+          )}
+          {nextStep === OAUTH_DENIAL.callbackFailed && (
+            <span className="sg-alert-line">
               Try again, or sign in with your email and password.
-            </Typography>
+            </span>
           )}
-          {shownDenial === OAUTH_DENIAL.emailUnverified && (
-            <Typography variant="body2" sx={{ mt: 0.5 }}>
+          {nextStep === OAUTH_DENIAL.emailUnverified && (
+            <span className="sg-alert-line">
               Verify the address with your provider and try again, or{" "}
-              <Link
-                component={RouterLink}
-                to={paths.auth.jwt.register}
-                color="inherit"
-                underline="always"
-              >
+              <LinkBtn to={paths.auth.jwt.register}>
                 sign up with your email address
-              </Link>
+              </LinkBtn>
               .
-            </Typography>
+            </span>
           )}
-          {shownDenial === OAUTH_DENIAL.workEmailRequired && (
-            <Typography variant="body2" sx={{ mt: 0.5 }}>
-              <Link
-                component={RouterLink}
-                to={paths.auth.jwt.register}
-                color="inherit"
-                underline="always"
-              >
+          {nextStep === OAUTH_DENIAL.workEmailRequired && (
+            <span className="sg-alert-line">
+              <LinkBtn to={paths.auth.jwt.register}>
                 Sign up with your work email
-              </Link>{" "}
+              </LinkBtn>{" "}
               or{" "}
-              <Link
+              <a
+                className="sg-link"
                 href={CONTACT_US_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                color="inherit"
-                underline="always"
               >
                 contact us
-              </Link>
+              </a>
               .
-            </Typography>
+            </span>
           )}
-          {shownDenial === OAUTH_DENIAL.accountInactive && (
-            <Typography variant="body2" sx={{ mt: 0.5 }}>
+          {nextStep === OAUTH_DENIAL.accountInactive && (
+            <span className="sg-alert-line">
               If you are the administrator,{" "}
-              <Link
+              <a
+                className="sg-link"
                 href={CONTACT_US_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                color="inherit"
-                underline="always"
               >
                 contact us
-              </Link>
+              </a>
               .
-            </Typography>
+            </span>
           )}
-          {shownDenial === OAUTH_DENIAL.accountExists && (
-            <Typography variant="body2" sx={{ mt: 0.5 }}>
+          {nextStep === OAUTH_DENIAL.accountExists && (
+            <span className="sg-alert-line">
               Sign in to that account with its email and password, or{" "}
-              <Link
-                href={paths.auth.jwt["forget-password"]}
-                color="inherit"
-                underline="always"
-              >
+              <a className="sg-link" href={paths.auth.jwt["forget-password"]}>
                 reset the password
-              </Link>
+              </a>
               .
-            </Typography>
+            </span>
+          )}
+          {RETRYABLE_DENIALS.has(nextStep) && retryProvider && (
+            <span className="sg-alert-line">
+              <LinkBtn disabled={!!socialLoading} onClick={handleRetrySocial}>
+                Try again
+              </LinkBtn>
+            </span>
           )}
         </Alert>
+      )}
+      {/* With no banner to hold it, the Marketplace next step shows on its
+          own. */}
+      {marketplaceRefusal && !errorMsg && (
+        <Alert kind="info">{MARKETPLACE_LINK_NOTICE}</Alert>
       )}
       {recaptchaFailed && (
         <RecaptchaAlert onRetry={onSubmit} disabled={isSubmitting} />
       )}
-      <Stack
-        direction="row"
-        alignItems="center"
-        justifyContent="space-between"
-        sx={{ marginTop: -1 }}
-      >
-        <FormCheckboxField
-          control={methods.control}
-          label={"Remember me"}
-          fieldName={"rememberMe"}
-          helperText={undefined}
-          defaultValue={true}
-          labelProps={{
-            gap: 1,
-          }}
-          checkboxSx={{
-            padding: 0,
-            "&.Mui-checked": {
-              color: "primary.light",
-            },
-          }}
-          labelPlacement="end"
-          size={"medium"}
-        />
-        {/* <Stack direction="row" alignItems="center" spacing={1}>
-          <Checkbox defaultChecked size="small" sx={{ mr: "-11px" }} />
-          <Typography variant="body2">Remember me</Typography>
-        </Stack> */}
-
-        <Link
-          variant="body2"
-          color="primary"
-          underline="always"
-          href={paths.auth.jwt["forget-password"]}
-          onClick={() => {
-            trackEvent(Events.forgotPasswordClicked, {
-              [PropertyName.click]: true,
-            });
-          }}
-        >
-          Forgot Password
-        </Link>
-      </Stack>
-
-      <LoadingButton
-        size="large"
-        fullWidth
-        color="primary"
-        type="submit"
-        variant="contained"
-        loading={isSubmitting}
-      >
-        Continue
-      </LoadingButton>
-      <Typography
-        fontWeight={"fontWeightRegular"}
-        sx={{
-          fontSize: "12px",
-          paddingX: "10px",
-          lineHeight: "24px",
-          textAlign: "center",
-          marginTop: -2,
-          color: "text.secondary",
-        }}
-      >
-        By clicking continue, you agree to our
-        <Link
-          href="https://futureagi.com/terms"
-          target="_blank"
-          sx={{ cursor: "pointer" }}
-        >
-          {" "}
-          Terms of Service
-        </Link>{" "}
-        and
-        <Link
-          href="https://futureagi.com/privacy"
-          target="_blank"
-          sx={{ cursor: "pointer" }}
-        >
-          {" "}
-          Privacy Policy
-        </Link>
-        .
-      </Typography>
-      {showSocial && (
-        <Divider>
-          <Typography variant="body2" sx={{ color: "text.disabled" }}>
-            or
-          </Typography>
-        </Divider>
+      <RHFField
+        name="email"
+        label="Email address"
+        placeholder="you@company.com"
+        autoComplete="email"
+        error={
+          noAccount ? (
+            <>
+              No account found with this email. Please{" "}
+              <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
+              to create one.
+            </>
+          ) : undefined
+        }
+      />
+      <RHFField
+        name="password"
+        label="Password"
+        placeholder="Enter your password"
+        autoComplete="current-password"
+        eye
+        invalid={errorMsg === INVALID}
+        aside={
+          <a
+            className="sg-link"
+            href={paths.auth.jwt["forget-password"]}
+            onClick={() => {
+              trackEvent(Events.forgotPasswordClicked, {
+                [PropertyName.click]: true,
+              });
+            }}
+          >
+            Forgot password?
+          </a>
+        }
+      />
+      <RHFCheck name="rememberMe" label="Remember me" />
+      <Button type="submit" busy={isSubmitting} busyLabel="Logging in">
+        Log in
+      </Button>
+      {!marketplaceRefusal && (
+        <p className="sg-foot">
+          New to Future AGI?{" "}
+          <LinkBtn to={paths.auth.jwt.register + search}>
+            Create an account
+          </LinkBtn>
+        </p>
       )}
-      <Stack spacing={1.5}>
-        {showSocial && browserSupportsWebAuthn() && (
-          <LoadingButton
-            size="large"
-            variant="outlined"
-            color="inherit"
-            loading={passkeyLoading}
-            onClick={handlePasskeyLogin}
-            startIcon={<Iconify icon="solar:key-bold" width={20} />}
-          >
-            <Typography
-              fontWeight={"fontWeightMedium"}
-              sx={{ fontSize: "12px" }}
-            >
-              Sign in with Passkey
-            </Typography>
-          </LoadingButton>
-        )}
-        {showSocial && (
-          <>
-            <LoadingButton
-              size="large"
-              variant="outlined"
-              color="inherit"
-              loading={socialLoading === "google"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("google")}
-              startIcon={<Iconify icon="logos:google-icon" width={20} />}
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px" }}
-              >
-                Continue with Google
-              </Typography>
-            </LoadingButton>
-
-            {/* <Button
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius:"4px",
-          display: "flex",
-          height: 44,
-          color: "text.primary",
-          "& .MuiButton-startIcon": {
-            marginRight: 0,
-            width: 24,
-            paddingLeft: 1,
-          },
-        }}
-        startIcon={<Iconify icon="logos:microsoft-icon" width={20} />}
-        // onClick={() => handleServiceProvider("github")}
-      >
-        <Typography
-          sx={{
-            fontWeight: 500,
-            paddingLeft: "10px",
-            fontSize: "12px",
-            marginRight: -1.5,
-          }}
-        >
-          Continue with Microsoft
-        </Typography>
-      </Button> */}
-            <LoadingButton
-              size="large"
-              variant="outlined"
-              color="inherit"
-              loading={socialLoading === "github"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("github")}
-              startIcon={
-                <Iconify
-                  icon="bi:github"
-                  width={24}
-                  sx={{ color: "text.primary" }}
-                />
-              }
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px", color: "text.primary" }}
-              >
-                Continue with Github
-              </Typography>
-            </LoadingButton>
-            <Button
-              size="large"
-              variant="outlined"
-              color="inherit"
-              disabled={!!socialLoading}
-              onClick={handleSsoLogin}
-              startIcon={
-                <SvgColor
-                  sx={{ marginLeft: 2 }}
-                  src="/assets/icons/ic_sso_saml.svg"
-                />
-              }
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px", marginRight: -1.5 }}
-              >
-                Continue with SSO/SAML
-              </Typography>
-            </Button>
-          </>
-        )}
-
-        {/* ✅ Added Create Account Link */}
-        <Typography
-          fontSize={"12px"}
-          fontWeight={"fontWeightMedium"}
-          color="text.secondary"
-          sx={{ textAlign: "center" }}
-        >
-          Don’t have an account?
-          <Link
-            variant="subtitle2"
-            component={RouterLink}
-            to={paths.auth.jwt.register + search}
-            sx={{ color: "primary.main" }}
-          >
-            {" "}
-            Sign up
-          </Link>
-        </Typography>
-      </Stack>
-    </Stack>
+    </>
   );
 
-  // Show loading screen while accepting an invitation (token present but not yet failed)
+  // Accepting an invitation (token present but not yet failed)
   if (token && !inviteFailed) {
     return (
-      <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-        <Box
-          sx={{
-            width: "50%",
-            height: "100vh",
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "center",
-            bgcolor: "background.paper",
-            overflowY: "auto",
-          }}
-        >
-          <Stack spacing={2} alignItems="center">
-            <CircularProgress size={32} />
-            <Typography
-              fontWeight="fontWeightMedium"
-              sx={{ fontSize: "16px", color: "text.secondary" }}
-            >
-              Accepting your invitation...
-            </Typography>
-          </Stack>
-        </Box>
-
-        <Box
-          sx={{
-            width: "50%",
-            height: "100%",
-            backgroundColor: "background.neutral",
-          }}
-        >
-          <RightSectionAuth />
-        </Box>
-      </Box>
+      <AuthSignalLayout mode="signup" stepKey="invite-wait">
+        <Wait
+          title="Accepting your invitation"
+          sub="Validating the invite link…"
+        />
+      </AuthSignalLayout>
     );
   }
 
   return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-      {/* Left Side - Form */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          display: "flex",
-          justifyContent: "center",
-
-          bgcolor: "background.paper",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            paddingY: "100px",
-            width: "100%",
-            px: 10,
-            height: "fit-content",
-          }}
-        >
-          <FormProvider methods={methods} onSubmit={onSubmit}>
-            {renderHead}
-            {renderForm}
-          </FormProvider>
-        </Box>
-      </Box>
-
-      {/* Right Side - Image with Text Overlay */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+    <AuthSignalLayout mode="login" legal stepKey="login">
+      <FormProvider methods={methods} onSubmit={onSubmit}>
+        <div className="sg-body" style={{ animation: "none" }}>
+          {renderForm}
+        </div>
+      </FormProvider>
+    </AuthSignalLayout>
   );
 }
