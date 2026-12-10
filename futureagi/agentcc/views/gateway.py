@@ -18,6 +18,10 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
+from agentcc.guardrail_config_validation import (
+    canonical_check_name,
+    check_collision_error,
+)
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
     normalize_guardrail_settings,
@@ -297,10 +301,17 @@ def _guardrail_rule_slot(
     field, rows = "rules", rules
     if isinstance(checks, list) and checks:
         field, rows = "checks", checks
+    canonical = canonical_check_name(name)
     # Both list projections keep the last matching name, regardless of provider.
+    # A row under an accepted alias is the same check, so it is found, not
+    # shadowed by an appended second row.
     for i in reversed(range(len(rows))):
         old = rows[i]
-        if isinstance(old, dict) and old.get("name") == name:
+        if (
+            isinstance(old, dict)
+            and isinstance(old.get("name"), str)
+            and canonical_check_name(old["name"]) == canonical
+        ):
             if futureagi_check_config(name, old, rule=True) is not None:
                 return field, rows, i
             # Checks merge; a rules update replaces, and a toggle keeps the row.
@@ -312,7 +323,13 @@ def _guardrail_rule_slot(
         return field, rows, i
     # Preserve the existing write path for other providers.
     index = next(
-        (i for i, row in enumerate(rules) if row.get("name") == name), len(rules)
+        (
+            i
+            for i, row in enumerate(rules)
+            if isinstance(row.get("name"), str)
+            and canonical_check_name(row["name"]) == canonical
+        ),
+        len(rules),
     )
     return "rules", rules, index
 
@@ -807,6 +824,11 @@ class AgentccGatewayViewSet(ViewSet):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
                     if field == "guardrails":
+                        # The merged section, so a patch that removes one of
+                        # two spellings (a null value) repairs a stored config.
+                        reason = check_collision_error(value)
+                        if reason:
+                            raise ValueError(reason)
                         reason = guardrail_settings_error(
                             value, lookups=lookups, submitted=False
                         )
@@ -983,6 +1005,17 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.bad_request("keep_weight must be true or false.")
             if keep_weight and "weight" in provider_config:
                 return self._gm.bad_request("Send a weight or keep_weight, not both.")
+            # The editor has no pool size input, so it sends keep_conn_pool_size
+            # and the save uses the current row, not a possibly stale read.
+            keep_conn_pool_size = provider_config.pop("keep_conn_pool_size", False)
+            if not isinstance(keep_conn_pool_size, bool):
+                return self._gm.bad_request(
+                    "keep_conn_pool_size must be true or false."
+                )
+            if keep_conn_pool_size and "conn_pool_size" in provider_config:
+                return self._gm.bad_request(
+                    "Send a conn_pool_size or keep_conn_pool_size, not both."
+                )
             # An add says create_only: it creates the provider or nothing, so
             # it never replaces a saved one and its key, a turned-off one that
             # no provider list shows included.
@@ -1073,6 +1106,10 @@ class AgentccGatewayViewSet(ViewSet):
                     stored = cred.extra_config
                     if isinstance(stored, dict) and "weight" in stored:
                         defaults["extra_config"]["weight"] = stored["weight"]
+                # keep_conn_pool_size: likewise the pool size this locked row
+                # stores, so one saved since the dialog opened stays.
+                if keep_conn_pool_size and cred is not None:
+                    defaults["conn_pool_size"] = cred.conn_pool_size
 
                 # A saved key only goes where it was saved for. Moving the
                 # provider to another base URL, API path prefix or API format

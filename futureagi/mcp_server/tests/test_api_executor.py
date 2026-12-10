@@ -30,11 +30,14 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
-async def test_executor_calls_existing_django_api(user, workspace):
+@pytest.mark.parametrize("use_default_workspace", [False, True])
+async def test_executor_calls_existing_django_api(
+    user, workspace, use_default_workspace
+):
     context = MCPRequestContext(
         user=user,
         organization=user.organization,
-        workspace=workspace,
+        workspace=None if use_default_workspace else workspace,
     )
 
     result = await executor.execute(registry.get("whoami"), {}, context)

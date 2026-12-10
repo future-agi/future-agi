@@ -12,12 +12,14 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import OrgApiKey
+from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     CallExecution,
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
     HostedHarnessJob,
+    SimulateEvalConfig,
 )
 from simulate.models import TestExecution as Execution
 from simulate.models.harness_versioning import (
@@ -823,6 +825,50 @@ class TestVerifyApi:
         specs.assert_called_once_with(run.run_test_id)
         assert outcome.call_count == 1
         assert (result["passed"], result["failed"]) == (0, 1)
+
+    @pytest.mark.parametrize(
+        ("required_rule", "held_sub_goal", "expected"),
+        [
+            (True, True, (0, 0, 1)),
+            (True, False, (0, 1, 1)),
+            (False, True, (1, 0, 1)),
+        ],
+    )
+    def test_skipped_required_eval_does_not_count_held_back_trial_as_passed(
+        self, settings, environment, required_rule, held_sub_goal, expected
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+        run = _verify(environment, _second_agent(environment), trials=1)
+        template = EvalTemplate.objects.create(
+            name="Coherence",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        required = SimulateEvalConfig.objects.create(
+            name="Coherence",
+            eval_template=template,
+            run_test_id=run.run_test_id,
+            config={"required": True},
+        )
+        execution = _executions(run).first()
+        call = execution.call_execution
+        _receipt(
+            call, execution.source_scenario.scenario_key, {"refunded": held_sub_goal}
+        )
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            **call.call_metadata,
+            "harness_outcome_status": "passed" if held_sub_goal else "failed",
+        }
+        call.eval_outputs = {
+            str(required.id): {"status": "skipped", "skipped": True, "output": None}
+        }
+        call.save(update_fields=["status", "call_metadata", "eval_outputs"])
+
+        result = verify_result(run)
+
+        assert (result["passed"], result["failed"], result["total"]) == expected
 
     def test_repeat_post_returns_the_same_verify(self, api_client, environment, keys):
         candidate = _second_agent(environment)
@@ -1834,8 +1880,8 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
     )
     # Exit 78 with no recorded cause: words only, with a next step and no code.
     assert coding_agent_failure_message({**failure, "cause": "unknown"}) == (
-        "We couldn't run this agent version in its environment, and the run recorded no "
-        "cause. Run it again; if it repeats, start the agent on your own machine and check "
+        "We couldn't run this agent version in its environment. "
+        "Run it again; if it repeats, start the agent on your own machine and check "
         "that it comes up."
     )
     # Without one, the fixed label for its code.

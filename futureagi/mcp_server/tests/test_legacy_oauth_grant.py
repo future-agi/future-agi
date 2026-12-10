@@ -40,12 +40,17 @@ async def _check_context_only(oauth_protocol_client, token, user):
 
 
 def test_first_grant_preserves_key_session_and_dashboard_groups(
-    auth_client, configured_key_client, client_credentials, oauth_protocol_client, user
+    auth_client,
+    signed_in_client,
+    configured_key_client,
+    client_credentials,
+    oauth_protocol_client,
+    user,
 ):
     session_id = _stdio_call(configured_key_client, "list_datasets")
 
     first = refresh_helpers._approve_and_exchange(
-        auth_client, client_credentials, ["context"]
+        signed_in_client, client_credentials, ["context"]
     )
     _check_context_only(oauth_protocol_client, first["access_token"], user)
 

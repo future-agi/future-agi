@@ -150,7 +150,10 @@ class Annotations(BaseModel):
             )
 
         for user in users:
-            if user.organization != organization:
+            # Membership, as authentication checks it: the legacy
+            # User.organization FK can name an organization the user does not
+            # work in or was removed from, and miss one they do work in.
+            if user.get_membership_level(organization) is None:
                 raise ValidationError(
                     f"User {user.name} does not belong to the organization."
                 )
