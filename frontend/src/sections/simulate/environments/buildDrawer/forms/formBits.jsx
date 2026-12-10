@@ -32,7 +32,9 @@ import {
 import ParallelismLimitError from "../../panels/ParallelismLimitError";
 import {
   DISABLED_FALLBACK,
+  choiceKeysHint,
   requirementDetail,
+  unmetChoices,
 } from "../../panels/preflightCopy";
 import { keyGate } from "../../panels/keyGate";
 import DisabledReason from "../../components/DisabledReason";
@@ -587,15 +589,14 @@ function checksOf(result, probeOutcomes) {
       word:
         r.status === "missing" ? "Missing" : presentWord(r.environment_name),
     }));
-  const choices = (credentials.credential_choices || [])
-    .filter((c) => !c.satisfied)
-    .map((c) => ({
-      key: `choice:${c.id}`,
-      label: "Credential set",
-      detail: `Provide one: ${c.options.map((o) => o.join(" + ")).join(" or ")}`,
-      ok: false,
-      word: "Missing",
-    }));
+  const choices = unmetChoices(result).map((c) => ({
+    key: `choice:${c.id}`,
+    label: c.purpose || "Credential set",
+    detail: choiceKeysHint(c),
+    ok: false,
+    missing: true,
+    word: "Missing",
+  }));
   const probeRows = probes.map((p) => ({
     key: `probe:${p.provider}:${(p.aliases || []).join(",")}`,
     label: p.label,

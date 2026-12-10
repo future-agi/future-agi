@@ -1,7 +1,9 @@
 import {
+  choiceKeysHint,
   missingKeysHint,
   missingRequiredNames,
   rejectedKeysHint,
+  unmetChoices,
 } from "./preflightCopy";
 
 export const KEY_CHECKS = new Set([
@@ -27,12 +29,16 @@ export function keyGate(result) {
     (check) => check?.status === "failed",
   );
   const probes = (result?.credentials?.probe || []).filter(Boolean);
+  const choices = unmetChoices(result);
+  const inChoice = new Set(
+    choices.flatMap((choice) => choice.options.flat().map(String)),
+  );
   const missing = [
     ...new Set([
       ...missingRequiredNames(result),
       ...failedNames(failed, "credentials_present"),
     ]),
-  ];
+  ].filter((name) => !inChoice.has(name));
   const missingSet = new Set(missing);
 
   const rejectedBy = {};
@@ -62,15 +68,18 @@ export function keyGate(result) {
     ),
   ].filter((name) => name && !settled.has(name));
 
-  const blocked = missing.length > 0 || rejected.length > 0;
-  const missingHint = missingKeysHint(missing);
-  const rejectedHint = rejectedKeysHint(rejectedBy);
+  const blocked =
+    missing.length > 0 || choices.length > 0 || rejected.length > 0;
+  const hints = [
+    missingKeysHint(missing),
+    ...choices.map(choiceKeysHint),
+    rejectedKeysHint(rejectedBy),
+  ].filter(Boolean);
   const reason = blocked
-    ? [
-        missingHint && rejectedHint ? `${missingHint}.` : missingHint,
-        rejectedHint,
-      ]
-        .filter(Boolean)
+    ? hints
+        .map((hint, index) =>
+          index < hints.length - 1 && !hint.endsWith(".") ? `${hint}.` : hint,
+        )
         .join(" ")
     : null;
   const ready = result?.ready_to_submit === true;

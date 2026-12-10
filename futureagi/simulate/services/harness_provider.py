@@ -1403,13 +1403,19 @@ def _connector_credential_readiness(
     }
     verifiable = VALIDATED_API_KEYS - family_aliases
     # Static code reads stay bounded to verifiable provider keys (avoiding noise from
-    # heuristic regexes); a verifiable key is required however the code reads it. The
-    # LLM-classified `scan_required_envs` from the completed agent scan are always
-    # required (probeable or not). Runner-reserved names are stripped from both so
-    # preflight never asks for platform-managed keys.
+    # heuristic regexes). How the code reads a verifiable key decides whether it is
+    # required, over `scan_required_envs`; other scan names are always required.
+    # Runner-reserved names are stripped so preflight never asks for platform keys.
     safe_source_keys = set(filter_user_environment_names(source_api_keys))
     safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
-    safe_scan_required = set(filter_user_environment_names(scan_required_envs))
+    safe_nullable_keys = set(filter_user_environment_names(nullable_source_api_keys))
+    hard_keys = safe_source_keys - safe_nullable_keys
+    conditional_keys = (
+        (safe_optional_keys | safe_nullable_keys) - hard_keys
+    ) & verifiable
+    safe_scan_required = (
+        set(filter_user_environment_names(scan_required_envs)) - conditional_keys
+    )
     file_aliases = (
         set()
         if remote
@@ -1433,23 +1439,22 @@ def _connector_credential_readiness(
         provided,
     )
     missing.extend(sorted(required_files - present))
+    required_api_keys = (
+        set()
+        if remote
+        else ((safe_source_keys & verifiable) | (safe_scan_required - family_aliases))
+        - required_files
+    )
     api_keys = (
         []
         if remote
-        else sorted(
-            (
-                ((safe_source_keys | safe_optional_keys) & verifiable)
-                | (safe_scan_required - family_aliases)
-            )
-            - required_files
-        )
+        else sorted(required_api_keys | (conditional_keys - required_files))
     )
-    nullable_keys = set(nullable_source_api_keys)
-    # Only keys read via nullable lookups (e.g. JS/TS ``process.env``) can form an OR
-    # model-provider choice; hard reads like Python ``os.environ["X"]`` stay strictly
-    # required because the agent raises KeyError without them.
+    # Only conditionally read keys can form an OR model-provider choice; hard reads like
+    # Python ``os.environ["X"]`` stay strictly required because the agent raises KeyError
+    # without them.
     llm_options = [
-        name for name in api_keys if name in LLM_API_KEYS and name in nullable_keys
+        name for name in api_keys if name in LLM_API_KEYS and name in conditional_keys
     ]
     if len(llm_options) <= 1:
         llm_options = []
@@ -1458,7 +1463,11 @@ def _connector_credential_readiness(
     api_missing = [
         name
         for name in api_keys
-        if name not in provided and not (llm_met and name in llm_options)
+        if name not in provided
+        and (
+            (not llm_met and name in llm_options)
+            or (name in required_api_keys and name not in llm_options)
+        )
     ]
     if connector == "auto":
         families = dict(CONNECTOR_ALIASES)
@@ -1501,11 +1510,13 @@ def _connector_credential_readiness(
     requirements.extend(
         _key_requirement(
             name,
-            required=name not in llm_alternatives,
+            required=(
+                name in provided if name in llm_options else name in required_api_keys
+            ),
             status=(
-                "optional"
-                if name in llm_alternatives
-                else ("missing" if name in api_missing else "configured")
+                "missing"
+                if name in api_missing and name not in llm_alternatives
+                else ("configured" if name in provided else "optional")
             ),
         )
         for name in api_keys

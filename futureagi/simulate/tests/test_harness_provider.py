@@ -2667,7 +2667,7 @@ def test_preflight_fails_on_an_api_key_the_code_reads_but_was_not_given(settings
     )
 
 
-def test_a_validated_key_read_only_through_getenv_is_still_required(settings):
+def test_a_validated_key_read_only_through_getenv_is_optional(settings):
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
     settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
 
@@ -2675,24 +2675,19 @@ def test_a_validated_key_read_only_through_getenv_is_still_required(settings):
         {}, [], optional_api_keys=["OPENAI_API_KEY", "WEATHER_API_KEY"]
     )
 
-    assert by_id["credentials_present"]["status"] == "failed"
-    assert by_id["credentials_present"]["missing"] == ["OPENAI_API_KEY"]
-    requirements = [
+    assert by_id["credentials_present"]["status"] == "passed"
+    assert response.data["credentials"]["credential_choices"] == []
+    assert [
         item
         for item in response.data["credentials"]["requirements"]
-        if item["required"]
-    ]
-    assert requirements == [
+        if item["environment_name"] in ("OPENAI_API_KEY", "WEATHER_API_KEY")
+    ] == [
         {
             "environment_name": "OPENAI_API_KEY",
             "provider": "OpenAI",
             "purpose": "OpenAI key for the agent's LLM",
-            "required": True,
-            "status": "missing",
-            "message": (
-                "OpenAI key for the agent's LLM is missing."
-                " Add it to connect and build."
-            ),
+            "required": False,
+            "status": "optional",
         }
     ]
 
@@ -3273,6 +3268,213 @@ def test_check_creation_credentials_enforces_nullable_choice_and_hard_reads(sett
             )
         assert missing_hard.value.status_code == 422
         assert missing_hard.value.message == "Missing credentials: ANTHROPIC_API_KEY"
+
+
+_FALLBACK_MODEL_KEYS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+_MODEL_PROVIDER_CHOICE = {
+    "id": "model_provider",
+    "purpose": "Model provider API key",
+    "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+}
+
+
+def _creation_payload(refs):
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": refs}
+    return payload
+
+
+def _submitted(values):
+    from simulate.services.harness_agent_versions import (
+        CredentialSet,
+        SubmittedCredentials,
+    )
+
+    return SubmittedCredentials(
+        secret_set=CredentialSet(env=values), provider_secrets={}
+    )
+
+
+def test_model_keys_read_with_a_fallback_form_one_choice(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    given, given_by_id = _preflight_with_api_keys(
+        {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")},
+        [],
+        optional_api_keys=_FALLBACK_MODEL_KEYS,
+    )
+    none, none_by_id = _preflight_with_api_keys(
+        {}, [], optional_api_keys=_FALLBACK_MODEL_KEYS
+    )
+
+    assert given.data["ready_to_submit"] is True
+    assert given_by_id["credentials_present"]["status"] == "passed"
+    assert given.data["credentials"]["credential_choices"] == [
+        {**_MODEL_PROVIDER_CHOICE, "satisfied": True}
+    ]
+    assert none.data["ready_to_submit"] is False
+    assert none_by_id["credentials_present"]["status"] == "failed"
+    assert none_by_id["credentials_present"]["missing"] == _FALLBACK_MODEL_KEYS
+    assert none_by_id["credentials_present"]["detail"] == (
+        "Provide one of ANTHROPIC_API_KEY or OPENAI_API_KEY"
+    )
+    assert none.data["credentials"]["credential_choices"] == [
+        {**_MODEL_PROVIDER_CHOICE, "satisfied": False}
+    ]
+    assert all(
+        item["required"] is False and item["status"] == "optional"
+        for item in none.data["credentials"]["requirements"]
+        if item["environment_name"] in _FALLBACK_MODEL_KEYS
+    )
+
+
+def test_creation_passes_with_one_fallback_model_key_and_fails_with_none(settings):
+    from simulate.services.harness_agent_versions import check_creation_credentials
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    fallback_scan = ([], [], 4, [], _FALLBACK_MODEL_KEYS, [])
+
+    with patch(
+        "simulate.services.harness_provider._preflight_credential_probe",
+        return_value=[],
+    ):
+        ok = check_creation_credentials(
+            None,
+            _creation_payload(
+                {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}
+            ),
+            _submitted({"OPENAI_API_KEY": "sk-test"}),
+            fallback_scan,
+        )
+        with pytest.raises(HostedHarnessError) as refused:
+            check_creation_credentials(
+                None, _creation_payload({}), _submitted({}), fallback_scan
+            )
+
+    assert ok.required_variable_names == ["OPENAI_API_KEY"]
+    assert refused.value.code == "agent_preflight_failed"
+    assert refused.value.status_code == 422
+    assert refused.value.message == (
+        "Missing credentials: one of ANTHROPIC_API_KEY or OPENAI_API_KEY"
+    )
+
+
+def test_a_lone_fallback_model_key_stays_optional_beside_a_hard_read(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {}, ["ANTHROPIC_API_KEY"], optional_api_keys=["OPENAI_API_KEY"]
+    )
+
+    assert by_id["credentials_present"]["missing"] == ["ANTHROPIC_API_KEY"]
+    assert response.data["credentials"]["credential_choices"] == []
+    rows = {
+        item["environment_name"]: (item["required"], item["status"])
+        for item in response.data["credentials"]["requirements"]
+        if item["environment_name"] in _FALLBACK_MODEL_KEYS
+    }
+    assert rows == {
+        "ANTHROPIC_API_KEY": (True, "missing"),
+        "OPENAI_API_KEY": (False, "optional"),
+    }
+
+
+def test_a_scan_required_key_the_code_reads_with_a_fallback_is_not_required():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    payload = {
+        "source": {"kind": "github", "repository": "acme/agent"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    choice = _connector_credential_readiness(
+        payload,
+        optional_source_api_keys=_FALLBACK_MODEL_KEYS,
+        scan_required_envs=_FALLBACK_MODEL_KEYS,
+    )
+    lone = _connector_credential_readiness(
+        payload,
+        optional_source_api_keys=["DEEPGRAM_API_KEY"],
+        scan_required_envs=["DEEPGRAM_API_KEY"],
+    )
+
+    assert choice["missing"] == _FALLBACK_MODEL_KEYS
+    assert choice["report"]["credential_choices"] == [
+        {**_MODEL_PROVIDER_CHOICE, "satisfied": False}
+    ]
+    assert not [item for item in choice["report"]["requirements"] if item["required"]]
+    assert lone["missing"] == []
+    assert [
+        (item["environment_name"], item["required"], item["status"])
+        for item in lone["report"]["requirements"]
+        if item["environment_name"] == "DEEPGRAM_API_KEY"
+    ] == [("DEEPGRAM_API_KEY", False, "optional")]
+
+
+def test_the_scan_still_decides_a_key_the_code_does_not_read_with_a_fallback():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    payload = {
+        "source": {"kind": "github", "repository": "acme/agent"},
+        "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+    }
+    readiness = _connector_credential_readiness(
+        payload,
+        source_api_keys=["ANTHROPIC_API_KEY"],
+        optional_source_api_keys=["WEATHER_API_KEY"],
+        scan_required_envs=["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "WEATHER_API_KEY"],
+    )
+
+    assert readiness["missing"] == [
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "WEATHER_API_KEY",
+    ]
+    assert readiness["report"]["credential_choices"] == []
+    assert all(
+        item["required"]
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] in readiness["missing"]
+    )
+
+
+def test_a_rejected_optional_key_still_fails_the_creation(settings):
+    from simulate.services.harness_agent_versions import check_creation_credentials
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    rejected = {
+        "provider": "openai",
+        "label": "OpenAI",
+        "aliases": ["OPENAI_API_KEY"],
+        "ok": False,
+        "rejected": True,
+        "message": "OpenAI rejected the key",
+    }
+
+    with patch(
+        "simulate.services.harness_provider._preflight_credential_probe",
+        return_value=[rejected],
+    ):
+        with pytest.raises(HostedHarnessError) as refused:
+            check_creation_credentials(
+                None,
+                _creation_payload(
+                    {"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}
+                ),
+                _submitted({"OPENAI_API_KEY": "sk-bad"}),
+                ([], [], 4, [], ["OPENAI_API_KEY"], []),
+            )
+
+    assert refused.value.code == "agent_preflight_failed"
+    assert refused.value.status_code == 422
+    report = refused.value.details["preflight_report"]
+    assert report["missing"] == []
+    assert report["rejected"] == ["OPENAI_API_KEY"]
 
 
 @pytest.mark.django_db
@@ -4080,12 +4282,18 @@ def test_readiness_names_the_provider_and_purpose_of_each_key():
         "GEMINI_API_KEY": ("Gemini", "Gemini key for the agent's LLM"),
         "OPENAI_API_KEY": ("OpenAI", "OpenAI key for the agent's LLM"),
     }
-    assert all(item["required"] for item in readiness["report"]["requirements"])
-    assert sorted(readiness["missing"]) == sorted(labels)
+    optional = {"AGENTCC_API_KEY", "CARTESIA_API_KEY", "ELEVEN_API_KEY"}
+    assert {
+        item["environment_name"]
+        for item in readiness["report"]["requirements"]
+        if not item["required"]
+    } == optional
+    assert sorted(readiness["missing"]) == sorted(set(labels) - optional)
     messages = {
-        item["environment_name"]: item["message"]
+        item["environment_name"]: item.get("message")
         for item in readiness["report"]["requirements"]
     }
+    assert messages["CARTESIA_API_KEY"] is None
     assert messages["DEEPGRAM_API_KEY"] == (
         "Deepgram key for speech-to-text is missing. Add it to connect and build."
     )

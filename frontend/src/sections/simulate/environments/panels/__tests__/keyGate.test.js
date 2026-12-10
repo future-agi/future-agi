@@ -11,17 +11,31 @@ const requirement = (name, status = "configured") => ({
   status,
 });
 
+const optional = (name, status = "optional") => ({
+  environment_name: name,
+  required: false,
+  status,
+});
+
+const modelChoice = (satisfied) => ({
+  id: "model_provider",
+  purpose: "Model provider API key",
+  satisfied,
+  options: [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+});
+
 const report = ({
   ready = false,
   checks = [],
   requirements = [],
   probe = [],
   rejected,
+  choices = [],
 } = {}) => ({
   ready_to_submit: ready,
   checks: [passed("source"), ...checks],
   ...(rejected ? { rejected } : {}),
-  credentials: { requirements, probe, credential_choices: [] },
+  credentials: { requirements, probe, credential_choices: choices },
 });
 
 const openaiProbe = (extra) => ({
@@ -220,6 +234,98 @@ describe("keyGate", () => {
 
     expect(gate.unchecked).toEqual([]);
     expect(gate.proceed).toBe(false);
+  });
+
+  it("never blocks on an optional key that was not given", () => {
+    const gate = keyGate(
+      report({ ready: true, requirements: [optional("OPENAI_API_KEY")] }),
+    );
+
+    expect(gate).toMatchObject({
+      blocked: false,
+      reason: null,
+      missing: [],
+      proceed: true,
+    });
+  });
+
+  it("lets a met model key choice through", () => {
+    const gate = keyGate(
+      report({
+        ready: true,
+        requirements: [
+          requirement("OPENAI_API_KEY"),
+          optional("ANTHROPIC_API_KEY"),
+        ],
+        choices: [modelChoice(true)],
+      }),
+    );
+
+    expect(gate).toMatchObject({ blocked: false, reason: null, proceed: true });
+  });
+
+  it("blocks an unmet choice and names it as one choice", () => {
+    const gate = keyGate(
+      report({
+        checks: [
+          failed("credentials_present", [
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+          ]),
+        ],
+        requirements: [
+          optional("ANTHROPIC_API_KEY"),
+          optional("OPENAI_API_KEY"),
+        ],
+        choices: [modelChoice(false)],
+      }),
+    );
+
+    expect(gate).toMatchObject({
+      blocked: true,
+      proceed: false,
+      missing: [],
+      reason:
+        "Add at least one of ANTHROPIC_API_KEY or OPENAI_API_KEY to connect and build",
+    });
+  });
+
+  it("names a missing key before an unmet choice", () => {
+    const gate = keyGate(
+      report({
+        checks: [
+          failed("credentials_present", [
+            "ANTHROPIC_API_KEY",
+            "DEEPGRAM_API_KEY",
+            "OPENAI_API_KEY",
+          ]),
+        ],
+        requirements: [requirement("DEEPGRAM_API_KEY", "missing")],
+        choices: [modelChoice(false)],
+      }),
+    );
+
+    expect(gate.missing).toEqual(["DEEPGRAM_API_KEY"]);
+    expect(gate.reason).toBe(
+      "Add the required keys to connect and build: DEEPGRAM_API_KEY. Add at least one of ANTHROPIC_API_KEY or OPENAI_API_KEY to connect and build",
+    );
+  });
+
+  it("blocks on an optional key the provider rejected", () => {
+    const gate = keyGate(
+      report({
+        checks: [failed("credentials_valid", ["OPENAI_API_KEY"])],
+        requirements: [optional("OPENAI_API_KEY", "configured")],
+        probe: [openaiProbe({ rejected: true })],
+      }),
+    );
+
+    expect(gate).toMatchObject({
+      blocked: true,
+      proceed: false,
+      rejected: ["OPENAI_API_KEY"],
+      reason: "OpenAI rejected OPENAI_API_KEY. Paste a new value.",
+    });
   });
 
   it("never lets an empty or missing report through", () => {

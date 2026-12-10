@@ -1763,7 +1763,6 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
-        "ELEVENLABS_API_KEY",
         "FI_API_KEY",
         "OPENAI_API_KEY",
     ]
@@ -1772,11 +1771,65 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
     required, optional, nullable_required = detect_source_api_key_reads(archive)
     assert required == names
     assert optional == [
+        "ELEVENLABS_API_KEY",
         "GROQ_API_KEY",
         "TOGETHER_API_KEY",
     ]
     # JS/TS process.env reads are nullable; Python os.environ[...] stays hard-required.
     assert nullable_required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY"]
+
+
+def test_model_keys_read_with_a_fallback_are_one_choice_not_required():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                'openai_key = os.getenv("OPENAI_API_KEY", "")\n'
+                'anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "")\n'
+                'stt = os.environ["DEEPGRAM_API_KEY"]\n'
+            )
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+
+    assert required == ["DEEPGRAM_API_KEY"]
+    assert optional == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert nullable_required == []
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {
+                "kind": "archive",
+                "archive_artifact_id": "src-1",
+                "environment_values": {"ANTHROPIC_API_KEY": "sk-ant-test"},
+            },
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+
+    assert readiness["missing"] == ["DEEPGRAM_API_KEY"]
+    assert readiness["report"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+    assert {
+        item["environment_name"]: (item["required"], item["status"])
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] in {*required, *optional}
+    } == {
+        "ANTHROPIC_API_KEY": (True, "configured"),
+        "DEEPGRAM_API_KEY": (True, "missing"),
+        "OPENAI_API_KEY": (False, "optional"),
+    }
 
 
 def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js():
@@ -1831,16 +1884,16 @@ def test_source_scan_requires_a_nullable_read_passed_straight_to_a_key_argument(
         [
             "ANTHROPIC_API_KEY",
             "COHERE_API_KEY",
-            "DEEPGRAM_API_KEY",
-            "ELEVEN_API_KEY",
-            "GEMINI_API_KEY",
             "HF_API_KEY",
             "OPENAI_API_KEY",
             "TOGETHER_API_KEY",
             "VAULT_API_KEY",
         ],
         [
+            "DEEPGRAM_API_KEY",
             "DEEPSEEK_API_KEY",
+            "ELEVEN_API_KEY",
+            "GEMINI_API_KEY",
             "GROQ_API_KEY",
             "MISTRAL_API_KEY",
             "PERPLEXITY_API_KEY",
@@ -1887,7 +1940,7 @@ def test_livekit_preflight_reads_vertex_from_code_not_comments(llm, adc):
 
     assert connectors == ["livekit"]
     assert required_files == adc
-    assert detect_source_api_keys(archive) == ["GEMINI_API_KEY"]
+    assert detect_source_api_keys(archive) == []
 
 
 def test_source_scan_requires_adc_for_google_auth_default_and_uncommented_env():

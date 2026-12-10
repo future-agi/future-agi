@@ -2,12 +2,14 @@ import { describe, it, expect } from "vitest";
 
 import {
   ENV_ACTION_LABELS,
+  choiceKeysHint,
   envValuesNote,
   keysNotCheckedText,
   missingKeysHint,
   missingRequiredNames,
   rejectedKeysHint,
   requirementDetail,
+  unmetChoices,
 } from "../preflightCopy";
 
 const result = (requirements) => ({ credentials: { requirements } });
@@ -67,6 +69,39 @@ describe("preflightCopy", () => {
     expect(
       requirementDetail({ status: "configured", purpose: "target_provider" }),
     ).toBe("Key for the agent's provider");
+  });
+
+  it("says an optional row is optional", () => {
+    expect(
+      requirementDetail({
+        status: "configured",
+        required: false,
+        purpose: "OpenAI key for the agent's LLM",
+      }),
+    ).toBe("OpenAI key for the agent's LLM (optional)");
+  });
+
+  it("asks for at least one key of each unmet choice", () => {
+    const choices = [
+      {
+        id: "model_provider",
+        satisfied: true,
+        options: [["A_KEY"], ["B_KEY"]],
+      },
+      {
+        id: "target_provider",
+        satisfied: false,
+        options: [["VAPI_API_KEY"], ["RETELL_API_KEY", "RETELL_AGENT_ID"]],
+      },
+    ];
+
+    expect(
+      unmetChoices({ credentials: { credential_choices: choices } }),
+    ).toEqual([choices[1]]);
+    expect(unmetChoices(undefined)).toEqual([]);
+    expect(choiceKeysHint(choices[1])).toBe(
+      "Add at least one of VAPI_API_KEY or RETELL_API_KEY + RETELL_AGENT_ID to connect and build",
+    );
   });
 
   it("names the env actions by their button labels", () => {

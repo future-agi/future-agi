@@ -24,9 +24,9 @@ export const requirementDetail = (item, rejectedBy) => {
   if (name && rejectedBy?.[name] !== undefined) {
     return rejectedDetail(rejectedBy[name]);
   }
-  return item?.status === "missing" && item.message
-    ? item.message
-    : purposeLabel(item?.purpose);
+  if (item?.status === "missing" && item.message) return item.message;
+  const purpose = purposeLabel(item?.purpose);
+  return item?.required === false ? `${purpose} (optional)` : purpose;
 };
 
 export const missingRequiredNames = (result) => [
@@ -47,6 +47,16 @@ export const missingKeysHint = (names) => {
     names.length > SHOWN_NAMES ? ` +${names.length - SHOWN_NAMES} more` : "";
   return `Add the required keys to connect and build: ${shown}${more}`;
 };
+
+export const unmetChoices = (result) =>
+  (result?.credentials?.credential_choices || []).filter(
+    (choice) => choice && !choice.satisfied && choice.options?.length,
+  );
+
+export const choiceKeysHint = (choice) =>
+  `Add at least one of ${(choice?.options || [])
+    .map((option) => option.join(" + "))
+    .join(" or ")} to connect and build`;
 
 export const rejectedKeysHint = (rejectedBy) => {
   const names = Object.keys(rejectedBy || {});
