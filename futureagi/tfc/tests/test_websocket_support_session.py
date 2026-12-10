@@ -10,7 +10,8 @@ from urllib.parse import quote
 import pytest
 from asgiref.testing import ApplicationCommunicator
 
-from accounts.services.token_service import issue_sos_tokens, issue_tokens
+from accounts.services.sos_service import start_sos_session
+from accounts.services.token_service import issue_tokens
 from tfc.middleware.jwt_auth import JWTAuthMiddleware
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -42,7 +43,8 @@ def _scope_seen_by_the_consumer(bearer):
 
 
 def test_a_support_session_is_marked_on_the_socket(user):
-    scope = _scope_seen_by_the_consumer(issue_sos_tokens(user)["access"])
+    tokens = start_sos_session(user, source="test")
+    scope = _scope_seen_by_the_consumer(tokens["access"])
 
     assert scope["support_session"] is True
 
