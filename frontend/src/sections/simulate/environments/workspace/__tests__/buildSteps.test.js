@@ -89,6 +89,19 @@ describe("buildStartTime", () => {
     ).toBe(attempt);
   });
 
+  it("times a later attempt from its own start, and not while it queues", () => {
+    const retry = { attempt: 2, attempt_started_at: attempt };
+    expect(
+      buildStartTime(
+        { ...retry, stage: "generating_environment" },
+        { events, approvedAt },
+      ),
+    ).toBe(attempt);
+    expect(
+      buildStartTime({ ...retry, stage: "queued" }, { events, approvedAt }),
+    ).toBeNull();
+  });
+
   it("ignores the attempt while queued, when it can still be the last one", () => {
     expect(
       buildStartTime(
