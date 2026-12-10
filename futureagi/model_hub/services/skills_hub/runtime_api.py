@@ -9,6 +9,7 @@ import json
 from collections import Counter, defaultdict
 from datetime import UTC, timedelta
 from math import isfinite
+from typing import Any
 from uuid import UUID
 
 from django.utils import timezone
@@ -973,8 +974,8 @@ def file_groups(facts, groups):
         "malformed_loads": 0,
     }
     logical = distinct_loads(facts.loads)
-    file_times = {}
-    seen_files = defaultdict(set)
+    file_times: dict[tuple[Any, ...], dict[str, tuple[Any, Any]]] = {}
+    seen_files: defaultdict[tuple[Any, ...], set[Any]] = defaultdict(set)
     with_evidence, malformed = set(), set()
     for load in facts.loads:
         key = load_key(load)
@@ -997,7 +998,9 @@ def file_groups(facts, groups):
             malformed.add(key)
         else:
             reported = set(load.get("files_read_ordinals", ()))
-            summary["unmatched_entries"] += len(reported - seen - set(evidence.ordinals))
+            summary["unmatched_entries"] += len(
+                reported - seen - set(evidence.ordinals)
+            )
             seen.update(reported)
     summary["loads_with_evidence"] = len(with_evidence)
     summary["malformed_loads"] = len(malformed)
@@ -1040,7 +1043,7 @@ def usage(*, principal, workspace, query):
         facts.mismatches = [
             row for row in facts.mismatches if row["start_time"] >= facts.start
         ]
-    groups = defaultdict(list)
+    groups: defaultdict[tuple[str, ...], list[Any]] = defaultdict(list)
     group_by = query["group_by"]
     file_index, file_times, files_read = {}, {}, None
     if group_by == "file":
@@ -1048,7 +1051,7 @@ def usage(*, principal, workspace, query):
         file_index, files_read, file_times = file_groups(facts, groups)
     loads_by_key = [] if group_by == "file" else facts.loads
     for load in loads_by_key:
-        key = (
+        key: tuple[str, ...] = (
             (str(load["skill_id"]),)
             if group_by == "skill"
             else (str(load["skill_version_id"]),)

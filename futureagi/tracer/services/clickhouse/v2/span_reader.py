@@ -4588,7 +4588,8 @@ def merge_span_attributes(
     if isinstance(extra, dict):
         out.update(extra)
     restore_promoted_attributes(out, span_input=span_input, span_output=span_output)
-    return stored_file_attributes(out, ch_numbers=True)
+    merged: dict[str, Any] = stored_file_attributes(out, ch_numbers=True)
+    return merged
 
 
 def _ch_span_attributes(span: CHSpan) -> dict[str, Any]:

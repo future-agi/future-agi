@@ -53,7 +53,7 @@ def _without_file_evidence(attributes, prefix=""):
 def sanitize_skill_files_read(attributes: dict[str, Any]) -> dict[str, Any]:
     """Drop unknown keys and malformed values without retaining any emitter text."""
 
-    result = _without_file_evidence(attributes)
+    result: dict[str, Any] = _without_file_evidence(attributes)
     if result is attributes:
         return attributes
     ordinals = attributes.get(ORDINAL_KEY)

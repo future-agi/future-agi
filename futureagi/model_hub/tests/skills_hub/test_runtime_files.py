@@ -168,7 +168,9 @@ def test_file_key_requires_consistent_organization(
 ):
     project = make_project("Own", workspace)
     obj = project if inconsistent == "project" else version.skill
-    type(obj)._base_manager.filter(pk=obj.pk).update(organization=hub_other_organization)
+    type(obj)._base_manager.filter(pk=obj.pk).update(
+        organization=hub_other_organization
+    )
     assert resolve_skill_file_keys([f"{version.pk}:0"], [str(project.pk)]) == []
 
 

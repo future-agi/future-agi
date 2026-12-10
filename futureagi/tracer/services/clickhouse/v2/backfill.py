@@ -70,13 +70,13 @@ from psycopg.rows import dict_row
 if not __package__:
     _HERE = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, os.path.abspath(os.path.join(_HERE, "../../../..")))
-from tracer.services.clickhouse.v2.adapter import (       # noqa: E402
+from tracer.services.clickhouse.v2.adapter import (  # noqa: E402
     CH_INSERT_COLUMNS,
     AdapterError,
     adapt,
     row_to_tuple,
 )
-from tracer.utils.skill_files_read import (                # noqa: E402
+from tracer.utils.skill_files_read import (  # noqa: E402
     nonspan_attributes,
     stored_events,
     stored_file_attributes,

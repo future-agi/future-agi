@@ -13,11 +13,12 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2_grpc import (
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 
+from tracer.utils.otlp_file_evidence import sanitize_otlp_proto
+
 logger = structlog.get_logger(__name__)
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.payload_storage import PAYLOAD_DEFAULT_TTL, payload_storage
-from tracer.utils.otlp_file_evidence import sanitize_otlp_proto
 from tracer.utils.trace_ingestion import bulk_create_observation_span_task
 
 

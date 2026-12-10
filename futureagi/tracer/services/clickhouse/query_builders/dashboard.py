@@ -895,7 +895,8 @@ class DashboardQueryBuilder:
             bd
             for bd in self.breakdowns
             if bd.get("type", "system_metric") == "system_metric"
-            and bd.get("name") in {"skill", "skill_version", "skill_agent", "skill_file"}
+            and bd.get("name")
+            in {"skill", "skill_version", "skill_agent", "skill_file"}
         ]
         if skill_dimensions:
             return self._build_skill_cohort_metric(metric, skill_dimensions)
@@ -3128,7 +3129,8 @@ class DashboardQueryBuilder:
                 bd.get("name")
                 for bd in self.breakdowns
                 if bd.get("type", "system_metric") == "system_metric"
-                and bd.get("name") in {"skill", "skill_version", "skill_agent", "skill_file"}
+                and bd.get("name")
+                in {"skill", "skill_version", "skill_agent", "skill_file"}
             ),
             None,
         )
