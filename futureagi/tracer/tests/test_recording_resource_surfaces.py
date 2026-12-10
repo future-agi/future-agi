@@ -315,11 +315,12 @@ def _physical_detail_with_empty_evidence(
     nothing: only the span's own resource marks can withhold it. The keyword
     arguments of each ``span_for_run`` call are appended to ``calls``."""
     context.monkeypatch.setattr(span_views, "V2AnalyticsQueryService", object)
-    real = span_views.span_for_run
 
+    # Wraps the module's own function, not the view's attribute, which an
+    # earlier call of this helper in the same test has already replaced.
     def recording(*args: Any, **kwargs: Any) -> Any:
         calls.append(kwargs)
-        return real(*args, **kwargs)
+        return span_for_run(*args, **kwargs)
 
     context.monkeypatch.setattr(span_views, "span_for_run", recording)
     row = span_row(context.observe_project, _content())
