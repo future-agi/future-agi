@@ -363,6 +363,8 @@ def bearer_is_support_session(user, token: str) -> bool:
         token_id = decrypt_message(token).get("id")
     except AuthenticationFailed:
         return True
+    if token_id is None:
+        return True
     own_sign_in = (
         AuthToken.objects.filter(id=token_id, user_id=user.pk)
         .exclude(auth_origin=SOS_ORIGIN)
