@@ -2041,7 +2041,11 @@ def _run_tool_evaluation_standalone(call_execution, test_execution):
         )
 
     except Exception as e:
+        # The evaluation body can raise with a judge's text in the message, so
+        # only the class and frame locations are logged.
         logger.error(
-            f"Error in _run_tool_evaluation_standalone for call {call_execution.id}: {str(e)}"
+            "simulate_tool_evaluation_run_failed",
+            call_execution_id=str(call_execution.id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
-        traceback.print_exc()

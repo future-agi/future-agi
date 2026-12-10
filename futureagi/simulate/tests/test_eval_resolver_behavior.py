@@ -1248,6 +1248,48 @@ def test_xl_tool_eval_failure_records_a_fixed_reason_and_logs_only_the_class(
 
 
 @pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_xl_tool_eval_run_failure_logs_only_the_class(
+    test_execution, chat_call_execution, agent_definition, capsys
+):
+    """An error outside the per-call judge step, here while the judge reads the
+    transcript, reaches the run's last handler: its log names only the error
+    class, and nothing prints the error's text or a traceback."""
+    from structlog.testing import capture_logs
+
+    from simulate.temporal.activities import xl
+
+    agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
+    agent_definition.save(update_fields=["agent_type"])
+    error = RuntimeError(f"provider replied 500: {_JUDGE_TEXT}")
+    with (
+        capture_logs() as logs,
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.ToolEvalAgent") as judge,
+        patch("ee.agenthub.tool_eval_agent.adapters.ChatToolCallAdapter"),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+    ):
+        agent = judge.return_value
+        agent.llm = SimpleNamespace(model_name="synthetic-judge", cost={})
+        agent.evaluate_tool_calls.side_effect = error
+        xl._run_tool_evaluation_standalone(chat_call_execution, test_execution)
+
+    agent.evaluate_tool_calls.assert_called_once()
+    [failed] = [
+        e for e in logs if e.get("event") == "simulate_tool_evaluation_run_failed"
+    ]
+    assert failed["error_type"] == "RuntimeError"
+    assert failed["exception_traceback"][0]["error_type"] == "RuntimeError"
+    assert _JUDGE_TEXT not in repr(logs)
+    assert not [e for e in logs if e.get("exc_info")]
+    captured = capsys.readouterr()
+    assert _JUDGE_TEXT not in captured.out
+    assert _JUDGE_TEXT not in captured.err
+
+
+@pytest.mark.django_db
 @patch("simulate.temporal.activities.xl.close_old_connections", lambda: None)
 def test_xl_mismatch_error_write_stamps_failed_status(
     run_test, call_execution, transcript_data, eval_template
