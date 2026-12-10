@@ -150,13 +150,9 @@ class GetKeysView(APIView):
             )
 
 
-# A session support started for the user may not change the organization's keys.
-SUPPORT_REFUSED_ACTIONS = (
-    "generate_secret_key",
-    "enable_key",
-    "disable_key",
-    "delete_secret_key",
-)
+# A session support started for the user may not switch or delete the
+# organization's keys. Every other sign-in, SSO included, keeps its access.
+SUPPORT_REFUSED_ACTIONS = ("enable_key", "disable_key", "delete_secret_key")
 
 
 class SecretKeyAPIViewSet(ViewSet):
@@ -166,8 +162,10 @@ class SecretKeyAPIViewSet(ViewSet):
 
     def get_permissions(self):
         permission_classes = list(self.permission_classes)
-        if self.action in SUPPORT_REFUSED_ACTIONS:
+        if self.action == "generate_secret_key":
             permission_classes.append(RequiresIndependentAuth)
+        elif self.action in SUPPORT_REFUSED_ACTIONS:
+            permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
     # Map frontend field names (camelCase) to database field names
