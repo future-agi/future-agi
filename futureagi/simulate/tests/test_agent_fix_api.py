@@ -51,6 +51,7 @@ from simulate.selectors.agent_fix import (
     epoch_environments,
     inventory,
     judged_sub_goals,
+    launch_options,
 )
 from simulate.serializers.agent_fix import (
     AgentFixLaunchSerializer,
@@ -87,8 +88,12 @@ from simulate.tests.test_agent_fix_services import (
     _check,
     _executions,
     _fix_run,
+    _github_lists,
+    _launch,
     _legacy_objects,
+    _listing,
     _measured_by_the_sandbox,
+    _pin_github,
     _receipt,
     _receipts,
     _run,
@@ -1125,6 +1130,33 @@ class TestUserApi:
         assert entitled.call_args.args == (EEFeature.FIX_MY_AGENT,)
         assert not AgentFixRun.no_workspace_objects.exists()
 
+    def test_usage_refuses_both_form_and_launch_before_an_oversized_tree(
+        self, source_run, user, settings
+    ):
+        from ee.usage.exceptions import UsageLimitExceeded
+        from simulate.services.harness_usage import usage_limit_error
+
+        settings.AGENT_FIX_MAX_TREE_FILES = 5
+        _pin_github(source_run)
+        with (
+            patch("simulate.services.harness_usage.is_oss", return_value=False),
+            patch(
+                "ee.usage.services.metering.check_usage",
+                return_value=_out_of_credits().check_result,
+            ),
+            _github_lists(_listing(6)) as github,
+        ):
+            options = launch_options(source_run)
+            with pytest.raises(UsageLimitExceeded) as refused:
+                _launch(source_run, user)
+            direct = usage_limit_error(refused.value)
+
+        assert refused.value.check_result.error_code == "BUDGET_PAUSED"
+        assert options.blocked.code == direct.code == "usage_limit"
+        assert direct.status_code == 402
+        github.listing.assert_not_called()
+        assert not AgentFixRun.no_workspace_objects.exists()
+
     def test_out_of_ai_credits_nothing_starts(self, auth_client, source_run, temporal):
         decision = _out_of_credits().check_result.model_dump(mode="json")
         with patch(
@@ -1510,7 +1542,7 @@ class TestUserApi:
     def test_launch_options_say_what_would_refuse_the_launch(
         self, auth_client, environment, source_run
     ):
-        _fix_run(source_run)
+        active = _fix_run(source_run)
 
         options = auth_client.get(
             f"{BASE}/launch-options/",
@@ -1523,6 +1555,8 @@ class TestUserApi:
             409,
             "fix_run_active",
         )
+        assert launched.json()["fix_run_id"] == str(active.id)
+        assert launched.json()["environment_id"] == str(environment.id)
 
     @pytest.mark.parametrize(
         ("agent", "code"),
@@ -1663,6 +1697,59 @@ class TestUserApi:
         assert body["suggested"]["target_scenario_keys"] == []
         assert body["suggested"]["protected_scenario_keys"] == []
         assert body["blocked"]["code"] == "fix_source_eval_only_failures"
+
+    @pytest.mark.parametrize("all_skipped", [False, True])
+    def test_launch_options_does_not_mark_skipped_required_eval_as_passed(
+        self, auth_client, environment, settings, all_skipped
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        run = _run(
+            environment,
+            key="skipped-required-all" if all_skipped else "skipped-required-one",
+        )
+        _receipts(run, {KEYS[0]: {"refunded": True}, KEYS[1]: {"refunded": True}})
+        template = EvalTemplate.objects.create(
+            name="Pass/Fail Eval",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        coherence_eval = SimulateEvalConfig.objects.create(
+            name="Coherence",
+            eval_template=template,
+            run_test=run.run_test,
+            config={"required": True},
+        )
+        for execution in _executions(run):
+            key = execution.source_scenario.scenario_key
+            call = execution.call_execution
+            skipped = all_skipped or key == KEYS[1]
+            call.eval_outputs = {
+                str(coherence_eval.id): (
+                    {"status": "skipped", "skipped": True, "output": None}
+                    if skipped
+                    else {"status": "Completed", "output": "Passed"}
+                )
+            }
+            call.save(update_fields=["eval_outputs"])
+
+        response = auth_client.get(
+            f"{BASE}/launch-options/",
+            {"source_run_id": str(run.test_execution_id)},
+        )
+
+        assert response.status_code == 200, response.content
+        body = response.json()
+        by_key = {row["key"]: row for row in body["scenarios"]}
+        assert by_key[KEYS[1]]["passed"] is None
+        assert KEYS[1] not in body["suggested"]["protected_scenario_keys"]
+        if all_skipped:
+            assert by_key[KEYS[0]]["passed"] is None
+            assert body["suggested"]["protected_scenario_keys"] == []
+            assert body["blocked"]["code"] == "fix_source_unjudged"
+        else:
+            assert by_key[KEYS[0]]["passed"] is True
+            assert body["suggested"]["protected_scenario_keys"] == [KEYS[0]]
 
     def test_launch_options_does_not_mark_unmeasured_sub_goals_as_passed(
         self, auth_client, environment

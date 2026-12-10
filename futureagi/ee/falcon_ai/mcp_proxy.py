@@ -85,44 +85,55 @@ class MCPConnectorProxy:
                 unique.append(u)
         return unique
 
-    def _parse_response(self, response):
-        """Parse an MCP response — handles both JSON and SSE-wrapped JSON-RPC."""
-        content_type = response.headers.get("content-type", "")
+    @staticmethod
+    def _parse_body(content_type, body):
+        """Parse an MCP response body — JSON or SSE-wrapped JSON-RPC."""
         if "text/event-stream" in content_type:
             # SSE response — extract JSON-RPC from event data
-            for line in response.text.splitlines():
+            for line in body.decode("utf-8", errors="replace").splitlines():
                 if line.startswith("data: "):
                     try:
                         return json.loads(line[6:])
                     except json.JSONDecodeError:
                         continue
             raise ValueError("No valid JSON-RPC found in SSE response")
-        return response.json()
+        return json.loads(body)
 
     def _post_jsonrpc(self, url, payload, headers, timeout=None):
         """POST a JSON-RPC request and return the parsed response.
 
-        Raises on HTTP errors or non-JSON responses.
+        Raises on HTTP errors or non-JSON responses. The body is read only up
+        to ``outbound.MAX_RESPONSE_BYTES``; past that it raises
+        ``outbound.ResponseTooLarge``, and the body of an error status is not
+        read at all.
         """
         timeout = timeout or self.TIMEOUT
         with outbound.client(timeout) as client:
-            response = client.post(url, json=payload, headers=headers)
-            response.raise_for_status()
-            return self._parse_response(response)
+            with client.stream("POST", url, json=payload, headers=headers) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "")
+                body = outbound.read_body(response)
+        return self._parse_body(content_type, body)
 
     async def _async_post_jsonrpc(self, url, payload, headers, timeout=None):
-        """Async version of _post_jsonrpc."""
+        """Async version of _post_jsonrpc, with the same bounded read."""
         timeout = timeout or self.TIMEOUT
         async with outbound.async_client(timeout) as client:
-            response = await client.post(url, json=payload, headers=headers)
-            response.raise_for_status()
-            return self._parse_response(response)
+            async with client.stream(
+                "POST", url, json=payload, headers=headers
+            ) as response:
+                response.raise_for_status()
+                content_type = response.headers.get("content-type", "")
+                body = await outbound.aread_body(response)
+        return self._parse_body(content_type, body)
 
     def _initialize_session(self, url, headers, timeout=None):
         """Perform MCP initialize handshake and return the Mcp-Session-Id.
 
         MCP streamable HTTP requires: initialize → initialized notification → ready.
         Returns session_id string or None if server doesn't use sessions.
+        Only the status and headers of both replies are used; neither body
+        is read.
         """
         timeout = timeout or self.TIMEOUT
         init_payload = {
@@ -136,9 +147,11 @@ class MCPConnectorProxy:
             },
         }
         with outbound.client(timeout) as client:
-            response = client.post(url, json=init_payload, headers=headers)
-            response.raise_for_status()
-            session_id = response.headers.get("mcp-session-id")
+            with client.stream(
+                "POST", url, json=init_payload, headers=headers
+            ) as response:
+                response.raise_for_status()
+                session_id = response.headers.get("mcp-session-id")
 
             # Send initialized notification (no id = notification)
             notif_payload = {
@@ -148,12 +161,13 @@ class MCPConnectorProxy:
             notif_headers = {**headers}
             if session_id:
                 notif_headers["Mcp-Session-Id"] = session_id
-            client.post(url, json=notif_payload, headers=notif_headers)
+            with client.stream("POST", url, json=notif_payload, headers=notif_headers):
+                pass
 
         return session_id
 
     async def _async_initialize_session(self, url, headers, timeout=None):
-        """Async version of _initialize_session."""
+        """Async version of _initialize_session; neither body is read."""
         timeout = timeout or self.TIMEOUT
         init_payload = {
             "jsonrpc": "2.0",
@@ -166,9 +180,11 @@ class MCPConnectorProxy:
             },
         }
         async with outbound.async_client(timeout) as client:
-            response = await client.post(url, json=init_payload, headers=headers)
-            response.raise_for_status()
-            session_id = response.headers.get("mcp-session-id")
+            async with client.stream(
+                "POST", url, json=init_payload, headers=headers
+            ) as response:
+                response.raise_for_status()
+                session_id = response.headers.get("mcp-session-id")
 
             notif_payload = {
                 "jsonrpc": "2.0",
@@ -177,7 +193,10 @@ class MCPConnectorProxy:
             notif_headers = {**headers}
             if session_id:
                 notif_headers["Mcp-Session-Id"] = session_id
-            await client.post(url, json=notif_payload, headers=notif_headers)
+            async with client.stream(
+                "POST", url, json=notif_payload, headers=notif_headers
+            ):
+                pass
 
             return session_id
 
@@ -624,6 +643,7 @@ class MCPConnectorProxy:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
+            "Accept-Encoding": "identity",
         }
         if connector.auth_type == "api_key":
             if outbound.header_name_allowed(connector.auth_header_name):
