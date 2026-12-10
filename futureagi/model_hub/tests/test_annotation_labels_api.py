@@ -430,6 +430,42 @@ class TestArchiveAndRestore:
         archived_label = next(r for r in results if str(r["id"]) == str(label_id))
         assert archived_label["archived"] is True
 
+    @pytest.mark.parametrize("flag", ["archived", "include_archived"])
+    def test_archived_lists_stay_in_request_workspace(
+        self, auth_client, organization, workspace, user, flag
+    ):
+        """Archived label lists show only the active workspace's labels."""
+        from accounts.models.workspace import Workspace
+
+        other_workspace = Workspace.objects.create(
+            name="Archived Scope Other Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        mine = AnnotationsLabels.all_objects.create(
+            name="Archived Mine",
+            type="text",
+            organization=organization,
+            workspace=workspace,
+            deleted=True,
+        )
+        theirs = AnnotationsLabels.all_objects.create(
+            name="Archived Theirs",
+            type="text",
+            organization=organization,
+            workspace=other_workspace,
+            deleted=True,
+        )
+
+        resp = auth_client.get(BASE_URL, {flag: "true"})
+
+        assert resp.status_code == status.HTTP_200_OK
+        ids = [str(r["id"]) for r in resp.data["results"]]
+        assert str(mine.id) in ids
+        assert str(theirs.id) not in ids
+
     def test_restore_archived_label(self, auth_client):
         """TC-20: Restore a soft-deleted label."""
         label_id = self._create_and_get_id(auth_client)
