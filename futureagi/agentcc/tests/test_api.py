@@ -1204,7 +1204,83 @@ class TestAgentccAPIKeyAPI:
             status.HTTP_403_FORBIDDEN,
         ]
 
-    def test_destroy_api_key_removes_row(self, auth_client, organization, workspace):
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_destroy_api_key_revokes_before_gateway_call(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-destroy-revoke",
+            name="destroy-revoke",
+            organization=organization,
+            workspace=workspace,
+        )
+        seen = []
+
+        def _gateway_revoke(_gateway_key_id):
+            seen.append(AgentccAPIKey.no_workspace_objects.get(pk=key.pk).status)
+
+        mock_client = MagicMock()
+        mock_client.revoke_key.side_effect = _gateway_revoke
+        mock_get_client.return_value = mock_client
+
+        response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert seen == [AgentccAPIKey.REVOKED]
+        mock_client.revoke_key.assert_called_once_with("gw-destroy-revoke")
+        stored = AgentccAPIKey.all_objects.get(pk=key.pk)
+        assert stored.status == AgentccAPIKey.REVOKED
+        assert stored.deleted is True
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_after_destroy_does_not_restore_key(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
+        key = AgentccAPIKey.objects.create(
+            gateway_key_id="gw-destroy-sync",
+            key_prefix="sk-agentcc-s...",
+            name="destroy-sync",
+            organization=organization,
+            workspace=workspace,
+        )
+        mock_client = MagicMock()
+        mock_get_client.return_value = mock_client
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "gw-destroy-sync",
+                    "key_prefix": "sk-agentcc-s...",
+                    "name": "destroy-sync",
+                    "status": "active",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_client.import_keys.return_value = {"loaded": 0}
+
+        delete_response = auth_client.delete(f"/agentcc/api-keys/{key.id}/")
+        assert delete_response.status_code == status.HTTP_200_OK
+        sync_response = auth_client.post("/agentcc/api-keys/sync/")
+
+        assert sync_response.status_code == status.HTTP_200_OK
+        stored = AgentccAPIKey.all_objects.get(pk=key.pk)
+        assert stored.status == AgentccAPIKey.REVOKED
+        assert stored.deleted is True
+        assert (
+            AgentccAPIKey.all_objects.filter(
+                gateway_key_id="gw-destroy-sync"
+            ).count()
+            == 1
+        )
+        assert not AgentccAPIKey.all_objects.filter(
+            gateway_key_id="gw-destroy-sync",
+            status=AgentccAPIKey.ACTIVE,
+        ).exists()
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_destroy_api_key_removes_row(
+        self, mock_get_client, auth_client, organization, workspace
+    ):
         key = AgentccAPIKey.objects.create(
             gateway_key_id="gw-destroy",
             name="destroy-me",

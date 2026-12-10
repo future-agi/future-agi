@@ -279,11 +279,13 @@ def sync_keys(org=None):
             continue
         org_gateway_keys.append(gk)
 
-    # Bulk-fetch all local keys in one query instead of N+1
+    # Bulk-fetch all local keys in one query instead of N+1. Soft-deleted
+    # rows are included (the base manager applies no filters) so a deleted
+    # key stays revoked instead of being re-created as active.
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
     existing_keys = {
         k.gateway_key_id: k
-        for k in AgentccAPIKey.no_workspace_objects.filter(
+        for k in AgentccAPIKey._base_manager.filter(
             gateway_key_id__in=all_gw_ids,
         )
     }
@@ -341,7 +343,7 @@ def sync_keys(org=None):
                 )
                 continue  # Skip — can't create without org
 
-            AgentccAPIKey.no_workspace_objects.update_or_create(
+            AgentccAPIKey._base_manager.update_or_create(
                 gateway_key_id=gateway_key_id,
                 defaults={
                     "organization": gw_org,

@@ -140,6 +140,20 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    def destroy(self, request, *args, **kwargs):
+        try:
+            api_key = self.get_object()
+            # Retire the key first (stored record, then gateway) so it stops
+            # working and a later Sync cannot restore it as active.
+            auth_bridge.revoke_key(api_key)
+            api_key.delete()
+            return self._gm.success_response({"deleted": True})
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except Exception as e:
+            logger.exception("api_key_destroy_error", error=str(e))
+            return self._gm.bad_request(str(e))
+
     @action(detail=True, methods=["post"])
     def revoke(self, request, pk=None):
         try:
