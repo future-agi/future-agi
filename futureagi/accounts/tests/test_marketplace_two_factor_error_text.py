@@ -283,7 +283,7 @@ class TestGCPSignup:
 class TestTOTPSetup:
     path = "/accounts/2fa/totp/setup/"
 
-    def test_unexpected_value_error_gets_fixed_text(self, auth_client, user):
+    def test_unexpected_value_error_gets_fixed_text(self, signed_in_client, user):
         with (
             patch(
                 "accounts.views.two_factor_views.create_totp_device",
@@ -291,7 +291,7 @@ class TestTOTPSetup:
             ),
             capture_logs() as records,
         ):
-            response = auth_client.post(self.path)
+            response = signed_in_client.post(self.path)
 
         body = response.content.decode()
         assert response.status_code == 400
@@ -301,13 +301,13 @@ class TestTOTPSetup:
         record = _assert_logged(records, "totp_setup_failed", "ValueError")
         assert record["user_id"] == str(user.id)
 
-    def test_known_setup_message_still_reaches_the_caller(self, auth_client):
-        secret = auth_client.post(self.path).json()["secret"]
-        auth_client.post(
+    def test_known_setup_message_still_reaches_the_caller(self, signed_in_client):
+        secret = signed_in_client.post(self.path).json()["secret"]
+        signed_in_client.post(
             "/accounts/2fa/totp/confirm/", {"code": pyotp.TOTP(secret).now()}
         )
 
-        response = auth_client.post(self.path)
+        response = signed_in_client.post(self.path)
 
         assert response.status_code == 400
         assert (
