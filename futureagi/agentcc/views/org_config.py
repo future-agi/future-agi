@@ -20,10 +20,12 @@ from agentcc.serializers.guardrail_policy import (
 from agentcc.serializers.org_config import (
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
+    InvalidKeyPolicy,
     MissingEvalId,
     futureagi_checks,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_inline_key_policies,
 )
 from agentcc.services.config_push import GATEWAY_SYNC_WARNING, validate_org_config
 from agentcc.services.guardrail_sync import (
@@ -285,6 +287,15 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # Fail closed: an older version can hold keys the gateway contract
             # no longer accepts.
             validate_org_config(instance)
+            # The key-policy rules a save applies: an older version can hold an
+            # inline key policy the key-policy API refuses, or one that names
+            # a key the gateway will not match.
+            try:
+                validate_inline_key_policies(
+                    instance.guardrails or {}, organization=org, lookups=lookups
+                )
+            except InvalidKeyPolicy as exc:
+                return self._gm.bad_request(exc.detail)
 
             with transaction.atomic():
                 # Deactivate current active config

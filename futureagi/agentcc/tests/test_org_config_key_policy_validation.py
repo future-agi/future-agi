@@ -57,6 +57,66 @@ def _save(client: APIClient, url: str, field: str, policies: list):
     return response, push
 
 
+@spellings
+@pytest.mark.parametrize(
+    "key_ids", [["gw-missing"], "dashboard"], ids=["unknown", "dashboard-id"]
+)
+def test_activating_a_version_with_a_refused_key_policy_is_refused(
+    auth_client: APIClient,
+    organization: Organization,
+    field: str,
+    keys_field: str,
+    key_ids: object,
+) -> None:
+    """An older version saved before inline key policies were checked does not
+    go live again with one the key-policy API, or the gateway, would refuse."""
+    _seed(organization)
+    key = _key(organization)
+    refs = [str(key.id)] if key_ids == "dashboard" else key_ids
+    older = AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=2,
+        is_active=False,
+        guardrails={field: [_policy(keys_field, refs)]},
+    )
+
+    with patch(PUSH[ORG], return_value=True) as push:
+        response = auth_client.post(f"{ORG}{older.id}/activate/", format="json")
+
+    assert response.status_code == 400, response.json()
+    versions = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
+    assert sorted(versions.values_list("version", "is_active")) == [
+        (1, True),
+        (2, False),
+    ]
+    push.assert_not_called()
+
+
+@spellings
+def test_activating_a_version_with_a_valid_key_policy_still_works(
+    auth_client: APIClient,
+    organization: Organization,
+    field: str,
+    keys_field: str,
+) -> None:
+    _seed(organization)
+    _key(organization)
+    older = AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=2,
+        is_active=False,
+        guardrails={field: [_policy(keys_field, ["gw-editor"])]},
+    )
+
+    with patch(PUSH[ORG], return_value=True) as push:
+        response = auth_client.post(f"{ORG}{older.id}/activate/", format="json")
+
+    assert response.status_code == 200, response.json()
+    older.refresh_from_db()
+    assert older.is_active is True
+    push.assert_called_once()
+
+
 def _assert_refused(
     client: APIClient,
     organization: Organization,
