@@ -32,11 +32,10 @@ def is_error_feed_entitled(*, organization_id: str | uuid.UUID | None) -> bool:
         )
     except FeatureUnavailable:
         return False
-    except Exception as exc:
-        logger.warning(
+    except Exception:
+        logger.exception(
             "error_feed_entitlement_check_failed",
             organization_id=str(organization_id) if organization_id else None,
-            error=str(exc),
         )
         return False
     return True

@@ -487,7 +487,9 @@ class TestErrorFeedEmailAlerts:
             source_key=f"unsub-empty:{issue.id}"
         )
         events._queue_event(event)
-        assert not ErrorFeedAlertDelivery.no_workspace_objects.filter(rule=rule).exists()
+        assert not ErrorFeedAlertDelivery.no_workspace_objects.filter(
+            rule=rule
+        ).exists()
         assert not ErrorFeedAlertIssueState.no_workspace_objects.filter(
             rule=rule
         ).exists()
