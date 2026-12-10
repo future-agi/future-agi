@@ -1299,15 +1299,15 @@ def _connector_credential_readiness(
     detected = [name for name in detected_connectors if name in CONNECTOR_ALIASES]
     missing = [] if remote else missing_provider_credentials(agent, detected)
     present = present_provider_aliases(agent)
-    file_aliases = set() if remote else set(required_credential_files)
-    required_files = _required_credential_files(
-        payload, file_aliases, [*source_api_keys, *optional_source_api_keys]
-    )
-    missing.extend(sorted(required_files - present))
     provided = present | {
         str(name).upper()
         for name in (payload["source"].get("environment_values") or {})
     }
+    file_aliases = set() if remote else set(required_credential_files)
+    required_files = _required_credential_files(
+        file_aliases, [*source_api_keys, *optional_source_api_keys], provided
+    )
+    missing.extend(sorted(required_files - present))
     from simulate.services.harness_credential_probes import PROVIDER_PROBES
 
     family_aliases = {
@@ -1409,6 +1409,7 @@ def _connector_credential_readiness(
         )
     return {
         "missing": [*missing, *api_missing],
+        "required_files": sorted(required_files),
         "report": {
             "scanned_files": scanned_files,
             "detected_connectors": detected if connector == "auto" else [connector],
@@ -1467,26 +1468,24 @@ def scan_parts(
     )
 
 
-def _required_credential_files(
-    payload, required_files, source_api_keys, held=()
-) -> set[str]:
-    """The scanned credential files a run must upload: not the Vertex ADC file when
-    the run carries a model-provider key its code reads, since such code runs on
-    whichever provider it is given."""
+def _required_credential_files(file_aliases, source_api_keys, carried) -> set[str]:
+    """The scanned credential files a run must upload.
+
+    Heuristic (shortcut): waive the Vertex ADC file when the run carries a
+    model-provider key its code reads (required or optional). Multi-provider
+    repos commonly read fallback keys via nullable ``os.getenv`` alongside
+    Vertex and run on whichever provider is configured; a Vertex-primary repo
+    that also reads another provider's key (e.g. for embeddings) will pass
+    preflight under this waiver and fail at runtime if only that key is given.
+    """
     from simulate.services.harness_credential_probes import LLM_API_KEYS
     from simulate.services.hosted_harness_gateway import TARGET_GOOGLE_ADC_ALIAS
 
-    carried = {
-        str(name).upper()
-        for name in (
-            *(payload["agent"].get("secret_refs") or {}),
-            *(payload["source"].get("environment_values") or {}),
-            *held,
-        )
-    }
-    if LLM_API_KEYS & set(source_api_keys) & carried:
-        return set(required_files) - {TARGET_GOOGLE_ADC_ALIAS}
-    return set(required_files)
+    detected_keys = {str(name).upper() for name in source_api_keys}
+    carried_keys = {str(name).upper() for name in carried}
+    if LLM_API_KEYS & detected_keys & carried_keys:
+        return set(file_aliases) - {TARGET_GOOGLE_ADC_ALIAS}
+    return set(file_aliases)
 
 
 def _validate_required_credential_files(
@@ -1497,13 +1496,17 @@ def _validate_required_credential_files(
     from simulate.services.hosted_harness import HostedHarnessError
 
     analysis = _preflight_source_connectors(organization, payload, workspace_id)
-    _, required_files, _, api_keys, optional_api_keys = scan_parts(analysis)
+    _, file_aliases, _, api_keys, optional_api_keys = scan_parts(analysis)
     present = {
         str(alias).upper()
         for alias in (*(payload["agent"].get("secret_refs") or {}), *available_names)
     }
+    carried = present | {
+        str(name).upper()
+        for name in (payload["source"].get("environment_values") or {})
+    }
     required = _required_credential_files(
-        payload, required_files, [*api_keys, *optional_api_keys], available_names
+        file_aliases, [*api_keys, *optional_api_keys], carried
     )
     missing = sorted(required - present)
     if missing:
@@ -1903,11 +1906,7 @@ def run_preflight_checks(
         source_error,
         scanned,
         secret_readiness["missing"],
-        sorted(
-            _required_credential_files(
-                secret_payload, required_files, [*api_keys, *optional_api_keys]
-            )
-        ),
+        secret_readiness["required_files"],
         secret_probe,
         str(secret_payload["agent"].get("connector") or ""),
     )
