@@ -197858,6 +197858,11 @@
                     "type": "string",
                     "default": "",
                     "maxLength": 2000
+                },
+                "notify_me": {
+                    "title": "Notify me",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },

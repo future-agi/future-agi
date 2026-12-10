@@ -328,6 +328,7 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
       reply_latency_margin_pct: 25,
       cost_margin_pct: 25,
       cost_limit_usd: null,
+      notify_me: true,
     });
   }, { timeout: UI_READY });
 

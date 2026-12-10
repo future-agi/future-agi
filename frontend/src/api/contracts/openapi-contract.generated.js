@@ -69260,6 +69260,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           default: "",
           maxLength: 2000,
         },
+        notify_me: {
+          title: "Notify me",
+          type: "boolean",
+          default: false,
+        },
       },
     },
     AgentFixVerifyOptions: {

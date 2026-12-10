@@ -28906,6 +28906,7 @@ export interface AgentFixVerifyCreateApi {
   agent_version_id: string;
   /** @maxLength 2000 */
   summary?: string;
+  notify_me?: boolean;
 }
 
 export interface AgentFixVerifyAgentVersionApi {

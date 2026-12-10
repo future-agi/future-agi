@@ -1700,3 +1700,4 @@ class AgentFixVerifyCreateSerializer(serializers.Serializer):
     summary = serializers.CharField(
         required=False, allow_blank=True, default="", max_length=OUTSIDE_SUMMARY_MAX
     )
+    notify_me = serializers.BooleanField(required=False, default=False)
