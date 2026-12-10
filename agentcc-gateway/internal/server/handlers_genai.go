@@ -102,7 +102,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// body is refused, for every action, before it is read for anything else,
 	// before the model is looked up, and before anything is sent.
 	if err := genaifmt.CheckUniqueKeys(body); err != nil {
-		genaifmt.WriteAPIError(w, genaiBodyRefusal(err))
+		genaifmt.WriteAPIError(w, jsonBodyRefusal(err))
 		return
 	}
 
@@ -822,11 +822,12 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	}
 }
 
-// genaiBodyRefusal is the 400 for a body genaifmt.CheckUniqueKeys refuses. Only
-// a repeated key's own text is passed on: it names the key's path and never a
-// value. Every other refusal gets a fixed message. Built by the gateway's body
-// refusal constructor, so a release boundary keeps the message as written.
-func genaiBodyRefusal(err error) *models.APIError {
+// jsonBodyRefusal is the 400 for a body genaifmt.CheckUniqueKeys refuses, on
+// the GenAI and the Anthropic Messages routes alike. Only a repeated key's own
+// text is passed on: it names the key's path and never a value. Every other
+// refusal gets a fixed message. Built by the gateway's body refusal
+// constructor, so a release boundary keeps the message as written.
+func jsonBodyRefusal(err error) *models.APIError {
 	switch {
 	case errors.Is(err, genaifmt.ErrRepeatedKey):
 		return models.ErrJSONBodyRefusal("repeated_json_key", err.Error())
