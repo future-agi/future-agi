@@ -1,9 +1,10 @@
 """Primary-indexed F6 LSH candidate narrowing over ``f6_grouping_buckets``.
 
-Small and medium projects stay on the single-statement exact cosine scan in
-``GroupingFeatureStore.candidate_occurrences``. When a project's eligible
-candidate count exceeds ``LSH_EXACT_FALLBACK_THRESHOLD`` (for example,
-multi-million-trace tenants), this module probes exact + 1-bit Hamming
+Gated behind ``settings.ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED`` (off by
+default) so grouping keeps exact cosine retrieval in
+``GroupingFeatureStore.candidate_occurrences`` unless explicitly opted in.
+When enabled and a project's eligible candidate count exceeds
+``LSH_EXACT_FALLBACK_THRESHOLD``, this module probes exact + 1-bit Hamming
 neighbor LSH buckets in ClickHouse first so the downstream ``IN %(candidates)s``
 exact cosine scan stays well under ``MAX_QUERY_BYTES`` (16 MB).
 """
@@ -16,6 +17,8 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from django.conf import settings
+
 from tracer.services.clickhouse.client import ClickHouseClient
 from tracer.services.grouping.feature_store import (
     BUCKET_TABLE,
@@ -27,6 +30,11 @@ LSH_EXACT_FALLBACK_THRESHOLD = 2000
 MAX_LSH_CANDIDATES = 20000
 VALID_LSH_VIEWS = frozenset({"semantics", "task"})
 BUCKET_KEY_RE = re.compile(r"^(semantics|task):([0-7]):(\d{1,3})$")
+
+
+def lsh_narrowing_enabled() -> bool:
+    """Return whether opt-in LSH candidate narrowing is enabled (default False)."""
+    return bool(getattr(settings, "ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED", False))
 
 
 def _parse_bucket_entry(view: str, raw: object) -> tuple[int, int] | None:
@@ -89,12 +97,17 @@ def narrow_candidates_with_lsh(
 ) -> list[dict[str, Any]]:
     """Narrow oversized per-view candidate lists using ``f6_grouping_buckets``.
 
-    For any view with ``<= LSH_EXACT_FALLBACK_THRESHOLD`` eligible candidates,
-    returns all eligible candidates unchanged (100% exact). For larger views,
-    probes ``f6_grouping_buckets`` using exact + 1-bit Hamming neighbors and
-    intersects with the caller's eligible candidates, keeping at most
-    ``MAX_LSH_CANDIDATES`` highest-collision candidates per view.
+    Returns all eligible candidates unchanged whenever
+    ``settings.ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED`` is false or a view
+    has ``<= LSH_EXACT_FALLBACK_THRESHOLD`` eligible candidates (100% exact).
+    When enabled for larger views, probes ``f6_grouping_buckets`` using exact +
+    1-bit Hamming neighbors and intersects with the caller's eligible
+    candidates, keeping at most ``MAX_LSH_CANDIDATES`` highest-collision
+    candidates per view.
     """
+    if not lsh_narrowing_enabled():
+        return list(candidates)
+
     candidates_by_view: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in candidates:
         candidates_by_view[str(item["view"])].append(item)

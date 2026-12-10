@@ -1,7 +1,10 @@
 """Bounded, version-bound F6 candidate window for one claimed cohort."""
 
 import json
+import uuid
 from collections import defaultdict
+from collections.abc import Sequence
+from typing import Any
 
 from django.db import transaction
 from django.db.models import F, Q
@@ -23,6 +26,7 @@ from tracer.services.grouping.control import GroupingConflict
 from tracer.services.grouping.feature_store import GroupingFeatureStore
 from tracer.services.grouping.lsh_narrowing import (
     LSH_EXACT_FALLBACK_THRESHOLD,
+    lsh_narrowing_enabled,
     narrow_candidates_with_lsh,
 )
 from tracer.services.grouping.sampling import (
@@ -100,6 +104,34 @@ def rank_f6_occurrences(
         for rank, candidate_id in enumerate(ranked[:NEIGHBOURS_PER_VIEW], start=1):
             scores[candidate_id] += 1 / (RRF_K + rank)
     return sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+
+
+def _select_candidates_for_retrieval(
+    *,
+    store: GroupingFeatureStore,
+    organization_id: uuid.UUID,
+    project_id: uuid.UUID,
+    pending: Sequence[dict[str, Any]],
+    candidates: Sequence[dict[str, Any]],
+    limit: int,
+) -> Sequence[dict[str, Any]]:
+    # Exact cosine stays the default; LSH candidate narrowing is gated behind
+    # settings.ERROR_FEED_GROUPING_LSH_NARROWING_ENABLED (off by default).
+    store_client = getattr(store, "client", None)
+    if (
+        lsh_narrowing_enabled()
+        and store_client is not None
+        and len(candidates) > LSH_EXACT_FALLBACK_THRESHOLD
+    ):
+        return narrow_candidates_with_lsh(
+            client=store_client,
+            organization_id=organization_id,
+            project_id=project_id,
+            pending=pending,
+            candidates=candidates,
+            limit=limit,
+        )
+    return candidates
 
 
 def build_claim_context(
@@ -193,21 +225,14 @@ def build_claim_context(
                     for item in eligible_receipts
                     if str(item["finding__cluster_id"]) not in skip
                 ]
-            store_client = getattr(store, "client", None)
-            if (
-                store_client is not None
-                and len(candidates) > LSH_EXACT_FALLBACK_THRESHOLD
-            ):
-                scoped_candidates = narrow_candidates_with_lsh(
-                    client=store_client,
-                    organization_id=scope.organization_id,
-                    project_id=scope.project_id,
-                    pending=rows,
-                    candidates=candidates,  # type: ignore[arg-type]  # .values() rows are plain dicts
-                    limit=limit,
-                )
-            else:
-                scoped_candidates = candidates  # type: ignore[assignment]
+            scoped_candidates = _select_candidates_for_retrieval(
+                store=store,
+                organization_id=scope.organization_id,
+                project_id=scope.project_id,
+                pending=rows,
+                candidates=candidates,  # type: ignore[arg-type]  # .values() rows are plain dicts
+                limit=limit,
+            )
             nearest.update(
                 store.candidate_occurrences(
                     organization_id=scope.organization_id,
