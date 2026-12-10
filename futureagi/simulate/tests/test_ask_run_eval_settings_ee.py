@@ -440,3 +440,87 @@ def test_legacy_nested_keys_ignored_by_real_agent_evaluator_preserve_run_ask_par
         with_examples=False,
     )
     assert ask_built.__dict__ == run_built.__dict__
+
+
+@pytest.mark.django_db
+def test_binding_call_context_accepted_while_template_context_stays_refused(
+    organization, workspace, user, run
+):
+    import copy
+
+    from common.utils.data_injection import is_enabled
+
+    template = _make_agent_template(
+        organization, workspace, user, model="gpt-4o", versioned=False
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=run.run_test,
+        name=template.name,
+        model="gpt-4o-mini",
+        config={
+            "run_config": {
+                "agent_mode": "quick",
+                "data_injection": {"variables_only": True, "call_context": True},
+            }
+        },
+    )
+
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+    assert defn.model == "gpt-4o-mini"
+    assert "data_injection" not in (defn.runtime_config.get("run_config") or {})
+    ask_built = evals_module.build_eval_instance(
+        copy.deepcopy(dict(defn.runtime_config)),
+        template,
+        organization,
+        model=defn.config_model,
+        workspace=workspace,
+        with_examples=False,
+    )
+    assert not is_enabled(ask_built.data_injection, "call_context")
+
+    # Template-level data_injection remains refused as eval_not_offered.
+    template.config = {**template.config, "data_injection": {"call_context": True}}
+    template.save(update_fields=["config"])
+    with pytest.raises(LaunchRefused) as di_refused:
+        ask_engine.configured_eval(
+            "q1",
+            template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            eval_config=eval_config,
+            organization=organization,
+            workspace=workspace,
+        )
+    assert di_refused.value.code == "eval_not_offered"
+
+    # Template-level {{call.*}} reference remains refused as eval_not_offered.
+    criteria_with_call = (
+        "Judge {{agent_prompt}} with {{call.ended_reason}}. Answer Yes or No."
+    )
+    template.config = {
+        **template.config,
+        "data_injection": {"variables_only": True},
+        "rule_prompt": criteria_with_call,
+    }
+    template.criteria = criteria_with_call
+    template.save(update_fields=["config", "criteria"])
+    with pytest.raises(LaunchRefused) as call_refused:
+        ask_engine.configured_eval(
+            "q1",
+            template,
+            modality="voice",
+            mapping={"agent_prompt": "agent_instructions"},
+            eval_config=eval_config,
+            organization=organization,
+            workspace=workspace,
+        )
+    assert call_refused.value.code == "eval_not_offered"

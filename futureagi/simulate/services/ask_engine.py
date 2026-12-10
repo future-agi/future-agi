@@ -580,7 +580,8 @@ AGENT_SETTING_PLACEMENTS: Mapping[str, tuple[str, str]] = {
     ),
     "data_injection": (
         "refused_when_enabled",
-        "An ask passes no call or row context to the evaluator.",
+        "An ask sends only its mapped inputs; binding call_context is not carried "
+        "(like examples), while row, span, trace, and session injection are refused.",
     ),
 }
 
@@ -626,7 +627,14 @@ def _data_injection_enabled(value: Any) -> bool:
         return True
     from common.utils.data_injection import normalize
 
-    return any(on for flag, on in normalize(value).items() if flag != "variables_only")
+    # Hosted run bindings default call_context on; an ask sends only its mapped
+    # inputs (like with_examples=False), while templates reading {{call.*}} or
+    # enabling data_injection are already refused by agent_criteria_read_context.
+    return any(
+        on
+        for flag, on in normalize(value).items()
+        if flag not in ("variables_only", "call_context")
+    )
 
 
 def _extract_eval_config_settings(

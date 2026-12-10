@@ -510,7 +510,31 @@ def test_condition1_and_3_carried_settings_match_run_executor_and_never_copy_who
             "eval_setting_pass_threshold_unsupported",
         ),
         (
-            {"run_config": {"data_injection": {"call_context": True}}},
+            {"run_config": {"data_injection": {"full_row": True}}},
+            "eval_setting_data_injection_unsupported",
+        ),
+        (
+            {"run_config": {"data_injection": {"span_context": True}}},
+            "eval_setting_data_injection_unsupported",
+        ),
+        (
+            {"run_config": {"data_injection": {"trace_context": True}}},
+            "eval_setting_data_injection_unsupported",
+        ),
+        (
+            {"run_config": {"data_injection": {"session_context": True}}},
+            "eval_setting_data_injection_unsupported",
+        ),
+        (
+            {
+                "run_config": {
+                    "data_injection": {"call_context": True, "full_row": True}
+                }
+            },
+            "eval_setting_data_injection_unsupported",
+        ),
+        (
+            {"run_config": {"data_injection": True}},
             "eval_setting_data_injection_unsupported",
         ),
         (
@@ -526,8 +550,13 @@ def test_condition1_and_3_carried_settings_match_run_executor_and_never_copy_who
         "reverse_output",
         "pass_threshold_run_config",
         "pass_threshold_top_level",
-        "data_injection_run_config",
-        "data_injection_top_level",
+        "data_injection_run_config_full_row",
+        "data_injection_run_config_span_context",
+        "data_injection_run_config_trace_context",
+        "data_injection_run_config_session_context",
+        "data_injection_run_config_call_context_plus_full_row",
+        "data_injection_run_config_non_mapping",
+        "data_injection_top_level_full_row",
     ],
 )
 def test_condition4_unsupported_settings_refused_with_distinct_codes(
@@ -578,7 +607,7 @@ def test_condition4_matching_template_values_and_variables_only_are_not_refused(
         model="gpt-4o",
         config={
             "pass_threshold": 0.5,
-            "data_injection": {"call_context": True},
+            "data_injection": {"full_row": True},
             "run_config": {
                 "output_type": "choices",
                 "choices": ["Yes", "No"],
@@ -587,7 +616,7 @@ def test_condition4_matching_template_values_and_variables_only_are_not_refused(
                 "reverse_output": False,
                 "pass_threshold": 0.5,
                 # Explicit run_config dict overrides top-level data_injection (matches test_executor.py).
-                "data_injection": {"call_context": False, "variables_only": True},
+                "data_injection": {"full_row": False, "variables_only": True},
             },
         },
     )
@@ -2702,3 +2731,396 @@ def test_configured_eval_with_eval_config_falls_back_to_template_workspace_when_
     assert len(seen_workspaces) == 1
     assert seen_workspaces[0] is not None
     assert seen_workspaces[0].id == workspace.id
+
+
+def _make_hosted_harness_run_with_call(user, workspace):
+    """Create a hosted harness environment, its run_test, a completed run, and one call."""
+    from rest_framework.test import APIClient
+
+    from simulate.services.hosted_harness import create_hosted_job, register_attempt
+    from simulate.tests.test_hosted_harness_channels import _headers, _payload
+
+    job, _ = create_hosted_job(
+        user.organization,
+        _payload(),
+        idempotency_key=f"ask-hosted-{uuid.uuid4().hex[:8]}",
+        workspace=workspace,
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    provisioned = APIClient().post(
+        f"/simulate/api/harness/attempts/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Refunds",
+            "modality": "text",
+            "personas": [
+                {
+                    "scenario_key": "refund-request",
+                    "name": "Customer",
+                    "situation": "Asks for a refund",
+                    "outcome": "Agent follows policy",
+                }
+            ],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    assert provisioned.status_code == 200, provisioned.content
+    job.refresh_from_db()
+    run_test = job.run_test
+    scenario = run_test.scenarios.first()
+    assert scenario is not None
+    execution = TestExecution.objects.create(
+        run_test=run_test,
+        agent_definition=run_test.agent_definition,
+        simulator_agent=run_test.simulator_agent,
+        status=TestExecution.ExecutionStatus.COMPLETED,
+        total_scenarios=1,
+        total_calls=1,
+        scenario_ids=[str(scenario.id)],
+    )
+    call = CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        phone_number="+1555000099",
+        status=CallExecution.CallStatus.COMPLETED,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        call_metadata={
+            "row_data": {
+                "situation": "Asks for a refund",
+                "outcome": "Agent follows policy",
+            }
+        },
+    )
+    return run_test, execution, call
+
+
+@pytest.mark.django_db
+def test_hosted_run_applied_eval_via_create_v2_and_add_eval_configs_check_accepts(
+    auth_client, user, workspace, stub_agent_eval
+):
+    """Reproduces SIM-E2E-064 on a hosted harness run where AddEvalConfigsView defaults call_context on."""
+    run_test, execution, call = _make_hosted_harness_run_with_call(user, workspace)
+    headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+    input_key = f"e2e_input_{uuid.uuid4().hex[:6]}"
+    tpl_name = f"e2e-ask-hosted-{uuid.uuid4().hex[:6]}"
+    instructions = (
+        'Reply with JSON: {"result": "Yes", '
+        f'"explanation": "saw {{{{{input_key}}}}} and {{{{tool_calls}}}}"}}'
+    )
+
+    created = auth_client.post(
+        "/model-hub/eval-templates/create-v2/",
+        {
+            "name": tpl_name,
+            "description": f"{tpl_name} description",
+            "eval_type": "agent",
+            "mode": "quick",
+            "output_type": "deterministic",
+            "pass_threshold": 0.5,
+            "choice_scores": {"Yes": 1, "No": 0},
+            "model": "gpt-4o",
+            "instructions": instructions,
+            "check_internet": False,
+            "error_localizer_enabled": False,
+        },
+        format="json",
+        **headers,
+    )
+    assert created.status_code == 200, created.data
+    template_id = created.data["result"]["id"]
+
+    # SIM-E2E-064 applyRoute payload: no data_injection sent, so hosted default sets call_context=True.
+    added_listing = auth_client.post(
+        f"/simulate/run-tests/{run_test.id}/eval-configs/",
+        {
+            "evaluations_config": [
+                {
+                    "template_id": template_id,
+                    "name": f"{tpl_name}-cfg",
+                    "mapping": {input_key: "transcript"},
+                }
+            ]
+        },
+        format="json",
+        **headers,
+    )
+    assert added_listing.status_code == 201, added_listing.data
+    eval_config_id = added_listing.data["created_eval_configs"][0]["id"]
+    stored_config = SimulateEvalConfig.objects.get(id=eval_config_id).config
+    assert stored_config["run_config"]["data_injection"] == {
+        "variables_only": True,
+        "call_context": True,
+    }
+
+    listed = auth_client.get(
+        f"/simulate/v3/test-executions/{execution.id}/asks/evaluations/",
+        **headers,
+    )
+    assert listed.status_code == 200, listed.data
+    matched = [e for e in listed.data["evaluations"] if e["name"] == tpl_name]
+    assert len(matched) == 1, listed.data
+    assert matched[0]["eval_config_id"] == eval_config_id
+
+    allowed = SimpleNamespace(allowed=True)
+    with (
+        patch(
+            "simulate.services.ask_selection._agent_evals_allowed", return_value=True
+        ),
+        patch("simulate.services.ask_selection._usage_check", return_value=allowed),
+    ):
+        checked = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+            {
+                "selection": {"kind": "calls", "call_ids": [str(call.id)]},
+                "questions": [
+                    {
+                        "configured_eval": {
+                            "name": tpl_name,
+                            "eval_config_id": eval_config_id,
+                        },
+                        "mapping": {input_key: "scenario", "tool_calls": "scenario"},
+                    }
+                ],
+            },
+            format="json",
+            **headers,
+        )
+    assert checked.status_code == 200, (
+        f"status={checked.status_code} body={checked.data} "
+        f"stored_config={stored_config}"
+    )
+    assert checked.data["refusal"] is None
+    assert checked.data["questions"][0]["ready"] == 1
+
+
+@pytest.mark.django_db
+def test_hosted_run_eval_config_check_edit_stale_fingerprint_and_launch(
+    auth_client, user, workspace, stub_agent_eval
+):
+    """Reproduces SIM-E2E-080 Checks 9-11 on a hosted harness run."""
+    run_test, execution, call = _make_hosted_harness_run_with_call(user, workspace)
+    headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+    input_key = f"e2e_input_{uuid.uuid4().hex[:6]}"
+    tpl_name = f"e2e-ask-cfg-{uuid.uuid4().hex[:6]}"
+    instructions = (
+        'Reply with JSON: {"result": "Yes", '
+        f'"explanation": "saw {{{{{input_key}}}}}"}}'
+    )
+
+    created = auth_client.post(
+        "/model-hub/eval-templates/create-v2/",
+        {
+            "name": tpl_name,
+            "description": f"{tpl_name} description",
+            "eval_type": "agent",
+            "mode": "quick",
+            "output_type": "deterministic",
+            "pass_threshold": 0.5,
+            "choice_scores": {"Yes": 1, "No": 0},
+            "model": "gpt-4o",
+            "instructions": instructions,
+            "check_internet": False,
+            "error_localizer_enabled": False,
+        },
+        format="json",
+        **headers,
+    )
+    assert created.status_code == 200, created.data
+    template_id = created.data["result"]["id"]
+
+    # Check 9 payload: hosted default injects call_context=True alongside agent_mode & check_internet.
+    added = auth_client.post(
+        f"/simulate/run-tests/{run_test.id}/eval-configs/",
+        {
+            "evaluations_config": [
+                {
+                    "template_id": template_id,
+                    "name": tpl_name,
+                    "model": "gpt-4o-mini",
+                    "config": {
+                        "run_config": {"agent_mode": "quick", "check_internet": False}
+                    },
+                }
+            ]
+        },
+        format="json",
+        **headers,
+    )
+    assert added.status_code == 201, added.data
+    eval_config_id = added.data["created_eval_configs"][0]["id"]
+    stored_config = SimulateEvalConfig.objects.get(id=eval_config_id).config
+    assert stored_config["run_config"]["data_injection"] == {
+        "variables_only": True,
+        "call_context": True,
+    }
+
+    question_payload = {
+        "selection": {"kind": "calls", "call_ids": [str(call.id)]},
+        "questions": [
+            {
+                "configured_eval": {
+                    "name": tpl_name,
+                    "eval_config_id": eval_config_id,
+                },
+                "mapping": {input_key: "scenario"},
+            }
+        ],
+    }
+
+    allowed = SimpleNamespace(allowed=True)
+    with (
+        patch(
+            "simulate.services.ask_selection._agent_evals_allowed", return_value=True
+        ),
+        patch("simulate.services.ask_selection._usage_check", return_value=allowed),
+        patch("simulate.services.ask_engine._queue"),
+    ):
+        initial_checked = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+            question_payload,
+            format="json",
+            **headers,
+        )
+        assert initial_checked.status_code == 200, (
+            f"status={initial_checked.status_code} body={initial_checked.data} "
+            f"stored_config={stored_config}"
+        )
+        assert initial_checked.data["refusal"] is None
+        stale_fingerprint = initial_checked.data["questions"][0]["fingerprint"]
+
+        missing_fp = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/",
+            {
+                **question_payload,
+                "launch_key": str(uuid.uuid4()),
+                "accepted": {
+                    "requested": initial_checked.data["requested"],
+                    "credits_estimate": initial_checked.data["credits_estimate"],
+                    "answers": initial_checked.data["answers"],
+                },
+            },
+            format="json",
+            **headers,
+        )
+        assert missing_fp.status_code == 400
+        assert missing_fp.data["code"] == "fingerprints_required"
+
+        # Check 10: edit via UpdateEvalConfigView -> stale fingerprint refused with 409 question_changed.
+        updated = auth_client.post(
+            f"/simulate/run-tests/{run_test.id}/eval-configs/{eval_config_id}/update/",
+            {
+                "config": {
+                    "run_config": {"agent_mode": "deep", "check_internet": True}
+                },
+                "run": False,
+            },
+            format="json",
+            **headers,
+        )
+        assert updated.status_code == 200, updated.data
+
+        stale_launch = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/",
+            {
+                **question_payload,
+                "launch_key": str(uuid.uuid4()),
+                "accepted": {
+                    "requested": initial_checked.data["requested"],
+                    "credits_estimate": initial_checked.data["credits_estimate"],
+                    "answers": initial_checked.data["answers"],
+                    "fingerprints": [stale_fingerprint],
+                },
+            },
+            format="json",
+            **headers,
+        )
+        assert stale_launch.status_code == 409
+        assert stale_launch.data["code"] == "question_changed"
+
+        # Check 11: re-check -> launch -> applied_settings has carried keys only (never data_injection).
+        fresh_checked = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/check/",
+            question_payload,
+            format="json",
+            **headers,
+        )
+        assert fresh_checked.status_code == 200, fresh_checked.data
+        fresh_fingerprint = fresh_checked.data["questions"][0]["fingerprint"]
+        assert fresh_fingerprint != stale_fingerprint
+
+        launched = auth_client.post(
+            f"/simulate/v3/test-executions/{execution.id}/asks/",
+            {
+                **question_payload,
+                "launch_key": str(uuid.uuid4()),
+                "accepted": {
+                    "requested": fresh_checked.data["requested"],
+                    "credits_estimate": fresh_checked.data["credits_estimate"],
+                    "answers": fresh_checked.data["answers"],
+                    "fingerprints": [fresh_fingerprint],
+                },
+            },
+            format="json",
+            **headers,
+        )
+        assert launched.status_code == 201, launched.data
+        ask = SimulateAsk.objects.get(id=launched.data["id"])
+        stored_q = ask.questions[0]
+        assert "data_injection" not in (stored_q.get("runtime_config") or {}).get(
+            "run_config", {}
+        )
+        assert stored_q["applied_settings"] == {
+            "model": "gpt-4o-mini",
+            "agent_mode": "deep",
+            "check_internet": True,
+        }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "config_patch",
+    [
+        {"run_config": {"data_injection": {"call_context": True}}},
+        {"run_config": {"data_injection": {"callContext": True}}},
+        {
+            "run_config": {
+                "data_injection": {"call_context": True, "variables_only": True}
+            }
+        },
+        {"data_injection": {"call_context": True}},
+    ],
+    ids=[
+        "run_config_call_context",
+        "run_config_call_context_camel",
+        "run_config_call_context_with_variables_only",
+        "top_level_call_context",
+    ],
+)
+def test_binding_call_context_is_accepted_and_not_carried_into_runtime_config(
+    organization, workspace, user, stub_agent_eval, config_patch
+):
+    execution, _ = _make_run_with_calls(organization, workspace, user, count=1)
+    template = _make_template(organization, workspace, user, model="gpt-4o")
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=execution.run_test,
+        name=template.name,
+        model="gpt-4o-mini",
+        config=config_patch,
+    )
+
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+
+    assert defn.model == "gpt-4o-mini"
+    assert "data_injection" not in defn.runtime_config
+    assert "data_injection" not in (defn.runtime_config.get("run_config") or {})
+    assert "data_injection" not in (defn.applied_settings or {})
