@@ -47,6 +47,7 @@ class FunctionEvalTypeId(Enum):
     HIT_RATE = "HitRate"
     LEVENSHTEIN_SIMILARITY = "LevenshteinSimilarity"
     NUMERIC_SIMILARITY = "NumericSimilarity"
+    SYMBOLIC_MATH = "SymbolicMath"
     EMBEDDING_SIMILARITY = "EmbeddingSimilarity"
     SEMANTIC_LIST_CONTAINS = "SemanticListContains"
     METEOR_SCORE = "MeteorScore"
