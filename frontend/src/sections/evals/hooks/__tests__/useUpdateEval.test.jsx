@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import React from "react";
 import PropTypes from "prop-types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,8 +41,8 @@ function createQueryWrapper() {
   return QueryWrapper;
 }
 
-async function sendUpdate(payload) {
-  const { result } = renderHook(() => useUpdateEval(TEMPLATE_ID), {
+async function sendUpdate(payload, options = { isDraft: true }) {
+  const { result } = renderHook(() => useUpdateEval(TEMPLATE_ID, options), {
     wrapper: createQueryWrapper(),
   });
   await act(async () => {
@@ -122,6 +125,123 @@ describe("useUpdateEval model handling", () => {
     });
     expect(toEvalUpdatePayload({ model: "", name: "x" })).toEqual({
       name: "x",
+    });
+  });
+});
+
+describe("useUpdateEval draft flag", () => {
+  beforeEach(() => {
+    mocks.put.mockReset();
+    mocks.put.mockResolvedValue({ data: { result: {} } });
+  });
+
+  it.each([
+    ["omitted options", undefined],
+    ["empty options", {}],
+    ["undefined isDraft", { isDraft: undefined }],
+    ["null isDraft", { isDraft: null }],
+    ["string isDraft", { isDraft: "true" }],
+  ])("throws TypeError when %s", (_label, options) => {
+    expect(() => useUpdateEval(TEMPLATE_ID, options)).toThrow(TypeError);
+  });
+
+  it("sends is_draft: true and ignores any caller payload override", async () => {
+    const { url, body } = await sendUpdate(
+      { instructions: "Draft {{response}}", is_draft: false },
+      { isDraft: true },
+    );
+
+    expect(body).toEqual({
+      instructions: "Draft {{response}}",
+      is_draft: true,
+    });
+    expect(
+      validateContractedRequestConfig({ url, method: "put", data: body }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("sends is_draft: false on publish updates and validates the contract", async () => {
+    const { url, body } = await sendUpdate(
+      { instructions: "Ready {{response}}", publish: true },
+      { isDraft: false },
+    );
+
+    expect(body).toEqual({
+      instructions: "Ready {{response}}",
+      publish: true,
+      is_draft: false,
+    });
+    expect(
+      validateContractedRequestConfig({ url, method: "put", data: body }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("rejects publish: true on a draft hook before calling axios.put", async () => {
+    const { result } = renderHook(
+      () => useUpdateEval(TEMPLATE_ID, { isDraft: true }),
+      { wrapper: createQueryWrapper() },
+    );
+
+    await expect(
+      act(async () => {
+        await result.current.mutateAsync({ publish: true });
+      }),
+    ).rejects.toThrow(TypeError);
+    expect(mocks.put).not.toHaveBeenCalled();
+  });
+
+  it("requires every non-test caller in frontend/src to pass an explicit boolean isDraft", () => {
+    const selfPath = fileURLToPath(import.meta.url);
+    const srcRoot = path.resolve(path.dirname(selfPath), "../../../..");
+    const skipDirs = new Set([
+      "node_modules",
+      "generated",
+      "__snapshots__",
+      "__tests__",
+    ]);
+    const callPattern = /\buseUpdateEval\s*\(([^)]*)\)/g;
+    const draftOptionPattern = /\{\s*isDraft\s*:\s*(true|false)\s*,?\s*\}/;
+    const foundByFile = {};
+
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+          if (!skipDirs.has(entry.name)) {
+            walk(path.join(dir, entry.name));
+          }
+          continue;
+        }
+        if (
+          !/\.(js|jsx|ts|tsx)$/.test(entry.name) ||
+          /\.test\.(js|jsx|ts|tsx)$/.test(entry.name) ||
+          entry.name === "useEvalDetail.js"
+        ) {
+          continue;
+        }
+        const fullPath = path.join(dir, entry.name);
+        const content = fs.readFileSync(fullPath, "utf8");
+        const matches = [...content.matchAll(callPattern)];
+        if (matches.length === 0) continue;
+
+        const relPath = path.relative(srcRoot, fullPath).replaceAll("\\", "/");
+        foundByFile[relPath] = matches.map((match) => {
+          const argMatch = match[1].match(draftOptionPattern);
+          expect(
+            argMatch,
+            `${relPath}: useUpdateEval(${match[1]}) must pass explicit { isDraft: true|false }`,
+          ).not.toBeNull();
+          return argMatch[1] === "true";
+        });
+      }
+    };
+
+    walk(srcRoot);
+
+    expect(foundByFile).toEqual({
+      "sections/common/EvalPicker/EvalPickerConfigFull.jsx": [true],
+      "sections/common/EvalPicker/EvalPickerCreateNew.jsx": [true, false],
+      "sections/evals/components/EvalCreatePage.jsx": [true, false],
+      "sections/evals/components/EvalDetailPage.jsx": [true],
     });
   });
 });
