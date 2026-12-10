@@ -192,16 +192,20 @@ def _session_resource_mark_fragments():
 
     They are the flag's own aggregate, its projection, its clause in the
     has-attributes test, its per-session array and that array's outer column.
+    Each is an ``(anchor, run)`` pair: ``run`` is removed only where it follows
+    ``anchor`` directly. The four column runs only add a column, so they need
+    no anchor; the clause decides which rows hydrate, so it is anchored to the
+    end of the has-attributes test, where it must stay.
     """
     from tracer.services.simulation_recordings import recording_resource_path_sql
 
     array = "groupArrayIf(session_resource_mark, has_span_attributes)"
     return (
-        f"max({recording_resource_path_sql()}) AS root_resource_mark,",
-        "root_resource_mark AS session_resource_mark,",
-        "OR root_resource_mark != 0",
-        f", {array} AS session_resource_mark_list",
-        ", root_page.session_resource_mark_list AS session_resource_mark_list",
+        ("", f"max({recording_resource_path_sql()}) AS root_resource_mark,"),
+        ("", "root_resource_mark AS session_resource_mark,"),
+        ("OR length(mapKeys(latest_attrs_bool)) > 0", "OR root_resource_mark != 0"),
+        ("", f", {array} AS session_resource_mark_list"),
+        ("", ", root_page.session_resource_mark_list AS session_resource_mark_list"),
     )
 
 
@@ -211,21 +215,25 @@ def assert_sql_equal_without_session_resource_mark(actual, expected):
     The session page hydration gained one flag per root (the resource-mark
     columns). The baseline predates it, so exactly the five token runs of
     ``_session_resource_mark_fragments`` are removed from ``actual``, each of
-    which must be present exactly once; everything else, including every
-    parameter, is compared exactly as ``assert_sql_and_parameters_equal`` does.
-    ``expected`` is never edited, so a flag-free baseline stays flag-free.
+    which must be present exactly once, after its anchor where it has one;
+    everything else, including every parameter and every anchor, is compared
+    exactly as ``assert_sql_and_parameters_equal`` does. ``expected`` is never
+    edited, so a flag-free baseline stays flag-free.
     """
     _assert_parameters_equal(actual[1], expected[1])
     remaining = _significant_tokens(actual[0])
-    for fragment in _session_resource_mark_fragments():
+    for anchor, fragment in _session_resource_mark_fragments():
+        lead = _significant_tokens(anchor)
         run = _significant_tokens(fragment)
+        whole = lead + run
         starts = [
             index
-            for index in range(len(remaining) - len(run) + 1)
-            if remaining[index : index + len(run)] == run
+            for index in range(len(remaining) - len(whole) + 1)
+            if remaining[index : index + len(whole)] == whole
         ]
         assert len(starts) == 1, f"flag fragment not found exactly once: {fragment}"
-        remaining = remaining[: starts[0]] + remaining[starts[0] + len(run) :]
+        cut = starts[0] + len(lead)
+        remaining = remaining[:cut] + remaining[cut + len(run) :]
     assert remaining == _significant_tokens(expected[0]), "SQL token drift"
 
 
