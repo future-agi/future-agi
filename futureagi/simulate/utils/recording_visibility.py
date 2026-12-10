@@ -1448,7 +1448,7 @@ def _strip_attachments(value: Any, depth: int = 0) -> tuple[Any, bool]:
     while stack:
         source, target = stack.pop()
         is_dict = isinstance(source, dict)
-        items = source.items() if is_dict else enumerate(source)
+        items = source.items() if isinstance(source, dict) else enumerate(source)
         for key, child in items:
             if (is_dict and names_attachment(key)) or is_attachment_reference(child):
                 changed = True

@@ -53,6 +53,11 @@ if [[ "${E2E_STACK:-distributed}" == error-feed ]]; then
     --project-directory "${TH8613_BIND_ROOT:-$ROOT}"
     -f "$ROOT/docker-compose.distributed.yml" -f "$ROOT/e2e/stack/docker-compose.e2e.yml"
     -f "$ROOT/e2e/stack/docker-compose.error-feed-e2e.yml" -p futureagi-th8613-e2e)
+  # Attachments are off in this profile (docker-compose.error-feed-e2e.yml), and
+  # its standard backend image has no attachment fixtures: no S3 double or origin.
+  for i in "${!SERVICES[@]}"; do
+    case ${SERVICES[i]} in attachments-s3|attachments-origin) unset 'SERVICES[i]' ;; esac
+  done
 fi
 
 # Telemetry registration from an E2E stack always goes to loopback, whatever

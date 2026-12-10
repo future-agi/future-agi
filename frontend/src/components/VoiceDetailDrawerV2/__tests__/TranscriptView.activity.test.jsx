@@ -1,7 +1,8 @@
+import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, userEvent } from "src/utils/test-utils";
 import TranscriptView from "../TranscriptView";
-import useVoiceAudioStore from "../voiceAudioStore";
+import useVoiceAudioStore, { VoiceAudioScope } from "../voiceAudioStore";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/sections/common/CellMarkdown", () => ({
@@ -57,19 +58,22 @@ const markup = (container) =>
 const texts = () =>
   screen.getAllByText(/order|shipped|lookup_order/).map((el) => el.textContent);
 
+// Each render gets a player of its own, so no audio state carries between
+// tests.
+const renderInScope = (ui) => render(<VoiceAudioScope>{ui}</VoiceAudioScope>);
+
 describe("background activity in the transcript", () => {
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
-    useVoiceAudioStore.getState().reset?.();
   });
 
   it("renders the same with an empty activity list as with none (Voice Observability passes none)", () => {
     const without = markup(
-      render(<TranscriptView transcript={transcript} />).container,
+      renderInScope(<TranscriptView transcript={transcript} />).container,
     );
     cleanup();
     const empty = markup(
-      render(
+      renderInScope(
         <TranscriptView
           transcript={transcript}
           activity={[]}
@@ -83,7 +87,7 @@ describe("background activity in the transcript", () => {
   });
 
   it("places a tool between the utterances around it, as a secondary row with its call time", () => {
-    render(
+    renderInScope(
       <TranscriptView
         transcript={transcript}
         activity={[row()]}
@@ -104,7 +108,7 @@ describe("background activity in the transcript", () => {
   });
 
   it("puts trailing and ungroupable activity after the speech", () => {
-    render(
+    renderInScope(
       <TranscriptView
         transcript={transcript}
         activity={[
@@ -148,29 +152,39 @@ describe("background activity in the transcript", () => {
 
   it("selects the span without seeking the recording", async () => {
     const user = userEvent.setup();
-    const seekTo = vi.fn();
-    useVoiceAudioStore.setState({ seekTo });
+    // A loaded stand-in player: the store seeks it through setTime.
+    const setTime = vi.fn();
+    const Player = () => {
+      const setInstance = useVoiceAudioStore((s) => s.setInstance);
+      useEffect(() => {
+        setInstance({ multitrack: { setTime }, wavesurfers: [] });
+      }, [setInstance]);
+      return null;
+    };
     const onSelectActivity = vi.fn();
-    render(
-      <TranscriptView
-        transcript={transcript}
-        activity={[row()]}
-        onSelectActivity={onSelectActivity}
-      />,
+    renderInScope(
+      <>
+        <Player />
+        <TranscriptView
+          transcript={transcript}
+          activity={[row()]}
+          onSelectActivity={onSelectActivity}
+        />
+      </>,
     );
 
     await user.click(screen.getByTestId("call-activity-row"));
     expect(onSelectActivity).toHaveBeenCalledExactlyOnceWith("span-lookup");
-    expect(seekTo).not.toHaveBeenCalled();
+    expect(setTime).not.toHaveBeenCalled();
 
     // A spoken turn still seeks to its own start, as in Voice Observability.
     await user.click(screen.getByText("It shipped today."));
-    expect(seekTo).toHaveBeenCalledExactlyOnceWith(4.5);
+    expect(setTime).toHaveBeenCalledExactlyOnceWith(4.5);
   });
 
   it("keeps filters and search to speech", async () => {
     const user = userEvent.setup();
-    render(
+    renderInScope(
       <TranscriptView
         transcript={transcript}
         activity={[row()]}
@@ -191,7 +205,7 @@ describe("background activity in the transcript", () => {
   });
 
   it("keeps a row whose turn the list does not show, in the separate group", () => {
-    render(
+    renderInScope(
       <TranscriptView
         transcript={transcript}
         activity={[row({ anchorTurnId: "gone" })]}
@@ -205,7 +219,7 @@ describe("background activity in the transcript", () => {
   });
 
   it("says when a span began before the call it belongs to", () => {
-    render(
+    renderInScope(
       <TranscriptView
         transcript={transcript}
         activity={[
@@ -242,7 +256,7 @@ describe("background activity in the transcript", () => {
   });
 
   it("labels MCP and failure only when the row says so", () => {
-    render(
+    renderInScope(
       <TranscriptView
         transcript={transcript}
         activity={[row({ mcp: true, failed: true })]}

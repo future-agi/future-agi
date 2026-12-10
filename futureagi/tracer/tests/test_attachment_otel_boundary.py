@@ -325,6 +325,12 @@ def _real_voice_detail(reader):
     view.attachment_reader = reader
     with (
         patch("tracer.views.trace._simulation_context_for_voice_call", return_value={}),
+        # The recording gate reads the trace's Postgres trace row; there is
+        # none, so the gate decides by the spans alone and passes the call.
+        patch(
+            "tracer.services.simulation_recordings.trace_row_metadata",
+            return_value=None,
+        ),
         patch.object(view._gm, "success_response", side_effect=lambda value: value),
     ):
         return view._voice_call_detail_clickhouse(_voice_request(), A, detail, [])
