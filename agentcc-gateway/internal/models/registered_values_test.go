@@ -31,16 +31,16 @@ func TestContainsRegisteredValue(t *testing.T) {
 	}
 }
 
-// The JSON-escaped spelling is worked out by encoding/json, and is empty when
-// it is the value itself.
-func TestJSONEscapedSpelling(t *testing.T) {
+// A secret keeps its value as supplied, and its JSON-escaped spelling as
+// encoding/json works it out, which is empty when it is the value itself.
+func TestNamedSecretEscapedSpelling(t *testing.T) {
 	for value, want := range map[string]string{
 		"plain-value-without-escapes": "",
 		"value&with-ampersand":        `value\` + "u0026with-ampersand",
 		`value"with\quotes`:           `value\"with\\quotes`,
 	} {
-		if got := jsonEscapedSpelling(value); got != want {
-			t.Errorf("jsonEscapedSpelling(%q) = %q, want %q", value, got, want)
+		if got := newNamedSecret(value); got.raw != value || got.escaped != want {
+			t.Errorf("newNamedSecret(%q) = %q %q, want %q %q", value, got.raw, got.escaped, value, want)
 		}
 	}
 }

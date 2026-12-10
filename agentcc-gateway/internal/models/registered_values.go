@@ -2,7 +2,6 @@ package models
 
 import (
 	"bytes"
-	"encoding/json"
 	"strings"
 )
 
@@ -47,32 +46,9 @@ func (rc *RequestContext) ContainsSecret(body []byte) bool {
 		if secret = strings.TrimSpace(secret); len(secret) < minSecretLen {
 			continue
 		}
-		if containsSpelling(body, secret) {
+		if newNamedSecret(secret).quotedIn(body) {
 			return true
 		}
 	}
 	return false
-}
-
-// containsSpelling reports whether body holds value as supplied or as
-// encoding/json writes it inside a string.
-func containsSpelling(body []byte, value string) bool {
-	if bytes.Contains(body, []byte(value)) {
-		return true
-	}
-	escaped := jsonEscapedSpelling(value)
-	return escaped != "" && bytes.Contains(body, []byte(escaped))
-}
-
-// jsonEscapedSpelling is value as encoding/json writes it inside a string, or
-// "" when that spelling is value itself.
-func jsonEscapedSpelling(value string) string {
-	encoded, err := json.Marshal(value)
-	if err != nil || len(encoded) < 2 {
-		return ""
-	}
-	if escaped := string(encoded[1 : len(encoded)-1]); escaped != value {
-		return escaped
-	}
-	return ""
 }

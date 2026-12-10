@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -408,7 +409,8 @@ func TestGenAIStreamErrorStatusWithRegisteredValueIsWithheld(t *testing.T) {
 // branch; the provider here returns the body with its status, as the relay
 // expects. The fixed error is an OpenAI error, typed as the gateway's other
 // per-status mappings type an upstream error of that status, and carries none
-// of the upstream's headers; a body relayed as sent carries them.
+// of the upstream's headers; a body relayed as sent carries them. Either way
+// the caller gets the gateway's request id as x-request-id.
 func TestAssistantsErrorBodyWithRegisteredValueIsWithheld(t *testing.T) {
 	models.AddConfigSecrets(withheldFixtureValue)
 	const status = http.StatusUnauthorized
@@ -417,11 +419,15 @@ func TestAssistantsErrorBodyWithRegisteredValueIsWithheld(t *testing.T) {
 			h := &Handlers{engine: pipeline.NewEngine()}
 			rc := models.AcquireRequestContext()
 			defer rc.Release()
+			rc.RequestID = "req-withheld-fixture"
 			w := httptest.NewRecorder()
 			p := upstreamErrorProvider{status: status, body: tc.body, headers: upstreamVersionHeader()}
 
 			h.proxyRunCall(w, context.Background(), rc, p, "/v1/threads/thread_1/runs", []byte(`{"assistant_id":"asst_1"}`), true)
 
+			if got := w.Header().Get("x-request-id"); got != rc.RequestID {
+				t.Errorf("x-request-id = %q, want the gateway's request id %q", got, rc.RequestID)
+			}
 			if !tc.withheld {
 				assertRelayedAsSent(t, w.Code, w.Body.String(), status, tc.body)
 				if got := w.Header().Get("openai-version"); got != "2020-10-01" {
@@ -576,6 +582,96 @@ func TestAssistantsErrorBodyWithOrgKeyIsWithheld(t *testing.T) {
 	}
 }
 
+// A run call relayed without a stream, whose upstream error body quotes the
+// org provider key the request carries, for each other error status: the
+// fixed error is typed as the gateway's other per-status mappings type an
+// upstream error of that status, and coded with the status.
+func TestAssistantsWithheldErrorTypeForEachStatus(t *testing.T) {
+	body := `{"error":{"message":"key ` + withheldOrgKey + ` was refused; ` + withheldMarker + `"}}`
+	for _, tc := range []struct {
+		status   int
+		wantType string
+	}{
+		{http.StatusBadRequest, models.ErrTypeInvalidRequest},
+		{http.StatusForbidden, models.ErrTypePermission},
+		{http.StatusNotFound, models.ErrTypeNotFound},
+		{http.StatusRequestEntityTooLarge, models.ErrTypeInvalidRequest},
+		{http.StatusTooManyRequests, models.ErrTypeRateLimit},
+		{http.StatusInternalServerError, models.ErrTypeUpstream},
+		{http.StatusServiceUnavailable, models.ErrTypeUpstream},
+	} {
+		t.Run(fmt.Sprintf("HTTP %d", tc.status), func(t *testing.T) {
+			logged := captureErrorLogs(t, withheldLogMessage)
+			h := &Handlers{engine: pipeline.NewEngine()}
+			rc := orgKeyRequest(t, "assistants", true)
+			w := httptest.NewRecorder()
+
+			h.proxyRunCall(w, context.Background(), rc, upstreamErrorProvider{status: tc.status, body: body}, "/v1/threads/thread_1/runs", []byte(`{"assistant_id":"asst_1"}`), true)
+
+			assertWithheldLogged(t, logged(withheldLogMessage), true, rc, tc.status)
+			assertNoUpstreamText(t, w.Code, w.Body.String(), tc.status)
+			var payload models.ErrorResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("not an OpenAI error body: %v\n%s", err, w.Body.String())
+			}
+			wantCode := fmt.Sprintf("provider_%d", tc.status)
+			if payload.Error.Type != tc.wantType || payload.Error.Code != wantCode || payload.Error.Message != upstreamErrorWithheld {
+				t.Errorf("error = %q %q %q, want %q %q with the fixed message",
+					payload.Error.Type, payload.Error.Code, payload.Error.Message, tc.wantType, wantCode)
+			}
+		})
+	}
+}
+
+// withheldProviderError returns err itself, and logs nothing, for an error
+// that is not a *models.APIError, and for an upstream status below 400, though
+// the error quotes the org provider key the request carries. The same
+// *models.APIError with an error status is withheld: the caller gets a copy
+// with the fixed message, and the error itself is left as it was.
+func TestWithheldProviderErrorKeepsOtherErrors(t *testing.T) {
+	message := "key " + withheldOrgKey + " was refused; " + withheldMarker
+	quoting := func() *models.APIError {
+		return &models.APIError{Status: http.StatusBadGateway, Type: models.ErrTypeUpstream, Code: "provider_401", Message: message}
+	}
+	for _, tc := range []struct {
+		name     string
+		status   int
+		err      error
+		withheld bool
+	}{
+		{"an error that is not an APIError", http.StatusUnauthorized, errors.New(message), false},
+		{"an APIError with no upstream status", 0, quoting(), false},
+		{"an APIError with a redirect status", http.StatusFound, quoting(), false},
+		{"an APIError with an error status", http.StatusUnauthorized, quoting(), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logged := captureErrorLogs(t, withheldLogMessage)
+			rc := orgKeyRequest(t, "assistants", true)
+
+			got := withheldProviderError(rc, tc.status, tc.err)
+
+			assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, tc.status)
+			if !tc.withheld {
+				if got != tc.err {
+					t.Errorf("withheldProviderError returned %T %q, want err itself", got, got)
+				}
+				return
+			}
+			var withheld *models.APIError
+			if got == tc.err || !errors.As(got, &withheld) {
+				t.Fatalf("withheldProviderError returned %T, want a copy of the APIError", got)
+			}
+			if withheld.Status != http.StatusBadGateway || withheld.Type != models.ErrTypeUpstream || withheld.Code != "provider_401" || withheld.Message != upstreamErrorWithheld {
+				t.Errorf("withheld error = %d %q %q %q, want %d %q %q with the fixed message",
+					withheld.Status, withheld.Type, withheld.Code, withheld.Message, http.StatusBadGateway, models.ErrTypeUpstream, "provider_401")
+			}
+			if original := tc.err.(*models.APIError); original.Message != message {
+				t.Errorf("the provider's error now has message %q, want it left as it was", original.Message)
+			}
+		})
+	}
+}
+
 // /v1/messages/count_tokens for a Claude model: the Anthropic provider returns
 // an upstream error body with its status, as it does for /v1/messages. A body
 // that quotes a registered value, or the org provider key the request
@@ -660,6 +756,48 @@ func TestGenAINativeOnlyErrorBodyWithCredentialIsWithheld(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// A countTokens answer with a 200 for a Gemini model is forwarded byte for
+// byte, though it quotes a registered value and the org provider key the
+// request carries: only an error body is checked.
+func TestGenAICountTokensSuccessBodyIsForwardedAsSent(t *testing.T) {
+	models.AddConfigSecrets(withheldFixtureValue)
+	upstreamBody := `{"totalTokens":12,"echo":"` + withheldFixtureValue + ` ` + withheldOrgKey + `"}`
+	logged := captureErrorLogs(t, withheldLogMessage)
+	h := &Handlers{engine: pipeline.NewEngine()}
+	rc := orgKeyRequest(t, "genai_count_tokens", true)
+	p := upstreamErrorProvider{status: http.StatusOK, body: upstreamBody}
+	w := httptest.NewRecorder()
+
+	h.handleGenAINativeOnly(context.Background(), w, rc, func(ctx context.Context) ([]byte, int, error) {
+		return p.GenAICountTokens(ctx, "gemini-3.7-flash", []byte(genaiNativeRoute.body), nil)
+	})
+
+	assertWithheldLogged(t, logged(withheldLogMessage), false, rc, http.StatusOK)
+	assertRelayedAsSent(t, w.Code, w.Body.String(), http.StatusOK, upstreamBody)
+}
+
+// A run call relayed without a stream and answered with a 200 is forwarded
+// byte for byte, with the upstream's headers, though the answer quotes a
+// registered value and the org provider key the request carries: only an
+// error body is checked.
+func TestAssistantsSuccessBodyIsForwardedAsSent(t *testing.T) {
+	models.AddConfigSecrets(withheldFixtureValue)
+	upstreamBody := `{"id":"run_1","object":"thread.run","status":"queued","instructions":"` + withheldFixtureValue + ` ` + withheldOrgKey + `"}`
+	logged := captureErrorLogs(t, withheldLogMessage)
+	h := &Handlers{engine: pipeline.NewEngine()}
+	rc := orgKeyRequest(t, "assistants", true)
+	w := httptest.NewRecorder()
+	p := upstreamErrorProvider{status: http.StatusOK, body: upstreamBody, headers: upstreamVersionHeader()}
+
+	h.proxyRunCall(w, context.Background(), rc, p, "/v1/threads/thread_1/runs", []byte(`{"assistant_id":"asst_1"}`), true)
+
+	assertWithheldLogged(t, logged(withheldLogMessage), false, rc, http.StatusOK)
+	assertRelayedAsSent(t, w.Code, w.Body.String(), http.StatusOK, upstreamBody)
+	if got := w.Header().Get("openai-version"); got != "2020-10-01" {
+		t.Errorf("openai-version = %q, want the upstream's", got)
 	}
 }
 
@@ -818,6 +956,35 @@ func TestMessagesStreamOpenErrorWithCredentialIsWithheld(t *testing.T) {
 				return
 			}
 			assertProviderMessage(t, payload.Error.Message, upstreamBody, tc.registered)
+		})
+	}
+}
+
+// /v1/messages without a stream, and /v1/messages/count_tokens, for a Claude
+// model, through the full handler chain and the Anthropic provider: the
+// upstream refuses the call with a 401 whose body quotes the org provider key
+// that the handler records for the request when it resolves the org's config.
+// The caller gets the fixed error with the 401, and the operator log gets the
+// request id, the route and the status.
+func TestAnthropicErrorBodyWithResolvedOrgKeyIsWithheld(t *testing.T) {
+	const status = http.StatusUnauthorized
+	upstreamBody := `{"type":"error","error":{"type":"authentication_error","message":"key ` + withheldOrgKey + ` was refused; ` + withheldMarker + `"}}`
+	countTokensRoute := streamRoute{"count_tokens", "/v1/messages/count_tokens", `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`}
+	for _, route := range []struct {
+		streamRoute
+		upstreamSuffix, endpoint string
+	}{
+		{nonStreaming(nativeRoute), "/messages", "anthropic_messages"},
+		{countTokensRoute, "/count_tokens", "anthropic_count_tokens"},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			gateway := orgKeyGateway(t, rejectingUpstreamOn(t, status, upstreamBody, route.upstreamSuffix))
+			logged := captureErrorLogs(t, withheldLogMessage)
+
+			resp, body := postStream(t, gateway, route.streamRoute, map[string]string{"Authorization": "Bearer " + withheldOrgCaller})
+
+			assertWithheldLoggedFor(t, logged(withheldLogMessage), true, gatewayRequestID(t, resp), route.endpoint, status)
+			assertAnthropicFixedError(t, resp.StatusCode, body, status)
 		})
 	}
 }

@@ -245,14 +245,18 @@ func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 
 // writeAssistantsResponse writes a relayed Assistants response. An error body
 // that quotes a credential (see withholdUpstreamError) is not relayed: the
-// caller gets the same status with a fixed message, and none of the
-// upstream's headers.
+// caller gets the same status with a fixed message, the gateway's request id
+// as x-request-id, and none of the upstream's headers.
 func (h *Handlers) writeAssistantsResponse(w http.ResponseWriter, rc *models.RequestContext, respBody []byte, statusCode int, respHeaders http.Header) {
 	h.setAgentccHeaders(w, rc)
 	if statusCode == 0 {
 		statusCode = http.StatusOK
 	}
 	if statusCode >= http.StatusBadRequest && withholdUpstreamError(rc, statusCode, respBody) {
+		// The request id is the gateway's own, sent as on any relayed answer.
+		if rc.RequestID != "" {
+			w.Header().Set("x-request-id", rc.RequestID)
+		}
 		models.WriteError(w, &models.APIError{
 			Status:  statusCode,
 			Type:    assistantsErrorType(statusCode),
