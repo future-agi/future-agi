@@ -21,6 +21,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "create_user",
         "createsuperuser",
         "reset_password",
+        # Lists the staff accounts the admin code step would refuse, before
+        # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
+        "admin_staff_without_authenticator",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
