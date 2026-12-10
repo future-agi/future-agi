@@ -1011,8 +1011,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {
                     "runtime": (
-                        f"{exc}: cpu_units and memory_mb are too small to run "
-                        "one world"
+                        f"{exc}: cpu_units and memory_mb are too small to run one world"
                     )
                 }
             ) from exc
