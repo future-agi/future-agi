@@ -110,6 +110,16 @@ class RlSession(BaseModel):
         blank=True,
         related_name="test_sessions",
     )
+    # Optional trainer labels from create_session headers.
+    training_run = models.ForeignKey(
+        "simulate.RlTrainingRun",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sessions",
+    )
+    round = models.IntegerField(null=True, blank=True)
+    checkpoint = models.CharField(max_length=128, blank=True, default="")
 
     @property
     def outcome(self) -> str:

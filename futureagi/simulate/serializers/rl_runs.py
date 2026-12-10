@@ -28,6 +28,13 @@ class RlRunRequestSerializer(serializers.Serializer):
         required=False, default=1, min_value=1, max_value=20
     )
     policy = RlPolicySerializer()
+    training_run = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    round = serializers.IntegerField(required=False, allow_null=True)
+    checkpoint = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
 
 
 class RlPolicyViewSerializer(serializers.Serializer):
@@ -43,6 +50,9 @@ class RlRunSerializer(serializers.Serializer):
     episodes = serializers.IntegerField()
     policy = RlPolicyViewSerializer()
     state = serializers.CharField()
+    training_run = serializers.CharField(required=False, allow_null=True)
+    round = serializers.IntegerField(required=False, allow_null=True)
+    checkpoint = serializers.CharField(required=False, allow_null=True)
 
 
 class RlReleaseRefSerializer(serializers.Serializer):
