@@ -196,7 +196,9 @@ test('ANNOT-E2E-009: queue managers add, switch off and on, and delete an automa
     await page.getByRole('button', { name: ADD_RULE, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: CREATE_DIALOG, exact: true });
     await expect(dialog).toBeVisible();
-    await dialog.getByLabel('Rule name').fill(ruleName);
+    // Existing hook on the name input (create-rule-dialog.jsx:987). The label text also matches
+    // the submit wrapper's aria-label "Enter a rule name", so a label lookup is ambiguous.
+    await dialog.getByTestId('automation-rule-name-input').fill(ruleName);
     // Existing hook on the Select's display element (create-rule-dialog.jsx:1005-1009); its menu
     // renders in a portal, so the option is found on the page.
     const sourceSelect = dialog.getByTestId('automation-rule-source-select');
