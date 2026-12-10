@@ -488,6 +488,49 @@ func TestAdminBearerComparesBothCandidates(t *testing.T) {
 	}
 }
 
+// sourceFuncBody returns the text of the named function in a package source
+// file, from its declaration to the next top-level declaration.
+func sourceFuncBody(t *testing.T, file, decl string) string {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("reading %s: %v", file, err)
+	}
+	src := string(raw)
+	start := strings.Index(src, decl)
+	if start < 0 {
+		t.Fatalf("%s: declaration %q not found", file, decl)
+	}
+	body := src[start+len(decl):]
+	if end := strings.Index(body, "\nfunc "); end >= 0 {
+		body = body[:end]
+	}
+	return body
+}
+
+func TestAdminConfigReadsUseLockedGetter(t *testing.T) {
+	for _, tc := range []struct{ file, decl string }{
+		{"server.go", "func (s *Server) configHandler("},
+		{"server.go", "func (s *Server) matchAdminBearer("},
+		{"admin_video.go", "func (s *Server) emitVideoAudit("},
+	} {
+		body := sourceFuncBody(t, tc.file, tc.decl)
+		if strings.Contains(body, "s.cfg") {
+			t.Errorf("%s reads s.cfg directly; use currentConfig()", tc.decl)
+		}
+		if !strings.Contains(body, "s.currentConfig()") {
+			t.Errorf("%s must read the config through currentConfig()", tc.decl)
+		}
+	}
+}
+
+func TestMatchAdminBearerUsesConstantTimeCompare(t *testing.T) {
+	body := sourceFuncBody(t, "server.go", "func (s *Server) matchAdminBearer(")
+	if !strings.Contains(body, "compareAdminBearer(header, admin, subtle.ConstantTimeCompare)") {
+		t.Error("matchAdminBearer must compare with subtle.ConstantTimeCompare")
+	}
+}
+
 func TestAdminRoutesDuringTokenRotation(t *testing.T) {
 	mock := startMockOpenAI(t)
 	defer mock.Close()

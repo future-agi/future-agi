@@ -6752,6 +6752,43 @@ class TestHostedRunnerActivityHelpers:
 
         assert calls[0][-1] == str(42030 + HOSTED_RUNNER_PARENT_SLACK_SECONDS)
 
+    def test_lease_helper_environment_is_allow_listed(self, monkeypatch):
+        import asyncio
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        envs = []
+
+        class LeaseProc:
+            returncode = 0
+
+            async def communicate(self):
+                return b'{\n  "slot": "01"\n}\n', b""
+
+        async def fake_exec(*args, **kwargs):
+            envs.append(kwargs.get("env"))
+            return LeaseProc()
+
+        monkeypatch.setenv("ALK_SIM_SLOT_LEASE_SCRIPT", "/infra/lease_sim_slot.py")
+        monkeypatch.setenv("ALK_RUNNER_PYTHON", "/venv/bin/python")
+        monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-current")
+        monkeypatch.setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "admin-previous")
+        monkeypatch.setenv("LIVEKIT_API_KEY", "lk-key")
+        monkeypatch.setenv("SIM_SLOT_LEASE_STORE", "/infra/leases")
+        monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", fake_exec)
+
+        asyncio.run(hr._acquire_did_slot("job-123", 1200))
+        asyncio.run(hr._release_did_slot({"slot_id": "07", "run_id": "job-123"}))
+
+        assert len(envs) == 2
+        for env in envs:
+            assert isinstance(env, dict)
+            assert "AGENTCC_ADMIN_TOKEN" not in env
+            assert "AGENTCC_ADMIN_TOKEN_PREVIOUS" not in env
+            assert "ALK_SIM_SLOT_LEASE_SCRIPT" not in env
+            assert env["LIVEKIT_API_KEY"] == "lk-key"
+            assert env["SIM_SLOT_LEASE_STORE"] == "/infra/leases"
+
     def test_release_did_slot_argv_carries_run_id_when_present(self, monkeypatch):
         import asyncio
 
