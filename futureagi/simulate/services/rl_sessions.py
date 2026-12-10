@@ -29,7 +29,6 @@ import functools
 import json
 import math
 import secrets
-import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
@@ -86,6 +85,10 @@ from simulate.services.sandbox_relay import (
     target_url,
 )
 from tfc.ee_gating import is_oss
+from tfc.utils.distributed_locks import (
+    LockAcquisitionError,
+    get_distributed_lock_manager,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -966,25 +969,11 @@ def wait_for_boot(
 _TOOL_FORMATS = ("ors", "openai", "anthropic", "mcp")
 _TOOLS_CACHE = "rl_sandbox_tools:v1:"
 _TOOLS_NEGATIVE_CACHE = "rl_sandbox_tools_neg:v1:"
-_TOOLS_FLIGHT_CACHE = "rl_sandbox_tools_flight:v1:"
 _TOOLS_CACHE_SECONDS = 7 * 24 * 60 * 60
 _TOOLS_NEGATIVE_SECONDS = 60
-_TOOLS_FLIGHT_SECONDS = 240
 _TOOLS_FETCH_TIMEOUT = (5.0, 15.0)
-_DISCOVERY_WAIT_SECONDS = 120.0
-_FLIGHTS_GUARD = threading.Lock()
-_DISCOVERY_FLIGHTS: dict[str, threading.Lock] = {}
-
-
-def _flight_lock(base_key: str) -> threading.Lock:
-    with _FLIGHTS_GUARD:
-        lock = _DISCOVERY_FLIGHTS.get(base_key)
-        if lock is None:
-            if len(_DISCOVERY_FLIGHTS) > 2048:
-                _DISCOVERY_FLIGHTS.clear()
-            lock = threading.Lock()
-            _DISCOVERY_FLIGHTS[base_key] = lock
-        return lock
+# Must cover a built env boot (120s health + 480s serve).
+_DISCOVERY_WAIT_SECONDS = float(_READY_TIMEOUT_SECONDS + BUILT_SERVE_SECONDS)
 
 
 def _cache_get(key: str) -> Any:
@@ -1000,21 +989,6 @@ def _cache_set(key: str, value: Any, timeout: int) -> None:
         cache.set(key, value, timeout)
     except Exception as exc:  # noqa: BLE001 - cache outage must not break RL routes
         logger.warning("rl_tools_cache_set_failed", key=key, error=str(exc))
-
-
-def _cache_add(key: str, value: Any, timeout: int) -> bool:
-    try:
-        return bool(cache.add(key, value, timeout))
-    except Exception as exc:  # noqa: BLE001 - cache outage must not break RL routes
-        logger.warning("rl_tools_cache_add_failed", key=key, error=str(exc))
-        return True
-
-
-def _cache_delete(key: str) -> None:
-    try:
-        cache.delete(key)
-    except Exception as exc:  # noqa: BLE001 - cache outage must not break RL routes
-        logger.warning("rl_tools_cache_delete_failed", key=key, error=str(exc))
 
 
 def _normalize_tool_format(fmt: str | None) -> str:
@@ -1202,48 +1176,24 @@ def discover_tools(
                 )
 
     base_key = _tools_cache_base(playable)
-    flight_key = f"{_TOOLS_FLIGHT_CACHE}{base_key}"
-    with _flight_lock(base_key):
-        hit = _cached_or_negative(playable, normalized)
-        if hit is not None:
-            return hit
-
-        acquired = _cache_add(flight_key, "1", _TOOLS_FLIGHT_SECONDS)
-        if not acquired:
-            deadline = time.monotonic() + _DISCOVERY_WAIT_SECONDS
-            while time.monotonic() < deadline:
-                hit = _cached_or_negative(playable, normalized)
-                if hit is not None:
-                    return hit
-                if _cache_get(flight_key) is None:
-                    acquired = _cache_add(flight_key, "1", _TOOLS_FLIGHT_SECONDS)
-                    if acquired:
-                        break
-                time.sleep(0.5)
-            else:
-                hit = _cached_or_negative(playable, normalized)
-                if hit is not None:
-                    return hit
-                if _cache_get(flight_key) is not None:
-                    resp = starting_response(
-                        message="tool discovery is still in progress",
-                    )
-                    return 503, resp.content, "application/json"
-                acquired = _cache_add(flight_key, "1", _TOOLS_FLIGHT_SECONDS)
-                if not acquired:
-                    resp = starting_response(
-                        message="tool discovery is still in progress",
-                    )
-                    return 503, resp.content, "application/json"
-
-        try:
+    lock_name = f"rl_tools_discovery:{base_key}"
+    wait_budget = float(_DISCOVERY_WAIT_SECONDS)
+    lock_timeout = int(
+        math.ceil(wait_budget + len(_TOOL_FORMATS) * sum(_TOOLS_FETCH_TIMEOUT) + 30)
+    )
+    try:
+        with get_distributed_lock_manager().lock(
+            lock_name,
+            timeout=lock_timeout,
+            blocking_timeout=wait_budget,
+        ):
             hit = _cached_or_negative(playable, normalized)
             if hit is not None:
                 return hit
             session = open_session(request, playable)
             try:
                 if not ensure_booting(session):
-                    ready = wait_for_boot(session, timeout=_DISCOVERY_WAIT_SECONDS)
+                    ready = wait_for_boot(session, timeout=wait_budget)
                     if ready is None:
                         _cache_set(
                             _tools_negative_key(playable),
@@ -1277,9 +1227,14 @@ def discover_tools(
                 )
             finally:
                 close_session(session)
-        finally:
-            if acquired:
-                _cache_delete(flight_key)
+    except LockAcquisitionError:
+        hit = _cached_or_negative(playable, normalized)
+        if hit is not None:
+            return hit
+        resp = starting_response(
+            message="tool discovery is still in progress",
+        )
+        return 503, resp.content, "application/json"
 
 
 def starting_response(

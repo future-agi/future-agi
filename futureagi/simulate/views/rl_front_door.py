@@ -228,10 +228,9 @@ class TaskRangeView(_OrsView):
 
 
 class ToolsView(_OrsView):
-    """ORS tool discovery: relays in-session when ``X-Session-ID`` is ``READY``, keeps
-    ``503 starting`` while ``STARTING``, and serves the sandbox's cached/discovered
-    ``ListToolsOutput`` both sessionlessly and for ``OPEN`` sessions (which stock
-    ``openreward`` creates before calling ``GET /tools``)."""
+    """ORS tool discovery: ensures ``X-Session-ID`` sessions boot and relays once
+    ``READY`` (keeping ``503 starting`` while ``STARTING``), and serves the sandbox's
+    cached/discovered ``ListToolsOutput`` when called sessionlessly."""
 
     def get(self, request, env_name=None):
         fmt = request.GET.get("format")
@@ -239,12 +238,7 @@ class ToolsView(_OrsView):
             session = rl_sessions.live_session(request, _sid(request))
             _session_environment(request, session, env_name)
             playable = rl_sessions.Playable.of_session(session)
-            if session.state == RlSession.State.OPEN:
-                status, content, content_type = rl_sessions.discover_tools(
-                    request, playable, fmt
-                )
-                return rl_sessions.tools_http_response(status, content, content_type)
-            if session.state != RlSession.State.READY:
+            if not rl_sessions.ensure_booting(session):
                 return rl_sessions.starting_response()
             return rl_sessions.relay(
                 session,
@@ -304,39 +298,13 @@ class PingView(_OrsView):
         return HttpResponse(content, status=status, content_type=content_type)
 
 
-_DEFAULT_WAIT_SECONDS = 90.0
-_MAX_WAIT_SECONDS = 120.0
-
-
-def _create_wait_seconds(request) -> float:
-    raw = request.headers.get("X-ORS-Wait") or request.query_params.get("wait")
-    if raw is None:
-        return 0.0
-    text = str(raw).strip().lower()
-    if text in ("", "0", "false", "no"):
-        return 0.0
-    if text in ("1", "true", "yes"):
-        return _DEFAULT_WAIT_SECONDS
-    try:
-        parsed = float(text)
-    except ValueError:
-        return _DEFAULT_WAIT_SECONDS
-    return max(0.0, min(parsed, _MAX_WAIT_SECONDS))
-
-
 class CreateView(_OrsView):
     def post(self, request):
         session = rl_sessions.live_session(request, _sid(request))
         playable = rl_sessions.Playable.of_session(session)
         vetted = rl_sessions.check_create(_body(request), playable)
         if not rl_sessions.ensure_booting(session):
-            wait_seconds = _create_wait_seconds(request)
-            if wait_seconds <= 0:
-                return rl_sessions.starting_response()
-            ready = rl_sessions.wait_for_boot(session, timeout=wait_seconds)
-            if ready is None:
-                return rl_sessions.starting_response()
-            session = ready
+            return rl_sessions.starting_response()
         status, content, content_type = rl_sessions.relay_buffered(
             session, "POST", "create", json.dumps(vetted).encode()
         )

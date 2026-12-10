@@ -259,14 +259,7 @@ def test_pre_session_tools_works_for_built_lock_and_matches_in_session(
 
     sid = _open(client, env_name)
     assert (
-        client.post(
-            f"{BASE}/create",
-            data=json.dumps({"split": "train", "index": 0}),
-            content_type="application/json",
-            HTTP_X_SESSION_ID=sid,
-            HTTP_X_DEPLOYMENT=env_name,
-            HTTP_X_ORS_WAIT="1",
-        ).status_code
+        _create(client, sid, {"split": "train", "index": 0}, env=env_name).status_code
         == 200
     )
     in_session = _call(client, "get", f"/{env_name}/tools", sid)
@@ -275,37 +268,41 @@ def test_pre_session_tools_works_for_built_lock_and_matches_in_session(
     assert _call(client, "post", "/delete_session", sid).status_code == 200
 
 
-def test_in_session_tools_serves_open_and_preserves_starting_status(
+def test_in_session_tools_boots_own_session_and_relays_when_ready(
     trainer, ors_lock, provider, monkeypatch
 ):
-    """Exact `openreward==0.1.170` call order: POST /create_session -> GET /tools with
-    X-Session-ID (OPEN) -> POST /create (STARTING keeps 503)."""
+    """Stock `openreward==0.1.170` calls POST /create_session -> GET /tools with
+    X-Session-ID: ensure_booting starts the session's own sandbox (no throwaway
+    session), returns 503 starting while OPEN/STARTING, and relays once READY."""
     _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
+    pending = []
+    monkeypatch.setattr(rl_sessions, "_start_boot", pending.append)
+
+    before_sessions = RlSession.no_workspace_objects.count()
     sid = _open(trainer)
     open_resp = trainer.get(
         f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV
     )
-    assert open_resp.status_code == 200, open_resp.content
-    assert "say" in [t["name"] for t in open_resp.json()["tools"]]
+    assert open_resp.status_code == 503
+    assert open_resp["X-Backend-State"] == "starting"
+    assert len(pending) == 1
+    assert RlSession.no_workspace_objects.count() == before_sessions + 1
 
-    sid_starting = _open(trainer)
-    monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
-    starting_create = trainer.post(
-        f"{BASE}/create",
-        data=json.dumps({"split": "train", "index": 0}),
-        content_type="application/json",
-        HTTP_X_SESSION_ID=sid_starting,
-        HTTP_X_DEPLOYMENT=ENV,
+    starting_resp = trainer.get(
+        f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV
     )
-    assert starting_create.status_code == 503
+    assert starting_resp.status_code == 503
+    assert starting_resp["X-Backend-State"] == "starting"
+    assert len(pending) == 1
 
-    starting_tools = trainer.get(
-        f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid_starting, HTTP_X_DEPLOYMENT=ENV
+    rl_sessions.boot(pending.pop(0))
+    ready_resp = trainer.get(
+        f"{BASE}/{ENV}/tools", HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV
     )
-    assert starting_tools.status_code == 503
-    assert starting_tools["X-Backend-State"] == "starting"
+    assert ready_resp.status_code == 200
+    assert "say" in [t["name"] for t in json.loads(_content(ready_resp))["tools"]]
+    assert RlSession.no_workspace_objects.count() == before_sessions + 1
     assert _call(trainer, "post", "/delete_session", sid).status_code == 200
-    assert _call(trainer, "post", "/delete_session", sid_starting).status_code == 200
 
 
 def test_num_tasks_task_and_task_range_enforce_train_split(trainer, ors_lock, provider):
@@ -373,65 +370,53 @@ def test_bearer_api_key_pair_authenticates_while_plain_bearer_is_rejected(
     assert plain_bearer.get(f"{BASE}/list_environments").status_code == 401
 
 
-def test_create_with_ors_wait_polls_until_ready_and_caps_at_120s(
+def test_create_ignores_ors_wait_and_returns_503_starting(
     trainer, ors_lock, provider, monkeypatch
 ):
+    """POST /create never blocks synchronously, even with X-ORS-Wait or ?wait=."""
     pending = []
     monkeypatch.setattr(rl_sessions, "_start_boot", pending.append)
-
-    def complete_boot(_seconds):
-        if pending:
-            rl_sessions.boot(pending.pop(0))
-
-    monkeypatch.setattr(rl_sessions.time, "sleep", complete_boot)
+    monkeypatch.setattr(
+        rl_sessions,
+        "wait_for_boot",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            AssertionError("POST /create must not call wait_for_boot")
+        ),
+    )
 
     sid = _open(trainer)
-    no_wait = trainer.post(
+    r_header = trainer.post(
+        f"{BASE}/create",
+        data=json.dumps({"split": "train", "index": 0}),
+        content_type="application/json",
+        HTTP_X_SESSION_ID=sid,
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_ORS_WAIT="1",
+    )
+    assert r_header.status_code == 503
+    assert r_header["X-Backend-State"] == "starting"
+
+    r_query = trainer.post(
+        f"{BASE}/create?wait=999",
+        data=json.dumps({"split": "train", "index": 0}),
+        content_type="application/json",
+        HTTP_X_SESSION_ID=sid,
+        HTTP_X_DEPLOYMENT=ENV,
+    )
+    assert r_query.status_code == 503
+    assert r_query["X-Backend-State"] == "starting"
+
+    rl_sessions.boot(pending.pop(0))
+    ready = trainer.post(
         f"{BASE}/create",
         data=json.dumps({"split": "train", "index": 0}),
         content_type="application/json",
         HTTP_X_SESSION_ID=sid,
         HTTP_X_DEPLOYMENT=ENV,
     )
-    assert no_wait.status_code == 503
-    assert no_wait["X-Backend-State"] == "starting"
-    pending.clear()
-
-    sid2 = _open(trainer)
-    waited = trainer.post(
-        f"{BASE}/create",
-        data=json.dumps({"split": "train", "index": 0}),
-        content_type="application/json",
-        HTTP_X_SESSION_ID=sid2,
-        HTTP_X_DEPLOYMENT=ENV,
-        HTTP_X_ORS_WAIT="1",
-    )
-    assert waited.status_code == 200, waited.content
-    assert waited.json() == {"sid": sid2}
-
-    # Verify wait timeout is capped at 120s even when ?wait=999 or X-ORS-Wait: 999.
-    seen_timeouts = []
-    orig_wait = rl_sessions.wait_for_boot
-
-    def spy_wait(session, *, timeout=90.0, poll_interval=1.0):
-        seen_timeouts.append(timeout)
-        return orig_wait(session, timeout=timeout, poll_interval=poll_interval)
-
-    monkeypatch.setattr(rl_sessions, "wait_for_boot", spy_wait)
-    sid3 = _open(trainer)
-    capped = trainer.post(
-        f"{BASE}/create?wait=999",
-        data=json.dumps({"split": "train", "index": 0}),
-        content_type="application/json",
-        HTTP_X_SESSION_ID=sid3,
-        HTTP_X_DEPLOYMENT=ENV,
-    )
-    assert capped.status_code == 200
-    assert seen_timeouts == [120.0]
-
-    for s in (sid2, sid3):
-        assert _call(trainer, "post", "/delete", s).status_code == 200
-        assert _call(trainer, "post", "/delete_session", s).status_code == 200
+    assert ready.status_code == 200, ready.content
+    assert ready.json() == {"sid": sid}
+    assert _call(trainer, "post", "/delete", sid).status_code == 200
     assert _call(trainer, "post", "/delete_session", sid).status_code == 200
 
 
@@ -456,13 +441,7 @@ def test_open_reward_spec_style_end_to_end_flow_and_ungraded_null(
     assert len(tasks_slice) == 2
 
     sid = _open(trainer)
-    created = trainer.post(
-        f"{BASE}/create",
-        data=json.dumps({"env_name": ENV, "task_spec": tasks_slice[0]}),
-        content_type="application/json",
-        HTTP_X_SESSION_ID=sid,
-        HTTP_X_ORS_WAIT="1",
-    )
+    created = _create(trainer, sid, {"env_name": ENV, "task_spec": tasks_slice[0]})
     assert created.status_code == 200
     assert _call(trainer, "get", f"/{ENV}/prompt", sid).status_code == 200
     assert (
@@ -482,12 +461,8 @@ def test_open_reward_spec_style_end_to_end_flow_and_ungraded_null(
 
     sid_ungraded = _open(trainer)
     assert (
-        trainer.post(
-            f"{BASE}/create",
-            data=json.dumps({"env_name": ENV, "task_spec": tasks_slice[1]}),
-            content_type="application/json",
-            HTTP_X_SESSION_ID=sid_ungraded,
-            HTTP_X_ORS_WAIT="1",
+        _create(
+            trainer, sid_ungraded, {"env_name": ENV, "task_spec": tasks_slice[1]}
         ).status_code
         == 200
     )
@@ -566,46 +541,71 @@ def test_discovery_timeout_returns_503_with_headers_and_negative_caches(
     assert len(provider.servers) == before_servers
 
 
-def test_cross_pod_flight_key_waits_for_leader_and_uses_cache(ors_lock, monkeypatch):
-    playable = rl_sessions.Playable.of(ors_lock)
-    flight_key = (
-        f"{rl_sessions._TOOLS_FLIGHT_CACHE}{rl_sessions._tools_cache_base(playable)}"
-    )
-    cache_key = rl_sessions._tools_cache_key(playable, "ors")
-
-    # Simulate another pod already holding the distributed flight key.
-    rl_sessions._cache_set(flight_key, "1", 60)
-    monkeypatch.setattr(
-        rl_sessions,
-        "open_session",
-        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not open")),
-    )
-    monkeypatch.setattr(rl_sessions, "_ready_session_for", lambda _r, _p: None)
-
-    def populate_on_sleep(_sec):
-        rl_sessions._cache_set(
-            cache_key,
-            b'{"tools": [{"name": "say"}], "terminal_tool": {"name": "end_conversation", "arg": null}}',
-            60,
-        )
-        rl_sessions._cache_delete(flight_key)
-
-    monkeypatch.setattr(rl_sessions.time, "sleep", populate_on_sleep)
-    status, body, _ct = rl_sessions.discover_tools(None, playable, "ors")
-    assert status == 200
-    assert json.loads(body)["tools"][0]["name"] == "say"
-
-
-def test_follower_past_deadline_returns_503_and_preserves_leader_flight_key(
+def test_discovery_budget_covers_built_env_boot(
     trainer, ors_lock, provider, monkeypatch
 ):
-    playable = rl_sessions.Playable.of(ors_lock)
-    flight_key = (
-        f"{rl_sessions._TOOLS_FLIGHT_CACHE}{rl_sessions._tools_cache_base(playable)}"
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
+    min_boot_budget = (
+        rl_sessions._READY_TIMEOUT_SECONDS + rl_sessions.BUILT_SERVE_SECONDS
     )
-    rl_sessions._cache_set(flight_key, "1", 120)
-    monkeypatch.setattr(rl_sessions, "_DISCOVERY_WAIT_SECONDS", 0.05)
-    monkeypatch.setattr(rl_sessions.time, "sleep", lambda _s: None)
+    assert rl_sessions._DISCOVERY_WAIT_SECONDS >= min_boot_budget
+
+    seen_timeouts: list[float] = []
+    monkeypatch.setattr(rl_sessions, "_start_boot", lambda _sid: None)
+
+    def spy_wait(_session, *, timeout=0.0):
+        seen_timeouts.append(timeout)
+        return None
+
+    monkeypatch.setattr(rl_sessions, "wait_for_boot", spy_wait)
+    resp = trainer.get(f"{BASE}/{ENV}/tools")
+    assert resp.status_code == 503
+    assert seen_timeouts and seen_timeouts[0] >= min_boot_budget
+
+
+def test_discovery_uses_distributed_lock_manager_with_owner_checked_timeout(
+    trainer, ors_lock, provider, monkeypatch
+):
+    from contextlib import contextmanager
+
+    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
+    recorded_locks: list[tuple[str, int | None, float | None]] = []
+    real_manager = rl_sessions.get_distributed_lock_manager()
+    real_lock = real_manager.lock
+
+    @contextmanager
+    def spy_lock(name, timeout=None, blocking_timeout=None, blocking=True):
+        recorded_locks.append((name, timeout, blocking_timeout))
+        with real_lock(
+            name, timeout=timeout, blocking_timeout=blocking_timeout, blocking=blocking
+        ) as lk:
+            yield lk
+
+    monkeypatch.setattr(real_manager, "lock", spy_lock)
+    resp = trainer.get(f"{BASE}/{ENV}/tools")
+    assert resp.status_code == 200
+    assert len(recorded_locks) == 1
+    lock_name, timeout, blocking_timeout = recorded_locks[0]
+    assert lock_name.startswith("rl_tools_discovery:")
+    assert timeout is not None and timeout > rl_sessions._DISCOVERY_WAIT_SECONDS
+    assert blocking_timeout == rl_sessions._DISCOVERY_WAIT_SECONDS
+
+
+def test_discovery_lock_acquisition_timeout_returns_503_starting(
+    trainer, ors_lock, provider, monkeypatch
+):
+    from contextlib import contextmanager
+
+    from tfc.utils.distributed_locks import LockAcquisitionError
+
+    real_manager = rl_sessions.get_distributed_lock_manager()
+
+    @contextmanager
+    def busy_lock(*_args, **_kwargs):
+        raise LockAcquisitionError("lock busy")
+        yield
+
+    monkeypatch.setattr(real_manager, "lock", busy_lock)
     monkeypatch.setattr(
         rl_sessions,
         "open_session",
@@ -618,101 +618,34 @@ def test_follower_past_deadline_returns_503_and_preserves_leader_flight_key(
     assert resp.status_code == 503
     assert resp["X-Backend-State"] == "starting"
     assert int(resp["Retry-After"]) >= 1
-    assert rl_sessions._cache_get(flight_key) == "1"
 
 
-def test_flight_key_ttl_covers_leader_boot_and_fetches(
-    trainer, ors_lock, provider, monkeypatch
-):
-    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
-    recorded_ttls: list[int] = []
-    real_add = rl_sessions._cache_add
-
-    def spy_add(key: str, value, timeout: int) -> bool:
-        recorded_ttls.append(timeout)
-        return real_add(key, value, timeout)
-
-    monkeypatch.setattr(rl_sessions, "_cache_add", spy_add)
-    resp = trainer.get(f"{BASE}/{ENV}/tools")
-    assert resp.status_code == 200
-    worst_case_leader = rl_sessions._DISCOVERY_WAIT_SECONDS + len(
-        rl_sessions._TOOL_FORMATS
-    ) * sum(rl_sessions._TOOLS_FETCH_TIMEOUT)
-    assert recorded_ttls and recorded_ttls[0] >= worst_case_leader
-
-
-def test_leader_flight_key_vanishes_without_cache_write_waiter_acquires_and_boots(
-    trainer, ors_lock, provider, monkeypatch
-):
-    _install_sandbox_tools(monkeypatch, env_name=ENV, include_speech=True)
-    playable = rl_sessions.Playable.of(ors_lock)
-    flight_key = (
-        f"{rl_sessions._TOOLS_FLIGHT_CACHE}{rl_sessions._tools_cache_base(playable)}"
-    )
-    rl_sessions._cache_set(flight_key, "1", 60)
-    monkeypatch.setattr(rl_sessions, "_ready_session_for", lambda _r, _p: None)
-
-    def vanish_on_sleep(_sec):
-        rl_sessions._cache_delete(flight_key)
-
-    monkeypatch.setattr(rl_sessions.time, "sleep", vanish_on_sleep)
-
-    boots: list[str] = []
-    real_open = rl_sessions.open_session
-
-    def spy_open(req, p):
-        assert rl_sessions._cache_get(flight_key) == "1"
-        boots.append("boot")
-        return real_open(req, p)
-
-    monkeypatch.setattr(rl_sessions, "open_session", spy_open)
-
-    resp = trainer.get(f"{BASE}/{ENV}/tools")
-    assert resp.status_code == 200
-    assert resp.json()["tools"]
-    assert len(boots) == 1
-    assert rl_sessions._cache_get(flight_key) is None
-
-
-def test_waiter_returns_cache_when_leader_populates_between_reads(
+def test_discovery_lock_timeout_returns_warm_cache_if_leader_finished(
     ors_lock, monkeypatch
 ):
+    from contextlib import contextmanager
+
+    from tfc.utils.distributed_locks import LockAcquisitionError
+
     playable = rl_sessions.Playable.of(ors_lock)
-    flight_key = (
-        f"{rl_sessions._TOOLS_FLIGHT_CACHE}{rl_sessions._tools_cache_base(playable)}"
-    )
     cache_key = rl_sessions._tools_cache_key(playable, "ors")
-    rl_sessions._cache_set(flight_key, "1", 60)
+    real_manager = rl_sessions.get_distributed_lock_manager()
+
+    @contextmanager
+    def busy_after_warm(*_args, **_kwargs):
+        rl_sessions._cache_set(
+            cache_key,
+            b'{"tools": [{"name": "say"}], "terminal_tool": {"name": "end_conversation", "arg": null}}',
+            60,
+        )
+        raise LockAcquisitionError("lock busy")
+        yield
+
+    monkeypatch.setattr(real_manager, "lock", busy_after_warm)
     monkeypatch.setattr(rl_sessions, "_ready_session_for", lambda _r, _p: None)
-    monkeypatch.setattr(
-        rl_sessions,
-        "open_session",
-        lambda *_a, **_kw: (_ for _ in ()).throw(
-            AssertionError("must not boot when cache became warm before open_session")
-        ),
-    )
-
-    real_add = rl_sessions._cache_add
-
-    def add_and_warm(key, value, timeout):
-        acquired = real_add(key, value, timeout)
-        if acquired:
-            rl_sessions._cache_set(
-                cache_key,
-                b'{"tools": [{"name": "say"}], "terminal_tool": {"name": "end_conversation", "arg": null}}',
-                60,
-            )
-        return acquired
-
-    monkeypatch.setattr(
-        rl_sessions.time, "sleep", lambda _s: rl_sessions._cache_delete(flight_key)
-    )
-    monkeypatch.setattr(rl_sessions, "_cache_add", add_and_warm)
-
     status, body, _ct = rl_sessions.discover_tools(None, playable, "ors")
     assert status == 200
     assert json.loads(body)["tools"][0]["name"] == "say"
-    assert rl_sessions._cache_get(flight_key) is None
 
 
 def test_concurrent_cold_tools_discovery_boots_single_sandbox(
