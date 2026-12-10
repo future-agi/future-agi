@@ -13,9 +13,18 @@ KEY_TWO = base64.urlsafe_b64encode(b"2" * 32).decode()
 
 
 @pytest.fixture(autouse=True)
-def integration_key():
+def integration_key(monkeypatch):
+    monkeypatch.setenv("INTEGRATION_ENCRYPTION_KEY", KEY_ONE)
     with override_settings(INTEGRATION_ENCRYPTION_KEY=KEY_ONE):
         yield
+
+
+def test_a_key_made_by_settings_is_not_used_to_encrypt(monkeypatch):
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY")
+    stored = oauth_client._encode_token(PLAIN)
+    assert not stored.startswith(oauth_client.ENCRYPTED_PREFIX)
+    assert stored == base64.b64encode(PLAIN.encode()).decode()
+    assert oauth_client._decode_token(stored) == PLAIN
 
 
 def test_encoded_token_is_not_plaintext_or_base64():

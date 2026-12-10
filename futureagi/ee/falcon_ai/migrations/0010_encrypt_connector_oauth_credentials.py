@@ -7,12 +7,14 @@ before that hold base64 text; this migration encrypts them in place.
 It is idempotent: values that already carry the prefix, and empty values, are
 left alone. Without an integration key there is nothing to encrypt with, so it
 changes no row; those values are still read and are encrypted on their next
-write. The reverse turns encrypted values back into base64 text, so the code
-before this change can read them again.
+write. A key that settings generated for this process (none set in the
+environment) counts as no key. The reverse turns encrypted values back into
+base64 text, so the code before this change can read them again.
 """
 
 import base64
 import binascii
+import os
 
 from django.conf import settings
 from django.db import migrations
@@ -30,8 +32,16 @@ def _legacy_plaintext(value):
         return value
 
 
+def _key_is_configured():
+    # Settings make a random key per process when none is set in the
+    # environment; values encrypted with it are lost when the process exits.
+    if not os.environ.get("INTEGRATION_ENCRYPTION_KEY"):
+        return False
+    return bool(getattr(settings, "INTEGRATION_ENCRYPTION_KEY", ""))
+
+
 def encrypt_stored_credentials(apps, schema_editor):
-    if not getattr(settings, "INTEGRATION_ENCRYPTION_KEY", ""):
+    if not _key_is_configured():
         return
     from integrations.services.credentials import CredentialManager
 

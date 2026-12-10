@@ -18,6 +18,11 @@ KEY = base64.urlsafe_b64encode(b"3" * 32).decode()
 ACCESS, REFRESH, SECRET = "synthetic-access", "synthetic-refresh", "synthetic-secret"
 
 
+@pytest.fixture(autouse=True)
+def key_in_environment(monkeypatch):
+    monkeypatch.setenv("INTEGRATION_ENCRYPTION_KEY", KEY)
+
+
 def _b64(value):
     return base64.b64encode(value.encode("utf-8")).decode("utf-8")
 
@@ -86,6 +91,16 @@ def test_empty_values_stay_empty(user, workspace):
 def test_without_a_key_no_row_changes(legacy_connector):
     with override_settings(INTEGRATION_ENCRYPTION_KEY=""):
         migration.encrypt_stored_credentials(apps, None)
+    assert _stored(legacy_connector) == (_b64(ACCESS), _b64(REFRESH), _b64(SECRET))
+
+
+@pytest.mark.django_db
+@override_settings(INTEGRATION_ENCRYPTION_KEY=KEY)
+def test_a_key_made_by_settings_counts_as_no_key(legacy_connector, monkeypatch):
+    # The key is in settings but not in the environment: settings made it for
+    # this process alone, so nothing is encrypted with it.
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY", raising=False)
+    migration.encrypt_stored_credentials(apps, None)
     assert _stored(legacy_connector) == (_b64(ACCESS), _b64(REFRESH), _b64(SECRET))
 
 

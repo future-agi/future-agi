@@ -12,11 +12,13 @@ and only up to ``outbound.MAX_RESPONSE_BYTES``.
 
 import base64
 import hashlib
+import os
 import secrets
 from datetime import timedelta
 from urllib.parse import urlencode, urlsplit
 
 import structlog
+from django.conf import settings
 from django.utils import timezone
 
 from ee.falcon_ai import outbound
@@ -92,11 +94,24 @@ def _metadata_endpoints_allowed(metadata) -> bool:
     return True
 
 
+def integration_key_is_configured() -> bool:
+    """True when the integration key was set by the operator.
+
+    Without it, settings make a random key for each process; a value encrypted
+    with that key cannot be read after a restart or by another process."""
+    if not os.environ.get("INTEGRATION_ENCRYPTION_KEY"):
+        return False
+    return bool(getattr(settings, "INTEGRATION_ENCRYPTION_KEY", ""))
+
+
 def _encode_token(value: str) -> str:
     """Encrypt a token value for storage; the result starts with
-    ``ENCRYPTED_PREFIX``."""
+    ``ENCRYPTED_PREFIX``. Without a configured key the value is stored as
+    base64 text, as before."""
     if not value:
         return ""
+    if not integration_key_is_configured():
+        return base64.b64encode(value.encode("utf-8")).decode("utf-8")
     blob = CredentialManager.encrypt({"v": value})
     return ENCRYPTED_PREFIX + blob.decode("utf-8")
 
@@ -276,6 +291,14 @@ def build_authorization_url(connector, redirect_uri: str) -> str:
                 "oauth_refresh_token",
                 "oauth_token_expires_at",
             ]
+
+    # A stored secret that no longer reads (the key changed) cannot be sent:
+    # drop the registration so it runs again.
+    if connector.oauth_client_secret and not _decode_token(
+        connector.oauth_client_secret
+    ):
+        connector.oauth_client_id = ""
+        connector.oauth_client_secret = ""
 
     # Step 2: Register client if no client_id
     if not connector.oauth_client_id:
