@@ -26,6 +26,7 @@ from model_hub.tests.skills_hub.r3_l02.test_intake import (
     bind_publish,
     source_plan,
 )
+from model_hub.tests.skills_hub.r3_l02.test_upload_plans import downgrade
 from model_hub.tests.skills_hub.r3_l05.test_release_requests import text_run
 from model_hub.tests.skills_hub.r3_l06 import conftest as capture_fixtures
 from model_hub.tests.skills_hub.r3_l06 import test_capture as capture_tests
@@ -411,6 +412,47 @@ def test_user_bound_mcp_key_makes_an_upload_plan_as_its_user(
     stored = HubSkillIntakePlan.objects.get(pk=plan["id"])
     assert stored.owner_id == user.pk
     assert stored.workspace_id == workspace.pk
+
+
+def test_mcp_key_of_a_viewer_cannot_publish_or_revise_its_plan(
+    user, organization, workspace, principal, make_skill_files
+):
+    key = OrgApiKey.objects.create(
+        name="Synthetic MCP key",
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        type="mcp",
+        user=user,
+        organization=organization,
+        workspace=workspace,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    plan = upload_plan(
+        client, {"one/SKILL.md": make_skill_files(name="mcp-viewer")[0]["content"]}
+    )
+    item = plan["inventory"]["items"][0]
+    # The key keeps working, but its user can now only read the workspace.
+    downgrade(principal, viewer=True)
+    url = BASE + f"import/plans/{plan['id']}/"
+    published = client.post(
+        url + "publish/",
+        publish_body(plan, item),
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+    )
+    assert published.status_code == 403, published.data
+    assert published.data["code"] == "permission_denied"
+    revised = client.post(
+        url + "revise/",
+        {
+            "expected_fingerprint": plan["fingerprint"],
+            "items": [{"item_key": item["key"], "name": "mcp-renamed"}],
+        },
+        format="json",
+    )
+    assert revised.status_code == 403, revised.data
+    assert revised.data["code"] == "permission_denied"
 
 
 def zip_file(entries):
