@@ -123,6 +123,11 @@ class TestTranscriptAtomicStore:
     def test_analysis_runs_after_the_transaction_closes(self, recorder):
         recorder.executor._fetch_and_store_transcript("call-1")
 
+        # The rewrite ran inside the transaction before the analysis, which
+        # runs once it has closed.
+        before = recorder.events[: recorder.events.index(("analyze", 0))]
+        assert ("delete", 1) in before
+        assert [e[1] for e in before if e[0] == "create"] == [2, 2, 2]
         assert recorder.events[-1] == ("analyze", 0)
 
     def test_failed_row_is_isolated_in_its_savepoint(self, recorder):
