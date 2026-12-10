@@ -72,15 +72,10 @@ compose_project_name() {
 # temporary file and moved over .env in one step. VALUE is written as is and
 # must be a single line.
 set_env_var() { # VAR VALUE
-  local var="$1" val="$2"
-  if grep -Eq "^${var}=" .env; then
-    # Existing values (e.g. retired peppers) are literal, not sed replacements.
-    val=${val//\\/\\\\}
-    val=${val//&/\\&}
-    val=${val//|/\\|}
-    sed_inplace -E "s|^${var}=.*|${var}=${val}|" .env
-  else
-    printf "%s=%s\n" "$var" "$val" >> .env
+  local var="$1" val="$2" line="" out="" found=0
+  if [[ ! "$var" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    printf 'set_env_var: invalid variable name: %s\n' "$var" >&2
+    return 1
   fi
   case "$val" in
     *$'\n'*)
@@ -105,6 +100,7 @@ set_env_var() { # VAR VALUE
   # mktemp and mv removes the temporary file (it holds every value) without
   # replacing the caller's traps.
   (
+    umask 077
     tmp=""
     trap '[ -n "$tmp" ] && rm -f -- "$tmp"; exit 130' INT TERM HUP
     tmp=$(mktemp .env.tmp.XXXXXX) || exit 1
