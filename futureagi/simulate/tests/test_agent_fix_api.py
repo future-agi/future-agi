@@ -32,6 +32,9 @@ from simulate.models import (
     AgentVersion,
     CallExecution,
     HarnessAgentVersionRuntime,
+    HostedHarnessConversation,
+    HostedHarnessConversationEvent,
+    HostedHarnessConversationMessage,
     HostedHarnessJob,
     HostedHarnessStageOutput,
     RunTest,
@@ -42,6 +45,7 @@ from simulate.pydantic_schemas.agent_fix import (
     HELD_BACK_VERIFIED_MIN,
     MAX_MINUTES_MAX,
     EngineBrief,
+    FixStep,
     Surface,
 )
 from simulate.selectors.agent_environments import listed_environment_jobs
@@ -4091,6 +4095,122 @@ class TestUserApi:
         assert self._override(browser_client, fix_run)["reason"] == ""
 
 
+def test_variations_progress_in_detail_and_list_with_bounded_queries(
+    auth_client, user, workspace, storage, environment, source_run
+):
+    from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+    def built_env(key):
+        job = _environment(user, workspace, key, storage)
+        _proved_on(job, job.environment_version)
+        return job
+
+    def attach_writing_events(env, run, submitted):
+        conv, _ = HostedHarnessConversation.no_workspace_objects.get_or_create(
+            job=env,
+            defaults={"organization": env.organization, "workspace": env.workspace},
+        )
+        msg_seq = (
+            HostedHarnessConversationMessage.no_workspace_objects.filter(
+                conversation=conv
+            )
+            .order_by("-sequence")
+            .values_list("sequence", flat=True)
+            .first()
+            or 0
+        ) + 1
+        seq_base = (
+            HostedHarnessConversationEvent.no_workspace_objects.filter(
+                conversation=conv
+            )
+            .order_by("-sequence")
+            .values_list("sequence", flat=True)
+            .first()
+            or 0
+        )
+        msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+            conversation=conv,
+            sequence=msg_seq,
+            role=HostedHarnessConversationMessage.Role.USER,
+            client_request_id=f"fix-{run.id}-variations",
+            content="write variations",
+            payload={"from_platform": True},
+        )
+        now = timezone.now()
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            event_id=f"api-var-{run.id}-start",
+            conversation=conv,
+            sequence=seq_base + 1,
+            kind="turn_started",
+            payload={"command_message_id": str(msg.id)},
+            digest="sha256:" + "1" * 64,
+            emitted_at=now - timedelta(seconds=90),
+        )
+        for idx in range(submitted):
+            HostedHarnessConversationEvent.no_workspace_objects.create(
+                event_id=f"api-var-{run.id}-tool-{idx}",
+                conversation=conv,
+                sequence=seq_base + 2 + idx,
+                kind="tool_started",
+                payload={"tool": "submit_scenario"},
+                digest="sha256:" + f"{seq_base + 2 + idx:064d}",
+                emitted_at=now - timedelta(seconds=60),
+            )
+
+    env_2 = built_env("fix-var-prog-2")
+    env_3 = built_env("fix-var-prog-3")
+    src_2 = _run(env_2, key="src-2")
+    src_3 = _run(env_3, key="src-3")
+    _receipts(src_2, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}})
+    _receipts(src_3, {KEYS[0]: {"refunded": False}, KEYS[1]: {"refunded": True}})
+
+    run_1 = _fix_run(
+        source_run, state=AgentFixRun.State.RUNNING, step=FixStep.VARIATIONS
+    )
+    attach_writing_events(environment, run_1, submitted=2)
+    run_2 = _fix_run(src_2, state=AgentFixRun.State.READY, step=FixStep.VARIATIONS)
+    run_3 = _fix_run(src_3, state=AgentFixRun.State.READY, step=FixStep.VARIATIONS)
+    settled = _fix_run(
+        source_run, state=AgentFixRun.State.TOO_FEW_CASES, step=FixStep.VARIATIONS
+    )
+
+    detail = auth_client.get(f"{BASE}/{run_1.id}/").json()
+    assert detail["variations_progress"] == {
+        "phase": "writing",
+        "target_count": 3,
+        "submitted_count": 2,
+        "written_count": 0,
+        "checked_count": 0,
+        "check_total": 0,
+        "elapsed_seconds": detail["variations_progress"]["elapsed_seconds"],
+    }
+    assert detail["variations_progress"]["elapsed_seconds"] >= 85
+    assert (
+        auth_client.get(f"{BASE}/{settled.id}/").json()["variations_progress"] is None
+    )
+
+    with CaptureQueriesContext(connection) as one_cap:
+        one_listed = auth_client.get(f"{BASE}/").json()
+    by_id_one = {row["id"]: row for row in one_listed["results"]}
+    assert by_id_one[str(run_1.id)]["variations_progress"]["submitted_count"] == 2
+    assert by_id_one[str(settled.id)]["variations_progress"] is None
+
+    # Activate writing runs on env_2 and env_3 too; query count must remain identical.
+    AgentFixRun.no_workspace_objects.filter(id__in=[run_2.id, run_3.id]).update(
+        state=AgentFixRun.State.RUNNING
+    )
+    attach_writing_events(env_2, run_2, submitted=1)
+    attach_writing_events(env_3, run_3, submitted=3)
+
+    with CaptureQueriesContext(connection) as multi_cap:
+        multi_listed = auth_client.get(f"{BASE}/").json()
+    assert len(multi_cap.captured_queries) == len(one_cap.captured_queries)
+    by_id_multi = {row["id"]: row for row in multi_listed["results"]}
+    assert by_id_multi[str(run_1.id)]["variations_progress"]["submitted_count"] == 2
+    assert by_id_multi[str(run_2.id)]["variations_progress"]["submitted_count"] == 1
+    assert by_id_multi[str(run_3.id)]["variations_progress"]["submitted_count"] == 3
+
+
 def test_a_plan_refusal_names_the_feature_epoch():
     """The plan and licence gate names the feature the way every screen does."""
     refusal = CapabilityDecision(
@@ -4840,6 +4960,104 @@ def test_a_branch_head_is_read_with_the_branch_name_quoted(branch):
     (method, path, token), _ = api.call_args
     assert path == f"/repos/acme/agent/git/ref/heads/{quote(branch, safe='/')}"
     assert "#" not in path and "?" not in path
+
+
+class TestAgentFixQueuePositionAPI:
+    def test_non_queued_returns_null_and_queued_reports_fair_share_rank_and_estimate(
+        self, auth_client, user, workspace, environment, source_run, settings
+    ):
+        from django.core.cache import cache
+
+        from simulate.selectors.agent_fix import QueuePosition, queue_positions_for_runs
+        from simulate.tests.test_agent_fix_sandbox import _new_fix, _running
+
+        cache.clear()
+        settings.AGENT_FIX_MAX_RUNNING = 3
+        settings.AGENT_FIX_MAX_RUNNING_PER_ORG = 2
+
+        now = timezone.now()
+        for idx in range(5):
+            done_run = _new_fix(user, workspace)
+            AgentFixRun.no_workspace_objects.filter(id=done_run.id).update(
+                state=AgentFixRun.State.READY,
+                started_at=now - timedelta(seconds=200 + idx * 10),
+                finished_at=now - timedelta(seconds=idx * 10),
+            )
+
+        _running(_new_fix(user, workspace))
+        _running(_new_fix(user, workspace))
+        org_b = Organization.objects.create(name="Queue Position Org B")
+        b_running = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=b_running.id).update(
+            organization=org_b
+        )
+        _running(b_running)
+
+        q_a1 = _fix_run(source_run, state=AgentFixRun.State.QUEUED)
+        q_a2 = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=q_a1.id).update(
+            started_at=None, created_at=now - timedelta(minutes=5)
+        )
+        AgentFixRun.no_workspace_objects.filter(id=q_a2.id).update(
+            started_at=None, created_at=now - timedelta(minutes=4)
+        )
+        q_b1 = _new_fix(user, workspace)
+        AgentFixRun.no_workspace_objects.filter(id=q_b1.id).update(
+            organization=org_b,
+            started_at=None,
+            created_at=now - timedelta(minutes=1),
+        )
+
+        listed = auth_client.get(f"{BASE}/", {"workspace_id": str(workspace.id)})
+        assert listed.status_code == 200, listed.content
+        by_id = {row["id"]: row for row in listed.json()["results"]}
+
+        assert by_id[str(done_run.id)]["queue"] is None
+        assert by_id[str(q_a1.id)]["queue"] == {
+            "position": 1,
+            "ahead": 0,
+            "reason": "org_limit",
+            "estimated_wait_seconds": 100,
+        }
+        assert by_id[str(q_a2.id)]["queue"] == {
+            "position": 2,
+            "ahead": 1,
+            "reason": "org_limit",
+            "estimated_wait_seconds": 100,
+        }
+
+        detail = auth_client.get(f"{BASE}/{q_a1.id}/")
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["queue"] == by_id[str(q_a1.id)]["queue"]
+
+        def count_queries():
+            with CaptureQueriesContext(connection) as captured:
+                res = auth_client.get(f"{BASE}/", {"workspace_id": str(workspace.id)})
+            assert res.status_code == 200
+            return len(captured.captured_queries)
+
+        base_queries = count_queries()
+        for _ in range(3):
+            extra = _new_fix(user, workspace)
+            AgentFixRun.no_workspace_objects.filter(id=extra.id).update(started_at=None)
+        assert count_queries() == base_queries
+
+        assert queue_positions_for_runs([q_b1])[q_b1.id] == QueuePosition(
+            position=1,
+            ahead=0,
+            reason="platform_capacity",
+            estimated_wait_seconds=100,
+        )
+
+        # Without >=5 completed duration samples, return honest None for wait estimate.
+        cache.clear()
+        AgentFixRun.no_workspace_objects.filter(state=AgentFixRun.State.READY).delete()
+        assert queue_positions_for_runs([q_b1])[q_b1.id] == QueuePosition(
+            position=1,
+            ahead=0,
+            reason="platform_capacity",
+            estimated_wait_seconds=None,
+        )
 
 
 def test_relaunched_candidates_serialize_sequential_display_numbers(

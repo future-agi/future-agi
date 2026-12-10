@@ -767,3 +767,15 @@ class AttemptVerdict(BaseModel):
     # What the attempt changed, file by file, to compare with `git diff --numstat` on the
     # tree its coding agent tested.
     changed_files: list[OutsideChangedFile] = Field(default_factory=list)
+
+
+class VariationsProgress(BaseModel):
+    """Live progress of a fix's first step while writing or checking variations."""
+
+    phase: Literal["writing", "checking"]
+    target_count: int = Field(ge=0)
+    submitted_count: int = Field(ge=0)
+    written_count: int = Field(ge=0)
+    checked_count: int = Field(ge=0)
+    check_total: int = Field(ge=0)
+    elapsed_seconds: int = Field(ge=0)

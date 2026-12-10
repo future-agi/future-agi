@@ -15,12 +15,14 @@ from django.utils import timezone
 from model_hub.models.develop_dataset import Row
 from simulate.models import (
     AgentFixRun,
+    CallExecution,
     HarnessEnvironmentVersion,
     HarnessSuiteMember,
     HarnessSuiteVersion,
     HostedHarnessConversationEvent,
     HostedHarnessConversationLease,
     HostedHarnessConversationMessage,
+    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
 )
@@ -36,8 +38,10 @@ from simulate.selectors.agent_fix import (
     engine_brief,
     fix_deadline,
     inventory,
+    preload_variations_progress,
     variations_blocker,
     variations_minutes,
+    variations_progress,
 )
 from simulate.services import agent_fix_runs
 from simulate.services import agent_fix_variations as variations
@@ -1665,6 +1669,174 @@ class TestACaseWithoutVariations:
             " builder wrote 3 variations of them, and 1 failed on the current version:"
             " 3 failing cases, and an epoch needs 4."
         )
+
+
+class TestVariationsProgress:
+    def test_returns_none_once_step_moves_past_variations_or_ends(
+        self, environment, fix_run, storage
+    ):
+        _land(fix_run, storage, _builder_save(environment))
+        _finish(_base_run(fix_run), failed=[_named(fix_run, 1)])
+        assert variations.advance(str(fix_run.id)) == VariationsStep.ENDED
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.TOO_FEW_CASES
+        assert variations_progress(fix_run) is None
+
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+            state=AgentFixRun.State.RUNNING, step=FixStep.SEARCH
+        )
+        fix_run.refresh_from_db()
+        assert variations_progress(fix_run) is None
+
+    def test_counts_bounded_submit_scenario_events_and_elapsed_during_writing(
+        self, fix_run
+    ):
+        # Before turn_started: writing phase has 0 drafted and counts elapsed from start.
+        early = timezone.now() - timedelta(minutes=2)
+        AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(started_at=early)
+        fix_run.refresh_from_db()
+        initial = variations_progress(fix_run)
+        assert initial is not None
+        assert initial.phase == "writing"
+        assert initial.target_count == 3
+        assert initial.submitted_count == 0
+        assert initial.written_count == 0
+        assert initial.check_total == 0
+        assert initial.checked_count == 0
+        assert initial.elapsed_seconds >= 115
+
+        command = _command(fix_run)
+        conv = command.conversation
+        turn_at = timezone.now() - timedelta(seconds=185)
+        events = [
+            # Prior turn event must be excluded by start sequence boundary.
+            (
+                1,
+                "tool_started",
+                {"tool": "submit_scenario"},
+                turn_at - timedelta(minutes=5),
+            ),
+            # Variations turn begins at sequence 5.
+            (5, "turn_started", {"command_message_id": str(command.id)}, turn_at),
+            (6, "tool_started", {"tool": "read_file"}, turn_at + timedelta(seconds=5)),
+            (
+                7,
+                "tool_started",
+                {"tool": "submit_scenario"},
+                turn_at + timedelta(seconds=10),
+            ),
+            (
+                8,
+                "tool_started",
+                {"tool": "submit_scenario"},
+                turn_at + timedelta(seconds=20),
+            ),
+            # Turn boundary closes counting before sequence 12.
+            (
+                10,
+                "turn_completed",
+                {"command_message_id": str(command.id), "outcome": "success"},
+                turn_at + timedelta(seconds=30),
+            ),
+            (
+                12,
+                "tool_started",
+                {"tool": "submit_scenario"},
+                turn_at + timedelta(seconds=40),
+            ),
+        ]
+        for seq, kind, payload, emitted_at in events:
+            HostedHarnessConversationEvent.no_workspace_objects.create(
+                event_id=f"var-prog-{fix_run.id}-{seq}",
+                conversation=conv,
+                sequence=seq,
+                kind=kind,
+                payload=payload,
+                digest="sha256:" + f"{seq:064d}",
+                emitted_at=emitted_at,
+            )
+
+        during = variations_progress(fix_run)
+        assert during is not None
+        assert during.phase == "writing"
+        assert during.target_count == 3
+        assert during.submitted_count == 2
+        assert 180 <= during.elapsed_seconds <= 200
+
+    def test_clamps_submitted_count_to_target_count_on_retries(self, fix_run):
+        command = _command(fix_run)
+        conv = command.conversation
+        turn_at = timezone.now() - timedelta(seconds=30)
+        HostedHarnessConversationEvent.no_workspace_objects.create(
+            event_id=f"var-clamp-{fix_run.id}-start",
+            conversation=conv,
+            sequence=1,
+            kind="turn_started",
+            payload={"command_message_id": str(command.id)},
+            digest="sha256:" + f"{1:064d}",
+            emitted_at=turn_at,
+        )
+        for seq in range(2, 7):
+            HostedHarnessConversationEvent.no_workspace_objects.create(
+                event_id=f"var-clamp-{fix_run.id}-tool-{seq}",
+                conversation=conv,
+                sequence=seq,
+                kind="tool_started",
+                payload={"tool": "submit_scenario"},
+                digest="sha256:" + f"{seq:064d}",
+                emitted_at=turn_at + timedelta(seconds=seq),
+            )
+        progress = variations_progress(fix_run)
+        assert progress is not None
+        assert progress.target_count == 3
+        assert progress.submitted_count == 3
+
+    def test_tracks_checking_progress_and_handles_deleted_source_run(
+        self, environment, fix_run, storage
+    ):
+        _land(fix_run, storage, _builder_save(environment))
+        check_run = _base_run(fix_run)
+        fix_run.refresh_from_db()
+
+        before = variations_progress(fix_run)
+        assert before is not None
+        assert before.phase == "checking"
+        assert before.target_count == 3
+        assert before.written_count == 3
+        assert before.submitted_count == 0
+        assert before.check_total == check_run.scenario_count
+        assert before.checked_count == 0
+
+        execs = list(
+            HostedHarnessExecution.no_workspace_objects.filter(job=check_run)
+            .select_related("call_execution")
+            .order_by("id")
+        )
+        assert len(execs) >= 2
+        CallExecution.objects.filter(id=execs[0].call_execution_id).update(
+            status=CallExecution.CallStatus.COMPLETED
+        )
+        CallExecution.objects.filter(id=execs[1].call_execution_id).update(
+            status=CallExecution.CallStatus.FAILED
+        )
+
+        mid = variations_progress(fix_run)
+        assert mid is not None
+        assert mid.phase == "checking"
+        assert mid.checked_count == 2
+        assert mid.check_total == check_run.scenario_count
+
+        # Deleting source_run must fall back to original target count without failing.
+        HostedHarnessJob.no_workspace_objects.filter(id=fix_run.source_run_id).update(
+            deleted=True
+        )
+        preloaded = preload_variations_progress(
+            [AgentFixRun.no_workspace_objects.get(id=fix_run.id)]
+        )
+        after_delete = preloaded[fix_run.id]
+        assert after_delete is not None
+        assert after_delete.target_count == 3
+        assert after_delete.checked_count == 2
 
 
 def test_budget_stops_variations_before_starting_the_engine(fix_run):
