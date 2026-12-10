@@ -133,6 +133,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_ERROR,
     HARNESS_INCONCLUSIVE,
     HARNESS_NO_SCORE,
+    SKIPPED_EVAL_STATUSES,
     LiveEvals,
     judge_stored_eval,
     judged_by_required_evals,
@@ -797,7 +798,8 @@ def _eval_outcome(
     use_required: bool,
 ) -> str | None:
     """Platform-eval verdict for one call execution: ``"failed"`` when any governing
-    live eval failed, ``"error"`` when none failed but one errored, else ``None``."""
+    live eval failed, ``"error"`` when none failed but one errored or a required
+    eval was skipped, else ``None``."""
     if not live_evals or not isinstance(eval_outputs, Mapping):
         return None
     has_error = False
@@ -811,7 +813,12 @@ def _eval_outcome(
         judgement = judge_stored_eval(eval_data, live.spec)
         if judgement.outcome == "failed":
             return "failed"
-        if judgement.outcome == "error":
+        if judgement.outcome == "error" or (
+            use_required
+            and isinstance(eval_data, Mapping)
+            and str(eval_data.get("status") or "").strip().lower()
+            in SKIPPED_EVAL_STATUSES
+        ):
             has_error = True
     return "error" if has_error else None
 
@@ -2305,13 +2312,8 @@ def launch_blocker(
             details={"cluster_id": issue.cluster_id},
         )
     if usage:
-        decision = check_harness_action(str(source_run.organization_id), "agent_fix")
-        if not decision["allowed"]:
-            return HostedHarnessError(
-                "usage_limit",
-                decision.get("reason") or "AI credits are used up",
-                status_code=402,
-            )
+        if blocked := usage_blocker(source_run):
+            return blocked
     # The form reads metadata only. Direct launches check the tree once, after
     # local validation; a job that already checked must still match its source.
     if tree_check is not None:
@@ -2323,17 +2325,40 @@ def launch_blocker(
     return None
 
 
+def usage_blocker(source_run: HostedHarnessJob) -> HostedHarnessError | None:
+    """The refusal when the organization cannot spend on an Epoch; None when allowed."""
+    decision = check_harness_action(str(source_run.organization_id), "agent_fix")
+    if not decision["allowed"]:
+        return HostedHarnessError(
+            "usage_limit",
+            decision.get("reason") or "AI credits are used up",
+            status_code=402,
+        )
+    return None
+
+
 def active_fix_blocker(environment: HostedHarnessJob) -> HostedHarnessError | None:
     """The refusal while an Epoch is already running in the environment: one at a time."""
-    if not AgentFixRun.no_workspace_objects.filter(
-        environment=environment, state__in=AgentFixRun.ACTIVE_STATES
-    ).exists():
+    active = (
+        AgentFixRun.no_workspace_objects.filter(
+            environment=environment, state__in=AgentFixRun.ACTIVE_STATES
+        )
+        .order_by("-created_at", "-id")
+        .values_list("id", "environment_id")
+        .first()
+    )
+    if active is None:
         return None
+    fix_run_id, environment_id = active
     return HostedHarnessError(
         "fix_run_active",
         "An epoch is already running in this environment. Open it, or wait for it to"
         " finish.",
         status_code=409,
+        details={
+            "fix_run_id": str(fix_run_id),
+            "environment_id": str(environment_id),
+        },
     )
 
 

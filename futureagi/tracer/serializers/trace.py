@@ -21,6 +21,7 @@ from tracer.serializers.filters import (
     filter_list_query_param_field,
     parse_filter_list_payload,
 )
+from tracer.serializers.project import validate_project_move
 from tracer.serializers.usage_coverage import (
     CaptureCoverageSerializer,
     CostCoverageSerializer,
@@ -100,6 +101,7 @@ class TraceSerializer(serializers.ModelSerializer):
                 {"session": "Session must belong to the selected project."}
             )
 
+        validate_project_move(instance, attrs.get("project"))
         return attrs
 
 
