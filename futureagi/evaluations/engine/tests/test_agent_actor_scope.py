@@ -186,9 +186,7 @@ class TestForeignUserGetsNoScope:
         other = self._foreign_member()
         template = _template(organization, workspace)
 
-        got = _build(
-            template, {"user_id": str(user.id)}, actor_user_id=str(other.id)
-        )
+        got = _build(template, {"user_id": str(user.id)}, actor_user_id=str(other.id))
         from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 
         context = AgentEvaluator(rule_prompt="x", **_agent_kwargs(got))
@@ -203,9 +201,7 @@ class TestForeignUserGetsNoScope:
     ):
         from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 
-        got = _build(
-            _template(organization, workspace), {}, actor_user_id=str(user.id)
-        )
+        got = _build(_template(organization, workspace), {}, actor_user_id=str(user.id))
 
         context = AgentEvaluator(rule_prompt="x", **_agent_kwargs(got))
         context = context._build_tool_context()
@@ -235,9 +231,7 @@ def test_same_org_member_without_workspace_access_gets_no_scope(
         defaults={"role": "Member", "level": Level.MEMBER, "is_active": True},
     )
 
-    got = _build(
-        _template(organization, workspace), {}, actor_user_id=str(member.id)
-    )
+    got = _build(_template(organization, workspace), {}, actor_user_id=str(member.id))
     context = AgentEvaluator(
         rule_prompt="x", **_agent_kwargs(got)
     )._build_tool_context()

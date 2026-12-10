@@ -857,10 +857,9 @@ def create_eval_instance(
             if effective_template.organization
             else None
         )
+        template_workspace = getattr(effective_template, "workspace", None)
         config["workspace_id"] = (
-            str(effective_template.workspace.id)
-            if getattr(effective_template, "workspace", None)
-            else None
+            str(template_workspace.id) if template_workspace else None
         )
     if config and eval_type_id != "AgentEvaluator":
         config.pop("organization_id", None)
