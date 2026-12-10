@@ -107,7 +107,7 @@ test("the last shard always carries once-per-stack load; restoring runs add shar
   // the last shard runs the flow catalog check and Python/TS SDK live suites.
   assert.deepEqual(
     startingLoads(8, "distributed", "true"),
-    [0, 660, 870, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
+    [0, 155, 200, 0, 0, 0, 0, LAST_SHARD_LOADS.distributed],
   );
   for (const restores of ["", "false", "TRUE"])
     assert.deepEqual(
@@ -122,7 +122,7 @@ test("the last shard always carries once-per-stack load; restoring runs add shar
   assert.deepEqual(startingLoads(1, "distributed", "true"), [0]);
   assert.deepEqual(
     startingLoads(6, "standalone", "true"),
-    [0, 820, 900, 0, 0, LAST_SHARD_LOADS.standalone],
+    [0, 115, 240, 0, 0, LAST_SHARD_LOADS.standalone],
   );
   // A stack without measured loads splits evenly.
   assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));

@@ -164,6 +164,12 @@ class TestClientSecretHashing:
         assert not verify_client_secret("same", "")
         assert not verify_client_secret("same", "not-a-valid-hash")
 
+    def test_verify_rejects_non_ascii_stored_hash_of_legacy_length(self):
+        # A 64-character value that is not a hex digest must be rejected, not
+        # raise: hmac.compare_digest() refuses non-ASCII str, which would turn
+        # the token endpoint's bad-client answer (401) into a 500.
+        assert not verify_client_secret("same", "\u00e9" * 64)
+
 
 @pytest.mark.django_db
 class TestMCPOAuthCodeModel:
