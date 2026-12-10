@@ -429,7 +429,7 @@ def _chunks_until(chunks: Iterator[bytes], stop_at: float) -> Iterator[bytes]:
                 if not hand_over((chunk, None)):
                     return
             hand_over((None, None))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - re-raised on the reading thread
             hand_over((None, exc))
         finally:
             close = getattr(chunks, "close", None)
