@@ -737,6 +737,26 @@ def test_shared_link_without_a_workspace_resolves_for_a_wide_reader_creator(
     assert response.status_code == (200 if caller.sees_projects else 404)
 
 
+@pytest.mark.parametrize("caller", ROLE_CASES[:1], indirect=True)
+def test_shared_link_without_a_workspace_closes_when_its_creator_is_deactivated(
+    caller, project
+):
+    from tracer.models.shared_link import SharedLink
+
+    link = SharedLink.no_workspace_objects.create(
+        resource_type="project",
+        resource_id=str(project.pk),
+        access_type="public",
+        created_by=caller.user,
+        organization=caller.organization,
+        workspace=None,
+    )
+    assert _anonymous_get(f"/tracer/shared/{link.token}/").status_code == 200
+    caller.user.is_active = False
+    caller.user.save(update_fields=["is_active"])
+    assert _anonymous_get(f"/tracer/shared/{link.token}/").status_code == 404
+
+
 @pytest.mark.parametrize("caller", ROLE_CASES, indirect=True)
 def test_workspace_scoped_shared_link_resolves_for_any_creator(caller, project):
     from tracer.models.shared_link import SharedLink

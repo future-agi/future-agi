@@ -33,6 +33,7 @@ def reads_every_workspace_in(user, organization, org_api_key=None) -> bool:
     )
     return bool(
         organization is not None
+        and getattr(user, "is_active", False)
         and RefusesWorkspaceBoundKey().has_permission(caller, None)
         and reads_every_workspace(caller)
     )
