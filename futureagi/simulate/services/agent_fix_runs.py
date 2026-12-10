@@ -55,6 +55,7 @@ from simulate.selectors.agent_fix import (
     source_run_usage,
     variations_blocker,
     was_the_retry,
+    with_spend,
     written_variations,
 )
 from simulate.selectors.evidence_import import evidence_origins
@@ -744,6 +745,35 @@ def _signal_stop(fix_run_id: Any) -> None:
     except Exception:
         logger.exception("agent_fix_stop_signal_failed", fix_run=str(fix_run_id))
         close_fix_run(fix_run_id, AgentFixRun.State.STOPPED)
+
+
+def stop_if_budget_exhausted(fix_run: AgentFixRun) -> bool:
+    """Stop running work when recorded spend reaches the Epoch's limit.
+
+    Admission holds budget for work not billed yet. A full reservation is not
+    exhaustion: use the same actual model, simulation and eval spend as the UI.
+    The existing close path revokes the engine token and cancels its open runs.
+    """
+    current = with_spend(
+        AgentFixRun.no_workspace_objects.filter(
+            id=fix_run.id, state=AgentFixRun.State.RUNNING
+        ).only("id", "spent_usd")
+    ).first()
+    if current is None:
+        return False
+    spent = Decimal(getattr(current, "fix_spent_usd", 0))
+    budget = Decimal(str(fix_run.request["budget_usd"]))
+    if spent < budget:
+        return False
+    close_fix_run(
+        fix_run.id,
+        AgentFixRun.State.OUT_OF_BUDGET,
+        failure={
+            "code": "fix_budget_exhausted",
+            "message": "The epoch reached its budget. Raise the budget to continue.",
+        },
+    )
+    return True
 
 
 def close_fix_run(
