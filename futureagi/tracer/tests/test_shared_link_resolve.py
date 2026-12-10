@@ -274,7 +274,7 @@ def _expected_rich_dashboard(latency, cost):
                 "query_config": {
                     "metrics": [
                         {"display_name": "Latency", "aggregation": "p95"},
-                        {"display_name": "Reviewer verdict", "aggregation": "count"},
+                        {"display_name": "Metric", "aggregation": "count"},
                     ],
                     "time_range": {"preset": "7D"},
                 },
@@ -434,6 +434,7 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
             {"chart_type": None},
             {
                 "metrics": [
+                    {"display_name": "Metric", "aggregation": "avg"},
                     {"display_name": "tokens", "aggregation": None},
                     {"display_name": "errors", "aggregation": None},
                 ],
@@ -442,6 +443,64 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
         ),
         (str(not_a_list.id), {"chart_type": None}, empty_query),
     ]
+
+
+def _shared_metric(metric):
+    from tracer.views.shared_link import _serialize_shared_dashboard_metric
+
+    return _serialize_shared_dashboard_metric(metric)
+
+
+def test_shared_metric_system_metric_falls_back_to_its_name():
+    shared = _shared_metric(
+        {"type": "system_metric", "name": "latency", "aggregation": "avg"}
+    )
+    assert shared == {"display_name": "latency", "aggregation": "avg"}
+
+
+def test_shared_metric_eval_metric_keeps_its_display_name():
+    shared = _shared_metric(
+        {
+            "type": "eval_metric",
+            "name": str(uuid.uuid4()),
+            "display_name": "Toxicity",
+            "aggregation": "avg",
+        }
+    )
+    assert shared["display_name"] == "Toxicity"
+
+
+@pytest.mark.parametrize("display_name", [None, "", "   "])
+def test_shared_metric_eval_metric_without_usable_name_is_labelled_metric(
+    display_name,
+):
+    metric = {"type": "eval_metric", "name": str(uuid.uuid4()), "aggregation": "avg"}
+    if display_name is not None:
+        metric["display_name"] = display_name
+    assert _shared_metric(metric) == {"display_name": "Metric", "aggregation": "avg"}
+
+
+def test_shared_metric_custom_column_with_uuid_name_is_labelled_metric():
+    shared = _shared_metric(
+        {"type": "custom_column", "name": str(uuid.uuid4()), "aggregation": "sum"}
+    )
+    assert shared == {"display_name": "Metric", "aggregation": "sum"}
+
+
+def test_shared_metric_non_system_name_is_never_used_as_the_label():
+    shared = _shared_metric({"type": "custom_column", "name": "revenue"})
+    assert shared["display_name"] == "Metric"
+
+
+@pytest.mark.parametrize("key", ["display_name", "displayName"])
+def test_shared_metric_uuid_shaped_display_name_is_labelled_metric(key):
+    shared = _shared_metric({"type": "eval_metric", key: str(uuid.uuid4())})
+    assert shared["display_name"] == "Metric"
+
+
+def test_shared_metric_system_metric_with_uuid_name_is_labelled_metric():
+    shared = _shared_metric({"type": "system_metric", "name": str(uuid.uuid4())})
+    assert shared["display_name"] == "Metric"
 
 
 @pytest.mark.django_db

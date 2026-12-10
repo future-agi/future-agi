@@ -940,25 +940,44 @@ def _serialize_shared_dashboard_widget(widget):
 
 
 def _serialize_shared_dashboard_metric(metric):
-    """A metric's label and aggregation; its ids, filters and source stay private."""
+    """A metric's label and aggregation; its ids, filters and source stay private.
+
+    The label is the display name. Only system metrics fall back to their
+    ``name``; for eval, config and column metrics ``name`` is an internal id.
+    A missing, blank or UUID-shaped label becomes ``"Metric"``.
+    """
     from tracer.constants.dashboard import DASHBOARD_AGGREGATIONS
 
     if not isinstance(metric, dict):
         return None
+    # A metric saved without a type is a system metric, as in the serializer.
+    is_system = (metric.get("type") or "system_metric") == "system_metric"
+    keys = ("display_name", "displayName") + (("name",) if is_system else ())
     label = next(
         (
-            metric[key]
-            for key in ("display_name", "displayName", "name")
-            if isinstance(metric.get(key), str) and metric[key]
+            metric[key].strip()
+            for key in keys
+            if isinstance(metric.get(key), str) and metric[key].strip()
         ),
         None,
     )
-    if label is None:
-        return None
+    if label is None or _is_uuid(label):
+        label = _SHARED_METRIC_FALLBACK_LABEL
     return {
         "display_name": label,
         "aggregation": _choice(metric.get("aggregation"), DASHBOARD_AGGREGATIONS),
     }
+
+
+_SHARED_METRIC_FALLBACK_LABEL = "Metric"
+
+
+def _is_uuid(value):
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _json_object(value):
