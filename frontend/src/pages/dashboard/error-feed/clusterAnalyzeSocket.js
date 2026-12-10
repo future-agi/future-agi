@@ -620,6 +620,30 @@ export async function startRun({ clusterId, projectId, token, workspaceId }) {
       return;
     }
 
+    if (type === RCA_FRAME.CANCELLED) {
+      // The server ended the run before it finished and sends nothing more.
+      // Close the thread out so Re-run is available again.
+      patchThread(clusterId, (t) => ({
+        ...t,
+        runState: RUN_STATE.DONE,
+        status: null,
+        messages: [
+          ...t.messages,
+          {
+            id: `cancelled-${Date.now()}`,
+            type: MESSAGE_TYPE.SYNTHESIS,
+            headline:
+              "The analysis was cancelled before it finished. Hit Re-run to try again.",
+            fix: "",
+            confidence: CONFIDENCE.LOW,
+            category: "error",
+          },
+        ],
+      }));
+      handlers.delete(conversationId);
+      return;
+    }
+
     if (type === RCA_FRAME.ERROR) {
       patchThread(clusterId, (t) => ({
         ...t,
@@ -854,6 +878,27 @@ export async function runFollowUp({
         followUpRunState: RUN_STATE.DONE,
         messages: t.messages.map((m) =>
           m.id === subagentMsgId ? { ...m, status: STREAM_STATUS.DONE } : m,
+        ),
+      }));
+      handlers.delete(conversationId);
+      return;
+    }
+
+    if (type === CHAT_FRAME.CANCELLED) {
+      // The server ended the answer before it finished; keep what arrived.
+      patchThread(clusterId, (t) => ({
+        ...t,
+        followUpRunState: RUN_STATE.DONE,
+        messages: t.messages.map((m) =>
+          m.id === subagentMsgId
+            ? {
+                ...m,
+                status: STREAM_STATUS.DONE,
+                answer:
+                  answer ||
+                  "The answer was cancelled before it finished. Ask again.",
+              }
+            : m,
         ),
       }));
       handlers.delete(conversationId);

@@ -4310,8 +4310,11 @@ class TestMetricsEndpoint:
             lookup_init["retained_lookup_deadline"].total_ms
             <= ATTRIBUTE_READ_METADATA_TIMEOUT_MS
         )
+        # The page selector also takes the request's organization, which the
+        # recording gate of its URL values decides in.
         assert set(selector_init) == {
             "typed_only",
+            "organization",
             "json_attribute_mode",
             "wall_timeout_ms",
         }

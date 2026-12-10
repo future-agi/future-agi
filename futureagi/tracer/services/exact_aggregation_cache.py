@@ -23,6 +23,8 @@ from uuid import UUID, uuid4
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 
 logger = structlog.get_logger(__name__)
 
@@ -240,6 +242,28 @@ if redis.call('ZCARD', KEYS[1]) == 0 then
 end
 return removed
 """
+
+# What a cache round trip can raise: django-redis wraps redis failures in
+# ConnectionInterrupted (not a RedisError), a raw ``eval`` raises RedisError,
+# and socket-level failures are OSError.
+_SLOT_CACHE_ERRORS = (ConnectionInterrupted, RedisError, OSError)
+
+_REDIS_FENCED_RELEASE_SLOT_SCRIPT = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call('DEL', KEYS[1])
+return 1
+"""
+
+
+class ExactRefreshBusy(RuntimeError):
+    """An exact read found its single-flight slot held by another read.
+
+    Busy is temporary capacity, not a query failure: the worker finishes the
+    refresh claim without recording a failed state or publishing anything, so
+    the next poll schedules it again (as for a deferred admission).
+    """
 
 
 @dataclass(frozen=True)
@@ -1010,6 +1034,56 @@ def _redis_cache_client() -> Any | None:
         return cache.client
     except AttributeError:
         return None
+
+
+def claim_single_flight_slot(key: str, *, timeout_seconds: int) -> str | None:
+    """Take a token-owned slot with ``cache.add``, or ``None`` while it is held.
+
+    The slot expires after ``timeout_seconds``, so a holder that crashed
+    cannot block longer than that. Release it with ``release_single_flight_slot``
+    and the returned token.
+    """
+
+    if type(timeout_seconds) is not int or timeout_seconds <= 0:
+        raise ValueError("single-flight slot timeout must be a positive int")
+    token = uuid4().hex
+    if cache.add(key, token, timeout=timeout_seconds):
+        return token
+    return None
+
+
+def release_single_flight_slot(key: str, token: str) -> bool:
+    """Release the slot only while ``token`` still owns it.
+
+    A holder whose slot expired and was taken by another read cannot delete
+    the new owner's slot. A cache transport error (``_SLOT_CACHE_ERRORS``) is
+    logged, not raised: the slot's own timeout frees it. Anything else is a
+    programming error and propagates.
+    """
+
+    if not token:
+        return False
+    try:
+        redis_client = _redis_cache_client()
+        if redis_client is None:
+            # LocMemCache in unit tests: one fenced critical section.
+            with _CACHE_FENCE_FALLBACK_LOCK:
+                if cache.get(key) != token:
+                    return False
+                cache.delete(key)
+                return True
+        raw_client = redis_client.get_client(write=True)
+        return bool(
+            raw_client.eval(
+                _REDIS_FENCED_RELEASE_SLOT_SCRIPT,
+                1,
+                redis_client.make_key(key),
+                redis_client.encode(token),
+            )
+        )
+    except _SLOT_CACHE_ERRORS:
+        logger.warning("exact_aggregation_single_flight_release_failed", exc_info=True)
+        return False
 
 
 def _publish_fenced_snapshot(
@@ -2113,8 +2187,10 @@ __all__ = [
     "EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS",
     "EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS",
     "EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS",
+    "ExactRefreshBusy",
     "activate_exact_refresh",
     "begin_exact_refresh",
+    "claim_single_flight_slot",
     "exact_refresh_state",
     "exact_refresh_workers_ready",
     "exact_payload_is_complete",
@@ -2130,6 +2206,7 @@ __all__ = [
     "raw_observe_identity_key",
     "read_exact_snapshot",
     "refresh_failure_seconds",
+    "release_single_flight_slot",
     "snapshot_cache_key",
     "start_exact_refresh",
 ]

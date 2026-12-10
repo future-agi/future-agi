@@ -15,6 +15,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, EmptyInput, ToolContext, ToolResult
 from ai_tools.formatting import key_value_block, markdown_table, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import write_refusal
 
 TriggerType = Literal[
     "new_issue",
@@ -279,6 +280,9 @@ class CreateErrorFeedAlertRuleTool(BaseTool):
     def execute(
         self, params: CreateErrorFeedAlertRuleInput, context: ToolContext
     ) -> ToolResult:
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
         from tracer.services.feed_alerts.rules import FeedAlertError, create_rule
 
         try:
@@ -306,6 +310,9 @@ class UpdateErrorFeedAlertRuleTool(BaseTool):
     def execute(
         self, params: UpdateErrorFeedAlertRuleInput, context: ToolContext
     ) -> ToolResult:
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
         from tracer.services.feed_alerts.rules import FeedAlertError, update_rule
 
         data = _rule_data(params, exclude={"rule_id"})
@@ -337,6 +344,9 @@ class DeleteErrorFeedAlertRuleTool(BaseTool):
     def execute(
         self, params: DeleteErrorFeedAlertRuleInput, context: ToolContext
     ) -> ToolResult:
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
         from tracer.services.feed_alerts.rules import FeedAlertError, delete_rule
 
         try:
@@ -368,6 +378,9 @@ class TestErrorFeedAlertRuleTool(BaseTool):
     def execute(
         self, params: TestErrorFeedAlertRuleInput, context: ToolContext
     ) -> ToolResult:
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
         from tracer.services.feed_alerts.rules import FeedAlertError, test_rule
 
         try:
@@ -508,6 +521,9 @@ class StartSlackAlertInstallTool(BaseTool):
     def execute(
         self, params: StartSlackAlertInstallInput, context: ToolContext
     ) -> ToolResult:
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
         from integrations.services.slack_oauth import start_slack_install
 
         try:
