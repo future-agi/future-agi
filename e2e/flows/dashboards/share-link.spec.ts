@@ -1,17 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import type { Response } from '@playwright/test';
-import { test, expect } from '../../lib/fixtures';
+import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { exactPath } from '../../lib/url';
 
-// The owner is the worker actor on lib/fixtures, so its page starts signed in. The viewer is a second
-// browser context with no init script, cookies or storage: someone who is not signed in. Nothing is
-// stubbed: the flow drives the real share dialog, resolver, access rules and narrowed serializer.
+// The owner is the lib/page-sign-in worker actor: the dashboard is seeded through its API client, then
+// the owner signs in on the sign-in page and reaches the dashboard through the sidebar and the
+// dashboards list, as a customer does. The viewer is a second browser context with no init script,
+// cookies or storage: someone who is not signed in. Nothing is stubbed: the flow drives the real share
+// dialog, resolver, access rules and narrowed serializer.
 
 // One browser action's first paint: SPA boot, the dashboard detail, one dialog read or write.
 const UI_READY = 60_000;
 // A toast from the global query error handler lands within a moment of a failed read; long enough to
 // have seen one if it was coming. Copied from flows/error-feed/shared-issue.spec.ts (ERR-E2E-005).
 const TOAST_SETTLE = 2_000;
+// One toast element. Every toast is StyledNotistack, styled(MaterialDesignContent) with the product's own
+// CSS on &.notistack-MuiContent (frontend/src/components/snackbar/styles.js:18-22), and every variant
+// renders through ClampedContent (frontend/src/components/snackbar/snackbar-provider.jsx:58-64).
+const TOAST = '.notistack-MuiContent';
 // frontend/src/utils/axios.js endpoints.dashboard (list, create, query): the signed-in dashboard API.
 const DASHBOARD_API = '/tracer/dashboard/';
 // frontend/src/utils/axios.js endpoints.sharedLinks.list/create/update; the dialog's reads and writes.
@@ -62,7 +69,8 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
     userGoal: "A dashboard owner uses the dashboard's Share button to make a public link that someone who is not signed in can open and read but cannot change or query, and once the owner switches the link to Restricted, that person sees only the sign-in screen.",
     steps: [
       "As the owner, seed through the public API: a dashboard with a minted name and description; two widgets with minted names, metric labels, one widget description, layouts and presets; a decoy project id in widget 0's saved query",
-      'As the owner, open the dashboard page and click Share dashboard',
+      'As the owner, sign in on the sign-in page',
+      'Open Dashboards from the sidebar, click the dashboard in the list, and click Share dashboard',
       'The Share dialog makes the link, with Restricted selected. Choose Anyone with the link',
       'Click Copy',
       'In a separate browser with no session, open the copied link',
@@ -83,10 +91,11 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
     ],
   }),
 }, async ({ page, context, browser, baseURL, actor, probe }, testInfo) => {
-  test.setTimeout(660_000);
-  // Seed 20 s + A, B, C, D 4 × (2 × UI_READY) + two PG reads 2 s + E (2 × UI_READY + TOAST_SETTLE)
-  // 122 s + headroom 36 s = 660 s. Each browser stage is its own step, so a slow run fails on the stage
-  // that ran out, not on this ceiling.
+  test.setTimeout(840_000);
+  // Seed 20 s + sign-in UI_READY 60 s + sidebar → list → dashboard 2 × UI_READY 120 s + A, B, C, D
+  // 4 × (2 × UI_READY) 480 s + two PG reads 2 s + E (2 × UI_READY + TOAST_SETTLE) 122 s + headroom 36 s
+  // = 840 s. Each browser stage is its own step, so a slow run fails on the stage that ran out, not on
+  // this ceiling.
   const attach = (name: string, body: unknown) =>
     testInfo.attach(name, { contentType: 'application/json', body: JSON.stringify(body, null, 2) });
   const uiExpect = expect.configure({ timeout: UI_READY });
@@ -186,21 +195,42 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
 
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 
+  await test.step('UI: the owner signs in on the sign-in page', async () => {
+    await signInThroughPage(page, actor, { timeout: UI_READY });
+  }, { timeout: UI_READY });
+
+  await test.step('UI: Dashboards in the sidebar, then the dashboard from the list', async () => {
+    // frontend/src/layouts/dashboard/config-navigation.jsx:276-280, the OBSERVE item, rendered as a
+    // RouterLink with its title (frontend/src/components/nav-section/vertical/nav-item.jsx:196-211) inside
+    // the sidebar's nav (nav-section-vertical.jsx:16); path frontend/src/routes/paths.js:154.
+    await page.getByRole('navigation').getByRole('link', { name: 'Dashboards', exact: true }).click();
+    await uiExpect(page).toHaveURL(exactPath('/dashboard/dashboards'));
+    // frontend/src/sections/dashboards/DashboardsListView.jsx:573-608: each row is a clickable Stack with
+    // no role; its name is the row's text, and a click on it reaches the row's navigate to the dashboard.
+    const row = page.getByText(dashboardName, { exact: true });
+    await uiExpect(row).toBeVisible();
+    await row.click();
+    await uiExpect(page).toHaveURL(exactPath(`/dashboard/dashboards/${dashboardId}`));
+    await uiExpect(page.getByRole('heading', { name: dashboardName, exact: true })).toBeVisible();
+  }, { timeout: UI_READY * 2 });
+
   let linkId = '', token = '', tokenUrl = '';
   await test.step('UI + API: opening Share creates one restricted link (check 1)', async () => {
-    await page.goto(`/dashboard/dashboards/${dashboardId}`, { waitUntil: 'domcontentloaded' });
-    await uiExpect(page.getByRole('heading', { name: dashboardName, exact: true })).toBeVisible();
-    const listed = page.waitForResponse(listRead, { timeout: UI_READY });
-    const created = page.waitForResponse(r => r.request().method() === 'POST'
-      && new URL(r.url()).pathname === SHARED_LINKS, { timeout: UI_READY });
-    await shareButton.click();
+    // Each wait is awaited with the action that triggers it, so a failure reports its own error and no
+    // rejection is left unobserved.
+    const [listed, create] = await Promise.all([
+      page.waitForResponse(listRead, { timeout: UI_READY }),
+      page.waitForResponse(r => r.request().method() === 'POST'
+        && new URL(r.url()).pathname === SHARED_LINKS, { timeout: UI_READY }),
+      shareButton.click(),
+    ]);
     await uiExpect(dialog).toHaveCount(1);
-    expect((await listed).status()).toBe(200);
-    const create = await created;
+    expect(listed.status()).toBe(200);
     expect(create.status()).toBe(201);
     const { result } = await create.json() as { result: LinkDetail };
     linkId = result.id;
     token = result.token;
+    await attach('share-link', { linkId, token });
     expect(writes).toEqual([createWrite]);
     // useShareLink.js builds the link from the page's own origin and the token.
     tokenUrl = `${new URL(page.url()).origin}/shared/${token}`;
@@ -215,15 +245,21 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
   await test.step('UI + API: Anyone with the link sends one PATCH, and Copy copies the link (check 1)', async () => {
     // Until the link is ready the option has aria-disabled and no click handler, so an early click is dropped.
     await uiExpect(anyone).not.toHaveAttribute('aria-disabled', 'true');
-    const patched = page.waitForResponse(patchOf(linkId), { timeout: UI_READY });
-    await anyone.click();
-    expect((await patched).status()).toBe(200);
+    const [patched] = await Promise.all([
+      page.waitForResponse(patchOf(linkId), { timeout: UI_READY }),
+      anyone.click(),
+    ]);
+    expect(patched.status()).toBe(200);
     await uiExpect(anyone).toHaveAttribute('aria-pressed', 'true');
     await uiExpect(restricted).toHaveAttribute('aria-pressed', 'false');
     expect(writes).toEqual([createWrite, patchWrite(linkId, 'public')]);
     const copy = dialog.getByRole('button', { name: 'Copy', exact: true });
     await uiExpect(copy).toBeEnabled();
     await copy.click();
+    // The TOAST locator's positive control: Copy raises "Link copied!" (frontend/src/components/share-dialog/
+    // useCopyLink.js:44-47, autoHideDuration 1500 ms). A one-item array asserts exactly one TOAST element,
+    // with that text, in one read.
+    await uiExpect(page.locator(TOAST)).toHaveText(['Link copied!']);
     // Q8: the copied link is read from the clipboard itself, as SIM-E2E-043 does in CI
     // (flows/simulate/coding-agent-attempt.spec.ts), and the viewer opens exactly what was read. The
     // dialog's own text and title were checked against the same tokenUrl above. readText needs a focused
@@ -236,10 +272,12 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
       return copiedLink;
     }, { timeout: UI_READY, message: 'Copy puts the share link on the clipboard' }).toBe(tokenUrl);
   }, { timeout: UI_READY * 2 });
-  await attach('share-link', { linkId, token, tokenUrl, copiedLink });
+  await attach('copied-link', { tokenUrl, copiedLink });
 
   // Q2: the browser, not actor.api, sends the create, so the row's workspace is the one the app's
-  // workspace header names (frontend/src/contexts/WorkspaceContext.jsx): the actor's default workspace.
+  // workspace header names. Signed in on the page with no stored workspace, the app seeds it from
+  // user-info's default_workspace_id (frontend/src/contexts/WorkspaceContext.jsx:202-214): the actor's
+  // default workspace.
   const readLinkRows = () => probe.pg(
     'SELECT id, token, resource_type, resource_id, access_type, is_active, expires_at, deleted, created_by_id, '
     + 'organization_id, workspace_id FROM tracer_sharedlink WHERE resource_id = $1', [dashboardId]);
@@ -255,39 +293,28 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
   // The viewer: no init script, no tokens, no storage. Precedent for the call:
   // flows/dashboards/preset-burst-requests.spec.ts, which then adds authInitScript; this one does not.
   const viewer = await browser.newContext({ baseURL });
-  // Q9: every /tracer/ path the signed-out page requests, per load; attached as viewer-tracer-paths.
+  // Q9: every /tracer/ path the signed-out browser requests, per load; attached as viewer-tracer-paths.
+  // Registered on the context before its first page exists, so the first navigation is recorded.
   const viewerPaths: { load: string; method: string; path: string }[] = [];
+  let load = 'public';
+  viewer.on('request', req => {
+    const path = new URL(req.url()).pathname;
+    if (path.startsWith('/tracer/')) viewerPaths.push({ load, method: req.method(), path });
+  });
   try {
-    // Record every toast as it appears: they hide themselves, so a check after the fact could miss one.
-    // Copied from flows/error-feed/shared-issue.spec.ts (ERR-E2E-005).
-    await viewer.addInitScript(() => {
-      const seen: string[] = [];
-      (window as unknown as { __toasts: string[] }).__toasts = seen;
-      new MutationObserver(() => {
-        document.querySelectorAll('.notistack-MuiContent').forEach(el => {
-          if (!el.hasAttribute('data-e2e-seen')) {
-            el.setAttribute('data-e2e-seen', '');
-            seen.push(el.textContent ?? '');
-          }
-        });
-      }).observe(document, { childList: true, subtree: true });
-    });
     const viewerPage = await viewer.newPage();
-    let load = 'public';
-    viewerPage.on('request', req => {
-      const path = new URL(req.url()).pathname;
-      if (path.startsWith('/tracer/')) viewerPaths.push({ load, method: req.method(), path });
-    });
     const isResolve = (r: Response) => r.request().method() === 'GET' && new URL(r.url()).pathname === resolvePath(token);
 
     let publicResolve: Response | undefined;
     let publicRaw = '';
     await test.step('UI: the signed-out browser opens the copied link and reads the dashboard (check 6)', async () => {
-      const resolved = viewerPage.waitForResponse(isResolve, { timeout: UI_READY });
-      // journey: a share link the UI copied, read from the clipboard where the customer gets it.
-      await viewerPage.goto(copiedLink, { waitUntil: 'domcontentloaded' });
-      publicResolve = await resolved;
-      publicRaw = await publicResolve.text();
+      const [resolved] = await Promise.all([
+        viewerPage.waitForResponse(isResolve, { timeout: UI_READY }),
+        // journey: a share link the UI copied, read from the clipboard where the customer gets it.
+        viewerPage.goto(copiedLink, { waitUntil: 'domcontentloaded' }),
+      ]);
+      publicResolve = resolved;
+      publicRaw = await resolved.text();
       // frontend/src/pages/shared/SharedView.jsx: document title, header, SharedDashboardView and
       // DashboardWidgetPreview (metricLabel is "<aggregation> <label>").
       await uiExpect(viewerPage).toHaveTitle(`Shared Dashboard — ${dashboardName}`);
@@ -348,9 +375,11 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
       // Dialog onClose (ShareDialog.jsx); the close icon has no accessible name.
       await page.keyboard.press('Escape');
       await uiExpect(dialog).toHaveCount(0);
-      const listed = page.waitForResponse(listRead, { timeout: UI_READY });
-      await shareButton.click();
-      expect((await listed).status()).toBe(200);
+      const [listed] = await Promise.all([
+        page.waitForResponse(listRead, { timeout: UI_READY }),
+        shareButton.click(),
+      ]);
+      expect(listed.status()).toBe(200);
       const link = dialog.getByText(tokenUrl, { exact: true });
       await uiExpect(link).toBeVisible();
       await uiExpect(link).toHaveAttribute('title', tokenUrl);
@@ -358,9 +387,11 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
       await uiExpect(restricted).toHaveAttribute('aria-pressed', 'false');
       expect(writes, 'reopening sends no second POST').toEqual([createWrite, patchWrite(linkId, 'public')]);
       await uiExpect(restricted).not.toHaveAttribute('aria-disabled', 'true');
-      const patched = page.waitForResponse(patchOf(linkId), { timeout: UI_READY });
-      await restricted.click();
-      expect((await patched).status()).toBe(200);
+      const [patched] = await Promise.all([
+        page.waitForResponse(patchOf(linkId), { timeout: UI_READY }),
+        restricted.click(),
+      ]);
+      expect(patched.status()).toBe(200);
       await uiExpect(restricted).toHaveAttribute('aria-pressed', 'true');
       await uiExpect(anyone).toHaveAttribute('aria-pressed', 'false');
       expect(writes).toEqual([createWrite, patchWrite(linkId, 'public'), patchWrite(linkId, 'restricted')]);
@@ -372,24 +403,30 @@ test('DASH-E2E-020: a dashboard owner shares a public link from the Share dialog
 
     await test.step('UI + API: reloading the link signed out shows only the sign-in screen (check 8)', async () => {
       load = 'restricted';
-      const resolved = viewerPage.waitForResponse(isResolve, { timeout: UI_READY });
-      await viewerPage.reload({ waitUntil: 'domcontentloaded' });
-      const resolve = await resolved;
+      const [resolve] = await Promise.all([
+        viewerPage.waitForResponse(isResolve, { timeout: UI_READY }),
+        viewerPage.reload({ waitUntil: 'domcontentloaded' }),
+      ]);
       const raw = await resolve.text();
+      // No toast for a signed-out viewer on /shared/: the resolve query's meta.errorHandled keeps the global
+      // handler quiet (frontend/src/api/shared-links.js useResolveSharedLink; utils/queryErrorHandler.js).
+      // One read, TOAST_SETTLE after the 401, not a polling toHaveCount(0) that would pass once a toast hid.
+      // A toast on the default autoHide (6000 ms: snackbar-provider.jsx:31, styles.js:5) raised at or after
+      // the 401 is still showing then. Accepted blind spot: a toast with an explicit autoHideDuration under
+      // about 2 s could come and go unseen.
+      await viewerPage.waitForTimeout(TOAST_SETTLE);
+      expect(await viewerPage.locator(TOAST).count(), 'no toast on the signed-out page').toBe(0);
       await attach('resolve-restricted', bodyOf(raw));
       expect(resolve.status()).toBe(401);
       expect(JSON.parse(raw)).toStrictEqual(UNAUTHENTICATED_BODY);
       // SharedView.jsx error branch: Head renders an h1 (frontend/src/sections/auth/signal/parts.jsx).
-      await uiExpect(viewerPage.getByRole('heading', { name: 'Sign in required' })).toBeVisible();
+      await uiExpect(viewerPage.getByRole('heading', { name: 'Sign in required', exact: true })).toBeVisible();
       await uiExpect(viewerPage.getByText(SIGN_IN_COPY, { exact: true })).toBeVisible();
       await uiExpect(viewerPage.getByRole('link', { name: 'Sign in to continue' }))
         .toHaveAttribute('href', `/auth/jwt/login?returnTo=${encodeURIComponent(`/shared/${token}`)}`);
-      // No refresh, no redirect and no toast for a signed-out viewer on /shared/ (frontend/src/utils/axios.js
-      // signedOutOnSharedLink; the resolve query's meta.errorHandled). One would land within a moment.
-      await viewerPage.waitForTimeout(TOAST_SETTLE);
+      // No refresh and no redirect for a signed-out viewer on /shared/ (frontend/src/utils/axios.js
+      // signedOutOnSharedLink): read last, after the settle and the screen.
       expect(new URL(viewerPage.url()).pathname).toBe(`/shared/${token}`);
-      // journey: a read-only evaluate in an assertion (the toasts the init script recorded).
-      expect(await viewerPage.evaluate(() => (window as unknown as { __toasts: string[] }).__toasts)).toEqual([]);
       await expect(viewerPage.getByText(prefix), 'no minted name on the page').toHaveCount(0);
     }, { timeout: UI_READY * 2 + TOAST_SETTLE });
   } finally {
