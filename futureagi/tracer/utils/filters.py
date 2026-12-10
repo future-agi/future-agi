@@ -27,6 +27,26 @@ def _finite_float(value):
     return result
 
 
+_SQL_NUMERIC_COLUMNS = frozenset({"avg_score", "avg_latency", "avg_cost"})
+_INT32_MIN = -(2**31)
+_INT32_MAX = 2**31 - 1
+
+
+def _latency_ms_operands(value):
+    """Return ``value`` (a float or list of floats) as int milliseconds.
+
+    Returns ``None`` when any operand is not whole or does not fit the
+    integer latency column.
+    """
+    items = value if isinstance(value, list) else [value]
+    result = []
+    for item in items:
+        if not item.is_integer() or not _INT32_MIN <= item <= _INT32_MAX:
+            return None
+        result.append(int(item))
+    return result if isinstance(value, list) else result[0]
+
+
 def _out_of_range_number(value):
     """True when ``value`` reads as a number that is huge or not finite."""
     if isinstance(value, bool):
@@ -1142,16 +1162,38 @@ class FilterEngine:
             if not sql_operator:
                 continue
 
-            if filter_type == "number" and filter_op != "contains":
+            # Numeric columns are always checked as finite numbers, whatever
+            # filter_type the client sent, and bind the converted number.
+            bind_number = column_id in _SQL_NUMERIC_COLUMNS and filter_op != "contains"
+            if bind_number:
+                is_valid, filter_value = (
+                    FilterEngine._validate_and_convert_filter_value(
+                        filter_value, "number", filter_op
+                    )
+                )
+                if not is_valid:
+                    continue
+                if column_id == "avg_latency":
+                    filter_value = _latency_ms_operands(filter_value)
+                    if filter_value is None:
+                        continue
+            elif filter_type == "number" and filter_op != "contains":
                 is_valid, _converted = FilterEngine._validate_and_convert_filter_value(
                     filter_value, filter_type, filter_op
                 )
                 if not is_valid:
                     continue
 
-            # Values are passed as parameters. They are bound as text so the
+            # Other values are passed as parameters bound as text so the
             # database sees the same quoted literal it received before.
-            if filter_op in [
+            if bind_number:
+                if filter_op in ["between", "not_between"]:
+                    conditions.append(f"{sql_column} {sql_operator} %s AND %s")
+                    params.extend(filter_value)
+                else:
+                    conditions.append(f"{sql_column} {sql_operator} %s")
+                    params.append(filter_value)
+            elif filter_op in [
                 "equals",
                 "greater_than",
                 "less_than",
