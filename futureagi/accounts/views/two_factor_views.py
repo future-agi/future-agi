@@ -3,6 +3,7 @@ import json
 import structlog
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -43,7 +44,11 @@ from accounts.services.recovery_service import (
     get_remaining_count,
     verify_recovery_code,
 )
-from accounts.services.token_service import issue_tokens
+from accounts.services.token_service import (
+    CredentialStateChanged,
+    issue_tokens,
+    lock_current_user,
+)
 from accounts.services.totp_service import (
     confirm_totp_device,
     create_totp_device,
@@ -271,8 +276,10 @@ class TwoFactorVerifyTOTPView(APIView):
 
         # Consume challenge and issue tokens
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user)
-
+        try:
+            tokens = issue_tokens(user)
+        except CredentialStateChanged:
+            return self._gm.bad_request("Credentials changed; sign in again.")
         return Response(tokens)
 
 
@@ -304,11 +311,18 @@ class TwoFactorVerifyRecoveryView(APIView):
         except User.DoesNotExist:
             return self._gm.bad_request("Invalid verification session.")
 
-        if not verify_recovery_code(user, code):
-            return self._gm.bad_request("Invalid or already used recovery code.")
-
-        consume_challenge(challenge_id)
-        tokens = issue_tokens(user)
+        try:
+            with transaction.atomic():
+                user = lock_current_user(user)
+                if not verify_recovery_code(user, code):
+                    return self._gm.bad_request(
+                        "Invalid or already used recovery code."
+                    )
+                consume_challenge(challenge_id)
+                tokens = issue_tokens(user)
+        except CredentialStateChanged:
+            consume_challenge(challenge_id)
+            return self._gm.bad_request("Credentials changed; sign in again.")
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
@@ -418,8 +432,10 @@ class TwoFactorVerifyPasskeyView(APIView):
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
-        tokens = issue_tokens(user)
-
+        try:
+            tokens = issue_tokens(user)
+        except CredentialStateChanged:
+            return self._gm.bad_request("Credentials changed; sign in again.")
         return Response(tokens)
 
 

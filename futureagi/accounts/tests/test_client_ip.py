@@ -155,23 +155,35 @@ class TestMiddlewareKeysOnTheConnection:
     @pytest.mark.parametrize("forwarded_for", [None, "198.51.100.9", "1.2.3.4:5555"])
     def test_block_on_the_connection_applies_whatever_the_header(self, forwarded_for):
         cache.set(f"blocked_ip_{REMOTE}", True, 3600)
-        req = _request(forwarded_for, path="/api/accounts/token/")
+        req = _request(forwarded_for, path="/admin/login/")
         resp = self._middleware()(req)
         assert resp.status_code == 403
         assert json.loads(resp.content)["result"]["error_code"] == "LOGIN_IP_BLOCKED"
 
     def test_block_on_a_forwarded_address_does_not_apply(self):
         cache.set("blocked_ip_198.51.100.9", True, 3600)
-        req = _request("198.51.100.9", path="/api/accounts/token/")
+        req = _request("198.51.100.9", path="/admin/login/")
         assert self._middleware()(req).status_code == 200
 
     def test_failed_sign_ins_share_one_budget_whatever_the_header(self):
         middleware = self._middleware(status=400)
         statuses = []
         for i in range(MAX_LOGIN_ATTEMPTS_PER_HOUR + 1):
-            req = _request(
-                f"198.51.100.{i + 1}", path="/api/accounts/token/", method="post"
-            )
+            req = _request(f"198.51.100.{i + 1}", path="/admin/login/", method="post")
             statuses.append(middleware(req).status_code)
         assert statuses[-1] == 403
         assert 403 not in statuses[:-1]
+
+    def test_block_applies_to_address_without_port(self, settings):
+        settings.AUTH_TRUSTED_PROXY_CIDRS = REMOTE + "/32"
+        settings.AUTH_SECURITY_IP_LIMIT = 1
+        middleware = self._middleware()
+        for port, expected in [(5555, 200), (6666, 429)]:
+            req = RequestFactory().post(
+                "/api/accounts/signup/",
+                REMOTE_ADDR=REMOTE,
+                HTTP_X_FORWARDED_FOR=f"198.51.100.9:{port}",
+            )
+            resp = middleware(req)
+            assert resp.status_code == expected
+        assert json.loads(resp.content)["result"]["error_code"] == "AUTH_RATE_LIMITED"

@@ -166,6 +166,12 @@ def _trusted_client_address(request):
     return peer
 
 
+def get_auth_peer(request):
+    """Admission trusts forwarded hops only behind configured proxies."""
+    address = _trusted_client_address(request)
+    return str(address) if address is not None else "unknown"
+
+
 def get_client_ip(request):
     """
     Get client IP address from request object.

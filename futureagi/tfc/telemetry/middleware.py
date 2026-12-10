@@ -71,6 +71,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # A coding agent's attempt carries the agent's source tree, refused by size before
     # the view reads it.
     "/simulate/api/agent-fix-runs/coding-agent-attempts/",
+    # The recording view streams the file; do not read the multipart body here.
+    "/simulate/api/alk-simulate/call-executions/*/recording/",
     # A Langfuse ingestion batch carries the raw trace input and output.
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
