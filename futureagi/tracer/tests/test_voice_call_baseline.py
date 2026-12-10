@@ -313,6 +313,7 @@ def _collector_row(readable: Any, *, project_id: str) -> dict:
         "custom_eval_config_id": None,
         "trace_session_id": None,
         "metadata_json": "{}",
+        "recording_resource_json": "{}",
         "attrs_string": attrs_string,
         "attrs_number": attrs_number,
         "attrs_bool": attrs_bool,
