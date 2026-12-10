@@ -51,6 +51,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_score_tracer_project",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
+        # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
+        "bootstrap_postgres",
         "createcachetable",
         "drop_legacy_observation_span",
         "harness_versions_backfill",
