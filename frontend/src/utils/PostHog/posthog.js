@@ -163,13 +163,13 @@ export const initPostHog = () => {
       loaded: (ph) => {
         preparePosthogPersistence(ph);
         // Debug mode in non-production
-        if (CURRENT_ENVIRONMENT !== "production") {
+        if (configGlobal.CURRENT_ENVIRONMENT !== "production") {
           ph.debug();
         }
       },
       persistence: "localStorage+cookie",
       // Respect DNI opt-out in production, ignore in dev
-      respect_dnt: CURRENT_ENVIRONMENT === "production",
+      respect_dnt: configGlobal.CURRENT_ENVIRONMENT === "production",
     });
     initialized = true;
     logger.debug("PostHog initialized successfully");
@@ -182,7 +182,7 @@ export const initPostHog = () => {
  * Identify user + set org & workspace as groups
  */
 export const identifyPostHogUser = (userData = {}) => {
-  if (!initialized || !POSTHOG_KEY) return;
+  if (!initialized || !configGlobal.POSTHOG_KEY) return;
 
   const {
     id,
