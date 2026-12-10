@@ -135,6 +135,24 @@ def cell(db, dataset, input_column, row):
 
 
 @pytest.mark.parametrize(
+    ("template_format", "text"),
+    [
+        (None, "Notes {# not a closed comment"),
+        ("jinja", "Notes {% if %} end"),
+        ("mustache", "Notes {{#open}} never closed"),
+    ],
+)
+def test_text_that_does_not_parse_is_sent_as_written(template_format, text):
+    from model_hub.views.run_prompt import process_text_with_media
+
+    segments = process_text_with_media(
+        text, {}, {}, 0, "gpt-4o", template_format=template_format
+    )
+
+    assert segments == [{"type": "text", "text": text}]
+
+
+@pytest.mark.parametrize(
     ("field", "category"),
     [
         ("{title!r}", "TemplateFieldNotAllowed"),

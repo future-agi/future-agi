@@ -985,6 +985,9 @@ def process_text_with_media(
                 template_format=effective_format,
             )
         except Exception as error:  # noqa: BLE001 - renderers raise distinct errors
+            if template_format != TEMPLATE_FORMAT_FSTRING:
+                # Jinja2 and Mustache text that does not parse is sent as written.
+                raise
             raise TemplateRenderError(type(error).__name__) from None
         uuid_pattern = r"\{\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}\}"
         if re.search(uuid_pattern, processed_text, re.IGNORECASE):
