@@ -1,7 +1,7 @@
 import copy
 
 import structlog
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Max
 from django.http import Http404
 from django.utils import timezone
@@ -11,6 +11,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
 from agentcc.guardrail_config_validation import guardrails_remediation_error
+from agentcc.mcp_settings import (
+    MCPCredentialNotKept,
+    MCPTextRefused,
+    masked_mcp_pair,
+    mcp_with_saved_credentials,
+)
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
@@ -26,7 +32,11 @@ from agentcc.serializers.org_config import (
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
 )
-from agentcc.services.config_push import GATEWAY_SYNC_WARNING, validate_org_config
+from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
+    error_log_fields,
+    validate_org_config,
+)
 from agentcc.services.guardrail_sync import (
     ActiveVersionConflictError,
     lock_active_org_config,
@@ -45,6 +55,7 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 _GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+_SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
 
 
 class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -125,6 +136,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 versions = org_config_versions(org)
                 active = lock_active_org_config(org)
                 previous = active.guardrails if active else {}
+                # A read shows each saved MCP server credential as the
+                # placeholder; one sent back keeps the active version's value.
+                mcp = mcp_with_saved_credentials(
+                    data.get("mcp", {}), active.mcp if active else None
+                )
                 prepare_guardrail_eval_ids(
                     futureagi_checks(previous),
                     futureagi_checks(guardrails, attaching_policy=policy is not None),
@@ -192,7 +208,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     alerting=data.get("alerting", {}),
                     privacy=data.get("privacy", {}),
                     tool_policy=data.get("tool_policy", {}),
-                    mcp=data.get("mcp", {}),
+                    mcp=mcp,
                     a2a=data.get("a2a", {}),
                     audit=data.get("audit", {}),
                     model_database=data.get("model_database", {}),
@@ -227,11 +243,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except MissingEvalId as e:
             return self._gm.bad_request(e.detail)
+        except (MCPCredentialNotKept, MCPTextRefused) as e:
+            return self._gm.bad_request(str(e))
         except ActiveVersionConflictError:
             return self._gm.custom_error_response(
                 status.HTTP_409_CONFLICT,
                 "The active config version changed during the save. Please retry.",
             )
+        except DatabaseError as e:
+            # The database error text quotes the saved JSON around the value
+            # it refused, so neither the response nor the log repeats it.
+            logger.error("org_config_create_error", **error_log_fields(e))
+            return self._gm.bad_request(_SAVE_FAILED_MESSAGE)
         except Exception as e:
             logger.exception("org_config_create_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -366,7 +389,9 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "tool_policy": _json_diff(
                     other.tool_policy or {}, instance.tool_policy or {}
                 ),
-                "mcp": _json_diff(other.mcp or {}, instance.mcp or {}),
+                "mcp": _json_diff(
+                    *masked_mcp_pair(other.mcp or {}, instance.mcp or {})
+                ),
                 "a2a": _json_diff(other.a2a or {}, instance.a2a or {}),
                 "audit": _json_diff(other.audit or {}, instance.audit or {}),
                 "model_database": _json_diff(

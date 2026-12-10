@@ -28518,6 +28518,23 @@ export interface AgentFixReportApi {
   stopped_at_budget?: AgentFixStoppedAtBudgetApi | null;
 }
 
+export type AgentFixQueueApiReason =
+  (typeof AgentFixQueueApiReason)[keyof typeof AgentFixQueueApiReason];
+
+export const AgentFixQueueApiReason = {
+  org_limit: "org_limit",
+  platform_capacity: "platform_capacity",
+} as const;
+
+export interface AgentFixQueueApi {
+  /** @minimum 1 */
+  position: number;
+  /** @minimum 0 */
+  ahead: number;
+  reason: AgentFixQueueApiReason;
+  estimated_wait_seconds: number | null;
+}
+
 export interface HarnessVersionPersonApi {
   /** @minLength 1 */
   id: string;
@@ -28563,6 +28580,7 @@ export interface AgentFixOverrideApi {
 export interface AgentFixCandidateApi {
   readonly id?: string;
   readonly attempt?: number;
+  readonly display_number?: number;
   agent_version_id: string;
   version_number: number;
   summary?: string;
@@ -28610,6 +28628,7 @@ export interface AgentFixRunApi {
   readonly lineage_spent_credits?: number;
   readonly lineage_budget_credits?: number;
   readonly estimated_seconds_remaining?: number | null;
+  queue?: AgentFixQueueApi | null;
   readonly notify_me?: boolean;
   readonly agent_moved_on?: boolean;
   current_agent_version?: AgentFixCheckedVersionApi | null;
@@ -28905,6 +28924,7 @@ export interface AgentFixVerifyCreateApi {
   agent_version_id: string;
   /** @maxLength 2000 */
   summary?: string;
+  notify_me?: boolean;
 }
 
 export interface AgentFixVerifyAgentVersionApi {
@@ -29004,6 +29024,7 @@ export interface AgentFixCandidateWordingApi {
 export interface AgentFixCandidateDetailApi {
   readonly id?: string;
   readonly attempt?: number;
+  readonly display_number?: number;
   agent_version_id: string;
   version_number: number;
   summary?: string;
@@ -29074,6 +29095,7 @@ export interface AgentFixRunDetailApi {
   readonly lineage_spent_credits?: number;
   readonly lineage_budget_credits?: number;
   readonly estimated_seconds_remaining?: number | null;
+  queue?: AgentFixQueueApi | null;
   readonly notify_me?: boolean;
   readonly agent_moved_on?: boolean;
   current_agent_version?: AgentFixCheckedVersionApi | null;
@@ -43187,6 +43209,15 @@ export interface RlEvaluationRequestApi {
 
 export type RlEvaluationApiUngradedBy = { [key: string]: number };
 
+export interface RlEvaluationPerTaskApi {
+  /** @minLength 1 */
+  task_id: string;
+  trials: number;
+  passed: number;
+  failed: number;
+  ungraded: number;
+}
+
 export interface RlReleaseRefApi {
   /** @minLength 1 */
   name: string;
@@ -43223,6 +43254,7 @@ export interface RlEvaluationApi {
   running: number;
   waiting: number;
   ungraded_by: RlEvaluationApiUngradedBy;
+  per_task: RlEvaluationPerTaskApi[];
   pass_rate: number;
   pass_rate_wilson_95: number[];
   coverage_too_low: boolean;

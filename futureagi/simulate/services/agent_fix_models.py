@@ -7,14 +7,20 @@ AI markup) to the fix's spend. Future AGI pays for these calls and bills them as
 the fix's limit stops them.
 """
 
+import asyncio
 import json
+import time
+import weakref
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
+from typing import Any, TypeVar
 from uuid import uuid4, uuid5
 
 import httpx
 import structlog
+from channels.db import database_sync_to_async
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -30,6 +36,48 @@ from tfc.ee_gating import is_oss
 
 logger = structlog.get_logger(__name__)
 
+_T = TypeVar("_T")
+
+_GATEWAY_LIMITS = httpx.Limits(
+    max_connections=500,
+    max_keepalive_connections=100,
+    keepalive_expiry=60.0,
+)
+_ASYNC_CLIENTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, httpx.AsyncClient
+] = weakref.WeakKeyDictionary()
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _gateway_timeout() -> httpx.Timeout:
+    return httpx.Timeout(
+        connect=10.0,
+        write=30.0,
+        read=float(settings.AGENT_FIX_MODEL_TIMEOUT_SECONDS),
+        pool=10.0,
+    )
+
+
+def _get_async_client() -> httpx.AsyncClient:
+    """Return a shared async HTTP client bound to the running event loop."""
+    loop = asyncio.get_running_loop()
+    client = _ASYNC_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            limits=_GATEWAY_LIMITS,
+            timeout=_gateway_timeout(),
+        )
+        _ASYNC_CLIENTS[loop] = client
+    return client
+
+
+async def close_async_clients() -> None:
+    """Close any cached gateway HTTP client bound to the running event loop."""
+    loop = asyncio.get_running_loop()
+    client = _ASYNC_CLIENTS.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
 
 @dataclass(frozen=True)
 class ModelReply:
@@ -38,8 +86,18 @@ class ModelReply:
     content_type: str
 
 
-def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
-    """Forward one chat completion for the fix's engine and meter what it cost."""
+@dataclass(frozen=True)
+class _ReservedCall:
+    url: str
+    key: str
+    model: str
+    payload: bytes
+    receipt: str
+    markup: Decimal
+
+
+def _reserve_call(fix_run: AgentFixRun, body: bytes) -> _ReservedCall:
+    """Validate the request, resolve gateway config, and hold the budget slice."""
     # Checked first: an engine template from before verify mode calls a model here, and
     # must stop. A 401 or 403 would read as the platform stopping it, and relaunch it.
     if is_outside_attempt(fix_run):
@@ -55,13 +113,13 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
             "fix_model_request_invalid", "the request is not JSON", status_code=400
         ) from exc
     model = request.get("model") if isinstance(request, dict) else None
-    if model not in settings.AGENT_FIX_ENGINE_MODELS:
+    if not isinstance(model, str) or model not in settings.AGENT_FIX_ENGINE_MODELS:
         raise HostedHarnessError(
             "fix_model_not_allowed",
             f"the improvement engine may not call {model!r}",
             status_code=403,
         )
-    if request.get("stream"):
+    if isinstance(request, dict) and request.get("stream"):
         raise HostedHarnessError(
             "fix_model_stream_unsupported",
             "the engine's model calls are not streamed",
@@ -96,19 +154,105 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
         holds[receipt] = {"amount": str(hold), "expires_at": expiry.isoformat()}
         _set_holds(fresh, holds)
         fresh.save(update_fields=["engine_notes", "updated_at"])
+    return _ReservedCall(
+        url=url,
+        key=key,
+        model=model,
+        payload=payload,
+        receipt=receipt,
+        markup=markup,
+    )
+
+
+async def _shield_db(func: Callable[..., _T], *args: Any) -> _T:
+    """Run a sync DB helper off the loop, protected from caller cancellation."""
+    task: asyncio.Task[_T] = asyncio.create_task(
+        database_sync_to_async(func, thread_sensitive=False)(*args)
+    )
     try:
-        response = httpx.post(
-            url,
-            content=payload,
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        _BACKGROUND_TASKS.add(task)
+
+        def _consume_orphan(done: asyncio.Task[_T]) -> None:
+            _BACKGROUND_TASKS.discard(done)
+            if not done.cancelled() and (exc := done.exception()) is not None:
+                logger.error(
+                    "agent_fix_model_shielded_db_failed",
+                    op=getattr(func, "__name__", repr(func)),
+                    exc_info=exc,
+                )
+
+        task.add_done_callback(_consume_orphan)
+        raise
+
+
+async def _release_hold(fix_run: AgentFixRun, receipt: str) -> None:
+    await _shield_db(_settle, fix_run, receipt, Decimal(0))
+
+
+async def async_complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
+    """Forward one chat completion for the fix's engine and meter what it cost."""
+    reserve_task: asyncio.Task[_ReservedCall] = asyncio.create_task(
+        database_sync_to_async(_reserve_call, thread_sensitive=False)(fix_run, body)
+    )
+    try:
+        reserved = await asyncio.shield(reserve_task)
+    except asyncio.CancelledError:
+        _BACKGROUND_TASKS.add(reserve_task)
+
+        def _cleanup_orphan_reserve(done: asyncio.Task[_ReservedCall]) -> None:
+            _BACKGROUND_TASKS.discard(done)
+            if done.cancelled():
+                return
+            if (exc := done.exception()) is not None:
+                if isinstance(exc, HostedHarnessError) and 400 <= exc.status_code < 500:
+                    return
+                logger.warning(
+                    "agent_fix_model_orphan_reserve_failed",
+                    fix_run=str(fix_run.id),
+                    exc_info=exc,
+                )
+                return
+            orphan = done.result()
+            release_task: asyncio.Task[Decimal] = asyncio.create_task(
+                database_sync_to_async(_settle, thread_sensitive=False)(
+                    fix_run, orphan.receipt, Decimal(0)
+                )
+            )
+            _BACKGROUND_TASKS.add(release_task)
+
+            def _finish_release(released: asyncio.Task[Decimal]) -> None:
+                _BACKGROUND_TASKS.discard(released)
+                if (
+                    not released.cancelled()
+                    and (rel_exc := released.exception()) is not None
+                ):
+                    logger.warning(
+                        "agent_fix_model_orphan_release_failed",
+                        fix_run=str(fix_run.id),
+                        exc_info=rel_exc,
+                    )
+
+            release_task.add_done_callback(_finish_release)
+
+        reserve_task.add_done_callback(_cleanup_orphan_reserve)
+        raise
+    started = time.monotonic()
+    try:
+        client = _get_async_client()
+        response = await client.post(
+            reserved.url,
+            content=reserved.payload,
             headers={
-                "Authorization": f"Bearer {key}",
+                "Authorization": f"Bearer {reserved.key}",
                 "Content-Type": "application/json",
             },
-            timeout=settings.AGENT_FIX_MODEL_TIMEOUT_SECONDS,
+            timeout=_gateway_timeout(),
         )
     except httpx.TransportError as exc:
         # No cost receipt: the platform does not charge the customer.
-        _settle(fix_run, receipt, Decimal(0))
+        await _release_hold(fix_run, reserved.receipt)
         logger.warning("agent_fix_model_gateway_unreachable", fix_run=str(fix_run.id))
         raise HostedHarnessError(
             "fix_model_gateway_unreachable",
@@ -116,7 +260,44 @@ def complete(fix_run: AgentFixRun, body: bytes) -> ModelReply:
             status_code=502,
             retryable=True,
         ) from exc
-    _meter(fix_run, model, response.headers, receipt, markup)
+    except asyncio.CancelledError:
+        # Client (engine sandbox or proxy) disconnected mid-call. Closing httpx's
+        # in-flight request aborts the upstream gateway context, so release the
+        # hold immediately without billing an undelivered response.
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        logger.warning(
+            "agent_fix_model_client_disconnected",
+            fix_run=str(fix_run.id),
+            model=reserved.model,
+            elapsed_ms=elapsed_ms,
+        )
+        try:
+            await _release_hold(fix_run, reserved.receipt)
+        except Exception:
+            logger.exception(
+                "agent_fix_model_disconnect_release_failed",
+                fix_run=str(fix_run.id),
+            )
+        raise
+    except GeneratorExit:
+        raise
+    except BaseException:
+        try:
+            await _release_hold(fix_run, reserved.receipt)
+        except Exception:
+            logger.exception(
+                "agent_fix_model_error_release_failed",
+                fix_run=str(fix_run.id),
+            )
+        raise
+    await _shield_db(
+        _meter,
+        fix_run,
+        reserved.model,
+        response.headers,
+        reserved.receipt,
+        reserved.markup,
+    )
     return ModelReply(
         status_code=response.status_code,
         body=response.content,
