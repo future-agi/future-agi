@@ -68,11 +68,13 @@ from agentcc.serializers.contracts import (
     GatewayToggleGuardrailRequestSerializer,
 )
 from agentcc.serializers.org_config import (
+    InvalidKeyPolicy,
     MissingEvalId,
     futureagi_check_config,
     futureagi_checks,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
+    validate_inline_key_policies,
 )
 from agentcc.serializers.provider_credential import (
     AWS_ACCESS_KEY_ID_NAMES,
@@ -814,6 +816,9 @@ class AgentccGatewayViewSet(ViewSet):
                         reason = guardrail_secret_reference_error(value)
                         if reason:
                             raise ValueError(reason)
+                        validate_inline_key_policies(
+                            value, organization=org, lookups=lookups
+                        )
                     # The merged section holds everything the request sends,
                     # and is checked whole, as a stored value: an entry it
                     # leaves turned off is not checked, so nothing stored in
@@ -850,7 +855,7 @@ class AgentccGatewayViewSet(ViewSet):
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)
-        except MissingEvalId as e:
+        except (MissingEvalId, InvalidKeyPolicy) as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("update_config_error", error=str(e))

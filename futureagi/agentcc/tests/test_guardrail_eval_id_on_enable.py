@@ -33,6 +33,18 @@ def _seed(organization: Organization, guardrails: dict) -> None:
     )
 
 
+def _own_inline_keys(organization: Organization, payload: dict) -> None:
+    guardrails = payload.get("guardrails", {})
+    for field in ("key_policies", "keyPolicies"):
+        for policy in guardrails.get(field, []):
+            for ref in policy.get("key_ids", policy.get("keyIds", [])):
+                AgentccAPIKey.no_workspace_objects.get_or_create(
+                    organization=organization,
+                    gateway_key_id=ref,
+                    defaults={"name": ref},
+                )
+
+
 def _post(
     client: APIClient,
     organization: Organization,
@@ -41,6 +53,7 @@ def _post(
     *,
     error_at: str | None = None,
 ) -> None:
+    _own_inline_keys(organization, payload)
     versions = AgentccOrgConfig.no_workspace_objects.filter(organization=organization)
     boundary = ORG_PUSH if url == ORG else "agentcc.views.gateway.push_org_config"
     with patch(boundary, return_value=True) as push:

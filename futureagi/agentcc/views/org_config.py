@@ -88,7 +88,8 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             # saves, and each host is looked up once.
             lookups = Lookups(org, request.user)
             write_serializer = AgentccOrgConfigWriteSerializer(
-                data=request.data, context={"lookups": lookups}
+                data=request.data,
+                context={"lookups": lookups, "organization": org},
             )
             if not write_serializer.is_valid():
                 return self._gm.bad_request(write_serializer.errors)
