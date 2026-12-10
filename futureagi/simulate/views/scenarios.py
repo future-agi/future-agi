@@ -777,6 +777,7 @@ class DeleteScenarioView(APIView):
         operation_description="Soft-deletes a scenario by setting deleted=True.",
         responses={
             200: ScenarioDeleteResponseSerializer,
+            400: ScenarioErrorResponseSerializer,
             404: ScenarioErrorResponseSerializer,
             500: ScenarioErrorResponseSerializer,
         },

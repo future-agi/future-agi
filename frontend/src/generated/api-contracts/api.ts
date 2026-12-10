@@ -100587,6 +100587,11 @@ export type simulateScenariosDeleteDeleteResponse200 = {
   status: 200;
 };
 
+export type simulateScenariosDeleteDeleteResponse400 = {
+  data: ScenarioErrorResponseApi;
+  status: 400;
+};
+
 export type simulateScenariosDeleteDeleteResponse404 = {
   data: ScenarioErrorResponseApi;
   status: 404;
@@ -100599,7 +100604,7 @@ export type simulateScenariosDeleteDeleteResponse500 = {
 
 export type simulateScenariosDeleteDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
 };
 
 export type simulateScenariosDeleteDeleteResponseSuccess =
@@ -100607,6 +100612,7 @@ export type simulateScenariosDeleteDeleteResponseSuccess =
     headers: ApiResponseHeaders;
   };
 export type simulateScenariosDeleteDeleteResponseError = (
+  | simulateScenariosDeleteDeleteResponse400
   | simulateScenariosDeleteDeleteResponse404
   | simulateScenariosDeleteDeleteResponse500
   | simulateScenariosDeleteDeleteResponseDefault
