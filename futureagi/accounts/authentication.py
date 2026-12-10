@@ -638,14 +638,18 @@ class APIKeyAuthentication(BaseAuthentication):
             if org is not None and user.can_access_organization(org):
                 logger.debug("org_resolved", source="explicit", org_id=str(org.id))
                 return org
-            if self._default_organization(user) is None:
+            if self._default_organization(request, user) is None:
                 return None
             raise selection_denied(request, "organization")
 
-        return self._default_organization(user)
+        return self._default_organization(request, user)
 
-    def _default_organization(self, user):
-        """The organization a request without a selection resolves to, if any."""
+    def _default_organization(self, request, user):
+        """The organization a request without a selection resolves to, if any.
+
+        ``request`` decides the profile reads, which describe current
+        memberships only.
+        """
         from accounts.models.organization_membership import OrganizationMembership
 
         logger = structlog.get_logger("auth.resolve_org")
