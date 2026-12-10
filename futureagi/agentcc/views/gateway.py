@@ -983,6 +983,17 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.bad_request("keep_weight must be true or false.")
             if keep_weight and "weight" in provider_config:
                 return self._gm.bad_request("Send a weight or keep_weight, not both.")
+            # The editor has no pool size input, so it sends keep_conn_pool_size
+            # and the save uses the current row, not a possibly stale read.
+            keep_conn_pool_size = provider_config.pop("keep_conn_pool_size", False)
+            if not isinstance(keep_conn_pool_size, bool):
+                return self._gm.bad_request(
+                    "keep_conn_pool_size must be true or false."
+                )
+            if keep_conn_pool_size and "conn_pool_size" in provider_config:
+                return self._gm.bad_request(
+                    "Send a conn_pool_size or keep_conn_pool_size, not both."
+                )
             # An add says create_only: it creates the provider or nothing, so
             # it never replaces a saved one and its key, a turned-off one that
             # no provider list shows included.
@@ -1073,6 +1084,10 @@ class AgentccGatewayViewSet(ViewSet):
                     stored = cred.extra_config
                     if isinstance(stored, dict) and "weight" in stored:
                         defaults["extra_config"]["weight"] = stored["weight"]
+                # keep_conn_pool_size: likewise the pool size this locked row
+                # stores, so one saved since the dialog opened stays.
+                if keep_conn_pool_size and cred is not None:
+                    defaults["conn_pool_size"] = cred.conn_pool_size
 
                 # A saved key only goes where it was saved for. Moving the
                 # provider to another base URL, API path prefix or API format

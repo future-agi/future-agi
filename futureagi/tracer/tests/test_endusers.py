@@ -194,8 +194,10 @@ class TestUsersViewAPI(APITestCase):
         workspace = self.workspace
 
         def initial_with_workspace(view_self, request, *args, **view_kwargs):
-            # Inject workspace before view processing
+            # Inject workspace before view processing, and the organization
+            # authentication would resolve for it.
             request.workspace = workspace
+            request.organization = workspace.organization
             return self.original_initial(view_self, request, *args, **view_kwargs)
 
         self.workspace_patcher = patch.object(
@@ -504,8 +506,10 @@ class TestUserMetricsAndGraphAPI(APITestCase):
         workspace = self.workspace
 
         def initial_with_workspace(view_self, request, *args, **view_kwargs):
-            # Inject workspace before view processing
+            # Inject workspace before view processing, and the organization
+            # authentication would resolve for it.
             request.workspace = workspace
+            request.organization = workspace.organization
             return self.original_initial(view_self, request, *args, **view_kwargs)
 
         self.workspace_patcher = patch.object(
