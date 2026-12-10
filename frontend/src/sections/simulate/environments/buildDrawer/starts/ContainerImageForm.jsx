@@ -45,6 +45,8 @@ import {
 
 const DIGEST_PINNED_RE = /^[^\s@]+@sha256:[0-9a-f]{64}$/;
 const UPPERCASE_DIGEST_RE = /^[^\s@]+@sha256:[0-9a-fA-F]{64}$/;
+const TAGGED_IMAGE_RE =
+  /^(?:[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?::[0-9]{1,5})?\/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
 const WORLD_SLUG_RE = /^[a-z][a-z0-9_]*$/;
 
 const RUNTIME_LABEL_ID = "container-image-runtime-label";
@@ -192,18 +194,21 @@ export default function ContainerImageForm({
   };
 
   const trimmedImage = imageRef.trim();
-  const tagOnlyImage = Boolean(trimmedImage) && hasTagOnly(trimmedImage);
+  const tagOnlyImage =
+    Boolean(trimmedImage) &&
+    hasTagOnly(trimmedImage) &&
+    TAGGED_IMAGE_RE.test(trimmedImage);
   const imageInvalid =
-    Boolean(trimmedImage) && !DIGEST_PINNED_RE.test(trimmedImage);
+    Boolean(trimmedImage) &&
+    !DIGEST_PINNED_RE.test(trimmedImage) &&
+    !tagOnlyImage;
   const uppercaseDigest =
     imageInvalid && UPPERCASE_DIGEST_RE.test(trimmedImage);
   const imageErrorMessage = !imageInvalid
     ? null
     : uppercaseDigest
       ? "Digest must use lowercase hex characters (sha256:…)"
-      : tagOnlyImage
-        ? "Pin it by digest (…@sha256:…). A tag can point at a different image tomorrow."
-        : "Enter a digest-pinned image reference, like ghcr.io/acme/returns-desk@sha256:… (64 lowercase hex characters).";
+      : "Enter a digest-pinned image reference (ghcr.io/acme/returns-desk@sha256:…) or a tagged reference (ghcr.io/acme/returns-desk:v1.2).";
 
   const trimmedName = worldName.trim();
   const nameInvalid = Boolean(trimmedName) && !WORLD_SLUG_RE.test(trimmedName);
@@ -252,6 +257,9 @@ export default function ContainerImageForm({
       }
       const response = await inspectImageWorld(requestPayload);
       setWorld(response);
+      if (response?.image_ref) {
+        setImageRef(response.image_ref);
+      }
       writeActiveWorldId(response.id);
       setShowCredentials(false);
     } catch (err) {
@@ -440,9 +448,13 @@ export default function ContainerImageForm({
                 setImageRef(val);
                 clearInspectedWorld();
               }}
-              placeholder="ghcr.io/acme/returns-desk@sha256:..."
+              placeholder="ghcr.io/acme/returns-desk:v1.2 or …@sha256:..."
               error={imageErrorMessage}
-              helper="Must be digest-pinned with @sha256:…. Tags like :latest are refused."
+              helper={
+                tagOnlyImage
+                  ? "We'll pin this tag to its current digest."
+                  : "Enter a pinned @sha256:… digest or a :tag (pinned to its current digest during inspection)."
+              }
             />
             <Box>
               <Typography

@@ -53,7 +53,10 @@ class HarnessImageWorldInspectRequestSerializer(serializers.Serializer):
         max_length=1024,
         trim_whitespace=False,
         allow_blank=True,
-        help_text="Pinned OCI image reference with lowercase @sha256:<64-hex> digest.",
+        help_text=(
+            "OCI image reference pinned with @sha256:<64-hex> or a tagged ref "
+            "(resolved and pinned to its digest during inspect)."
+        ),
     )
     runtime = serializers.CharField(
         max_length=64,

@@ -39702,7 +39702,7 @@ export interface HarnessImageWorldRegistryAuthApi {
 
 export interface HarnessImageWorldInspectRequestApi {
   /**
-   * Pinned OCI image reference with lowercase @sha256:<64-hex> digest.
+   * OCI image reference pinned with @sha256:<64-hex> or a tagged ref (resolved and pinned to its digest during inspect).
    * @maxLength 1024
    */
   image_ref: string;

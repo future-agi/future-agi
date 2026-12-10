@@ -603,16 +603,16 @@ class TestHarnessImageWorldAPI:
         )
 
     def test_validation_errors_return_400(self, auth_client):
-        unpinned = auth_client.post(
+        private_tag = auth_client.post(
             f"{BASE}/inspect/",
-            {"image_ref": "ghcr.io/acme/app:latest", "runtime": "sqlite_mcp"},
+            {"image_ref": "127.0.0.1:5000/acme/app:latest", "runtime": "sqlite_mcp"},
             format="json",
         )
-        assert unpinned.status_code == 400, unpinned.content
-        unpinned_body = unpinned.json()
-        assert unpinned_body["error"] == "image_ref_unpinned"
-        assert unpinned_body["failed_stage"] == "resolve_digest"
-        assert isinstance(unpinned_body["stages"], list) and unpinned_body["stages"]
+        assert private_tag.status_code == 400, private_tag.content
+        private_body = private_tag.json()
+        assert private_body["error"] == "image_ref_invalid"
+        assert private_body["failed_stage"] == "resolve_digest"
+        assert isinstance(private_body["stages"], list) and private_body["stages"]
 
         bad_digest = auth_client.post(
             f"{BASE}/inspect/",
@@ -1277,6 +1277,30 @@ class TestHarnessImageWorldAPI:
         assert resp.status_code == 201, resp.content
         assert seen_runtimes == ["auto"]
         assert resp.json()["runtime"] == "sqlite_rest"
+
+    def test_tag_accepted_at_inspect_and_persisted_as_pinned_digest(
+        self, auth_client, monkeypatch
+    ):
+        seen_refs: list[str] = []
+
+        def _fake_inspect(image_ref, rt):
+            seen_refs.append(image_ref)
+            return _sample_alk_inspection(image_ref=PINNED_IMAGE, runtime="sqlite_rest")
+
+        monkeypatch.setattr(harness_image_worlds, "_alk_inspect", _fake_inspect)
+        resp = auth_client.post(
+            f"{BASE}/inspect/",
+            {"image_ref": "ghcr.io/acme/returns-desk:v1.2", "runtime": "auto"},
+            format="json",
+        )
+        assert resp.status_code == 201, resp.content
+        assert seen_refs == ["ghcr.io/acme/returns-desk:v1.2"]
+        assert resp.json()["image_ref"] == PINNED_IMAGE
+
+        # Default validator (used by downstream steps) still rejects unpinned tags.
+        with pytest.raises(HostedHarnessError) as exc:
+            validate_pinned_image_ref("ghcr.io/acme/returns-desk:v1.2")
+        assert exc.value.code == "image_ref_unpinned"
 
     @pytest.mark.parametrize(
         ("code", "expected_status", "expected_stage", "extra_checks"),

@@ -639,8 +639,12 @@ def _assert_registry_host_public(image_ref: str) -> None:
         ) from exc
 
 
-def validate_pinned_image_ref(image_ref: str) -> str:
-    """Require a shell-safe OCI image reference pinned by lowercase `@sha256:<64-hex>`."""
+def validate_pinned_image_ref(image_ref: str, *, allow_tag: bool = False) -> str:
+    """Validate a shell-safe OCI image reference.
+
+    Requires an immutable lowercase ``@sha256:<64-hex>`` digest unless ``allow_tag=True``
+    (used solely by ``inspect_image_world``, which resolves and pins tags before saving).
+    """
     if not isinstance(image_ref, str) or not image_ref or len(image_ref) > 1024:
         raise _stage_refusal(
             "image_ref_invalid",
@@ -662,6 +666,9 @@ def validate_pinned_image_ref(image_ref: str) -> str:
         )
     if "@" not in image_ref:
         if _REPO_TAG_RE.fullmatch(image_ref):
+            if allow_tag:
+                _validate_registry_host(image_ref)
+                return image_ref
             raise _stage_refusal(
                 "image_ref_unpinned",
                 "Container image must be pinned with an immutable @sha256:<64-hex> digest (tags like :latest are not allowed).",
@@ -1599,7 +1606,7 @@ def inspect_image_world(
     Ephemeral `registry_auth` credentials are forwarded only to the inspector runtime and
     are never persisted in the database, logged, or echoed in any response or error.
     """
-    validated_ref = validate_pinned_image_ref(image_ref)
+    validated_ref = validate_pinned_image_ref(image_ref, allow_tag=True)
     validated_runtime = validate_runtime(runtime, allow_auto=True)
     resolved_name = validate_release_name(
         name if name is not None else _default_name_for_image(validated_ref)
@@ -1618,6 +1625,9 @@ def inspect_image_world(
         if secret_values:
             raise _scrub_error(exc, secret_values) from exc
         raise
+
+    raw_resolved_ref = str(_get(result, "image_ref") or validated_ref)
+    persisted_ref = validate_pinned_image_ref(raw_resolved_ref, allow_tag=False)
 
     raw_resolved_runtime = _get(result, "runtime")
     resolved_runtime_str = (
@@ -1640,7 +1650,7 @@ def inspect_image_world(
         workspace=workspace,
         created_by=user if getattr(user, "is_authenticated", False) else None,
         name=resolved_name,
-        image_ref=validated_ref,
+        image_ref=persisted_ref,
         runtime=persisted_runtime,
         probe_source=probe_source,
         resolved_image_digest=resolved_image_digest,

@@ -94808,7 +94808,7 @@ export const SimulateApiHarnessImageWorldsInspectBody = zod.object({
     .string()
     .max(simulateApiHarnessImageWorldsInspectBodyImageRefMax)
     .describe(
-      "Pinned OCI image reference with lowercase @sha256:<64-hex> digest.",
+      "OCI image reference pinned with @sha256:<64-hex> or a tagged ref (resolved and pinned to its digest during inspect).",
     ),
   runtime: zod
     .string()

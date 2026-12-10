@@ -248,10 +248,11 @@ describe("ContainerImageForm (World from your image)", () => {
     fireEvent.change(imageInput, {
       target: { value: "ghcr.io/acme/returns-desk:latest" },
     });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Pin it by digest (…@sha256:…). A tag can point at a different image tomorrow.",
-    );
-    expect(inspectBtn).toBeDisabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByText("We'll pin this tag to its current digest."),
+    ).toBeInTheDocument();
+    expect(inspectBtn).toBeEnabled();
 
     // Uppercase sha256 hex digest gets specific lowercase guidance
     fireEvent.change(imageInput, {
