@@ -809,6 +809,26 @@ class ProvenProbeTest(ProvenTestCase):
         w["upgrades"][0][2]["tested_tree"] = "e" * 40
         self.assertNotProven(self.probe(w)[0], "upgrade marker 502 records another tree")
 
+    def test_a_release_line_proof_binds_to_the_tested_code_not_the_branch(self):
+        # A release line keeps its name across its patches, so a proof for an
+        # earlier head of the same branch never stands for a later head.
+        for line in RELEASE_LINES:
+            with self.subTest(line=line, case="marker of an earlier head"):
+                w = self.world()
+                w["abc_listing"][0]["workflow_run"]["head_branch"] = line
+                w["run"].update(head_branch=line)
+                w["abc_marker"]["tested_tree"] = "e" * 40
+                result, _, _, _ = self.probe(w)
+                self.assertNotProven(result, "no qualifying proof among 1 candidates")
+                self.assertIn("a-b-c marker %d records another tree than BASE's" % ABC_ID, result.stderr)
+            with self.subTest(line=line, case="run of an earlier head"):
+                w = self.world()
+                w["abc_listing"][0]["workflow_run"]["head_branch"] = line
+                w["run"].update(head_branch=line, head_sha=self.reviewed_head)
+                w["distributed_marker"]["tested_head"] = self.reviewed_head
+                result, _, _, _ = self.probe(w)
+                self.assertNotProven(result, "the head of run %d differs from BASE beyond release metadata" % RUN)
+
     def test_a_malformed_marker_is_not_a_proof(self):
         w = self.world()
         w["abc_marker"]["note"] = "extra"
