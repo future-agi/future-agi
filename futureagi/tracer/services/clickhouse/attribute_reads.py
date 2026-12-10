@@ -22,7 +22,7 @@ import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -1135,6 +1135,20 @@ _LATEST_JSON_TARGET_SQL = """
     )
 """
 
+# The latest-state replays that hydrate an attribute's values. A value read
+# (``read_values``, ``read_value_cursor_page``) passes the rows of each through
+# the recording gate before any count or cursor reads them.
+_VALUE_TARGET_SQLS = (
+    _LATEST_TARGET_SQL,
+    _LATEST_TYPED_TARGET_SQL,
+    _LATEST_JSON_TARGET_SQL,
+)
+# The text lanes of a replayed row: whether it holds the value, and the value.
+_TEXT_VALUE_LANES = (
+    ("string_present", "string_value"),
+    ("legacy_present", "legacy_value_raw"),
+)
+
 # Certify candidate versions and tombstones without reading any Map subcolumn.
 # The candidate query already proved that its raw row had the requested key;
 # only a row whose version is still latest and live may advance to value
@@ -1398,6 +1412,10 @@ class AttributeReadSelector:
     the wall governs admission between public statements, not statement aborts.
     Standalone diagnostics and benchmarks can explicitly opt out of application
     policy; an injected executor retains its own execution policy.
+
+    A value read serves a value that holds a URL only where the recording
+    verdict of the value's trace keeps it, read in ``organization`` (unknown
+    where none is given): see ``_withhold_recording_values``.
     """
 
     def __init__(
@@ -1408,6 +1426,7 @@ class AttributeReadSelector:
         wall_timeout_ms: int = ATTRIBUTE_READ_WALL_TIMEOUT_MS,
         clock: Callable[[], float] = time.monotonic,
         typed_only: bool = False,
+        organization: Any = None,
         json_attribute_mode: JsonAttributeMode | None = None,
         application_read: bool = True,
         retained_lookup_deadline: ReadDeadline | None = None,
@@ -1426,6 +1445,15 @@ class AttributeReadSelector:
         self._last_query_time_ms: float | None = None
         self._last_query_read_rows: int | None = None
         self._last_query_read_bytes: int | None = None
+        # The request's organization, for the recording verdict of a trace
+        # whose values hold a URL, and the lookups and evidence asked for it,
+        # kept for every operation of this selector.
+        self._organization = organization
+        self._recording_memo: dict[Any, Any] = {}
+        # Set by a value read for its own operation: whether replayed values
+        # pass the recording gate, and whether a verdict was not reached.
+        self._gates_values = False
+        self._values_unverified = False
         # ``typed_only`` remains the compatibility switch for callers that
         # must never touch the JSON overflow.  Filter pickers opt into
         # ``structured`` explicitly: bounded predicates support JSON array and
@@ -1547,6 +1575,135 @@ class AttributeReadSelector:
         self._last_query_time_ms = None
         self._last_query_read_rows = None
         self._last_query_read_bytes = None
+        self._gates_values = False
+        self._values_unverified = False
+
+    def _begin_value_operation(self, *, continue_operation: bool = False) -> None:
+        """Start a value read's operation (or continue the current one), with
+        its replayed values passed through the recording gate."""
+
+        if not continue_operation or self._deadline is None:
+            self._begin_operation()
+        self._gates_values = True
+        self._values_unverified = False
+
+    def _with_recording_verdicts(
+        self, metadata: AttributeReadMetadata
+    ) -> AttributeReadMetadata:
+        """``metadata`` of a value read, incomplete where the recording verdict
+        of a value's trace was not reached and its value was left out."""
+
+        if not self._values_unverified:
+            return metadata
+        return replace(
+            metadata,
+            query_complete=False,
+            query_status="degraded",
+            query_error_code="query_failed",
+        )
+
+    def _withhold_recording_values(
+        self, rows: list[dict[str, Any]], attribute_key: str
+    ) -> None:
+        """Leave out, in place, every value that holds a URL of a row whose
+        trace is withheld, before any count or cursor reads the rows.
+
+        A value holds a URL where strict mode would change it
+        (``strict_mode_value``). Its trace is decided by every physical row
+        of it (``read_trace_evidence``), with its own executor
+        (``evidence_execute``), statements and settings, under what is left
+        of this operation's wall; none of its statements counts toward
+        ``query_count``. The read runs only where the organization has any
+        simulation call or is unknown, or such a value names a call or a
+        simulation mark (``spans_may_link_a_call``); elsewhere every value is
+        served. A value left out reads as empty: its row is consumed, and no
+        other lane of it is read in its place. Where no verdict is reached
+        (a read or lookup that fails), every such value is left out and the
+        operation is reported incomplete (``_with_recording_verdicts``).
+        """
+
+        held: list[tuple[dict[str, Any], tuple[str, ...]]] = []
+        for row in rows:
+            if int(row.get("is_deleted") or 0):
+                continue
+            lanes = tuple(
+                lane
+                for present, lane in _TEXT_VALUE_LANES
+                if row.get(present) and _value_holds_a_url(row.get(lane))
+            )
+            if lanes:
+                held.append((row, lanes))
+        if not held:
+            return
+        keys = [_row_trace_key(row) for row, _ in held]
+        withheld = self._withheld_trace_keys(
+            [{attribute_key: row.get(lanes[0])} for row, lanes in held], keys
+        )
+        for (row, lanes), key in zip(held, keys, strict=True):
+            if withheld is not None and key not in withheld:
+                continue
+            for lane in lanes:
+                if lane == "string_value":
+                    # Still present, so the row is consumed as holding the key.
+                    row["string_value"] = ""
+                else:
+                    row["legacy_present"] = 0
+                    row["legacy_value_raw"] = ""
+
+    def _withheld_trace_keys(
+        self,
+        values: list[dict[str, Any]],
+        keys: list[tuple[str, str] | None],
+    ) -> set[tuple[str, str] | None] | None:
+        """Which of ``keys`` (each row's trace) the recording gate withholds,
+        given ``values`` (each row's value under its key); ``None`` where no
+        verdict is reached. Where the read runs, a row with no trace key
+        cannot be checked and is withheld; where it does not, none is."""
+
+        from tracer.services import simulation_recordings as recordings
+
+        trace_keys = list(dict.fromkeys(key for key in keys if key is not None))
+        withheld: set[tuple[str, str] | None] = {None} if None in keys else set()
+        try:
+            if not recordings.spans_may_link_a_call(
+                self._organization,
+                [(value, None) for value in values],
+                self._recording_memo,
+            ):
+                return set()
+            if not trace_keys:
+                return withheld
+            assert self._deadline is not None
+            remaining_ms = int((self._deadline - self._clock()) * 1000)
+            if remaining_ms < 25:
+                raise ReadDeadlineExceeded("Attribute read deadline exceeded")
+            evidence = recordings.read_trace_evidence(
+                trace_keys,
+                execute=recordings.evidence_execute,
+                deadline=ReadDeadline.start(remaining_ms),
+                memo=self._recording_memo,
+            )
+            gate = recordings.TracePageRecordingGate(
+                self._organization,
+                values,
+                keys,
+                evidence=evidence,
+                memo=self._recording_memo,
+            )
+            withheld.update(key for key in trace_keys if gate.withholds_trace(key))
+            return withheld
+        except (
+            ReadDeadlineExceeded,
+            recordings.TraceEvidenceUnavailable,
+            recordings.RecordingLookupUnavailable,
+        ) as exc:
+            logger.warning(
+                "attribute_value_recording_verdict_unavailable",
+                error_type=type(exc).__name__,
+                traces=len(trace_keys),
+            )
+            self._values_unverified = True
+            return None
 
     def _execute(
         self,
@@ -2145,6 +2302,13 @@ class AttributeReadSelector:
             raise IncompleteLatestStateReplay(
                 "Attribute candidate latest-state replay was incomplete"
             )
+        if (
+            self._gates_values
+            and attribute_key is not None
+            and sql in _VALUE_TARGET_SQLS
+        ):
+            # After the latest-state replay, before any count or cursor.
+            self._withhold_recording_values(rows, attribute_key)
         return rows
 
     def _verify_latest_typed_values(
@@ -3381,7 +3545,7 @@ class AttributeReadSelector:
         window_start: datetime | None = None,
         window_end: datetime | None = None,
     ) -> AttributeValueRead:
-        self._begin_operation()
+        self._begin_value_operation()
         projects = self._project_ids(project_ids)
         key = validate_attribute_key(key)
         _refuse_promoted_attribute(
@@ -3947,23 +4111,25 @@ class AttributeReadSelector:
                 )
                 for identity in ordered
             ),
-            self._metadata(
-                complete=not effective_truncated and not effective_budget_exceeded,
-                error_code=(
-                    "read_budget_exceeded"
-                    if effective_budget_exceeded
-                    else "sample_limit"
-                    if effective_truncated
-                    else None
-                ),
-                sampled=(
-                    effective_truncated
-                    and not effective_budget_exceeded
-                    and (bool(ordered) or deadline_sampled)
-                ),
-                window_start=covered_start,
-                window_end=overall_end,
-                query_count=self._query_count,
+            self._with_recording_verdicts(
+                self._metadata(
+                    complete=not effective_truncated and not effective_budget_exceeded,
+                    error_code=(
+                        "read_budget_exceeded"
+                        if effective_budget_exceeded
+                        else "sample_limit"
+                        if effective_truncated
+                        else None
+                    ),
+                    sampled=(
+                        effective_truncated
+                        and not effective_budget_exceeded
+                        and (bool(ordered) or deadline_sampled)
+                    ),
+                    window_start=covered_start,
+                    window_end=overall_end,
+                    query_count=self._query_count,
+                )
             ),
         )
 
@@ -5084,8 +5250,7 @@ class AttributeReadSelector:
         partial cursor.
         """
 
-        if not continue_operation or self._deadline is None:
-            self._begin_operation()
+        self._begin_value_operation(continue_operation=continue_operation)
         projects = self._project_ids(project_ids)
         key = validate_attribute_key(key)
         _refuse_promoted_attribute(
@@ -6469,12 +6634,16 @@ class AttributeReadSelector:
         # A list page is exact even while a later continuation exists.  This is
         # not an aggregate coverage claim: every emitted option was verified
         # against latest state and the cursor can exhaust the remaining window.
-        metadata = self._metadata(
-            complete=True,
-            error_code=None,
-            window_start=start,
-            window_end=end,
-            query_count=self._query_count,
+        # A value whose recording verdict was not reached was left out, and
+        # the page then says so.
+        metadata = self._with_recording_verdicts(
+            self._metadata(
+                complete=True,
+                error_code=None,
+                window_start=start,
+                window_end=end,
+                query_count=self._query_count,
+            )
         )
         next_segment_start = (
             max(start, current_segment_end - empty_segment_width) if has_more else None
@@ -6850,6 +7019,35 @@ def _typed_string_is_suggestible(value: Any) -> bool:
         return len(value.encode("utf-8")) <= TYPED_STRING_SUGGESTION_MAX_UTF8_BYTES
     except UnicodeEncodeError:
         return False
+
+
+def _value_holds_a_url(value: Any) -> bool:
+    """Whether a replayed value (text) holds a URL: whether strict mode, the
+    one rule a withheld trace is served by, would change it.
+
+    Text with no ``://``, no ``%`` and no backslash holds no URL in any
+    spelling strict mode reads, so it is not decoded."""
+
+    from tracer.services.simulation_recordings import strict_mode_value
+
+    if not isinstance(value, str) or not any(
+        token in value for token in ("://", "%", "\\")
+    ):
+        return False
+    return bool(strict_mode_value(value) != value)
+
+
+def _row_trace_key(row: dict[str, Any]) -> tuple[str, str] | None:
+    """A replayed row's trace, as ``trace_evidence_key`` reads it; ``None``
+    where the row names no project or no trace."""
+
+    from tracer.services.simulation_recordings import trace_evidence_key
+
+    project_id = str(row.get("project_id") or "")
+    trace_id = str(row.get("trace_id") or "")
+    if not project_id or not trace_id:
+        return None
+    return trace_evidence_key(project_id, trace_id)
 
 
 def merge_read_metadata(

@@ -3,7 +3,6 @@ from collections.abc import Callable
 
 import structlog
 from django.conf import settings
-from django.db.models import Q
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -35,6 +34,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
 )
+from tracer.services.dataset_export_scope import export_scope, workspace_scope_q
 from tracer.tasks import CHUNK_SIZE, process_spans_chunk_task
 
 logger = structlog.get_logger(__name__)
@@ -83,6 +83,14 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
         return queryset
 
+    def _export_scope(self, request, organization, workspace):
+        """The scope the export worker re-checks before it writes, or None when
+        the request resolved no workspace and the user does not hold the Admin
+        or Owner grant over every workspace: such a request reads nothing."""
+        if workspace is None and not self._no_workspace_read_allowed(request):
+            return None
+        return export_scope(organization, workspace, request.user)
+
     @swagger_auto_schema(responses={503: DatasetLimitCheckFailedErrorSerializer})
     @action(detail=False, methods=["post"])
     def add_to_new_dataset(self, request, *args, **kwargs):
@@ -100,6 +108,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             org = _request_organization(request)
             workspace = _request_workspace(request)
+            scope = self._export_scope(request, org, workspace)
+            if scope is None:
+                return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
             if not project and not select_all:
                 project = _project_id_from_selected_ids(
                     trace_ids, span_ids, org, workspace
@@ -109,7 +120,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 raise ValueError("Project id cannot be null")
 
             if not Project.no_workspace_objects.filter(
-                _workspace_scope_q("workspace", workspace, org),
+                workspace_scope_q("workspace", workspace, org),
                 id=project,
                 organization=org,
             ).exists():
@@ -148,6 +159,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 column_span_mapping,
                 project_id=project,
                 org_id=org.id,
+                scope=scope,
             )
 
             return self._gm.success_response(
@@ -202,9 +214,12 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             project = serializer.validated_data.get("project")
             org = _request_organization(request)
             workspace = _request_workspace(request)
+            scope = self._export_scope(request, org, workspace)
+            if scope is None:
+                return self._gm.bad_request(get_error_message("DATASET_NOT_FOUND"))
             try:
                 dataset = Dataset.no_workspace_objects.get(
-                    _workspace_scope_q("workspace", workspace, org),
+                    workspace_scope_q("workspace", workspace, org),
                     id=dataset_id,
                     organization=org,
                     deleted=False,
@@ -216,7 +231,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if (
                 project
                 and not Project.no_workspace_objects.filter(
-                    _workspace_scope_q("workspace", workspace, org),
+                    workspace_scope_q("workspace", workspace, org),
                     id=project,
                     organization=org,
                 ).exists()
@@ -291,6 +306,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 columns_to_span_fields,
                 project_id=project,
                 org_id=org.id,
+                scope=scope,
             )
 
             return self._gm.success_response(
@@ -323,25 +339,6 @@ def _request_workspace(request):
     return getattr(request, "workspace", None)
 
 
-def _workspace_scope_q(field_name, workspace, organization):
-    if not workspace:
-        return Q()
-
-    if getattr(workspace, "is_default", False):
-        return (
-            Q(**{field_name: workspace})
-            | Q(
-                **{
-                    f"{field_name}__is_default": True,
-                    f"{field_name}__organization": organization,
-                }
-            )
-            | Q(**{f"{field_name}__isnull": True})
-        )
-
-    return Q(**{field_name: workspace})
-
-
 def _project_id_from_selected_ids(trace_ids, span_ids, organization, workspace):
     if trace_ids:
         with get_reader() as reader:
@@ -372,7 +369,7 @@ def _first_allowed_project_id(project_ids, organization, workspace):
         return None
     return (
         Project.no_workspace_objects.filter(
-            _workspace_scope_q("workspace", workspace, organization),
+            workspace_scope_q("workspace", workspace, organization),
             id__in=ids,
             organization=organization,
         )
@@ -388,7 +385,7 @@ def _allowed_project_id_strings(project_ids, organization, workspace):
     return {
         str(project_id)
         for project_id in Project.no_workspace_objects.filter(
-            _workspace_scope_q("workspace", workspace, organization),
+            workspace_scope_q("workspace", workspace, organization),
             id__in=ids,
             organization=organization,
         ).values_list("id", flat=True)
@@ -607,7 +604,7 @@ def _first_root_span_id_per_trace(trace_ids, project_id):
 
 def create_new_dataset(new_dataset_name, organization, workspace, user_id):
     if Dataset.no_workspace_objects.filter(
-        _workspace_scope_q("workspace", workspace, organization),
+        workspace_scope_q("workspace", workspace, organization),
         name=new_dataset_name,
         organization=organization,
         deleted=False,
@@ -701,6 +698,7 @@ def _submit_or_run_sync(
     *,
     project_id=None,
     org_id=None,
+    scope=None,
 ):
     """Submit task via Temporal, fall back to synchronous execution."""
     try:
@@ -710,6 +708,7 @@ def _submit_or_run_sync(
             column_span_mapping_data,
             project_id,
             org_id,
+            scope=scope,
         )
     except Exception:
         logger.warning(
@@ -724,6 +723,7 @@ def _submit_or_run_sync(
             column_span_mapping_data,
             project_id,
             org_id,
+            scope=scope,
         )
 
 
@@ -734,6 +734,7 @@ def create_new_cells(
     *,
     project_id=None,
     org_id=None,
+    scope=None,
 ):
     """Submit Celery/Temporal batches of span ids for cell processing.
 
@@ -752,6 +753,8 @@ def create_new_cells(
             list it received).
         dataset: ``Dataset`` model instance.
         column_span_mapping: list of ``{column, span_field}`` dicts.
+        scope: the request's authorized scope, which the worker re-checks
+            before it reads and again before it writes.
     """
     span_ids_list = [str(sid) for sid in span_ids or []]
     if len(span_ids_list) == 0:
@@ -786,6 +789,7 @@ def create_new_cells(
                 column_span_mapping_data,
                 project_id=project_id,
                 org_id=org_id,
+                scope=scope,
             )
             batch = []
 
@@ -797,6 +801,7 @@ def create_new_cells(
             column_span_mapping_data,
             project_id=project_id,
             org_id=org_id,
+            scope=scope,
         )
 
     logger.info(

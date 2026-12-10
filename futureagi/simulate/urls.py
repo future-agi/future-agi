@@ -48,6 +48,9 @@ from simulate.views.rl_front_door import (
     PingView,
     ReadyRlAccessView,
     RlAccessView,
+    RlEvaluationsView,
+    RlEvaluationView,
+    RunCancelView,
     RunEpisodesView,
     RunsView,
     SessionsView,
@@ -190,6 +193,7 @@ from .views.persona import PersonaDuplicateView, PersonaViewSet
 from .views.run_asks import (
     RunAskCheckView,
     RunAskDetailView,
+    RunAskEvaluationsView,
     RunAskStopView,
     RunAsksView,
 )
@@ -374,6 +378,11 @@ urlpatterns = [
         name="v3-test-execution-ask-check",
     ),
     path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/evaluations/",
+        RunAskEvaluationsView.as_view(),
+        name="v3-test-execution-ask-evaluations",
+    ),
+    path(
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
         RunAskDetailView.as_view(),
         name="v3-test-execution-ask-detail",
@@ -407,6 +416,19 @@ urlpatterns = [
     re_path(_RL + r"check_key/?$", CheckKeyView.as_view(), name="rl-check-key"),
     re_path(_RL + r"runs/?$", RunsView.as_view(), name="rl-runs"),
     re_path(
+        _RL + r"evaluations/?$", RlEvaluationsView.as_view(), name="rl-evaluations"
+    ),
+    re_path(
+        _RL + r"evaluations/(?P<evaluation_id>[^/]+)/?$",
+        RlEvaluationView.as_view(),
+        name="rl-evaluation",
+    ),
+    re_path(
+        _RL + r"runs/(?P<run_id>[^/]+)/cancel/?$",
+        RunCancelView.as_view(),
+        name="rl-run-cancel",
+    ),
+    re_path(
         _RL + r"runs/(?P<run_id>[^/]+)/episodes/?$",
         RunEpisodesView.as_view(),
         name="rl-run-episodes",
@@ -437,7 +459,9 @@ urlpatterns = [
     re_path(_RL + _RL_ENV + r"splits/?$", SplitsView.as_view(), name="rl-splits"),
     re_path(_RL + _RL_ENV + r"tasks/?$", TasksView.as_view(), name="rl-tasks"),
     re_path(
-        _RL + _RL_ENV + r"(?P<route>tools|task_tools|prompt|call)/?$",
+        _RL
+        + _RL_ENV
+        + r"(?P<route>tools|task_tools|prompt|call|checkpoint|trajectory)/?$",
         EpisodeRelayView.as_view(),
         name="rl-episode",
     ),

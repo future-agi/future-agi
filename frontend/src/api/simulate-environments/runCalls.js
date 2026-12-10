@@ -272,7 +272,8 @@ export function mapGroupAggregates(group) {
 
 /**
  * The run header's read. Every calls page carries the same whole-run
- * `execution`, so the table feeds it and the header only fetches without one.
+ * `execution`, so a table whose counts are the whole run's feeds it, and the
+ * header only fetches without one.
  * @param {string} executionId
  */
 export const runSummaryKey = (executionId) => [
@@ -289,6 +290,20 @@ export const runSummaryKey = (executionId) => [
 export function serverCallFilters(filters = {}) {
   const { scenario_result: result, ...rest } = filters;
   return result?.length ? { ...rest, result } : rest;
+}
+
+/**
+ * Whether a calls-list query's counts, its scoring counts included, are the
+ * whole run's: no search, and no filter but the scenario chips, which the
+ * server applies to scenario rows after it counts the calls. No query (no
+ * table yet) narrows nothing. Pure.
+ * @param {?{ search?: string, filters?: Object }} query
+ */
+export function countsWholeRun(query) {
+  const { result: _result, ...narrowing } = serverCallFilters(
+    query?.filters ?? {},
+  );
+  return !query?.search && !Object.keys(narrowing).length;
 }
 
 // The fields a scenario row reads over all of its trials.
@@ -513,14 +528,32 @@ export function useRunCalls(executionId, opts = {}) {
   });
 
   const data = query.data;
-  const { dataUpdatedAt } = query;
+  const { dataUpdatedAt, isPlaceholderData } = query;
   const queryClient = useQueryClient();
+  const wholeRun = countsWholeRun(listOpts);
   useEffect(() => {
-    if (!data?.execution || data.requestedAt == null) return;
+    // A page kept on screen while the next loads answers the query before
+    // this one, whose counts may not be the whole run's.
+    if (isPlaceholderData || !data?.execution || data.requestedAt == null)
+      return;
     const key = runSummaryKey(executionId);
-    const current = queryClient.getQueryData(key)?.requestedAt;
+    const header = queryClient.getQueryData(key);
     // Only a snapshot requested later than the header's replaces it.
-    if (current != null && current >= data.requestedAt) return;
+    if (header?.requestedAt != null && header.requestedAt >= data.requestedAt)
+      return;
+    if (!wholeRun) {
+      // A search or filter counts only the calls it matches, so the header
+      // reads the run itself. It reads again when this page saw what it
+      // hasn't: the run in another state, or calls still scoring.
+      if (
+        header &&
+        (data.execution.status !== header.execution?.status ||
+          (data.summary?.scoring?.pending > 0 &&
+            !(header.summary?.scoring?.pending > 0)))
+      )
+        queryClient.invalidateQueries({ queryKey: key });
+      return;
+    }
     queryClient.setQueryData(
       key,
       {
@@ -533,7 +566,14 @@ export function useRunCalls(executionId, opts = {}) {
       },
       { updatedAt: dataUpdatedAt },
     );
-  }, [data, dataUpdatedAt, executionId, queryClient]);
+  }, [
+    data,
+    dataUpdatedAt,
+    executionId,
+    isPlaceholderData,
+    queryClient,
+    wholeRun,
+  ]);
   const { tasks, columns, count, groups, facets, summary, totalPages } =
     useMemo(() => {
       if (!data) {

@@ -454,10 +454,11 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     scope = _shared_issue_scope(link, trace_id)
     if scope is None:
         return None
-    _, _, group = scope
+    _, project_ids, group = scope
 
     # Read as the link sees it: its organization and workspace, the
-    # issue's project, never the viewer's own scope.
+    # issue's project, never the viewer's own scope. The projects searched
+    # are the ones the issue page itself resolves for this link.
     scoped_request = SimpleNamespace(
         organization=link.organization,
         workspace=link.workspace,
@@ -467,13 +468,23 @@ def _resolve_shared_issue_trace(request, link, trace_id):
     view.request = request
     view.format_kwarg = None
     view.kwargs = {"pk": trace_id}
-    return trace_detail.retrieve_trace_detail_ch(
+    detail = trace_detail.retrieve_trace_detail_ch(
         view,
         scoped_request,
         trace_id,
         V2AnalyticsQueryService(),
         project_id=str(group.project_id),
+        scope_project_ids=project_ids,
     )
+    if link.organization is None and isinstance(detail, dict):
+        from typing import cast
+
+        from simulate.utils.recording_visibility import withhold_every_url
+
+        # No call the trace names can be checked in an organization that is
+        # unknown, so the trace is served with no URL at all.
+        withhold_every_url(cast(dict, detail))
+    return detail
 
 
 def _resolve_resource(link):
@@ -501,6 +512,13 @@ def _resolve_resource(link):
             with get_reader() as reader:
                 ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
+            # The Postgres trace row, read before the gate: its own metadata
+            # may link the call too, as the trace detail reads it.
+            trace_row = _shared_trace_row(trace_id, project_id)
+            # Before the header reads the root span: as the trace detail does.
+            recording_urls = _withhold_shared_trace_recordings(
+                link.organization, spans_data, trace_row
+            )
 
             # Build tree structure (parent→children)
             span_map = {}
@@ -517,8 +535,23 @@ def _resolve_resource(link):
                 else:
                     roots.append(entry)
 
+            header = _shared_trace_header(trace_id, project_id, roots, trace_row)
+            if recording_urls is not None:
+                from simulate.utils.recording_visibility import (
+                    recording_urls_in,
+                    withhold_every_url,
+                    withhold_span_payload,
+                )
+
+                # A Postgres trace row's input, output and metadata too, with
+                # no URL at all, as the spans are served.
+                withhold_span_payload(
+                    header, urls=recording_urls | recording_urls_in(header)
+                )
+                withhold_every_url(header)
+
             return {
-                "trace": _shared_trace_header(trace_id, project_id, roots),
+                "trace": header,
                 "observation_spans": roots,
                 "summary": {
                     "total_spans": len(spans_data),
@@ -578,7 +611,12 @@ def _resolve_shared_call_execution(link):
     )
     if not call:
         return None
-    return build_call_execution_detail(call, workspace=link.workspace)
+    # The call is looked up in the link's organization, so its run decides
+    # whether its recordings are served. Where that organization is unknown
+    # the call cannot be checked there: it is served with no URL at all.
+    return build_call_execution_detail(
+        call, workspace=link.workspace, every_url=link.organization is None
+    )
 
 
 def _in_link_workspace(link, build, *args):
@@ -771,8 +809,43 @@ def _get_shared_trace_project_id(resource_id, organization, workspace):
     return live_projects.pop() if len(live_projects) == 1 else None
 
 
-def _shared_trace_header(trace_id, project_id, roots):
-    """The Postgres trace row when there is one, else the root span."""
+def _withhold_shared_trace_recordings(organization, spans_data, trace_row=None):
+    """Serve a shared trace's spans without recordings where its run keeps none.
+
+    As the trace detail serves them: where any span, or the metadata of the
+    trace's Postgres trace row (``trace_row``, from ``_shared_trace_row``),
+    is linked to a simulation call of the link's organization whose run
+    keeps no recordings, every span of the trace is served without them
+    (``withhold_trace_spans``), whoever opens the link, the linked calls'
+    own recording URLs included, and with no URL at all, whether or not the
+    links resolve. A span's link is read by the resolver every surface
+    shares, its metadata included. Where the link's organization is unknown
+    no link can be checked there, so every span is served without
+    recordings and with no URL at all. Changes the spans in place. Returns
+    the recording URLs left out, or ``None`` when nothing is withheld.
+    """
+    from tracer.services.simulation_recordings import (
+        PageRecordingGate,
+        withhold_trace_spans,
+    )
+
+    if organization is None:
+        return withhold_trace_spans(spans_data, every_url=True)
+    span_attributes = [span.get("span_attributes") for span in spans_data]
+    span_metadata = [span.get("metadata") for span in spans_data]
+    if trace_row is not None:
+        # The Postgres trace row's own metadata may link the call too, as
+        # the trace detail reads it: one more row with no attributes.
+        span_attributes.append({})
+        span_metadata.append(trace_row.get("metadata"))
+    gate = PageRecordingGate(organization, span_attributes, span_metadata=span_metadata)
+    if not gate.withholds_any:
+        return None
+    return withhold_trace_spans(spans_data, gate.call_urls(), every_url=True)
+
+
+def _shared_trace_row(trace_id, project_id):
+    """The Postgres trace row of the trace, as its header, or ``None``."""
     from django.db.utils import ProgrammingError
 
     from tracer.models.trace import Trace
@@ -783,17 +856,24 @@ def _shared_trace_header(trace_id, project_id, roots):
         ).first()
     except ProgrammingError:
         trace = None
-    if trace is not None:
-        return {
-            "id": str(trace.id),
-            "name": trace.name,
-            "project_id": str(trace.project_id),
-            "input": trace.input,
-            "output": trace.output,
-            "metadata": trace.metadata,
-            "tags": trace.tags,
-            "created_at": str(trace.created_at) if trace.created_at else None,
-        }
+    if trace is None:
+        return None
+    return {
+        "id": str(trace.id),
+        "name": trace.name,
+        "project_id": str(trace.project_id),
+        "input": trace.input,
+        "output": trace.output,
+        "metadata": trace.metadata,
+        "tags": trace.tags,
+        "created_at": str(trace.created_at) if trace.created_at else None,
+    }
+
+
+def _shared_trace_header(trace_id, project_id, roots, trace_row=None):
+    """The Postgres trace row when there is one, else the root span."""
+    if trace_row is not None:
+        return trace_row
     root = roots[0]["observation_span"] if roots else {}
     start_time = root.get("start_time")
     header = {

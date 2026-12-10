@@ -162,25 +162,44 @@ def list_attribute_keys_for_project(project_id: str) -> list[AttributeKey]:
     ]
 
 
+def _require_project(project_id: str | None) -> str:
+    """The project a trace-keyed read is pinned to; raises when there is none.
+
+    Trace ids are only unique within a project: two projects can hold spans
+    under the same trace id, so a read keyed on trace id alone answers with
+    both projects' rows. Raise instead of reading without the project.
+    """
+    if not project_id or not str(project_id).strip():
+        raise ValueError("project_id is required for a trace-keyed read")
+    return str(project_id)
+
+
 def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttribute]:
     """Return distinct (key, type, values[]) per attribute on a single trace.
 
     Walks the three shredded Map columns (``attrs_string`` /
-    ``attrs_number`` / ``attrs_bool``) of the newest version of every live
-    span of the trace, groups by key, and emits one row per key with the
+    ``attrs_number`` / ``attrs_bool``) for every span of the trace in
+    ``project_id``, groups by key, and emits one row per key with the
     distinct value set seen across that trace's spans. A trace with
     consistent attribute values renders cleanly; cross-span drift (e.g. a
     flag toggled mid-trace) surfaces as ``values=["a", "b"]``.
+    Each span is read at its newest version, and a span whose newest
+    version is deleted contributes nothing.
+
+    ``project_id`` is required (``ValueError`` without it): the same trace id
+    can exist in another project, and only the project pin keeps that
+    project's spans out.
 
     Only the spans ``project_id`` holds are read: the same trace id can be
-    held by another project. A missing project or trace reads nothing.
+    held by another project. A missing trace reads nothing.
 
     Returns an empty list (with a log) if ClickHouse is disabled. A failed
     read is logged at error level and raises ``TraceAttributesUnavailable``
     (code ``TRACE_ATTRIBUTES_READ_FAILED``): the attributes are unknown, not
     empty. A trajectory refusal keeps its own type.
     """
-    if not project_id or not trace_id:
+    pid = _require_project(project_id)
+    if not trace_id:
         return []
     if not is_clickhouse_enabled():
         logger.info(
@@ -238,7 +257,7 @@ def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttri
         GROUP BY attr_key
         ORDER BY attr_key
     """
-    params = {"pid": str(project_id), "trace_id": str(trace_id)}
+    params = {"pid": pid, "trace_id": str(trace_id)}
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         TrajectoryContentUnavailable,
         TrajectoryHydrationUnavailable,
@@ -286,8 +305,9 @@ def list_attribute_keys_for_traces(
 
     Returns [{key, type, count}] where count = number of traces carrying
     that key.  Replaces the per-trace loop in the RCA agent's
-    list(attribute_keys) handler.
+    list(attribute_keys) handler. ``ValueError`` without a project.
     """
+    pid = _require_project(project_id)
     ids = [str(t) for t in trace_ids if t]
     if not ids or not is_clickhouse_enabled():
         return []
@@ -324,7 +344,7 @@ def list_attribute_keys_for_traces(
         GROUP BY key
         ORDER BY trace_count DESC
     """
-    params = {"pid": str(project_id), "tids": ids}
+    params = {"pid": pid, "tids": ids}
 
     try:
         client = ClickHouseClient()
@@ -378,7 +398,9 @@ def scoped_trace_ids(
 
     Returns the surviving trace-id list, or None when CH is unavailable
     (caller decides whether to fall back to the unfiltered set or error).
+    ``ValueError`` without a project.
     """
+    pid = _require_project(project_id)
     ids = [str(t) for t in trace_ids if t]
     if not ids:
         return []
@@ -396,7 +418,7 @@ def scoped_trace_ids(
     fb = ClickHouseFilterBuilder(
         table="spans",
         query_mode=ClickHouseFilterBuilder.QUERY_MODE_SPAN,
-        project_id=str(project_id),
+        project_id=pid,
         score_date_scope=False,
     )
     from tracer.services.clickhouse.v2.trajectory_hydration import (
@@ -415,7 +437,7 @@ def scoped_trace_ids(
         )
         return None
     params = dict(params)
-    params["_pid"] = str(project_id)
+    params["_pid"] = pid
     params["_tids"] = ids
 
     where_clause = f" AND ({where})" if where else ""
@@ -467,8 +489,10 @@ def aggregate_attribute_over_traces(
     distinct_traces=True  → count distinct trace_ids per value (trace_count)
     distinct_traces=False → count span occurrences per value (span_count)
 
-    Returns [] (with a log) if ClickHouse is unavailable.
+    Returns [] (with a log) if ClickHouse is unavailable. ``ValueError``
+    without a project.
     """
+    pid = _require_project(project_id)
     ids = [str(t) for t in trace_ids if t]
     if not ids or not attr_key:
         return []
@@ -512,7 +536,7 @@ def aggregate_attribute_over_traces(
         GROUP BY value
         ORDER BY cnt DESC
     """
-    params = {"key": attr_key, "trace_ids": ids, "pid": str(project_id)}
+    params = {"key": attr_key, "trace_ids": ids, "pid": pid}
 
     try:
         client = ClickHouseClient()
@@ -541,13 +565,12 @@ def aggregate_attribute_over_traces(
 
 
 def trace_ids_with_simulator_call_execution_id(
+    project_id: str,
     trace_ids: Iterable[str],
-    *,
-    project_ids: Iterable[str],
 ) -> set[str]:
-    """Return the subset of ``trace_ids`` that, in one of ``project_ids``,
-    have at least one live span carrying the ``fi.simulator.call_execution_id``
-    span attribute with a non-null value.
+    """Return the subset of ``trace_ids`` that have at least one span in
+    ``project_id`` carrying the ``fi.simulator.call_execution_id`` key in
+    ``span_attributes`` (with a non-null value).
 
     Each span is judged by its newest version: a span whose newest version
     is deleted, or no longer carries the key, does not count. A string,
@@ -556,21 +579,20 @@ def trace_ids_with_simulator_call_execution_id(
     trajectory compaction never removes, so the answer is the same in every
     trajectory read state.
 
-    Only the given projects are read: the same trace id can be held by
-    another project. Without a project or a trace id nothing is read.
+    Only ``project_id`` is read: the same trace id can be held by another
+    project. Without a trace id nothing is read.
 
     Replaces the old ``Exists()`` subquery in
     ``tracer/utils/replay_session.py`` which used
     ``span_attributes__has_key`` + ``span_attributes__contains``.
+    ``ValueError`` without a project.
 
     Returns an empty set (with a log) if ClickHouse is unavailable; a failed
     read raises.
     """
+    pid = _require_project(project_id)
     trace_id_list = list(dict.fromkeys(str(t) for t in trace_ids if t))
-    if isinstance(project_ids, str):
-        project_ids = (project_ids,)
-    project_id_list = tuple(sorted({str(p) for p in project_ids if p}))
-    if not trace_id_list or not project_id_list:
+    if not trace_id_list:
         return set()
     if not _ch_available():
         logger.info(
@@ -596,7 +618,7 @@ def trace_ids_with_simulator_call_execution_id(
                     _version
                 ) AS latest_marked
             FROM spans
-            WHERE project_id IN %(project_ids)s
+            WHERE project_id = %(pid)s
               AND trace_id IN %(trace_ids)s
             GROUP BY {_SPAN_VERSION_KEY}
         )
@@ -612,7 +634,7 @@ def trace_ids_with_simulator_call_execution_id(
                 query,
                 {
                     "key": _SIMULATOR_CALL_KEY,
-                    "project_ids": project_id_list,
+                    "pid": pid,
                     "trace_ids": batch,
                 },
                 timeout_ms=_READ_TIMEOUT_MS,

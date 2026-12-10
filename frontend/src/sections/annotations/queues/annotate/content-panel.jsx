@@ -505,11 +505,13 @@ function InlineTraceView({ traceId, spanId, projectId: pinnedProjectId }) {
               drawerTabs.find((t) => t.id === activeDrawerTab)?.config
                 ?.conversationId
             }
-            onSaved={() =>
+            onSaved={(viewId) => {
               queryClient.invalidateQueries({
                 queryKey: ["saved-views", projectId],
-              })
-            }
+              });
+              // Open the view just saved, so its analysis can run
+              if (viewId) setActiveDrawerTab(viewId);
+            }}
           />
         ) : viewMode === "timeline" ? (
           <>

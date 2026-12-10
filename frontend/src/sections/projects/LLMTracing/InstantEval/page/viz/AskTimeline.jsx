@@ -22,6 +22,7 @@ import { alpha, keyframes, useTheme } from "@mui/material/styles";
 import { UNITS } from "src/sections/projects/observePopulation";
 import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
+import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { answerText } from "../../instantEvalAnswers";
 import {
   answerCounts,
@@ -803,6 +804,7 @@ function SquaresPlot({
         </Box>
       )}
       <Popper
+        {...INSIGHTS_REPLAY_BLOCK_PROPS}
         open={Boolean(anchor) && !drag?.moved}
         anchorEl={anchor}
         placement="top"
@@ -1269,6 +1271,7 @@ function DensityPlot({
         </Box>
       )}
       <Popper
+        {...INSIGHTS_REPLAY_BLOCK_PROPS}
         open={Boolean(anchor) && !drag?.moved}
         anchorEl={anchor}
         placement="top"

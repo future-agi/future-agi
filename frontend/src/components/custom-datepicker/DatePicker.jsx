@@ -14,6 +14,9 @@ import { Box, Button, Divider, Popover } from "@mui/material";
 import { useForm } from "react-hook-form";
 import FormTextFieldV2 from "../FormTextField/FormTextFieldV2.jsx";
 import PropType from "prop-types";
+import { getMaxSelectableDate, isDateSelectable } from "./dateRangeLimits";
+
+const NO_REFUSED_INPUT = { start: false, end: false };
 
 export default function CustomDateRangePicker({
   open,
@@ -23,11 +26,18 @@ export default function CustomDateRangePicker({
   setDateOption,
   value,
   rangeConvention = "half-open",
+  // Days after today are blocked for historical filters. Only a caller that
+  // must pick future days sets this.
+  allowFutureDates = false,
 }) {
   const { control } = useForm();
   const [range, setRange] = useState({ start: null, end: null });
   const [currentDate1, setCurrentDate1] = useState(new Date());
   const [currentDate2, setCurrentDate2] = useState(addMonths(new Date(), 1));
+  const [refusedInput, setRefusedInput] = useState(NO_REFUSED_INPUT);
+  // Read at render and again in each handler so the cap follows the clock:
+  // reopening the picker after midnight renders with the new day.
+  const maxSelectableDate = getMaxSelectableDate(allowFutureDates);
 
   // Seed only on the open false→true transition so a caller passing a fresh
   // value array each render can't clobber an in-progress selection.
@@ -37,6 +47,7 @@ export default function CustomDateRangePicker({
     prevOpenRef.current = open;
     if (!justOpened) return;
     setRange({ start: null, end: null });
+    setRefusedInput(NO_REFUSED_INPUT);
     if (!value?.[0] || !value?.[1]) return;
     const start = new Date(value[0]);
     const end = new Date(value[1]);
@@ -61,6 +72,10 @@ export default function CustomDateRangePicker({
   }, [open, value, rangeConvention]);
 
   const handleSelectDate = (date) => {
+    const maxDate = getMaxSelectableDate(allowFutureDates);
+    if (!isDateSelectable(date, maxDate)) return;
+    setRefusedInput(NO_REFUSED_INPUT);
+
     if (!range.start || (range.start && range.end)) {
       setRange({ start: date, end: null });
     } else if (range.start && !range.end) {
@@ -74,7 +89,13 @@ export default function CustomDateRangePicker({
 
   const handleInputChange = (value, type) => {
     const parsedDate = parseISO(value);
-    if (!isValid(parsedDate)) {
+    const isRefused =
+      isValid(parsedDate) &&
+      !isDateSelectable(parsedDate, getMaxSelectableDate(allowFutureDates));
+    setRefusedInput((prev) => ({ ...prev, [type]: isRefused }));
+    // A cleared, malformed or refused date empties its field, so Done cannot
+    // apply the previous range.
+    if (!isValid(parsedDate) || isRefused) {
       setRange((prev) => ({ ...prev, [type]: null, original: null }));
       return;
     }
@@ -156,9 +177,13 @@ export default function CustomDateRangePicker({
               fullWidth
               value={range.start ? format(range.start, "yyyy-MM-dd") : ""}
               onChange={(e) => handleInputChange(e.target.value, "start")}
-              error={isInvalidRange}
+              error={isInvalidRange || refusedInput.start}
               helperText={
-                isInvalidRange ? "Start date must be before end date" : ""
+                refusedInput.start
+                  ? "Start date can't be after today"
+                  : isInvalidRange
+                    ? "Start date must be before end date"
+                    : ""
               }
             />
             <Calendar
@@ -173,6 +198,7 @@ export default function CustomDateRangePicker({
               }}
               range={range}
               onSelect={handleSelectDate}
+              maxDate={maxSelectableDate}
             />
           </Box>
 
@@ -194,9 +220,13 @@ export default function CustomDateRangePicker({
               fullWidth
               value={range.end ? format(range.end, "yyyy-MM-dd") : ""}
               onChange={(e) => handleInputChange(e.target.value, "end")}
-              error={isInvalidRange}
+              error={isInvalidRange || refusedInput.end}
               helperText={
-                isInvalidRange ? "End date must be after start date" : ""
+                refusedInput.end
+                  ? "End date can't be after today"
+                  : isInvalidRange
+                    ? "End date must be after start date"
+                    : ""
               }
             />
             <Calendar
@@ -211,6 +241,7 @@ export default function CustomDateRangePicker({
               }}
               range={range}
               onSelect={handleSelectDate}
+              maxDate={maxSelectableDate}
             />
           </Box>
         </Box>
@@ -249,6 +280,7 @@ CustomDateRangePicker.propTypes = {
   setDateFilter: PropType.func,
   setDateOption: PropType.func,
   rangeConvention: PropType.oneOf(["half-open", "inclusive-local"]),
+  allowFutureDates: PropType.bool,
   value: PropType.arrayOf(
     PropType.oneOfType([PropType.instanceOf(Date), PropType.string]),
   ),

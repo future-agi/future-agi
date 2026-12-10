@@ -4996,8 +4996,6 @@ tracer/services/annotation_label_source.py:0: error: 'Settings' object has no at
 tracer/services/annotation_label_source.py:0: error: 'Settings' object has no attribute 'GRAPH_EVENT_LIMIT'  [misc]
 tracer/services/annotation_label_source.py:0: error: Incompatible type for lookup 'label_id': (got "str", expected "AnnotationsLabels | UUID | None")  [misc]
 tracer/services/annotation_label_source.py:0: error: Returning Any from function declared to return "list[dict[str, Any]]"  [no-any-return]
-tracer/services/clickhouse/application_read_policy.py:0: error: Argument 1 to "set" of "ContextVar" has incompatible type "int | None"; expected "None"  [arg-type]
-tracer/services/clickhouse/application_read_policy.py:0: error: Statement is unreachable  [unreachable]
 tracer/services/clickhouse/application_read_transport.py:0: error: Item "None" of "Any | None" has no attribute "send_receive_timeout"  [union-attr]
 tracer/services/clickhouse/application_read_transport.py:0: error: Item "None" of "Any | None" has no attribute "send_receive_timeout"  [union-attr]
 tracer/services/clickhouse/application_read_transport.py:0: error: Item "None" of "Any | None" has no attribute "send_receive_timeout"  [union-attr]

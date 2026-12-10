@@ -29,6 +29,7 @@ from evaluations.engine.refusals import (
 from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
+from model_hub.models.evaluation import StatusChoices as EvaluationStatus
 from sdk.serializers.contracts import (
     ConfigureEvaluationsRequestSerializer,
     SDKConfigureEvaluationsResponseSerializer,
@@ -36,6 +37,7 @@ from sdk.serializers.contracts import (
     SDKEvalTemplateResponseSerializer,
     SDKEvaluationDenialResponseSerializer,
     SDKEvaluationFailedResponseSerializer,
+    SDKEvaluationServerErrorResponseSerializer,
     SDKGetEvalsResponseSerializer,
     SDKStandaloneEvalRequestSerializer,
     SDKStandaloneEvalResponseSerializer,
@@ -60,6 +62,11 @@ from sdk.utils.eval_idempotency import (
     workspace_scope_id,
 )
 from sdk.utils.evaluations import (
+    SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED,
+    SKIPPED_STEP_KEY,
+    SKIPPED_STEP_NOT_ATTACHED_TO_SPAN,
+    SKIPPED_STEP_NOT_STORED,
+    StandaloneEvalRequestError,
     StandaloneEvaluationError,
     _run_batched_standalone_eval,
     _run_protect,
@@ -344,6 +351,39 @@ def _standalone_error_response(gm, error):
     return response
 
 
+# What a settled poll reads; any other column would cost a query per poll.
+_POLL_RESULT_FIELDS = (
+    "id",
+    "status",
+    "input_data",
+    "reason",
+    "runtime",
+    "model_name",
+    "output_type",
+    "value",
+    "error_message",
+    "metadata",
+    "error_localizer_enabled",
+    "eval_template",
+    "eval_template__name",
+    "error_localizer",
+    "error_localizer__status",
+    "error_localizer__error_analysis",
+    "error_localizer__selected_input_key",
+    "error_localizer__error_message",
+)
+
+
+def _failure_code(metadata):
+    """The typed code of a failed run: its own, or its denial's; else None."""
+    if not isinstance(metadata, dict):
+        return None
+    if metadata.get("error_code"):
+        return metadata["error_code"]
+    denial = metadata.get("denial")
+    return denial.get("code") if isinstance(denial, dict) else None
+
+
 class StandaloneEvalView_v2(APIView):
     _gm = GeneralMethods()
     authentication_classes = [APIKeyAuthentication]
@@ -361,27 +401,33 @@ class StandaloneEvalView_v2(APIView):
         validation_error_response=sdk_validation_error_response,
     )
     def get(self, request, *args, **kwargs):
-        try:
-            eval_id = request.validated_query_data["eval_id"]
+        response = self._poll(request)
+        # Each poll must reach the server: a cached "processing" never ends.
+        response["Cache-Control"] = "private, no-store"
+        return response
 
-            evaluation = Evaluation.objects.select_related(
-                "eval_template", "error_localizer"
-            ).get(
-                id=eval_id,
+    def _poll(self, request):
+        try:
+            rows = Evaluation.objects.filter(
+                id=request.validated_query_data["eval_id"],
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
             )
-
-            if evaluation.status in [
-                StatusChoices.PENDING,
-                StatusChoices.PROCESSING,
-            ]:
+            # Most polls find the run unfinished: read its status alone, then
+            # load the result (no inputs or template config) only once settled.
+            status = rows.values_list("status", flat=True).get()
+            if status not in (EvaluationStatus.COMPLETED, EvaluationStatus.FAILED):
                 return self._gm.success_response(
                     {
-                        "eval_status": evaluation.status,
+                        "eval_status": status,
                         "result": "Evaluation is being processed.",
                     }
                 )
+            evaluation = (
+                rows.select_related("eval_template", "error_localizer")
+                .only(*_POLL_RESULT_FIELDS)
+                .get()
+            )
 
             response_data: dict[str, Any] = {
                 "eval_status": evaluation.status,
@@ -413,12 +459,15 @@ class StandaloneEvalView_v2(APIView):
                         evaluation.error_localizer.error_message
                     )
 
-            if evaluation.status == StatusChoices.FAILED:
+            if evaluation.status == EvaluationStatus.FAILED:
                 response_data["result"]["error_message"] = evaluation.error_message
                 if isinstance(evaluation.metadata, dict) and evaluation.metadata.get(
                     "denial"
                 ):
                     response_data["result"]["denial"] = evaluation.metadata["denial"]
+                error_code = _failure_code(evaluation.metadata)
+                if error_code:
+                    response_data["result"]["error_code"] = error_code
 
             return self._gm.success_response(response_data)
 
@@ -440,7 +489,13 @@ class StandaloneEvalView_v2(APIView):
                 "(a graded entry has no status) and error_code "
                 "input_too_large_not_sent: output and eval_id null, runtime 0, "
                 "and reason saying why. It was not sent to the model or "
-                "charged, and the batch went on. Read each entry's status.",
+                "charged, and the batch went on. When a step after grading "
+                "and charging fails, the graded answer is still returned with "
+                f"{SKIPPED_STEP_KEY} set to {SKIPPED_STEP_NOT_STORED} "
+                "(eval_id null), "
+                f"{SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED}, or "
+                f"{SKIPPED_STEP_NOT_ATTACHED_TO_SPAN}. Read each entry's "
+                "status and skipped_step.",
                 SDKStandaloneEvalResponseSerializer,
             ),
             400: openapi.Response(
@@ -478,7 +533,14 @@ class StandaloneEvalView_v2(APIView):
                 "idempotency_replay_unavailable.",
                 SDKErrorResponseSerializer,
             ),
-            500: SDKErrorResponseSerializer,
+            500: openapi.Response(
+                "Unexpected server error. In a batch stopped before grading or "
+                "charging an item, completed_results holds the earlier items' "
+                "entries (graded ones were charged) and failed_index the item "
+                "that failed; a first-item failure carries an empty list. "
+                "Later items were not run.",
+                SDKEvaluationServerErrorResponseSerializer,
+            ),
             503: openapi.Response(
                 "idempotency_unavailable: the Idempotency-Key could not be "
                 "checked, so nothing ran. Retry later with the same key; if "
@@ -497,12 +559,12 @@ class StandaloneEvalView_v2(APIView):
             return self._gm.custom_error_response(
                 exc.status, exc.message, code=exc.code
             )
-        if idempotency_key is None:
-            return self._run_new_eval(request)
-
         organization = (
             getattr(request, "organization", None) or request.user.organization
         )
+        if idempotency_key is None:
+            return self._run_new_eval(request, organization)
+
         organization_id = getattr(organization, "id", None)
         if organization_id is None:
             return unavailable_response(self._gm)
@@ -540,12 +602,12 @@ class StandaloneEvalView_v2(APIView):
 
         response = None
         try:
-            response = self._run_new_eval(request, claim)
+            response = self._run_new_eval(request, organization, claim)
         finally:
             claim.finish(response)
         return response
 
-    def _run_new_eval(self, request, claim=None):
+    def _run_new_eval(self, request, organization, claim=None):
         # The hooks are only passed when an Idempotency-Key is present, so the
         # no-key path makes the same calls as before.
         async_hook: dict[str, Any] = {}
@@ -564,9 +626,6 @@ class StandaloneEvalView_v2(APIView):
             error_localizer_enabled = request.validated_data.get(
                 "error_localizer", False
             )
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
 
             eval_config = {
                 "eval_templates": eval_name,
@@ -575,19 +634,38 @@ class StandaloneEvalView_v2(APIView):
                 "config": request.validated_data.get("config", {}),
             }
 
+            # Resolve the template here, before the serializer, so an unknown
+            # or ambiguous name maps to a typed 400. The serializer receives
+            # the resolved row in its context and does not look it up again.
+            try:
+                eval_template = EvalTemplate.no_workspace_objects.get(
+                    Q(name=eval_name)
+                    & (
+                        Q(organization=organization, workspace=request.workspace)
+                        | Q(organization__isnull=True)
+                    )
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.custom_error_response(
+                    400, "Evaluation template not found.", code="eval_not_found"
+                )
+            except EvalTemplate.MultipleObjectsReturned:
+                logger.warning("sdk_eval_template_ambiguous", eval_name=eval_name)
+                return self._gm.custom_error_response(
+                    400,
+                    "More than one evaluation template matches this name.",
+                    code="eval_ambiguous",
+                )
+
             serializer = ConfigureEvaluationsSerializer(
-                data=eval_config, context={"request": request}
+                data=eval_config,
+                context={"request": request, "eval_template": eval_template},
             )
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            eval_template = EvalTemplate.no_workspace_objects.get(
-                Q(name=eval_name)
-                & (
-                    Q(organization=organization, workspace=request.workspace)
-                    | Q(organization__isnull=True)
-                )
-            )
+            if claim is not None:
+                claim.eval_template_id = str(eval_template.id)
 
             is_batched = False
             if inputs and isinstance(list(inputs.values())[0], list):
@@ -627,6 +705,7 @@ class StandaloneEvalView_v2(APIView):
                     inputs=inputs,
                     model=model,
                     user=request.user,
+                    organization=organization,
                     workspace=request.workspace,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,
@@ -654,6 +733,7 @@ class StandaloneEvalView_v2(APIView):
                     inputs=inputs,
                     model=model,
                     user=request.user,
+                    organization=organization,
                     workspace=request.workspace,
                     eval_config=serializer.validated_data.get("config", {}),
                     error_localizer_enabled=error_localizer_enabled,
@@ -681,14 +761,39 @@ class StandaloneEvalView_v2(APIView):
         except StandaloneEvaluationError as e:
             return _standalone_error_response(self._gm, e)
 
+        except StandaloneEvalRequestError as e:
+            # Typed refusal or configuration error from outside the engine
+            # run: fixed code and generic message only. A batch stopped here
+            # keeps the earlier items' entries and the failed item's index.
+            logger.warning("sdk_standalone_eval_request_error", code=e.code)
+            response = self._gm.custom_error_response(
+                e.status_code, e.message, code=e.code
+            )
+            completed_results = getattr(e, "completed_results", None)
+            if completed_results is not None:
+                response.data.update(
+                    completed_results=completed_results,
+                    failed_index=getattr(e, "failed_index", None),
+                )
+                mark_batch_error(response)
+            return response
+
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
         except Exception as e:
             logger.exception(f"Error in running standalone eval: {str(e)}")
-            return self._gm.internal_server_error_response(
+            response = self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_RUN_STANDALONE_EVAL")
             )
+            completed_results = getattr(e, "completed_results", None)
+            if completed_results is not None:
+                response.data.update(
+                    completed_results=completed_results,
+                    failed_index=getattr(e, "failed_index", None),
+                )
+                mark_batch_error(response)
+            return response
 
 
 class GetEvalsView(APIView):
@@ -785,9 +890,8 @@ class ConfigureEvaluationsView(APIView):
             if not serializer.is_valid():
                 return sdk_validation_error_response(serializer.errors)
 
-            eval_template = EvalTemplate.objects.get(
-                name=serializer.validated_data.get("eval_templates")
-            )
+            # The row the serializer validated, not a second lookup by name.
+            eval_template = serializer.eval_template
             from model_hub.utils.jev_templates import validate_jev_binding
 
             # Rejected here, as the dataset run path does, rather than

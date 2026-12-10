@@ -29,9 +29,15 @@ import type {
   EvidenceSelectionApiFilterItem,
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
-import { evidenceImportKey, evidenceImportsKey } from "./evidenceImports";
+import {
+  REVIEW_POLL_MS,
+  evidenceImportKey,
+  evidenceImportsKey,
+  refreshReviews,
+} from "./evidenceImports";
 
 export type { ObserveKind };
+export { REVIEW_POLL_MS };
 
 // The drafting and review of an evidence import, read light: a progress count
 // and one row per case from the database only, and one case's draft when the
@@ -55,8 +61,6 @@ export type EvidencePeek = EvidencePeekApi;
 // The flat Error Feed launch body Run Epoch sends beside the kept cases.
 export type EpochLaunchBody = Omit<EvidenceImportRunEpochApi, "case_ids">;
 
-// How often drafting is read again while a batch runs.
-export const REVIEW_POLL_MS = 10_000;
 // The most sources one import takes: sessions, traces or calls.
 export const MAX_IMPORT_SOURCES =
   simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax;
@@ -76,6 +80,11 @@ const IMPORT_ROUTES = {
   reject: (id: string, import_id: string) =>
     apiPath(
       "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/reject/",
+      { id, import_id },
+    ),
+  unreject: (id: string, import_id: string) =>
+    apiPath(
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/unreject/",
       { id, import_id },
     ),
   merge: (id: string, import_id: string) =>
@@ -116,10 +125,12 @@ export const evidenceCaseKey = (
 export const draftingLeft = (review?: EvidenceReview | null) =>
   (review?.progress?.queued ?? 0) + (review?.progress?.drafting ?? 0);
 
-// Read again while batches draft, or while the baseline of Run Epoch runs:
-// its run's id and the Epoch's start or ending arrive in a later read.
+// Read again while batches draft, while private reproduce runs check drafts,
+// or while the baseline of Run Epoch runs.
 export const reviewMoving = (review?: EvidenceReview | null) =>
-  draftingLeft(review) > 0 || review?.epoch?.state === "measuring";
+  draftingLeft(review) > 0 ||
+  Boolean(review?.reproducing) ||
+  review?.epoch?.state === "measuring";
 
 // The cases Run Epoch keeps and runs. Today these are the drafts; a case
 // already added by an earlier Epoch is not run again.
@@ -171,6 +182,11 @@ export function useEvidenceCase(
   });
 }
 
+// Writes that can move another import's cases: a Reject makes another import's
+// copy of a rejected case the one to draft, and a Merge points repeats at the
+// case it keeps.
+const MOVES_OTHER_IMPORTS = new Set<ImportRoute>(["reject", "merge"]);
+
 // Every write here answers with the review: keep it, and let the strip of
 // draft imports and the full import read again.
 function useReviewWrite<TBody>(
@@ -188,9 +204,26 @@ function useReviewWrite<TBody>(
           body,
         )
       ).data,
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      if (MOVES_OTHER_IMPORTS.has(route)) {
+        // Every review of the environment reads again, as after a discard.
+        // This one then keeps the answer its write returned.
+        await refreshReviews(queryClient, envId);
+      }
       queryClient.setQueryData(evidenceReviewKey(envId, importId), data);
       queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
+      queryClient.invalidateQueries({
+        queryKey: ["harness-evidence-error-feed", envId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["harness-evidence-error-feed-situations", envId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["harness-evidence-failing-cases", envId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["harness-evidence-imported-sources", envId],
+      });
     },
   });
 }
@@ -205,6 +238,9 @@ export const useRejectCases = (envId: string, importId: string) =>
     importId,
     "reject",
   );
+
+export const useUnrejectCases = (envId: string, importId: string) =>
+  useReviewWrite<{ case_ids: string[] }>(envId, importId, "unreject");
 
 export const useMergeCases = (envId: string, importId: string) =>
   useReviewWrite<{ case_ids: string[]; keep: string }>(
@@ -250,6 +286,13 @@ export interface LinkedEnvironment {
   id: string;
   name: string;
   status?: string;
+  agent?: { id: string; name: string | null } | null;
+  agentVersion?: {
+    id: string;
+    versionNumber: number;
+    ref?: string | null;
+    commitSha?: string | null;
+  } | null;
 }
 export const linkedEnvironmentsKey = (projectId?: string | null) => [
   "harness-environments-for-project",
@@ -262,15 +305,38 @@ export function useLinkedEnvironments(
   return useQuery({
     queryKey: linkedEnvironmentsKey(projectId),
     queryFn: async () => {
-      const { data } = await axios.get<{ results: LinkedEnvironment[] }>(
-        apiPath("/simulate/api/harness-environments/"),
-        { params: { project_id: projectId, limit: 50 } },
+      const { data } = await axios.get<{
+        results: Array<{
+          id: string;
+          name: string;
+          status?: string;
+          agent?: { id: string; name: string | null } | null;
+          agent_version?: {
+            id: string;
+            version_number: number;
+            ref?: string | null;
+            commit_sha?: string | null;
+          } | null;
+        }>;
+      }>(apiPath("/simulate/api/harness-environments/"), {
+        params: { project_id: projectId, limit: 50 },
+      });
+      return (data?.results ?? []).map(
+        ({ id, name, status, agent, agent_version }) => ({
+          id,
+          name,
+          status,
+          agent: agent ?? null,
+          agentVersion: agent_version
+            ? {
+                id: agent_version.id,
+                versionNumber: agent_version.version_number,
+                ref: agent_version.ref ?? null,
+                commitSha: agent_version.commit_sha ?? null,
+              }
+            : null,
+        }),
       );
-      return (data?.results ?? []).map(({ id, name, status }) => ({
-        id,
-        name,
-        status,
-      }));
     },
     enabled: Boolean(enabled && projectId),
     retry: false,
@@ -434,7 +500,7 @@ export async function fetchObservePage({
   if (kind === "call") {
     const response = parseAxiosResult(
       await readQuery(endpoints.project.getCallLogs, {
-        params: { ...base, remove_simulation_calls: false },
+        params: { ...base, remove_simulation_calls: true },
       }),
       parseVoiceCallListResponse,
     );
@@ -458,9 +524,15 @@ export async function fetchObservePage({
       {
         params: {
           ...base,
-          sort_params: JSON.stringify([
-            { column_id: "start_time", direction: "desc" },
-          ]),
+          // list_traces_of_session/ defaults to newest-first (`start_time desc`)
+          // and rejects non-usage sort_params with cursor_mode=true (HTTP 400).
+          ...(session
+            ? {
+                sort_params: JSON.stringify([
+                  { column_id: "start_time", direction: "desc" },
+                ]),
+              }
+            : {}),
           ...(exact ? { allow_sampled: false } : {}),
         },
       },

@@ -156,9 +156,14 @@ def _attributes(lookups, project, trace):
 
 
 def test_simulator_lookup_reads_the_newest_live_spans_of_the_given_projects(lookups):
+    # The lookup is pinned to one project; several projects are read one at
+    # a time, as the session transcript path reads each row's own project.
     def marked(project_ids):
-        return lookups.trace_ids_with_simulator_call_execution_id(
-            EVERY_TRACE, project_ids=project_ids
+        return set().union(
+            *(
+                lookups.trace_ids_with_simulator_call_execution_id(p, EVERY_TRACE)
+                for p in project_ids
+            )
         )
 
     assert marked([PROJECT]) == {T_STRING, T_EXTRA}
@@ -169,9 +174,7 @@ def test_simulator_lookup_reads_the_newest_live_spans_of_the_given_projects(look
 def test_simulator_lookup_result_bound_holds_for_a_trace_of_several_spans(lookups):
     # The result envelope is one row per trace id asked for; the trace has
     # three live spans.
-    found = lookups.trace_ids_with_simulator_call_execution_id(
-        [T_STRING], project_ids=[PROJECT]
-    )
+    found = lookups.trace_ids_with_simulator_call_execution_id(PROJECT, [T_STRING])
     assert found == {T_STRING}
 
 

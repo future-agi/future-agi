@@ -856,6 +856,12 @@ class QueueLabelRequestSerializer(StrictInputSerializer):
     required = serializers.BooleanField(required=False, default=False)
 
 
+class QueueRemoveMemberRequestSerializer(StrictInputSerializer):
+    # The membership row id (``annotators[].id`` on the queue payload), not
+    # the user id.
+    member_id = serializers.UUIDField()
+
+
 class QueueExportColumnMappingSerializer(StrictInputSerializer):
     field = serializers.CharField(required=False, allow_blank=True)
     id = serializers.CharField(required=False, allow_blank=True)
@@ -1302,6 +1308,16 @@ class QueueRemoveLabelResponseSerializer(serializers.Serializer):
     result = QueueRemoveLabelResultSerializer()
 
 
+class QueueRemoveMemberResultSerializer(serializers.Serializer):
+    removed = serializers.BooleanField()
+    member_id = serializers.UUIDField()
+
+
+class QueueRemoveMemberResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueRemoveMemberResultSerializer()
+
+
 class QueueAddItemsResultSerializer(serializers.Serializer):
     added = serializers.IntegerField()
     duplicates = serializers.IntegerField()
@@ -1626,6 +1642,8 @@ class ImportAnnotationEntrySerializer(StrictInputSerializer):
     label_id = serializers.UUIDField()
     value = serializers.JSONField()
     notes = serializers.CharField(required=False, allow_blank=True)
+    # Kept for existing callers. Only "imported" (or blank) is accepted; the
+    # import view rejects any other value and always stores "imported".
     score_source = serializers.CharField(required=False, allow_blank=True)
 
 

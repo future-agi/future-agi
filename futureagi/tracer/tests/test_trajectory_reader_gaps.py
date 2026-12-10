@@ -759,16 +759,17 @@ def test_eval_playground_trace_row_hydration_failure_is_not_swallowed(
 
 
 @pytest.mark.django_db
-def test_eval_playground_trace_row_metadata_answers_during_a_hydration_lag(
+def test_eval_playground_trace_row_reads_spans_whole_during_a_hydration_lag(
     trace_playground, full
 ):
-    # The hydrating read would fail (items not visible yet), but no mapped
-    # value reads span content: the metadata-only read answers.
+    # No mapped value reads span content, but the recording gate needs every
+    # span's attributes and metadata, so the spans are read whole: items not
+    # visible yet answer 503 rather than a trace context checked without them.
     response = trace_playground.post([full], error=_not_yet_visible())
-    assert response.status_code == 200, response.data
-    assert trace_playground.reads == [False]
-    context = trace_playground.run_eval.call_args.kwargs["trace_context"]
-    assert [s["id"] for s in context["spans"]] == [full.id]
+    assert response.status_code == 503, response.data
+    assert response["Retry-After"] == "5"
+    assert trace_playground.reads == [True]
+    trace_playground.run_eval.assert_not_called()
 
     response = trace_playground.post(
         [full],
@@ -776,8 +777,15 @@ def test_eval_playground_trace_row_metadata_answers_during_a_hydration_lag(
         mapping={"label": "trace"},
         mapping_paths={"label": "spans.0.name"},
     )
+    assert response.status_code == 503, response.data
+    assert trace_playground.reads == [True]
+
+    # Without the lag, the same request answers with the whole trace context.
+    response = trace_playground.post([full])
     assert response.status_code == 200, response.data
-    assert trace_playground.reads == [False]
+    assert trace_playground.reads == [True]
+    context = trace_playground.run_eval.call_args.kwargs["trace_context"]
+    assert [s["id"] for s in context["spans"]] == [full.id]
 
 
 @pytest.mark.django_db

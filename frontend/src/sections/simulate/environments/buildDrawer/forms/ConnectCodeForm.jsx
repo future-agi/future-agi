@@ -12,6 +12,7 @@ import { buildDraftKey, readBuildDraft, saveBuildDraft } from "../buildDraft";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
 import { T12 } from "../drawerStyles";
 import CodeEnvValues from "./CodeEnvValues";
+import BrowserSurfaceFields from "./BrowserSurfaceFields";
 import { Field, FormCard, MONO, ToggleRow } from "./formBits";
 import TextLink from "./shared/TextLink";
 
@@ -33,6 +34,7 @@ const draftFor = (kind, picked, form) => {
     secretFiles: connected ? [] : form.secretFiles,
     scenarioCount: Number(form.scenarioCount) || undefined,
     observabilityEnabled: form.observabilityEnabled,
+    browserSurface: form.browserSurface,
   };
   if (kind === "upload") {
     return {
@@ -65,20 +67,40 @@ const whereOf = (kind, picked) => {
   return `${source.repository}${source.ref ? ` at ${source.ref}` : ""}${folder}`;
 };
 
-const formFor = (picked) => ({
-  name: picked.name || "",
-  values: {},
-  extra: [],
-  egress: "",
-  secretFiles: [],
-  scenarioCount: DEFAULT_SCENARIOS,
-  observabilityEnabled: false,
-});
+const formFor = (picked) => {
+  const kind = String(picked?.agentType || picked?.modality || "").toLowerCase();
+  const isScreen = ["computer", "computer_use", "cua", "desktop"].includes(kind);
+  const isVisual = kind === "browser" || isScreen;
+  return {
+    name: picked.name || "",
+    values: {},
+    extra: [],
+    egress: "",
+    secretFiles: [],
+    scenarioCount: DEFAULT_SCENARIOS,
+    observabilityEnabled: false,
+    browserSurface: {
+      enabled: isVisual,
+      worksBy: isScreen ? "screen" : "page",
+      viewport: { width: 1280, height: 800 },
+      firstPage: "",
+      allowedSitesText: "",
+      localWorld: true,
+      readOnlyWrites: true,
+    },
+  };
+};
 
 const restoredForm = (saved) =>
   saved?.form ? { ...formFor(saved.picked), ...saved.form, values: {} } : null;
 
-export default function ConnectCodeForm({ kind, item, onBusyChange }) {
+export default function ConnectCodeForm({
+  kind,
+  item,
+  onBusyChange,
+  layerAt,
+  onBackStep,
+}) {
   const way = item?.id || kind;
   const formKey = buildDraftKey(way, "form");
   const [saved] = useState(() => readBuildDraft(formKey));
@@ -96,6 +118,15 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
     const { values: _values, ...kept } = form;
     saveBuildDraft(formKey, { picked, form: kept });
   }, [formKey, picked, form]);
+
+  useEffect(() => {
+    if (!picked || !onBackStep || layerAt == null) return undefined;
+    onBackStep(layerAt, () => {
+      setPicked(null);
+      setForm(null);
+    });
+    return () => onBackStep(layerAt, null);
+  }, [picked, onBackStep, layerAt]);
 
   if (!picked) {
     const Flow = kind === "upload" ? UploadConnectFlow : GitHubConnectFlow;
@@ -188,6 +219,10 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
           onSecretFiles={set("secretFiles")}
         />
       )}
+      <BrowserSurfaceFields
+        value={form.browserSurface}
+        onChange={set("browserSurface")}
+      />
       <ToggleRow
         title="Enable observability"
         body={
@@ -207,6 +242,8 @@ ConnectCodeForm.propTypes = {
   kind: PropTypes.oneOf(["github", "upload"]).isRequired,
   item: PropTypes.object,
   onBusyChange: PropTypes.func,
+  layerAt: PropTypes.number,
+  onBackStep: PropTypes.func,
 };
 
 export function GitHubCodeForm(props) {

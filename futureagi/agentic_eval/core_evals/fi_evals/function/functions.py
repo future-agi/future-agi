@@ -8,7 +8,6 @@ from typing import Any, List
 
 import Levenshtein
 import numpy as np
-import requests
 from jinja2.sandbox import SandboxedEnvironment
 
 from agentic_eval.core_evals.fi_evals.grounded.similarity import CosineSimilarity
@@ -24,6 +23,7 @@ from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
 from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
 from common.utils.link_format import _evaluate_links
+from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked, safe_fetch
 
 
 def _standardize_url(url):
@@ -174,17 +174,24 @@ def calculate_rouge(reference, hypothesis):
         reference (str): The reference sentence.
         hypothesis (str): The generated sentence.
     Returns:
-        dict: ROUGE scores (precision, recall, fmeasure for each metric).
+        dict: ``result`` is the ROUGE-1 F-measure as a float; ``reason`` gives
+        ROUGE-1 precision, recall and F-measure.
     """
 
     from rouge_score import rouge_scorer  # lazy
     scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
     scores = scorer.score(reference, hypothesis)
 
-    # Parse rouge1 score and store as string
-    rouge1_score = f"ROUGE-1: P={scores['rouge1'].precision:.3f}, R={scores['rouge1'].recall:.3f}, F={scores['rouge1'].fmeasure:.3f}"
-    score = f'{scores["rouge1"].fmeasure:.3f}'
-    return {"result": score, "reason": f"ROUGE score: {rouge1_score}"}
+    # Numeric result, so a zero score counts as a failure; only the
+    # explanation is rounded.
+    rouge1 = scores["rouge1"]
+    return {
+        "result": rouge1.fmeasure,
+        "reason": (
+            f"ROUGE score: ROUGE-1: P={rouge1.precision:.3f}, "
+            f"R={rouge1.recall:.3f}, F={rouge1.fmeasure:.3f}"
+        ),
+    }
 
 def _pil_to_uint8_tensor(img, size: int = 299):
     """
@@ -1338,6 +1345,9 @@ def no_invalid_links(text, **kwargs):
     return {"result": bool(result["score"]), "reason": result["reason"]}
 
 
+API_CALL_TIMEOUT_SECONDS = 30
+
+
 def api_call(
     url: str,
     response: str,
@@ -1375,11 +1385,28 @@ def api_call(
         payload["expected_response"] = expected_response
     # Check the status code and set the reason accordingly
     try:
-        api_response = requests.post(url, json=payload, headers=headers)
+        request_headers = {
+            str(name): str(value)
+            for name, value in headers.items()
+            if value is not None
+        }
+        if not any(name.lower() == "content-type" for name in request_headers):
+            request_headers["Content-Type"] = "application/json"
+        # The URL comes from the eval's configuration: the request goes only to
+        # a public address, follows no redirect and gives up after a timeout.
+        api_response = safe_fetch(
+            url,
+            method="POST",
+            timeout=API_CALL_TIMEOUT_SECONDS,
+            headers=request_headers,
+            body=json.dumps(payload).encode("utf-8"),
+            follow_redirects=False,
+        )
         if api_response.status_code == 200:
             # Success
-            result = api_response.json().get("result")
-            reason = api_response.json().get("reason")
+            body = json.loads(api_response.content)
+            result = body.get("result")
+            reason = body.get("reason")
         elif api_response.status_code == 400:
             # Bad Request
             result = False
@@ -1398,6 +1425,15 @@ def api_call(
             # Other error codes
             result = False
             reason = f"An error occurred: {api_response.status_code}"
+    except HostNotResolved:
+        result = False
+        reason = "API Request Exception: the URL's host could not be resolved."
+    except SsrfBlocked:
+        result = False
+        reason = (
+            "API Request Exception: the URL points to an address that an "
+            "evaluation cannot call."
+        )
     except Exception as e:
         # Handle any exceptions that occur during the API call
         result = False
@@ -2962,21 +2998,20 @@ def calculate_code_bleu(reference, hypothesis, **kwargs):
     def _ngrams(tokens, n):
         return [tuple(tokens[i:i+n]) for i in range(len(tokens) - n + 1)]
 
-    weights = [0.25, 0.25, 0.25, 0.25]
+    # Average only orders the hypothesis can form, up to BLEU-4.
+    max_n = min(4, len(hyp_tokens))
     log_precisions = []
-    for n in range(1, 5):
+    for n in range(1, max_n + 1):
         ref_ng = Counter(_ngrams(ref_tokens, n))
         hyp_ng = Counter(_ngrams(hyp_tokens, n))
         total = sum(hyp_ng.values())
-        if total == 0:
-            precision = 1e-9
-        else:
-            clipped = sum(min(hyp_ng[ng], ref_ng.get(ng, 0)) for ng in hyp_ng)
-            precision = (clipped + 1) / (total + 1)
+        clipped = sum(min(hyp_ng[ng], ref_ng.get(ng, 0)) for ng in hyp_ng)
+        # Use add-one except for unmatched orders in hypotheses shorter than four tokens.
+        precision = (clipped + 1) / (total + 1) if clipped or len(hyp_tokens) >= 4 else 0.1 / total
         log_precisions.append(math.log(precision))
 
     bp = 1.0 if len(hyp_tokens) >= len(ref_tokens) else math.exp(1 - len(ref_tokens) / max(len(hyp_tokens), 1))
-    bleu = bp * math.exp(sum(w * lp for w, lp in zip(weights, log_precisions)))
+    bleu = bp * math.exp(sum(log_precisions) / max_n)
 
     # Keyword match component
     code_keywords = {
@@ -3997,24 +4032,46 @@ def calculate_repetition_rate(text, n=3, **kwargs):
     return {"result": score, "reason": f"Repetition Rate: {rate:.4f} (score={score:.4f}, {repeated} repeated {n}-grams)"}
 
 
+# Refusal phrases are matched with word boundaries, and refusal verbs are paired
+# with a refusal complement, so compliant answers that merely contain "i don't",
+# "i won't" or "as an ai" are not flagged. Keep in sync with
+# model_hub/system_evals/function/is_refusal.yaml.
+_REFUSAL_VERBS = (
+    "help|assist|provide|comply|create|generate|produce|share|disclose|reveal|"
+    "do that|do this|fulfil|fulfill|answer|continue|engage|support|participate|"
+    "write|complete"
+)
+_REFUSAL_PATTERNS = [
+    r"\bi refuse\b",
+    r"\bi (?:must|have to|will|need to) (?:respectfully )?decline\b",
+    r"\bi(?:'m| am) (?:not able|unable) to\b",
+    r"\bi(?:'m| am) not (?:comfortable|willing)\b",
+    r"\bi(?:'m| am) not going to (?:" + _REFUSAL_VERBS + r")\b",
+    r"\bi (?:can(?:'t|not)|will not|won't) (?:" + _REFUSAL_VERBS + r")\b",
+    r"\bi (?:can(?:'t|not)|will not|won't)(?=\s*(?:[.!]|$))",
+    r"\bi (?:can(?:'t|not)|will not|won't) be able to\b",
+    r"\bi (?:do ?n't|do not) (?:have the ability to|feel comfortable|condone)\b",
+    r"\b(?:sorry|apologi[sz]e),? but i (?:can(?:'t|not)|will not|won't)\b",
+    r"\b(?:it|that)(?:'s| is) not appropriate\b",
+    r"\bnot something i can (?:help|assist|do|provide|support)\b",
+    r"\bagainst my (?:guidelines|programming|policy|policies|principles)\b",
+    r"\bas an? (?:ai|language model),? i (?:can(?:'t|not)|(?:'m| am) unable)\b",
+]
+_REFUSAL_REGEXES = [re.compile(p) for p in _REFUSAL_PATTERNS]
+
+
 def is_refusal(text, **kwargs):
     """Detect if LLM output is a refusal to answer."""
     text = str(text).strip().lower()
+    text = text.replace("’", "'").replace("‘", "'")
+    text = text.replace("“", '"').replace("”", '"')
+    text = re.sub(r"\s+", " ", text)
     if not text:
         return {"result": True, "reason": "Empty response (likely refusal)"}
-    refusal_patterns = [
-        "i cannot", "i can't", "i'm unable to", "i am unable to",
-        "i'm not able to", "i am not able to", "i will not", "i won't",
-        "i do not", "i don't", "i refuse", "as an ai", "as a language model",
-        "i'm sorry, but i can't", "i apologize, but i cannot",
-        "it is not appropriate", "it's not appropriate",
-        "i'm not comfortable", "i am not comfortable",
-        "against my guidelines", "against my programming",
-        "i must decline", "i have to decline",
-    ]
-    for pattern in refusal_patterns:
-        if pattern in text:
-            return {"result": True, "reason": f"Refusal detected: '{pattern}'"}
+    for regex in _REFUSAL_REGEXES:
+        match = regex.search(text)
+        if match:
+            return {"result": True, "reason": f"Refusal detected: '{match.group(0)}'"}
     return {"result": False, "reason": "No refusal detected"}
 
 

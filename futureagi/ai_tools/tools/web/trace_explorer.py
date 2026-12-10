@@ -1045,6 +1045,12 @@ def _fetch_full_span(span_id: str) -> dict | None:
     without the workspace middleware), the call refuses rather than running
     an unscoped query against an LLM-supplied span_id.
 
+    The span is served as its whole trace is: the trace is decided by every
+    physical row of it, with one evidence read of its key, where the span
+    names a call or a simulation mark or the organization has any
+    simulation call; a withheld trace serves the span with no URL at all. A
+    read or lookup that fails serves no span.
+
     A side whose full content could not be read keeps ``content_unavailable``
     in the result (callers refuse it); a read that cannot be answered now
     raises instead of reading as "not found".
@@ -1056,8 +1062,13 @@ def _fetch_full_span(span_id: str) -> dict | None:
     )
 
     try:
+        from model_hub.utils.eval_playground_span_context import (
+            TRACE_SPAN_EVIDENCE_WALL_MS,
+        )
         from tfc.middleware.workspace_context import get_current_organization
         from tracer.models.project import Project
+        from tracer.services import simulation_recordings as recordings
+        from tracer.services.clickhouse.read_budget import ReadDeadline
         from tracer.services.clickhouse.v2 import get_reader
 
         org = get_current_organization()
@@ -1092,6 +1103,30 @@ def _fetch_full_span(span_id: str) -> dict | None:
         # to_django_dict() already does that mapping; we read out the
         # subset this function exposes.
         full = CHSpanReader.to_django_dict(span)
+        # The recording gate of the span's trace, before any field is read
+        # out: the span's own links, and every physical row of its trace.
+        key = recordings.trace_evidence_key(span.project_id, span.trace_id)
+        attributes = full["span_attributes"]
+        metadata = full["metadata"]
+        memo: dict = {}
+        evidence: recordings.TraceEvidence | None = None
+        if recordings.spans_may_link_a_call(org, [(attributes, metadata)], memo):
+            evidence = recordings.read_trace_evidence(
+                [key],
+                execute=recordings.evidence_execute,
+                deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+                memo=memo,
+            )
+        gate = recordings.TracePageRecordingGate(
+            org,
+            [attributes],
+            [key],
+            span_metadata=[metadata],
+            span_resources=[span.resource_attrs],
+            evidence=evidence,
+            memo=memo,
+        )
+        full = gate.payload(full, attributes, key)
         result = {
             "id": full["id"],
             "trace_id": full["trace"],
@@ -1123,8 +1158,8 @@ def _fetch_full_span(span_id: str) -> dict | None:
     except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
         # Content that cannot be read now is not "span not found".
         raise
-    except Exception as e:
-        logger.warning(f"_fetch_full_span failed for {span_id}: {e}")
+    except Exception as exc:  # noqa: BLE001 - no span is served on any failure
+        logger.warning("explorer_full_span_unavailable", error_type=type(exc).__name__)
         return None
 
 

@@ -459,6 +459,23 @@ def get_transcripts(
     }
 
 
+def _simulator_trace_ids(traces: list[dict]) -> set[str]:
+    """Ids of the trace rows whose spans carry a simulator call execution id.
+
+    Looked up per project, from each row's own ``project_id``: the same trace
+    id can exist in another project, whose spans must not decide this row. A
+    row without a project is not looked up.
+    """
+    by_project: dict[str, list[str]] = {}
+    for t in traces:
+        if t.get("project_id") is not None:
+            by_project.setdefault(str(t["project_id"]), []).append(str(t["id"]))
+    found: set[str] = set()
+    for project_id, trace_ids in sorted(by_project.items()):
+        found |= trace_ids_with_simulator_call_execution_id(project_id, trace_ids)
+    return found
+
+
 def _get_transcripts_from_trace_query(trace_query: QuerySet) -> dict[str, list[dict]]:
     """
     Get transcripts from a trace queryset.
@@ -477,12 +494,7 @@ def _get_transcripts_from_trace_query(trace_query: QuerySet) -> dict[str, list[d
 
     # Pinned to the traces' own projects: the same trace id can exist in
     # another project. Rows without a project read nothing.
-    simulator_trace_ids = trace_ids_with_simulator_call_execution_id(
-        [str(t["id"]) for t in traces],
-        project_ids=sorted(
-            {str(t["project_id"]) for t in traces if t.get("project_id") is not None}
-        ),
-    )
+    simulator_trace_ids = _simulator_trace_ids(traces)
 
     return {
         str(t["id"]): [
@@ -622,9 +634,7 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
     # ``span_attributes`` (PG JSONB). Now sourced from ClickHouse — see
     # migration 0074 / span_attribute_lookups. Pinned to the same projects
     # as the root-span read; rows without a project read nothing.
-    simulator_trace_ids = trace_ids_with_simulator_call_execution_id(
-        trace_ids, project_ids=project_ids
-    )
+    simulator_trace_ids = _simulator_trace_ids(traces)
 
     sessions_map: dict[str, list[dict]] = {}
 
