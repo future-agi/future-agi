@@ -206,7 +206,13 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reason)}
             )
-        if self._is_org_config_row() or scope != AgentccGuardrailPolicy.SCOPE_KEY:
+        if self._is_org_config_row():
+            return
+        if scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
+            # The global sync pushes these checks as stored, and the checks
+            # below run for key policies only.
+            self._validate_stored_remediation(instance.checks)
+        if scope != AgentccGuardrailPolicy.SCOPE_KEY:
             return
         try:
             self.validate_checks(instance.checks, stored=True)
@@ -221,6 +227,25 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reasons)}
             ) from e
+
+    def _validate_stored_remediation(self, checks):
+        # A remediation the gateway does not read leaves detected content as
+        # is. A check turned off does not run, so it is not checked.
+        if not isinstance(checks, list):
+            return
+        for i, check in enumerate(checks):
+            if not isinstance(check, dict) or not check.get("enabled", True):
+                continue
+            config = check.get("config")
+            if isinstance(config, list):
+                try:
+                    config = dict(config)  # The push reads key/value pairs as a map.
+                except (TypeError, ValueError):
+                    continue
+            name = check.get("name")
+            if isinstance(name, str) and (reason := remediation_error(name, config)):
+                message = self._stored_checks_message(f"Check at index {i}: {reason}")
+                raise serializers.ValidationError({"checks": message})
 
     def _validate_one_entry_per_global_check(self, attrs):
         # The global sync merges checks by their raw name, so a later entry of

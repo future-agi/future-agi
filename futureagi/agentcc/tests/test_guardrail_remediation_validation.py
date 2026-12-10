@@ -1,18 +1,21 @@
 """config.remediation must be a mode the gateway supports (mask, redact, hash)."""
 
+import uuid
 from unittest.mock import patch
 
 import pytest
+from rest_framework.exceptions import ValidationError
 
 from agentcc.guardrail_config_validation import (
     REMEDIATION_MODES,
     guardrails_remediation_error,
     remediation_error,
 )
-from agentcc.models import AgentccOrgConfig
+from agentcc.models import AgentccAPIKey, AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
 from agentcc.serializers.org_config import AgentccOrgConfigWriteSerializer
+from agentcc.services.guardrail_sync import sync_guardrail_policies
 
 BAD_VALUES = ["masc", "", "block", None, 1, ["mask"]]
 
@@ -427,3 +430,120 @@ def test_policy_update_allows_missing_remediation():
         policy, data={"checks": check}, partial=True
     )
     assert serializer.is_valid(), serializer.errors
+
+
+POLICIES = "/agentcc/guardrail-policies/"
+POLICY_PUSH = "agentcc.views.guardrail_policy.push_org_config"
+POLICY_SYNC = "agentcc.views.guardrail_policy.sync_guardrail_policies"
+
+
+def _saved_policy(organization, remediation, **fields):
+    # Written directly, as a row saved before remediation was checked.
+    return AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=organization,
+        name="saved-before-remediation-check",
+        checks=_policy_data(remediation)["checks"],
+        **fields,
+    )
+
+
+# A save that leaves checks alone pushes a global policy's stored checks
+# through the global sync. The refusals below depend on the
+# _validate_stored_remediation call in _validate_stored_checks_before_running.
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("value", ["masc", "block", ""])
+@patch(POLICY_PUSH, return_value=True)
+@patch(POLICY_SYNC, wraps=sync_guardrail_policies)
+def test_activating_global_policy_refuses_stored_mistyped_remediation(
+    sync, push, auth_client, organization, value
+):
+    policy = _saved_policy(organization, value, scope="global", is_active=False)
+    before = _seed(organization, {"checks": {}})
+    response = auth_client.patch(
+        f"{POLICIES}{policy.id}/", {"is_active": True}, format="json"
+    )
+    _assert_refused(response, before, organization)
+    sync.assert_not_called()
+    push.assert_not_called()
+    policy.refresh_from_db()
+    assert policy.is_active is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("origin", ["project", "key"])
+@patch(POLICY_PUSH, return_value=True)
+@patch(POLICY_SYNC, wraps=sync_guardrail_policies)
+def test_moving_policy_to_global_refuses_stored_mistyped_remediation(
+    sync, push, auth_client, organization, origin
+):
+    if origin == "key":
+        key = AgentccAPIKey.no_workspace_objects.create(
+            organization=organization,
+            gateway_key_id=f"gateway-{uuid.uuid4()}",
+            name="Synthetic",
+        )
+        fields = {"scope": "key", "applied_keys": [str(key.id)]}
+        body = {"scope": "global", "applied_keys": []}
+    else:
+        fields = {"scope": "project"}
+        body = {"scope": "global"}
+    policy = _saved_policy(organization, "masc", **fields)
+    before = _seed(organization, {"checks": {}})
+    response = auth_client.patch(f"{POLICIES}{policy.id}/", body, format="json")
+    _assert_refused(response, before, organization)
+    sync.assert_not_called()
+    push.assert_not_called()
+    policy.refresh_from_db()
+    assert policy.scope == origin
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("mode", REMEDIATION_MODES)
+@patch(POLICY_PUSH, return_value=True)
+@patch(POLICY_SYNC, wraps=sync_guardrail_policies)
+def test_activating_global_policy_allows_stored_supported_remediation(
+    sync, push, auth_client, organization, mode
+):
+    policy = _saved_policy(organization, mode, scope="global", is_active=False)
+    _seed(organization, {"checks": {}})
+    response = auth_client.patch(
+        f"{POLICIES}{policy.id}/", {"is_active": True}, format="json"
+    )
+    assert response.status_code == 200, response.json()
+    policy.refresh_from_db()
+    assert policy.is_active is True
+    sync.assert_called_once()
+    push.assert_called_once()
+
+
+# A save that leaves the policy inactive, or turns it off, is not refused.
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "is_active,body",
+    [(False, {"description": "still inactive"}), (True, {"is_active": False})],
+)
+@patch(POLICY_PUSH, return_value=True)
+def test_inactive_global_policy_save_allows_stored_mistyped_remediation(
+    push, auth_client, organization, is_active, body
+):
+    policy = _saved_policy(organization, "masc", scope="global", is_active=is_active)
+    _seed(organization, {"checks": {}})
+    response = auth_client.patch(f"{POLICIES}{policy.id}/", body, format="json")
+    assert response.status_code == 200, response.json()
+    policy.refresh_from_db()
+    assert policy.is_active is False
+
+
+def test_stored_remediation_skips_checks_turned_off_and_reads_pairs():
+    serializer = AgentccGuardrailPolicySerializer()
+    off = _policy_data("masc")["checks"]
+    off[0]["enabled"] = False
+    serializer._validate_stored_remediation(off)
+    # The sync pushes key/value pairs as a map, so they are read as one.
+    pairs = [{"name": "pii-detector", "config": [["remediation", "masc"]]}]
+    with pytest.raises(ValidationError, match="pii-detector"):
+        serializer._validate_stored_remediation(pairs)
