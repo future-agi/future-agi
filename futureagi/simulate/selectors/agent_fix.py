@@ -2558,13 +2558,8 @@ def launch_blocker(
             details={"cluster_id": issue.cluster_id},
         )
     if usage:
-        decision = check_harness_action(str(source_run.organization_id), "agent_fix")
-        if not decision["allowed"]:
-            return HostedHarnessError(
-                "usage_limit",
-                decision.get("reason") or "AI credits are used up",
-                status_code=402,
-            )
+        if blocked := usage_blocker(source_run):
+            return blocked
         if blocked := org_epoch_admission_blocker(
             source_run.organization_id,
             consume_rate=False,
@@ -2583,17 +2578,40 @@ def launch_blocker(
     return None
 
 
+def usage_blocker(source_run: HostedHarnessJob) -> HostedHarnessError | None:
+    """The refusal when the organization cannot spend on an Epoch; None when allowed."""
+    decision = check_harness_action(str(source_run.organization_id), "agent_fix")
+    if not decision["allowed"]:
+        return HostedHarnessError(
+            "usage_limit",
+            decision.get("reason") or "AI credits are used up",
+            status_code=402,
+        )
+    return None
+
+
 def active_fix_blocker(environment: HostedHarnessJob) -> HostedHarnessError | None:
     """The refusal while an Epoch is already running in the environment: one at a time."""
-    if not AgentFixRun.no_workspace_objects.filter(
-        environment=environment, state__in=AgentFixRun.ACTIVE_STATES
-    ).exists():
+    active = (
+        AgentFixRun.no_workspace_objects.filter(
+            environment=environment, state__in=AgentFixRun.ACTIVE_STATES
+        )
+        .order_by("-created_at", "-id")
+        .values_list("id", "environment_id")
+        .first()
+    )
+    if active is None:
         return None
+    fix_run_id, environment_id = active
     return HostedHarnessError(
         "fix_run_active",
         "An epoch is already running in this environment. Open it, or wait for it to"
         " finish.",
         status_code=409,
+        details={
+            "fix_run_id": str(fix_run_id),
+            "environment_id": str(environment_id),
+        },
     )
 
 
