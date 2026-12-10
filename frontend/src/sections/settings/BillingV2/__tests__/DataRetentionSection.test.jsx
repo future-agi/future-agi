@@ -451,6 +451,74 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     expect(within(dialog).getByTestId("retention-window-180")).toBeDisabled();
     expect(within(dialog).getByTestId("retention-window-365")).toBeDisabled();
   });
+
+  it("supports Team 60d retention window and Enterprise custom days input", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          plan: "enterprise",
+          included_days: 365,
+          options: [90, 180, 365, 730],
+          allow_custom_days: true,
+          data_types: [
+            {
+              data_type: "traces",
+              days: 365,
+              included_days: 365,
+              options: [90, 180, 365, 730],
+              allow_custom_days: true,
+              extension_usd_per_gb_month: 0.1,
+            },
+          ],
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url.includes("/retention/preview/")) {
+        return Promise.resolve({
+          data: {
+            result: {
+              retention: {
+                data_type: "traces",
+                current_days: 365,
+                days: 540,
+                included_days: 365,
+                extra_gb_month: 175,
+                monthly_usd: 17.5,
+                rate_usd_per_gb_month: 0.1,
+                counts_toward_minimum: true,
+              },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: { ok: true } } });
+    });
+
+    renderWithQuery(<DataRetentionSection plan="enterprise" />);
+    fireEvent.click(await screen.findByTestId("retention-change-traces"));
+
+    const customInput = await screen.findByTestId("retention-custom-days-input");
+    fireEvent.change(customInput, { target: { value: "540" } });
+
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/preview/", {
+        data_type: "traces",
+        days: 540,
+      });
+    });
+
+    const preview = await screen.findByTestId("retention-cost-preview");
+    expect(preview).toHaveTextContent("≈ $17.50/mo");
+
+    fireEvent.click(screen.getByTestId("retention-save-btn"));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
+        data_type: "traces",
+        days: 540,
+      });
+    });
+  });
 });
 
 describe("BillingPage Eligible-Usage-vs-Minimum drawdown bar", () => {

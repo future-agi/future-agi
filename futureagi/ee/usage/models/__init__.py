@@ -40,6 +40,14 @@ from ee.usage.models.custom_billing import (
     ScopedCreditLedgerEntry,
     validate_eligible_categories,
 )
+from ee.usage.models.retention_policy import (
+    CANONICAL_RETENTION_DATA_TYPES,
+    GatewayLogStorageModeChoices,
+    OrganizationRetentionPolicy,
+    RetentionDataTypeChoices,
+    normalize_gateway_log_storage_mode,
+    normalize_retention_data_type,
+)
 
 # Deployment telemetry receiver models moved to ee.cloud.telemetry.models.
 # Import conditionally for backward compat on cloud deployments.

@@ -15,6 +15,7 @@ from .models.custom_billing import (
     ScopedCreditLedgerEntry,
     validate_eligible_categories,
 )
+from .models.retention_policy import OrganizationRetentionPolicy
 from .models.usage import (
     APICallLog,
     APICallType,
@@ -1154,3 +1155,21 @@ def _patched_get_urls(self):
 
 
 admin.AdminSite.get_urls = _patched_get_urls
+
+
+@admin.register(OrganizationRetentionPolicy)
+class OrganizationRetentionPolicyAdmin(admin.ModelAdmin):
+    list_display = (
+        "organization",
+        "data_type",
+        "retention_days",
+        "gateway_log_storage_mode",
+        "pending_days",
+        "pending_effective_at",
+        "custom_enterprise_override",
+        "set_by",
+        "updated_at",
+    )
+    list_filter = ("data_type", "gateway_log_storage_mode", "custom_enterprise_override")
+    search_fields = ("organization__name",)
+    readonly_fields = ("created_at", "updated_at")

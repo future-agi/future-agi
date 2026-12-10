@@ -270,8 +270,23 @@ class Entitlements:
         """Get retention period in days for a data type.
 
         data_type: 'traces', 'gateway_logs', 'eval_results', 'sim_recordings'
-        Returns -1 for unlimited retention.
+        (or 'simulation_recordings').
+        Checks per-org ``OrganizationRetentionPolicy`` first, then falls back to
+        ``PlanEntitlement`` / plan config. Returns -1 for unlimited retention.
         """
+        try:
+            from ee.usage.services.retention_policy import get_effective_retention_days
+
+            policy_days = get_effective_retention_days(str(org_id), data_type)
+            if policy_days is not None:
+                return policy_days
+        except Exception:
+            logger.warning(
+                "retention_policy_lookup_failed",
+                org_id=str(org_id),
+                data_type=data_type,
+            )
+
         feature_key = f"retention_{data_type}_days"
         days = (
             Entitlements.get_limit(org_id, feature_key)

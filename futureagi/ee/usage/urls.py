@@ -19,12 +19,37 @@ from ee.usage.views.ledger_read import (
     WorkspaceEntriesView,
     WorkspaceUsageView,
 )
+from ee.usage.views.retention_policy import (
+    RetentionPolicyPreviewView,
+    RetentionPolicyUpdateView,
+    RetentionPolicyView,
+)
 
 urlpatterns: list[path] = [
     path(
         "custom-billing/",
         CustomBillingSummaryView.as_view(),
         name="custom-billing-summary",
+    ),
+    path(
+        "retention-policy/",
+        RetentionPolicyView.as_view(),
+        name="retention-policy",
+    ),
+    path(
+        "v2/retention/",
+        RetentionPolicyView.as_view(),
+        name="v2-retention",
+    ),
+    path(
+        "v2/retention/preview/",
+        RetentionPolicyPreviewView.as_view(),
+        name="v2-retention-preview",
+    ),
+    path(
+        "v2/retention/update/",
+        RetentionPolicyUpdateView.as_view(),
+        name="v2-retention-update",
     ),
     path("ledger/v1/events/", UsageEventIngestView.as_view(), name="ledger-v1-events"),
     path("ledger/v1/balance/", BalanceView.as_view(), name="ledger-v1-balance"),

@@ -52,9 +52,9 @@ const PLAN_INCLUDED_DAYS = Object.freeze({
 
 const PLAN_ALLOWED_WINDOWS = Object.freeze({
   developer: [14],
-  team: [30, 90],
+  team: [30, 60, 90],
   business: [90, 180, 365],
-  enterprise: [90, 180, 365],
+  enterprise: [90, 180, 365, 730],
 });
 
 const PLAN_LABELS = Object.freeze({

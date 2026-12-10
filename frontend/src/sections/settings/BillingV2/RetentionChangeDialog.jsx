@@ -88,6 +88,7 @@ const PLAN_WINDOW_OPTIONS = Object.freeze({
   ]),
   team: Object.freeze([
     Object.freeze({ days: 30, label: "30d", enabled: true }),
+    Object.freeze({ days: 60, label: "60d", enabled: true }),
     Object.freeze({ days: 90, label: "90d", enabled: true }),
     Object.freeze({ days: 180, label: "180d", enabled: false, hint: "Business" }),
     Object.freeze({ days: 365, label: "365d", enabled: false, hint: "Business" }),
@@ -101,6 +102,7 @@ const PLAN_WINDOW_OPTIONS = Object.freeze({
     Object.freeze({ days: 90, label: "90d", enabled: true }),
     Object.freeze({ days: 180, label: "180d", enabled: true }),
     Object.freeze({ days: 365, label: "365d", enabled: true }),
+    Object.freeze({ days: 730, label: "730d", enabled: true }),
   ]),
 });
 
@@ -495,16 +497,30 @@ export default function RetentionChangeDialog({
                     </ToggleButton>
                   ))}
                 </ToggleButtonGroup>
-                {plan === "enterprise" && (
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    display="block"
-                    mt={0.75}
-                  >
-                    Enterprise contracts support 1 year+ retention. Contact
-                    support for custom windows.
-                  </Typography>
+                {(plan === "enterprise" || row?.allow_custom_days) && (
+                  <Stack spacing={1} mt={1.5}>
+                    <TextField
+                      size="small"
+                      type="number"
+                      label="Custom Enterprise retention (days)"
+                      value={selectedDays}
+                      onChange={(e) => {
+                        const parsed = Number.parseInt(e.target.value, 10);
+                        if (Number.isFinite(parsed) && parsed >= 90 && parsed <= 3650) {
+                          setSelectedDays(parsed);
+                          setConfirmText("");
+                        }
+                      }}
+                      disabled={busy}
+                      helperText="Enterprise contracts support custom windows from 90 to 3,650 days."
+                      inputProps={{
+                        min: 90,
+                        max: 3650,
+                        "data-testid": "retention-custom-days-input",
+                      }}
+                      fullWidth
+                    />
+                  </Stack>
                 )}
               </>
             )}
@@ -664,6 +680,7 @@ RetentionChangeDialog.propTypes = {
     estimated_gb_30d: PropTypes.number,
     pending_change: PropTypes.object,
     pending_delete_at: PropTypes.string,
+    allow_custom_days: PropTypes.bool,
   }),
   plan: PropTypes.string,
   onClose: PropTypes.func.isRequired,

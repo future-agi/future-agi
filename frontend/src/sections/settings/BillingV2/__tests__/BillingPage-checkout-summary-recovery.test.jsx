@@ -93,6 +93,12 @@ vi.mock("src/utils/axios", async (original) => {
         if (url === actual.endpoints.settings.v2.invoices) {
           return { data: { result: { invoices: [] } } };
         }
+        if (url === "/usage/v2/retention/") {
+          return { data: { result: { plan: "developer", included_days: 14 } } };
+        }
+        if (url === "/usage/custom-billing/") {
+          return { data: { result: {} } };
+        }
         throw new Error(`Unexpected billing read: ${url}`);
       }),
     },
