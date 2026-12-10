@@ -35,6 +35,8 @@ services:
       # Local-only defaults, as in docker-compose.distributed.yml. On a fresh install
       # ./bin/install generates real values for the secrets into .env.
       SECRET_KEY: ${SECRET_KEY:-local-dev-only-not-for-production-replace-me}
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+      FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
       # 'local' keeps settings.py's local fallbacks (e.g. a throwaway
       # INTEGRATION_ENCRYPTION_KEY); DEBUG stays off for users.
       ENV_TYPE: ${ENV_TYPE:-local}

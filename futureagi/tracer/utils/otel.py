@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
@@ -35,6 +36,7 @@ from tracer.services.simulation_project import (
     ReservedProjectNameError,
     agent_id_in_simulation_project_name,
 )
+from tracer.utils.attribute_text import text_attribute
 from tracer.utils.content_attributes import content_attribute
 from tracer.utils.helper import (
     get_default_project_version_config,
@@ -834,7 +836,70 @@ class ResourceLimitError(Exception):
     pass
 
 
+class NumberFieldError(ValueError):
+    """A field that must hold a number holds something else.
+
+    The message names the field and never the value, so it can be logged and
+    sent back as it is.
+    """
+
+    def __init__(self, field: str):
+        super().__init__(f"{field} must be a number")
+        self.field = field
+
+
+def _as_number(field: str, value: Any, convert: type) -> Any:
+    """*value* converted by *convert* (``int`` or ``float``). Raises
+    ``NumberFieldError`` naming *field*, without the error that quotes the value."""
+    try:
+        return convert(value)
+    except (TypeError, ValueError, OverflowError):
+        raise NumberFieldError(field) from None
+
+
+def _as_count(field: str, value: Any) -> int | None:
+    """A token count as an ``int``, or None when it is absent. Raises
+    ``NumberFieldError`` naming *field* when it is not a number, before it can
+    reach the row, whose error would quote it."""
+    return None if value is None else _as_number(field, value, int)
+
+
+# A span's events must be a list, or absent; the message names the field only.
+EVENTS_NOT_A_LIST = "events must be a list"
+
+
+def _check_events(otel_span: dict) -> None:
+    """Raise ``ValueError`` with fixed text unless the span's events are a list
+    or absent. Conversion reads and stores them only as a list."""
+    events = otel_span.get("events")
+    if events is not None and not isinstance(events, list):
+        raise ValueError(EVENTS_NOT_A_LIST)
+
+
 DECODER = AttributeDecoder()
+
+# The attribute ``store_details`` stores a span's links under, and the keys of
+# each link that name the linked trace and span.
+_LINKS_ATTRIBUTE = "fi.otel.links"
+_LINK_ID_KEYS = ("trace_id", "span_id")
+
+
+def _parse_attributes(attributes: dict[str, Any]) -> Any:
+    """*attributes* with JSON text parsed (``parse_nested_json``), except the ids
+    of the links ``store_details`` stored, which are kept as sent: a link names
+    its trace and span by their ids as text, and an id of decimal digits only
+    would parse as a number."""
+    parsed = AttributeDecoder.parse_nested_json(attributes)
+    links = attributes.get(_LINKS_ATTRIBUTE)
+    parsed_links = parsed.get(_LINKS_ATTRIBUTE) if isinstance(parsed, dict) else None
+    if not isinstance(links, list) or not isinstance(parsed_links, list):
+        return parsed
+    for link, parsed_link in zip(links, parsed_links, strict=True):
+        if isinstance(link, dict) and isinstance(parsed_link, dict):
+            for key in _LINK_ID_KEYS:
+                if key in link:
+                    parsed_link[key] = link[key]
+    return parsed
 
 
 def convert_otel_span_to_observation_span(
@@ -844,6 +909,7 @@ def convert_otel_span_to_observation_span(
     workspace_id=None,
     *,
     attachment_binding=None,
+    pricing_model: str | None = None,
 ):
     """
     Convert an OTel span dictionary to an ObservationSpan object with mapped fields.
@@ -853,6 +919,8 @@ def convert_otel_span_to_observation_span(
     column values and raw attributes for future-proofing.
     """
     try:
+        # Before anything reads the events, for every project.
+        _check_events(otel_span)
         normalize_span(otel_span)
         if requires_immutable_admission(otel_span["attributes"]):
             raise ValueError(CONTRACT["admission_error"])
@@ -866,10 +934,12 @@ def convert_otel_span_to_observation_span(
 
         # Use AttributeRegistry for span kind (supports multiple conventions)
         # Try gen_ai.span.kind / openinference.span.kind first
-        raw_span_kind = get_attribute(attributes, "span_kind", "")
+        raw_span_kind = text_attribute(get_attribute(attributes, "span_kind", ""))
         if not raw_span_kind:
             # Fallback: derive span kind from operation name
-            raw_span_kind = get_attribute(attributes, "operation_name", "")
+            raw_span_kind = text_attribute(
+                get_attribute(attributes, "operation_name", "")
+            )
         span_kind = AttributeRegistry.normalize_span_kind(raw_span_kind).upper()
 
         # Extract operation_name (what the span DOES, separate from span kind)
@@ -946,17 +1016,24 @@ def convert_otel_span_to_observation_span(
             }
 
         # Use AttributeRegistry for token counts (supports multiple conventions)
-        prompt_tokens = get_attribute(attributes, "input_tokens")
-        completion_tokens = get_attribute(attributes, "output_tokens")
-        total_tokens = get_attribute(attributes, "total_tokens")
+        prompt_tokens = _as_count(
+            "prompt_tokens", get_attribute(attributes, "input_tokens")
+        )
+        completion_tokens = _as_count(
+            "completion_tokens", get_attribute(attributes, "output_tokens")
+        )
+        total_tokens = _as_count(
+            "total_tokens", get_attribute(attributes, "total_tokens")
+        )
 
         # Use AttributeRegistry for model name (supports multiple conventions)
         model = get_attribute(attributes, "model_name")
+        cost_model = model if pricing_model is None else pricing_model
         cost = calculate_cost(
             attributes=attributes,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            model=model,
+            model=cost_model,
             organization_id=organization_id,
             project_type=project.trace_type,
             workspace=getattr(project, "workspace", None),
@@ -981,7 +1058,7 @@ def convert_otel_span_to_observation_span(
             cost = calculate_cost_from_tokens(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
-                model=model,
+                model=cost_model,
                 organization_id=organization_id,
                 project_type=project.trace_type,
                 workspace=getattr(project, "workspace", None),
@@ -1022,7 +1099,9 @@ def convert_otel_span_to_observation_span(
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
-            "response_time": float(latency) if latency else None,
+            "response_time": (
+                _as_number("latency", latency, float) if latency else None
+            ),
             "tags": decoder.parse_json_string(
                 attributes.get(SpanAttributes.TAG_TAGS, [])
             ),
@@ -1064,9 +1143,14 @@ def convert_otel_span_to_observation_span(
             ),
         }
 
-    except ResourceLimitError:
+    except (ResourceLimitError, NumberFieldError):
+        # A NumberFieldError names only its field; wrapped, it would be answered
+        # with the generic text below.
         raise
     except Exception as e:
+        if pricing_model is not None:
+            # A pricing backend's error can quote the original model name.
+            raise ValueError("The span could not be converted.") from None
         raise ValueError(
             f"Error converting OTel span to Observation span: {str(e)}"
         ) from e
@@ -1110,13 +1194,14 @@ def upload_content_to_s3(content: Any, content_type: str, org_id=None) -> str:
 
 
 def _parse_span_attributes(attributes):
-    """Keep normalized attachment references in ClickHouse's string map."""
+    """``_parse_attributes`` (link ids kept as sent), also keeping normalized
+    attachment references as sent, so they stay in ClickHouse's string map."""
     from tracer.services.attachments.references import REFS
 
-    return {
-        key: value if key == REFS else DECODER.parse_nested_json(value)
-        for key, value in attributes.items()
-    }
+    parsed = _parse_attributes(attributes)
+    if isinstance(parsed, dict) and REFS in attributes:
+        parsed[REFS] = attributes[REFS]
+    return parsed
 
 
 def process_attributes(attributes: dict[str, Any], org_id=None) -> dict[str, Any]:
@@ -1585,7 +1670,13 @@ def _bulk_get_or_create_project_versions(version_keys, projects, organization_id
 
 
 def _convert_single_span(
-    otel_span, projects, project_versions, organization_id, *, attachment_binding=None
+    otel_span,
+    projects,
+    project_versions,
+    organization_id,
+    *,
+    attachment_binding=None,
+    pricing_model=None,
 ):
     """
     Converts a single OTel span dictionary into the target ObservationSpan format.
@@ -1593,6 +1684,8 @@ def _convert_single_span(
     Supports multiple semantic conventions through attribute aliasing and
     implements dual storage for future-proofing.
     """
+    # Before anything reads the events, for every project.
+    _check_events(otel_span)
     normalize_span(otel_span)
     if requires_immutable_admission(otel_span["attributes"]):
         raise ValueError(CONTRACT["admission_error"])
@@ -1606,10 +1699,10 @@ def _convert_single_span(
 
     # Use AttributeRegistry for span kind (supports multiple conventions)
     # Try gen_ai.span.kind / openinference.span.kind first
-    raw_span_kind = get_attribute(attributes, "span_kind", "")
+    raw_span_kind = text_attribute(get_attribute(attributes, "span_kind", ""))
     if not raw_span_kind:
         # Fallback: derive span kind from operation name
-        raw_span_kind = get_attribute(attributes, "operation_name", "")
+        raw_span_kind = text_attribute(get_attribute(attributes, "operation_name", ""))
     span_kind = AttributeRegistry.normalize_span_kind(raw_span_kind).upper()
 
     # Extract operation_name (what the span DOES, separate from span kind)
@@ -1673,17 +1766,23 @@ def _convert_single_span(
     latency = otel_span.get("latency")
 
     # Use AttributeRegistry for token counts (supports multiple conventions)
-    prompt_tokens = get_attribute(attributes, "input_tokens")
-    completion_tokens = get_attribute(attributes, "output_tokens")
-    total_tokens = get_attribute(attributes, "total_tokens")
+    prompt_tokens = _as_count(
+        "prompt_tokens", get_attribute(attributes, "input_tokens")
+    )
+    completion_tokens = _as_count(
+        "completion_tokens", get_attribute(attributes, "output_tokens")
+    )
+    total_tokens = _as_count("total_tokens", get_attribute(attributes, "total_tokens"))
 
     # Use AttributeRegistry for model name (supports multiple conventions)
     model = get_attribute(attributes, "model_name")
+    if pricing_model is None:
+        pricing_model = model
     cost = calculate_cost(
         attributes=attributes,
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
-        model=model,
+        model=pricing_model,
         organization_id=organization_id,
         project_type=project.trace_type,
         workspace=getattr(project, "workspace", None),
@@ -1708,7 +1807,7 @@ def _convert_single_span(
         cost = calculate_cost_from_tokens(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            model=model,
+            model=pricing_model,
             organization_id=organization_id,
             project_type=project.trace_type,
             workspace=getattr(project, "workspace", None),
@@ -1792,6 +1891,7 @@ def bulk_convert_otel_spans_to_observation_spans(
     workspace_id=None,
     *,
     attachment_binding=None,
+    pricing_models: dict[int, str] | None = None,
 ):
     """
     Converts a list of OTel span dictionaries to ObservationSpan objects with mapped fields in bulk.
@@ -1810,6 +1910,7 @@ def bulk_convert_otel_spans_to_observation_spans(
         )
 
         # 3. Process each span individually with the pre-fetched data
+        pricing_models = pricing_models or {}
         results = [
             _convert_single_span(
                 span,
@@ -1817,8 +1918,9 @@ def bulk_convert_otel_spans_to_observation_spans(
                 project_versions,
                 organization_id,
                 attachment_binding=attachment_binding,
+                pricing_model=pricing_models.get(index),
             )
-            for span in otel_spans
+            for index, span in enumerate(otel_spans)
         ]
 
         return results
@@ -1826,6 +1928,10 @@ def bulk_convert_otel_spans_to_observation_spans(
     except ResourceLimitError:
         raise
     except Exception as e:
+        if pricing_models:
+            # A pricing error can include the original model name.
+            logger.error("span_conversion_failed", error_type=type(e).__name__)
+            raise ValueError("The span batch could not be converted.") from None
         import traceback
 
         logger.error(
@@ -2007,6 +2113,21 @@ def calculate_cost_with_availability(
     return (0, False) if value is None else (value, True)
 
 
+# The purpose label of the key behind a model name's digest in the custom pricing
+# cache key and log. With the organization id it scopes the key derived from
+# SECRET_KEY, so a guessed name cannot be checked against a digest without it.
+_MODEL_HASH_PURPOSE = "tracer.custom-model-pricing.v3"
+
+
+def _model_name_hash(model: Any, organization_id: Any) -> str:
+    """A keyed digest of *model*'s text in *organization_id*, to name it without
+    storing it: an HMAC keyed from SECRET_KEY, ``_MODEL_HASH_PURPOSE`` and the
+    organization, cut to 16 hex digits."""
+    text = str(model).encode("utf-8", "surrogatepass")
+    salt = f"{_MODEL_HASH_PURPOSE}:{organization_id}"
+    return salted_hmac(salt, text, algorithm="sha256").hexdigest()[:16]
+
+
 def _in_organization(workspace, organization_id) -> bool:
     try:
         expected = uuid.UUID(str(organization_id))
@@ -2027,7 +2148,11 @@ def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
         return None
     if not _in_organization(workspace, organization_id):
         return None
-    cache_key = f"custom_model_pricing:v2:{organization_id}:{workspace.pk}:{model}"
+    # The model name is text the sender chose and can hold personal data: only
+    # its keyed digest reaches the cache key and the log. Keys of the earlier
+    # forms, holding the name or an unkeyed digest of it, are never read.
+    model_hash = _model_name_hash(model, organization_id)
+    cache_key = f"custom_model_pricing:v3:{organization_id}:{workspace.pk}:{model_hash}"
     custom_pricing: dict | None
     try:
         custom_pricing = cache.get(cache_key)
@@ -2052,6 +2177,11 @@ def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
                 "output_cost": float(rates["output_token_cost"] or 0),
             }
         except CustomAIModel.DoesNotExist:
+            logger.warning(
+                "custom_model_pricing_not_found",
+                organization_id=str(organization_id),
+                model_hash=model_hash,
+            )
             custom_pricing = {"not_found": True}
         try:
             cache.set(cache_key, custom_pricing, 86400)  # 24 hours
@@ -2099,8 +2229,16 @@ def calculate_cost_from_tokens(
     ``workspace`` is the span's project workspace: only a custom rate visible
     from it applies. Returns ``unavailable`` when usage or pricing is missing.
     """
-    prompt_tokens = int(prompt_tokens) if prompt_tokens is not None else 0
-    completion_tokens = int(completion_tokens) if completion_tokens is not None else 0
+    # A count that is not a number raises NumberFieldError, whose message names
+    # the field and never the value.
+    if prompt_tokens is None:
+        prompt_tokens = 0
+    else:
+        prompt_tokens = _as_number("prompt_tokens", prompt_tokens, int)
+    if completion_tokens is None:
+        completion_tokens = 0
+    else:
+        completion_tokens = _as_number("completion_tokens", completion_tokens, int)
     if not model or (prompt_tokens <= 0 and completion_tokens <= 0):
         return unavailable
 

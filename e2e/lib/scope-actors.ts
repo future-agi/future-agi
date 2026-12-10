@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { request as pwRequest } from '@playwright/test';
 import { test as base, expect } from './backend-request';
 import type { APIRequestContext, Browser, BrowserContext } from '@playwright/test';
@@ -63,6 +64,7 @@ export class ScopeActors {
   readonly limitations: string[] = [];
   private readonly requests = new Map<string, APIRequestContext>();
   private readonly contexts = new Set<BrowserContext>();
+  private readonly invitePasswords = new Map<string, string>();
 
   constructor(readonly prefix: string, readonly provisionOwner = provisionActor,
     readonly invitationFromLocalMail?: (email: string) => Promise<string>,
@@ -127,7 +129,15 @@ export class ScopeActors {
   }
 
   private inviteCredentials(label: string) {
-    return { email: `${this.prefix}-${label}@futureagi.com`, password: `H1-${this.prefix}-${label}!` };
+    // Accepting checks the password against the invited account and refuses
+    // one that resembles its email, so it is random, not built from the email.
+    // Kept per label so signInMember() logs in with the password invite() set.
+    let password = this.invitePasswords.get(label);
+    if (!password) {
+      password = `H1!${randomUUID()}`;
+      this.invitePasswords.set(label, password);
+    }
+    return { email: `${this.prefix}-${label}@futureagi.com`, password };
   }
 
   private async invite(label: string, level: 1 | 3, workspaceIds: string[]): Promise<ScopeActor> {
@@ -159,6 +169,7 @@ export class ScopeActors {
     expect(preview.status).toBe(200);
     expect(preview.body).toMatchObject({ valid: true, email });
     // accounts/serializers/contracts.py:414; views/signup.py:724,806.
+    // The password comes from inviteCredentials(): random, not from the email.
     const accepted = await this.sendOn<Tokens>(req, 'POST', path,
       { new_password: password, repeat_password: password });
     expect(accepted.status).toBe(200);

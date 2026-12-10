@@ -1,14 +1,17 @@
+import structlog
 from django.apps import AppConfig
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 
 
 class SdkConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "tracer"
+    _warned_unset_id_token_secret = False
 
     def ready(self):
         # Import all model modules so Django discovers them.
         # Required for cross-app FK resolution (model_hub → tracer).
-        from django.conf import settings
         from django.db.models.signals import post_save
 
         from accounts.models.workspace import Workspace
@@ -62,6 +65,17 @@ class SdkConfig(AppConfig):
         )
 
         register_deletion_hooks()
+
+        if not settings.ID_TOKEN_SECRET and settings.FI_REQUIRE_ID_TOKEN_SECRET:
+            raise ImproperlyConfigured(
+                "ID_TOKEN_SECRET is required (FI_REQUIRE_ID_TOKEN_SECRET is true) "
+                "but is empty."
+            )
+        if not settings.ID_TOKEN_SECRET and not self._warned_unset_id_token_secret:
+            structlog.get_logger(__name__).warning(
+                "ID_TOKEN_SECRET is unset; plain entity tokens will be used."
+            )
+            self._warned_unset_id_token_secret = True
 
         if getattr(settings, "FI_ATTACHMENTS_ENABLED", False):
             from tracer.services.attachments.cache_config import verify_admission_cache
